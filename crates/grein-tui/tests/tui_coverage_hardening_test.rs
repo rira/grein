@@ -144,13 +144,11 @@ fn test_keymap_parsing_aliases_formatting_and_prefs() {
     assert!(shift_tab.matches(plain(KeyCode::BackTab)));
 
     let ctrl_shift_tab = KeyChord::parse("ctrl+shift+tab").unwrap();
-    assert_eq!(ctrl_shift_tab.code, KeyCode::Tab);
-    assert_eq!(
-        ctrl_shift_tab.modifiers,
-        KeyModifiers::CONTROL | KeyModifiers::SHIFT
-    );
-    assert_eq!(ctrl_shift_tab.canonical_string(), "ctrl+shift+tab");
+    assert_eq!(ctrl_shift_tab.code, KeyCode::BackTab);
+    assert_eq!(ctrl_shift_tab.modifiers, KeyModifiers::CONTROL);
+    assert_eq!(ctrl_shift_tab.canonical_string(), "ctrl+backtab");
     assert_eq!(ctrl_shift_tab.display_label(), "Ctrl+Shift+Tab");
+    assert_eq!(KeyChord::parse("ctrl+backtab").unwrap(), ctrl_shift_tab);
 
     assert_eq!(
         KeyChord::parse("control+c").unwrap(),

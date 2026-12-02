@@ -147,11 +147,36 @@ impl TerminalInputDecoder {
 
     pub fn has_pending_esc(&self) -> bool { matches!(self.state, State::EscPending) }
 
+    pub fn has_pending_idle_flush(&self) -> bool {
+        match self.state {
+            State::EscPending => true,
+            State::Ss3 => self.raw.len() == 2 && self.raw[1] == b'O',
+            State::Delimited { allow_bel: false, saw_esc: false } => {
+                self.raw.len() == 2 && matches!(self.raw[1], b'P' | b'X' | b'^' | b'_')
+            }
+            _ => false,
+        }
+    }
+
     pub fn flush_pending_esc(&mut self) -> Option<DecodedInput> {
         if !matches!(self.state, State::EscPending) { return None; }
         let raw_bytes = std::mem::take(&mut self.raw);
         self.state = State::Ground;
         Some(DecodedInput { event: Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)), raw_bytes })
+    }
+
+    pub fn flush_idle(&mut self) -> Option<DecodedInput> {
+        if matches!(self.state, State::EscPending) {
+            return self.flush_pending_esc();
+        }
+        if !self.has_pending_idle_flush() {
+            return None;
+        }
+        let b = self.raw[1];
+        let key = decode_single_ascii(b, KeyModifiers::ALT)?;
+        let raw_bytes = std::mem::take(&mut self.raw);
+        self.state = State::Ground;
+        Some(DecodedInput { event: Event::Key(key), raw_bytes })
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<DecodedInput> {
@@ -474,8 +499,26 @@ fn decode_kitty_u_key(params: &str) -> Option<KeyEvent> {
 
 fn decode_unicode_or_control_codepoint(cp: u32, mods: KeyModifiers, shifted_cp: Option<u32>) -> Option<KeyCode> {
     match cp {
-        9 => Some(KeyCode::Tab), 13 => Some(KeyCode::Enter), 27 => Some(KeyCode::Esc), 8 | 127 => Some(KeyCode::Backspace),
-        _ => char::from_u32(if mods == KeyModifiers::SHIFT { shifted_cp.unwrap_or(cp) } else { cp }).map(KeyCode::Char),
+        9 => Some(if mods.contains(KeyModifiers::SHIFT) { KeyCode::BackTab } else { KeyCode::Tab }),
+        13 => Some(KeyCode::Enter),
+        27 => Some(KeyCode::Esc),
+        8 | 127 => Some(KeyCode::Backspace),
+        _ => {
+            if mods.contains(KeyModifiers::SHIFT) {
+                if let Some(sc) = shifted_cp {
+                    return char::from_u32(sc).map(KeyCode::Char);
+                }
+                let ch = char::from_u32(cp)?;
+                if ch.is_lowercase() {
+                    let mut upper = ch.to_uppercase();
+                    if let (Some(u), None) = (upper.next(), upper.next()) {
+                        return Some(KeyCode::Char(u));
+                    }
+                }
+                return Some(KeyCode::Char(ch));
+            }
+            char::from_u32(cp).map(KeyCode::Char)
+        }
     }
 }
 

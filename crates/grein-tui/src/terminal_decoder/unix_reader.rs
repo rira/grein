@@ -145,17 +145,17 @@ mod imp {
                         return Err(err);
                     }
                     if n == 0 {
-                        return Ok(self.decoder.flush_pending_esc());
+                        return Ok(self.decoder.flush_idle());
                     }
                     for ev in self.decoder.feed(&buf[..n as usize]) {
                         self.pending.push_back(ev);
                     }
-                    self.sync_esc_timer();
+                    self.reset_idle_timer();
                     if let Some(ev) = self.pending.pop_front() {
                         return Ok(Some(ev));
                     }
                 } else if (pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0 {
-                    return Ok(self.decoder.flush_pending_esc());
+                    return Ok(self.decoder.flush_idle());
                 }
 
                 if Instant::now() >= deadline {
@@ -244,7 +244,7 @@ mod imp {
         }
 
         fn sync_esc_timer(&mut self) {
-            if self.decoder.has_pending_esc() {
+            if self.decoder.has_pending_idle_flush() {
                 if self.esc_pending_since.is_none() {
                     self.esc_pending_since = Some(Instant::now());
                 }
@@ -253,11 +253,15 @@ mod imp {
             }
         }
 
+        fn reset_idle_timer(&mut self) {
+            self.esc_pending_since = self.decoder.has_pending_idle_flush().then(Instant::now);
+        }
+
         fn maybe_flush_idle_esc(&mut self) -> Option<DecodedInput> {
             let since = self.esc_pending_since?;
             if since.elapsed() >= ESC_IDLE_TIMEOUT {
                 self.esc_pending_since = None;
-                return self.decoder.flush_pending_esc();
+                return self.decoder.flush_idle();
             }
             None
         }

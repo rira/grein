@@ -475,25 +475,36 @@ impl App {
             .filter(|pid| *pid != thread_id && valid_ids.contains(pid))
     }
 
+    fn navigation_anchor_thread_id(&self) -> String {
+        if self.focused_pane == FocusedPane::Tree && self.sidebar_view == SidebarView::Grein {
+            let (sel_id, _) = self.selected_tree_thread_info();
+            if !sel_id.is_empty() && self.threads.iter().any(|t| t.id == sel_id) {
+                return sel_id;
+            }
+        }
+        self.active_thread_id.clone()
+    }
+
     fn next_sibling_thread_id(&self, forward: bool) -> Option<String> {
         let ordered = compute_ordered_thread_entries(&self.threads, &self.thread_meta);
         if ordered.len() <= 1 {
             return None;
         }
         let valid_ids: HashSet<&str> = self.threads.iter().map(|t| t.id.as_str()).collect();
-        if !valid_ids.contains(self.active_thread_id.as_str()) {
+        let anchor_id = self.navigation_anchor_thread_id();
+        if !valid_ids.contains(anchor_id.as_str()) {
             return None;
         }
-        let active_parent = self.effective_parent_id(&self.active_thread_id, &valid_ids);
+        let anchor_parent = self.effective_parent_id(&anchor_id, &valid_ids);
         let siblings: Vec<String> = ordered
             .iter()
             .map(|e| self.threads[e.index].id.clone())
-            .filter(|id| self.effective_parent_id(id, &valid_ids) == active_parent)
+            .filter(|id| self.effective_parent_id(id, &valid_ids) == anchor_parent)
             .collect();
         if siblings.len() <= 1 {
             return None;
         }
-        let pos = siblings.iter().position(|id| id == &self.active_thread_id)?;
+        let pos = siblings.iter().position(|id| id == &anchor_id)?;
         let next_pos = step_wrapped(pos, siblings.len(), forward);
         Some(siblings[next_pos].clone())
     }
@@ -510,32 +521,32 @@ impl App {
         let Some(target_id) = self.next_sibling_thread_id(forward) else {
             return false;
         };
-        self.sidebar_view = SidebarView::Grein;
         self.switch_thread(target_id);
         true
     }
 
     pub fn ascend_to_parent_thread(&mut self) -> bool {
         let valid_ids: HashSet<&str> = self.threads.iter().map(|t| t.id.as_str()).collect();
-        if !valid_ids.contains(self.active_thread_id.as_str()) {
+        let anchor_id = self.navigation_anchor_thread_id();
+        if !valid_ids.contains(anchor_id.as_str()) {
             return false;
         }
         let Some(parent_id) = self
-            .effective_parent_id(&self.active_thread_id, &valid_ids)
+            .effective_parent_id(&anchor_id, &valid_ids)
             .map(str::to_string)
         else {
             return false;
         };
         self.last_visited_child
-            .insert(parent_id.clone(), self.active_thread_id.clone());
-        self.sidebar_view = SidebarView::Grein;
+            .insert(parent_id.clone(), anchor_id);
         self.switch_thread(parent_id);
         true
     }
 
     pub fn descend_to_child_thread(&mut self) -> bool {
         let valid_ids: HashSet<&str> = self.threads.iter().map(|t| t.id.as_str()).collect();
-        if !valid_ids.contains(self.active_thread_id.as_str()) {
+        let anchor_id = self.navigation_anchor_thread_id();
+        if !valid_ids.contains(anchor_id.as_str()) {
             return false;
         }
         let ordered = compute_ordered_thread_entries(&self.threads, &self.thread_meta);
@@ -543,7 +554,7 @@ impl App {
             .iter()
             .map(|e| self.threads[e.index].id.clone())
             .filter(|id| {
-                self.effective_parent_id(id, &valid_ids) == Some(self.active_thread_id.as_str())
+                self.effective_parent_id(id, &valid_ids) == Some(anchor_id.as_str())
             })
             .collect();
         if children.is_empty() {
@@ -551,11 +562,10 @@ impl App {
         }
         let target_id = self
             .last_visited_child
-            .get(&self.active_thread_id)
+            .get(&anchor_id)
             .filter(|last| children.iter().any(|c| c == *last))
             .cloned()
             .unwrap_or_else(|| children[0].clone());
-        self.sidebar_view = SidebarView::Grein;
         self.switch_thread(target_id);
         true
     }

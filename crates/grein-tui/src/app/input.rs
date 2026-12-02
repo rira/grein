@@ -504,10 +504,19 @@ impl App {
             // Check keymap bindings in MANAGE too (Ctrl+G exits MANAGE -> WRITE;
             // Alt+Z toggles zoom; Alt+H/L cycle siblings; Alt+K/J scroll preview target)
             if let Some(action) = self.keymap.match_write_key(key) {
-                self.sidebar_unhidden_by_manage = false;
-                self.execute_bindable_action(action);
-                self.sync_focus_out();
-                return true;
+                let is_grein_tree_step = matches!(
+                    action,
+                    BindableAction::TreeUp
+                        | BindableAction::TreeDown
+                        | BindableAction::TreeParent
+                        | BindableAction::TreeChild
+                );
+                if !(self.sidebar_view == SidebarView::Worktrees && is_grein_tree_step) {
+                    self.sidebar_unhidden_by_manage = false;
+                    self.execute_bindable_action(action);
+                    self.sync_focus_out();
+                    return true;
+                }
             }
 
             // Right-pane preview scrolling (Ctrl+U/D & PageUp/PageDown half-page, Ctrl+B/F full-page)

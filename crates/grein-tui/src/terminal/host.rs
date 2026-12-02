@@ -53,6 +53,7 @@ fn install_panic_restore_hook() {
 fn write_enter_sequence<W: Write>(
     writer: &mut W,
     opts: &TerminalSessionOptions,
+    capabilities: &TerminalCapabilities,
     plan: &TerminalProtocolPlan,
 ) -> io::Result<()> {
     if opts.alternate_screen {
@@ -64,7 +65,7 @@ fn write_enter_sequence<W: Write>(
     if opts.mouse_capture {
         queue!(writer, EnableMouseCapture)?;
     }
-    if opts.focus_change {
+    if opts.focus_change && capabilities.focus_events {
         queue!(writer, EnableFocusChange)?;
     }
     if !plan.enter_bytes.is_empty() {
@@ -159,7 +160,7 @@ impl TerminalSessionHost {
             alternate_screen: opts.alternate_screen,
             mouse_capture: opts.mouse_capture,
             bracketed_paste: opts.bracketed_paste,
-            focus_change: opts.focus_change,
+            focus_change: opts.focus_change && capabilities.focus_events,
             keyboard_enhanced: plan.expects_kitty_pop,
         };
 
@@ -172,7 +173,7 @@ impl TerminalSessionHost {
         }
 
         let mut stdout = io::stdout().lock();
-        if let Err(err) = write_enter_sequence(&mut stdout, &opts, &plan) {
+        if let Err(err) = write_enter_sequence(&mut stdout, &opts, &capabilities, &plan) {
             if let Ok(mut guard) = PANIC_RESTORE_STATE.lock() {
                 if guard.as_ref().is_some_and(|st| st.host_id == host_id) {
                     *guard = None;
@@ -231,11 +232,11 @@ impl TerminalSessionHost {
             alternate_screen: opts.alternate_screen,
             mouse_capture: opts.mouse_capture,
             bracketed_paste: opts.bracketed_paste,
-            focus_change: opts.focus_change,
+            focus_change: opts.focus_change && capabilities.focus_events,
             keyboard_enhanced: plan.expects_kitty_pop,
         };
 
-        if let Err(err) = write_enter_sequence(writer, &opts, &plan) {
+        if let Err(err) = write_enter_sequence(writer, &opts, &capabilities, &plan) {
             let _ = restore_with_writer(writer, &plan, &mut active_modes, || Ok(()));
             return Err(err);
         }

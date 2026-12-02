@@ -47,7 +47,28 @@ fn decodes_modify_other_keys_format_2() {
     assert_eq!(
         ctrl_shift_a,
         KeyEvent::new(
-            KeyCode::Char('a'),
+            KeyCode::Char('A'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
+        )
+    );
+
+    let shift_a_mok = decode_one_key(b"\x1b[27;2;97~");
+    assert_eq!(
+        shift_a_mok,
+        KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT)
+    );
+
+    let shift_tab_mok = decode_one_key(b"\x1b[27;2;9~");
+    assert_eq!(
+        shift_tab_mok,
+        KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)
+    );
+
+    let ctrl_shift_tab_mok = decode_one_key(b"\x1b[27;6;9~");
+    assert_eq!(
+        ctrl_shift_tab_mok,
+        KeyEvent::new(
+            KeyCode::BackTab,
             KeyModifiers::CONTROL | KeyModifiers::SHIFT
         )
     );
@@ -193,6 +214,94 @@ fn decodes_kitty_keyboard_protocol_with_press_repeat_release() {
     assert_eq!(shifted_cp.code, KeyCode::Char('A'));
     assert_eq!(shifted_cp.modifiers, KeyModifiers::SHIFT);
     assert_eq!(shifted_cp.state, KeyEventState::NONE);
+
+    let shift_a_no_alt_key = decode_one_key(b"\x1b[97;2u");
+    assert_eq!(shift_a_no_alt_key.code, KeyCode::Char('A'));
+    assert_eq!(shift_a_no_alt_key.modifiers, KeyModifiers::SHIFT);
+
+    let kitty_shift_tab = decode_one_key(b"\x1b[9;2u");
+    assert_eq!(kitty_shift_tab.code, KeyCode::BackTab);
+    assert_eq!(kitty_shift_tab.modifiers, KeyModifiers::SHIFT);
+
+    let kitty_ctrl_shift_tab = decode_one_key(b"\x1b[9;6u");
+    assert_eq!(kitty_ctrl_shift_tab.code, KeyCode::BackTab);
+    assert_eq!(
+        kitty_ctrl_shift_tab.modifiers,
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT
+    );
+
+    let kitty_alt_shift_a = decode_one_key(b"\x1b[97:65;4u");
+    assert_eq!(kitty_alt_shift_a.code, KeyCode::Char('A'));
+    assert_eq!(
+        kitty_alt_shift_a.modifiers,
+        KeyModifiers::ALT | KeyModifiers::SHIFT
+    );
+
+    for (bytes, code) in [
+        (b"\x1b[1;2A".as_slice(), KeyCode::Up),
+        (b"\x1b[1;2B".as_slice(), KeyCode::Down),
+        (b"\x1b[1;2C".as_slice(), KeyCode::Right),
+        (b"\x1b[1;2D".as_slice(), KeyCode::Left),
+    ] {
+        assert_eq!(decode_one_key(bytes), KeyEvent::new(code, KeyModifiers::SHIFT));
+    }
+}
+
+#[test]
+fn idle_flushes_option_shift_ss3_and_empty_delimited_without_wedging() {
+    let cases = [
+        (b"\x1bO".as_slice(), 'O', KeyModifiers::ALT | KeyModifiers::SHIFT),
+        (b"\x1bP".as_slice(), 'P', KeyModifiers::ALT | KeyModifiers::SHIFT),
+        (b"\x1bX".as_slice(), 'X', KeyModifiers::ALT | KeyModifiers::SHIFT),
+        (b"\x1b^".as_slice(), '^', KeyModifiers::ALT),
+        (b"\x1b_".as_slice(), '_', KeyModifiers::ALT),
+    ];
+
+    for (seq, ch, mods) in cases {
+        let mut decoder = TerminalInputDecoder::new();
+        assert!(decoder.feed(seq).is_empty(), "must wait for idle on {seq:?}");
+        assert!(decoder.has_pending_idle_flush());
+        let flushed = decoder.flush_idle().expect("idle flush must emit key");
+        assert_eq!(flushed.event, Event::Key(KeyEvent::new(KeyCode::Char(ch), mods)));
+        assert_eq!(flushed.raw_bytes, seq);
+        assert!(!decoder.has_pending_idle_flush());
+
+        // Subsequent keys must continue decoding cleanly (no wedge)
+        let next = decoder.feed(b"k\x1b[1;2A");
+        assert_eq!(next.len(), 2);
+        assert_eq!(
+            next[0].event,
+            Event::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE))
+        );
+        assert_eq!(
+            next[1].event,
+            Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT))
+        );
+    }
+
+    // Partial SS3 with params or non-empty DCS must NOT idle-flush prematurely
+    let mut partial_ss3 = TerminalInputDecoder::new();
+    assert!(partial_ss3.feed(b"\x1bO1").is_empty());
+    assert!(!partial_ss3.has_pending_idle_flush());
+    assert!(partial_ss3.flush_idle().is_none());
+    let done_ss3 = partial_ss3.feed(b";2C");
+    assert_eq!(done_ss3.len(), 1);
+    assert_eq!(
+        done_ss3[0].event,
+        Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT))
+    );
+
+    let mut partial_dcs = TerminalInputDecoder::new();
+    assert!(partial_dcs.feed(b"\x1bP>|tmux").is_empty());
+    assert!(!partial_dcs.has_pending_idle_flush());
+    assert!(partial_dcs.flush_idle().is_none());
+    assert!(partial_dcs.feed(b"\x1b\\").is_empty());
+    let after_dcs = partial_dcs.feed(b"z");
+    assert_eq!(after_dcs.len(), 1);
+    assert_eq!(
+        after_dcs[0].event,
+        Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE))
+    );
 }
 
 #[test]
@@ -347,6 +456,36 @@ fn unix_reader_reads_pipe_flushes_lone_esc_and_probes_kitty_without_losing_keys(
         Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
     );
     assert_eq!(esc_ev.raw_bytes, b"\x1b");
+
+    // Option+Shift+O/P/X/^/_ idle-flush after ~25ms and leave input unwedged
+    for (seq, ch, mods) in [
+        (b"\x1bO".as_slice(), 'O', KeyModifiers::ALT | KeyModifiers::SHIFT),
+        (b"\x1bP".as_slice(), 'P', KeyModifiers::ALT | KeyModifiers::SHIFT),
+        (b"\x1bX".as_slice(), 'X', KeyModifiers::ALT | KeyModifiers::SHIFT),
+        (b"\x1b^".as_slice(), '^', KeyModifiers::ALT),
+        (b"\x1b_".as_slice(), '_', KeyModifiers::ALT),
+    ] {
+        writer.write_all(seq).unwrap();
+        writer.flush().unwrap();
+        let ev = reader.read_next(Duration::from_millis(150)).unwrap().unwrap();
+        assert_eq!(ev.event, Event::Key(KeyEvent::new(KeyCode::Char(ch), mods)));
+        assert_eq!(ev.raw_bytes, seq);
+    }
+
+    writer.write_all(b"ok\x1bOA").unwrap();
+    writer.flush().unwrap();
+    assert_eq!(
+        reader.read_next(Duration::from_millis(50)).unwrap().unwrap().event,
+        Event::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE))
+    );
+    assert_eq!(
+        reader.read_next(Duration::from_millis(50)).unwrap().unwrap().event,
+        Event::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE))
+    );
+    assert_eq!(
+        reader.read_next(Duration::from_millis(50)).unwrap().unwrap().event,
+        Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))
+    );
 
     unsafe {
         libc::close(read_fd);

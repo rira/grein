@@ -421,13 +421,18 @@ fn test_composer_popups_single_line_and_unbound_shift_arrow_guards() {
     assert!(app.handle_key_event(shift(KeyCode::Up)));
     assert_eq!(app.active_thread_id(), "r1");
 
-    // In MANAGE Worktrees view, Shift+Down switches sidebar back to Grein and steps root
+    // In MANAGE Worktrees view, Shift+Arrows preserve Worktrees view & active thread without ejecting
     app.set_focus(FocusedPane::Tree);
     app.sidebar_view = SidebarView::Worktrees;
-    assert!(app.handle_key_event(shift(KeyCode::Down)));
-    assert_eq!(app.active_thread_id(), "r2");
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
-    assert_eq!(app.focused_pane(), FocusedPane::Tree);
+    let active_before = app.active_thread_id().to_string();
+    let wt_idx_before = app.worktree_selected_idx;
+    for code in [KeyCode::Down, KeyCode::Up, KeyCode::Left, KeyCode::Right] {
+        assert!(app.handle_key_event(shift(code)));
+        assert_eq!(app.active_thread_id(), active_before);
+        assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+        assert_eq!(app.focused_pane(), FocusedPane::Tree);
+        assert_eq!(app.worktree_selected_idx, wt_idx_before);
+    }
 
     // Unbinding tree_up/down/parent/child must NOT fall back to plain arrow movement anywhere
     for action in [
@@ -824,4 +829,100 @@ fn test_shift_arrows_are_not_treated_as_plain_movement_in_pickers_modals_and_com
     assert_eq!(app.cursor_position, 6);
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Right, KeyModifiers::ALT)));
     assert_eq!(app.cursor_position, 10);
+}
+
+#[test]
+fn test_manage_grein_shift_arrows_navigate_from_highlighted_cursor_and_fallback() {
+    let mut app = build_tree_app();
+    app.set_focus(FocusedPane::Tree);
+    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.active_thread_id(), "r1");
+
+    // Move sidebar highlight cursor down to r2 without activating it (active_thread_id stays r1)
+    let r2_idx = app
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, TreeNode::Thread(t) if t.id == "r2"))
+        .expect("r2 node present");
+    app.tree.select_index(r2_idx);
+    assert_eq!(app.active_thread_id(), "r1");
+
+    // Shift+Right in MANAGE descends from highlighted cursor r2 -> r2c1 (not from active r1 -> c1)
+    assert!(app.handle_key_event(shift(KeyCode::Right)));
+    assert_eq!(app.active_thread_id(), "r2c1");
+    assert_eq!(app.focused_pane(), FocusedPane::Tree);
+    assert_eq!(app.sidebar_view, SidebarView::Grein);
+
+    // Highlight c1 while active_thread_id is r2c1; Shift+Down steps from c1 -> c2
+    let c1_idx = app
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, TreeNode::Thread(t) if t.id == "c1"))
+        .expect("c1 node present");
+    app.tree.select_index(c1_idx);
+    assert!(app.handle_key_event(shift(KeyCode::Down)));
+    assert_eq!(app.active_thread_id(), "c2");
+    assert_eq!(app.focused_pane(), FocusedPane::Tree);
+
+    // Highlight g1 while active_thread_id is c2; Shift+Left ascends from g1 -> c1
+    let g1_idx = app
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, TreeNode::Thread(t) if t.id == "g1"))
+        .expect("g1 node present");
+    app.tree.select_index(g1_idx);
+    assert!(app.handle_key_event(shift(KeyCode::Left)));
+    assert_eq!(app.active_thread_id(), "c1");
+    assert_eq!(app.focused_pane(), FocusedPane::Tree);
+
+    // Fallback: if no node is highlighted (empty tree selection), falls back to active_thread_id
+    app.tree.nodes.clear();
+    assert!(app.handle_key_event(shift(KeyCode::Down)));
+    assert_eq!(app.active_thread_id(), "c2");
+}
+
+#[test]
+fn test_keymap_normalize_preserves_shift_on_space_digits_non_ascii_and_unifies_backtab() {
+    use crossterm::event::Event;
+    use grein_tui::terminal_decoder::TerminalInputDecoder;
+
+    let shift_space = KeyChord::parse("shift+space").unwrap();
+    let plain_space = KeyChord::parse("space").unwrap();
+    assert_ne!(shift_space, plain_space);
+    assert_eq!(shift_space.code, KeyCode::Char(' '));
+    assert_eq!(shift_space.modifiers, KeyModifiers::SHIFT);
+
+    let shift_one = KeyChord::parse("shift+1").unwrap();
+    let plain_one = KeyChord::parse("1").unwrap();
+    assert_ne!(shift_one, plain_one);
+    assert_eq!(shift_one.code, KeyCode::Char('1'));
+    assert_eq!(shift_one.modifiers, KeyModifiers::SHIFT);
+
+    let shift_aa = KeyChord::parse("shift+å").unwrap();
+    let plain_aa = KeyChord::parse("å").unwrap();
+    assert_ne!(shift_aa, plain_aa);
+    assert_eq!(
+        KeyChord::new(KeyCode::Char('Å'), KeyModifiers::SHIFT),
+        KeyChord::new(KeyCode::Char('Å'), KeyModifiers::NONE)
+    );
+
+    let parsed_ctrl_shift_tab = KeyChord::parse("ctrl+shift+tab").unwrap();
+    let mut dec = TerminalInputDecoder::new();
+    let csi_z = dec.feed(b"\x1b[1;5Z");
+    let kitty_u = dec.feed(b"\x1b[9;6u");
+    let Event::Key(csi_z_key) = csi_z[0].event else {
+        panic!("expected key event");
+    };
+    let Event::Key(kitty_u_key) = kitty_u[0].event else {
+        panic!("expected key event");
+    };
+    let csi_z_chord = KeyChord::from_event(csi_z_key).unwrap();
+    let kitty_u_chord = KeyChord::from_event(kitty_u_key).unwrap();
+    assert_eq!(parsed_ctrl_shift_tab, csi_z_chord);
+    assert_eq!(parsed_ctrl_shift_tab, kitty_u_chord);
+    assert_eq!(parsed_ctrl_shift_tab.code, KeyCode::BackTab);
+    assert_eq!(parsed_ctrl_shift_tab.modifiers, KeyModifiers::CONTROL);
 }

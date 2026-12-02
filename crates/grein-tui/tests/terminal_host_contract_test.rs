@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use crossterm::event::Event;
 use grein_tui::runner::{handle_event, TerminalGuard};
-use grein_tui::terminal::providers::{default_adapter, default_registry, GenericXtermProvider};
+use grein_tui::terminal::providers::{
+    default_adapter, default_registry, AppleTerminalProvider, GenericXtermProvider,
+};
 use grein_tui::terminal::{
     ColorCapability, HintLevel, KeyboardProtocolPolicy, TerminalAdapter, TerminalCapabilities,
     TerminalEnv, TerminalHint, TerminalKind, TerminalProtocolPlan, TerminalRegistry,
@@ -297,4 +299,34 @@ fn runner_handles_focus_gained_and_lost_explicitly() {
     assert!(!app.terminal_focused);
     handle_event(&mut app, Event::FocusGained).expect("FocusGained handled");
     assert!(app.terminal_focused);
+}
+
+#[test]
+fn focus_events_false_gates_enable_and_disable_focus_change() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut writer = OrderedLogWriter::new(Rc::clone(&events));
+    let adapter: Arc<dyn TerminalAdapter> = Arc::new(AppleTerminalProvider);
+    let env = TerminalEnv::default();
+    let opts = TerminalSessionOptions::default();
+    assert!(opts.focus_change);
+    assert!(!adapter.capabilities(&env).focus_events);
+
+    let mut host = TerminalSessionHost::enter_with_writer(adapter, env, opts, &mut writer, || Ok(()))
+        .expect("enter_with_writer should succeed");
+
+    assert!(!host.active_modes().focus_change);
+    let enter_written = String::from_utf8_lossy(&writer.bytes).to_string();
+    assert!(
+        !enter_written.contains("\x1b[?1004h"),
+        "AppleTerminalProvider must not receive EnableFocusChange: {enter_written:?}"
+    );
+
+    writer.bytes.clear();
+    host.leave_with_writer(&mut writer, || Ok(()))
+        .expect("leave_with_writer should succeed");
+    let leave_written = String::from_utf8_lossy(&writer.bytes).to_string();
+    assert!(
+        !leave_written.contains("\x1b[?1004l"),
+        "AppleTerminalProvider must not receive DisableFocusChange: {leave_written:?}"
+    );
 }

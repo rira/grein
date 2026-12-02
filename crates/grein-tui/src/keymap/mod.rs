@@ -42,15 +42,12 @@ impl KeyChord {
                 modifiers: norm_mods,
             },
             KeyCode::Tab => {
-                if shift && !ctrl && !alt && extra.is_empty() {
+                if shift {
                     Self {
                         code: KeyCode::BackTab,
-                        modifiers: KeyModifiers::NONE,
+                        modifiers: norm_mods,
                     }
                 } else {
-                    if shift {
-                        norm_mods |= KeyModifiers::SHIFT;
-                    }
                     Self {
                         code: KeyCode::Tab,
                         modifiers: norm_mods,
@@ -61,8 +58,13 @@ impl KeyChord {
                 if ctrl || alt || !extra.is_empty() {
                     if shift {
                         norm_mods |= KeyModifiers::SHIFT;
+                        let ch = if c.is_ascii_alphabetic() {
+                            c.to_ascii_uppercase()
+                        } else {
+                            c
+                        };
                         Self {
-                            code: KeyCode::Char(c.to_ascii_uppercase()),
+                            code: KeyCode::Char(ch),
                             modifiers: norm_mods,
                         }
                     } else {
@@ -71,10 +73,26 @@ impl KeyChord {
                             modifiers: norm_mods,
                         }
                     }
+                } else if shift {
+                    if c.is_ascii_alphabetic() {
+                        Self {
+                            code: KeyCode::Char(c.to_ascii_uppercase()),
+                            modifiers: KeyModifiers::NONE,
+                        }
+                    } else if c.is_uppercase() {
+                        Self {
+                            code: KeyCode::Char(c),
+                            modifiers: KeyModifiers::NONE,
+                        }
+                    } else {
+                        Self {
+                            code: KeyCode::Char(c),
+                            modifiers: KeyModifiers::SHIFT,
+                        }
+                    }
                 } else {
-                    let ch = if shift { c.to_ascii_uppercase() } else { c };
                     Self {
-                        code: KeyCode::Char(ch),
+                        code: KeyCode::Char(c),
                         modifiers: KeyModifiers::NONE,
                     }
                 }
