@@ -186,7 +186,10 @@ impl InProcessEngine {
                     let landmarks = state
                         .active_acp_sessions
                         .get_mut(thread_id)
-                        .map(|entry| std::mem::take(&mut entry.pending_landmarks))
+                        .map(|entry| {
+                            entry.plan_entries.clear();
+                            std::mem::take(&mut entry.pending_landmarks)
+                        })
                         .unwrap_or_default();
                     if landmarks.is_empty() {
                         prompt.to_string()

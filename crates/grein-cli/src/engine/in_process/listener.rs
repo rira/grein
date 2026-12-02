@@ -9,7 +9,8 @@ use grein_acp::{
 };
 use grein_core::model::{NodeId, ThreadId, ThreadStatus};
 use grein_core::port::dto::{
-    AgentConfigOption, AgentSlashCommand, EngineStreamEvent, SubagentSnapshot, SubagentStatus,
+    AgentConfigOption, AgentSlashCommand, EngineStreamEvent, PlanEntry, PlanEntryStatus,
+    SubagentSnapshot, SubagentStatus,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -312,7 +313,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                 tool_call_id: (!tool_call_id.is_empty())
                                     .then(|| tool_call_id.clone()),
                                 summary,
-                                started_at_ms: None,
+                                started_at_ms: Some(now_epoch_ms()),
                             });
                             runtime.emit_tui(EngineStreamEvent::ToolActivityUpdated {
                                 thread_id: thread_id.clone(),
@@ -351,6 +352,7 @@ pub(super) fn spawn_session_listener_with_observer(
                         DriverEvent::ToolCallUpdate {
                             tool_call_id,
                             name,
+                            title,
                             status,
                             output,
                             ..
@@ -384,11 +386,11 @@ pub(super) fn spawn_session_listener_with_observer(
                                     tool_call_id: (!tool_call_id.is_empty())
                                         .then(|| tool_call_id.clone()),
                                     is_error: is_failed,
-                                    completed_at_ms: None,
+                                    completed_at_ms: Some(now_epoch_ms()),
                                 });
                                 runtime.emit_tui(EngineStreamEvent::ToolActivityUpdated {
                                     thread_id: thread_id.clone(),
-                                    tool_name: None,
+                                    tool_name: active_tool_names.values().next().cloned(),
                                 });
 
                                 let watch = subagent_observer.as_ref();
@@ -416,6 +418,37 @@ pub(super) fn spawn_session_listener_with_observer(
                                         );
                                     }
                                 }
+                            } else {
+                                let resolved_name = if !name.is_empty() {
+                                    if !tool_call_id.is_empty() {
+                                        active_tool_names.insert(tool_call_id.clone(), name.clone());
+                                    }
+                                    name
+                                } else if let Some(existing) = active_tool_names.get(&tool_call_id) {
+                                    existing.clone()
+                                } else {
+                                    let fallback = title
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .unwrap_or("tool")
+                                        .to_string();
+                                    if !tool_call_id.is_empty() {
+                                        active_tool_names
+                                            .insert(tool_call_id.clone(), fallback.clone());
+                                    }
+                                    fallback
+                                };
+                                runtime.emit_tui(EngineStreamEvent::ToolProgress {
+                                    thread_id: thread_id.clone(),
+                                    tool_call_id: (!tool_call_id.is_empty())
+                                        .then(|| tool_call_id.clone()),
+                                    tool_name: resolved_name,
+                                    status: (!status.is_empty()).then_some(status),
+                                    summary: title.filter(|t| !t.trim().is_empty()),
+                                    output: (!output.is_empty()).then_some(output),
+                                    updated_at_ms: Some(now_epoch_ms()),
+                                });
                             }
                         }
                         DriverEvent::SessionInfoUpdate { title, .. } => {
@@ -682,7 +715,37 @@ pub(super) fn spawn_session_listener_with_observer(
                                 });
                             }
                         }
-                        DriverEvent::PlanUpdate { .. } => {}
+                        DriverEvent::PlanUpdate { entries, .. } => {
+                            if !solicited_in_flight && quiet_deadline.is_some() {
+                                quiet_deadline = Some(tokio::time::Instant::now() + runtime.quiet_timeout());
+                            }
+                            let converted: Vec<PlanEntry> = entries
+                                .into_iter()
+                                .map(|entry| PlanEntry {
+                                    content: entry.content,
+                                    status: PlanEntryStatus::parse_lossy(&entry.status),
+                                    priority: entry.priority,
+                                })
+                                .collect();
+                            let should_emit = if let Ok(mut state) = runtime.lock() {
+                                match state.active_acp_sessions.get_mut(&thread_id) {
+                                    Some(entry) if entry.session_id == session_id => {
+                                        entry.plan_entries = converted.clone();
+                                        true
+                                    }
+                                    Some(_) => false,
+                                    None => true,
+                                }
+                            } else {
+                                false
+                            };
+                            if should_emit {
+                                runtime.emit_tui(EngineStreamEvent::PlanUpdated {
+                                    thread_id: thread_id.clone(),
+                                    entries: converted,
+                                });
+                            }
+                        }
                     }
                 }
                 _ = sleep_fut, if quiet_deadline.is_some() => {

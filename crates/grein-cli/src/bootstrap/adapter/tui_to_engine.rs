@@ -236,8 +236,14 @@ where
                 }
                 if !entry.available_commands.is_empty() {
                     self.emit(TuiEngineEvent::AgentCommandsUpdated {
-                        thread_id: entry.thread_id,
+                        thread_id: entry.thread_id.clone(),
                         commands: entry.available_commands,
+                    });
+                }
+                if !entry.plan_entries.is_empty() {
+                    self.emit(TuiEngineEvent::PlanUpdated {
+                        thread_id: entry.thread_id,
+                        entries: entry.plan_entries,
                     });
                 }
             }

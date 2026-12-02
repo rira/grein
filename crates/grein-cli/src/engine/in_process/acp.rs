@@ -257,6 +257,7 @@ impl EngineRuntime {
                     has_legacy_model,
                     has_legacy_mode,
                     pending_landmarks: Vec::new(),
+                    plan_entries: Vec::new(),
                     cmd_tx,
                     listener_handle,
                 },
@@ -382,7 +383,7 @@ impl InProcessEngine {
                 mode: s.mode.clone(),
                 config_options: s.config_options.clone(),
                 available_commands: s.available_commands.clone(),
-                plan_entries: Vec::new(),
+                plan_entries: s.plan_entries.clone(),
             })
             .collect())
     }

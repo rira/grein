@@ -11,7 +11,7 @@ use grein_acp::{
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId};
 use grein_core::port::dto::{
     AgentConfigOption, AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo, AgentSlashCommand,
-    EngineStreamEvent, PtyScreenSnapshot, SubagentSnapshot, ThreadMeta, WorktreeEntry,
+    EngineStreamEvent, PlanEntry, PtyScreenSnapshot, SubagentSnapshot, ThreadMeta, WorktreeEntry,
 };
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::storage::sqlite::SqliteStorage;
@@ -112,6 +112,7 @@ pub(super) struct ActiveAcpSession {
     pub(super) has_legacy_model: bool,
     pub(super) has_legacy_mode: bool,
     pub(super) pending_landmarks: Vec<String>,
+    pub plan_entries: Vec<PlanEntry>,
     pub(super) cmd_tx: mpsc::UnboundedSender<SessionListenerCmd>,
     pub(super) listener_handle: tokio::task::JoinHandle<()>,
 }
