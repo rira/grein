@@ -483,6 +483,7 @@ impl BindableAction {
             Self::TreeDown => vec![KeyChord::new(KeyCode::Down, KeyModifiers::SHIFT)],
             Self::TreeParent => vec![KeyChord::new(KeyCode::Left, KeyModifiers::SHIFT)],
             Self::TreeChild => vec![KeyChord::new(KeyCode::Right, KeyModifiers::SHIFT)],
+            Self::ToggleCards => vec![KeyChord::new(KeyCode::Char('o'), KeyModifiers::CONTROL)],
             Self::AcceptCompletion => vec![
                 KeyChord::new(KeyCode::Tab, KeyModifiers::NONE),
                 KeyChord::new(KeyCode::Char('y'), KeyModifiers::CONTROL),
@@ -818,6 +819,21 @@ mod tests {
         assert_eq!(
             Keymap::from_prefs_with_default(&slice[..], KeymapPreset::Standard).preset,
             KeymapPreset::Standard
+        );
+    }
+
+    #[test]
+    fn toggle_cards_defaults_to_ctrl_o() {
+        let km = Keymap::default();
+        assert_eq!(
+            BindableAction::ToggleCards.default_chords(),
+            vec![KeyChord::new(KeyCode::Char('o'), KeyModifiers::CONTROL)]
+        );
+        assert_eq!(km.display_for(BindableAction::ToggleCards), "Ctrl+O");
+        assert_eq!(km.canonical_for(BindableAction::ToggleCards), "ctrl+o");
+        assert_eq!(
+            km.match_write_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)),
+            Some(BindableAction::ToggleCards)
         );
     }
 }

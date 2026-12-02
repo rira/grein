@@ -337,7 +337,7 @@ Use `:bind <action> <chords>` or `/bind <action> <chords>` to bind one or more c
 | `worktree` | `ensure_worktree`, `wt` | `unbound` | Ensure thread worktree |
 | `command_palette` | `palette`, `cmd` | `unbound` | Open sidebar command palette |
 | `help` | `show_help` | `unbound` | Open help modal |
-| `toggle_cards` | `cards` | `unbound` | Toggle tool/shell cards |
+| `toggle_cards` | `cards` | `ctrl+o` | Toggle tool/shell cards |
 | `copy_reply` | `copy` | `unbound` | Copy last reply or terminal screen |
 | `quit` | `exit` | `unbound` | Quit Grein |
 | `accept_completion` | `complete`, `completion_accept` | `tab,ctrl+y` | Accept inline Composer completion |

@@ -205,19 +205,21 @@ impl App {
         ) {
             self.pending_g_prefix = false;
             if let Some(action) = self.keymap.match_write_key(key) {
-                let pty_alt_passthrough = self.active_pty_is_alt_screen()
-                    && matches!(
-                        action,
-                        BindableAction::ScrollUp
-                            | BindableAction::ScrollDown
-                            | BindableAction::PrevSibling
-                            | BindableAction::NextSibling
-                            | BindableAction::TreeUp
-                            | BindableAction::TreeDown
-                            | BindableAction::TreeParent
-                            | BindableAction::TreeChild
-                    );
-                if !pty_alt_passthrough {
+                let pty_passthrough = (self.focused_pane == FocusedPane::Terminal
+                    && action == BindableAction::ToggleCards)
+                    || (self.active_pty_is_alt_screen()
+                        && matches!(
+                            action,
+                            BindableAction::ScrollUp
+                                | BindableAction::ScrollDown
+                                | BindableAction::PrevSibling
+                                | BindableAction::NextSibling
+                                | BindableAction::TreeUp
+                                | BindableAction::TreeDown
+                                | BindableAction::TreeParent
+                                | BindableAction::TreeChild
+                        ));
+                if !pty_passthrough {
                     self.execute_bindable_action(action);
                     self.sync_focus_out();
                     return true;
