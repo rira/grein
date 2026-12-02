@@ -217,6 +217,7 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
             session_id: "s-mix".into(),
             tool_call_id: "tc-a".into(),
             name: "".into(),
+            title: None,
             status: "failed".into(),
             output: "".into(),
         })
@@ -227,6 +228,7 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
             session_id: "s-mix".into(),
             tool_call_id: "tc-unknown".into(),
             name: "".into(),
+            title: None,
             status: "completed".into(),
             output: "".into(),
         })

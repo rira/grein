@@ -1,6 +1,6 @@
 use super::protocol::{
-    AcpConfigOption, AcpInitializeResult, AcpPermissionOption, AcpSessionInfo, AcpUsage,
-    DriverEvent, JsonRpcNotification, JsonRpcRequest, StdioRunnerError,
+    AcpConfigOption, AcpInitializeResult, AcpPermissionOption, AcpPlanEntry, AcpSessionInfo,
+    AcpUsage, DriverEvent, JsonRpcNotification, JsonRpcRequest, StdioRunnerError,
 };
 
 pub(super) fn format_rpc_error(err: &serde_json::Value) -> String {
@@ -162,6 +162,38 @@ fn extract_tool_call_update_output(update: &serde_json::Value) -> String {
     String::new()
 }
 
+fn parse_plan_entries(update: &serde_json::Value) -> Vec<AcpPlanEntry> {
+    update
+        .get("entries")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let content = item
+                        .get("content")
+                        .or_else(|| item.get("title"))
+                        .and_then(|v| v.as_str())?
+                        .to_string();
+                    let status = item
+                        .get("status")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("pending")
+                        .to_string();
+                    let priority = item
+                        .get("priority")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    Some(AcpPlanEntry {
+                        content,
+                        status,
+                        priority,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(String, DriverEvent)> {
     if n.method != "session/update" {
         tracing::debug!("ignoring unmapped notification: {}", n.method);
@@ -208,8 +240,16 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
             session_id: session_id.clone(),
             tool_call_id: str_field(update, "toolCallId"),
             name: str_field(update, "name"),
+            title: update
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
             status: str_field(update, "status"),
             output: extract_tool_call_update_output(update),
+        },
+        "plan" => DriverEvent::PlanUpdate {
+            session_id: session_id.clone(),
+            entries: parse_plan_entries(update),
         },
         "session_info_update" => DriverEvent::SessionInfoUpdate {
             session_id: session_id.clone(),

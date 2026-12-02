@@ -279,6 +279,39 @@ pub struct AgentOptionsSnapshot {
     pub available_commands: Vec<AgentSlashCommand>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanEntryStatus {
+    #[default]
+    Pending,
+    InProgress,
+    Completed,
+    Skipped,
+    Failed,
+}
+
+impl PlanEntryStatus {
+    pub fn parse_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "pending" => Self::Pending,
+            "in_progress" | "inprogress" | "running" | "active" => Self::InProgress,
+            "completed" | "done" | "finished" | "success" => Self::Completed,
+            "skipped" | "skip" => Self::Skipped,
+            "failed" | "error" => Self::Failed,
+            _ => Self::Pending,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanEntry {
+    pub content: String,
+    #[serde(default)]
+    pub status: PlanEntryStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentMetaEntry {
     pub thread_id: String,
@@ -288,6 +321,8 @@ pub struct AgentMetaEntry {
     pub config_options: Vec<AgentConfigOption>,
     #[serde(default)]
     pub available_commands: Vec<AgentSlashCommand>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan_entries: Vec<PlanEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,6 +366,22 @@ pub enum EngineStreamEvent {
         tool_call_id: Option<String>,
         #[serde(default)]
         summary: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at_ms: Option<u64>,
+    },
+    ToolProgress {
+        thread_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<String>,
+        tool_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        updated_at_ms: Option<u64>,
     },
     ToolResult {
         thread_id: String,
@@ -340,6 +391,12 @@ pub enum EngineStreamEvent {
         tool_call_id: Option<String>,
         #[serde(default)]
         is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        completed_at_ms: Option<u64>,
+    },
+    PlanUpdated {
+        thread_id: String,
+        entries: Vec<PlanEntry>,
     },
     PermissionRequested {
         request_id: String,

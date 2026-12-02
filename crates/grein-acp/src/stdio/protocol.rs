@@ -182,6 +182,15 @@ pub struct AcpSlashCommand {
     pub description: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpPlanEntry {
+    pub content: String,
+    pub status: String,
+    #[serde(default)]
+    pub priority: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AcpSessionInfo {
     pub session_id: String,
@@ -224,8 +233,13 @@ pub enum DriverEvent {
         session_id: String,
         tool_call_id: String,
         name: String,
+        title: Option<String>,
         status: String,
         output: String,
+    },
+    PlanUpdate {
+        session_id: String,
+        entries: Vec<AcpPlanEntry>,
     },
     SessionInfoUpdate {
         session_id: String,

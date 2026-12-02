@@ -1004,6 +1004,7 @@ impl AgentDriver for StubAgentDriver {
                 session_id: session_id.to_string(),
                 tool_call_id: "sa-1".into(),
                 name: "invoke_subagent".into(),
+                title: None,
                 status: "completed".into(),
                 output: "finished".into(),
             },

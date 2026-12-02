@@ -525,6 +525,7 @@ async fn test_engine_client_port_hydrates_cached_options_commands_and_config_rpc
                     name: "compact".into(),
                     description: "Compact context".into(),
                 }],
+                plan_entries: Vec::new(),
             }])
         }
         async fn agent_options(&self, thread_id: &str) -> Result<AgentOptionsSnapshot, EngineError> {

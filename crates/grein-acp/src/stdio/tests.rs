@@ -225,6 +225,7 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
                 session_id: "s1".into(),
                 tool_call_id: "tc1".into(),
                 name: "read_file".into(),
+                title: None,
                 status: "completed".into(),
                 output: "file body".into(),
             }
@@ -245,6 +246,7 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
                 session_id: "s1".into(),
                 tool_call_id: "tc2".into(),
                 name: "run_command".into(),
+                title: None,
                 status: "completed".into(),
                 output: "stdout text".into(),
             }
@@ -622,6 +624,7 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 session_id: "s1".into(),
                 tool_call_id: "tc-content-text".into(),
                 name: "bash".into(),
+                title: None,
                 status: "completed".into(),
                 output: "direct content text".into(),
             }
@@ -642,6 +645,7 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 session_id: "s1".into(),
                 tool_call_id: "tc-nonstring-raw".into(),
                 name: "bash".into(),
+                title: None,
                 status: "completed".into(),
                 output: "{\"exitCode\":0}".into(),
             }
@@ -662,6 +666,7 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 session_id: "s1".into(),
                 tool_call_id: "tc-empty-raw-str".into(),
                 name: "bash".into(),
+                title: None,
                 status: "completed".into(),
                 output: String::new(),
             }
@@ -682,6 +687,7 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 session_id: "s1".into(),
                 tool_call_id: "tc-null-raw".into(),
                 name: "bash".into(),
+                title: None,
                 status: "completed".into(),
                 output: String::new(),
             }
@@ -757,5 +763,70 @@ fn formats_stderr_snippet_and_terminated_detail() {
             Some("error: unknown option '--acp'")
         ),
         "agent process closed its output (exit status 1): error: unknown option '--acp'"
+    );
+}
+
+#[test]
+fn parses_plan_update_and_tool_call_update_title() {
+    let make_notif = |update: serde_json::Value| JsonRpcNotification {
+        jsonrpc: "2.0".into(),
+        method: "session/update".into(),
+        params: Some(json!({ "sessionId": "s-plan", "update": update })),
+    };
+
+    assert_eq!(
+        translate_session_update(&make_notif(json!({
+            "sessionUpdate": "plan",
+            "entries": [
+                { "content": "Inspect DTOs", "status": "completed", "priority": "high" },
+                { "title": "Update parser", "status": "in_progress" },
+                { "content": "Run clippy" }
+            ]
+        }))),
+        Some((
+            "s-plan".into(),
+            DriverEvent::PlanUpdate {
+                session_id: "s-plan".into(),
+                entries: vec![
+                    AcpPlanEntry {
+                        content: "Inspect DTOs".into(),
+                        status: "completed".into(),
+                        priority: Some("high".into()),
+                    },
+                    AcpPlanEntry {
+                        content: "Update parser".into(),
+                        status: "in_progress".into(),
+                        priority: None,
+                    },
+                    AcpPlanEntry {
+                        content: "Run clippy".into(),
+                        status: "pending".into(),
+                        priority: None,
+                    },
+                ],
+            }
+        ))
+    );
+
+    assert_eq!(
+        translate_session_update(&make_notif(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "tc-prog",
+            "name": "run_command",
+            "title": "Running cargo test",
+            "status": "in_progress",
+            "content": [{ "type": "text", "text": "compiling..." }]
+        }))),
+        Some((
+            "s-plan".into(),
+            DriverEvent::ToolCallUpdate {
+                session_id: "s-plan".into(),
+                tool_call_id: "tc-prog".into(),
+                name: "run_command".into(),
+                title: Some("Running cargo test".into()),
+                status: "in_progress".into(),
+                output: "compiling...".into(),
+            }
+        ))
     );
 }

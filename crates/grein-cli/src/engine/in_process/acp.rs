@@ -382,6 +382,7 @@ impl InProcessEngine {
                 mode: s.mode.clone(),
                 config_options: s.config_options.clone(),
                 available_commands: s.available_commands.clone(),
+                plan_entries: Vec::new(),
             })
             .collect())
     }

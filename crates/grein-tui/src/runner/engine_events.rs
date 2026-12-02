@@ -186,6 +186,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             tool_name,
             tool_call_id,
             summary,
+            ..
         } => {
             app.thread_thoughts.remove(&thread_id);
             app.thread_turn_started_ms
@@ -218,6 +219,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             output,
             tool_call_id,
             is_error,
+            ..
         } => {
             app.thread_thoughts.remove(&thread_id);
             app.thread_active_tool.remove(&thread_id);
@@ -679,6 +681,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             };
             app.thread_statuses.insert(thread_id, status.to_string());
         }
+        TuiEngineEvent::PlanUpdated { .. } | TuiEngineEvent::ToolProgress { .. } => {}
         TuiEngineEvent::Error { message } => {
             let active = app.active_thread_id.clone();
             app.status_notice = Some(format!("Error: {message}"));

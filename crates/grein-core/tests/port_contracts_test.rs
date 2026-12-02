@@ -10,10 +10,10 @@ use grein_core::model::{
 use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo,
     AgentSlashCommand, EngineControlEvent, EngineStreamEvent, HydratedSession, HydratedThread,
-    HydratedTurn, PermissionDecisionPayload, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode,
-    PtyScreenSnapshot, SessionSnapshot, ShellCommandResult, SubagentSnapshot, SubagentStatus,
-    ThreadMeta, ThreadSummary, TranscriptEntry, TuiEngineEvent, TurnDispatchResult,
-    UserPreferencesSnapshot, WorktreeEntry,
+    HydratedTurn, PermissionDecisionPayload, PlanEntry, PlanEntryStatus, PtyCell, PtyColor,
+    PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SessionSnapshot, ShellCommandResult,
+    SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadSummary, TranscriptEntry, TuiEngineEvent,
+    TurnDispatchResult, UserPreferencesSnapshot, WorktreeEntry,
 };
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository, SettingsCodec};
 use grein_core::prefs::codec_for;
@@ -368,7 +368,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
     let snap_roundtrip: PtyScreenSnapshot = serde_json::from_str(&snap_json)?;
     assert_eq!(snap_roundtrip, full_snap);
 
-    // 3. EngineStreamEvent / TuiEngineEvent preserves externally-tagged wire format across all 23 variants
+    // 3. EngineStreamEvent / TuiEngineEvent preserves externally-tagged wire format across all 25 variants
     let config_opt = AgentConfigOption {
         id: "model".into(),
         name: "Model".into(),
@@ -430,6 +430,16 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             tool_name: "read".into(),
             tool_call_id: Some("tc-1".into()),
             summary: Some("file.rs".into()),
+            started_at_ms: Some(1000),
+        },
+        EngineStreamEvent::ToolProgress {
+            thread_id: "t-1".into(),
+            tool_call_id: Some("tc-1".into()),
+            tool_name: "read".into(),
+            status: Some("in_progress".into()),
+            summary: Some("Reading file.rs".into()),
+            output: Some("partial".into()),
+            updated_at_ms: Some(1500),
         },
         EngineStreamEvent::ToolResult {
             thread_id: "t-1".into(),
@@ -437,6 +447,15 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             output: "ok".into(),
             tool_call_id: Some("tc-1".into()),
             is_error: false,
+            completed_at_ms: Some(2000),
+        },
+        EngineStreamEvent::PlanUpdated {
+            thread_id: "t-1".into(),
+            entries: vec![PlanEntry {
+                content: "Step 1".into(),
+                status: PlanEntryStatus::InProgress,
+                priority: Some("high".into()),
+            }],
         },
         EngineStreamEvent::PermissionRequested {
             request_id: "req-1".into(),
@@ -517,7 +536,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             message: "boom".into(),
         },
     ];
-    assert_eq!(stream_events.len(), 23);
+    assert_eq!(stream_events.len(), 25);
 
     let turn_completed_val = serde_json::to_value(&stream_events[1])?;
     assert_eq!(
@@ -531,7 +550,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         assert_eq!(&decoded, ev);
     }
 
-    // Legacy missing-default fields on ToolInvoked, ToolResult, ThreadCustomNameUpdated
+    // Legacy missing-default fields on ToolInvoked, ToolResult, AgentMetaEntry, and PlanEntryStatus
     let legacy_tool_invoked: EngineStreamEvent =
         serde_json::from_str(r#"{"ToolInvoked":{"thread_id":"t","tool_name":"sh"}}"#)?;
     assert_eq!(
@@ -541,8 +560,44 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             tool_name: "sh".into(),
             tool_call_id: None,
             summary: None,
+            started_at_ms: None,
         }
     );
+    let legacy_tool_result: EngineStreamEvent =
+        serde_json::from_str(r#"{"ToolResult":{"thread_id":"t","tool_name":"sh","output":"done"}}"#)?;
+    assert_eq!(
+        legacy_tool_result,
+        EngineStreamEvent::ToolResult {
+            thread_id: "t".into(),
+            tool_name: "sh".into(),
+            output: "done".into(),
+            tool_call_id: None,
+            is_error: false,
+            completed_at_ms: None,
+        }
+    );
+    let legacy_agent_meta: AgentMetaEntry =
+        serde_json::from_str(r#"{"thread_id":"t","model":null,"mode":null}"#)?;
+    assert!(legacy_agent_meta.plan_entries.is_empty());
+
+    let legacy_plan_entry: PlanEntry = serde_json::from_str(r#"{"content":"Write tests"}"#)?;
+    assert_eq!(legacy_plan_entry.status, PlanEntryStatus::Pending);
+    assert_eq!(legacy_plan_entry.priority, None);
+
+    assert_eq!(PlanEntryStatus::parse_lossy("pending"), PlanEntryStatus::Pending);
+    assert_eq!(PlanEntryStatus::parse_lossy(" IN_PROGRESS "), PlanEntryStatus::InProgress);
+    assert_eq!(PlanEntryStatus::parse_lossy("inprogress"), PlanEntryStatus::InProgress);
+    assert_eq!(PlanEntryStatus::parse_lossy("running"), PlanEntryStatus::InProgress);
+    assert_eq!(PlanEntryStatus::parse_lossy("active"), PlanEntryStatus::InProgress);
+    assert_eq!(PlanEntryStatus::parse_lossy("Completed"), PlanEntryStatus::Completed);
+    assert_eq!(PlanEntryStatus::parse_lossy("done"), PlanEntryStatus::Completed);
+    assert_eq!(PlanEntryStatus::parse_lossy("finished"), PlanEntryStatus::Completed);
+    assert_eq!(PlanEntryStatus::parse_lossy("success"), PlanEntryStatus::Completed);
+    assert_eq!(PlanEntryStatus::parse_lossy("skipped"), PlanEntryStatus::Skipped);
+    assert_eq!(PlanEntryStatus::parse_lossy("skip"), PlanEntryStatus::Skipped);
+    assert_eq!(PlanEntryStatus::parse_lossy("failed"), PlanEntryStatus::Failed);
+    assert_eq!(PlanEntryStatus::parse_lossy("error"), PlanEntryStatus::Failed);
+    assert_eq!(PlanEntryStatus::parse_lossy("unknown"), PlanEntryStatus::Pending);
 
     // Remaining DTOs round-trip check
     let summary: ThreadSummary =
@@ -578,6 +633,11 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         mode: Some("code".into()),
         config_options: vec![config_opt],
         available_commands: vec![slash_cmd],
+        plan_entries: vec![PlanEntry {
+            content: "Verify DTOs".into(),
+            status: PlanEntryStatus::Completed,
+            priority: None,
+        }],
     };
     let hydrated_session = HydratedSession {
         active_thread_id: "t-1".into(),

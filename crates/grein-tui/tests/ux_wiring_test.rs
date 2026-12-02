@@ -312,6 +312,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
             tool_name: "read_file".to_string(),
             tool_call_id: Some("tc-1".to_string()),
             summary: Some("src/app.rs".to_string()),
+            started_at_ms: None,
         },
     );
     apply_engine_event(
@@ -321,6 +322,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
             tool_name: "read_file".to_string(),
             tool_call_id: Some("tc-2".to_string()),
             summary: Some("missing.rs".to_string()),
+            started_at_ms: None,
         },
     );
     apply_engine_event(
@@ -331,6 +333,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
             output: "l1\nl2\nl3\nl4\nl5\nl6".to_string(),
             tool_call_id: Some("tc-1".to_string()),
             is_error: false,
+            completed_at_ms: None,
         },
     );
     apply_engine_event(
@@ -341,6 +344,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
             output: "ENOENT".to_string(),
             tool_call_id: Some("tc-2".to_string()),
             is_error: true,
+            completed_at_ms: None,
         },
     );
 
@@ -410,6 +414,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
             tool_name: "grep".to_string(),
             tool_call_id: Some("p-1".to_string()),
             summary: Some("preview".to_string()),
+            started_at_ms: None,
         },
     );
     apply_engine_event(
@@ -420,6 +425,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
             output: "a\nb\nc\nd\ne".to_string(),
             tool_call_id: Some("p-1".to_string()),
             is_error: false,
+            completed_at_ms: None,
         },
     );
     app.set_focus(FocusedPane::Tree);

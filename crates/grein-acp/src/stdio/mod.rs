@@ -11,8 +11,8 @@ pub use driver::{AcpStdioDriver, StdioAgentDriverFactory};
 pub use process::{StdioProcessConfig, StdioProcessRunner};
 pub use protocol::{
     AcpConfigChoice, AcpConfigOption, AcpInitializeResult, AcpModeOption, AcpModelOption,
-    AcpPermissionOption, AcpSessionInfo, AcpSlashCommand, AcpSpawnConfig, AcpUsage, AgentDriver,
-    AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcError, JsonRpcMessage,
+    AcpPermissionOption, AcpPlanEntry, AcpSessionInfo, AcpSlashCommand, AcpSpawnConfig, AcpUsage,
+    AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcError, JsonRpcMessage,
     JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, StdioRunnerError,
 };
 

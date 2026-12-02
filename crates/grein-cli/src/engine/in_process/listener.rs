@@ -312,6 +312,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                 tool_call_id: (!tool_call_id.is_empty())
                                     .then(|| tool_call_id.clone()),
                                 summary,
+                                started_at_ms: None,
                             });
                             runtime.emit_tui(EngineStreamEvent::ToolActivityUpdated {
                                 thread_id: thread_id.clone(),
@@ -383,6 +384,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                     tool_call_id: (!tool_call_id.is_empty())
                                         .then(|| tool_call_id.clone()),
                                     is_error: is_failed,
+                                    completed_at_ms: None,
                                 });
                                 runtime.emit_tui(EngineStreamEvent::ToolActivityUpdated {
                                     thread_id: thread_id.clone(),
@@ -680,6 +682,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                 });
                             }
                         }
+                        DriverEvent::PlanUpdate { .. } => {}
                     }
                 }
                 _ = sleep_fut, if quiet_deadline.is_some() => {

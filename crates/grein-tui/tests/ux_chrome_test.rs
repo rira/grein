@@ -746,6 +746,7 @@ fn test_bottom_status_bar_minimal_composer_and_live_activity() {
             tool_name: "grep_search".to_string(),
             tool_call_id: None,
             summary: None,
+            started_at_ms: None,
         },
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -759,6 +760,7 @@ fn test_bottom_status_bar_minimal_composer_and_live_activity() {
             output: "ok".to_string(),
             tool_call_id: None,
             is_error: false,
+            completed_at_ms: None,
         },
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();

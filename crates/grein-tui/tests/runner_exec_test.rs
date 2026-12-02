@@ -527,6 +527,7 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
             tool_name: "read".to_string(),
             tool_call_id: None,
             summary: None,
+            started_at_ms: None,
         },
     );
     apply_engine_event(
@@ -537,6 +538,7 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
             output: "42 lines".to_string(),
             tool_call_id: None,
             is_error: false,
+            completed_at_ms: None,
         },
     );
     apply_engine_event(
