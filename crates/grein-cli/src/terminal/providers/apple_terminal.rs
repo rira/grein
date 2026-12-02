@@ -1,6 +1,9 @@
-use std::path::PathBuf;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use grein_tui::terminal::{TerminalEnv, TerminalKind};
+use plist::{Dictionary, Value};
 
 use crate::terminal::port::{
     ChangeAction, ConfigFsPort, InstallStatus, OsFamily, PlannedChange, RevertReceipt, SetupPlan,
@@ -13,6 +16,12 @@ use crate::terminal::providers::{
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AppleTerminalSetupProvider;
 
+const TERMINAL_DOMAIN: &str = "com.apple.Terminal";
+const PROCESS_RUNNING_GUIDANCE: &str = "Quit Terminal.app (Cmd+Q) before running --apply/--revert, or run from another terminal/SSH so Terminal.app does not overwrite profile caches on exit.";
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+// Optional human-importable `.terminal` XML snippet (uses `\033` because raw 0x1B is invalid in XML 1.0).
 const GREIN_TERMINAL_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -38,11 +47,12 @@ const GREIN_TERMINAL_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 "#;
 
+// Binary plist Shift+Arrow bindings require real raw 0x1B ESC bytes.
 const KEY_BINDINGS: [(&str, &str); 4] = [
-    ("$F700", "\\033[1;2A"),
-    ("$F701", "\\033[1;2B"),
-    ("$F702", "\\033[1;2D"),
-    ("$F703", "\\033[1;2C"),
+    ("$F700", "\x1b[1;2A"),
+    ("$F701", "\x1b[1;2B"),
+    ("$F702", "\x1b[1;2D"),
+    ("$F703", "\x1b[1;2C"),
 ];
 
 fn snippet_path(fs: &dyn ConfigFsPort) -> Result<PathBuf, TerminalSetupError> {
@@ -53,37 +63,256 @@ fn plist_path(fs: &dyn ConfigFsPort) -> Result<PathBuf, TerminalSetupError> {
     Ok(home_dir(fs)?.join("Library/Preferences/com.apple.Terminal.plist"))
 }
 
-fn read_default_profile(fs: &dyn ConfigFsPort) -> String {
-    fs.run_command("defaults", &["read", "com.apple.Terminal", "Default Window Settings"])
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Basic".to_string())
+fn temp_plist_path(label: &str) -> PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "grein-apple-terminal-{label}-{}-{seq}.plist",
+        std::process::id()
+    ))
 }
 
-fn defaults_show_bindings(fs: &dyn ConfigFsPort) -> Option<bool> {
-    let out = fs
-        .run_command("defaults", &["read", "com.apple.Terminal", "Window Settings"])
-        .ok()?;
-    let trimmed = out.trim();
-    if trimmed.is_empty() {
-        return None;
+fn resolve_target_profiles(fs: &dyn ConfigFsPort) -> Vec<String> {
+    let mut profiles = Vec::new();
+    for key in ["Default Window Settings", "Startup Window Settings"] {
+        if let Ok(out) = fs.run_command("defaults", &["read", TERMINAL_DOMAIN, key]) {
+            let name = out.trim();
+            if !name.is_empty() && !profiles.iter().any(|existing| existing == name) {
+                profiles.push(name.to_string());
+            }
+        }
     }
-    Some(
-        trimmed.contains("useOptionAsMetaKey = 1")
-            && trimmed.contains("F700")
-            && trimmed.contains("F701")
-            && trimmed.contains("F702")
-            && trimmed.contains("F703"),
-    )
+    if profiles.is_empty() {
+        profiles.push("Basic".to_string());
+    }
+    profiles
+}
+
+fn read_live_plist_bytes(
+    fs: &dyn ConfigFsPort,
+    plist: &Path,
+) -> Result<Option<Vec<u8>>, TerminalSetupError> {
+    let tmp_export = temp_plist_path("export");
+    let tmp_export_str = tmp_export.to_string_lossy().to_string();
+    let export_ok = fs
+        .run_command("defaults", &["export", TERMINAL_DOMAIN, &tmp_export_str])
+        .is_ok();
+    let exported = if export_ok {
+        fs.read_bytes(&tmp_export)?
+    } else {
+        None
+    };
+    let _ = fs.remove_file(&tmp_export);
+
+    if let Some(bytes) = exported.filter(|b| !b.is_empty()) {
+        return Ok(Some(bytes));
+    }
+    fs.read_bytes(plist)
+}
+
+fn commit_plist_via_defaults(
+    fs: &dyn ConfigFsPort,
+    bytes: &[u8],
+) -> Result<(), TerminalSetupError> {
+    let tmp_import = temp_plist_path("import");
+    let tmp_import_str = tmp_import.to_string_lossy().to_string();
+    fs.write_bytes_atomic(&tmp_import, bytes)?;
+    let res = fs.run_command("defaults", &["import", TERMINAL_DOMAIN, &tmp_import_str]);
+    let _ = fs.remove_file(&tmp_import);
+    res?;
+    Ok(())
+}
+
+fn parse_plist_value(bytes: &[u8], path: &Path) -> Result<Value, TerminalSetupError> {
+    Value::from_reader(Cursor::new(bytes)).map_err(|err| TerminalSetupError::InvalidConfig {
+        path: path.to_path_buf(),
+        message: err.to_string(),
+    })
+}
+
+fn serialize_plist_binary(value: &Value, path: &Path) -> Result<Vec<u8>, TerminalSetupError> {
+    let mut buf = Vec::new();
+    plist::to_writer_binary(&mut buf, value).map_err(|err| TerminalSetupError::InvalidConfig {
+        path: path.to_path_buf(),
+        message: err.to_string(),
+    })?;
+    Ok(buf)
+}
+
+fn profile_is_configured(root: &Dictionary, profile: &str) -> bool {
+    let Some(profile_dict) = root
+        .get("Window Settings")
+        .and_then(Value::as_dictionary)
+        .and_then(|ws| ws.get(profile))
+        .and_then(Value::as_dictionary)
+    else {
+        return false;
+    };
+
+    if profile_dict
+        .get("useOptionAsMetaKey")
+        .and_then(Value::as_boolean)
+        != Some(true)
+    {
+        return false;
+    }
+
+    let Some(keymap) = profile_dict
+        .get("keyMapBoundKeys")
+        .and_then(Value::as_dictionary)
+    else {
+        return false;
+    };
+
+    KEY_BINDINGS
+        .iter()
+        .all(|(key, expected)| keymap.get(key).and_then(Value::as_string) == Some(*expected))
+}
+
+fn profile_has_any_grein_binding(root: &Dictionary, profile: &str) -> bool {
+    let Some(keymap) = root
+        .get("Window Settings")
+        .and_then(Value::as_dictionary)
+        .and_then(|ws| ws.get(profile))
+        .and_then(Value::as_dictionary)
+        .and_then(|p| p.get("keyMapBoundKeys"))
+        .and_then(Value::as_dictionary)
+    else {
+        return false;
+    };
+
+    KEY_BINDINGS
+        .iter()
+        .any(|(key, expected)| keymap.get(key).and_then(Value::as_string) == Some(*expected))
+}
+
+fn inspect_plist_status(bytes: Option<&[u8]>, profiles: &[String]) -> (bool, bool) {
+    let Some(raw) = bytes.filter(|b| !b.is_empty()) else {
+        return (false, false);
+    };
+    let Ok(value) = Value::from_reader(Cursor::new(raw)) else {
+        return (false, false);
+    };
+    let Some(root) = value.as_dictionary() else {
+        return (false, false);
+    };
+
+    let all_ok = !profiles.is_empty()
+        && profiles
+            .iter()
+            .all(|profile| profile_is_configured(root, profile));
+    let any_partial = all_ok
+        || profiles
+            .iter()
+            .any(|profile| profile_has_any_grein_binding(root, profile));
+    (all_ok, any_partial)
+}
+
+fn ensure_child_dict<'a>(
+    parent: &'a mut Dictionary,
+    key: &str,
+    path: &Path,
+    changed: &mut bool,
+) -> Result<&'a mut Dictionary, TerminalSetupError> {
+    if !parent.contains_key(key) {
+        parent.insert(key.to_string(), Value::Dictionary(Dictionary::new()));
+        *changed = true;
+    }
+    parent
+        .get_mut(key)
+        .and_then(Value::as_dictionary_mut)
+        .ok_or_else(|| TerminalSetupError::InvalidConfig {
+            path: path.to_path_buf(),
+            message: format!("expected dictionary for `{key}`"),
+        })
+}
+
+fn patch_plist(
+    value: &mut Value,
+    profiles: &[String],
+    path: &Path,
+) -> Result<bool, TerminalSetupError> {
+    let root = value
+        .as_dictionary_mut()
+        .ok_or_else(|| TerminalSetupError::InvalidConfig {
+            path: path.to_path_buf(),
+            message: "expected top-level plist dictionary".to_string(),
+        })?;
+
+    let mut changed = false;
+    let window_settings = ensure_child_dict(root, "Window Settings", path, &mut changed)?;
+
+    for profile in profiles {
+        let profile_dict = ensure_child_dict(window_settings, profile, path, &mut changed)?;
+
+        if profile_dict
+            .get("useOptionAsMetaKey")
+            .and_then(Value::as_boolean)
+            != Some(true)
+        {
+            profile_dict.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
+            changed = true;
+        }
+
+        let keymap = ensure_child_dict(profile_dict, "keyMapBoundKeys", path, &mut changed)?;
+        for (key, seq) in KEY_BINDINGS {
+            if keymap.get(key).and_then(Value::as_string) != Some(seq) {
+                keymap.insert(key.to_string(), Value::String(seq.to_string()));
+                changed = true;
+            }
+        }
+    }
+
+    Ok(changed)
+}
+
+fn unpatch_plist(
+    value: &mut Value,
+    profiles: &[String],
+    path: &Path,
+) -> Result<bool, TerminalSetupError> {
+    let root = value
+        .as_dictionary_mut()
+        .ok_or_else(|| TerminalSetupError::InvalidConfig {
+            path: path.to_path_buf(),
+            message: "expected top-level plist dictionary".to_string(),
+        })?;
+
+    let Some(window_settings) = root
+        .get_mut("Window Settings")
+        .and_then(Value::as_dictionary_mut)
+    else {
+        return Ok(false);
+    };
+
+    let mut changed = false;
+    for profile in profiles {
+        let Some(profile_dict) = window_settings
+            .get_mut(profile)
+            .and_then(Value::as_dictionary_mut)
+        else {
+            continue;
+        };
+        let Some(keymap) = profile_dict
+            .get_mut("keyMapBoundKeys")
+            .and_then(Value::as_dictionary_mut)
+        else {
+            continue;
+        };
+        for (key, _) in KEY_BINDINGS {
+            if keymap.remove(key).is_some() {
+                changed = true;
+            }
+        }
+    }
+
+    Ok(changed)
 }
 
 fn running_terminal_warning(fs: &dyn ConfigFsPort) -> Option<String> {
     if fs.is_process_running("Terminal") {
-        Some(
-            "Terminal.app is currently running; quit Terminal.app before applying so cfprefsd does not clobber plist changes."
-                .to_string(),
-        )
+        Some(format!(
+            "Terminal.app is currently running (cfprefsd cache active). {PROCESS_RUNNING_GUIDANCE}"
+        ))
     } else {
         None
     }
@@ -123,13 +352,17 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         let plist = plist_path(fs)?;
         let snippet_content = fs.read_to_string(&snippet)?;
         let snippet_ok = snippet_content.as_deref() == Some(GREIN_TERMINAL_XML);
-        let defaults_ok = defaults_show_bindings(fs);
 
-        let install_status = match (snippet_ok, defaults_ok) {
-            (true, Some(false)) => InstallStatus::Partial,
-            (true, _) => InstallStatus::Configured,
-            (false, _) if snippet_content.is_some() => InstallStatus::Partial,
-            (false, _) => InstallStatus::NotConfigured,
+        let profiles = resolve_target_profiles(fs);
+        let plist_bytes = read_live_plist_bytes(fs, &plist)?;
+        let (plist_ok, plist_partial) = inspect_plist_status(plist_bytes.as_deref(), &profiles);
+
+        let install_status = if snippet_ok && plist_ok {
+            InstallStatus::Configured
+        } else if snippet_ok || plist_ok || snippet_content.is_some() || plist_partial {
+            InstallStatus::Partial
+        } else {
+            InstallStatus::NotConfigured
         };
 
         let mut notes = Vec::new();
@@ -166,12 +399,15 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         let status = self.detect_status(env, fs)?;
         let snippet = snippet_path(fs)?;
         let plist = plist_path(fs)?;
+        let profiles = resolve_target_profiles(fs);
+        let profiles_label = profiles.join(", ");
         let mut changes = Vec::new();
 
-        if fs.read_to_string(&snippet)?.as_deref() != Some(GREIN_TERMINAL_XML) {
+        let existing_snippet = fs.read_to_string(&snippet)?;
+        if existing_snippet.as_deref() != Some(GREIN_TERMINAL_XML) {
             changes.push(PlannedChange {
                 path: snippet,
-                action: if status.install_status == InstallStatus::NotConfigured {
+                action: if existing_snippet.is_none() {
                     ChangeAction::Create
                 } else {
                     ChangeAction::Update
@@ -181,16 +417,28 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
             });
         }
 
-        if status.install_status != InstallStatus::Configured {
+        let plist_bytes = read_live_plist_bytes(fs, &plist)?;
+        let (plist_ok, _) = inspect_plist_status(plist_bytes.as_deref(), &profiles);
+        if !plist_ok {
             changes.push(PlannedChange {
                 path: plist,
                 action: ChangeAction::Command,
-                summary: "Bind Shift+Arrows ($F700-$F703 -> \\033[1;2A..D) and enable useOptionAsMetaKey via defaults/PlistBuddy".to_string(),
-                snippet: "useOptionAsMetaKey=true; $F700=\\033[1;2A; $F701=\\033[1;2B; $F702=\\033[1;2D; $F703=\\033[1;2C".to_string(),
+                summary: format!(
+                    "Bind Shift+Arrows ($F700-$F703 -> ESC[1;2A..D) and enable useOptionAsMetaKey for Terminal.app profile(s): {profiles_label}"
+                ),
+                snippet: format!(
+                    "profiles=[{profiles_label}]; useOptionAsMetaKey=true; $F700=\\x1b[1;2A; $F701=\\x1b[1;2B; $F702=\\x1b[1;2D; $F703=\\x1b[1;2C"
+                ),
             });
         }
 
-        let warnings = running_terminal_warning(fs).into_iter().collect();
+        let mut warnings = Vec::new();
+        if let Some(warn) = running_terminal_warning(fs) {
+            warnings.push(warn);
+        }
+        warnings.push(format!(
+            "Target Apple Terminal profile(s): {profiles_label}"
+        ));
 
         Ok(SetupPlan {
             terminal: self.kind(),
@@ -225,8 +473,7 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         if fs.is_process_running("Terminal") {
             return Err(TerminalSetupError::ProcessRunning {
                 process: "Terminal".to_string(),
-                guidance: "Quit Terminal.app before applying so cfprefsd does not clobber plist changes."
-                    .to_string(),
+                guidance: PROCESS_RUNNING_GUIDANCE.to_string(),
             });
         }
 
@@ -248,47 +495,32 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         let mut changed_paths = Vec::new();
         let mut backup_paths = Vec::new();
 
-        ensure_backup_if_needed(fs, &plist, &mut backup_paths)?;
         if fs.read_to_string(&snippet)?.as_deref() != Some(GREIN_TERMINAL_XML) {
             ensure_backup_if_needed(fs, &snippet, &mut backup_paths)?;
             fs.write_atomic(&snippet, GREIN_TERMINAL_XML)?;
             changed_paths.push(snippet);
         }
 
-        let profile = read_default_profile(fs);
-        let plist_str = plist.to_string_lossy().to_string();
-        let mut warnings = Vec::new();
-        let option_cmd = format!("Set ':Window Settings:{profile}:useOptionAsMetaKey' true");
-        let add_option_cmd = format!("Add ':Window Settings:{profile}:useOptionAsMetaKey' bool true");
-        if fs
-            .run_command("/usr/libexec/PlistBuddy", &["-c", &option_cmd, &plist_str])
-            .is_err()
-        {
-            if let Err(err) =
-                fs.run_command("/usr/libexec/PlistBuddy", &["-c", &add_option_cmd, &plist_str])
-            {
-                warnings.push(format!(
-                    "Could not update useOptionAsMetaKey automatically ({err}); import grein.terminal manually."
-                ));
-            }
-        }
+        let profiles = resolve_target_profiles(fs);
+        let live_bytes = read_live_plist_bytes(fs, &plist)?;
+        let mut value = match live_bytes.as_deref() {
+            Some(bytes) if !bytes.is_empty() => parse_plist_value(bytes, &plist)?,
+            _ => Value::Dictionary(Dictionary::new()),
+        };
 
-        let ensure_keymap = format!("Add ':Window Settings:{profile}:keyMapBoundKeys' dict");
-        let _ = fs.run_command("/usr/libexec/PlistBuddy", &["-c", &ensure_keymap, &plist_str]);
-
-        for (key, seq) in KEY_BINDINGS {
-            let set_cmd = format!("Set ':Window Settings:{profile}:keyMapBoundKeys:{key}' '{seq}'");
-            if fs
-                .run_command("/usr/libexec/PlistBuddy", &["-c", &set_cmd, &plist_str])
-                .is_err()
-            {
-                let add_cmd =
-                    format!("Add ':Window Settings:{profile}:keyMapBoundKeys:{key}' string '{seq}'");
-                let _ =
-                    fs.run_command("/usr/libexec/PlistBuddy", &["-c", &add_cmd, &plist_str]);
+        if patch_plist(&mut value, &profiles, &plist)? {
+            let plist_backup = backup_path_for(&plist);
+            if fs.exists(&plist) && !fs.exists(&plist_backup) {
+                if let Some(orig_bytes) = fs.read_bytes(&plist)? {
+                    fs.write_bytes_atomic(&plist_backup, &orig_bytes)?;
+                    backup_paths.push(plist_backup);
+                }
             }
+
+            let encoded = serialize_plist_binary(&value, &plist)?;
+            commit_plist_via_defaults(fs, &encoded)?;
+            changed_paths.push(plist);
         }
-        let _ = fs.run_command("defaults", &["read", "com.apple.Terminal"]);
 
         let status_after = self.detect_status(env, fs)?.install_status;
         Ok(SetupReceipt {
@@ -297,7 +529,7 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
             status_after,
             changed_paths,
             backup_paths,
-            warnings,
+            warnings: Vec::new(),
             manual_steps: vec![
                 "Reopen Terminal.app to activate the updated keyboard bindings.".to_string(),
             ],
@@ -322,8 +554,7 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         if fs.is_process_running("Terminal") {
             return Err(TerminalSetupError::ProcessRunning {
                 process: "Terminal".to_string(),
-                guidance: "Quit Terminal.app before reverting so cfprefsd does not clobber the restored plist."
-                    .to_string(),
+                guidance: PROCESS_RUNNING_GUIDANCE.to_string(),
             });
         }
 
@@ -335,11 +566,21 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         let mut removed_paths = Vec::new();
 
         if fs.exists(&plist_backup) {
-            fs.copy_file(&plist_backup, &plist)?;
+            let backup_str = plist_backup.to_string_lossy().to_string();
+            fs.run_command("defaults", &["import", TERMINAL_DOMAIN, &backup_str])?;
             fs.remove_file(&plist_backup)?;
             restored_paths.push(plist);
             removed_paths.push(plist_backup);
-            let _ = fs.run_command("defaults", &["read", "com.apple.Terminal"]);
+        } else if let Some(live_bytes) = read_live_plist_bytes(fs, &plist)? {
+            if !live_bytes.is_empty() {
+                let profiles = resolve_target_profiles(fs);
+                let mut value = parse_plist_value(&live_bytes, &plist)?;
+                if unpatch_plist(&mut value, &profiles, &plist)? {
+                    let encoded = serialize_plist_binary(&value, &plist)?;
+                    commit_plist_via_defaults(fs, &encoded)?;
+                    restored_paths.push(plist);
+                }
+            }
         }
 
         let snippet_backup = backup_path_for(&snippet);

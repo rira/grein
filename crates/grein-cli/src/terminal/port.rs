@@ -134,7 +134,9 @@ pub trait ConfigFsPort: Send + Sync {
     fn os_family(&self) -> OsFamily;
     fn exists(&self, path: &Path) -> bool;
     fn read_to_string(&self, path: &Path) -> Result<Option<String>, TerminalSetupError>;
+    fn read_bytes(&self, path: &Path) -> Result<Option<Vec<u8>>, TerminalSetupError>;
     fn write_atomic(&self, path: &Path, content: &str) -> Result<(), TerminalSetupError>;
+    fn write_bytes_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), TerminalSetupError>;
     fn copy_file(&self, from: &Path, to: &Path) -> Result<(), TerminalSetupError>;
     fn remove_file(&self, path: &Path) -> Result<(), TerminalSetupError>;
     fn is_process_running(&self, name: &str) -> bool;

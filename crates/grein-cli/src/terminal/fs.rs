@@ -60,7 +60,19 @@ impl ConfigFsPort for RealConfigFs {
         }
     }
 
+    fn read_bytes(&self, path: &Path) -> Result<Option<Vec<u8>>, TerminalSetupError> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(map_io_err(path, err)),
+        }
+    }
+
     fn write_atomic(&self, path: &Path, content: &str) -> Result<(), TerminalSetupError> {
+        self.write_bytes_atomic(path, content.as_bytes())
+    }
+
+    fn write_bytes_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), TerminalSetupError> {
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -74,7 +86,7 @@ impl ConfigFsPort for RealConfigFs {
             .unwrap_or("config");
         let temp_path = parent.join(format!(".{file_name}.grein-tmp-{}-{seq}", std::process::id()));
 
-        if let Err(err) = std::fs::write(&temp_path, content) {
+        if let Err(err) = std::fs::write(&temp_path, bytes) {
             let _ = std::fs::remove_file(&temp_path);
             return Err(map_io_err(&temp_path, err));
         }
@@ -87,12 +99,11 @@ impl ConfigFsPort for RealConfigFs {
     }
 
     fn copy_file(&self, from: &Path, to: &Path) -> Result<(), TerminalSetupError> {
-        if let Some(parent) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|err| map_io_err(parent, err))?;
-        }
-        std::fs::copy(from, to)
-            .map(|_| ())
-            .map_err(|err| map_io_err(to, err))
+        let bytes = self.read_bytes(from)?.ok_or_else(|| TerminalSetupError::Io {
+            path: from.to_path_buf(),
+            message: "source file not found".to_string(),
+        })?;
+        self.write_bytes_atomic(to, &bytes)
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), TerminalSetupError> {
@@ -106,10 +117,17 @@ impl ConfigFsPort for RealConfigFs {
     fn is_process_running(&self, name: &str) -> bool {
         #[cfg(unix)]
         {
-            Command::new("pgrep")
-                .args(["-x", name])
-                .output()
-                .is_ok_and(|out| out.status.success())
+            let user = std::env::var("USER")
+                .ok()
+                .map(|u| u.trim().to_string())
+                .filter(|u| !u.is_empty());
+            let mut cmd = Command::new("pgrep");
+            if let Some(user) = user.as_deref() {
+                cmd.args(["-u", user, "-x", name]);
+            } else {
+                cmd.args(["-x", name]);
+            }
+            cmd.output().is_ok_and(|out| out.status.success())
         }
         #[cfg(not(unix))]
         {

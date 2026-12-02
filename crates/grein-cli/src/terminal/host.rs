@@ -107,8 +107,11 @@ fn detect_active_terminal_kind(
     registry: Option<&TerminalRegistry>,
 ) -> TerminalKind {
     if let Some(raw) = env.grein_terminal_override.as_deref() {
-        if let Ok(kind) = TerminalKind::from_str(raw) {
-            return kind;
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            if let Ok(kind) = TerminalKind::from_str(trimmed) {
+                return kind;
+            }
         }
     }
 

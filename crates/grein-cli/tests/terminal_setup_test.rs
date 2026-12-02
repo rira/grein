@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -9,13 +10,15 @@ use grein_cli::terminal::port::{
 use grein_cli::terminal::providers::default_providers;
 use grein_cli::terminal::TerminalSetupHost;
 use grein_tui::terminal::{TerminalEnv, TerminalKind};
+use plist::{Dictionary, Value};
 
 #[derive(Debug, Default)]
 struct FsState {
-    files: BTreeMap<PathBuf, String>,
+    files: BTreeMap<PathBuf, Vec<u8>>,
     running_processes: BTreeSet<String>,
     recorded_commands: Vec<(String, Vec<String>)>,
     command_outputs: BTreeMap<(String, Vec<String>), String>,
+    fail_defaults_export: bool,
 }
 
 struct InMemoryConfigFs {
@@ -40,10 +43,27 @@ impl InMemoryConfigFs {
             .lock()
             .expect("lock")
             .files
-            .insert(PathBuf::from(path), content.to_string());
+            .insert(PathBuf::from(path), content.as_bytes().to_vec());
+    }
+
+    fn seed_bytes(&self, path: &str, bytes: &[u8]) {
+        self.state
+            .lock()
+            .expect("lock")
+            .files
+            .insert(PathBuf::from(path), bytes.to_vec());
     }
 
     fn read_file(&self, path: &str) -> Option<String> {
+        self.state
+            .lock()
+            .expect("lock")
+            .files
+            .get(Path::new(path))
+            .and_then(|bytes| String::from_utf8(bytes.clone()).ok())
+    }
+
+    fn read_bytes_file(&self, path: &str) -> Option<Vec<u8>> {
         self.state
             .lock()
             .expect("lock")
@@ -69,8 +89,18 @@ impl InMemoryConfigFs {
         }
     }
 
+    fn set_fail_defaults_export(&self, fail: bool) {
+        self.state.lock().expect("lock").fail_defaults_export = fail;
+    }
+
     fn recorded_commands(&self) -> Vec<(String, Vec<String>)> {
         self.state.lock().expect("lock").recorded_commands.clone()
+    }
+
+    fn terminal_plist_path(&self) -> Option<PathBuf> {
+        self.home
+            .as_ref()
+            .map(|h| h.join("Library/Preferences/com.apple.Terminal.plist"))
     }
 }
 
@@ -92,15 +122,32 @@ impl ConfigFsPort for InMemoryConfigFs {
     }
 
     fn read_to_string(&self, path: &Path) -> Result<Option<String>, TerminalSetupError> {
+        let maybe_bytes = self.state.lock().expect("lock").files.get(path).cloned();
+        match maybe_bytes {
+            None => Ok(None),
+            Some(bytes) => String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|err| TerminalSetupError::Io {
+                    path: path.to_path_buf(),
+                    message: err.to_string(),
+                }),
+        }
+    }
+
+    fn read_bytes(&self, path: &Path) -> Result<Option<Vec<u8>>, TerminalSetupError> {
         Ok(self.state.lock().expect("lock").files.get(path).cloned())
     }
 
     fn write_atomic(&self, path: &Path, content: &str) -> Result<(), TerminalSetupError> {
+        self.write_bytes_atomic(path, content.as_bytes())
+    }
+
+    fn write_bytes_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), TerminalSetupError> {
         self.state
             .lock()
             .expect("lock")
             .files
-            .insert(path.to_path_buf(), content.to_string());
+            .insert(path.to_path_buf(), bytes.to_vec());
         Ok(())
     }
 
@@ -137,12 +184,101 @@ impl ConfigFsPort for InMemoryConfigFs {
         guard
             .recorded_commands
             .push((program.to_string(), args_vec.clone()));
-        Ok(guard
-            .command_outputs
-            .get(&(program.to_string(), args_vec))
-            .cloned()
-            .unwrap_or_default())
+
+        if let Some(out) = guard.command_outputs.get(&(program.to_string(), args_vec.clone())) {
+            return Ok(out.clone());
+        }
+
+        if program == "defaults" {
+            let plist_path = self.terminal_plist_path().ok_or_else(|| {
+                TerminalSetupError::CommandFailed {
+                    program: program.to_string(),
+                    message: "missing HOME".to_string(),
+                }
+            })?;
+
+            match args {
+                ["read", "com.apple.Terminal", key] => {
+                    let bytes = guard.files.get(&plist_path).ok_or_else(|| {
+                        TerminalSetupError::CommandFailed {
+                            program: program.to_string(),
+                            message: "domain does not exist".to_string(),
+                        }
+                    })?;
+                    let value = Value::from_reader(Cursor::new(bytes)).map_err(|err| {
+                        TerminalSetupError::CommandFailed {
+                            program: program.to_string(),
+                            message: err.to_string(),
+                        }
+                    })?;
+                    let str_val = value
+                        .as_dictionary()
+                        .and_then(|d| d.get(key))
+                        .and_then(Value::as_string)
+                        .ok_or_else(|| TerminalSetupError::CommandFailed {
+                            program: program.to_string(),
+                            message: format!("key `{key}` does not exist"),
+                        })?;
+                    return Ok(format!("{str_val}\n"));
+                }
+                ["export", "com.apple.Terminal", out_path] => {
+                    if guard.fail_defaults_export {
+                        return Err(TerminalSetupError::CommandFailed {
+                            program: program.to_string(),
+                            message: "simulated export failure".to_string(),
+                        });
+                    }
+                    let bytes = guard.files.get(&plist_path).cloned().ok_or_else(|| {
+                        TerminalSetupError::CommandFailed {
+                            program: program.to_string(),
+                            message: "domain does not exist".to_string(),
+                        }
+                    })?;
+                    guard.files.insert(PathBuf::from(out_path), bytes);
+                    return Ok(String::new());
+                }
+                ["import", "com.apple.Terminal", in_path] => {
+                    let bytes =
+                        guard
+                            .files
+                            .get(Path::new(in_path))
+                            .cloned()
+                            .ok_or_else(|| TerminalSetupError::CommandFailed {
+                                program: program.to_string(),
+                                message: format!("import file missing: {in_path}"),
+                            })?;
+                    let value = Value::from_reader(Cursor::new(&bytes)).map_err(|err| {
+                        TerminalSetupError::CommandFailed {
+                            program: program.to_string(),
+                            message: err.to_string(),
+                        }
+                    })?;
+                    let mut encoded = Vec::new();
+                    plist::to_writer_binary(&mut encoded, &value).map_err(|err| {
+                        TerminalSetupError::CommandFailed {
+                            program: program.to_string(),
+                            message: err.to_string(),
+                        }
+                    })?;
+                    guard.files.insert(plist_path, encoded);
+                    return Ok(String::new());
+                }
+                _ => {}
+            }
+        }
+
+        Ok(String::new())
     }
+}
+
+fn encode_binary_plist(value: &Value) -> Vec<u8> {
+    let mut buf = Vec::new();
+    plist::to_writer_binary(&mut buf, value).expect("encode binary1 plist");
+    buf
+}
+
+fn decode_plist(bytes: &[u8]) -> Value {
+    Value::from_reader(Cursor::new(bytes)).expect("decode plist")
 }
 
 fn make_host(fs: Arc<InMemoryConfigFs>) -> TerminalSetupHost {
@@ -152,7 +288,25 @@ fn make_host(fs: Arc<InMemoryConfigFs>) -> TerminalSetupHost {
 #[test]
 fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     let fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
-    fs.seed_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist", "ORIGINAL_PLIST");
+    let mut basic_profile = Dictionary::new();
+    basic_profile.insert("Font".to_string(), Value::Data(vec![0xde, 0xad, 0xbe, 0xef]));
+    let mut window_settings = Dictionary::new();
+    window_settings.insert("Basic".to_string(), Value::Dictionary(basic_profile));
+    let mut root = Dictionary::new();
+    root.insert(
+        "Default Window Settings".to_string(),
+        Value::String("Basic".to_string()),
+    );
+    root.insert(
+        "Window Settings".to_string(),
+        Value::Dictionary(window_settings),
+    );
+    let original_bytes = encode_binary_plist(&Value::Dictionary(root));
+    fs.seed_bytes(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        &original_bytes,
+    );
+
     let host = make_host(Arc::clone(&fs));
     let env = TerminalEnv::default().with_term_program("Apple_Terminal");
 
@@ -161,6 +315,11 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     assert_eq!(plan.status_before, InstallStatus::NotConfigured);
     assert!(!plan.changes.is_empty());
     assert!(plan.warnings.iter().any(|w| w.contains("cfprefsd")));
+    assert!(plan.warnings.iter().any(|w| w.contains("Basic")));
+    assert!(plan
+        .changes
+        .iter()
+        .any(|c| c.summary.contains("Basic") && !c.summary.contains("PlistBuddy")));
 
     let guard_err = host
         .apply("apple-terminal", &env)
@@ -171,7 +330,15 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     let receipt = host.apply("apple-terminal", &env).expect("apply");
     assert!(receipt.applied);
     assert_eq!(receipt.status_after, InstallStatus::Configured);
+    assert!(receipt
+        .changed_paths
+        .contains(&PathBuf::from("/Users/alice/Library/Preferences/com.apple.Terminal.plist")));
     assert!(fs.has_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist.grein.bak"));
+    assert_eq!(
+        fs.read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist.grein.bak")
+            .as_deref(),
+        Some(original_bytes.as_slice())
+    );
 
     let snippet = fs
         .read_file("/Users/alice/.config/grein/apple-terminal/grein.terminal")
@@ -182,12 +349,54 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     assert!(snippet.contains("$F703"));
     assert!(snippet.contains("\\033[1;2C"));
 
+    let patched_bytes = fs
+        .read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
+        .expect("plist bytes");
+    assert!(patched_bytes.starts_with(b"bplist00"));
+    let patched = decode_plist(&patched_bytes);
+    let basic = patched
+        .as_dictionary()
+        .and_then(|d| d.get("Window Settings"))
+        .and_then(Value::as_dictionary)
+        .and_then(|ws| ws.get("Basic"))
+        .and_then(Value::as_dictionary)
+        .expect("Basic profile");
+    assert_eq!(
+        basic.get("useOptionAsMetaKey").and_then(Value::as_boolean),
+        Some(true)
+    );
+    assert_eq!(
+        basic.get("Font").and_then(Value::as_data),
+        Some([0xde, 0xad, 0xbe, 0xef].as_slice())
+    );
+    let keymap = basic
+        .get("keyMapBoundKeys")
+        .and_then(Value::as_dictionary)
+        .expect("keyMapBoundKeys");
+    assert_eq!(
+        keymap.get("$F700").and_then(Value::as_string),
+        Some("\x1b[1;2A")
+    );
+    assert_eq!(
+        keymap.get("$F701").and_then(Value::as_string),
+        Some("\x1b[1;2B")
+    );
+    assert_eq!(
+        keymap.get("$F702").and_then(Value::as_string),
+        Some("\x1b[1;2D")
+    );
+    assert_eq!(
+        keymap.get("$F703").and_then(Value::as_string),
+        Some("\x1b[1;2C")
+    );
+
     let cmds = fs.recorded_commands();
     assert!(cmds.iter().any(|(prog, _)| prog == "defaults"));
-    assert!(cmds.iter().any(|(prog, _)| prog.contains("PlistBuddy")));
+    assert!(!cmds.iter().any(|(prog, _)| prog.contains("PlistBuddy")));
 
     let second = host.apply("apple-terminal", &env).expect("second apply");
     assert!(!second.applied);
+    assert!(second.changed_paths.is_empty());
     assert_eq!(second.status_after, InstallStatus::Configured);
 
     let revert = host.revert("apple-terminal", &env).expect("revert");
@@ -195,10 +404,349 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     assert!(!fs.has_file("/Users/alice/.config/grein/apple-terminal/grein.terminal"));
     assert!(!fs.has_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist.grein.bak"));
     assert_eq!(
-        fs.read_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
+        fs.read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
             .as_deref(),
-        Some("ORIGINAL_PLIST")
+        Some(original_bytes.as_slice())
     );
+}
+
+#[test]
+fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blobs() {
+    let fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+
+    let font_pro = vec![0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x01, 0x02];
+    let color_pro = vec![0xaa, 0xbb, 0xcc, 0xdd];
+    let font_homebrew = vec![0x11, 0x22, 0x33, 0x44];
+
+    let mut pro_keymap = Dictionary::new();
+    pro_keymap.insert("$F704".to_string(), Value::String("custom-f1".to_string()));
+    let mut pro = Dictionary::new();
+    pro.insert("Font".to_string(), Value::Data(font_pro.clone()));
+    pro.insert("BackgroundColor".to_string(), Value::Data(color_pro.clone()));
+    pro.insert("CursorType".to_string(), Value::Integer(1.into()));
+    pro.insert("keyMapBoundKeys".to_string(), Value::Dictionary(pro_keymap));
+
+    let mut homebrew = Dictionary::new();
+    homebrew.insert("Font".to_string(), Value::Data(font_homebrew.clone()));
+
+    let mut basic = Dictionary::new();
+    basic.insert("CursorBlink".to_string(), Value::Boolean(true));
+
+    let mut window_settings = Dictionary::new();
+    window_settings.insert("Pro".to_string(), Value::Dictionary(pro));
+    window_settings.insert("Homebrew".to_string(), Value::Dictionary(homebrew));
+    window_settings.insert("Basic".to_string(), Value::Dictionary(basic));
+
+    let mut root = Dictionary::new();
+    root.insert(
+        "Default Window Settings".to_string(),
+        Value::String("Pro".to_string()),
+    );
+    root.insert(
+        "Startup Window Settings".to_string(),
+        Value::String("Homebrew".to_string()),
+    );
+    root.insert(
+        "Window Settings".to_string(),
+        Value::Dictionary(window_settings),
+    );
+
+    fs.seed_bytes(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        &encode_binary_plist(&Value::Dictionary(root)),
+    );
+
+    let host = make_host(Arc::clone(&fs));
+    let env = TerminalEnv::default().with_term_program("Apple_Terminal");
+
+    let plan = host.plan("apple-terminal", &env).expect("plan");
+    assert!(plan
+        .warnings
+        .iter()
+        .any(|w| w.contains("Pro") && w.contains("Homebrew")));
+    assert!(plan
+        .changes
+        .iter()
+        .any(|c| c.summary.contains("Pro") && c.summary.contains("Homebrew")));
+
+    let receipt = host.apply("apple-terminal", &env).expect("apply");
+    assert!(receipt.applied);
+    assert_eq!(receipt.status_after, InstallStatus::Configured);
+
+    let plist_bytes = fs
+        .read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
+        .expect("plist bytes");
+    let decoded = decode_plist(&plist_bytes);
+    let ws = decoded
+        .as_dictionary()
+        .and_then(|d| d.get("Window Settings"))
+        .and_then(Value::as_dictionary)
+        .expect("Window Settings");
+
+    for profile_name in ["Pro", "Homebrew"] {
+        let profile = ws
+            .get(profile_name)
+            .and_then(Value::as_dictionary)
+            .expect(profile_name);
+        assert_eq!(
+            profile.get("useOptionAsMetaKey").and_then(Value::as_boolean),
+            Some(true)
+        );
+        let keymap = profile
+            .get("keyMapBoundKeys")
+            .and_then(Value::as_dictionary)
+            .expect("keymap");
+        for (key, expected) in [
+            ("$F700", "\x1b[1;2A"),
+            ("$F701", "\x1b[1;2B"),
+            ("$F702", "\x1b[1;2D"),
+            ("$F703", "\x1b[1;2C"),
+        ] {
+            let val = keymap.get(key).and_then(Value::as_string).expect(key);
+            assert_eq!(val, expected);
+            assert_eq!(val.as_bytes()[0], 0x1b);
+            assert!(!val.contains("\\033"));
+            assert!(!val.contains('\''));
+        }
+    }
+
+    let pro_after = ws.get("Pro").and_then(Value::as_dictionary).expect("Pro");
+    assert_eq!(
+        pro_after.get("Font").and_then(Value::as_data),
+        Some(font_pro.as_slice())
+    );
+    assert_eq!(
+        pro_after.get("BackgroundColor").and_then(Value::as_data),
+        Some(color_pro.as_slice())
+    );
+    assert_eq!(
+        pro_after
+            .get("keyMapBoundKeys")
+            .and_then(Value::as_dictionary)
+            .and_then(|k| k.get("$F704"))
+            .and_then(Value::as_string),
+        Some("custom-f1")
+    );
+
+    let homebrew_after = ws
+        .get("Homebrew")
+        .and_then(Value::as_dictionary)
+        .expect("Homebrew");
+    assert_eq!(
+        homebrew_after.get("Font").and_then(Value::as_data),
+        Some(font_homebrew.as_slice())
+    );
+
+    let basic_after = ws
+        .get("Basic")
+        .and_then(Value::as_dictionary)
+        .expect("Basic");
+    assert!(basic_after.get("useOptionAsMetaKey").is_none());
+    assert!(basic_after.get("keyMapBoundKeys").is_none());
+}
+
+#[test]
+fn test_apple_terminal_rejects_bare_f700_escaped_strings_and_missing_plist() {
+    let env = TerminalEnv::default().with_term_program("Apple_Terminal");
+
+    // 1. Missing plist + failed defaults export must not report Configured
+    let fs_missing = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+    fs_missing.set_fail_defaults_export(true);
+    let host_missing = make_host(Arc::clone(&fs_missing));
+    let statuses = host_missing.status(&env).expect("status");
+    let apple = statuses
+        .iter()
+        .find(|e| e.kind == TerminalKind::AppleTerminal)
+        .expect("apple");
+    assert_eq!(apple.install_status, InstallStatus::NotConfigured);
+
+    // Even if snippet exists, missing/failed plist must stay Partial, never Configured
+    let fs_snippet_only = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+    fs_snippet_only.set_fail_defaults_export(true);
+    let host_snippet = make_host(Arc::clone(&fs_snippet_only));
+    let plan = host_snippet.plan("apple-terminal", &env).expect("plan");
+    assert_eq!(plan.status_before, InstallStatus::NotConfigured);
+    let receipt = host_snippet.apply("apple-terminal", &env).expect("apply");
+    assert_eq!(receipt.status_after, InstallStatus::Configured);
+
+    // Now simulate failed defaults export AND remove plist file -> Partial
+    fs_snippet_only.set_fail_defaults_export(true);
+    fs_snippet_only
+        .remove_file(Path::new(
+            "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        ))
+        .expect("remove");
+    let partial_status = host_snippet
+        .status(&env)
+        .expect("status")
+        .into_iter()
+        .find(|e| e.kind == TerminalKind::AppleTerminal)
+        .expect("apple");
+    assert_eq!(partial_status.install_status, InstallStatus::Partial);
+
+    // 2. Bare F700 (missing `$`) in binary plist must NOT be Configured
+    let fs_bare = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+    let mut bare_keymap = Dictionary::new();
+    bare_keymap.insert("F700".to_string(), Value::String("\x1b[1;2A".to_string()));
+    bare_keymap.insert("F701".to_string(), Value::String("\x1b[1;2B".to_string()));
+    bare_keymap.insert("F702".to_string(), Value::String("\x1b[1;2D".to_string()));
+    bare_keymap.insert("F703".to_string(), Value::String("\x1b[1;2C".to_string()));
+    let mut basic = Dictionary::new();
+    basic.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
+    basic.insert("keyMapBoundKeys".to_string(), Value::Dictionary(bare_keymap));
+    let mut ws = Dictionary::new();
+    ws.insert("Basic".to_string(), Value::Dictionary(basic));
+    let mut root = Dictionary::new();
+    root.insert("Window Settings".to_string(), Value::Dictionary(ws));
+    fs_bare.seed_bytes(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        &encode_binary_plist(&Value::Dictionary(root)),
+    );
+    let host_bare = make_host(Arc::clone(&fs_bare));
+    let bare_status = host_bare
+        .status(&env)
+        .expect("status")
+        .into_iter()
+        .find(|e| e.kind == TerminalKind::AppleTerminal)
+        .expect("apple");
+    assert_eq!(bare_status.install_status, InstallStatus::NotConfigured);
+
+    // 3. Literal `\\033[1;2A` in binary plist (old broken format) must NOT be Configured
+    let fs_escaped = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+    let mut esc_keymap = Dictionary::new();
+    esc_keymap.insert("$F700".to_string(), Value::String("\\033[1;2A".to_string()));
+    esc_keymap.insert("$F701".to_string(), Value::String("\\033[1;2B".to_string()));
+    esc_keymap.insert("$F702".to_string(), Value::String("\\033[1;2D".to_string()));
+    esc_keymap.insert("$F703".to_string(), Value::String("\\033[1;2C".to_string()));
+    let mut basic_esc = Dictionary::new();
+    basic_esc.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
+    basic_esc.insert(
+        "keyMapBoundKeys".to_string(),
+        Value::Dictionary(esc_keymap),
+    );
+    let mut ws_esc = Dictionary::new();
+    ws_esc.insert("Basic".to_string(), Value::Dictionary(basic_esc));
+    let mut root_esc = Dictionary::new();
+    root_esc.insert("Window Settings".to_string(), Value::Dictionary(ws_esc));
+    fs_escaped.seed_bytes(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        &encode_binary_plist(&Value::Dictionary(root_esc)),
+    );
+    let host_esc = make_host(Arc::clone(&fs_escaped));
+    let esc_status = host_esc
+        .status(&env)
+        .expect("status")
+        .into_iter()
+        .find(|e| e.kind == TerminalKind::AppleTerminal)
+        .expect("apple");
+    assert_eq!(esc_status.install_status, InstallStatus::NotConfigured);
+}
+
+#[test]
+fn test_apple_terminal_revert_without_backup_surgically_removes_grein_keys() {
+    let fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+
+    let mut keymap = Dictionary::new();
+    keymap.insert("$F700".to_string(), Value::String("\x1b[1;2A".to_string()));
+    keymap.insert("$F701".to_string(), Value::String("\x1b[1;2B".to_string()));
+    keymap.insert("$F702".to_string(), Value::String("\x1b[1;2D".to_string()));
+    keymap.insert("$F703".to_string(), Value::String("\x1b[1;2C".to_string()));
+    keymap.insert("$F704".to_string(), Value::String("keep-me".to_string()));
+
+    let mut pro = Dictionary::new();
+    pro.insert("Font".to_string(), Value::Data(vec![1, 2, 3, 4]));
+    pro.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
+    pro.insert("keyMapBoundKeys".to_string(), Value::Dictionary(keymap));
+
+    let mut ws = Dictionary::new();
+    ws.insert("Pro".to_string(), Value::Dictionary(pro));
+    let mut root = Dictionary::new();
+    root.insert(
+        "Default Window Settings".to_string(),
+        Value::String("Pro".to_string()),
+    );
+    root.insert("Window Settings".to_string(), Value::Dictionary(ws));
+
+    fs.seed_bytes(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        &encode_binary_plist(&Value::Dictionary(root)),
+    );
+
+    let host = make_host(Arc::clone(&fs));
+    let env = TerminalEnv::default().with_term_program("Apple_Terminal");
+
+    let revert = host.revert("apple-terminal", &env).expect("revert");
+    assert!(revert.reverted);
+    assert!(revert
+        .restored_paths
+        .contains(&PathBuf::from("/Users/alice/Library/Preferences/com.apple.Terminal.plist")));
+
+    let after_bytes = fs
+        .read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
+        .expect("plist after revert");
+    assert!(after_bytes.starts_with(b"bplist00"));
+    let decoded = decode_plist(&after_bytes);
+    let pro_after = decoded
+        .as_dictionary()
+        .and_then(|d| d.get("Window Settings"))
+        .and_then(Value::as_dictionary)
+        .and_then(|ws| ws.get("Pro"))
+        .and_then(Value::as_dictionary)
+        .expect("Pro");
+    assert_eq!(
+        pro_after.get("Font").and_then(Value::as_data),
+        Some([1, 2, 3, 4].as_slice())
+    );
+    let keymap_after = pro_after
+        .get("keyMapBoundKeys")
+        .and_then(Value::as_dictionary)
+        .expect("keymap");
+    assert!(keymap_after.get("$F700").is_none());
+    assert!(keymap_after.get("$F701").is_none());
+    assert!(keymap_after.get("$F702").is_none());
+    assert!(keymap_after.get("$F703").is_none());
+    assert_eq!(
+        keymap_after.get("$F704").and_then(Value::as_string),
+        Some("keep-me")
+    );
+}
+
+#[test]
+fn test_host_trims_grein_terminal_override() {
+    let fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+    let host = make_host(fs);
+    let env = TerminalEnv {
+        grein_terminal_override: Some("  apple-terminal \n".to_string()),
+        ..TerminalEnv::default()
+    };
+    assert_eq!(host.active_terminal(&env), TerminalKind::AppleTerminal);
+}
+
+#[test]
+fn test_real_config_fs_atomic_bytes_and_process_check() {
+    use grein_cli::terminal::fs::RealConfigFs;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let fs = RealConfigFs::new();
+
+    let nested = temp.path().join("nested/dir/sample.plist");
+    assert_eq!(fs.read_bytes(&nested).expect("read missing"), None);
+
+    let payload = b"bplist00\x00\x01\x1b[1;2A\xff";
+    fs.write_bytes_atomic(&nested, payload).expect("write_bytes_atomic");
+    assert_eq!(
+        fs.read_bytes(&nested).expect("read written").as_deref(),
+        Some(payload.as_slice())
+    );
+
+    let copied = temp.path().join("backup/sample.plist.bak");
+    fs.copy_file(&nested, &copied).expect("copy_file");
+    assert_eq!(
+        fs.read_bytes(&copied).expect("read copied").as_deref(),
+        Some(payload.as_slice())
+    );
+
+    assert!(!fs.is_process_running("grein-definitely-not-running-xyz-999"));
 }
 
 #[test]
