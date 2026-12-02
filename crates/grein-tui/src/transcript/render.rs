@@ -94,14 +94,22 @@ pub(super) fn render_block(block: &TranscriptBlock, width: usize, out: &mut Vec<
             completed,
             is_error,
             collapsed,
+            started_at_ms,
+            completed_at_ms,
+            live_status,
             ..
         } => render_tool_call(
-            tool_name,
-            summary.as_deref(),
-            output,
-            *completed,
-            *is_error,
-            *collapsed,
+            ToolCallView {
+                tool_name,
+                summary: summary.as_deref(),
+                output,
+                completed: *completed,
+                is_error: *is_error,
+                collapsed: *collapsed,
+                started_at_ms: *started_at_ms,
+                completed_at_ms: *completed_at_ms,
+                live_status: live_status.as_deref(),
+            },
             out,
         ),
         TranscriptBlock::ShellExecution {
@@ -136,15 +144,30 @@ pub(super) fn render_block(block: &TranscriptBlock, width: usize, out: &mut Vec<
     }
 }
 
-fn render_tool_call(
-    tool_name: &str,
-    summary: Option<&str>,
-    output: &str,
+struct ToolCallView<'a> {
+    tool_name: &'a str,
+    summary: Option<&'a str>,
+    output: &'a str,
     completed: bool,
     is_error: bool,
     collapsed: bool,
-    out: &mut Vec<Line<'static>>,
-) {
+    started_at_ms: Option<u64>,
+    completed_at_ms: Option<u64>,
+    live_status: Option<&'a str>,
+}
+
+fn render_tool_call(view: ToolCallView<'_>, out: &mut Vec<Line<'static>>) {
+    let ToolCallView {
+        tool_name,
+        summary,
+        output,
+        completed,
+        is_error,
+        collapsed,
+        started_at_ms,
+        completed_at_ms,
+        live_status,
+    } = view;
     let summary = clean_summary(summary);
     if !completed {
         let mut spans = vec![Span::styled(
@@ -154,6 +177,19 @@ fn render_tool_call(
         if let Some(sum) = summary {
             spans.push(Span::styled(
                 format!(" ({sum})"),
+                Style::default().fg(Color::DarkGray),
+            ));
+        }
+        if let Some(st) = clean_summary(live_status) {
+            spans.push(Span::styled(
+                format!(" · {st}"),
+                Style::default().fg(Color::DarkGray),
+            ));
+        }
+        if let Some(start) = started_at_ms {
+            let elapsed = crate::render::format_elapsed_ms(start, crate::runner::now_epoch_ms());
+            spans.push(Span::styled(
+                format!(" · {elapsed}"),
                 Style::default().fg(Color::DarkGray),
             ));
         }
@@ -167,6 +203,10 @@ fn render_tool_call(
         ("✓", Color::Green)
     };
     let line_count = trimmed_line_count(output);
+    let elapsed_label = match (started_at_ms, completed_at_ms) {
+        (Some(start), Some(end)) => Some(crate::render::format_elapsed_ms(start, end)),
+        _ => None,
+    };
 
     if collapsed {
         let mut spans = vec![
@@ -185,8 +225,18 @@ fn render_tool_call(
             ));
         }
         if line_count > 0 {
+            let suffix = match elapsed_label {
+                Some(ref elapsed) => format!(
+                    " · {} · {}  [Ctrl+O]",
+                    format_line_count_label(line_count),
+                    elapsed
+                ),
+                None => format!(" · {}  [Ctrl+O]", format_line_count_label(line_count)),
+            };
+            spans.push(Span::styled(suffix, Style::default().fg(Color::DarkGray)));
+        } else if let Some(ref elapsed) = elapsed_label {
             spans.push(Span::styled(
-                format!(" · {}  [Ctrl+O]", format_line_count_label(line_count)),
+                format!(" · {elapsed}"),
                 Style::default().fg(Color::DarkGray),
             ));
         }
@@ -206,6 +256,12 @@ fn render_tool_call(
     if let Some(sum) = summary {
         header_spans.push(Span::styled(
             format!(" ({sum})"),
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
+    if let Some(ref elapsed) = elapsed_label {
+        header_spans.push(Span::styled(
+            format!(" · {elapsed}"),
             Style::default().fg(Color::DarkGray),
         ));
     }

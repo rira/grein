@@ -7,8 +7,9 @@ use thiserror::Error;
 
 use crate::clipboard::{ChainedClipboardDriver, ClipboardPort};
 use crate::engine_port::{
-    AgentConfigChoice, AgentConfigOption, AgentProviderInfo, AgentSlashCommand, PreferencesPort,
-    PtyScreenSnapshot, SubagentSnapshot, ThreadMeta, UserPreferencesSnapshot, WorktreeEntry,
+    AgentConfigChoice, AgentConfigOption, AgentProviderInfo, AgentSlashCommand, PlanEntry,
+    PreferencesPort, PtyScreenSnapshot, SubagentSnapshot, ThreadMeta, UserPreferencesSnapshot,
+    WorktreeEntry,
 };
 use crate::keymap::Keymap;
 use crate::markdown::LineMeta;
@@ -147,6 +148,14 @@ pub enum FocusedPane {
 pub enum FocusDirection {
     Forward,
     Backward,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActiveToolActivity {
+    pub tool_call_id: Option<String>,
+    pub tool_name: String,
+    pub summary: Option<String>,
+    pub started_at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -599,6 +608,9 @@ pub struct App {
     pub thread_config_options: HashMap<String, Vec<AgentConfigOption>>,
     pub thread_commands: HashMap<String, Vec<AgentSlashCommand>>,
     pub thread_active_tool: HashMap<String, Option<String>>,
+    pub thread_plans: HashMap<String, Vec<PlanEntry>>,
+    pub thread_plan_collapsed: HashMap<String, bool>,
+    pub thread_active_tools: HashMap<String, Vec<ActiveToolActivity>>,
     pub thread_turn_started_ms: HashMap<String, u64>,
     pub tick_count: u64,
     pub show_help_modal: bool,
@@ -710,6 +722,9 @@ impl Default for App {
             thread_config_options: HashMap::new(),
             thread_commands: HashMap::new(),
             thread_active_tool: HashMap::new(),
+            thread_plans: HashMap::new(),
+            thread_plan_collapsed: HashMap::new(),
+            thread_active_tools: HashMap::new(),
             thread_turn_started_ms: HashMap::new(),
             tick_count: 0,
             show_help_modal: false,

@@ -83,20 +83,7 @@ impl App {
             .rows
             .len()
             .max(1) as u16;
-            let max_composer_h = layout
-                .transcript_area
-                .height
-                .saturating_add(layout.composer_area.height)
-                .saturating_sub(3)
-                .max(3);
-            let desired_height = (visual_rows + 2).clamp(3, 10).min(max_composer_h);
-            if desired_height > layout.composer_area.height {
-                let delta = desired_height - layout.composer_area.height;
-                layout.transcript_area.height =
-                    layout.transcript_area.height.saturating_sub(delta);
-                layout.composer_area.y = layout.composer_area.y.saturating_sub(delta);
-                layout.composer_area.height = desired_height;
-            }
+            crate::render::apply_composer_auto_grow(&mut layout, visual_rows);
         }
         let tree_inner = if self.sidebar_hidden
             || layout.tree_area.width <= 2
@@ -552,8 +539,20 @@ impl App {
                                 && !self.sidebar_hidden
                                 && self.sidebar_view == SidebarView::Worktrees)
                             || self.pending_rename_thread_id.is_some();
-                        let layout =
+                        let mut layout =
                             crate::render::compute_app_layout(self, area, strip_h, composer_hidden);
+                        if !composer_hidden && layout.composer_area.height > 0 {
+                            let composer_w = layout.composer_area.width.saturating_sub(2) as usize;
+                            let visual_rows = crate::render::layout_composer_visual_rows(
+                                &self.input_buffer,
+                                self.cursor_position,
+                                (composer_w > 0).then_some(composer_w),
+                            )
+                            .rows
+                            .len()
+                            .max(1) as u16;
+                            crate::render::apply_composer_auto_grow(&mut layout, visual_rows);
+                        }
                         !layout.transcript_area.contains(pos)
                     }
                 })

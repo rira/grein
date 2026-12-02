@@ -12,9 +12,9 @@ use ratatui::Frame;
 
 use super::layout::rounded_block;
 
-const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+pub(super) const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-fn format_elapsed_ms(started_at_ms: u64, now_ms: u64) -> String {
+pub(crate) fn format_elapsed_ms(started_at_ms: u64, now_ms: u64) -> String {
     if started_at_ms == 0 {
         return "0s".to_string();
     }

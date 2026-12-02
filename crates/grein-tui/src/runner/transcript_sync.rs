@@ -228,6 +228,7 @@ impl App {
                 self.transcript_viewport_mut(&active_id).scroll_to_bottom();
                 self.status_notice = None;
                 self.thread_active_tool.remove(&active_id);
+                self.thread_active_tools.remove(&active_id);
                 self.thread_turn_started_ms
                     .insert(active_id.clone(), now_epoch_ms());
                 self.thread_statuses
@@ -263,6 +264,7 @@ impl App {
         self.transcript_viewport_mut(&active_id).scroll_to_bottom();
         self.status_notice = None;
         self.thread_active_tool.remove(&active_id);
+        self.thread_active_tools.remove(&active_id);
         self.thread_turn_started_ms
             .insert(active_id.clone(), now_epoch_ms());
         self.thread_statuses

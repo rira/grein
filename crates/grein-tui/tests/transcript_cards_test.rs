@@ -75,12 +75,18 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
     );
 
     // Two concurrent tool calls with same tool_name distinguished by id
-    t.start_tool_call(Some("call-1".into()), "read_file", Some("a.rs".into()));
-    t.start_tool_call(Some("call-2".into()), "read_file", Some("b.rs".into()));
-    t.start_tool_call(None, "grep", Some("TODO".into()));
+    t.start_tool_call(Some("call-1".into()), "read_file", Some("a.rs".into()), None);
+    t.start_tool_call(Some("call-2".into()), "read_file", Some("b.rs".into()), None);
+    t.start_tool_call(None, "grep", Some("TODO".into()), None);
 
     // Complete call-1 (short output <= 4 lines & <= 320 bytes -> expanded)
-    t.complete_tool_call(Some("call-1"), "read_file", "line1\nline2\nline3\nline4", false);
+    t.complete_tool_call(
+        Some("call-1"),
+        "read_file",
+        "line1\nline2\nline3\nline4",
+        false,
+        None,
+    );
     match &t.blocks[2] {
         TranscriptBlock::ToolCall {
             id,
@@ -100,7 +106,7 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
     }
 
     // Complete call-2 (> 4 lines -> collapsed)
-    t.complete_tool_call(Some("call-2"), "read_file", "1\n2\n3\n4\n5", true);
+    t.complete_tool_call(Some("call-2"), "read_file", "1\n2\n3\n4\n5", true, None);
     match &t.blocks[3] {
         TranscriptBlock::ToolCall {
             completed,
@@ -117,7 +123,7 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
 
     // Complete grep by tool_name (1 long line > 320 bytes -> collapsed)
     let long_line = "x".repeat(321);
-    t.complete_tool_call(None, "grep", long_line, false);
+    t.complete_tool_call(None, "grep", long_line, false, None);
     match &t.blocks[4] {
         TranscriptBlock::ToolCall {
             tool_name,
@@ -133,7 +139,7 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
     }
 
     // Unmatched completion pushes new completed ToolCall
-    t.complete_tool_call(Some("missing"), "stat", "ok", false);
+    t.complete_tool_call(Some("missing"), "stat", "ok", false, None);
     assert_eq!(t.blocks.len(), 6);
 
     // Shell pending + complete
@@ -179,9 +185,9 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
 fn test_toggle_all_collapsible_behavior() {
     let mut t = ThreadTranscript::new();
     // 1-line tool call (expanded)
-    t.complete_tool_call(None, "ping", "pong", false);
+    t.complete_tool_call(None, "ping", "pong", false, None);
     // Multi-line tool call (6 lines -> collapsed)
-    t.complete_tool_call(None, "read", "a\nb\nc\nd\ne\nf", false);
+    t.complete_tool_call(None, "read", "a\nb\nc\nd\ne\nf", false, None);
     // 2-line shell (initially expanded since <= 24)
     t.complete_shell("pwd", "/tmp\n/var".into(), String::new(), 0);
     // Empty completed tool call (even if marked collapsed, has empty output)
@@ -193,6 +199,9 @@ fn test_toggle_all_collapsible_behavior() {
         completed: true,
         is_error: false,
         collapsed: true,
+        started_at_ms: None,
+        completed_at_ms: None,
+        live_status: None,
     });
 
     // Since "read" (non-empty) is collapsed, toggle_all_collapsible expands all & returns true
@@ -236,6 +245,9 @@ fn test_toggle_all_collapsible_behavior() {
         completed: true,
         is_error: false,
         collapsed: true,
+        started_at_ms: None,
+        completed_at_ms: None,
+        live_status: None,
     });
     assert!(!empty_only.toggle_all_collapsible());
 }
@@ -248,7 +260,7 @@ fn test_latest_assistant_text_latest_code_block_and_plain_text() {
 
     t.push_user("Show examples");
     t.append_assistant_chunk("Here is Python:\n~~~python\nprint('hi')\n~~~\n");
-    t.complete_tool_call(None, "bash", "ok", false);
+    t.complete_tool_call(None, "bash", "ok", false, None);
     t.append_assistant_chunk(
         "And nested markdown:\n````markdown\n```rust\nfn main() {}\n```\n````\nDone.",
     );
@@ -290,17 +302,18 @@ fn test_render_lines_user_assistant_join_error_and_tool_cards() {
     let mut t = ThreadTranscript::new();
     t.push_user("First line\nSecond line");
     t.append_assistant_chunk("Hello **world**");
-    t.start_tool_call(Some("1".into()), "grep", Some("pattern".into()));
+    t.start_tool_call(Some("1".into()), "grep", Some("pattern".into()), None);
     t.complete_tool_call(
         Some("2"),
         "read_file",
         "1\n2\n3\n4\n5\n6",
         false,
+        None,
     );
     if let TranscriptBlock::ToolCall { summary, .. } = &mut t.blocks[3] {
         *summary = Some("src/lib.rs".into());
     }
-    t.complete_tool_call(Some("3"), "write_file", "", true);
+    t.complete_tool_call(Some("3"), "write_file", "", true, None);
     t.push_join_note("Joined worker-1");
     t.push_error("Disk full");
 
@@ -403,6 +416,7 @@ fn test_render_lines_expanded_tool_diff_and_backtick_safety_and_shell_cards() {
         "read_file",
         "```rust\nlet x = 1;\n```",
         false,
+        None,
     );
 
     // Expanded tool call with unified diff output
@@ -414,6 +428,9 @@ fn test_render_lines_expanded_tool_diff_and_backtick_safety_and_shell_cards() {
         completed: true,
         is_error: false,
         collapsed: false,
+        started_at_ms: None,
+        completed_at_ms: None,
+        live_status: None,
     });
 
     // Shell pending, collapsed, and expanded with backticks + ansi + stderr

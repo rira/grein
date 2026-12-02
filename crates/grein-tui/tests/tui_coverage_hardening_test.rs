@@ -1006,12 +1006,13 @@ def f(): return f"hi" + rf'lo' + b"""tr""" + u'''sq'''"#,
     tr.push_user("u1\nu2");
     tr.append_assistant_chunk("~~~rust\nfn one() {}\n~~~\n\n    ````\nnot fence\n    ````\n```bash\necho 2\n```");
     assert_eq!(tr.latest_code_block().as_deref(), Some("echo 2"));
-    tr.start_tool_call(Some("id1".into()), "edit", Some("file".into()));
+    tr.start_tool_call(Some("id1".into()), "edit", Some("file".into()), None);
     tr.complete_tool_call(
         Some("id1"),
         "edit",
         "diff --git a/x b/x\n@@ -1 +1 @@\n-old\n+new\n",
         false,
+        None,
     );
     tr.push_shell_pending("echo hi");
     tr.complete_shell("echo hi", "ok".into(), "warn".into(), 0);

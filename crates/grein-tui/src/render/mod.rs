@@ -1,4 +1,5 @@
 mod agent_picker;
+mod checklist;
 mod chrome;
 mod composer;
 mod help_modal;
@@ -9,11 +10,14 @@ mod sidebar;
 #[cfg(test)]
 mod tests;
 
+pub use checklist::{plan_strip_height, render_plan_strip};
+pub(crate) use chrome::format_elapsed_ms;
 #[allow(unused_imports)]
 pub(crate) use composer::{
     layout_composer_visual_rows, ComposerVisualLayout, ComposerVisualRow,
 };
 pub use help_modal::{fuzzy_match_positions, HelpEntry};
+pub(crate) use layout::apply_composer_auto_grow;
 pub use layout::{border_style, compute_app_layout, compute_sidebar_width, render_markdown_lines};
 pub use panes::{build_transcript_wrapped_lines, build_transcript_wrapped_lines_with_meta};
 pub use sidebar::render_tree_view;
@@ -222,19 +226,7 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
             composer_inner_width as usize,
         );
         let visual_line_count = composer_layout.lines.len().max(1) as u16;
-        let max_composer_h = layout
-            .transcript_area
-            .height
-            .saturating_add(layout.composer_area.height)
-            .saturating_sub(3)
-            .max(3);
-        let desired_height = (visual_line_count + 2).clamp(3, 10).min(max_composer_h);
-        if desired_height > layout.composer_area.height {
-            let delta = desired_height - layout.composer_area.height;
-            layout.transcript_area.height = layout.transcript_area.height.saturating_sub(delta);
-            layout.composer_area.y = layout.composer_area.y.saturating_sub(delta);
-            layout.composer_area.height = desired_height;
-        }
+        apply_composer_auto_grow(&mut layout, visual_line_count);
         (Some(composer_layout), visual_line_count)
     } else {
         (None, 0)
@@ -382,6 +374,10 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
                 }
             }
         }
+    }
+
+    if let Some(plan_area) = layout.plan_strip_area {
+        render_plan_strip(f, plan_area, state);
     }
 
     let mut composer_scroll_y = state.composer_scroll_y;

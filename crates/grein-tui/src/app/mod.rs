@@ -30,11 +30,11 @@ pub use threads::{
 #[allow(unused_imports)]
 pub(crate) use transcript_ops::CopyMode;
 pub use types::{
-    AgentPickerModal, AnchorItem, App, AppAction, AppConfig, AppEvent, AppState, ConfigPickerModal,
-    FocusDirection, FocusPane, FocusedPane, PaneFocus, PendingPermission, PendingQuitConfirm,
-    PendingThreadDelete, PendingWorktreeDelete, RenamePromptState, SidebarLayoutConfig,
-    SidebarMode, SidebarView, ThreadDisplayParts, ThreadItem, TreeAction, TuiError, TuiServices,
-    WorktreeAutocompleteItem, WorktreeRow,
+    ActiveToolActivity, AgentPickerModal, AnchorItem, App, AppAction, AppConfig, AppEvent,
+    AppState, ConfigPickerModal, FocusDirection, FocusPane, FocusedPane, PaneFocus,
+    PendingPermission, PendingQuitConfirm, PendingThreadDelete, PendingWorktreeDelete,
+    RenamePromptState, SidebarLayoutConfig, SidebarMode, SidebarView, ThreadDisplayParts,
+    ThreadItem, TreeAction, TuiError, TuiServices, WorktreeAutocompleteItem, WorktreeRow,
 };
 #[allow(unused_imports)]
 pub(crate) use worktrees::{parse_worktree_autocomplete_query, worktree_matches_autocomplete};

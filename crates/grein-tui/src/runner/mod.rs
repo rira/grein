@@ -578,6 +578,7 @@ pub async fn run_with_engine_events<B: Backend>(
                 app.streaming_assistant_threads.remove(&target_thread);
                 app.thread_thoughts.remove(&target_thread);
                 app.thread_active_tool.remove(&target_thread);
+                app.thread_active_tools.remove(&target_thread);
                 app.thread_turn_started_ms.remove(&target_thread);
                 app.thread_statuses
                     .insert(target_thread.clone(), "error".to_string());

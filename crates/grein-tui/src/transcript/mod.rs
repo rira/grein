@@ -94,6 +94,9 @@ pub enum TranscriptBlock {
         completed: bool,
         is_error: bool,
         collapsed: bool,
+        started_at_ms: Option<u64>,
+        completed_at_ms: Option<u64>,
+        live_status: Option<String>,
     },
     ShellExecution {
         command: String,
@@ -149,6 +152,7 @@ impl ThreadTranscript {
         id: Option<String>,
         tool_name: impl Into<String>,
         summary: Option<String>,
+        started_at_ms: Option<u64>,
     ) {
         self.blocks.push(TranscriptBlock::ToolCall {
             id,
@@ -158,7 +162,52 @@ impl ThreadTranscript {
             completed: false,
             is_error: false,
             collapsed: false,
+            started_at_ms,
+            completed_at_ms: None,
+            live_status: None,
         });
+    }
+
+    pub fn update_tool_call(
+        &mut self,
+        id: Option<&str>,
+        tool_name: &str,
+        status: Option<&str>,
+        summary: Option<&str>,
+        output: Option<&str>,
+    ) {
+        let matched = self.blocks.iter_mut().rev().find(|block| match block {
+            TranscriptBlock::ToolCall {
+                id: block_id,
+                tool_name: block_tool,
+                completed,
+                ..
+            } if !*completed => match id {
+                Some(target_id) => block_id.as_deref() == Some(target_id),
+                None => block_tool == tool_name,
+            },
+            _ => false,
+        });
+
+        if let Some(TranscriptBlock::ToolCall {
+            summary: existing_summary,
+            output: existing_output,
+            live_status,
+            ..
+        }) = matched
+        {
+            if let Some(st) = status.map(str::trim).filter(|s| !s.is_empty()) {
+                *live_status = Some(st.to_string());
+            }
+            if let Some(sum) = summary.map(str::trim).filter(|s| !s.is_empty()) {
+                *existing_summary = Some(sum.to_string());
+            }
+            if let Some(out) = output {
+                if !out.is_empty() {
+                    *existing_output = out.to_string();
+                }
+            }
+        }
     }
 
     pub fn complete_tool_call(
@@ -167,6 +216,7 @@ impl ThreadTranscript {
         tool_name: &str,
         output: impl Into<String>,
         is_error: bool,
+        completed_at_ms: Option<u64>,
     ) {
         let output = output.into();
         let collapsed = output.lines().count() > 4 || output.len() > 320;
@@ -188,6 +238,8 @@ impl ThreadTranscript {
             completed,
             is_error: existing_err,
             collapsed: existing_collapsed,
+            completed_at_ms: existing_completed_at,
+            live_status,
             ..
         }) = matched
         {
@@ -195,6 +247,8 @@ impl ThreadTranscript {
             *completed = true;
             *existing_err = is_error;
             *existing_collapsed = collapsed;
+            *existing_completed_at = completed_at_ms;
+            *live_status = None;
         } else {
             self.blocks.push(TranscriptBlock::ToolCall {
                 id: id.map(str::to_string),
@@ -204,6 +258,9 @@ impl ThreadTranscript {
                 completed: true,
                 is_error,
                 collapsed,
+                started_at_ms: None,
+                completed_at_ms,
+                live_status: None,
             });
         }
     }

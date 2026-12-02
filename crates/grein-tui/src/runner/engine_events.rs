@@ -1,10 +1,12 @@
 use grein_core::model::AuthorRole;
 
 use crate::app::{
-    find_config_option, normalize_custom_name, App, FocusedPane, PendingPermission, SidebarView,
-    ThreadItem,
+    find_config_option, normalize_custom_name, ActiveToolActivity, App, FocusedPane,
+    PendingPermission, SidebarView, ThreadItem,
 };
-use crate::engine_port::{HydratedSession, HydratedTurn, ThreadMeta, TuiEngineEvent};
+use crate::engine_port::{
+    HydratedSession, HydratedTurn, PlanEntryStatus, ThreadMeta, TuiEngineEvent,
+};
 
 use super::transcript_sync::{
     build_blocks_from_turns, ensure_paragraph_break, format_tool_result, now_epoch_ms,
@@ -41,6 +43,9 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_config_options.clear();
     app.thread_commands.clear();
     app.thread_active_tool.clear();
+    app.thread_plans.clear();
+    app.thread_plan_collapsed.clear();
+    app.thread_active_tools.clear();
     app.thread_turn_started_ms.clear();
     app.pty_screens.clear();
     app.pty_exit_codes.clear();
@@ -186,12 +191,35 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             tool_name,
             tool_call_id,
             summary,
-            ..
+            started_at_ms,
         } => {
             app.thread_thoughts.remove(&thread_id);
             app.thread_turn_started_ms
                 .entry(thread_id.clone())
                 .or_insert_with(now_epoch_ms);
+            let effective_started_at = started_at_ms.unwrap_or_else(now_epoch_ms);
+            let activity = ActiveToolActivity {
+                tool_call_id: tool_call_id.clone(),
+                tool_name: tool_name.clone(),
+                summary: summary.clone(),
+                started_at_ms: effective_started_at,
+            };
+            let tools = app
+                .thread_active_tools
+                .entry(thread_id.clone())
+                .or_default();
+            if let Some(ref call_id) = tool_call_id {
+                if let Some(existing) = tools
+                    .iter_mut()
+                    .find(|t| t.tool_call_id.as_deref() == Some(call_id.as_str()))
+                {
+                    *existing = activity;
+                } else {
+                    tools.push(activity);
+                }
+            } else {
+                tools.push(activity);
+            }
             app.thread_active_tool
                 .insert(thread_id.clone(), Some(tool_name.clone()));
             app.thread_statuses
@@ -210,8 +238,54 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_blocks
                 .entry(thread_id.clone())
                 .or_default()
-                .start_tool_call(tool_call_id, tool_name, summary);
+                .start_tool_call(tool_call_id, tool_name, summary, started_at_ms);
             sync_thread_blocks_md(app, &thread_id);
+        }
+        TuiEngineEvent::ToolProgress {
+            thread_id,
+            tool_call_id,
+            tool_name,
+            status,
+            summary,
+            output,
+            ..
+        } => {
+            if let Some(tools) = app.thread_active_tools.get_mut(&thread_id) {
+                let idx = match tool_call_id.as_deref() {
+                    Some(call_id) => tools
+                        .iter()
+                        .rposition(|t| t.tool_call_id.as_deref() == Some(call_id)),
+                    None => None,
+                }
+                .or_else(|| tools.iter().rposition(|t| t.tool_name == tool_name));
+                if let Some(activity) = idx.and_then(|pos| tools.get_mut(pos)) {
+                    if let Some(clean_sum) = summary
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        activity.summary = Some(clean_sum.to_string());
+                    } else if activity.summary.is_none() {
+                        if let Some(clean_st) = status
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            activity.summary = Some(clean_st.to_string());
+                        }
+                    }
+                }
+            }
+            if let Some(blocks) = app.thread_blocks.get_mut(&thread_id) {
+                blocks.update_tool_call(
+                    tool_call_id.as_deref(),
+                    &tool_name,
+                    status.as_deref(),
+                    summary.as_deref(),
+                    output.as_deref(),
+                );
+                sync_thread_blocks_md(app, &thread_id);
+            }
         }
         TuiEngineEvent::ToolResult {
             thread_id,
@@ -219,15 +293,36 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             output,
             tool_call_id,
             is_error,
-            ..
+            completed_at_ms,
         } => {
             app.thread_thoughts.remove(&thread_id);
-            app.thread_active_tool.remove(&thread_id);
+            if let Some(tools) = app.thread_active_tools.get_mut(&thread_id) {
+                let idx = match tool_call_id.as_deref() {
+                    Some(call_id) => tools
+                        .iter()
+                        .rposition(|t| t.tool_call_id.as_deref() == Some(call_id)),
+                    None => None,
+                }
+                .or_else(|| tools.iter().rposition(|t| t.tool_name == tool_name));
+                if let Some(pos) = idx {
+                    tools.remove(pos);
+                }
+                if tools.is_empty() {
+                    app.thread_active_tools.remove(&thread_id);
+                    app.thread_active_tool.remove(&thread_id);
+                } else if let Some(last) = tools.last() {
+                    app.thread_active_tool
+                        .insert(thread_id.clone(), Some(last.tool_name.clone()));
+                }
+            } else {
+                app.thread_active_tool.remove(&thread_id);
+            }
             if app
                 .thread_statuses
                 .get(&thread_id)
                 .map(String::as_str)
                 == Some("executing")
+                && !app.thread_active_tools.contains_key(&thread_id)
             {
                 app.thread_statuses
                     .insert(thread_id.clone(), "streaming".to_string());
@@ -247,7 +342,13 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_blocks
                 .entry(thread_id.clone())
                 .or_default()
-                .complete_tool_call(tool_call_id.as_deref(), &tool_name, output, is_error);
+                .complete_tool_call(
+                    tool_call_id.as_deref(),
+                    &tool_name,
+                    output,
+                    is_error,
+                    completed_at_ms,
+                );
             sync_thread_blocks_md(app, &thread_id);
         }
         TuiEngineEvent::ToolActivityUpdated {
@@ -481,6 +582,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_config_options.remove(&thread_id);
             app.thread_commands.remove(&thread_id);
             app.thread_active_tool.remove(&thread_id);
+            app.thread_plans.remove(&thread_id);
+            app.thread_plan_collapsed.remove(&thread_id);
+            app.thread_active_tools.remove(&thread_id);
             app.thread_turn_started_ms.remove(&thread_id);
             app.pty_screens.remove(&thread_id);
             app.pty_exit_codes.remove(&thread_id);
@@ -604,7 +708,19 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.streaming_assistant_threads.remove(&thread_id);
             app.thread_thoughts.remove(&thread_id);
             app.thread_active_tool.remove(&thread_id);
+            app.thread_active_tools.remove(&thread_id);
             app.thread_turn_started_ms.remove(&thread_id);
+            if let Some(entries) = app.thread_plans.get(&thread_id) {
+                let has_active_step = entries.iter().any(|e| {
+                    matches!(
+                        e.status,
+                        PlanEntryStatus::InProgress | PlanEntryStatus::Pending
+                    )
+                });
+                if !has_active_step {
+                    app.thread_plan_collapsed.insert(thread_id.clone(), true);
+                }
+            }
             app.thread_statuses
                 .insert(thread_id.clone(), "idle".to_string());
             with_thread_transcript_mut(app, &thread_id, ensure_paragraph_break);
@@ -635,6 +751,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         TuiEngineEvent::ThreadStatusChanged { thread_id, status } => {
             if matches!(status.as_str(), "idle" | "error") {
                 app.thread_active_tool.remove(&thread_id);
+                app.thread_active_tools.remove(&thread_id);
                 app.thread_turn_started_ms.remove(&thread_id);
                 app.thread_thoughts.remove(&thread_id);
             } else if matches!(status.as_str(), "streaming" | "executing" | "thinking") {
@@ -681,13 +798,29 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             };
             app.thread_statuses.insert(thread_id, status.to_string());
         }
-        TuiEngineEvent::PlanUpdated { .. } | TuiEngineEvent::ToolProgress { .. } => {}
+        TuiEngineEvent::PlanUpdated { thread_id, entries } => {
+            if entries.is_empty() {
+                app.thread_plans.remove(&thread_id);
+                app.thread_plan_collapsed.remove(&thread_id);
+            } else {
+                let has_active_step = entries.iter().any(|e| {
+                    matches!(
+                        e.status,
+                        PlanEntryStatus::InProgress | PlanEntryStatus::Pending
+                    )
+                });
+                app.thread_plans.insert(thread_id.clone(), entries);
+                app.thread_plan_collapsed
+                    .insert(thread_id, !has_active_step);
+            }
+        }
         TuiEngineEvent::Error { message } => {
             let active = app.active_thread_id.clone();
             app.status_notice = Some(format!("Error: {message}"));
             app.streaming_assistant_threads.remove(&active);
             app.thread_thoughts.remove(&active);
             app.thread_active_tool.remove(&active);
+            app.thread_active_tools.remove(&active);
             app.thread_turn_started_ms.remove(&active);
             app.thread_statuses
                 .insert(active.clone(), "error".to_string());

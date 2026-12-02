@@ -134,29 +134,47 @@ impl App {
 
     pub fn toggle_transcript_cards(&mut self) {
         let target_id = self.transcript_scroll_target_id();
-        let Some(blocks) = self.thread_blocks.get_mut(&target_id) else {
-            self.status_notice = Some("No collapsible tool/shell cards".to_string());
-            return;
-        };
-        let expanded = blocks.toggle_all_collapsible();
-        if expanded {
-            self.status_notice = Some("Expanded tool/shell cards".to_string());
-        } else if blocks.blocks.iter().any(|b| {
-            matches!(
-                b,
-                TranscriptBlock::ToolCall {
-                    collapsed: true,
-                    ..
-                } | TranscriptBlock::ShellExecution {
-                    collapsed: true,
-                    ..
-                }
-            )
-        }) {
-            self.status_notice = Some("Collapsed tool/shell cards".to_string());
-        } else {
-            self.status_notice = Some("No collapsible tool/shell cards".to_string());
+        let mut cards_action: Option<bool> = None;
+        if let Some(blocks) = self.thread_blocks.get_mut(&target_id) {
+            let expanded = blocks.toggle_all_collapsible();
+            if expanded {
+                cards_action = Some(true);
+            } else if blocks.blocks.iter().any(|b| {
+                matches!(
+                    b,
+                    TranscriptBlock::ToolCall {
+                        collapsed: true,
+                        ..
+                    } | TranscriptBlock::ShellExecution {
+                        collapsed: true,
+                        ..
+                    }
+                )
+            }) {
+                cards_action = Some(false);
+            }
         }
+
+        let plan_id = self.active_thread_id.clone();
+        let plan_expanded = if self
+            .thread_plans
+            .get(&plan_id)
+            .is_some_and(|entries| !entries.is_empty())
+        {
+            let collapsed = self.thread_plan_collapsed.entry(plan_id).or_insert(false);
+            *collapsed = !*collapsed;
+            Some(!*collapsed)
+        } else {
+            None
+        };
+
+        self.status_notice = Some(match (cards_action, plan_expanded) {
+            (Some(true), _) => "Expanded tool/shell cards".to_string(),
+            (Some(false), _) => "Collapsed tool/shell cards".to_string(),
+            (None, Some(true)) => "Expanded plan checklist".to_string(),
+            (None, Some(false)) => "Collapsed plan checklist".to_string(),
+            (None, None) => "No collapsible tool/shell cards".to_string(),
+        });
     }
 
     pub fn toggle_sidebar_zoom(&mut self) {

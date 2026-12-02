@@ -4,9 +4,10 @@ use tokio::sync::mpsc;
 
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentProviderInfo,
-    AgentSlashCommand, HydratedSession, HydratedThread, HydratedTurn, PtyCell, PtyColor,
-    PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SubagentSnapshot, SubagentStatus,
-    ThreadMeta, ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot, WorktreeEntry,
+    AgentSlashCommand, HydratedSession, HydratedThread, HydratedTurn, PlanEntry, PlanEntryStatus,
+    PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SubagentSnapshot,
+    SubagentStatus, ThreadMeta, ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot,
+    WorktreeEntry,
 };
 
 /// Service provider interface for loading and persisting user preferences.

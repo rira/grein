@@ -1,5 +1,5 @@
 use crate::app::{AppState, SidebarMode};
-use crate::layout::{compute_layout_with_options, ChromeLayout};
+use crate::layout::{compute_layout_with_plan_options, ChromeLayout};
 use crate::runner::compute_ordered_thread_entries_with_folds;
 use crate::theme::{ThemePalette, ThemePreset};
 use crate::ui::tree::TreeNode;
@@ -150,8 +150,14 @@ pub fn compute_app_layout(
     subagent_rows: u16,
     composer_hidden: bool,
 ) -> ChromeLayout {
-    let mut layout =
-        compute_layout_with_options(area, subagent_rows, state.sidebar_hidden, composer_hidden);
+    let plan_rows = crate::render::checklist::plan_strip_height(state, composer_hidden);
+    let mut layout = compute_layout_with_plan_options(
+        area,
+        subagent_rows,
+        plan_rows,
+        state.sidebar_hidden,
+        composer_hidden,
+    );
     if !state.sidebar_hidden && area.width >= 20 {
         let tree_w = compute_sidebar_width(state, area.width).min(area.width.saturating_sub(10));
         let right_w = area.width.saturating_sub(tree_w);
@@ -160,6 +166,10 @@ pub fn compute_app_layout(
         layout.tree_area.height = layout.status_bar_area.y.saturating_sub(layout.tree_area.y);
         layout.transcript_area.x = right_x;
         layout.transcript_area.width = right_w;
+        if let Some(ref mut ps) = layout.plan_strip_area {
+            ps.x = right_x;
+            ps.width = right_w;
+        }
         if !composer_hidden && layout.composer_area.width > 0 {
             layout.composer_area.x = right_x;
             layout.composer_area.width = right_w;
@@ -170,6 +180,28 @@ pub fn compute_app_layout(
         }
     }
     layout
+}
+
+pub(crate) fn apply_composer_auto_grow(layout: &mut ChromeLayout, visual_line_count: u16) {
+    let max_composer_h = layout
+        .transcript_area
+        .height
+        .saturating_add(layout.composer_area.height)
+        .saturating_sub(3)
+        .max(3);
+    let desired_height = (visual_line_count + 2).clamp(3, 10).min(max_composer_h);
+    if desired_height > layout.composer_area.height {
+        let delta = (desired_height - layout.composer_area.height)
+            .min(layout.transcript_area.height.saturating_sub(3));
+        if delta > 0 {
+            layout.transcript_area.height = layout.transcript_area.height.saturating_sub(delta);
+            if let Some(ref mut ps) = layout.plan_strip_area {
+                ps.y = ps.y.saturating_sub(delta);
+            }
+            layout.composer_area.y = layout.composer_area.y.saturating_sub(delta);
+            layout.composer_area.height += delta;
+        }
+    }
 }
 
 pub fn render_markdown_lines(markdown: &str) -> Vec<Line<'static>> {
