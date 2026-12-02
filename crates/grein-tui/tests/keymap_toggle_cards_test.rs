@@ -92,6 +92,7 @@ fn seed_app_with_collapsed_cards() -> App {
             tool_name: "read_file".to_string(),
             tool_call_id: Some("tc-1".to_string()),
             summary: Some("src/lib.rs".to_string()),
+            started_at_ms: None,
         },
     );
     apply_engine_event(
@@ -102,6 +103,7 @@ fn seed_app_with_collapsed_cards() -> App {
             output: "l1\nl2\nl3\nl4\nl5\nl6".to_string(),
             tool_call_id: Some("tc-1".to_string()),
             is_error: false,
+            completed_at_ms: None,
         },
     );
 
