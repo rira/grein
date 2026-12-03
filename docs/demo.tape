@@ -21,9 +21,9 @@ Type 'git -C "$DEMO_TMP" init -q -b main && git -C "$DEMO_TMP" config user.name 
 Enter
 Type 'echo "pub fn grein_demo() -> i32 { 1 }" > "$DEMO_TMP/lib.rs" && git -C "$DEMO_TMP" add . && git -C "$DEMO_TMP" commit -q -m init'
 Enter
-Type 'mkdir -p "$XDG_DATA_HOME/grein/worktrees" && git -C "$DEMO_TMP" worktree add -q -b feat/demo-wt "$XDG_DATA_HOME/grein/worktrees/feat-demo" HEAD'
+Type 'mkdir -p "$XDG_DATA_HOME/grein/worktrees/demo" && git -C "$DEMO_TMP" worktree add -q -b feat/demo-wt "$XDG_DATA_HOME/grein/worktrees/demo/feat-demo" HEAD'
 Enter
-Type 'echo "pub fn grein_demo() -> i32 { 42 }" > "$XDG_DATA_HOME/grein/worktrees/feat-demo/lib.rs"'
+Type 'echo "pub fn grein_demo() -> i32 { 42 }" > "$XDG_DATA_HOME/grein/worktrees/demo/feat-demo/lib.rs"'
 Enter
 Type 'cd "$DEMO_TMP" && clear && grein'
 Enter

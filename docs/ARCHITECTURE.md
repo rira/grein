@@ -80,12 +80,12 @@ All shared DTOs (`HydratedSession`, `HydratedThread`, `HydratedTurn`, `ThreadSum
 
 | Crate | Outbound Port | Concrete Driver(s) | Underlying Mechanism |
 | :--- | :--- | :--- | :--- |
-| `grein-core` | `SessionRepository` (+ `DagStorage`) | `SqliteStorage` (`SqliteDagStorage`) | SQLite WAL store (`session.db`) in `$XDG_STATE_HOME/grein/workspaces/` via `grein-core::paths` (`storage/sqlite/{mod,threads,nodes}.rs`), including `update_thread_agent_provider` |
-| `grein-core` / `grein-cli` | `PreferenceRepository` | `UserPrefsStore`, `LazyPrefsRepository` | SQLite WAL store in `$XDG_CONFIG_HOME/grein/grein.db` (default `~/.config/grein/grein.db`; defers file creation until write) |
+| `grein-core` | `SessionRepository` (+ `DagStorage`) | `SqliteStorage` (`SqliteDagStorage`) | SQLite WAL store (`session.db`) in `$GREIN_STATE_DIR/workspaces/` or `$XDG_STATE_HOME/grein/workspaces/` via `grein-core::paths` (`storage/sqlite/{mod,threads,nodes}.rs`), including `update_thread_agent_provider` |
+| `grein-core` / `grein-cli` | `PreferenceRepository` | `UserPrefsStore`, `LazyPrefsRepository` | SQLite WAL store in `$GREIN_CONFIG_DB` or `$XDG_CONFIG_HOME/grein/grein.db` (default `~/.config/grein/grein.db`; defers file creation until write) |
 | `grein-core` | `SettingsCodec` | `TomlSettingsCodec`, `JsonSettingsCodec` | TOML and JSON preference/theme import & export codecs |
-| `grein-acp` | `AgentDriver` / `AgentDriverFactory` | `AcpStdioDriver` / `StdioAgentDriverFactory` | JSON-RPC 2.0 stdio subprocesses (`agy acp --stdio`, `claude-agent-acp` / `claude-code-acp`, `claude --acp`, custom) |
+| `grein-acp` | `AgentDriver` / `AgentDriverFactory` | `AcpStdioDriver` / `StdioAgentDriverFactory` | JSON-RPC 2.0 stdio subprocesses (`agy acp --stdio`, `claude-agent-acp` / `claude-code-acp`, custom) |
 | `grein-acp` | `PermissionPolicyPort` | `PolicyGate` | Evaluates & remembers `AllowOnce`, `AlwaysThread`, `AlwaysSession`, `Deny` |
-| `grein-workspace` | `WorkspaceIsolationPort` | `GitWorktreeDriver`, `ShadowCopyIsolator` | Branch-named `$XDG_DATA_HOME/grein/worktrees/` or copy-on-write `$XDG_CACHE_HOME/grein/shadow/` (anchored to primary Git repo root) |
+| `grein-workspace` | `WorkspaceIsolationPort` | `GitWorktreeDriver`, `ShadowCopyIsolator` | Branch-named `$GREIN_DATA_DIR/worktrees/` (`$XDG_DATA_HOME/grein/worktrees/`) or copy-on-write `$GREIN_CACHE_DIR/shadow/` (`$XDG_CACHE_HOME/grein/shadow/`) anchored to primary Git repo root |
 | `grein-workspace` | `GitInspectorPort` | `GitCliInspector` | `git worktree list`, `git status`, `git ls-files` / workspace file discovery |
 | `grein-workspace` | `TerminalPtyHandle` / `PtySpawnerPort` | `InteractivePtySession` / `UnixPtySpawner` | POSIX PTY pair (`posix_openpt`), `vt100` 1,000-row buffer, query scanner, `OSC 7` / OS cwd |
 | `grein-workspace` | `ShellExecutorPort` | `PtyShellExecutor` | One-shot PTY command execution with 30 s timeout & 64 KiB cap |
@@ -109,7 +109,7 @@ All shared DTOs (`HydratedSession`, `HydratedThread`, `HydratedTurn`, `ThreadSum
 
 **grein** enforces a zero-bundling host plugin model across two strict architectural tiers:
 
-- **Zero-Bundling Packaging (`flake.nix`):** [`flake.nix`](../flake.nix) builds `grein` hermetically (`buildInputs = [ pkgs.sqlite ]`, `nativeBuildInputs = [ pkgs.pkg-config ]`, `nativeCheckInputs = [ pkgs.python3 pkgs.git ]`) without bundling external ACP agent binaries (`agy`, `claude`, `claude-agent-acp`, `claude-code-acp`). Host plugins are discovered at runtime and missing providers remain visible with optional `install_hint` guidance.
+- **Zero-Bundling Packaging (`flake.nix`):** [`flake.nix`](../flake.nix) builds `grein` hermetically (`buildInputs = [ pkgs.sqlite ]`, `nativeBuildInputs = [ pkgs.pkg-config ]`, `nativeCheckInputs = [ pkgs.python3 pkgs.git ]`) without bundling external ACP agent binaries (`agy`, `claude-agent-acp`, `claude-code-acp`). Host plugins are discovered at runtime and missing providers remain visible with optional `install_hint` guidance.
 - **Tier 2 (`bootstrap/` + `discovery.rs`):** Discovers host binaries/TOML declarations, wraps each provider in an `AgentPlugin` inside `FrozenPluginRegistry`, and injects `RegisteredAgentProvider` descriptors plus `PreferenceRepository` into `EngineDependencies`.
 - **Tier 1 (`engine/in_process/`):** `EngineRuntime` has zero hardcoded knowledge of `agy`, `claude`, or custom binaries; every provider runs inside an isolated `AcpProviderRuntime` keyed by `provider_id`.
 
@@ -173,7 +173,7 @@ stateDiagram-v2
 2. **`[[agents]]` / `[agent]` TOML Configuration (`resolve_agents_configuration`):** Parses `name`, `kind`, `executable` / `path`, and `command` tables; when non-empty, overrides `$PATH` discovery.
 3. **`$PATH` Discovery (`discover_acp_agents`):** Scans `DISCOVERY_CANDIDATES` candidate-first across every `$PATH` directory:
    - `AcpAgentKind::Agy`: `["agy"]`
-   - `AcpAgentKind::Claude`: `["claude-agent-acp", "claude-code-acp", "claude"]` — native ACP adapters (`claude-agent-acp` first, then `claude-code-acp`) anywhere on `$PATH` take precedence over an earlier `claude` CLI binary. `claude_acp_args` returns `[]` for `CLAUDE_NATIVE_ACP_STEMS` (`claude-agent-acp`, `claude-code-acp`) and `["--acp"]` for `claude`.
+   - `AcpAgentKind::Claude`: `CLAUDE_NATIVE_ACP_STEMS` (`["claude-agent-acp", "claude-code-acp"]`) — searches native ACP adapters (`claude-agent-acp` first, then `claude-code-acp`) across `$PATH` without invoking the standalone `claude` CLI; `claude_acp_args` returns empty args (`[]`).
 4. **Always-Registered Built-Ins:** `build_registry` always registers both `AgyAgentPlugin` (`agent.agy`) and `ClaudeAgentPlugin` (`agent.claude`) even when absent from `$PATH` (`executable_path = None`, `available: false`) so `list_agent_providers` can surface readiness and `install_hint` metadata, followed by any extra resolved entries (`CustomAcpAgentPlugin::from_discovered`).
 
 #### `AgentPlugin` Metadata & Registered Plugins (`bootstrap/plugins.rs` & `bootstrap/registry.rs`)
@@ -186,7 +186,7 @@ stateDiagram-v2
 | **`ShadowCopyPlugin`** | `workspace.shadow_copy` | — | `WorkspacePlugin` | Selected when `EnvironmentDetector` detects `WorkspaceEnvironment::NonGitDirectory`; provides `ShadowCopyIsolator` + `GitCliInspector` |
 | **`CustomAcpAgentPlugin`** | `agent.custom.env` / `agent.custom.<idx>.<stem>` | `<stem>` / `Custom (<stem>)` | `AgentPlugin` | Wraps `$GREIN_ACP_BIN` or custom `[[agents]]` / extra discovered entries; `install_hint: None`; pairs with `StdioAgentDriverFactory` + `NoopSubagentObserver` |
 | **`AgyAgentPlugin`** | `agent.agy` | `agy` / `Antigravity (agy)` | `AgentPlugin` | Discovered `agy` (`acp --stdio`, default `oauth-personal` auth); `install_hint: None`; pairs with `StdioAgentDriverFactory` + `AntigravityBrainObserver` (`SubagentWatcher`), shutting down the watcher on `shutdown()` |
-| **`ClaudeAgentPlugin`** | `agent.claude` | `claude` / `Claude Code` | `AgentPlugin` | Discovered `claude-agent-acp` → `claude-code-acp` → `claude` (`[]` vs `["--acp"]`); `install_hint: Some("nix shell --impure nixpkgs#claude-agent-acp")`; pairs with `StdioAgentDriverFactory` + `NoopSubagentObserver` |
+| **`ClaudeAgentPlugin`** | `agent.claude` | `claude` / `Claude Code` | `AgentPlugin` | Discovered `claude-agent-acp` → `claude-code-acp` (`[]` args); `install_hint: Some("npm install -g @agentclientprotocol/claude-agent-acp (or: NIXPKGS_ALLOW_UNFREE=1 nix shell --impure nixpkgs#claude-agent-acp)")`; pairs with `StdioAgentDriverFactory` + `NoopSubagentObserver` |
 
 `run_cli` builds `BootstrapConfig::from_env`, constructs and freezes the registry via `build_registry(&config)`, runs `registry.start_all().await`, dispatches the active CLI subcommand (standalone TUI, daemon, attach, headless inspection, `terminal`, `keys`, `doctor`, settings/theme), and guarantees `registry.shutdown_all().await` before returning.
 
@@ -325,13 +325,13 @@ Long-running agent turns (`session.send_turn` / `session.send_thread_turn`) stay
 
 ### XDG Storage Layout (`grein-core::paths`) & Session DAG Database (`session.db`)
 
-All per-workspace state is resolved out-of-tree by `grein-core::paths` and anchored to the primary Git repository root (leaving zero `.grein/` directory pollution or `.git/info/exclude` edits inside project repositories):
+All per-workspace state is resolved out-of-tree by `grein-core::paths` and anchored to the primary Git repository root (leaving zero `.grein/` directory pollution or `.git/info/exclude` edits inside project repositories). Non-empty `GREIN_*_DIR` overrides take top priority ahead of `XDG_*` (used directly as the base directory without appending `/grein`):
 
-- **Session DAG DB:** `$XDG_STATE_HOME/grein/workspaces/` (`session.db`)
-- **Daemon Sockets:** `$XDG_RUNTIME_DIR/grein/`
-- **Git Worktrees:** `$XDG_DATA_HOME/grein/worktrees/`
-- **Non-Git Shadow Copies:** `$XDG_CACHE_HOME/grein/shadow/`
-- **User Preferences:** `$XDG_CONFIG_HOME/grein/grein.db` (overridable via `$GREIN_CONFIG_DB`)
+- **Session DAG DB (`session.db`):** `$GREIN_STATE_DIR/workspaces/` → `$XDG_STATE_HOME/grein/workspaces/` → `$HOME/.local/state/grein/workspaces/`
+- **Daemon Sockets:** `$GREIN_RUNTIME_DIR/` → `$XDG_RUNTIME_DIR/grein/` → `<tmp>/grein-<uid_or_hash>/`
+- **Git Worktrees:** `$GREIN_DATA_DIR/worktrees/` → `$XDG_DATA_HOME/grein/worktrees/` → `$HOME/.local/share/grein/worktrees/`
+- **Non-Git Shadow Copies:** `$GREIN_CACHE_DIR/shadow/` → `$XDG_CACHE_HOME/grein/shadow/` → `$HOME/.cache/grein/shadow/`
+- **User Preferences:** `$GREIN_CONFIG_DB` → `$XDG_CONFIG_HOME/grein/grein.db` → `$HOME/.config/grein/grein.db`
 
 Implemented in [`crates/grein-core/src/storage/sqlite/`](../crates/grein-core/src/storage/sqlite/) (`mod.rs`, `threads.rs`, `nodes.rs`), configured with:
 - `PRAGMA foreign_keys = ON`
