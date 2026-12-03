@@ -16,7 +16,10 @@ use crate::git::{inspect_git_remote_org_repo, GitError, GitRepository};
 use crate::git_status::{inspect_git_status, RepoGitStatus};
 use crate::pty_session::InteractivePtySession;
 use crate::shadow::{build_diff_exclude_paths, ShadowSnapshot};
-use crate::shell::run_shell_command_with_pty_blocking;
+use crate::shell::{
+    run_shell_command_with_options_blocking, run_shell_command_with_pty_blocking, ShellCommandOutput,
+};
+pub use crate::shell::ShellExecOptions;
 use crate::worktrees::{
     list_worktrees_across_paths, path_basename, prune_worktrees as git_prune_worktrees,
     remove_worktree as git_remove_worktree, resolve_primary_repo_root, resolve_worktree_toplevel,
@@ -548,6 +551,18 @@ pub trait ShellExecutorPort: Send + Sync {
         timeout: Duration,
         max_output_bytes: usize,
     ) -> io::Result<ShellCommandResult>;
+
+    fn run_shell_command_with_options(
+        &self,
+        cwd: &Path,
+        command: &str,
+        timeout: Duration,
+        max_output_bytes: usize,
+        options: &ShellExecOptions,
+    ) -> io::Result<ShellCommandResult> {
+        let _ = options;
+        self.run_shell_command(cwd, command, timeout, max_output_bytes)
+    }
 }
 
 /// PTY-backed implementation of [`ShellExecutorPort`] delegating to [`run_shell_command_with_pty_blocking`].
@@ -560,6 +575,16 @@ impl PtyShellExecutor {
     }
 }
 
+fn to_shell_command_result(out: ShellCommandOutput) -> ShellCommandResult {
+    ShellCommandResult {
+        command: out.command,
+        stdout: out.stdout,
+        stderr: out.stderr,
+        exit_code: out.exit_code,
+        timed_out: out.timed_out,
+    }
+}
+
 impl ShellExecutorPort for PtyShellExecutor {
     fn run_shell_command(
         &self,
@@ -569,12 +594,24 @@ impl ShellExecutorPort for PtyShellExecutor {
         max_output_bytes: usize,
     ) -> io::Result<ShellCommandResult> {
         let out = run_shell_command_with_pty_blocking(cwd, command, timeout, max_output_bytes)?;
-        Ok(ShellCommandResult {
-            command: out.command,
-            stdout: out.stdout,
-            stderr: out.stderr,
-            exit_code: out.exit_code,
-            timed_out: out.timed_out,
-        })
+        Ok(to_shell_command_result(out))
+    }
+
+    fn run_shell_command_with_options(
+        &self,
+        cwd: &Path,
+        command: &str,
+        timeout: Duration,
+        max_output_bytes: usize,
+        options: &ShellExecOptions,
+    ) -> io::Result<ShellCommandResult> {
+        let out = run_shell_command_with_options_blocking(
+            cwd,
+            command,
+            timeout,
+            max_output_bytes,
+            options,
+        )?;
+        Ok(to_shell_command_result(out))
     }
 }

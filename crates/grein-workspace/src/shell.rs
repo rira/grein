@@ -5,7 +5,7 @@ use std::io::{self, Read};
 use std::os::fd::{AsRawFd, OwnedFd};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 #[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +29,12 @@ pub struct ShellCommandOutput {
     pub stderr: String,
     pub exit_code: i32,
     pub timed_out: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShellExecOptions {
+    pub interactive: bool,
+    pub rc_file: Option<PathBuf>,
 }
 
 struct OutputCapture {
@@ -356,14 +362,102 @@ fn exit_status_code(status: ExitStatus) -> i32 {
     }
 }
 
+fn shell_stem_lower(shell: &str) -> Option<String> {
+    Path::new(shell.trim())
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+}
+
 fn is_posix_shell(shell: &str) -> bool {
-    let Some(stem) = Path::new(shell.trim()).file_stem().and_then(|s| s.to_str()) else {
+    let Some(stem) = shell_stem_lower(shell) else {
         return false;
     };
     matches!(
-        stem.to_ascii_lowercase().as_str(),
+        stem.as_str(),
         "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "mksh"
     )
+}
+
+fn is_zsh_shell(shell: &str) -> bool {
+    shell_stem_lower(shell).as_deref() == Some("zsh")
+}
+
+fn is_bash_shell(shell: &str) -> bool {
+    shell_stem_lower(shell).as_deref() == Some("bash")
+}
+
+fn shell_command_args(shell: &str, interactive: bool) -> &'static [&'static str] {
+    if interactive && is_zsh_shell(shell) {
+        &["-i", "+m", "-o", "no_zle", "-c"]
+    } else {
+        &["-c"]
+    }
+}
+
+fn posix_single_quote(input: &str) -> String {
+    let mut quoted = String::with_capacity(input.len() + 2);
+    quoted.push('\'');
+    for ch in input.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
+fn format_rc_source_path(rc_file: &Path) -> String {
+    let raw = rc_file.to_string_lossy();
+    if rc_file.is_relative() && !raw.contains('/') && !raw.contains('\\') {
+        format!("./{raw}")
+    } else {
+        raw.into_owned()
+    }
+}
+
+fn resolve_default_shellrc_path_from_env(
+    xdg_config_home: Option<&str>,
+    home: Option<&str>,
+) -> Option<PathBuf> {
+    if let Some(xdg) = xdg_config_home.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(xdg).join("grein").join("shellrc"));
+    }
+    if let Some(home) = home.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(
+            PathBuf::from(home)
+                .join(".config")
+                .join("grein")
+                .join("shellrc"),
+        );
+    }
+    None
+}
+
+fn resolve_rc_file(cwd: &Path, options: &ShellExecOptions) -> Option<PathBuf> {
+    if let Some(rc_path) = options.rc_file.as_deref() {
+        let candidate = if rc_path.is_relative() {
+            let cwd_candidate = cwd.join(rc_path);
+            if cwd_candidate.is_file() {
+                cwd_candidate
+            } else if rc_path.is_file() {
+                std::env::current_dir()
+                    .map(|dir| dir.join(rc_path))
+                    .unwrap_or_else(|_| rc_path.to_path_buf())
+            } else {
+                cwd_candidate
+            }
+        } else {
+            rc_path.to_path_buf()
+        };
+        return candidate.is_file().then_some(candidate);
+    }
+    let xdg_config = std::env::var("XDG_CONFIG_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    resolve_default_shellrc_path_from_env(xdg_config.as_deref(), home.as_deref())
+        .filter(|path| path.is_file())
 }
 
 fn validate_command(command: &str) -> io::Result<()> {
@@ -384,6 +478,7 @@ fn apply_color_env(cmd: &mut Command, is_pty: bool) {
     cmd.env("TERM", "xterm-256color")
         .env("COLORTERM", "truecolor")
         .env("GREIN", "1")
+        .env("GREIN_BANG", "1")
         .env("CLICOLOR", "1")
         .env("FORCE_COLOR", "1")
         .env("CARGO_TERM_COLOR", "always")
@@ -403,24 +498,68 @@ fn apply_color_env(cmd: &mut Command, is_pty: bool) {
     }
 }
 
-fn build_pty_shell_script(shell: &str, command: &str) -> String {
-    if !is_posix_shell(shell) {
-        return command.to_string();
-    }
+fn default_color_wrappers(shell: &str) -> &'static str {
     #[cfg(target_os = "linux")]
     {
-        format!(
-            "ls() {{ command ls --color=auto \"$@\"; }}; grep() {{ command grep --color=auto \"$@\"; }}; {command}"
-        )
+        if is_zsh_shell(shell) {
+            "function ls { command ls --color=auto \"$@\"; }; function grep { command grep --color=auto \"$@\"; }"
+        } else {
+            "ls() { command ls --color=auto \"$@\"; }; grep() { command grep --color=auto \"$@\"; }"
+        }
     }
     #[cfg(target_os = "macos")]
     {
-        format!("grep() {{ command grep --color=auto \"$@\"; }}; {command}")
+        if is_zsh_shell(shell) {
+            "function grep { command grep --color=auto \"$@\"; }"
+        } else {
+            "grep() { command grep --color=auto \"$@\"; }"
+        }
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        command.to_string()
+        let _ = shell;
+        ""
     }
+}
+
+fn build_pty_shell_script_with_options(
+    shell: &str,
+    command: &str,
+    rc_file: Option<&Path>,
+    interactive: bool,
+) -> String {
+    if !is_posix_shell(shell) {
+        return command.to_string();
+    }
+    let wrappers = default_color_wrappers(shell);
+    if rc_file.is_none() && !interactive {
+        if wrappers.is_empty() {
+            return command.to_string();
+        }
+        return format!("{wrappers}; {command}");
+    }
+    let mut parts = Vec::new();
+    if !wrappers.is_empty() {
+        parts.push(wrappers.to_string());
+    }
+    if let Some(rc) = rc_file {
+        parts.push(format!(
+            ". {}",
+            posix_single_quote(&format_rc_source_path(rc))
+        ));
+    }
+    if is_zsh_shell(shell) {
+        parts.push("setopt aliases".to_string());
+    } else if is_bash_shell(shell) {
+        parts.push("shopt -s expand_aliases".to_string());
+    }
+    parts.push(format!("eval -- {}", posix_single_quote(command)));
+    parts.join("; ")
+}
+
+#[cfg(test)]
+fn build_pty_shell_script(shell: &str, command: &str) -> String {
+    build_pty_shell_script_with_options(shell, command, None, false)
 }
 
 #[cfg(unix)]
@@ -489,21 +628,33 @@ fn wait_and_collect(
     }
 }
 
-fn run_pipe_command(
+fn run_pipe_command_with_options(
     cwd: &Path,
     command: &str,
     timeout: Duration,
     max_output_bytes: usize,
     shell_override: Option<&str>,
     with_color_env: bool,
+    options: Option<&ShellExecOptions>,
 ) -> io::Result<ShellCommandOutput> {
     validate_command(command)?;
 
     let shell = resolve_shell(shell_override);
     let mut cmd = Command::new(&shell);
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(cwd)
+    if let Some(opts) = options {
+        let rc_file = resolve_rc_file(cwd, opts);
+        let script = build_pty_shell_script_with_options(
+            &shell,
+            command,
+            rc_file.as_deref(),
+            opts.interactive,
+        );
+        cmd.args(shell_command_args(&shell, opts.interactive))
+            .arg(&script);
+    } else {
+        cmd.arg("-c").arg(command);
+    }
+    cmd.current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -531,21 +682,42 @@ fn run_pipe_command(
 }
 
 #[cfg(test)]
+fn run_pipe_command(
+    cwd: &Path,
+    command: &str,
+    timeout: Duration,
+    max_output_bytes: usize,
+    shell_override: Option<&str>,
+    with_color_env: bool,
+) -> io::Result<ShellCommandOutput> {
+    run_pipe_command_with_options(
+        cwd,
+        command,
+        timeout,
+        max_output_bytes,
+        shell_override,
+        with_color_env,
+        None,
+    )
+}
+
+#[cfg(test)]
 fn run_shell_command_with_color_pipes(
     cwd: &Path,
     command: &str,
     timeout: Duration,
     max_output_bytes: usize,
 ) -> io::Result<ShellCommandOutput> {
-    run_pipe_command(cwd, command, timeout, max_output_bytes, None, true)
+    run_pipe_command_with_options(cwd, command, timeout, max_output_bytes, None, true, None)
 }
 
-pub fn run_shell_command_with_pty_and_shell_blocking(
+pub fn run_shell_command_with_pty_and_options_blocking(
     cwd: &Path,
     command: &str,
     timeout: Duration,
     max_output_bytes: usize,
     shell_override: Option<&str>,
+    options: &ShellExecOptions,
 ) -> io::Result<ShellCommandOutput> {
     validate_command(command)?;
 
@@ -557,13 +729,14 @@ pub fn run_shell_command_with_pty_and_shell_blocking(
                 Ok(pair) => pair,
                 Err(_) => {
                     drop(spawn_guard);
-                    return run_pipe_command(
+                    return run_pipe_command_with_options(
                         cwd,
                         command,
                         timeout,
                         max_output_bytes,
                         shell_override,
                         true,
+                        Some(options),
                     );
                 }
             };
@@ -572,9 +745,15 @@ pub fn run_shell_command_with_pty_and_shell_blocking(
             let slave_file = File::from(slave_fd);
             let slave_keepalive = slave_file.try_clone().ok();
             let shell = resolve_shell(shell_override);
-            let script = build_pty_shell_script(&shell, command);
+            let rc_file = resolve_rc_file(cwd, options);
+            let script = build_pty_shell_script_with_options(
+                &shell,
+                command,
+                rc_file.as_deref(),
+                options.interactive,
+            );
             let mut cmd = Command::new(&shell);
-            cmd.arg("-c")
+            cmd.args(shell_command_args(&shell, options.interactive))
                 .arg(&script)
                 .current_dir(cwd)
                 .stdin(Stdio::null())
@@ -613,8 +792,50 @@ pub fn run_shell_command_with_pty_and_shell_blocking(
 
     #[cfg(not(unix))]
     {
-        run_pipe_command(cwd, command, timeout, max_output_bytes, shell_override, true)
+        run_pipe_command_with_options(
+            cwd,
+            command,
+            timeout,
+            max_output_bytes,
+            shell_override,
+            true,
+            Some(options),
+        )
     }
+}
+
+pub fn run_shell_command_with_options_blocking(
+    cwd: &Path,
+    command: &str,
+    timeout: Duration,
+    max_output_bytes: usize,
+    options: &ShellExecOptions,
+) -> io::Result<ShellCommandOutput> {
+    run_shell_command_with_pty_and_options_blocking(
+        cwd,
+        command,
+        timeout,
+        max_output_bytes,
+        None,
+        options,
+    )
+}
+
+pub fn run_shell_command_with_pty_and_shell_blocking(
+    cwd: &Path,
+    command: &str,
+    timeout: Duration,
+    max_output_bytes: usize,
+    shell_override: Option<&str>,
+) -> io::Result<ShellCommandOutput> {
+    run_shell_command_with_pty_and_options_blocking(
+        cwd,
+        command,
+        timeout,
+        max_output_bytes,
+        shell_override,
+        &ShellExecOptions::default(),
+    )
 }
 
 pub fn run_shell_command_with_pty_blocking(
@@ -632,7 +853,7 @@ pub fn run_shell_command_blocking(
     timeout: Duration,
     max_output_bytes: usize,
 ) -> io::Result<ShellCommandOutput> {
-    run_pipe_command(cwd, command, timeout, max_output_bytes, None, false)
+    run_pipe_command_with_options(cwd, command, timeout, max_output_bytes, None, false, None)
 }
 
 #[cfg(test)]

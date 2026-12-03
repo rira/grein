@@ -17,6 +17,6 @@ pub use grein_core::port::dto::{
 };
 pub use port::{
     GitCliInspector, GitInspectorPort, GitWorktreeDriver, PtyShellExecutor, PtySpawnerPort,
-    ShadowCopyIsolator, ShellExecutorPort, TerminalPtyHandle, UnixPtySpawner,
+    ShadowCopyIsolator, ShellExecOptions, ShellExecutorPort, TerminalPtyHandle, UnixPtySpawner,
     WorkspaceIsolationPort,
 };

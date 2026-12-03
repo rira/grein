@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use grein_core::port::dto::PtyScreenSnapshot;
 use grein_workspace::port::{
     GitCliInspector, GitInspectorPort, GitWorktreeDriver, PtyShellExecutor, PtySpawnerPort,
-    ShadowCopyIsolator, ShellExecutorPort, TerminalPtyHandle, UnixPtySpawner,
+    ShadowCopyIsolator, ShellExecOptions, ShellExecutorPort, TerminalPtyHandle, UnixPtySpawner,
     WorkspaceIsolationPort,
 };
 use grein_workspace::shadow::SHADOW_META_FILE;
@@ -525,4 +525,57 @@ fn git_inspector_port_remote_org_repo_default_and_cli_impl() {
         cli_inspector.remote_org_repo(repo.path()).as_deref(),
         Some("grein-org/grein")
     );
+}
+
+#[test]
+fn shell_executor_port_default_and_pty_with_options() {
+    struct DefaultOnlyExecutor;
+
+    impl ShellExecutorPort for DefaultOnlyExecutor {
+        fn run_shell_command(
+            &self,
+            _cwd: &std::path::Path,
+            command: &str,
+            _timeout: Duration,
+            _max_output_bytes: usize,
+        ) -> std::io::Result<grein_core::port::dto::ShellCommandResult> {
+            Ok(grein_core::port::dto::ShellCommandResult {
+                command: command.to_string(),
+                stdout: "delegated\n".to_string(),
+                stderr: String::new(),
+                exit_code: 0,
+                timed_out: false,
+            })
+        }
+    }
+
+    let dir = tempdir().expect("tempdir");
+    let opts = ShellExecOptions {
+        interactive: true,
+        rc_file: Some(dir.path().join("rc")),
+    };
+    let default_exec: Arc<dyn ShellExecutorPort> = Arc::new(DefaultOnlyExecutor);
+    let delegated = default_exec
+        .run_shell_command_with_options(dir.path(), "echo hi", Duration::from_secs(5), 1024, &opts)
+        .expect("default delegation");
+    assert_eq!(delegated.stdout, "delegated\n");
+
+    let rc_file = dir.path().join("shellrc");
+    fs::write(&rc_file, "port_fn() { printf 'PORT:%s:%s\\n' \"$1\" \"$GREIN_BANG\"; }\n")
+        .expect("write rc");
+    let pty_exec: Arc<dyn ShellExecutorPort> = Arc::new(PtyShellExecutor::new());
+    let pty_res = pty_exec
+        .run_shell_command_with_options(
+            dir.path(),
+            "port_fn ok",
+            Duration::from_secs(5),
+            4096,
+            &ShellExecOptions {
+                interactive: false,
+                rc_file: Some(rc_file),
+            },
+        )
+        .expect("pty with options");
+    assert_eq!(pty_res.exit_code, 0, "stderr: {}", pty_res.stderr);
+    assert_eq!(pty_res.stdout.trim(), "PORT:ok:1");
 }

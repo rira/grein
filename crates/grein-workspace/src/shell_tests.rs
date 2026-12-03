@@ -363,14 +363,86 @@ fn test_is_posix_shell_and_build_pty_shell_script() {
         build_pty_shell_script("/usr/bin/fish", "ls | cat"),
         "ls | cat"
     );
-    let posix_script = build_pty_shell_script("/bin/zsh", "echo hi");
-    assert!(posix_script.ends_with("; echo hi"));
+    let sh_script = build_pty_shell_script("/bin/sh", "echo hi");
+    assert!(sh_script.ends_with("; echo hi"));
     #[cfg(target_os = "linux")]
-    assert!(posix_script.contains("ls() { command ls --color=auto \"$@\"; }"));
+    assert!(sh_script.contains("ls() { command ls --color=auto \"$@\"; }"));
     #[cfg(target_os = "macos")]
-    assert!(!posix_script.contains("ls() {"));
+    assert!(!sh_script.contains("ls() {"));
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    assert!(posix_script.contains("grep() { command grep --color=auto \"$@\"; }"));
+    assert!(sh_script.contains("grep() { command grep --color=auto \"$@\"; }"));
+
+    let zsh_script = build_pty_shell_script("/bin/zsh", "echo hi");
+    assert!(zsh_script.ends_with("; echo hi"));
+    assert!(!zsh_script.contains("ls() {"));
+    assert!(!zsh_script.contains("grep() {"));
+    #[cfg(target_os = "linux")]
+    assert!(zsh_script.contains("function ls { command ls --color=auto \"$@\"; }"));
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    assert!(zsh_script.contains("function grep { command grep --color=auto \"$@\"; }"));
+}
+
+#[test]
+fn test_build_pty_shell_script_with_options_and_shell_args() {
+    assert_eq!(shell_command_args("/bin/zsh", true), &["-i", "+m", "-o", "no_zle", "-c"]);
+    assert_eq!(shell_command_args("/bin/zsh", false), &["-c"]);
+    assert_eq!(shell_command_args("/bin/bash", true), &["-c"]);
+    assert_eq!(shell_command_args("/bin/sh", true), &["-c"]);
+    assert_eq!(shell_command_args("/usr/bin/fish", true), &["-c"]);
+
+    assert_eq!(
+        build_pty_shell_script_with_options("/bin/sh", "echo hi", None, false),
+        build_pty_shell_script("/bin/sh", "echo hi")
+    );
+    assert_eq!(
+        build_pty_shell_script_with_options("/usr/bin/fish", "echo 'hi'", Some(Path::new("/tmp/rc")), true),
+        "echo 'hi'"
+    );
+
+    let zsh_interactive =
+        build_pty_shell_script_with_options("/bin/zsh", "echo 'hi'", None, true);
+    assert!(zsh_interactive.contains("setopt aliases"));
+    assert!(zsh_interactive.ends_with("eval -- 'echo '\\''hi'\\'''"));
+    assert!(!zsh_interactive.contains("ls() {"));
+
+    let bash_rc = build_pty_shell_script_with_options(
+        "/bin/bash",
+        "my_alias",
+        Some(Path::new("/tmp/it's/shellrc")),
+        false,
+    );
+    assert!(bash_rc.contains(". '/tmp/it'\\''s/shellrc'"));
+    assert!(bash_rc.contains("shopt -s expand_aliases"));
+    assert!(bash_rc.ends_with("eval -- 'my_alias'"));
+
+    let sh_rc = build_pty_shell_script_with_options(
+        "/bin/sh",
+        "my_fn",
+        Some(Path::new("local.rc")),
+        false,
+    );
+    assert!(sh_rc.contains(". './local.rc'"));
+    assert!(!sh_rc.contains("shopt"));
+    assert!(!sh_rc.contains("setopt"));
+    assert!(sh_rc.ends_with("eval -- 'my_fn'"));
+}
+
+#[test]
+fn test_resolve_default_shellrc_path_from_env_precedence() {
+    assert_eq!(
+        resolve_default_shellrc_path_from_env(Some("/xdg/cfg"), Some("/home/u")),
+        Some(PathBuf::from("/xdg/cfg/grein/shellrc"))
+    );
+    assert_eq!(
+        resolve_default_shellrc_path_from_env(Some("  "), Some("/home/u")),
+        Some(PathBuf::from("/home/u/.config/grein/shellrc"))
+    );
+    assert_eq!(
+        resolve_default_shellrc_path_from_env(None, Some("/home/u")),
+        Some(PathBuf::from("/home/u/.config/grein/shellrc"))
+    );
+    assert_eq!(resolve_default_shellrc_path_from_env(None, Some(" ")), None);
+    assert_eq!(resolve_default_shellrc_path_from_env(None, None), None);
 }
 
 #[cfg(unix)]
@@ -509,4 +581,232 @@ fn test_pipe_command_session_isolation_signal_exit_and_grandchild_kill() {
         assert!(Instant::now() < deadline, "grandchild {gc_pid} survived");
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_pty_sets_grein_bang_and_sources_explicit_rc_file_aliases_and_functions() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let rc_path = dir.path().join("custom.rc");
+    std::fs::write(
+        &rc_path,
+        "alias rc_greet='printf \"RC_ALIAS:%s:%s\\n\" \"$GREIN\" \"$GREIN_BANG\"'\nrc_fn() { printf 'RC_FN:%s:%s\\n' \"$1\" \"$GREIN_BANG\"; }\nalias ls='printf \"RC_LS:%s\\n\"'\n",
+    )
+    .expect("write rc");
+
+    let missing_rc = dir.path().join("does-not-exist.rc");
+    let missing_opts = ShellExecOptions {
+        interactive: false,
+        rc_file: Some(missing_rc),
+    };
+    let bang_out = run_shell_command_with_pty_and_options_blocking(
+        dir.path(),
+        "printf 'GREIN=%s|BANG=%s\\n' \"$GREIN\" \"$GREIN_BANG\"",
+        Duration::from_secs(5),
+        4096,
+        Some("/bin/sh"),
+        &missing_opts,
+    )
+    .expect("missing explicit rc still runs");
+    assert_eq!(bang_out.exit_code, 0, "stderr: {}", bang_out.stderr);
+    assert_eq!(bang_out.stdout.trim(), "GREIN=1|BANG=1");
+
+    for shell in ["/bin/sh", "/bin/bash"] {
+        if !Path::new(shell).exists() {
+            continue;
+        }
+        let opts = ShellExecOptions {
+            interactive: false,
+            rc_file: Some(rc_path.clone()),
+        };
+        let out = run_shell_command_with_pty_and_options_blocking(
+            dir.path(),
+            "rc_greet && rc_fn 'hello' && ls world; exit 4",
+            Duration::from_secs(5),
+            4096,
+            Some(shell),
+            &opts,
+        )
+        .expect("rc command runs");
+        assert_eq!(out.exit_code, 4, "{shell} stderr: {}", out.stderr);
+        assert!(
+            out.stdout.contains("RC_ALIAS:1:1"),
+            "{shell} missing alias output: {:?}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("RC_FN:hello:1"),
+            "{shell} missing fn output: {:?}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("RC_LS:world"),
+            "{shell} missing ls alias override: {:?}",
+            out.stdout
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_pty_zsh_interactive_zshrc_collision_and_xdg_shellrc_isolated() {
+    let Some(zsh_bin) = [
+        "/run/current-system/sw/bin/zsh",
+        "/bin/zsh",
+        "/usr/bin/zsh",
+    ]
+    .into_iter()
+    .find(|p| Path::new(p).exists()) else {
+        return;
+    };
+
+    const FLAG: &str = "GREIN_ZSH_RC_SUBPROCESS";
+    let dir = tempfile::tempdir().expect("tempdir");
+    if std::env::var_os(FLAG).is_none() {
+        let zdotdir = dir.path().join("zdot");
+        let xdg_cfg = dir.path().join("xdg_config");
+        std::fs::create_dir_all(&zdotdir).expect("mkdir zdot");
+        std::fs::create_dir_all(xdg_cfg.join("grein")).expect("mkdir xdg");
+        std::fs::write(
+            zdotdir.join(".zshrc"),
+            "alias ls='printf \"ZSHRC_LS:%s\\n\"'\nalias grep='printf \"ZSHRC_GREP:%s\\n\"'\nalias zsh_only='printf \"FROM_ZSHRC:%s\\n\" \"$GREIN_BANG\"'\n",
+        )
+        .expect("write .zshrc");
+        std::fs::write(
+            xdg_cfg.join("grein/shellrc"),
+            "alias rc_alias='printf \"FROM_SHELLRC:%s\\n\" \"$GREIN_BANG\"'\nrc_fn() { printf 'SHELLRC_FN:%s\\n' \"$1\"; }\n",
+        )
+        .expect("write shellrc");
+
+        let exe = std::env::current_exe().expect("test binary");
+        let out = Command::new(exe)
+            .arg("--exact")
+            .arg("shell::tests::test_pty_zsh_interactive_zshrc_collision_and_xdg_shellrc_isolated")
+            .arg("--nocapture")
+            .env(FLAG, zsh_bin)
+            .env("ZDOTDIR", &zdotdir)
+            .env("XDG_CONFIG_HOME", &xdg_cfg)
+            .env("HOME", dir.path())
+            .output()
+            .expect("run isolated zsh test");
+        assert!(
+            out.status.success(),
+            "isolated zsh test failed: {}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+
+    let zsh_path = std::env::var(FLAG).expect("zsh path");
+    let interactive_opts = ShellExecOptions {
+        interactive: true,
+        rc_file: None,
+    };
+    let out = run_shell_command_with_pty_and_options_blocking(
+        dir.path(),
+        "zsh_only && rc_alias && rc_fn arg1 && ls item && grep pat",
+        Duration::from_secs(5),
+        4096,
+        Some(&zsh_path),
+        &interactive_opts,
+    )
+    .expect("interactive zsh runs");
+    assert_eq!(out.exit_code, 0, "stderr: {}", out.stderr);
+    assert!(
+        !out.stderr.contains("defining function based on alias"),
+        "alias collision occurred: {}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.trim().is_empty(),
+        "unexpected zsh interactive stderr: {:?}",
+        out.stderr
+    );
+    assert!(out.stdout.contains("FROM_ZSHRC:1"), "stdout: {:?}", out.stdout);
+    assert!(out.stdout.contains("FROM_SHELLRC:1"), "stdout: {:?}", out.stdout);
+    assert!(out.stdout.contains("SHELLRC_FN:arg1"), "stdout: {:?}", out.stdout);
+    assert!(out.stdout.contains("ZSHRC_LS:item"), "stdout: {:?}", out.stdout);
+    assert!(out.stdout.contains("ZSHRC_GREP:pat"), "stdout: {:?}", out.stdout);
+
+    let non_interactive_opts = ShellExecOptions::default();
+    let non_int_out = run_shell_command_with_pty_and_options_blocking(
+        dir.path(),
+        "rc_alias && printf 'BANG=%s\\n' \"$GREIN_BANG\"",
+        Duration::from_secs(5),
+        4096,
+        Some(&zsh_path),
+        &non_interactive_opts,
+    )
+    .expect("non-interactive zsh with shellrc runs");
+    assert_eq!(non_int_out.exit_code, 0, "stderr: {}", non_int_out.stderr);
+    assert!(non_int_out.stdout.contains("FROM_SHELLRC:1"));
+    assert!(non_int_out.stdout.contains("BANG=1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_pty_home_config_shellrc_and_relative_rc_file_isolated() {
+    const FLAG: &str = "GREIN_HOME_SHELLRC_SUBPROCESS";
+    let dir = tempfile::tempdir().expect("tempdir");
+    if std::env::var_os(FLAG).is_none() {
+        let home_dir = dir.path().join("home");
+        std::fs::create_dir_all(home_dir.join(".config/grein")).expect("mkdir .config/grein");
+        std::fs::write(
+            home_dir.join(".config/grein/shellrc"),
+            "home_rc_fn() { printf 'HOME_RC:%s\\n' \"$GREIN_BANG\"; }\n",
+        )
+        .expect("write home shellrc");
+
+        let exe = std::env::current_exe().expect("test binary");
+        let out = Command::new(exe)
+            .arg("--exact")
+            .arg("shell::tests::test_pty_home_config_shellrc_and_relative_rc_file_isolated")
+            .arg("--nocapture")
+            .env(FLAG, "1")
+            .env_remove("XDG_CONFIG_HOME")
+            .env("HOME", &home_dir)
+            .output()
+            .expect("run isolated home shellrc test");
+        assert!(
+            out.status.success(),
+            "isolated home shellrc test failed: {}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+
+    let home_out = run_shell_command_with_pty_and_options_blocking(
+        dir.path(),
+        "home_rc_fn",
+        Duration::from_secs(5),
+        4096,
+        Some("/bin/sh"),
+        &ShellExecOptions::default(),
+    )
+    .expect("home shellrc runs");
+    assert_eq!(home_out.exit_code, 0, "stderr: {}", home_out.stderr);
+    assert_eq!(home_out.stdout.trim(), "HOME_RC:1");
+
+    std::fs::write(
+        dir.path().join("rel.rc"),
+        "rel_fn() { printf 'REL_RC:%s\\n' \"$GREIN_BANG\"; }\n",
+    )
+    .expect("write rel.rc");
+    let rel_opts = ShellExecOptions {
+        interactive: false,
+        rc_file: Some(PathBuf::from("rel.rc")),
+    };
+    let rel_out = run_shell_command_with_pty_and_options_blocking(
+        dir.path(),
+        "rel_fn",
+        Duration::from_secs(5),
+        4096,
+        Some("/bin/sh"),
+        &rel_opts,
+    )
+    .expect("relative rc runs");
+    assert_eq!(rel_out.exit_code, 0, "stderr: {}", rel_out.stderr);
+    assert_eq!(rel_out.stdout.trim(), "REL_RC:1");
 }
