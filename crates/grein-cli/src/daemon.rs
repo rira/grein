@@ -7,11 +7,32 @@ use tokio::net::UnixListener;
 
 use crate::engine::{dispatch_json_rpc, GreinEngine, InProcessEngine};
 
+fn read_shadow_primary_root(shadow_base: &Path) -> Option<PathBuf> {
+    let meta_path = shadow_base.join(grein_workspace::shadow::SHADOW_META_FILE);
+    let bytes = std::fs::read(meta_path).ok()?;
+    let meta: Value = serde_json::from_slice(&bytes).ok()?;
+    let raw = meta.get("primary_root")?.as_str()?;
+    if raw.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(raw);
+    Some(path.canonicalize().unwrap_or(path))
+}
+
 /// Resolves the canonical workspace anchor: primary git repo root (including from linked
-/// worktrees and nested subdirectories), falling back to canonicalized `cwd`.
+/// worktrees and nested subdirectories), or primary root of a shadow workspace, falling
+/// back to canonicalized `cwd`.
 pub fn resolve_workspace_anchor(cwd: &Path) -> PathBuf {
-    grein_workspace::worktrees::resolve_primary_repo_root(cwd)
-        .unwrap_or_else(|| cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()))
+    if let Some(root) = grein_workspace::worktrees::resolve_primary_repo_root(cwd) {
+        return root;
+    }
+    let canonical = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    for ancestor in canonical.ancestors() {
+        if let Some(primary_root) = read_shadow_primary_root(ancestor) {
+            return primary_root;
+        }
+    }
+    canonical
 }
 
 pub fn resolve_state_dir(cwd: &Path) -> PathBuf {

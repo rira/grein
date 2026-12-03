@@ -766,3 +766,33 @@ fn test_resolve_socket_path_stays_under_104_bytes_for_deep_repo() {
         sock.to_string_lossy().len()
     );
 }
+
+#[test]
+fn test_resolve_workspace_anchor_resolves_shadow_workspace_to_primary_root() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
+    let primary = temp.path().join("primary");
+    std::fs::create_dir_all(primary.join("crates/nested")).expect("mkdir primary");
+    std::fs::write(primary.join("README.md"), "primary\n").expect("write README");
+    let canonical_primary = std::fs::canonicalize(&primary).expect("canonical primary");
+
+    let shadow_base = temp.path().join("shadow_base");
+    let snap = grein_workspace::shadow::ShadowSnapshot::create_in_base(
+        &primary,
+        &shadow_base,
+        "thread-1",
+    )
+    .expect("create shadow");
+    let shadow_subpath = snap.shadow_path().join("crates/nested");
+
+    assert_eq!(resolve_workspace_anchor(snap.shadow_path()), canonical_primary);
+    assert_eq!(resolve_workspace_anchor(&shadow_subpath), canonical_primary);
+    assert_eq!(
+        resolve_db_path(&shadow_subpath),
+        resolve_db_path(&canonical_primary)
+    );
+    assert_eq!(
+        resolve_socket_path(&shadow_subpath),
+        resolve_socket_path(&canonical_primary)
+    );
+}
