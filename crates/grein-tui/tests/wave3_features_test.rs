@@ -71,7 +71,7 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
         WorktreeEntry {
             repo_root: "/repos/alpha".to_string(),
             repo_name: "repo-a".to_string(),
-            path: "/repos/alpha/.grein/worktrees/feat-auth".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
             branch: Some("feat/auth".to_string()),
             head_short: Some("2222222".to_string()),
             is_primary: false,
@@ -128,14 +128,14 @@ fn setup_app() -> App {
                     thread_id: "t-agent".to_string(),
                     parent_thread_id: Some("t-main".to_string()),
                     kind: ThreadKind::Agent,
-                    cwd: Some("/repos/alpha/.grein/worktrees/feat-auth".to_string()),
+                    cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
                     ..ThreadMeta::default()
                 },
                 ThreadMeta {
                     thread_id: "t-term".to_string(),
                     parent_thread_id: Some("t-agent".to_string()),
                     kind: ThreadKind::Terminal,
-                    cwd: Some("/repos/alpha/.grein/worktrees/feat-auth".to_string()),
+                    cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
                     ..ThreadMeta::default()
                 },
             ],
@@ -538,7 +538,7 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
         app.pending_actions.pop_front(),
         Some(AppAction::SwitchThreadWorktree {
             thread_id: "t-agent".to_string(),
-            target_path: "/repos/alpha/.grein/worktrees/feat-auth".to_string(),
+            target_path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
         })
     );
     assert_eq!(app.sidebar_view, SidebarView::Grein);
@@ -568,7 +568,7 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
     assert_eq!(app.sidebar_view, SidebarView::Grein);
     assert!(matches!(
         app.pending_actions.pop_front(),
-        Some(AppAction::CreateTerminal { cwd: Some(ref p), .. }) if p == "/repos/alpha/.grein/worktrees/feat-auth"
+        Some(AppAction::CreateTerminal { cwd: Some(ref p), .. }) if p == "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
     ));
 
     // 'n' on WorktreeRow::Entry queues CreateRoot with cwd and returns to Grein + Composer
@@ -581,7 +581,7 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateRoot {
             title: None,
-            cwd: Some("/repos/alpha/.grein/worktrees/feat-auth".to_string()),
+            cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
         })
     );
     assert_eq!(app.sidebar_view, SidebarView::Grein);
@@ -714,7 +714,7 @@ async fn test_runner_hydrates_autocomplete_context_and_creates_root_in_cwd() {
             Ok(vec![WorktreeEntry {
                 repo_root: "/repos/alpha".to_string(),
                 repo_name: "repo-a".to_string(),
-                path: "/repos/alpha/.grein/worktrees/feat-new".to_string(),
+                path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-new".to_string(),
                 branch: Some("feat/new".to_string()),
                 head_short: None,
                 is_primary: false,
@@ -804,6 +804,6 @@ async fn test_runner_hydrates_autocomplete_context_and_creates_root_in_cwd() {
 
     assert_eq!(
         engine.create_root_calls.lock().unwrap().as_slice(),
-        &[(None, Some("/repos/alpha/.grein/worktrees/feat-new".to_string()))]
+        &[(None, Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-new".to_string()))]
     );
 }

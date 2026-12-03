@@ -432,7 +432,7 @@ impl TuiEnginePort for FailingMockEngine {
         if g.fail_ensure_thread_worktree {
             return Err(io::Error::other("ensure_worktree boom"));
         }
-        Ok("/repos/alpha/.grein/worktrees/new".to_string())
+        Ok("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/new".to_string())
     }
 
     async fn list_worktrees(&self) -> io::Result<Vec<WorktreeEntry>> {
@@ -751,7 +751,7 @@ async fn test_send_turn_shell_fork_and_create_root_failures_recover_cleanly() {
         g.worktrees.push(WorktreeEntry {
             repo_root: "/repos/alpha".to_string(),
             repo_name: "alpha".to_string(),
-            path: "/repos/alpha/.grein/worktrees/wt-1".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/wt-1".to_string(),
             branch: Some("feat/wt-1".to_string()),
             head_short: Some("abc1234".to_string()),
             is_primary: false,
@@ -1250,7 +1250,7 @@ async fn test_worktree_dispatch_failures_and_list_recovery() {
     let sample_wt = WorktreeEntry {
         repo_root: "/repos/alpha".to_string(),
         repo_name: "alpha".to_string(),
-        path: "/repos/alpha/.grein/worktrees/feat-1".to_string(),
+        path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-1".to_string(),
         branch: Some("feat/1".to_string()),
         head_short: Some("1234567".to_string()),
         is_primary: false,

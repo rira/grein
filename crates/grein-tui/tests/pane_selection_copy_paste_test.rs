@@ -589,7 +589,7 @@ fn test_worktree_diff_selection_and_worktree_row_click() {
         WorktreeEntry {
             repo_root: "/repo".to_string(),
             repo_name: "grein".to_string(),
-            path: "/repo/.grein/worktrees/wt-1".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/repo-0123456789abcdef/wt-1".to_string(),
             branch: Some("wt-1".to_string()),
             head_short: Some("def".to_string()),
             is_primary: false,

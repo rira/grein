@@ -907,7 +907,7 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
     term_app.worktrees.push(WorktreeEntry {
         repo_root: "/repo".to_string(),
         repo_name: "grein".to_string(),
-        path: "/repo/.grein/worktrees/feat-1".to_string(),
+        path: "/home/alice/.local/share/grein/worktrees/repo-0123456789abcdef/feat-1".to_string(),
         branch: Some("feat-1".to_string()),
         head_short: Some("abc1234".to_string()),
         is_primary: false,

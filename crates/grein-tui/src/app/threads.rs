@@ -67,22 +67,8 @@ fn format_worktree_id(slug: &str) -> String {
 }
 
 fn extract_worktree_cwd_parts(trimmed: &str) -> Option<(String, &str)> {
-    let marker = if let Some(idx) = trimmed.find("/.grein/worktrees/") {
-        Some(&trimmed[idx + "/.grein/worktrees/".len()..])
-    } else {
-        trimmed.strip_prefix(".grein/worktrees/")
-    };
-    if let Some(after) = marker {
-        let wt_part = after.trim_matches('/');
-        if !wt_part.is_empty() {
-            let (slug, sub) = match wt_part.split_once('/') {
-                Some((s, rest)) => (s, rest.trim_matches('/')),
-                None => (wt_part, ""),
-            };
-            if !slug.is_empty() {
-                return Some((format_worktree_id(slug), sub));
-            }
-        }
+    if let Some((slug, sub)) = grein_core::paths::extract_worktree_slug_and_subpath(trimmed) {
+        return Some((format_worktree_id(&slug), sub));
     }
     let clean = trimmed.trim_end_matches('/');
     if let Some(leaf) = std::path::Path::new(clean)
@@ -623,5 +609,57 @@ impl App {
         let parts = self.display_parts_for_elided(thread_id, fallback_title, true);
         let is_terminal = self.is_terminal_thread(thread_id);
         parts.combined(is_terminal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xdg_worktree_root_renders_sidebar_and_border_labels() {
+        let cwd = "/home/user/.local/share/grein/worktrees/grein-0123456789abcdef/feat-auth";
+        assert_eq!(
+            format_terminal_sidebar_cwd_with_home(cwd, Some("/home/user"), true),
+            "worktree: feat-auth"
+        );
+        assert_eq!(
+            shorten_terminal_cwd_with_home(cwd, Some("/home/user")),
+            "⎇ feat-auth"
+        );
+    }
+
+    #[test]
+    fn xdg_worktree_subdir_extracts_slug_and_subpath() {
+        let cwd =
+            "/home/user/.local/share/grein/worktrees/grein-0123456789abcdef/feat-auth/crates/grein-tui";
+        assert_eq!(
+            extract_worktree_cwd_parts(cwd),
+            Some(("feat-auth".to_string(), "crates/grein-tui"))
+        );
+        assert_eq!(
+            shorten_terminal_cwd_with_home(cwd, Some("/home/user")),
+            "⎇ feat-auth/crates/grein-tui"
+        );
+    }
+
+    #[test]
+    fn leaf_fallback_handles_worktree_prefix_and_uuid_directories() {
+        assert_eq!(
+            extract_worktree_cwd_parts("/tmp/some/path/worktree-123"),
+            Some(("123".to_string(), ""))
+        );
+        assert_eq!(
+            format_terminal_sidebar_cwd_with_home("/tmp/some/path/worktree-123", None, true),
+            "worktree: 123"
+        );
+        assert_eq!(
+            extract_worktree_cwd_parts("/tmp/01a20285-dead-beef-cafe-1234567890ab"),
+            Some(("01a20285".to_string(), ""))
+        );
+        assert_eq!(
+            shorten_terminal_cwd_with_home("/tmp/01a20285-dead-beef-cafe-1234567890ab", None),
+            "⎇ 01a20285"
+        );
     }
 }

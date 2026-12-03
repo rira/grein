@@ -124,7 +124,7 @@ fn test_composer_multiline_up_down_preserves_desired_column_and_respects_autocom
     ac_app.worktrees = vec![WorktreeEntry {
         repo_root: "/repo".to_string(),
         repo_name: "repo".to_string(),
-        path: "/repo/.grein/worktrees/wt-1".to_string(),
+        path: "/home/alice/.local/share/grein/worktrees/repo-0123456789abcdef/wt-1".to_string(),
         branch: Some("wt-1".to_string()),
         head_short: None,
         is_detached: false,
@@ -226,7 +226,7 @@ fn test_full_height_sidebar_singular_plural_footer_and_worktree_git_badges() {
 #[test]
 fn test_unified_naming_uuid_redaction_and_inline_rename_clearing() {
     let uuid_cwd =
-        "/home/alice/repo/.grein/worktrees/01a20285-dead-beef-cafe-1234567890ab/crates/tui";
+        "/home/alice/.local/share/grein/worktrees/repo-0123456789abcdef/01a20285-dead-beef-cafe-1234567890ab/crates/tui";
     let short_sidebar = format_terminal_sidebar_cwd_with_home(uuid_cwd, Some("/home/alice"), true);
     assert!(
         !short_sidebar.contains("1234567890ab"),

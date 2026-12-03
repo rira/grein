@@ -80,7 +80,7 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
         WorktreeEntry {
             repo_root: "/repos/alpha".to_string(),
             repo_name: "repo-a".to_string(),
-            path: "/repos/alpha/.grein/worktrees/feat-auth".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
             branch: Some("feat/auth".to_string()),
             head_short: Some("2222222".to_string()),
             is_primary: false,
@@ -92,7 +92,7 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
         WorktreeEntry {
             repo_root: "/repos/alpha".to_string(),
             repo_name: "repo-a".to_string(),
-            path: "/repos/alpha/.grein/worktrees/feat-auth-v2".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth-v2".to_string(),
             branch: None,
             head_short: Some("deadbeef".to_string()),
             is_primary: false,
@@ -162,14 +162,14 @@ fn setup_multi_repo_app() -> App {
                     thread_id: "t-auth".to_string(),
                     parent_thread_id: Some("t-main".to_string()),
                     kind: ThreadKind::Agent,
-                    cwd: Some("/repos/alpha/.grein/worktrees/feat-auth/crates/core".to_string()),
+                    cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth/crates/core".to_string()),
                     ..ThreadMeta::default()
                 },
                 ThreadMeta {
                     thread_id: "t-term".to_string(),
                     parent_thread_id: Some("t-auth".to_string()),
                     kind: ThreadKind::Terminal,
-                    cwd: Some("/repos/alpha/.grein/worktrees/feat-auth".to_string()),
+                    cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
                     ..ThreadMeta::default()
                 },
             ],
@@ -443,7 +443,7 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
         app.pending_actions.pop_front(),
         Some(AppAction::SwitchThreadWorktree {
             thread_id: "t-auth".to_string(),
-            target_path: "/repos/alpha/.grein/worktrees/feat-auth".to_string(),
+            target_path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
         })
     );
     assert_eq!(app.status_notice.as_deref(), Some("Switching worktree..."));
@@ -464,7 +464,7 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
             parent_thread_id: Some(ref pid),
             cwd: Some(ref cwd),
             ..
-        }) if pid == "t-auth" && cwd == "/repos/alpha/.grein/worktrees/feat-auth"
+        }) if pid == "t-auth" && cwd == "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
     ));
     assert_eq!(app.sidebar_view, SidebarView::Grein);
 
@@ -482,7 +482,7 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
         app.pending_actions.pop_front(),
         Some(AppAction::CreateRoot {
             title: None,
-            cwd: Some("/repos/alpha/.grein/worktrees/feat-auth".to_string()),
+            cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
         })
     );
     assert_eq!(app.sidebar_view, SidebarView::Grein);
@@ -509,7 +509,7 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     assert_eq!(
         app.pending_worktree_delete,
         Some(PendingWorktreeDelete {
-            path: "/repos/alpha/.grein/worktrees/feat-auth-v2".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth-v2".to_string(),
             label: "detached@deadbeef".to_string(),
             dirty_count: 0,
             attached_count: 0,
@@ -537,7 +537,7 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     assert_eq!(
         app.pending_worktree_delete,
         Some(PendingWorktreeDelete {
-            path: "/repos/alpha/.grein/worktrees/feat-auth".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
             label: "feat/auth".to_string(),
             dirty_count: 3,
             attached_count: 2,
@@ -576,7 +576,7 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::RemoveWorktree {
-            path: "/repos/alpha/.grein/worktrees/feat-auth".to_string(),
+            path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
             force: true,
         })
     );
@@ -656,7 +656,7 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     assert_eq!(app.active_thread_id(), "t-auth");
     assert_eq!(
         app.composer_input(),
-        "/worktree /repos/alpha/.grein/worktrees/feat-auth"
+        "/worktree /home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
     );
     assert!(!app.worktree_autocomplete_open);
 
@@ -817,7 +817,7 @@ impl TuiEnginePort for MockWorktreeEngine {
     async fn ensure_thread_worktree(&self, thread_id: &str) -> io::Result<String> {
         let mut g = self.state.lock().unwrap();
         g.ensure_calls.push(thread_id.to_string());
-        let new_path = "/repos/alpha/.grein/worktrees/new-wt".to_string();
+        let new_path = "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/new-wt".to_string();
         g.worktrees.push(WorktreeEntry {
             repo_root: "/repos/alpha".to_string(),
             repo_name: "repo-a".to_string(),
@@ -955,14 +955,14 @@ async fn test_e2e_runner_worktree_switch_ensure_remove_refresh_list_and_metadata
         g.switch_calls,
         vec![(
             "t-main".to_string(),
-            "/repos/alpha/.grein/worktrees/feat-auth".to_string()
+            "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()
         )]
     );
     assert_eq!(g.ensure_calls, vec!["t-main".to_string()]);
     assert_eq!(
         g.remove_calls,
         vec![(
-            "/repos/alpha/.grein/worktrees/feat-auth".to_string(),
+            "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
             true
         )]
     );

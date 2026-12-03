@@ -422,7 +422,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
                     inherited_turn_count: 0,
                     merged: false,
                     kind: ThreadKind::Terminal,
-                    cwd: Some("/home/alice/repos/api/.grein/worktrees/feat-x".to_string()),
+                    cwd: Some("/home/alice/.local/share/grein/worktrees/api-0123456789abcdef/feat-x".to_string()),
                     git_branch: Some("feat/x".to_string()),
                     git_dirty: 0,
                     custom_name: None,
@@ -439,7 +439,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
     );
     assert_eq!(
         shorten_terminal_cwd_with_home(
-            "/home/alice/repos/api/.grein/worktrees/feat-x",
+            "/home/alice/.local/share/grein/worktrees/api-0123456789abcdef/feat-x",
             Some("/home/alice")
         ),
         "⎇ feat-x"
@@ -602,7 +602,7 @@ async fn test_e2e_preferences_load_palette_diff_preview_and_prune() {
             WorktreeEntry {
                 repo_root: "/repos/demo".to_string(),
                 repo_name: "demo".to_string(),
-                path: "/repos/demo/.grein/worktrees/feat-ui".to_string(),
+                path: "/home/alice/.local/share/grein/worktrees/demo-0123456789abcdef/feat-ui".to_string(),
                 branch: Some("feat/ui".to_string()),
                 head_short: None,
                 is_detached: false,
@@ -701,7 +701,7 @@ fn test_sidebar_width_stays_identical_across_grein_and_worktrees_tabs() {
     app.worktrees = vec![WorktreeEntry {
         repo_root: "/repos/example".to_string(),
         repo_name: "example".to_string(),
-        path: "/repos/example/.grein/worktrees/feature-very-long-worktree-branch".to_string(),
+        path: "/home/alice/.local/share/grein/worktrees/example-0123456789abcdef/feature-very-long-worktree-branch".to_string(),
         branch: Some("feature/very-long-worktree-branch".to_string()),
         head_short: None,
         is_detached: false,
