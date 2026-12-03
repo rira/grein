@@ -15,17 +15,15 @@ Set Theme "TokyoNight"
 Set TypingSpeed 45ms
 
 Hide
-Type 'DEMO_TMP=$(mktemp -d) && export GREIN_CONFIG_DB="$DEMO_TMP/grein.db"'
+Type 'DEMO_TMP=$(mktemp -d) && export XDG_CONFIG_HOME="$DEMO_TMP/xdg/config" XDG_STATE_HOME="$DEMO_TMP/xdg/state" XDG_DATA_HOME="$DEMO_TMP/xdg/data" XDG_CACHE_HOME="$DEMO_TMP/xdg/cache" XDG_RUNTIME_DIR="$DEMO_TMP/xdg/run" GREIN_CONFIG_DB="$DEMO_TMP/grein.db"'
 Enter
 Type 'git -C "$DEMO_TMP" init -q -b main && git -C "$DEMO_TMP" config user.name demo && git -C "$DEMO_TMP" config user.email demo@example.com'
 Enter
-Type 'mkdir -p "$DEMO_TMP/.git/info" && echo ".grein/" >> "$DEMO_TMP/.git/info/exclude"'
-Enter
 Type 'echo "pub fn grein_demo() -> i32 { 1 }" > "$DEMO_TMP/lib.rs" && git -C "$DEMO_TMP" add . && git -C "$DEMO_TMP" commit -q -m init'
 Enter
-Type 'git -C "$DEMO_TMP" worktree add -q -b feat/demo-wt "$DEMO_TMP/.grein/worktrees/feat-demo" HEAD'
+Type 'mkdir -p "$XDG_DATA_HOME/grein/worktrees" && git -C "$DEMO_TMP" worktree add -q -b feat/demo-wt "$XDG_DATA_HOME/grein/worktrees/feat-demo" HEAD'
 Enter
-Type 'echo "pub fn grein_demo() -> i32 { 42 }" > "$DEMO_TMP/.grein/worktrees/feat-demo/lib.rs"'
+Type 'echo "pub fn grein_demo() -> i32 { 42 }" > "$XDG_DATA_HOME/grein/worktrees/feat-demo/lib.rs"'
 Enter
 Type 'cd "$DEMO_TMP" && clear && grein'
 Enter

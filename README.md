@@ -1,8 +1,17 @@
 # grein
 
+[![Version](https://img.shields.io/github/v/release/rira/grein?include_prereleases&style=flat-square)](https://github.com/rira/grein/releases)
+[![Status: Alpha](https://img.shields.io/badge/status-alpha-orange?style=flat-square)](#alpha-status)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+
 > **grein** *(Old Norse)*: Branch, bough, division, heading, or distinct line of thought.
 
 **grein** is a terminal-first, agent-agnostic TUI manager built around **Directed Acyclic Graph (DAG) Context Trees**, branch-named Git worktrees, and embedded interactive PTY shells. It prevents context pollution when exploring parallel sub-tasks with AI coding agents while sharing foundational ancestor context along explicit branch lineage.
+
+<a id="alpha-status"></a>
+
+> [!WARNING]
+> **Alpha Status:** `grein` is currently in active **alpha** development. Storage layout, configuration schemas, CLI flags, and default keybindings may change between minor releases without backwards-compatibility guarantees.
 
 ---
 
@@ -41,7 +50,7 @@ cargo install --path crates/grein-cli --locked
 ## Highlights
 
 - **`ᛇ Grein` Pure-Tree DAG Sessions:** Independent roots (`1..9`), explicit `parent_thread_id` child forks, sibling isolation, subtree collapsing (`Space`/`h`/`l`/`H`/`L`), `[custom name] auto context` naming, `/join` `DecisionLandmark` synthesis (with KV-cache-friendly `[Joined Context]` delivery), and a live `Subagents` activity strip.
-- **`⎇ Worktrees` & Non-Git Shadow Fallback:** Branch-based `<primary_repo_root>/.grein/worktrees/<branch-slug>` (`<branch>-wt`) isolation, `Target:`-synced `⎇ Worktrees` sidebar (`Tab`), live `⎇ Diff` preview, Composer `/wt` autocomplete, and copy-on-write `.grein/shadow/` snapshots outside Git.
+- **`⎇ Worktrees`, Non-Git Shadow Fallback & Zero-Pollution XDG Storage:** Branch-based `<branch>-wt` Git worktrees (`$XDG_DATA_HOME/grein/worktrees/`) and copy-on-write non-Git shadow snapshots (`$XDG_CACHE_HOME/grein/shadow/`), anchored to the primary repository root with zero `.grein/` repo pollution; `Target:`-synced `⎇ Worktrees` sidebar (`Tab`), live `⎇ Diff` preview, and Composer `/wt` autocomplete. Session databases (`session.db`), daemon sockets, and user preferences live under `$XDG_STATE_HOME/grein/workspaces/`, `$XDG_RUNTIME_DIR/grein/`, and `$XDG_CONFIG_HOME/grein/grein.db`.
 - **Embedded `>_` PTY Terminals:** 24-bit color VT100 terminal in `$SHELL`, 1,000-line scrollback buffer, `OSC 7` + OS `cwd` sync, `DSR`/`DA1`/`DA2`/`OSC 10`/`11` responses, Swedish `AltGr` UTF-8 input, and automatic `alternate_screen` passthrough (`nvim`/`htop`/`tmux`).
 - **Composer & Autocomplete:** Visual multiline navigation, full readline editing, and Tier 1/2/3 inline ghost-text autocomplete (`/` commands including `/ag` → `/agent`, `@files` & branches, prompt history + transcript tokens, and a 6,878-word dictionary).
 - **16 Themes, 256-Color Auto-Fallback, Fuzzy Help & Copy/Paste:** Live-previewed `:theme` picker with 5-dot swatches and tone tags, automatic xterm 256-color downsampling on non-truecolor TTYs (such as pre-Tahoe `Terminal.app` or SSH/`tmux` without `COLORTERM=truecolor`), dedicated italic `ghost_text` styling across all 16 themes, `?` Help with `/` fuzzy filter, and pane-scoped mouse drag/double/triple-click selection (`pbcopy`/`wl-copy`/`xclip`/`xsel` + OSC 52).

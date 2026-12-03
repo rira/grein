@@ -37,13 +37,13 @@ Conversations in **grein** form a Git-like **Pure-Tree Directed Acyclic Graph (D
 Worktree isolation is opt-in per thread via `w` (`MANAGE`) or `/worktree` (`/wt`).
 
 ### Branch-Based Allocation & Primary-Root Anchoring
-- **Non-default branches** (anything other than `main`, `master`, or detached `HEAD`): allocates `<primary_repo_root>/.grein/worktrees/<branch-slug>` on branch `<branch>-wt`, auto-suffixing `-2`, `-3`, … on directory, registered-worktree, or branch-ref collisions.
-- **Default / detached (`main`, `master`, or detached `HEAD`):** allocates `<primary_repo_root>/.grein/worktrees/<thread_id>` on branch `worktree-<thread_id>`.
-- **Primary-root anchoring & exclude hygiene:** Allocation always resolves `<primary_repo_root>` via `git worktree list --porcelain` so linked worktrees never nest `.grein/worktrees/` inside another worktree, and `.grein/` is automatically appended to git `info/exclude`.
+- **Non-default branches** (anything other than `main`, `master`, or detached `HEAD`): allocates under `$XDG_DATA_HOME/grein/worktrees/` (scoped to `<primary_repo_root>`) for `<branch-slug>` on branch `<branch>-wt`, auto-suffixing `-2`, `-3`, … on directory, registered-worktree, or branch-ref collisions.
+- **Default / detached (`main`, `master`, or detached `HEAD`):** allocates under `$XDG_DATA_HOME/grein/worktrees/` (scoped to `<primary_repo_root>`) for `<thread_id>` on branch `worktree-<thread_id>`.
+- **Primary-root anchoring & zero repo pollution:** Allocation always resolves `<primary_repo_root>` via `git worktree list --porcelain` and delegates path resolution to `grein-core::paths` under XDG user directories (`$XDG_DATA_HOME/grein/worktrees/`, `$XDG_STATE_HOME/grein/workspaces/`, `$XDG_RUNTIME_DIR/grein/`)—so linked worktrees never nest inside another worktree and repositories remain free of `.grein/` files or `.git/info/exclude` mutations.
 
 ### Non-Git Shadow Snapshot Fallback
-Outside Git repositories (or when `git` is unavailable on `$PATH`), `grein-workspace` falls back to ephemeral **Shadow Snapshots** under `<primary_dir>/.grein/shadow/<thread_id>`:
-- Clones files via copy-on-write reflinks (`cp --reflink=auto` on Linux, falling back to plain file copy—never hard links) while excluding `.git` and `.grein`.
+Outside Git repositories (or when `git` is unavailable on `$PATH`), `grein-workspace` falls back to ephemeral **Shadow Snapshots** under `$XDG_CACHE_HOME/grein/shadow/` (scoped to `<primary_dir>` and `<thread_id>`):
+- Clones files via copy-on-write reflinks (`cp --reflink=auto` on Linux, falling back to plain file copy—never hard links) while excluding `.git`.
 - Computes unified diffs against the primary directory with an embedded line-diff engine and merges verified additions, modifications, and deletions back cleanly.
 
 ### Composer `/worktree` Autocomplete & `⎇ Worktrees` Sidebar
@@ -138,10 +138,10 @@ Prefixing a `Composer` submission with `!` in `WRITE · AGENT` executes an inlin
   - Agent rows in `ᛇ Grein` show `[<provider>]` badges (e.g., `1 ᛉ Main [claude]`, `└─ Child Branch [agy]`), and the status bar displays `<provider> · <mode> · <model>` alongside `/model`, `/mode`, `/thinking`, `/commands`, and strict `y`/`n`/`Esc` permission approvals.
 
 ### Daemon Mode, Global Preferences & Headless CLI
-- **Standalone & Client-Daemon Execution:** Run single-process (`grein` / `grein standalone`) or split Client-Daemon (`grein daemon [--socket <SOCKET>]` + `grein attach [--socket <SOCKET>]`) with SQLite DAG storage in `.grein/session.db`.
-- **Global `UserPrefsStore`:** Persists `theme`, `keybinding` (including `keybinding.preset`: `macos` or `standard`, defaulting to `macos` on macOS when unset, plus `:bind` overrides), and `ui` (`default_agent_provider`, `sidebar_mode`, `sidebar_min_pct`, `sidebar_max_pct`, `sidebar_fixed_cols`, `sidebar_fixed_pct`, `sidebar_overflow`, `composer_autocomplete`) in `~/.config/grein/grein.db` (overridable via `$GREIN_CONFIG_DB` or `$XDG_CONFIG_HOME/grein/grein.db`).
+- **Standalone & Client-Daemon Execution:** Run single-process (`grein` / `grein standalone`) or split Client-Daemon (`grein daemon [--socket <SOCKET>]` + `grein attach [--socket <SOCKET>]`) with SQLite DAG storage (`session.db`) in `$XDG_STATE_HOME/grein/workspaces/` and daemon sockets in `$XDG_RUNTIME_DIR/grein/` (anchored to the primary Git repository root via `grein-core::paths`).
+- **Global `UserPrefsStore`:** Persists `theme`, `keybinding` (including `keybinding.preset`: `macos` or `standard`, defaulting to `macos` on macOS when unset, plus `:bind` overrides), and `ui` (`default_agent_provider`, `sidebar_mode`, `sidebar_min_pct`, `sidebar_max_pct`, `sidebar_fixed_cols`, `sidebar_fixed_pct`, `sidebar_overflow`, `composer_autocomplete`) in `$XDG_CONFIG_HOME/grein/grein.db` (default `~/.config/grein/grein.db`, overridable via `$GREIN_CONFIG_DB`).
 - **Headless Inspection & Terminal Diagnostics CLI:**
-  - `grein doctor [--json]` checks `git`, `$SHELL`, ACP agents (`$GREIN_ACP_BIN` or `$PATH` discovery), `TERM`/`TERM_PROGRAM`/`COLORTERM`, detected color capability (`truecolor` vs `256-color fallback`), UTF-8 locale, `.grein/session.db`/socket health, and `grein.db`.
+  - `grein doctor [--json]` checks `git`, `$SHELL`, ACP agents (`$GREIN_ACP_BIN` or `$PATH` discovery), `TERM`/`TERM_PROGRAM`/`COLORTERM`, detected color capability (`truecolor` vs `256-color fallback`), UTF-8 locale, `$XDG_STATE_HOME/grein/workspaces/` (`session.db`) / `$XDG_RUNTIME_DIR/grein/` socket health, and `$XDG_CONFIG_HOME/grein/grein.db`.
   - `grein keys [--no-enhance]` launches an interactive raw `crossterm` event inspector displaying `TERM`, `TERM_PROGRAM`, `COLORTERM`, Kitty/CSI-u `DISAMBIGUATE_ESCAPE_CODES` status (`--no-enhance` disables probing), normalized chords, matched actions, and automatic hints for stripped `Shift+Arrow` escapes or macOS `Option` symbol composition.
   - `grein status`, `grein threads`, and `grein agents [--config <CONFIG>]` support `--json` for scripting.
   - `grein settings export|import` and `grein theme export|import` support `[FILE]` / `-` (stdout/stdin), `--format <toml|json|auto>`, `--only <sections>`, and merge-patch / `--replace` updates.

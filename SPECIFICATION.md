@@ -13,11 +13,11 @@ The specification for **grein** has been split from a single monolithic file int
 
 ## Workspace Crates & State
 
-- [`crates/grein-core`](./crates/grein-core) — Pure-tree DAG model, `.grein/session.db` SQLite persistence, anchor parser, and global `UserPrefsStore` (`~/.config/grein/grein.db` or `$GREIN_CONFIG_DB`).
+- [`crates/grein-core`](./crates/grein-core) — Pure-tree DAG model, XDG path resolution (`grein-core::paths`), `$XDG_STATE_HOME/grein/workspaces/` SQLite persistence (`session.db`), anchor parser, and global `UserPrefsStore` (`$XDG_CONFIG_HOME/grein/grein.db` or `$GREIN_CONFIG_DB`).
 - [`crates/grein-acp`](./crates/grein-acp) — Agent Client Protocol (ACP) JSON-RPC stdio driver and permission policy gate.
-- [`crates/grein-workspace`](./crates/grein-workspace) — Branch-named Git worktree allocator/diff engine, non-Git `.grein/shadow/` snapshot fallback, and VT100 PTY runner (`GREIN=1`).
+- [`crates/grein-workspace`](./crates/grein-workspace) — Branch-named Git worktree allocator/diff engine (`$XDG_DATA_HOME/grein/worktrees/`, anchored to primary Git repo root), non-Git shadow snapshot fallback (`$XDG_CACHE_HOME/grein/shadow/`), and VT100 PTY runner (`GREIN=1`).
 - [`crates/grein-tui`](./crates/grein-tui) — Ratatui 2-mode TUI, `ᛇ Grein` & `⎇ Worktrees` views, customizable keymap, themes, and selection/clipboard engine.
-- [`crates/grein-cli`](./crates/grein-cli) — Unified `grein` binary (standalone, daemon/attach, headless inspection, `doctor`, and `settings`/`theme` CLI).
+- [`crates/grein-cli`](./crates/grein-cli) — Unified `grein` binary (standalone, daemon/attach via `$XDG_RUNTIME_DIR/grein/`, headless inspection, `doctor`, and `settings`/`theme` CLI).
 
 ---
 

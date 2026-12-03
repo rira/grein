@@ -30,9 +30,9 @@ flowchart TB
 
 | Crate | Path | Depends On (Workspace) | Primary Responsibility |
 | :--- | :--- | :--- | :--- |
-| **`grein-core`** | [`crates/grein-core`](../crates/grein-core) | *(none — zero sibling or UI/async runtime deps)* | Pure-tree DAG domain (`model`, `dag`, `sync`, `anchor`, `blackboard`, `error`), shared DTOs & outbound persistence/codec traits (`port::{dto, outbound}`), SQLite DAG storage (`storage::sqlite`), and global preferences (`prefs`) |
+| **`grein-core`** | [`crates/grein-core`](../crates/grein-core) | *(none — zero sibling or UI/async runtime deps)* | Pure-tree DAG domain (`model`, `dag`, `sync`, `anchor`, `blackboard`, `error`), XDG path resolution (`paths`), shared DTOs & outbound persistence/codec traits (`port::{dto, outbound}`), SQLite DAG storage (`storage::sqlite`), and global preferences (`prefs`) |
 | **`grein-acp`** | [`crates/grein-acp`](../crates/grein-acp) | `grein-core` | ACP v1 protocol framing/types, `AgentDriver` / `AgentDriverFactory` SPI, `AcpStdioDriver` / `StdioAgentDriverFactory`, and `PermissionPolicyPort` / `PolicyGate` |
-| **`grein-workspace`** | [`crates/grein-workspace`](../crates/grein-workspace) | `grein-core` | Branch-named Git worktrees (`allocator`, `worktrees`, `git`, `git_status`), non-Git `.grein/shadow/` copy-on-write snapshots (`shadow`, `diff`), environment detection (`environment`), workspace file enumeration (`files`), interactive VT100 PTY (`pty_session`), and bounded shell execution (`shell`) |
+| **`grein-workspace`** | [`crates/grein-workspace`](../crates/grein-workspace) | `grein-core` | Branch-named Git worktrees (`allocator`, `worktrees`, `git`, `git_status`) under `$XDG_DATA_HOME/grein/worktrees/`, non-Git `$XDG_CACHE_HOME/grein/shadow/` copy-on-write snapshots (`shadow`, `diff`), environment detection (`environment`), workspace file enumeration (`files`), interactive VT100 PTY (`pty_session`), and bounded shell execution (`shell`) |
 | **`grein-tui`** | [`crates/grein-tui`](../crates/grein-tui) | `grein-core` | Ratatui 2-mode (`WRITE` / `MANAGE`) application state (`app`), runner loop (`runner`), rendering (`render`), `AgentPickerModal` (`app/agent_picker.rs`, `render/agent_picker.rs`), 3-tier autocomplete (`autocomplete`), customizable `Keymap` (`keymap`), 16 theme presets (`theme`), pane-scoped selection (`selection`), Two-Tier Runtime Terminal Engine (`terminal`, `terminal_decoder`), `ClipboardPort`, `PagerRunner`, `TuiServices`, and `TuiEnginePort` / `PreferencesPort` |
 | **`grein-cli`** | [`crates/grein-cli`](../crates/grein-cli) | `grein-core`, `grein-acp`, `grein-workspace`, `grein-tui` | Unified `grein` binary: composition root (`bootstrap`), host discovery (`discovery.rs`), typestate `PluginRegistry`, pairwise adapters (`bootstrap/adapter`), segregated inbound engine ports (`engine/ports.rs`), provider-agnostic `InProcessEngine` (`engine/in_process/`), `UnixSocketEngineClient`, Unix socket daemon (`daemon.rs`), `SubagentWatcher`, Two-Tier Host Terminal Setup Engine (`terminal/`), headless commands, and `doctor` |
 
@@ -80,12 +80,12 @@ All shared DTOs (`HydratedSession`, `HydratedThread`, `HydratedTurn`, `ThreadSum
 
 | Crate | Outbound Port | Concrete Driver(s) | Underlying Mechanism |
 | :--- | :--- | :--- | :--- |
-| `grein-core` | `SessionRepository` (+ `DagStorage`) | `SqliteStorage` (`SqliteDagStorage`) | SQLite WAL store in `.grein/session.db` (`storage/sqlite/{mod,threads,nodes}.rs`), including `update_thread_agent_provider` |
-| `grein-core` / `grein-cli` | `PreferenceRepository` | `UserPrefsStore`, `LazyPrefsRepository` | SQLite WAL store in `~/.config/grein/grein.db` (defers file creation until write) |
+| `grein-core` | `SessionRepository` (+ `DagStorage`) | `SqliteStorage` (`SqliteDagStorage`) | SQLite WAL store (`session.db`) in `$XDG_STATE_HOME/grein/workspaces/` via `grein-core::paths` (`storage/sqlite/{mod,threads,nodes}.rs`), including `update_thread_agent_provider` |
+| `grein-core` / `grein-cli` | `PreferenceRepository` | `UserPrefsStore`, `LazyPrefsRepository` | SQLite WAL store in `$XDG_CONFIG_HOME/grein/grein.db` (default `~/.config/grein/grein.db`; defers file creation until write) |
 | `grein-core` | `SettingsCodec` | `TomlSettingsCodec`, `JsonSettingsCodec` | TOML and JSON preference/theme import & export codecs |
 | `grein-acp` | `AgentDriver` / `AgentDriverFactory` | `AcpStdioDriver` / `StdioAgentDriverFactory` | JSON-RPC 2.0 stdio subprocesses (`agy acp --stdio`, `claude-agent-acp` / `claude-code-acp`, `claude --acp`, custom) |
 | `grein-acp` | `PermissionPolicyPort` | `PolicyGate` | Evaluates & remembers `AllowOnce`, `AlwaysThread`, `AlwaysSession`, `Deny` |
-| `grein-workspace` | `WorkspaceIsolationPort` | `GitWorktreeDriver`, `ShadowCopyIsolator` | Branch-named `.grein/worktrees/` or copy-on-write `.grein/shadow/` |
+| `grein-workspace` | `WorkspaceIsolationPort` | `GitWorktreeDriver`, `ShadowCopyIsolator` | Branch-named `$XDG_DATA_HOME/grein/worktrees/` or copy-on-write `$XDG_CACHE_HOME/grein/shadow/` (anchored to primary Git repo root) |
 | `grein-workspace` | `GitInspectorPort` | `GitCliInspector` | `git worktree list`, `git status`, `git ls-files` / workspace file discovery |
 | `grein-workspace` | `TerminalPtyHandle` / `PtySpawnerPort` | `InteractivePtySession` / `UnixPtySpawner` | POSIX PTY pair (`posix_openpt`), `vt100` 1,000-row buffer, query scanner, `OSC 7` / OS cwd |
 | `grein-workspace` | `ShellExecutorPort` | `PtyShellExecutor` | One-shot PTY command execution with 30 s timeout & 64 KiB cap |
@@ -264,9 +264,9 @@ flowchart LR
 
 **grein** supports three runtime execution topologies over the same `GreinEngine` interface:
 
-1. **In-process TUI (`grein` / `grein standalone`):** `EngineClientPort` holds `Arc<InProcessEngine>` directly in-memory against `.grein/session.db`.
+1. **In-process TUI (`grein` / `grein standalone`):** `EngineClientPort` holds `Arc<InProcessEngine>` directly in-memory against `$XDG_STATE_HOME/grein/workspaces/<workspace>/session.db` (resolved via `grein-core::paths`, anchored to the primary Git repo root).
 2. **Embedded standalone channel (`crates/grein-cli/src/standalone.rs`):** `run_standalone_with_engine` serves `InProcessRequest` (`Ping`, `SendTurn`, `ForkThread`, `ListThreads`, `JsonRpc`) over bounded `tokio::sync::mpsc` channels for programmatic callers (`InProcessClient`).
-3. **Daemon + Attach (`grein daemon` + `grein attach`):** `run_daemon_with_engine` (`daemon.rs`) binds a Unix domain socket (`.grein/daemon.sock` or `--socket`), accepts concurrent socket connections, and spawns a Tokio task per stream.
+3. **Daemon + Attach (`grein daemon` + `grein attach`):** `run_daemon_with_engine` (`daemon.rs`) binds a Unix domain socket under `$XDG_RUNTIME_DIR/grein/` (or `--socket`), accepts concurrent socket connections, and spawns a Tokio task per stream.
 
 ### Shared vs. Dedicated Connections (`UnixSocketEngineClient`)
 
@@ -323,7 +323,15 @@ Long-running agent turns (`session.send_turn` / `session.send_thread_turn`) stay
 
 ## 6. Persistence & Modular Guardrails
 
-### Session DAG Database (`.grein/session.db`)
+### XDG Storage Layout (`grein-core::paths`) & Session DAG Database (`session.db`)
+
+All per-workspace state is resolved out-of-tree by `grein-core::paths` and anchored to the primary Git repository root (leaving zero `.grein/` directory pollution or `.git/info/exclude` edits inside project repositories):
+
+- **Session DAG DB:** `$XDG_STATE_HOME/grein/workspaces/` (`session.db`)
+- **Daemon Sockets:** `$XDG_RUNTIME_DIR/grein/`
+- **Git Worktrees:** `$XDG_DATA_HOME/grein/worktrees/`
+- **Non-Git Shadow Copies:** `$XDG_CACHE_HOME/grein/shadow/`
+- **User Preferences:** `$XDG_CONFIG_HOME/grein/grein.db` (overridable via `$GREIN_CONFIG_DB`)
 
 Implemented in [`crates/grein-core/src/storage/sqlite/`](../crates/grein-core/src/storage/sqlite/) (`mod.rs`, `threads.rs`, `nodes.rs`), configured with:
 - `PRAGMA foreign_keys = ON`
