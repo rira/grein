@@ -28,9 +28,9 @@ use super::ports::{
     TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
 };
 use super::types::{
-    storage_err, AcpBackendConfig, EngineError, EngineEvent, PermissionDecisionPayload,
-    RegisteredAgentProvider, SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry,
-    TurnDispatchResult, UNSOLICITED_QUIET_TIMEOUT,
+    storage_err, AcpBackendConfig, EngineError, EngineEvent, ImageAttachment,
+    PermissionDecisionPayload, RegisteredAgentProvider, SessionSnapshot, ShellCommandResult,
+    ThreadSummary, TranscriptEntry, TurnDispatchResult, UNSOLICITED_QUIET_TIMEOUT,
 };
 use crate::subagent_watch::{SubagentObserverPort, SubagentWatcher};
 
@@ -44,6 +44,7 @@ mod pty;
 mod task_tracker;
 #[cfg(test)]
 mod tests_listener;
+mod thread_ops;
 mod threads;
 mod worktree;
 
@@ -108,8 +109,10 @@ pub(super) struct ActiveAcpSession {
     pub(super) provider_id: String,
     pub(super) session_id: String,
     pub(super) driver_gen: u64,
+    pub(super) supports_image_prompts: bool,
     pub(super) model: Option<String>,
     pub(super) mode: Option<String>,
+    pub effort: Option<String>,
     pub(super) config_options: Vec<AgentConfigOption>,
     pub(super) available_commands: Vec<AgentSlashCommand>,
     pub(super) has_legacy_model: bool,
@@ -118,12 +121,14 @@ pub(super) struct ActiveAcpSession {
     pub plan_entries: Vec<PlanEntry>,
     pub context_usage: Option<ContextUsage>,
     pub(super) cmd_tx: mpsc::UnboundedSender<SessionListenerCmd>,
-    pub(super) listener_handle: tokio::task::JoinHandle<()>,
+    pub(super) listener_handle: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Drop for ActiveAcpSession {
     fn drop(&mut self) {
-        self.listener_handle.abort();
+        if let Some(handle) = self.listener_handle.take() {
+            handle.abort();
+        }
     }
 }
 
@@ -131,6 +136,7 @@ impl Drop for ActiveAcpSession {
 pub(super) struct ActiveSessionHandle {
     pub(super) session_id: String,
     pub(super) driver_gen: u64,
+    pub(super) supports_image_prompts: bool,
     pub(super) cmd_tx: mpsc::UnboundedSender<SessionListenerCmd>,
 }
 
@@ -146,6 +152,7 @@ pub(super) struct PendingPermissionRecord {
 pub(super) struct DriverSlot {
     pub(super) driver: Arc<dyn AgentDriver>,
     pub(super) generation: u64,
+    pub(super) supports_image_prompts: bool,
 }
 
 #[derive(Default)]
@@ -164,6 +171,7 @@ pub(super) struct ConfigTarget<'a> {
     pub(super) value: &'a str,
     pub(super) is_model_hint: bool,
     pub(super) is_mode_hint: bool,
+    pub(super) is_effort_hint: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -192,6 +200,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) shell: Arc<dyn ShellExecutorPort>,
     pub(super) subagent_observer: Arc<dyn SubagentObserverPort>,
     pub(super) cwd: PathBuf,
+    pub(super) state_dir: Mutex<PathBuf>,
     pub(in crate::engine::in_process) providers: HashMap<String, Arc<AcpProviderRuntime>>,
     pub(super) provider_order: Vec<String>,
     pub(super) default_provider_id: Option<String>,
@@ -238,6 +247,13 @@ impl EngineRuntime {
             )
         };
         Ok(mutex.lock_owned().await)
+    }
+
+    pub(super) fn state_dir(&self) -> PathBuf {
+        self.state_dir
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|p| p.into_inner().clone())
     }
 
     pub(super) fn quiet_timeout(&self) -> Duration {
@@ -351,6 +367,7 @@ impl InProcessEngine {
             }
         }
 
+        let default_state_dir = crate::daemon::resolve_state_dir(&deps.cwd);
         let (pty_notify_tx, pty_notify_rx) = mpsc::unbounded_channel();
 
         Ok(Self {
@@ -363,6 +380,7 @@ impl InProcessEngine {
                 shell: deps.shell,
                 subagent_observer: deps.subagent_observer,
                 cwd: deps.cwd,
+                state_dir: Mutex::new(default_state_dir),
                 providers,
                 provider_order,
                 default_provider_id,
@@ -404,7 +422,17 @@ impl InProcessEngine {
             }
         }
         let storage = SqliteStorage::open(db_path).map_err(storage_err)?;
-        Self::from_storage_with_config(storage, cwd, acp_config)
+        let engine = Self::from_storage_with_config(storage, cwd, acp_config)?;
+        if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            engine.set_state_dir(parent.to_path_buf());
+        }
+        Ok(engine)
+    }
+
+    pub fn set_state_dir(&self, state_dir: PathBuf) {
+        if let Ok(mut guard) = self.runtime.state_dir.lock() {
+            *guard = state_dir;
+        }
     }
 
     pub fn in_memory() -> Result<Self, EngineError> {
@@ -480,6 +508,15 @@ impl InProcessEngine {
         prompt: &str,
     ) -> Result<TurnDispatchResult, EngineError> {
         AgentTurnPort::send_turn_for_thread(self, thread_id, prompt).await
+    }
+
+    pub async fn send_turn_with_attachments(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<(), EngineError> {
+        AgentTurnPort::send_turn_with_attachments(self, thread_id, prompt, attachments).await
     }
 
     pub async fn fork_thread(
@@ -614,6 +651,14 @@ impl InProcessEngine {
 
     pub async fn delete_thread(&self, thread_id: &str) -> Result<String, EngineError> {
         ThreadUseCasePort::delete_thread(self, thread_id).await
+    }
+
+    pub async fn reset_thread_session(&self, thread_id: &str) -> Result<(), EngineError> {
+        ThreadUseCasePort::reset_thread_session(self, thread_id).await
+    }
+
+    pub async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
+        ThreadUseCasePort::set_thread_cwd(self, thread_id, cwd).await
     }
 
     pub async fn agent_metadata(&self) -> Result<Vec<AgentMetaEntry>, EngineError> {

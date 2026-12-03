@@ -15,8 +15,8 @@ use super::ports::{
 };
 use super::socket_client::UnixSocketEngineClient;
 use super::types::{
-    AgentMetaEntry, EngineError, EngineEvent, PermissionDecisionPayload, SessionSnapshot,
-    ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
+    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
 };
 
 /// Unified engine facade wrapping any [`GreinEngine`] implementation behind `Arc<dyn GreinEngine>`.
@@ -160,6 +160,12 @@ impl ThreadUseCasePort for EngineClient {
     async fn delete_thread(&self, thread_id: &str) -> Result<String, EngineError> {
         self.inner.delete_thread(thread_id).await
     }
+    async fn reset_thread_session(&self, thread_id: &str) -> Result<(), EngineError> {
+        self.inner.reset_thread_session(thread_id).await
+    }
+    async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
+        self.inner.set_thread_cwd(thread_id, cwd).await
+    }
 }
 
 #[async_trait]
@@ -173,6 +179,16 @@ impl AgentTurnPort for EngineClient {
         prompt: &str,
     ) -> Result<TurnDispatchResult, EngineError> {
         self.inner.send_turn_for_thread(thread_id, prompt).await
+    }
+    async fn send_turn_with_attachments(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<(), EngineError> {
+        self.inner
+            .send_turn_with_attachments(thread_id, prompt, attachments)
+            .await
     }
     async fn resolve_permission(
         &self,

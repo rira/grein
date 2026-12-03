@@ -386,7 +386,7 @@ done
     assert!(evs.iter().any(|e| matches!(
         e,
         TuiEngineEvent::AgentMetaUpdated { thread_id, mode: Some(mode), .. }
-            if thread_id == &main.thread_id && mode == "plan"
+            if thread_id == &main.thread_id && mode == "Plan"
     )));
     assert!(evs.iter().any(|e| matches!(
         e,
@@ -399,7 +399,7 @@ done
 
     let metas = engine.agent_metadata().await.expect("agent_metadata");
     assert_eq!(metas.len(), 1);
-    assert_eq!(metas[0].mode.as_deref(), Some("plan"));
+    assert_eq!(metas[0].mode.as_deref(), Some("Plan"));
     assert_eq!(metas[0].available_commands.len(), 1);
     assert!(metas[0].config_options.iter().any(|o| o.id == "thought_level"));
 }

@@ -102,11 +102,15 @@ impl AcpProviderRuntime {
         &self,
         cfg: &AcpBackendConfig,
         gen_seq: &AtomicU64,
-    ) -> Result<(Arc<dyn AgentDriver>, u64), EngineError> {
+    ) -> Result<(Arc<dyn AgentDriver>, u64, bool), EngineError> {
         let mut guard = self.acp_driver.lock().await;
         if let Some(slot) = guard.as_ref() {
             if slot.driver.is_running() {
-                return Ok((Arc::clone(&slot.driver), slot.generation));
+                return Ok((
+                    Arc::clone(&slot.driver),
+                    slot.generation,
+                    slot.supports_image_prompts,
+                ));
             }
             *guard = None;
         }
@@ -121,12 +125,15 @@ impl AcpProviderRuntime {
         let driver = self.driver_factory.spawn(&spawn_cfg).await.map_err(|e| {
             EngineError::Transport(format!("failed to spawn ACP agent `{}`: {e}", cfg.command))
         })?;
-        if let Err(e) = driver.initialize().await {
-            let msg = format_driver_failure("ACP initialize failed", &e, driver.as_ref());
-            let _ = driver.shutdown().await;
-            *guard = None;
-            return Err(EngineError::Transport(msg));
-        }
+        let init_res = match driver.initialize().await {
+            Ok(res) => res,
+            Err(e) => {
+                let msg = format_driver_failure("ACP initialize failed", &e, driver.as_ref());
+                let _ = driver.shutdown().await;
+                *guard = None;
+                return Err(EngineError::Transport(msg));
+            }
+        };
         if let Some(method) = cfg.auth_method.as_deref().filter(|m| !m.is_empty()) {
             if let Err(e) = driver.authenticate(method).await {
                 let prefix = format!("ACP authenticate ({method}) failed");
@@ -137,11 +144,13 @@ impl AcpProviderRuntime {
             }
         }
         let generation = gen_seq.fetch_add(1, Ordering::Relaxed);
+        let supports_image_prompts = init_res.supports_image_prompts;
         *guard = Some(DriverSlot {
             driver: Arc::clone(&driver),
             generation,
+            supports_image_prompts,
         });
-        Ok((driver, generation))
+        Ok((driver, generation, supports_image_prompts))
     }
 
     pub(super) async fn invalidate_driver_if_dead(
@@ -515,6 +524,20 @@ impl InProcessEngine {
             self.runtime
                 .reset_thread_acp_session(tid, thread_id)
                 .await?;
+            self.runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
+                thread_id: thread_id.to_string(),
+                model: None,
+                mode: None,
+                effort: None,
+            });
+            self.runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
+                thread_id: thread_id.to_string(),
+                config_options: Vec::new(),
+            });
+            self.runtime.emit_tui(EngineStreamEvent::AgentCommandsUpdated {
+                thread_id: thread_id.to_string(),
+                commands: Vec::new(),
+            });
         }
 
         let meta = self.runtime.compute_thread_metadata()?;

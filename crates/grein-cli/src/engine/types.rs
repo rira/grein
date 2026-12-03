@@ -10,8 +10,8 @@ use grein_acp::{
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, Thread, ThreadKind};
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentProviderInfo,
-    EngineControlEvent as EngineEvent, PermissionDecisionPayload, SessionSnapshot,
-    ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    EngineControlEvent as EngineEvent, ImageAttachment, PermissionDecisionPayload,
+    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -478,56 +478,113 @@ pub(super) fn normalize_session_config_options(info: &AcpSessionInfo) -> Vec<Age
     out
 }
 
-pub(super) fn extract_model_and_mode_from_options(
+pub(super) fn is_model_option(opt: &AgentConfigOption) -> bool {
+    opt.category.as_deref() == Some("model") || opt.id == "model"
+}
+
+pub(super) fn is_mode_option(opt: &AgentConfigOption) -> bool {
+    opt.category.as_deref() == Some("mode") || opt.id == "mode"
+}
+
+pub(super) fn is_effort_key(key: &str) -> bool {
+    matches!(
+        key.trim().to_ascii_lowercase().as_str(),
+        "thought_level" | "thinking" | "effort" | "reasoning" | "reasoning_effort"
+    )
+}
+
+pub(super) fn is_effort_option(opt: &AgentConfigOption) -> bool {
+    opt.category.as_deref().is_some_and(is_effort_key) || is_effort_key(&opt.id)
+}
+
+fn resolve_option_display_value(opt: &AgentConfigOption) -> Option<String> {
+    let raw = opt.current_value.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(choice) = opt
+        .options
+        .iter()
+        .find(|c| c.value == opt.current_value || c.value.trim() == raw)
+    {
+        let name = choice.name.trim();
+        if !name.is_empty() {
+            return Some(name.to_string());
+        }
+    }
+    Some(opt.current_value.clone())
+}
+
+pub(super) fn extract_model_mode_effort_from_options(
     options: &[AgentConfigOption],
     fallback_model: Option<String>,
     fallback_mode: Option<String>,
-) -> (Option<String>, Option<String>) {
+    fallback_effort: Option<String>,
+) -> (Option<String>, Option<String>, Option<String>) {
     let opt_model = options
         .iter()
-        .find(|o| o.category.as_deref() == Some("model") || o.id == "model")
-        .map(|o| o.current_value.clone())
-        .filter(|v| !v.is_empty());
+        .find(|o| is_model_option(o))
+        .and_then(resolve_option_display_value);
     let opt_mode = options
         .iter()
-        .find(|o| o.category.as_deref() == Some("mode") || o.id == "mode")
-        .map(|o| o.current_value.clone())
-        .filter(|v| !v.is_empty());
-    (opt_model.or(fallback_model), opt_mode.or(fallback_mode))
+        .find(|o| is_mode_option(o))
+        .and_then(resolve_option_display_value);
+    let opt_effort = options
+        .iter()
+        .find(|o| is_effort_option(o))
+        .and_then(resolve_option_display_value);
+    (
+        opt_model.or_else(|| fallback_model.filter(|v| !v.trim().is_empty())),
+        opt_mode.or_else(|| fallback_mode.filter(|v| !v.trim().is_empty())),
+        opt_effort.or_else(|| fallback_effort.filter(|v| !v.trim().is_empty())),
+    )
 }
 
 pub(super) fn merge_updated_config_options(
     existing: &[AgentConfigOption],
-    mut incoming: Vec<AgentConfigOption>,
+    incoming: Vec<AgentConfigOption>,
     has_legacy_model: bool,
     has_legacy_mode: bool,
 ) -> (Vec<AgentConfigOption>, bool, bool) {
-    let incoming_has_model = incoming
-        .iter()
-        .any(|o| o.id == "model" || o.category.as_deref() == Some("model"));
-    let incoming_has_mode = incoming
-        .iter()
-        .any(|o| o.id == "mode" || o.category.as_deref() == Some("mode"));
+    let incoming_has_model = incoming.iter().any(is_model_option);
+    let incoming_has_mode = incoming.iter().any(is_mode_option);
 
-    if !incoming_has_model && has_legacy_model {
-        if let Some(model_opt) = existing
+    let mut merged = existing.to_vec();
+    for inc in incoming {
+        let match_idx = merged
             .iter()
-            .find(|o| o.id == "model" || o.category.as_deref() == Some("model"))
-        {
-            incoming.push(model_opt.clone());
-        }
-    }
-    if !incoming_has_mode && has_legacy_mode {
-        if let Some(mode_opt) = existing
-            .iter()
-            .find(|o| o.id == "mode" || o.category.as_deref() == Some("mode"))
-        {
-            incoming.push(mode_opt.clone());
+            .position(|o| !inc.id.is_empty() && o.id == inc.id)
+            .or_else(|| {
+                if has_legacy_model && is_model_option(&inc) {
+                    merged.iter().position(|o| o.id == "model")
+                } else if has_legacy_mode && is_mode_option(&inc) {
+                    merged.iter().position(|o| o.id == "mode")
+                } else {
+                    None
+                }
+            });
+        if let Some(idx) = match_idx {
+            let slot = &mut merged[idx];
+            if !inc.id.is_empty() {
+                slot.id = inc.id;
+            }
+            if !inc.name.trim().is_empty() {
+                slot.name = inc.name;
+            }
+            if inc.category.is_some() {
+                slot.category = inc.category;
+            }
+            slot.current_value = inc.current_value;
+            if !inc.options.is_empty() {
+                slot.options = inc.options;
+            }
+        } else {
+            merged.push(inc);
         }
     }
 
     (
-        incoming,
+        merged,
         has_legacy_model && !incoming_has_model,
         has_legacy_mode && !incoming_has_mode,
     )
@@ -593,6 +650,110 @@ pub(super) fn format_driver_failure(
     }
 
     msg
+}
+
+pub(super) fn strip_base64_data_prefix(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("data:") {
+        if let Some((meta, payload)) = rest.split_once(',') {
+            if meta.to_ascii_lowercase().contains(";base64") {
+                return payload;
+            }
+        }
+    }
+    trimmed
+}
+
+pub(super) fn decode_base64(input: &str) -> Result<Vec<u8>, EngineError> {
+    let cleaned: Vec<u8> = strip_base64_data_prefix(input)
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if cleaned.is_empty() {
+        return Err(EngineError::InvalidParams(
+            "image attachment base64 payload must not be empty".to_string(),
+        ));
+    }
+
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    let mut chunk_idx = 0usize;
+    let mut buf = [0u8; 4];
+    let mut pad = 0usize;
+
+    for &b in &cleaned {
+        if pad > 0 && b != b'=' {
+            return Err(EngineError::InvalidParams(
+                "invalid base64 padding in image attachment".to_string(),
+            ));
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => {
+                pad += 1;
+                0
+            }
+            _ => {
+                return Err(EngineError::InvalidParams(
+                    "invalid base64 character in image attachment".to_string(),
+                ));
+            }
+        };
+        buf[chunk_idx] = val;
+        chunk_idx += 1;
+        if chunk_idx == 4 {
+            if pad > 2 {
+                return Err(EngineError::InvalidParams(
+                    "invalid base64 padding in image attachment".to_string(),
+                ));
+            }
+            out.push((buf[0] << 2) | (buf[1] >> 4));
+            if pad < 2 {
+                out.push((buf[1] << 4) | (buf[2] >> 2));
+            }
+            if pad == 0 {
+                out.push((buf[2] << 6) | buf[3]);
+            }
+            chunk_idx = 0;
+            pad = 0;
+        }
+    }
+
+    if chunk_idx == 1 {
+        return Err(EngineError::InvalidParams(
+            "truncated base64 payload in image attachment".to_string(),
+        ));
+    } else if chunk_idx == 2 {
+        out.push((buf[0] << 2) | (buf[1] >> 4));
+    } else if chunk_idx == 3 {
+        out.push((buf[0] << 2) | (buf[1] >> 4));
+        out.push((buf[1] << 4) | (buf[2] >> 2));
+    }
+
+    Ok(out)
+}
+
+pub(super) fn image_extension_for_mime(mime_type: &str) -> &str {
+    let base = mime_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    match base.as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "image/bmp" => "bmp",
+        "image/tiff" => "tiff",
+        "image/avif" => "avif",
+        _ => "png",
+    }
 }
 
 pub(super) fn driver_err_to_engine(err: AgentDriverError) -> EngineError {

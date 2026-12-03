@@ -12,7 +12,10 @@ use grein_core::prefs::{default_prefs_db_path, JsonSettingsCodec, TomlSettingsCo
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::port::{GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner};
 
-use crate::args::{AttachArgs, Cli, Command, DaemonArgs, KeysArgs, SettingsCommand, ThemeCommand};
+use crate::args::{
+    AttachArgs, Cli, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, KeysArgs,
+    SettingsCommand, ThemeCommand,
+};
 use crate::daemon::{resolve_db_path, resolve_socket_path, resolve_state_dir};
 use crate::discovery::{discover_acp_agents, resolve_agents_configuration, AcpAgent, AcpAgentKind};
 use crate::doctor::{handle_doctor_with, DoctorDeps};
@@ -21,6 +24,7 @@ use crate::engine::{
     ThreadUseCasePort, UnixSocketEngineClient,
 };
 use crate::headless::{handle_agents_with, handle_status_with, handle_threads_with, HeadlessDeps};
+use crate::sandbox_prefs::{SandboxPreferenceRepository, SandboxTempDir};
 use crate::settings_cmd::{handle_settings_with, handle_theme_with, SettingsDeps};
 use crate::subagent_watch::{NoopSubagentObserver, SubagentObserverPort};
 use crate::terminal::cmd::handle_terminal_command;
@@ -145,6 +149,20 @@ pub fn build_engine_dependencies(
     config: &BootstrapConfig,
     registry: &FrozenPluginRegistry,
 ) -> EngineDependencies {
+    build_engine_dependencies_with_prefs(
+        storage,
+        config,
+        registry,
+        build_prefs_repository(config),
+    )
+}
+
+pub fn build_engine_dependencies_with_prefs(
+    storage: Arc<dyn SessionRepository>,
+    config: &BootstrapConfig,
+    registry: &FrozenPluginRegistry,
+    prefs: Arc<dyn PreferenceRepository>,
+) -> EngineDependencies {
     let ws_plugin = registry.select_workspace_plugin(&config.cwd);
     let workspace = ws_plugin
         .map(|p| p.workspace_isolator())
@@ -220,7 +238,7 @@ pub fn build_engine_dependencies(
         cwd: config.cwd.clone(),
         acp_config,
         providers,
-        prefs: Some(build_prefs_repository(config)),
+        prefs: Some(prefs),
     }
 }
 
@@ -229,6 +247,15 @@ pub fn build_engine_for_db(
     config: &BootstrapConfig,
     registry: &FrozenPluginRegistry,
 ) -> Result<InProcessEngine, EngineError> {
+    build_engine_for_db_with_prefs(db_path, config, registry, build_prefs_repository(config))
+}
+
+pub fn build_engine_for_db_with_prefs(
+    db_path: &Path,
+    config: &BootstrapConfig,
+    registry: &FrozenPluginRegistry,
+    prefs: Arc<dyn PreferenceRepository>,
+) -> Result<InProcessEngine, EngineError> {
     if let Some(parent) = db_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| EngineError::Storage(e.to_string()))?;
@@ -236,11 +263,14 @@ pub fn build_engine_for_db(
     }
     let storage =
         SqliteStorage::open(db_path).map_err(|e| EngineError::Storage(e.to_string()))?;
-    InProcessEngine::with_dependencies(build_engine_dependencies(
+    let engine = InProcessEngine::with_dependencies(build_engine_dependencies_with_prefs(
         Arc::new(storage),
         config,
         registry,
-    ))
+        prefs,
+    ))?;
+    engine.set_state_dir(config.state_dir.clone());
+    Ok(engine)
 }
 
 pub fn build_in_memory_engine(
@@ -254,6 +284,7 @@ pub fn build_in_memory_engine(
         config,
         registry,
     ))?;
+    engine.set_state_dir(config.state_dir.clone());
     Ok(Arc::new(engine))
 }
 
@@ -330,6 +361,23 @@ pub fn build_settings_deps(
     config: &BootstrapConfig,
     read_only: bool,
 ) -> Result<SettingsDeps, Box<dyn std::error::Error + Send + Sync>> {
+    build_settings_deps_with_prefs(config, read_only, None)
+}
+
+fn build_settings_deps_with_prefs(
+    config: &BootstrapConfig,
+    read_only: bool,
+    sandbox_prefs: Option<Arc<dyn PreferenceRepository>>,
+) -> Result<SettingsDeps, Box<dyn std::error::Error + Send + Sync>> {
+    if let Some(repo) = sandbox_prefs {
+        let write_repo = if read_only { None } else { Some(Arc::clone(&repo)) };
+        return Ok(SettingsDeps {
+            read_repo: repo,
+            write_repo,
+            toml_codec: Arc::new(TomlSettingsCodec),
+            json_codec: Arc::new(JsonSettingsCodec),
+        });
+    }
     let read_repo: Arc<dyn PreferenceRepository> = match config.prefs_db_path.as_deref() {
         Some(path) if path.exists() => Arc::new(UserPrefsStore::open(path)?),
         _ => Arc::new(UserPrefsStore::in_memory()?),
@@ -366,6 +414,7 @@ fn resolve_daemon_paths(socket: Option<PathBuf>, config: &BootstrapConfig) -> (P
     }
 }
 
+#[cfg(test)]
 async fn run_standalone_tui_session<F, Fut>(
     config: &BootstrapConfig,
     registry: &FrozenPluginRegistry,
@@ -375,12 +424,26 @@ where
     F: FnOnce(Arc<EngineClientPort<Arc<InProcessEngine>>>) -> Fut,
     Fut: std::future::Future<Output = Result<(), Box<dyn std::error::Error + Send + Sync>>>,
 {
-    let engine = Arc::new(build_engine_for_db(
+    let prefs = build_prefs_repository(config);
+    run_standalone_tui_session_with_prefs(config, registry, prefs, runner).await
+}
+
+async fn run_standalone_tui_session_with_prefs<F, Fut>(
+    config: &BootstrapConfig,
+    registry: &FrozenPluginRegistry,
+    prefs: Arc<dyn PreferenceRepository>,
+    runner: F,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    F: FnOnce(Arc<EngineClientPort<Arc<InProcessEngine>>>) -> Fut,
+    Fut: std::future::Future<Output = Result<(), Box<dyn std::error::Error + Send + Sync>>>,
+{
+    let engine = Arc::new(build_engine_for_db_with_prefs(
         &config.default_db_path,
         config,
         registry,
+        Arc::clone(&prefs),
     )?);
-    let prefs = build_prefs_repository(config);
     let port = Arc::new(EngineClientPort::new_with_mode_and_prefs(
         Arc::clone(&engine),
         config.initial_mode,
@@ -391,6 +454,7 @@ where
     res
 }
 
+#[cfg(test)]
 async fn run_daemon_session<S>(
     socket: Option<PathBuf>,
     config: &BootstrapConfig,
@@ -400,8 +464,27 @@ async fn run_daemon_session<S>(
 where
     S: std::future::Future<Output = ()>,
 {
+    let prefs = build_prefs_repository(config);
+    run_daemon_session_with_prefs(socket, config, registry, prefs, shutdown_signal).await
+}
+
+async fn run_daemon_session_with_prefs<S>(
+    socket: Option<PathBuf>,
+    config: &BootstrapConfig,
+    registry: &FrozenPluginRegistry,
+    prefs: Arc<dyn PreferenceRepository>,
+    shutdown_signal: S,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    S: std::future::Future<Output = ()>,
+{
     let (socket_path, db_path) = resolve_daemon_paths(socket, config);
-    let engine = Arc::new(build_engine_for_db(&db_path, config, registry)?);
+    let engine = Arc::new(build_engine_for_db_with_prefs(
+        &db_path,
+        config,
+        registry,
+        prefs,
+    )?);
     let dyn_engine: Arc<dyn GreinEngine> = Arc::clone(&engine) as Arc<dyn GreinEngine>;
     crate::daemon::run_daemon_with_engine_until(
         socket_path,
@@ -418,11 +501,14 @@ async fn dispatch_cli(
     command: Option<Command>,
     config: &BootstrapConfig,
     registry: &FrozenPluginRegistry,
+    prefs: Arc<dyn PreferenceRepository>,
+    sandbox: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let sandbox_prefs = sandbox.then(|| Arc::clone(&prefs));
     match command {
         None | Some(Command::Standalone {}) => {
             if std::io::stdout().is_terminal() {
-                run_standalone_tui_session(config, registry, |port| async move {
+                run_standalone_tui_session_with_prefs(config, registry, prefs, |port| async move {
                     let services = grein_tui::TuiServices::default().with_terminal(
                         grein_tui::terminal::providers::default_adapter(
                             &grein_tui::terminal::TerminalEnv::from_env(),
@@ -434,17 +520,49 @@ async fn dispatch_cli(
                 .await?;
             }
         }
-        Some(Command::Daemon(DaemonArgs { socket })) => {
-            run_daemon_session(socket, config, registry, async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
-            .await?;
-        }
+        Some(Command::Daemon(DaemonArgs { socket, command })) => match command {
+            None | Some(DaemonCommand::Start) => {
+                run_daemon_session_with_prefs(
+                    socket,
+                    config,
+                    registry,
+                    prefs,
+                    crate::daemon::daemon_shutdown_signal(),
+                )
+                .await?;
+            }
+            Some(DaemonCommand::Stop) => {
+                let (socket_path, _) = resolve_daemon_paths(socket, config);
+                crate::daemon_ctl::stop_daemon(&socket_path).await?;
+            }
+            Some(DaemonCommand::Restart) => {
+                let (socket_path, _) = resolve_daemon_paths(socket.clone(), config);
+                crate::daemon_ctl::stop_daemon(&socket_path).await?;
+                run_daemon_session_with_prefs(
+                    socket,
+                    config,
+                    registry,
+                    prefs,
+                    crate::daemon::daemon_shutdown_signal(),
+                )
+                .await?;
+            }
+            Some(DaemonCommand::Status(DaemonStatusArgs { json })) => {
+                let (socket_path, _) = resolve_daemon_paths(socket, config);
+                crate::daemon_ctl::handle_daemon_status(&socket_path, json)?;
+            }
+        },
         Some(Command::Attach(AttachArgs { socket })) => {
+            if sandbox {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "--sandbox cannot attach to a persistent daemon socket",
+                )
+                .into());
+            }
             let socket_path = socket.unwrap_or_else(|| config.default_socket_path.clone());
             let transport = Arc::new(UnixSocketEngineClient::connect(&socket_path).await?);
             if std::io::stdout().is_terminal() {
-                let prefs = build_prefs_repository(config);
                 let port = Arc::new(EngineClientPort::new_with_mode_and_prefs(
                     transport,
                     config.initial_mode,
@@ -459,12 +577,21 @@ async fn dispatch_cli(
             }
         }
         Some(Command::Threads(args)) => {
+            let mut effective_args = args;
+            if sandbox {
+                effective_args.db = None;
+            }
             let deps = build_headless_deps(config, registry);
-            handle_threads_with(&args, &deps).await?;
+            handle_threads_with(&effective_args, &deps).await?;
         }
         Some(Command::Status(args)) => {
+            let mut effective_args = args;
+            if sandbox {
+                effective_args.db = None;
+                effective_args.socket = None;
+            }
             let deps = build_headless_deps(config, registry);
-            handle_status_with(&args, &deps).await?;
+            handle_status_with(&effective_args, &deps).await?;
         }
         Some(Command::Agents(args)) => {
             let deps = build_headless_deps(config, registry);
@@ -485,12 +612,12 @@ async fn dispatch_cli(
         }
         Some(Command::Settings(args)) => {
             let read_only = matches!(args.command, SettingsCommand::Export(_));
-            let deps = build_settings_deps(config, read_only)?;
+            let deps = build_settings_deps_with_prefs(config, read_only, sandbox_prefs)?;
             handle_settings_with(&args, &deps)?;
         }
         Some(Command::Theme(args)) => {
             let read_only = matches!(args.command, ThemeCommand::Export(_));
-            let deps = build_settings_deps(config, read_only)?;
+            let deps = build_settings_deps_with_prefs(config, read_only, sandbox_prefs)?;
             handle_theme_with(&args, &deps)?;
         }
     }
@@ -498,16 +625,33 @@ async fn dispatch_cli(
 }
 
 pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let _sandbox_guard = if cli.sandbox {
+        Some(SandboxTempDir::create()?)
+    } else {
+        None
+    };
+
     let initial_mode = if cli.agent {
         InitialSessionMode::Agent
     } else {
         InitialSessionMode::Terminal
     };
-    let config = BootstrapConfig::from_env(initial_mode);
+    let mut config = BootstrapConfig::from_env(initial_mode);
+    let prefs: Arc<dyn PreferenceRepository> = if let Some(ref sb) = _sandbox_guard {
+        config.state_dir = sb.path().join("state");
+        config.default_db_path = config.state_dir.join("session.db");
+        config.default_socket_path = sb.path().join("daemon.sock");
+        Arc::new(SandboxPreferenceRepository::from_path(
+            config.prefs_db_path.as_deref(),
+        )?)
+    } else {
+        build_prefs_repository(&config)
+    };
+
     let registry = build_registry(&config)?;
     registry.start_all().await?;
 
-    let run_res = dispatch_cli(cli.command, &config, &registry).await;
+    let run_res = dispatch_cli(cli.command, &config, &registry, prefs, cli.sandbox).await;
     let shutdown_res = registry.shutdown_all().await;
 
     run_res?;

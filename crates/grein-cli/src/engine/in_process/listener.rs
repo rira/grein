@@ -16,9 +16,9 @@ use tokio::sync::{mpsc, oneshot};
 use crate::subagent_watch::SubagentObserverPort;
 
 use super::super::types::{
-    acp_config_option_to_core, extract_model_and_mode_from_options,
-    format_permission_description, merge_updated_config_options, select_permission_option,
-    EngineError,
+    acp_config_option_to_core, extract_model_mode_effort_from_options,
+    format_permission_description, is_mode_option, is_model_option, merge_updated_config_options,
+    select_permission_option, EngineError,
 };
 use super::listener_tools::{
     sync_session_plan_entries, ListenerToolContext, ListenerToolTracker, ToolCallInput,
@@ -565,30 +565,38 @@ pub(super) fn spawn_session_listener_with_observer(
                                     if entry.session_id == session_id
                                         && !current_mode_id.trim().is_empty()
                                     {
-                                        entry.mode = Some(current_mode_id.clone());
                                         let mut changed_opt = false;
                                         for opt in &mut entry.config_options {
-                                            if (opt.id == "mode"
-                                                || opt.category.as_deref() == Some("mode"))
+                                            if is_mode_option(opt)
                                                 && opt.current_value != current_mode_id
                                             {
                                                 opt.current_value = current_mode_id.clone();
                                                 changed_opt = true;
                                             }
                                         }
-                                        updated_meta = Some((entry.model.clone(), entry.mode.clone()));
+                                        let (model, mode, effort) =
+                                            extract_model_mode_effort_from_options(
+                                                &entry.config_options,
+                                                entry.model.clone(),
+                                                Some(current_mode_id),
+                                                entry.effort.clone(),
+                                            );
+                                        entry.model = model.clone();
+                                        entry.mode = mode.clone();
+                                        entry.effort = effort.clone();
+                                        updated_meta = Some((model, mode, effort));
                                         if changed_opt {
                                             updated_opts = Some(entry.config_options.clone());
                                         }
                                     }
                                 }
                             }
-                            if let Some((model, mode)) = updated_meta {
+                            if let Some((model, mode, effort)) = updated_meta {
                                 runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
                                     thread_id: thread_id.clone(),
                                     model,
                                     mode,
-                                    effort: None,
+                                    effort,
                                 });
                             }
                             if let Some(config_options) = updated_opts {
@@ -600,23 +608,50 @@ pub(super) fn spawn_session_listener_with_observer(
                         }
                         DriverEvent::CurrentModelUpdate { model_id, .. } => {
                             let mut updated_meta = None;
+                            let mut updated_opts = None;
                             if let Ok(mut state) = runtime.lock() {
                                 if let Some(entry) = state.active_acp_sessions.get_mut(&thread_id) {
                                     if entry.session_id == session_id
                                         && !model_id.trim().is_empty()
                                     {
-                                        entry.model = Some(model_id);
-                                        updated_meta =
-                                            Some((entry.model.clone(), entry.mode.clone()));
+                                        let mut changed_opt = false;
+                                        for opt in &mut entry.config_options {
+                                            if is_model_option(opt)
+                                                && opt.current_value != model_id
+                                            {
+                                                opt.current_value = model_id.clone();
+                                                changed_opt = true;
+                                            }
+                                        }
+                                        let (model, mode, effort) =
+                                            extract_model_mode_effort_from_options(
+                                                &entry.config_options,
+                                                Some(model_id),
+                                                entry.mode.clone(),
+                                                entry.effort.clone(),
+                                            );
+                                        entry.model = model.clone();
+                                        entry.mode = mode.clone();
+                                        entry.effort = effort.clone();
+                                        updated_meta = Some((model, mode, effort));
+                                        if changed_opt {
+                                            updated_opts = Some(entry.config_options.clone());
+                                        }
                                     }
                                 }
                             }
-                            if let Some((model, mode)) = updated_meta {
+                            if let Some((model, mode, effort)) = updated_meta {
                                 runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
                                     thread_id: thread_id.clone(),
                                     model,
                                     mode,
-                                    effort: None,
+                                    effort,
+                                });
+                            }
+                            if let Some(config_options) = updated_opts {
+                                runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
+                                    thread_id: thread_id.to_string(),
+                                    config_options,
                                 });
                             }
                         }
@@ -639,21 +674,27 @@ pub(super) fn spawn_session_listener_with_observer(
                                             );
                                         entry.has_legacy_model = next_legacy_model;
                                         entry.has_legacy_mode = next_legacy_mode;
-                                        let (new_model, new_mode) =
-                                            extract_model_and_mode_from_options(
+                                        let (new_model, new_mode, new_effort) =
+                                            extract_model_mode_effort_from_options(
                                                 &merged,
                                                 entry.model.clone(),
                                                 entry.mode.clone(),
+                                                entry.effort.clone(),
                                             );
-                                        let meta_changed =
-                                            new_model != entry.model || new_mode != entry.mode;
+                                        let meta_changed = new_model != entry.model
+                                            || new_mode != entry.mode
+                                            || new_effort != entry.effort;
                                         entry.config_options = merged.clone();
                                         entry.model = new_model.clone();
                                         entry.mode = new_mode.clone();
+                                        entry.effort = new_effort.clone();
                                         emit_opts = Some(merged);
-                                        if meta_changed || new_model.is_some() || new_mode.is_some()
+                                        if meta_changed
+                                            || new_model.is_some()
+                                            || new_mode.is_some()
+                                            || new_effort.is_some()
                                         {
-                                            emit_meta = Some((new_model, new_mode));
+                                            emit_meta = Some((new_model, new_mode, new_effort));
                                         }
                                     }
                                 }
@@ -664,12 +705,12 @@ pub(super) fn spawn_session_listener_with_observer(
                                     config_options,
                                 });
                             }
-                            if let Some((model, mode)) = emit_meta {
+                            if let Some((model, mode, effort)) = emit_meta {
                                 runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
                                     thread_id: thread_id.clone(),
                                     model,
                                     mode,
-                                    effort: None,
+                                    effort,
                                 });
                             }
                         }

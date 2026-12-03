@@ -21,7 +21,7 @@ pub use rpc::dispatch_json_rpc;
 pub use socket_client::UnixSocketEngineClient;
 pub use types::{
     slugify_anchor, truncate_chars_with_ellipsis, AcpBackendConfig, AgentMetaEntry,
-    AgentProviderInfo, EngineError, EngineEvent, PermissionDecisionPayload,
+    AgentProviderInfo, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
     RegisteredAgentProvider, SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry,
     TurnDispatchResult,
 };

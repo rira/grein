@@ -10,6 +10,12 @@ pub struct Cli {
         help = "Start a fresh session in an ACP agent branch instead of a terminal"
     )]
     pub agent: bool,
+    #[arg(
+        long,
+        global = true,
+        help = "Run in an ephemeral sandbox with read-only preferences overlay and temporary session state"
+    )]
+    pub sandbox: bool,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -42,8 +48,34 @@ pub enum Command {
 
 #[derive(Debug, Args, Clone, PartialEq, Eq, Default)]
 pub struct DaemonArgs {
-    #[arg(short, long, value_name = "SOCKET", help = "Unix domain socket path")]
+    #[arg(
+        short,
+        long,
+        global = true,
+        value_name = "SOCKET",
+        help = "Unix domain socket path"
+    )]
     pub socket: Option<PathBuf>,
+    #[command(subcommand)]
+    pub command: Option<DaemonCommand>,
+}
+
+#[derive(Debug, Subcommand, Clone, PartialEq, Eq)]
+pub enum DaemonCommand {
+    #[command(about = "Start daemon server")]
+    Start,
+    #[command(about = "Stop running daemon")]
+    Stop,
+    #[command(about = "Restart daemon server")]
+    Restart,
+    #[command(about = "Show daemon process and socket status")]
+    Status(DaemonStatusArgs),
+}
+
+#[derive(Debug, Args, Clone, PartialEq, Eq, Default)]
+pub struct DaemonStatusArgs {
+    #[arg(long, help = "Output in JSON format")]
+    pub json: bool,
 }
 
 #[derive(Debug, Args, Clone, PartialEq, Eq, Default)]

@@ -17,8 +17,8 @@ use super::ports::{
     TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
 };
 use super::types::{
-    AgentMetaEntry, EngineError, EngineEvent, PermissionDecisionPayload, SessionSnapshot,
-    ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
+    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
 };
 
 struct SocketIo {
@@ -216,6 +216,15 @@ impl UnixSocketEngineClient {
         AgentTurnPort::send_turn_for_thread(self, thread_id, prompt).await
     }
 
+    pub async fn send_turn_with_attachments(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<(), EngineError> {
+        AgentTurnPort::send_turn_with_attachments(self, thread_id, prompt, attachments).await
+    }
+
     pub async fn fork_thread(
         &self,
         parent_node_id: Option<&str>,
@@ -338,6 +347,14 @@ impl UnixSocketEngineClient {
 
     pub async fn delete_thread(&self, thread_id: &str) -> Result<String, EngineError> {
         ThreadUseCasePort::delete_thread(self, thread_id).await
+    }
+
+    pub async fn reset_thread_session(&self, thread_id: &str) -> Result<(), EngineError> {
+        ThreadUseCasePort::reset_thread_session(self, thread_id).await
+    }
+
+    pub async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
+        ThreadUseCasePort::set_thread_cwd(self, thread_id, cwd).await
     }
 
     pub async fn agent_options(&self, thread_id: &str) -> Result<AgentOptionsSnapshot, EngineError> {

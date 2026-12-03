@@ -1,4 +1,5 @@
 mod providers;
+mod session_ops;
 mod tui_to_engine;
 
 #[cfg(test)]
@@ -17,8 +18,8 @@ use std::sync::{Arc, Mutex};
 use grein_core::error::Result as CoreResult;
 use grein_core::port::outbound::PreferenceRepository;
 use grein_core::prefs::{
-    default_prefs_db_path, validate_theme_color_override, ImportReport, SettingsFormat,
-    SettingsPatch, SettingsSnapshot, UserPrefsStore,
+    default_prefs_db_path, validate_theme_color_override, ChromeVisibilityPrefs, ImportReport,
+    SettingsFormat, SettingsPatch, SettingsSnapshot, UserPrefsStore,
 };
 
 pub use tui_to_engine::{EngineClientPort, InitialSessionMode};
@@ -213,6 +214,69 @@ impl PreferenceRepository for LazyPrefsRepository {
             Some(store) => store.clear_ui_prefs(),
             None => Ok(0),
         }
+    }
+
+    fn chrome_visibility(&self) -> CoreResult<ChromeVisibilityPrefs> {
+        match self.store_if_exists()? {
+            Some(store) => store.chrome_visibility(),
+            None => Ok(ChromeVisibilityPrefs::default()),
+        }
+    }
+
+    fn set_chrome_visibility(&self, prefs: &ChromeVisibilityPrefs) -> CoreResult<()> {
+        if let Some(store) = self.store_for_write()? {
+            store.set_chrome_visibility(prefs)?;
+        }
+        Ok(())
+    }
+
+    fn clear_chrome_visibility(&self) -> CoreResult<usize> {
+        match self.store_for_write()? {
+            Some(store) => store.clear_chrome_visibility(),
+            None => Ok(0),
+        }
+    }
+
+    fn keymap_profile(&self) -> CoreResult<Option<String>> {
+        match self.store_if_exists()? {
+            Some(store) => store.keymap_profile(),
+            None => Ok(None),
+        }
+    }
+
+    fn set_keymap_profile(&self, profile: Option<&str>) -> CoreResult<()> {
+        if let Some(store) = self.store_for_write()? {
+            store.set_keymap_profile(profile)?;
+        }
+        Ok(())
+    }
+
+    fn bang_interactive_shell(&self) -> CoreResult<bool> {
+        match self.store_if_exists()? {
+            Some(store) => store.bang_interactive_shell(),
+            None => Ok(false),
+        }
+    }
+
+    fn set_bang_interactive_shell(&self, interactive: bool) -> CoreResult<()> {
+        if let Some(store) = self.store_for_write()? {
+            store.set_bang_interactive_shell(interactive)?;
+        }
+        Ok(())
+    }
+
+    fn bang_shell_rc(&self) -> CoreResult<Option<String>> {
+        match self.store_if_exists()? {
+            Some(store) => store.bang_shell_rc(),
+            None => Ok(None),
+        }
+    }
+
+    fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> CoreResult<()> {
+        if let Some(store) = self.store_for_write()? {
+            store.set_bang_shell_rc(rc_path)?;
+        }
+        Ok(())
     }
 
     fn export_snapshot(&self, only_sections: Option<&[String]>) -> CoreResult<SettingsSnapshot> {

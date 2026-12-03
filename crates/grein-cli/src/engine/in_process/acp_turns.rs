@@ -1,17 +1,49 @@
+use std::path::Path;
 use std::sync::Arc;
 
-use grein_acp::{PermissionDecision, SessionId as AcpSessionId, ThreadId as AcpThreadId};
+use grein_acp::{
+    AcpImageAttachment, PermissionDecision, SessionId as AcpSessionId, ThreadId as AcpThreadId,
+};
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind, ThreadStatus};
-use grein_core::port::dto::{EngineStreamEvent, PlanEntryStatus};
+use grein_core::port::dto::{EngineStreamEvent, ImageAttachment, PlanEntryStatus};
+use grein_workspace::port::ShellExecOptions;
 use tokio::sync::oneshot;
 
 use super::super::ports::{AgentTurnPort, ThreadUseCasePort};
 use super::super::types::{
-    parse_typed_id, select_permission_option, storage_err, EngineError, EngineEvent,
-    PermissionDecisionPayload, ShellCommandResult, TurnDispatchResult, SHELL_COMMAND_TIMEOUT,
-    SHELL_MAX_OUTPUT_BYTES,
+    decode_base64, image_extension_for_mime, parse_typed_id, select_permission_option, storage_err,
+    strip_base64_data_prefix, EngineError, EngineEvent, PermissionDecisionPayload,
+    ShellCommandResult, TurnDispatchResult, SHELL_COMMAND_TIMEOUT, SHELL_MAX_OUTPUT_BYTES,
 };
 use super::{ActiveSessionHandle, InProcessEngine, SessionListenerCmd};
+
+fn save_attachments_to_state_dir(
+    state_dir: &Path,
+    attachments: &[ImageAttachment],
+) -> Result<Vec<std::path::PathBuf>, EngineError> {
+    let dir = state_dir.join("attachments");
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        EngineError::Storage(format!(
+            "failed to create attachments directory {}: {e}",
+            dir.display()
+        ))
+    })?;
+    let mut paths = Vec::with_capacity(attachments.len());
+    for att in attachments {
+        let bytes = decode_base64(&att.data_base64)?;
+        let ext = image_extension_for_mime(&att.mime_type);
+        let file_name = format!("{}.{ext}", NodeId::new().0);
+        let file_path = dir.join(file_name);
+        std::fs::write(&file_path, &bytes).map_err(|e| {
+            EngineError::Storage(format!(
+                "failed to write image attachment {}: {e}",
+                file_path.display()
+            ))
+        })?;
+        paths.push(file_path);
+    }
+    Ok(paths)
+}
 
 impl InProcessEngine {
     pub(super) async fn send_turn_impl(
@@ -56,7 +88,27 @@ impl InProcessEngine {
         thread_id: &str,
         prompt: &str,
     ) -> Result<TurnDispatchResult, EngineError> {
-        if prompt.is_empty() {
+        self.send_turn_inner(thread_id, prompt, &[]).await
+    }
+
+    pub(super) async fn send_turn_with_attachments_impl(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<(), EngineError> {
+        self.send_turn_inner(thread_id, prompt, attachments)
+            .await
+            .map(|_| ())
+    }
+
+    async fn send_turn_inner(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<TurnDispatchResult, EngineError> {
+        if prompt.is_empty() && attachments.is_empty() {
             return Err(EngineError::InvalidParams(
                 "prompt must not be empty".to_string(),
             ));
@@ -103,12 +155,17 @@ impl InProcessEngine {
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
 
+        let stored_prompt = if prompt.is_empty() && !attachments.is_empty() {
+            format!("[{} image attachment(s)]", attachments.len())
+        } else {
+            prompt.to_string()
+        };
         let user_node_id = NodeId::new();
         let user_node = ConversationNode::new(
             user_node_id,
             Some(thread.active_leaf_id),
             AuthorRole::User,
-            prompt.to_string(),
+            stored_prompt,
         );
         self.runtime
             .storage
@@ -149,7 +206,7 @@ impl InProcessEngine {
             return Err(EngineError::Transport(msg));
         };
 
-        let (driver, driver_gen) = match provider
+        let (driver, driver_gen, _) = match provider
             .ensure_driver(&cfg, &self.runtime.driver_gen_seq)
             .await
         {
@@ -177,12 +234,14 @@ impl InProcessEngine {
                 .map(|s| ActiveSessionHandle {
                     session_id: s.session_id.clone(),
                     driver_gen: s.driver_gen,
+                    supports_image_prompts: s.supports_image_prompts,
                     cmd_tx: s.cmd_tx.clone(),
                 })
         };
 
-        let (session_handle, outgoing_prompt) = match existing_handle {
+        let (session_handle, mut outgoing_prompt) = match existing_handle {
             Some(handle) => {
+                let is_slash_cmd = prompt.trim_start().starts_with('/');
                 let prompt_text = {
                     let mut state = self.runtime.lock()?;
                     let landmarks = state
@@ -198,7 +257,11 @@ impl InProcessEngine {
                             if !has_active_plan {
                                 entry.plan_entries.clear();
                             }
-                            std::mem::take(&mut entry.pending_landmarks)
+                            if is_slash_cmd {
+                                Vec::new()
+                            } else {
+                                std::mem::take(&mut entry.pending_landmarks)
+                            }
                         })
                         .unwrap_or_default();
                     if landmarks.is_empty() {
@@ -236,6 +299,39 @@ impl InProcessEngine {
             }
         };
 
+        let mut acp_images: Vec<AcpImageAttachment> = Vec::new();
+        if !attachments.is_empty() {
+            if session_handle.supports_image_prompts {
+                for att in attachments {
+                    let cleaned = strip_base64_data_prefix(&att.data_base64);
+                    if cleaned.trim().is_empty() {
+                        let msg = "image attachment base64 payload must not be empty".to_string();
+                        self.runtime.mark_thread_error(tid, thread_id, &msg);
+                        return Err(EngineError::InvalidParams(msg));
+                    }
+                    acp_images.push(AcpImageAttachment {
+                        mime_type: att.mime_type.clone(),
+                        data_base64: cleaned.to_string(),
+                    });
+                }
+            } else {
+                let state_dir = self.runtime.state_dir();
+                let saved_paths = match save_attachments_to_state_dir(&state_dir, attachments) {
+                    Ok(paths) => paths,
+                    Err(err) => {
+                        self.runtime
+                            .mark_thread_error(tid, thread_id, &err.to_string());
+                        return Err(err);
+                    }
+                };
+                let mut prefix = String::new();
+                for path in saved_paths {
+                    prefix.push_str(&format!("[Attached image: {}]\n", path.display()));
+                }
+                outgoing_prompt = format!("{prefix}{outgoing_prompt}");
+            }
+        }
+
         let (done_tx, mut done_rx) = oneshot::channel();
         let (ack_tx, ack_rx) = oneshot::channel();
         if session_handle
@@ -253,8 +349,24 @@ impl InProcessEngine {
             return Err(EngineError::Transport(msg));
         }
 
+        let submit_fut = async {
+            if acp_images.is_empty() {
+                driver
+                    .submit_prompt(&session_handle.session_id, &outgoing_prompt)
+                    .await
+            } else {
+                driver
+                    .submit_prompt_with_images(
+                        &session_handle.session_id,
+                        &outgoing_prompt,
+                        &acp_images,
+                    )
+                    .await
+            }
+        };
+
         let submit_res = tokio::select! {
-            res = driver.submit_prompt(&session_handle.session_id, &outgoing_prompt) => Some(res),
+            res = submit_fut => Some(res),
             done = &mut done_rx => {
                 match done {
                     Ok(Ok(leaf_id)) => {
@@ -383,10 +495,28 @@ impl InProcessEngine {
             .and_then(|tid| self.runtime.storage.get_thread(tid).ok().flatten())
             .map(|t| self.runtime.resolve_thread_cwd(&t))
             .unwrap_or_else(|| self.runtime.cwd.clone());
+        let options = if let Some(prefs) = self.runtime.prefs.as_ref() {
+            ShellExecOptions {
+                interactive: prefs.bang_interactive_shell().unwrap_or(false),
+                rc_file: prefs
+                    .bang_shell_rc()
+                    .ok()
+                    .flatten()
+                    .map(std::path::PathBuf::from),
+            }
+        } else {
+            ShellExecOptions::default()
+        };
         let cmd = command.to_string();
         let shell = Arc::clone(&self.runtime.shell);
         let mut result = tokio::task::spawn_blocking(move || {
-            shell.run_shell_command(&cwd, &cmd, SHELL_COMMAND_TIMEOUT, SHELL_MAX_OUTPUT_BYTES)
+            shell.run_shell_command_with_options(
+                &cwd,
+                &cmd,
+                SHELL_COMMAND_TIMEOUT,
+                SHELL_MAX_OUTPUT_BYTES,
+                &options,
+            )
         })
         .await
         .map_err(|e| EngineError::Transport(format!("shell task panicked: {e}")))?

@@ -15,8 +15,8 @@ use super::ports::{
 use super::rpc::to_json;
 use super::socket_client::UnixSocketEngineClient;
 use super::types::{
-    AgentMetaEntry, EngineError, EngineEvent, PermissionDecisionPayload, SessionSnapshot,
-    ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
+    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
 };
 
 #[async_trait]
@@ -192,6 +192,25 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
             .map(str::to_string)
             .ok_or_else(|| EngineError::Protocol("response missing next_active_thread_id".into()))
     }
+
+    async fn reset_thread_session(&self, thread_id: &str) -> Result<(), EngineError> {
+        self.call_dedicated("session.reset_thread", json!({"thread_id": thread_id}))
+            .await
+            .map(|_| ())
+    }
+
+    async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
+        let val = self
+            .call_dedicated(
+                "session.set_thread_cwd",
+                json!({"thread_id": thread_id, "cwd": cwd}),
+            )
+            .await?;
+        val.get("cwd")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| EngineError::Protocol("response missing cwd".into()))
+    }
 }
 
 #[async_trait]
@@ -211,6 +230,24 @@ impl AgentTurnPort for UnixSocketEngineClient {
             json!({"thread_id": thread_id, "prompt": prompt}),
         )
         .await
+    }
+
+    async fn send_turn_with_attachments(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<(), EngineError> {
+        self.call(
+            "session.send_thread_turn",
+            json!({
+                "thread_id": thread_id,
+                "prompt": prompt,
+                "attachments": attachments,
+            }),
+        )
+        .await
+        .map(|_| ())
     }
 
     async fn resolve_permission(

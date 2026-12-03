@@ -8,16 +8,24 @@ use grein_core::sync::ContextCompiler;
 use tokio::sync::mpsc;
 
 use super::super::types::{
-    acp_config_option_to_core, driver_err_to_engine, extract_model_and_mode_from_options,
-    format_driver_failure, is_internal_root_node, is_unsupported_method_error,
-    merge_updated_config_options, normalize_session_config_options, parse_typed_id, storage_err,
-    AcpBackendConfig, AgentMetaEntry, EngineError, ACP_SYSTEM_PROMPT_MAX_CHARS,
+    acp_config_option_to_core, driver_err_to_engine, extract_model_mode_effort_from_options,
+    format_driver_failure, is_effort_key, is_effort_option, is_internal_root_node, is_mode_option,
+    is_model_option, is_unsupported_method_error, merge_updated_config_options,
+    normalize_session_config_options, parse_typed_id, storage_err, AcpBackendConfig,
+    AgentMetaEntry, EngineError, ACP_SYSTEM_PROMPT_MAX_CHARS,
 };
 use super::listener::spawn_session_listener_with_observer;
 use super::providers::AcpProviderRuntime;
 use super::{
     ActiveAcpSession, ActiveSessionHandle, ConfigTarget, EngineRuntime, InProcessEngine,
 };
+
+pub(super) struct AppliedConfigUpdate {
+    pub(super) snapshot: AgentOptionsSnapshot,
+    pub(super) model: Option<String>,
+    pub(super) mode: Option<String>,
+    pub(super) effort: Option<String>,
+}
 
 impl EngineRuntime {
 
@@ -67,7 +75,7 @@ impl EngineRuntime {
         session_id: &str,
         target: &ConfigTarget<'_>,
         updated_opts: Option<Vec<AgentConfigOption>>,
-    ) -> Result<(AgentOptionsSnapshot, Option<String>, Option<String>), EngineError> {
+    ) -> Result<AppliedConfigUpdate, EngineError> {
         let mut state = self.lock()?;
         let entry = state
             .active_acp_sessions
@@ -107,20 +115,30 @@ impl EngineRuntime {
         if target.config_id == "mode" || target.is_mode_hint {
             entry.mode = Some(target.value.to_string());
         }
-        let (model, mode) = extract_model_and_mode_from_options(
+        if is_effort_key(target.config_id) || target.is_effort_hint {
+            entry.effort = Some(target.value.to_string());
+        }
+        let (model, mode, effort) = extract_model_mode_effort_from_options(
             &entry.config_options,
             entry.model.clone(),
             entry.mode.clone(),
+            entry.effort.clone(),
         );
         entry.model = model.clone();
         entry.mode = mode.clone();
+        entry.effort = effort.clone();
 
         let snapshot = AgentOptionsSnapshot {
             thread_id: thread_id.to_string(),
             config_options: entry.config_options.clone(),
             available_commands: entry.available_commands.clone(),
         };
-        Ok((snapshot, model, mode))
+        Ok(AppliedConfigUpdate {
+            snapshot,
+            model,
+            mode,
+            effort,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -134,7 +152,8 @@ impl EngineRuntime {
         exclude_node_id: Option<NodeId>,
         emit_initial_meta: bool,
     ) -> Result<(Arc<dyn AgentDriver>, ActiveSessionHandle), EngineError> {
-        let (driver, driver_gen) = provider.ensure_driver(cfg, &self.driver_gen_seq).await?;
+        let (driver, driver_gen, supports_image_prompts) =
+            provider.ensure_driver(cfg, &self.driver_gen_seq).await?;
 
         {
             let mut state = self.lock()?;
@@ -152,6 +171,7 @@ impl EngineRuntime {
                     ActiveSessionHandle {
                         session_id: existing.session_id.clone(),
                         driver_gen: existing.driver_gen,
+                        supports_image_prompts: existing.supports_image_prompts,
                         cmd_tx: existing.cmd_tx.clone(),
                     },
                 ));
@@ -206,32 +226,23 @@ impl EngineRuntime {
             .iter()
             .any(|o| o.id == "mode" || o.category.as_deref() == Some("mode"))
             && !info.available_modes.is_empty();
-        let (model, mode) = extract_model_and_mode_from_options(
+        let (model, mode, effort) = extract_model_mode_effort_from_options(
             &config_options,
             info.current_model_id.clone(),
             info.current_mode_id.clone(),
+            None,
         );
 
-        let events_rx = driver.subscribe_session(&info.session_id);
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-        let listener_handle = spawn_session_listener_with_observer(
-            Arc::clone(self),
-            Arc::clone(&provider.subagent_observer),
-            tid,
-            thread_id.to_string(),
-            info.session_id.clone(),
-            Arc::clone(&driver),
-            initial_leaf_id,
-            events_rx,
-            cmd_rx,
-        );
-
         let handle = ActiveSessionHandle {
             session_id: info.session_id.clone(),
             driver_gen,
+            supports_image_prompts,
             cmd_tx: cmd_tx.clone(),
         };
 
+        // Insert ActiveAcpSession before subscribing and spawning the listener so
+        // early buffered startup events from `grein-acp` never miss `get_mut(&thread_id)`.
         let mut desired_config: Vec<(String, String)> = {
             let mut state = self.lock()?;
             let mut merged = state
@@ -250,8 +261,10 @@ impl EngineRuntime {
                     provider_id: provider.id.clone(),
                     session_id: info.session_id.clone(),
                     driver_gen,
+                    supports_image_prompts,
                     model: model.clone(),
                     mode: mode.clone(),
+                    effort: effort.clone(),
                     config_options: config_options.clone(),
                     available_commands: Vec::new(),
                     has_legacy_model,
@@ -260,11 +273,37 @@ impl EngineRuntime {
                     plan_entries: Vec::new(),
                     context_usage: None,
                     cmd_tx,
-                    listener_handle,
+                    listener_handle: None,
                 },
             );
             merged.into_iter().collect()
         };
+
+        let events_rx = driver.subscribe_session(&info.session_id);
+        let listener_handle = spawn_session_listener_with_observer(
+            Arc::clone(self),
+            Arc::clone(&provider.subagent_observer),
+            tid,
+            thread_id.to_string(),
+            info.session_id.clone(),
+            Arc::clone(&driver),
+            initial_leaf_id,
+            events_rx,
+            cmd_rx,
+        );
+        if let Ok(mut state) = self.lock() {
+            if let Some(entry) = state
+                .active_acp_sessions
+                .get_mut(thread_id)
+                .filter(|e| e.session_id == info.session_id && e.driver_gen == driver_gen)
+            {
+                entry.listener_handle = Some(listener_handle);
+            } else {
+                listener_handle.abort();
+            }
+        } else {
+            listener_handle.abort();
+        }
 
         desired_config.sort_by(|(a, _), (b, _)| {
             let rank = |k: &str| match k {
@@ -276,7 +315,7 @@ impl EngineRuntime {
         });
 
         for (cfg_id, cfg_val) in desired_config {
-            let (already_matches, is_model_hint, is_mode_hint) = {
+            let (already_matches, is_model_hint, is_mode_hint, is_effort_hint) = {
                 let state = self.lock()?;
                 if let Some(entry) = state.active_acp_sessions.get(thread_id) {
                     let matching_opt = entry.config_options.iter().find(|o| o.id == cfg_id);
@@ -285,17 +324,19 @@ impl EngineRuntime {
                             entry.model.as_deref()
                         } else if cfg_id == "mode" {
                             entry.mode.as_deref()
+                        } else if is_effort_key(&cfg_id) {
+                            entry.effort.as_deref()
                         } else {
                             None
                         }
                     });
-                    let is_model = matching_opt
-                        .is_some_and(|o| o.category.as_deref() == Some("model"));
-                    let is_mode = matching_opt
-                        .is_some_and(|o| o.category.as_deref() == Some("mode"));
-                    (current == Some(cfg_val.as_str()), is_model, is_mode)
+                    let is_model = matching_opt.is_some_and(is_model_option);
+                    let is_mode = matching_opt.is_some_and(is_mode_option);
+                    let is_effort =
+                        matching_opt.is_some_and(is_effort_option) || is_effort_key(&cfg_id);
+                    (current == Some(cfg_val.as_str()), is_model, is_mode, is_effort)
                 } else {
-                    (false, false, false)
+                    (false, false, false, false)
                 }
             };
             if already_matches {
@@ -306,6 +347,7 @@ impl EngineRuntime {
                 value: &cfg_val,
                 is_model_hint,
                 is_mode_hint,
+                is_effort_hint,
             };
             if let Ok(updated_opts) =
                 Self::apply_config_to_driver(driver.as_ref(), &info.session_id, &target).await
@@ -320,20 +362,27 @@ impl EngineRuntime {
         }
 
         if emit_initial_meta {
-            let (final_model, final_mode, final_opts) = {
+            let (final_model, final_mode, final_effort, final_opts) = {
                 let state = self.lock()?;
                 state
                     .active_acp_sessions
                     .get(thread_id)
-                    .map(|e| (e.model.clone(), e.mode.clone(), e.config_options.clone()))
-                    .unwrap_or((model, mode, config_options))
+                    .map(|e| {
+                        (
+                            e.model.clone(),
+                            e.mode.clone(),
+                            e.effort.clone(),
+                            e.config_options.clone(),
+                        )
+                    })
+                    .unwrap_or((model, mode, effort, config_options))
             };
-            if final_model.is_some() || final_mode.is_some() {
+            if final_model.is_some() || final_mode.is_some() || final_effort.is_some() {
                 self.emit_tui(EngineStreamEvent::AgentMetaUpdated {
                     thread_id: thread_id.to_string(),
                     model: final_model,
                     mode: final_mode,
-                    effort: None,
+                    effort: final_effort,
                 });
             }
             if !final_opts.is_empty() {
@@ -416,7 +465,7 @@ impl InProcessEngine {
                 thread_id: thread_id.clone(),
                 model: s.model.clone(),
                 mode: s.mode.clone(),
-                effort: None,
+                effort: s.effort.clone(),
                 config_options: s.config_options.clone(),
                 available_commands: s.available_commands.clone(),
                 plan_entries: s.plan_entries.clone(),
@@ -563,16 +612,23 @@ impl InProcessEngine {
                         provider.id.clone(),
                         driver,
                         s.session_id.clone(),
-                        opt.is_some_and(|o| o.category.as_deref() == Some("model")),
-                        opt.is_some_and(|o| o.category.as_deref() == Some("mode")),
+                        opt.is_some_and(is_model_option),
+                        opt.is_some_and(is_mode_option),
+                        opt.is_some_and(is_effort_option) || is_effort_key(config_id),
                     )
                 })
         } else {
             None
         };
 
-        let (resolved_provider_id, driver, session_id, is_model_hint, is_mode_hint) = match existing
-        {
+        let (
+            resolved_provider_id,
+            driver,
+            session_id,
+            is_model_hint,
+            is_mode_hint,
+            is_effort_hint,
+        ) = match existing {
             Some(found) => found,
             None => {
                 let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
@@ -610,8 +666,9 @@ impl InProcessEngine {
                     fresh_provider.id.clone(),
                     driver,
                     handle.session_id,
-                    opt.is_some_and(|o| o.category.as_deref() == Some("model")),
-                    opt.is_some_and(|o| o.category.as_deref() == Some("mode")),
+                    opt.is_some_and(is_model_option),
+                    opt.is_some_and(is_mode_option),
+                    opt.is_some_and(is_effort_option) || is_effort_key(config_id),
                 )
             }
         };
@@ -621,11 +678,17 @@ impl InProcessEngine {
             value,
             is_model_hint,
             is_mode_hint,
+            is_effort_hint,
         };
         let updated_opts =
             EngineRuntime::apply_config_to_driver(driver.as_ref(), &session_id, &target).await?;
 
-        let (snapshot, model, mode) = self.runtime.apply_config_update_to_state(
+        let AppliedConfigUpdate {
+            snapshot,
+            model,
+            mode,
+            effort,
+        } = self.runtime.apply_config_update_to_state(
             thread_id,
             &session_id,
             &target,
@@ -656,7 +719,7 @@ impl InProcessEngine {
             thread_id: thread_id.to_string(),
             model,
             mode,
-            effort: None,
+            effort,
         });
 
         Ok(snapshot)

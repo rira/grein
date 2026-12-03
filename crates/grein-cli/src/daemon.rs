@@ -109,6 +109,37 @@ pub async fn run_daemon_with_socket_and_db(
     res
 }
 
+pub fn pid_path_for_socket(socket_path: &Path) -> PathBuf {
+    if socket_path.extension().and_then(|e| e.to_str()) == Some("sock") {
+        socket_path.with_extension("pid")
+    } else {
+        PathBuf::from(format!("{}.pid", socket_path.display()))
+    }
+}
+
+pub(crate) async fn daemon_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigterm = signal(SignalKind::terminate()).ok();
+        match sigterm.as_mut() {
+            Some(term) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+            }
+            None => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
 pub async fn run_daemon_with_engine(
     socket_path: PathBuf,
     engine: Arc<dyn GreinEngine>,
@@ -116,9 +147,7 @@ pub async fn run_daemon_with_engine(
     run_daemon_with_engine_until(
         socket_path,
         engine,
-        async {
-            let _ = tokio::signal::ctrl_c().await;
-        },
+        daemon_shutdown_signal(),
         || async {},
     )
     .await
@@ -142,6 +171,8 @@ where
     }
 
     let listener = UnixListener::bind(socket_path)?;
+    let pid_path = pid_path_for_socket(socket_path);
+    let _ = std::fs::write(&pid_path, format!("{}\n", std::process::id()));
     tokio::pin!(shutdown_signal);
 
     loop {
@@ -258,6 +289,10 @@ where
 
     if socket_path.exists() {
         let _ = std::fs::remove_file(&socket_path);
+    }
+    let pid_path = pid_path_for_socket(&socket_path);
+    if crate::daemon_ctl::read_pid_file(&pid_path) == Some(std::process::id()) {
+        let _ = std::fs::remove_file(&pid_path);
     }
     on_shutdown().await;
 

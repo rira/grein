@@ -176,6 +176,78 @@ impl<E: GreinEngine> EngineClientPort<E> {
         Ok(self.finish_created_root(created).await)
     }
 
+    pub(super) async fn dispatch_turn_via_guard<F, Fut>(
+        &self,
+        thread_id: &str,
+        op: F,
+    ) -> io::Result<()>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<(), EngineError>>,
+    {
+        if self.has_live_stream.load(Ordering::SeqCst) {
+            let guard = InFlightTurnGuard::acquire(
+                &self.in_flight_turns,
+                &self.buffered_sync_errors,
+                &self.events_tx,
+            );
+            let res = op().await;
+            if let Err(ref err) = res {
+                let err_msg = err.to_string();
+                let consumed_from_buffer = {
+                    let mut buf = self
+                        .buffered_sync_errors
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    if let Some(pos) = buf.iter().position(|m| error_matches_sync(&err_msg, m)) {
+                        buf.remove(pos);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if !consumed_from_buffer {
+                    let mut sup = self
+                        .suppressed_sync_errors
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    sup.push((err_msg, Instant::now()));
+                }
+            }
+            drop(guard);
+            res.map_err(to_io)?;
+            return Ok(());
+        }
+
+        self.emit(TuiEngineEvent::ThreadStatusChanged {
+            thread_id: thread_id.to_string(),
+            status: "streaming".to_string(),
+        });
+        op().await.map_err(to_io)?;
+        if let Some(last) = self
+            .client
+            .get_thread_transcript(thread_id)
+            .await
+            .map_err(to_io)?
+            .pop()
+        {
+            if !last.role.eq_ignore_ascii_case("user") {
+                self.emit(TuiEngineEvent::StreamChunk {
+                    thread_id: thread_id.to_string(),
+                    content: last.content,
+                });
+            }
+        }
+        self.emit(TuiEngineEvent::TurnCompleted {
+            thread_id: thread_id.to_string(),
+        });
+        self.emit(TuiEngineEvent::ThreadStatusChanged {
+            thread_id: thread_id.to_string(),
+            status: "idle".to_string(),
+        });
+        Ok(())
+    }
+
     pub(super) async fn finish_created_root(&self, created: ThreadSummary) -> HydratedThread {
         let hydrated = HydratedThread {
             id: created.thread_id,
@@ -326,70 +398,13 @@ where
     }
 
     async fn send_turn(&self, thread_id: &str, prompt: &str) -> io::Result<()> {
-        if self.has_live_stream.load(Ordering::SeqCst) {
-            let guard = InFlightTurnGuard::acquire(
-                &self.in_flight_turns,
-                &self.buffered_sync_errors,
-                &self.events_tx,
-            );
-            let res = self.client.send_turn_for_thread(thread_id, prompt).await;
-            if let Err(ref err) = res {
-                let err_msg = err.to_string();
-                let consumed_from_buffer = {
-                    let mut buf = self
-                        .buffered_sync_errors
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
-                    if let Some(pos) = buf.iter().position(|m| error_matches_sync(&err_msg, m)) {
-                        buf.remove(pos);
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if !consumed_from_buffer {
-                    let mut sup = self
-                        .suppressed_sync_errors
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
-                    sup.push((err_msg, Instant::now()));
-                }
-            }
-            drop(guard);
-            res.map(|_| ()).map_err(to_io)?;
-            return Ok(());
-        }
-
-        self.emit(TuiEngineEvent::ThreadStatusChanged {
-            thread_id: thread_id.to_string(),
-            status: "streaming".to_string(),
-        });
-        self.client
-            .send_turn_for_thread(thread_id, prompt)
-            .await
-            .map_err(to_io)?;
-        if let Some(last) = self
-            .client
-            .get_thread_transcript(thread_id)
-            .await
-            .map_err(to_io)?
-            .pop()
-        {
-            if !last.role.eq_ignore_ascii_case("user") {
-                self.emit(TuiEngineEvent::StreamChunk {
-                    thread_id: thread_id.to_string(),
-                    content: last.content,
-                });
-            }
-        }
-        self.emit(TuiEngineEvent::TurnCompleted {
-            thread_id: thread_id.to_string(),
-        });
-        self.emit(TuiEngineEvent::ThreadStatusChanged {
-            thread_id: thread_id.to_string(),
-            status: "idle".to_string(),
-        });
-        Ok(())
+        self.dispatch_turn_via_guard(thread_id, || async {
+            self.client
+                .send_turn_for_thread(thread_id, prompt)
+                .await
+                .map(|_| ())
+        })
+        .await
     }
 
     async fn fork_thread(&self, thread_id: &str, anchor_id: &str) -> io::Result<String> {

@@ -10,8 +10,8 @@ use super::super::ports::{
     TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
 };
 use super::super::types::{
-    AgentMetaEntry, EngineError, EngineEvent, PermissionDecisionPayload, SessionSnapshot,
-    ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
+    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
 };
 use super::InProcessEngine;
 
@@ -133,6 +133,14 @@ impl ThreadUseCasePort for InProcessEngine {
     async fn delete_thread(&self, thread_id: &str) -> Result<String, EngineError> {
         self.delete_thread_impl(thread_id).await
     }
+
+    async fn reset_thread_session(&self, thread_id: &str) -> Result<(), EngineError> {
+        self.reset_thread_session_impl(thread_id).await
+    }
+
+    async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
+        self.set_thread_cwd_impl(thread_id, cwd).await
+    }
 }
 
 #[async_trait]
@@ -147,6 +155,16 @@ impl AgentTurnPort for InProcessEngine {
         prompt: &str,
     ) -> Result<TurnDispatchResult, EngineError> {
         self.send_turn_for_thread_impl(thread_id, prompt).await
+    }
+
+    async fn send_turn_with_attachments(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<(), EngineError> {
+        self.send_turn_with_attachments_impl(thread_id, prompt, attachments)
+            .await
     }
 
     async fn resolve_permission(

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use super::types::{
-    AgentMetaEntry, EngineError, EngineEvent, PermissionDecisionPayload, SessionSnapshot,
-    ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
+    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
 };
 
 #[async_trait]
@@ -83,6 +83,20 @@ pub trait ThreadUseCasePort: Send + Sync {
             "delete_thread not supported".to_string(),
         ))
     }
+    async fn reset_thread_session(&self, _thread_id: &str) -> Result<(), EngineError> {
+        Err(EngineError::Protocol(
+            "reset_thread_session not supported".to_string(),
+        ))
+    }
+    async fn set_thread_cwd(
+        &self,
+        _thread_id: &str,
+        _cwd: &str,
+    ) -> Result<String, EngineError> {
+        Err(EngineError::Protocol(
+            "set_thread_cwd not supported".to_string(),
+        ))
+    }
 }
 
 #[async_trait]
@@ -93,6 +107,20 @@ pub trait AgentTurnPort: Send + Sync {
         thread_id: &str,
         prompt: &str,
     ) -> Result<TurnDispatchResult, EngineError>;
+    async fn send_turn_with_attachments(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<(), EngineError> {
+        if attachments.is_empty() {
+            self.send_turn_for_thread(thread_id, prompt).await.map(|_| ())
+        } else {
+            Err(EngineError::Protocol(
+                "send_turn_with_attachments not supported".to_string(),
+            ))
+        }
+    }
     async fn resolve_permission(
         &self,
         decision: PermissionDecisionPayload,
@@ -352,6 +380,12 @@ impl<T: ThreadUseCasePort + ?Sized> ThreadUseCasePort for Arc<T> {
     async fn delete_thread(&self, thread_id: &str) -> Result<String, EngineError> {
         (**self).delete_thread(thread_id).await
     }
+    async fn reset_thread_session(&self, thread_id: &str) -> Result<(), EngineError> {
+        (**self).reset_thread_session(thread_id).await
+    }
+    async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
+        (**self).set_thread_cwd(thread_id, cwd).await
+    }
 }
 
 #[async_trait]
@@ -365,6 +399,16 @@ impl<T: AgentTurnPort + ?Sized> AgentTurnPort for Arc<T> {
         prompt: &str,
     ) -> Result<TurnDispatchResult, EngineError> {
         (**self).send_turn_for_thread(thread_id, prompt).await
+    }
+    async fn send_turn_with_attachments(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<(), EngineError> {
+        (**self)
+            .send_turn_with_attachments(thread_id, prompt, attachments)
+            .await
     }
     async fn resolve_permission(
         &self,

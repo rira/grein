@@ -181,3 +181,54 @@ fn format_driver_failure_appends_and_caps_stderr_without_duplication() {
     let stderr_part = capped.split("; stderr: ").nth(1).expect("stderr suffix");
     assert_eq!(stderr_part.chars().count(), 303, "{stderr_part}");
 }
+
+#[test]
+fn base64_decoder_and_effort_extraction_edge_cases() {
+    use grein_core::port::dto::{AgentConfigChoice, AgentConfigOption};
+
+    assert_eq!(
+        super::types::decode_base64("SGVsbG8h").unwrap(),
+        b"Hello!"
+    );
+    assert_eq!(
+        super::types::decode_base64("data:image/webp;base64, U0dWc\n2JH\tOA ").unwrap(),
+        b"SGVsbG8"
+    );
+    assert_eq!(
+        super::types::decode_base64("AQID").unwrap(),
+        vec![1, 2, 3]
+    );
+    assert!(super::types::decode_base64("").is_err());
+    assert!(super::types::decode_base64("a").is_err());
+    assert!(super::types::decode_base64("ab==c").is_err());
+
+    let opts = vec![
+        AgentConfigOption {
+            id: "thinking".into(),
+            name: "Thinking".into(),
+            category: None,
+            current_value: "med".into(),
+            options: vec![AgentConfigChoice {
+                value: "med".into(),
+                name: "Medium".into(),
+                description: None,
+            }],
+        },
+        AgentConfigOption {
+            id: "model".into(),
+            name: "Model".into(),
+            category: Some("model".into()),
+            current_value: "raw-id".into(),
+            options: vec![AgentConfigChoice {
+                value: "raw-id".into(),
+                name: "".into(),
+                description: None,
+            }],
+        },
+    ];
+    let (model, mode, effort) =
+        super::types::extract_model_mode_effort_from_options(&opts, None, None, None);
+    assert_eq!(model.as_deref(), Some("raw-id"));
+    assert_eq!(mode, None);
+    assert_eq!(effort.as_deref(), Some("Medium"));
+}

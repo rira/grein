@@ -2,7 +2,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::ports::GreinEngine;
-use super::types::{EngineError, PermissionDecisionPayload};
+use super::types::{EngineError, ImageAttachment, PermissionDecisionPayload};
 
 pub(super) fn to_json<T: Serialize>(value: &T) -> Result<Value, EngineError> {
     serde_json::to_value(value).map_err(|e| EngineError::Protocol(e.to_string()))
@@ -66,7 +66,19 @@ async fn route(
         "session.send_thread_turn" => {
             let thread_id = required_str(params, "thread_id")?;
             let prompt = required_str(params, "prompt")?;
-            to_json(&engine.send_turn_for_thread(thread_id, prompt).await?)?
+            let attachments: Vec<ImageAttachment> = match params.get("attachments") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => serde_json::from_value(v.clone())
+                    .map_err(|e| EngineError::InvalidParams(format!("invalid `attachments`: {e}")))?,
+            };
+            if attachments.is_empty() {
+                to_json(&engine.send_turn_for_thread(thread_id, prompt).await?)?
+            } else {
+                engine
+                    .send_turn_with_attachments(thread_id, prompt, &attachments)
+                    .await?;
+                json!({"ok": true})
+            }
         }
         "session.fork_thread" => {
             let source = optional_str_alias(params, "parent_node_id", "source_thread_id")?;
@@ -130,6 +142,17 @@ async fn route(
             let thread_id = required_str(params, "thread_id")?;
             let next_active_thread_id = engine.delete_thread(thread_id).await?;
             json!({"next_active_thread_id": next_active_thread_id})
+        }
+        "session.reset_thread" | "reset_thread" => {
+            let thread_id = required_str(params, "thread_id")?;
+            engine.reset_thread_session(thread_id).await?;
+            json!({"ok": true})
+        }
+        "session.set_thread_cwd" | "set_thread_cwd" => {
+            let thread_id = required_str(params, "thread_id")?;
+            let cwd = required_str(params, "cwd")?;
+            let resolved = engine.set_thread_cwd(thread_id, cwd).await?;
+            json!({"cwd": resolved})
         }
         "session.agent_metadata" => to_json(&engine.agent_metadata().await?)?,
         "session.agent_options" => {
