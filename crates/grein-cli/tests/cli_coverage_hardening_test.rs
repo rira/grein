@@ -77,20 +77,50 @@ fn test_doctor_checks_non_json_formatting_and_error_report() {
         "LC_CTYPE",
         "LANG",
         "GREIN_CONFIG_DB",
+        "GREIN_STATE_DIR",
+        "GREIN_RUNTIME_DIR",
+        "GREIN_DATA_DIR",
+        "GREIN_CACHE_DIR",
         "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
         "HOME",
     ]);
 
     let temp = tempfile::tempdir().expect("tempdir");
     let ws_dir = temp.path().join("ws");
-    let state_dir = ws_dir.join(".grein");
-    fs::create_dir_all(&state_dir).expect("mkdir .grein");
+    fs::create_dir_all(&ws_dir).expect("mkdir ws");
     std::env::set_current_dir(&ws_dir).expect("set_current_dir");
 
-    // Bind a reachable socket at .grein/daemon.sock and place a corrupt dir at .grein/session.db
-    let sock_path = state_dir.join("daemon.sock");
+    let xdg_state = temp.path().join("xdg-state");
+    let xdg_run = temp.path().join("xdg-run");
+    let xdg_data = temp.path().join("xdg-data");
+    let xdg_cache = temp.path().join("xdg-cache");
+    let xdg_config = temp.path().join("xdg-config");
+    let home_dir = temp.path().join("home");
+    std::env::set_var("GREIN_STATE_DIR", &xdg_state);
+    std::env::set_var("GREIN_RUNTIME_DIR", &xdg_run);
+    std::env::set_var("GREIN_DATA_DIR", &xdg_data);
+    std::env::set_var("GREIN_CACHE_DIR", &xdg_cache);
+    std::env::set_var("XDG_STATE_HOME", &xdg_state);
+    std::env::set_var("XDG_RUNTIME_DIR", &xdg_run);
+    std::env::set_var("XDG_DATA_HOME", &xdg_data);
+    std::env::set_var("XDG_CACHE_HOME", &xdg_cache);
+    std::env::set_var("XDG_CONFIG_HOME", &xdg_config);
+    std::env::set_var("HOME", &home_dir);
+
+    // Bind a reachable socket at XDG runtime socket path and place a corrupt dir at XDG session.db
+    let state_dir = grein_cli::daemon::resolve_state_dir(&ws_dir);
+    let db_path = grein_cli::daemon::resolve_db_path(&ws_dir);
+    let sock_path = grein_cli::daemon::resolve_socket_path(&ws_dir);
+    fs::create_dir_all(&state_dir).expect("mkdir xdg state_dir");
+    if let Some(parent) = sock_path.parent() {
+        fs::create_dir_all(parent).expect("mkdir xdg runtime_dir");
+    }
     let _sock_listener = UnixListener::bind(&sock_path).expect("bind socket");
-    fs::create_dir_all(state_dir.join("session.db")).expect("corrupt session.db");
+    fs::create_dir_all(&db_path).expect("corrupt session.db");
 
     let acp_bin = temp.path().join("fake-acp");
     fs::write(&acp_bin, "#!/bin/sh\nexit 0\n").expect("write acp bin");
@@ -126,9 +156,9 @@ fn test_doctor_checks_non_json_formatting_and_error_report() {
     assert!(err.to_string().contains("critical errors"));
 
     // 2. Unset SHELL, empty PATH, unset TERM, existing GREIN_ACP_BIN, valid session.db + reachable socket -> report.ok == true
-    fs::remove_dir_all(state_dir.join("session.db")).expect("rm corrupt db dir");
+    fs::remove_dir_all(&db_path).expect("rm corrupt db dir");
     let _engine =
-        InProcessEngine::open_with_config(&state_dir.join("session.db"), ws_dir.clone(), None)
+        InProcessEngine::open_with_config(&db_path, ws_dir.clone(), None)
             .expect("create valid session.db");
 
     std::env::remove_var("SHELL");
@@ -200,6 +230,7 @@ fn test_doctor_checks_non_json_formatting_and_error_report() {
         CheckStatus::Warn
     );
     assert!(handle_doctor(&DoctorArgs { json: false }).is_err());
+    assert!(!ws_dir.join(".grein").exists());
 }
 
 #[test]
@@ -676,6 +707,15 @@ async fn test_standalone_display_timeout_and_run_standalone_registration() {
 fn test_cli_binary_doctor_settings_and_theme_error_exits() {
     let _lock = ENV_LOCK.blocking_lock();
     let temp = tempfile::tempdir().expect("tempdir");
+    let ws_dir = temp.path().join("ws");
+    fs::create_dir_all(&ws_dir).expect("mkdir ws");
+    let xdg_root = temp.path().join("xdg");
+    let xdg_state = xdg_root.join("state");
+    let xdg_run = xdg_root.join("run");
+    let xdg_data = xdg_root.join("data");
+    let xdg_cache = xdg_root.join("cache");
+    let xdg_config = xdg_root.join("config");
+    let home_dir = xdg_root.join("home");
     let corrupt_prefs = temp.path().join("prefs_dir");
     fs::create_dir_all(&corrupt_prefs).expect("mkdir");
 
@@ -683,17 +723,38 @@ fn test_cli_binary_doctor_settings_and_theme_error_exits() {
     let doc_out = Command::new(bin)
         .args(["doctor"])
         .env("GREIN_CONFIG_DB", &corrupt_prefs)
-        .current_dir(temp.path())
+        .env("GREIN_STATE_DIR", &xdg_state)
+        .env("GREIN_RUNTIME_DIR", &xdg_run)
+        .env("GREIN_DATA_DIR", &xdg_data)
+        .env("GREIN_CACHE_DIR", &xdg_cache)
+        .env("XDG_STATE_HOME", &xdg_state)
+        .env("XDG_RUNTIME_DIR", &xdg_run)
+        .env("XDG_DATA_HOME", &xdg_data)
+        .env("XDG_CACHE_HOME", &xdg_cache)
+        .env("XDG_CONFIG_HOME", &xdg_config)
+        .env("HOME", &home_dir)
+        .current_dir(&ws_dir)
         .output()
         .expect("run grein doctor");
     assert!(!doc_out.status.success());
     let stdout = String::from_utf8_lossy(&doc_out.stdout);
     assert!(stdout.contains("[ERR ]"));
+    assert!(!ws_dir.join(".grein").exists());
 
     // Invalid stdin import exits non-zero
     let mut child = Command::new(bin)
         .args(["settings", "import", "-"])
         .env("GREIN_CONFIG_DB", temp.path().join("p.db"))
+        .env("GREIN_STATE_DIR", &xdg_state)
+        .env("GREIN_RUNTIME_DIR", &xdg_run)
+        .env("GREIN_DATA_DIR", &xdg_data)
+        .env("GREIN_CACHE_DIR", &xdg_cache)
+        .env("XDG_STATE_HOME", &xdg_state)
+        .env("XDG_RUNTIME_DIR", &xdg_run)
+        .env("XDG_DATA_HOME", &xdg_data)
+        .env("XDG_CACHE_HOME", &xdg_cache)
+        .env("XDG_CONFIG_HOME", &xdg_config)
+        .env("HOME", &home_dir)
         .stdin(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()

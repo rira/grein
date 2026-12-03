@@ -56,6 +56,21 @@ fn finalize_eligible_subagents(
     }
 }
 
+fn is_isolated_worktree_path_with_bases(
+    raw: &str,
+    worktrees_base: &Path,
+    shadow_base: &Path,
+) -> bool {
+    let path = Path::new(raw);
+    path.starts_with(worktrees_base)
+        || path.starts_with(shadow_base)
+        || grein_core::paths::extract_worktree_slug_and_subpath_with_base(
+            raw,
+            Some(worktrees_base),
+        )
+        .is_some()
+}
+
 fn is_thread_in_isolated_worktree(runtime: &EngineRuntime, tid: ThreadId) -> bool {
     let Ok(Some(thread)) = runtime.storage.get_thread(&tid) else {
         return false;
@@ -69,10 +84,9 @@ fn is_thread_in_isolated_worktree(runtime: &EngineRuntime, tid: ThreadId) -> boo
             return true;
         }
     }
-    raw.contains("/.grein/worktrees/")
-        || raw.contains("\\.grein\\worktrees\\")
-        || raw.contains("/.grein/shadow/")
-        || raw.contains("\\.grein\\shadow\\")
+    let worktrees_base = grein_core::paths::worktrees_base_dir();
+    let shadow_base = grein_core::paths::shadow_base_dir();
+    is_isolated_worktree_path_with_bases(raw, &worktrees_base, &shadow_base)
 }
 
 #[cfg(test)]
@@ -769,4 +783,52 @@ pub(super) fn spawn_session_listener_with_observer(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_isolated_worktree_path_with_bases;
+
+    #[test]
+    fn test_is_isolated_worktree_path_uses_xdg_bases_without_legacy_dot_grein() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let worktrees_base = temp.path().join("xdg-data/grein/worktrees");
+        let shadow_base = temp.path().join("xdg-cache/grein/shadow");
+
+        let xdg_wt = worktrees_base.join("repo-0123456789abcdef/feat");
+        assert!(is_isolated_worktree_path_with_bases(
+            &xdg_wt.to_string_lossy(),
+            &worktrees_base,
+            &shadow_base,
+        ));
+
+        let xdg_shadow = shadow_base.join("ws-0123456789abcdef");
+        assert!(is_isolated_worktree_path_with_bases(
+            &xdg_shadow.to_string_lossy(),
+            &worktrees_base,
+            &shadow_base,
+        ));
+
+        assert!(is_isolated_worktree_path_with_bases(
+            "/custom/grein/worktrees/repo-0123456789abcdef/feat/src",
+            &worktrees_base,
+            &shadow_base,
+        ));
+
+        assert!(!is_isolated_worktree_path_with_bases(
+            "/tmp/plain-workspace",
+            &worktrees_base,
+            &shadow_base,
+        ));
+        assert!(!is_isolated_worktree_path_with_bases(
+            "/tmp/repo/.grein/worktrees/feat",
+            &worktrees_base,
+            &shadow_base,
+        ));
+        assert!(!is_isolated_worktree_path_with_bases(
+            "/tmp/repo/.grein/shadow/ws",
+            &worktrees_base,
+            &shadow_base,
+        ));
+    }
 }

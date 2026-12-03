@@ -15,6 +15,31 @@ fn grein_cmd() -> Command {
     }
 }
 
+fn configure_isolated_xdg_env(cmd: &mut Command, root: &std::path::Path) -> (PathBuf, PathBuf) {
+    let xdg_root = root.join("xdg");
+    let state_dir = xdg_root.join("state");
+    let runtime_dir = xdg_root.join("run");
+    let data_dir = xdg_root.join("data");
+    let cache_dir = xdg_root.join("cache");
+    let config_home = xdg_root.join("config");
+    let home_dir = xdg_root.join("home");
+    let config_db = xdg_root.join("prefs.db");
+
+    cmd.env("GREIN_STATE_DIR", &state_dir)
+        .env("GREIN_RUNTIME_DIR", &runtime_dir)
+        .env("GREIN_DATA_DIR", &data_dir)
+        .env("GREIN_CACHE_DIR", &cache_dir)
+        .env("GREIN_CONFIG_DB", &config_db)
+        .env("XDG_STATE_HOME", &state_dir)
+        .env("XDG_RUNTIME_DIR", &runtime_dir)
+        .env("XDG_DATA_HOME", &data_dir)
+        .env("XDG_CACHE_HOME", &cache_dir)
+        .env("XDG_CONFIG_HOME", &config_home)
+        .env("HOME", &home_dir);
+
+    (state_dir, runtime_dir)
+}
+
 struct ProcessGuard(Child);
 
 impl Drop for ProcessGuard {
@@ -40,42 +65,60 @@ fn unique_temp_dir(label: &str) -> PathBuf {
 }
 
 #[test]
-fn test_resolve_state_dir_outside_git_is_cwd_dot_grein() {
+fn test_resolve_state_dir_outside_git_uses_xdg_workspace_dir() {
     let dir = unique_temp_dir("state-nogit");
     let resolved = grein_cli::resolve_state_dir(&dir);
+    let expected_key = grein_core::paths::WorkspaceKey::from_anchor(&dir);
     assert_eq!(
-        resolved.file_name().and_then(|n| n.to_str()),
-        Some(".grein")
+        resolved,
+        grein_core::paths::state_base_dir()
+            .join("workspaces")
+            .join(expected_key.dir_name())
     );
     assert!(
-        resolved.ends_with(".grein") && resolved.starts_with(&dir),
-        "state dir outside git must be <cwd>/.grein, got {}",
+        !resolved.starts_with(&dir),
+        "state dir outside git must live in XDG state dir, not inside workspace: {}",
         resolved.display()
+    );
+    assert!(
+        !dir.join(".grein").exists(),
+        "resolving state dir must not create .grein inside workspace"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn test_default_paths_live_in_project_local_grein_dir() {
+fn test_default_paths_use_xdg_state_and_runtime_dirs() {
+    let cwd = std::env::current_dir().expect("cwd");
+    let anchor = grein_cli::daemon::resolve_workspace_anchor(&cwd);
+    let expected_key = grein_core::paths::WorkspaceKey::from_anchor(&anchor);
+
     let db = grein_cli::default_db_path();
+    assert_eq!(db, grein_cli::daemon::resolve_db_path(&cwd));
     assert_eq!(db.file_name().and_then(|n| n.to_str()), Some("session.db"));
     assert_eq!(
         db.parent()
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str()),
-        Some(".grein")
+        Some(expected_key.dir_name().as_str())
+    );
+    assert_eq!(
+        db.parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str()),
+        Some("workspaces")
     );
 
     let sock = grein_cli::daemon::default_socket_path();
+    assert_eq!(sock, grein_cli::daemon::resolve_socket_path(&cwd));
     assert_eq!(
         sock.file_name().and_then(|n| n.to_str()),
-        Some("daemon.sock")
+        Some(format!("{}.sock", expected_key.hash).as_str())
     );
     assert_eq!(
-        sock.parent()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str()),
-        Some(".grein")
+        sock.parent(),
+        Some(grein_core::paths::runtime_base_dir().as_path())
     );
     assert_ne!(sock, PathBuf::from("/tmp/grein.sock"));
 }
@@ -85,10 +128,13 @@ fn test_daemon_json_rpc_round_trip_over_unix_socket() {
     let dir = unique_temp_dir("rpc");
     let socket_path = dir.join("daemon.sock");
 
-    let child = grein_cmd()
+    let mut cmd = grein_cmd();
+    configure_isolated_xdg_env(&mut cmd, &dir);
+    let child = cmd
         .arg("daemon")
         .arg("--socket")
         .arg(&socket_path)
+        .current_dir(&dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -151,13 +197,20 @@ fn test_daemon_json_rpc_round_trip_over_unix_socket() {
         dir.join("session.db").exists(),
         "daemon must persist to an on-disk session.db next to the socket"
     );
+    assert!(
+        !dir.join(".grein").exists(),
+        "daemon must not create .grein inside workspace dir"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn test_cli_help_displays_subcommands() {
-    let output = grein_cmd()
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut cmd = grein_cmd();
+    configure_isolated_xdg_env(&mut cmd, temp.path());
+    let output = cmd
         .arg("--help")
         .output()
         .expect("failed to execute grein --help");
@@ -184,7 +237,10 @@ fn test_cli_help_displays_subcommands() {
 
 #[test]
 fn test_cli_version_output() {
-    let output = grein_cmd()
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut cmd = grein_cmd();
+    configure_isolated_xdg_env(&mut cmd, temp.path());
+    let output = cmd
         .arg("--version")
         .output()
         .expect("failed to execute grein --version");
@@ -203,6 +259,7 @@ fn test_cli_version_output() {
 
 #[test]
 fn test_daemon_mode_binds_socket_cleanly() {
+    let xdg_temp = tempfile::tempdir().expect("tempdir");
     let temp_dir = std::env::temp_dir();
     let unique_id = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -218,10 +275,13 @@ fn test_daemon_mode_binds_socket_cleanly() {
         let _ = std::fs::remove_file(&socket_path);
     }
 
-    let child = grein_cmd()
+    let mut cmd = grein_cmd();
+    configure_isolated_xdg_env(&mut cmd, xdg_temp.path());
+    let child = cmd
         .arg("daemon")
         .arg("--socket")
         .arg(&socket_path)
+        .current_dir(xdg_temp.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -263,6 +323,7 @@ fn test_daemon_mode_binds_socket_cleanly() {
         timeout,
         socket_path.display()
     );
+    assert!(!xdg_temp.path().join(".grein").exists());
 
     // Clean up socket file
     let _ = std::fs::remove_file(&socket_path);
@@ -271,15 +332,18 @@ fn test_daemon_mode_binds_socket_cleanly() {
 #[test]
 fn test_headless_threads_json_subcommand() {
     let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
+    let ws_dir = temp_dir.path().join("ws");
+    std::fs::create_dir_all(&ws_dir).expect("mkdir ws");
     let db_path = temp_dir.path().join("session.db");
 
     let mut cmd = grein_cmd();
+    configure_isolated_xdg_env(&mut cmd, temp_dir.path());
     let assert = cmd
         .arg("threads")
         .arg("--json")
         .arg("--db")
         .arg(&db_path)
-        .current_dir(temp_dir.path())
+        .current_dir(&ws_dir)
         .assert()
         .success()
         .stdout(predicate::str::is_empty().not());
@@ -292,23 +356,21 @@ fn test_headless_threads_json_subcommand() {
         json_val.is_array() || json_val.is_object(),
         "threads output must be JSON array or object: {stdout}"
     );
+    assert!(!ws_dir.join(".grein").exists());
 }
 
 #[test]
 fn test_headless_status_json_subcommand() {
     let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
-    let db_path = temp_dir.path().join("session.db");
-    let socket_path = temp_dir.path().join("daemon.sock");
+    let ws_dir = temp_dir.path().join("ws");
+    std::fs::create_dir_all(&ws_dir).expect("mkdir ws");
 
     let mut cmd = grein_cmd();
+    let (state_base, runtime_base) = configure_isolated_xdg_env(&mut cmd, temp_dir.path());
     let assert = cmd
         .arg("status")
         .arg("--json")
-        .arg("--db")
-        .arg(&db_path)
-        .arg("--socket")
-        .arg(&socket_path)
-        .current_dir(temp_dir.path())
+        .current_dir(&ws_dir)
         .assert()
         .success()
         .stdout(predicate::str::is_empty().not());
@@ -321,21 +383,40 @@ fn test_headless_status_json_subcommand() {
         json_val.is_object(),
         "status output must be a JSON object: {stdout}"
     );
+    let expected_state = grein_core::paths::workspace_state_dir_with_base(&state_base, &ws_dir);
+    let expected_db = grein_core::paths::workspace_db_path_with_base(&state_base, &ws_dir);
+    let expected_sock = grein_core::paths::workspace_socket_path_with_base(&runtime_base, &ws_dir);
+    assert_eq!(
+        json_val["state_dir"].as_str(),
+        Some(expected_state.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        json_val["db_path"].as_str(),
+        Some(expected_db.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        json_val["socket_path"].as_str(),
+        Some(expected_sock.to_string_lossy().as_ref())
+    );
+    assert!(!ws_dir.join(".grein").exists());
 }
 
 #[test]
 fn test_headless_agents_json_subcommand() {
     let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
+    let ws_dir = temp_dir.path().join("ws");
+    std::fs::create_dir_all(&ws_dir).expect("mkdir ws");
     let config_path = temp_dir.path().join("grein.toml");
     std::fs::write(&config_path, "").expect("failed to write empty config");
 
     let mut cmd = grein_cmd();
+    configure_isolated_xdg_env(&mut cmd, temp_dir.path());
     let assert = cmd
         .arg("agents")
         .arg("--json")
         .arg("--config")
         .arg(&config_path)
-        .current_dir(temp_dir.path())
+        .current_dir(&ws_dir)
         .assert()
         .success()
         .stdout(predicate::str::is_empty().not());
@@ -348,17 +429,22 @@ fn test_headless_agents_json_subcommand() {
         json_val.is_array() || json_val.is_object(),
         "agents output must be JSON array or object: {stdout}"
     );
+    assert!(!ws_dir.join(".grein").exists());
 }
 
 #[test]
 fn test_doctor_json_subcommand() {
     let temp_dir = tempfile::tempdir().expect("tempdir");
+    let ws_dir = temp_dir.path().join("ws");
+    std::fs::create_dir_all(&ws_dir).expect("mkdir ws");
     let prefs_db = temp_dir.path().join("prefs.db");
 
-    let assert = grein_cmd()
+    let mut cmd = grein_cmd();
+    let (state_base, runtime_base) = configure_isolated_xdg_env(&mut cmd, temp_dir.path());
+    let assert = cmd
         .args(["doctor", "--json"])
         .env("GREIN_CONFIG_DB", &prefs_db)
-        .current_dir(temp_dir.path())
+        .current_dir(&ws_dir)
         .assert()
         .success();
 
@@ -390,10 +476,22 @@ fn test_doctor_json_subcommand() {
         .find(|c| c["name"] == "git")
         .expect("git check");
     assert_eq!(git_check["status"], "ok");
+    let ws_check = checks
+        .iter()
+        .find(|c| c["name"] == "workspace_state")
+        .expect("workspace_state check");
+    let ws_detail = ws_check["detail"].as_str().expect("detail");
+    let expected_state = grein_core::paths::workspace_state_dir_with_base(&state_base, &ws_dir);
+    let expected_db = grein_core::paths::workspace_db_path_with_base(&state_base, &ws_dir);
+    let expected_sock = grein_core::paths::workspace_socket_path_with_base(&runtime_base, &ws_dir);
+    assert!(ws_detail.contains(&expected_state.display().to_string()), "{ws_detail}");
+    assert!(ws_detail.contains(&expected_db.display().to_string()), "{ws_detail}");
+    assert!(ws_detail.contains(&expected_sock.display().to_string()), "{ws_detail}");
     assert!(
         !prefs_db.exists(),
         "doctor must not eagerly create prefs.db when absent"
     );
+    assert!(!ws_dir.join(".grein").exists());
 }
 
 #[test]
@@ -407,20 +505,25 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
     )
     .expect("write initial toml");
 
-    grein_cmd()
+    let run_grein = || {
+        let mut cmd = grein_cmd();
+        configure_isolated_xdg_env(&mut cmd, temp_dir.path());
+        cmd.env("GREIN_CONFIG_DB", &prefs_db);
+        cmd
+    };
+
+    run_grein()
         .args(["settings", "import"])
         .arg(&initial_toml)
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .assert()
         .success();
 
     // Auto-detect JSON export from file extension and filter --only theme.
     let theme_json = temp_dir.path().join("theme_only.json");
-    grein_cmd()
+    run_grein()
         .args(["settings", "export"])
         .arg(&theme_json)
         .args(["--only", "theme"])
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .assert()
         .success();
     let exported_json: serde_json::Value = serde_json::from_str(
@@ -433,9 +536,8 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
     assert!(exported_json["preferences"].get("ui").is_none());
 
     // Export --only keybinding to stdout.
-    let kb_assert = grein_cmd()
+    let kb_assert = run_grein()
         .args(["settings", "export", "-", "--format", "toml", "--only", "keybinding"])
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .assert()
         .success();
     let kb_toml = String::from_utf8(kb_assert.get_output().stdout.clone()).expect("utf8");
@@ -444,9 +546,8 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
     assert!(!kb_toml.contains("[theme]"));
 
     // Import JSON via stdin ('-') resetting accent to null while leaving keybinding/ui untouched.
-    let mut child = grein_cmd()
+    let mut child = run_grein()
         .args(["settings", "import", "-"])
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -460,9 +561,8 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
     let out = child.wait_with_output().expect("wait import");
     assert!(out.status.success());
 
-    let full_assert = grein_cmd()
+    let full_assert = run_grein()
         .args(["settings", "export", "--format", "json"])
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .assert()
         .success();
     let full_json: serde_json::Value =
@@ -476,17 +576,15 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
     let ui_toml = temp_dir.path().join("ui.toml");
     std::fs::write(&ui_toml, "[theme]\nname = \"ignored\"\n[ui]\ncompact = \"true\"\n")
         .expect("write ui.toml");
-    grein_cmd()
+    run_grein()
         .args(["settings", "import"])
         .arg(&ui_toml)
         .args(["--only", "ui", "--replace"])
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .assert()
         .success();
 
-    let after_ui_assert = grein_cmd()
+    let after_ui_assert = run_grein()
         .args(["settings", "export", "--format", "json"])
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .assert()
         .success();
     let after_ui: serde_json::Value =
@@ -497,9 +595,8 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
     assert_eq!(after_ui["preferences"]["ui"]["compact"], "true");
 
     // Global --replace resets all previous sections.
-    let mut replace_child = grein_cmd()
+    let mut replace_child = run_grein()
         .args(["settings", "import", "-", "--replace"])
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -513,9 +610,8 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
     let rep_out = replace_child.wait_with_output().expect("wait replace");
     assert!(rep_out.status.success());
 
-    let final_assert = grein_cmd()
+    let final_assert = run_grein()
         .args(["settings", "export", "--format", "json"])
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .assert()
         .success();
     let final_json: serde_json::Value =
@@ -523,6 +619,7 @@ fn test_settings_export_import_toml_json_only_null_replace_and_stdio() {
     assert!(final_json["preferences"].get("theme").is_none());
     assert!(final_json["preferences"].get("keybinding").is_none());
     assert_eq!(final_json["preferences"]["ui"]["compact"], "false");
+    assert!(!temp_dir.path().join(".grein").exists());
 }
 
 #[test]
@@ -530,24 +627,29 @@ fn test_theme_export_import_preserves_keybindings_and_ui() {
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let prefs_db = temp_dir.path().join("prefs.db");
 
+    let run_grein = || {
+        let mut cmd = grein_cmd();
+        configure_isolated_xdg_env(&mut cmd, temp_dir.path());
+        cmd.env("GREIN_CONFIG_DB", &prefs_db);
+        cmd
+    };
+
     let seed_toml = temp_dir.path().join("seed.toml");
     std::fs::write(
         &seed_toml,
         "[theme]\nname = \"nord\"\naccent = \"#fabd2f\"\n[keybinding]\nquit = \"q\"\n[ui]\nsidebar_width = \"40\"\n",
     )
     .expect("write seed");
-    grein_cmd()
+    run_grein()
         .args(["settings", "import"])
         .arg(&seed_toml)
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .assert()
         .success();
 
     let exported_theme_file = temp_dir.path().join("my_theme.json");
-    grein_cmd()
+    run_grein()
         .args(["theme", "export"])
         .arg(&exported_theme_file)
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .assert()
         .success();
     let theme_json: serde_json::Value = serde_json::from_str(
@@ -559,9 +661,8 @@ fn test_theme_export_import_preserves_keybindings_and_ui() {
     assert!(theme_json["preferences"]["theme"].get("bg").is_some());
 
     // Colleague theme file (including unrelated sections must NOT modify keybinding or ui).
-    let mut child = grein_cmd()
+    let mut child = run_grein()
         .args(["theme", "import", "-", "--replace"])
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -577,9 +678,8 @@ fn test_theme_export_import_preserves_keybindings_and_ui() {
     let out = child.wait_with_output().expect("wait theme import");
     assert!(out.status.success());
 
-    let exported_all = grein_cmd()
+    let exported_all = run_grein()
         .args(["settings", "export", "--format", "json"])
-        .env("GREIN_CONFIG_DB", &prefs_db)
         .assert()
         .success();
     let all_json: serde_json::Value =
@@ -591,4 +691,5 @@ fn test_theme_export_import_preserves_keybindings_and_ui() {
     assert_eq!(all_json["preferences"]["theme"]["accent"], "#ff5599");
     assert_eq!(all_json["preferences"]["keybinding"]["quit"], "q");
     assert_eq!(all_json["preferences"]["ui"]["sidebar_width"], "40");
+    assert!(!temp_dir.path().join(".grein").exists());
 }
