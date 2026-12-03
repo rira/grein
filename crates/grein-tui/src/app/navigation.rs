@@ -14,7 +14,6 @@ fn step_wrapped(pos: usize, len: usize, forward: bool) -> usize {
 
 impl App {
     pub(super) fn focus_tree(&mut self) {
-        self.pending_rename_thread_id = None;
         self.rename_prompt = None;
         self.composer_desired_col = None;
         self.pending_g_prefix = false;
@@ -27,7 +26,6 @@ impl App {
     }
 
     pub(super) fn open_or_jump_to_terminal(&mut self) {
-        self.pending_rename_thread_id = None;
         self.rename_prompt = None;
         self.sidebar_unhidden_by_manage = false;
         let target_id =
@@ -296,7 +294,6 @@ impl App {
     }
 
     pub(super) fn activate_selected_tree_node(&mut self) -> Option<TreeAction> {
-        self.pending_rename_thread_id = None;
         self.rename_prompt = None;
         self.sidebar_unhidden_by_manage = false;
         let Some(idx) = self.tree.selected_index() else {

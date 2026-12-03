@@ -3,16 +3,10 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::transcript_ops::TranscriptScroll;
 use super::types::{App, AppAction, FocusedPane, SidebarView};
 
+pub(super) use crate::search::clamp_char_boundary;
+
 pub(crate) fn is_altgr_char(c: char, ctrl: bool, alt: bool) -> bool {
     (!ctrl && !alt) || (ctrl && alt && !c.is_ascii_control())
-}
-
-pub(super) fn clamp_char_boundary(buf: &str, pos: usize) -> usize {
-    let mut idx = pos.min(buf.len());
-    while idx > 0 && !buf.is_char_boundary(idx) {
-        idx -= 1;
-    }
-    idx
 }
 
 fn is_word_char(ch: char) -> bool {

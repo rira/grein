@@ -8,6 +8,35 @@ use super::transcript_ops::{CopyMode, TranscriptScroll};
 use super::types::{App, AppAction, FocusedPane, PendingThreadDelete, SidebarView, TreeAction};
 
 impl App {
+    fn handle_key_transcript_search(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        match (key.code, ctrl, alt) {
+            (KeyCode::Esc, false, false) | (KeyCode::Char('c' | 'C'), true, false) => {
+                self.transcript_search.clear();
+            }
+            (KeyCode::Enter, false, false) => {
+                self.transcript_search.confirm();
+                if !self.transcript_search.query.is_empty() {
+                    self.recompute_transcript_search_and_scroll();
+                }
+            }
+            (KeyCode::Backspace, false, false) => {
+                self.transcript_search.query.pop();
+                self.recompute_transcript_search_and_scroll();
+            }
+            (KeyCode::Char('v' | 'V'), true, false) => {
+                self.paste_from_clipboard();
+            }
+            (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
+                self.transcript_search.query.push(c);
+                self.recompute_transcript_search_and_scroll();
+            }
+            _ => {}
+        }
+        self.sync_focus_out();
+    }
+
     pub fn handle_key_tree(&mut self, key: KeyEvent) -> Option<TreeAction> {
         self.handle_key_tree_with_prefix(key, false)
     }
@@ -413,30 +442,7 @@ impl App {
             }
             if self.transcript_search.editing {
                 self.sidebar_unhidden_by_manage = false;
-                match (key.code, ctrl, alt) {
-                    (KeyCode::Esc, false, false) | (KeyCode::Char('c' | 'C'), true, false) => {
-                        self.transcript_search.clear();
-                    }
-                    (KeyCode::Enter, false, false) => {
-                        self.transcript_search.confirm();
-                        if !self.transcript_search.query.is_empty() {
-                            self.recompute_transcript_search_and_scroll();
-                        }
-                    }
-                    (KeyCode::Backspace, false, false) => {
-                        self.transcript_search.query.pop();
-                        self.recompute_transcript_search_and_scroll();
-                    }
-                    (KeyCode::Char('v' | 'V'), true, false) => {
-                        self.paste_from_clipboard();
-                    }
-                    (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
-                        self.transcript_search.query.push(c);
-                        self.recompute_transcript_search_and_scroll();
-                    }
-                    _ => {}
-                }
-                self.sync_focus_out();
+                self.handle_key_transcript_search(key);
                 return true;
             }
 
@@ -639,30 +645,7 @@ impl App {
 
         // 4. Legacy Transcript pane fallback (if unit tests explicitly focus Transcript)
         if self.transcript_search.editing {
-            match (key.code, ctrl, alt) {
-                (KeyCode::Esc, false, false) | (KeyCode::Char('c' | 'C'), true, false) => {
-                    self.transcript_search.clear();
-                }
-                (KeyCode::Enter, false, false) => {
-                    self.transcript_search.confirm();
-                    if !self.transcript_search.query.is_empty() {
-                        self.recompute_transcript_search_and_scroll();
-                    }
-                }
-                (KeyCode::Backspace, false, false) => {
-                    self.transcript_search.query.pop();
-                    self.recompute_transcript_search_and_scroll();
-                }
-                (KeyCode::Char('v' | 'V'), true, false) => {
-                    self.paste_from_clipboard();
-                }
-                (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
-                    self.transcript_search.query.push(c);
-                    self.recompute_transcript_search_and_scroll();
-                }
-                _ => {}
-            }
-            self.sync_focus_out();
+            self.handle_key_transcript_search(key);
             return true;
         }
         if alt && !ctrl {

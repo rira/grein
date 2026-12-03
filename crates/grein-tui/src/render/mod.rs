@@ -24,7 +24,7 @@ pub use sidebar::render_tree_view;
 
 use std::io::IsTerminal;
 
-use crate::app::{AppAction, AppState, PaneFocus, SidebarView};
+use crate::app::{AppAction, AppState, FocusedPane, PaneFocus, SidebarView};
 use crate::engine_port::SubagentSnapshot;
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
@@ -206,8 +206,7 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         };
     let display_thread_id = preview.map(|(id, _)| id).unwrap_or(active_id);
     let display_is_terminal = state.is_terminal_thread(display_thread_id);
-    let show_composer = (!active_is_terminal && !display_is_terminal && !showing_worktrees_diff)
-        || state.pending_rename_thread_id.is_some();
+    let show_composer = !active_is_terminal && !display_is_terminal && !showing_worktrees_diff;
     let active_subagents: &[SubagentSnapshot] = state
         .thread_subagents
         .get(active_id)
@@ -232,14 +231,13 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         (None, 0)
     };
 
-    let focused_debug = format!("{:?}", state.focused_pane());
-    let transcript_focused = focused_debug.contains("Transcript");
+    let focused = state.focused_pane();
+    let transcript_focused = matches!(focused, FocusedPane::Transcript);
     let terminal_focused = state.active_focus == PaneFocus::Terminal
         || state.focused_pane == PaneFocus::Terminal
         || state.focus == PaneFocus::Terminal;
     let composer_focused = show_composer
-        && (focused_debug.contains("Composer")
-            || focused_debug.contains("Input")
+        && (matches!(focused, FocusedPane::Composer)
             || state.active_focus == PaneFocus::Composer
             || state.focused_pane == PaneFocus::Composer
             || state.focus == PaneFocus::Composer);

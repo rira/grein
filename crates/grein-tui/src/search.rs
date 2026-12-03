@@ -193,7 +193,7 @@ pub fn highlight_lines_with_matches(
         .collect()
 }
 
-fn line_plain_text(line: &Line<'_>) -> String {
+pub(crate) fn line_plain_text(line: &Line<'_>) -> String {
     let total_len: usize = line.spans.iter().map(|s| s.content.len()).sum();
     let mut text = String::with_capacity(total_len);
     for span in &line.spans {
@@ -296,7 +296,7 @@ fn select_initial_match(
     }
 }
 
-fn snap_char_boundary(s: &str, idx: usize) -> usize {
+pub(crate) fn clamp_char_boundary(s: &str, idx: usize) -> usize {
     let mut i = idx.min(s.len());
     while i > 0 && !s.is_char_boundary(i) {
         i -= 1;
@@ -333,8 +333,8 @@ fn slice_line_spans(
                 }
                 let raw_start = m.byte_start.saturating_sub(span_start).min(span_len);
                 let raw_end = m.byte_end.saturating_sub(span_start).min(span_len);
-                let slice_start = snap_char_boundary(text, raw_start).max(local_cursor);
-                let slice_end = snap_char_boundary(text, raw_end);
+                let slice_start = clamp_char_boundary(text, raw_start).max(local_cursor);
+                let slice_end = clamp_char_boundary(text, raw_end);
                 if slice_start >= slice_end {
                     continue;
                 }

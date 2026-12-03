@@ -270,7 +270,6 @@ impl App {
                     .and_then(|m| normalize_custom_name(m.custom_name.as_deref()))
             })
             .unwrap_or_default();
-        self.pending_rename_thread_id = None;
         self.palette_active = false;
         self.worktree_filter_active = false;
         self.rename_prompt = Some(RenamePromptState {

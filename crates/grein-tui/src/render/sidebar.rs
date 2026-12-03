@@ -13,8 +13,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use crate::search::clamp_char_boundary;
 use super::chrome::truncate_single_line;
-use super::composer::clamp_char_boundary;
 use super::layout::rounded_block;
 
 fn thread_status_glyph(
@@ -669,18 +669,22 @@ fn render_worktrees_view(
         lines.len(),
         list_area.height,
     );
-    let overflow_line = selected_line_idx.and_then(|sel_idx| {
-        if sel_idx < scroll_offset as usize {
-            return None;
-        }
-        let rel_y = (sel_idx - scroll_offset as usize) as u16;
-        if rel_y >= list_area.height {
-            return None;
-        }
-        let line = lines.get(sel_idx)?;
-        (line.width() > list_area.width as usize)
-            .then(|| (list_area.x, list_area.y + rel_y, line.clone()))
-    });
+    let overflow_line = if state.sidebar_layout.overflow {
+        selected_line_idx.and_then(|sel_idx| {
+            if sel_idx < scroll_offset as usize {
+                return None;
+            }
+            let rel_y = (sel_idx - scroll_offset as usize) as u16;
+            if rel_y >= list_area.height {
+                return None;
+            }
+            let line = lines.get(sel_idx)?;
+            (line.width() > list_area.width as usize)
+                .then(|| (list_area.x, list_area.y + rel_y, line.clone()))
+        })
+    } else {
+        None
+    };
 
     f.render_widget(
         Paragraph::new(lines).scroll((scroll_offset, 0)),
@@ -705,6 +709,49 @@ pub(super) struct TreeRenderResult {
     pub(super) cursor_pos: Option<Position>,
     pub(super) overflow_line: Option<(u16, u16, Line<'static>)>,
     pub(super) tree_inner: Option<Rect>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_thread_row(
+    lines: &mut Vec<Line<'static>>,
+    selected_line_idx: &mut Option<usize>,
+    selected_full_line: &mut Option<Line<'static>>,
+    id: &str,
+    title: &str,
+    depth: usize,
+    root_number: Option<usize>,
+    prefix: &str,
+    hidden_descendants: usize,
+    is_selected: bool,
+    state: &AppState,
+) {
+    if is_selected {
+        *selected_line_idx = Some(lines.len());
+        if state.sidebar_layout.overflow {
+            *selected_full_line = Some(render_thread_row(
+                id,
+                title,
+                depth,
+                root_number,
+                prefix,
+                hidden_descendants,
+                true,
+                false,
+                state,
+            ));
+        }
+    }
+    lines.push(render_thread_row(
+        id,
+        title,
+        depth,
+        root_number,
+        prefix,
+        hidden_descendants,
+        is_selected,
+        true,
+        state,
+    ));
 }
 
 pub(super) fn render_tree_view_inner(
@@ -773,21 +820,10 @@ pub(super) fn render_tree_view_inner(
                 } else {
                     None
                 };
-                if is_selected {
-                    selected_line_idx = Some(lines.len());
-                    selected_full_line = Some(render_thread_row(
-                        &t.id,
-                        &t.title,
-                        depth,
-                        root_number,
-                        prefix,
-                        hidden_descendants,
-                        true,
-                        false,
-                        state,
-                    ));
-                }
-                lines.push(render_thread_row(
+                push_thread_row(
+                    &mut lines,
+                    &mut selected_line_idx,
+                    &mut selected_full_line,
                     &t.id,
                     &t.title,
                     depth,
@@ -795,9 +831,8 @@ pub(super) fn render_tree_view_inner(
                     prefix,
                     hidden_descendants,
                     is_selected,
-                    true,
                     state,
-                ));
+                );
             }
         }
     } else if !state.threads.is_empty() {
@@ -816,21 +851,10 @@ pub(super) fn render_tree_view_inner(
             } else {
                 None
             };
-            if is_selected {
-                selected_line_idx = Some(lines.len());
-                selected_full_line = Some(render_thread_row(
-                    &thread.id,
-                    &thread.title,
-                    entry.depth,
-                    root_number,
-                    &entry.prefix,
-                    entry.hidden_descendants,
-                    true,
-                    false,
-                    state,
-                ));
-            }
-            lines.push(render_thread_row(
+            push_thread_row(
+                &mut lines,
+                &mut selected_line_idx,
+                &mut selected_full_line,
                 &thread.id,
                 &thread.title,
                 entry.depth,
@@ -838,9 +862,8 @@ pub(super) fn render_tree_view_inner(
                 &entry.prefix,
                 entry.hidden_descendants,
                 is_selected,
-                true,
                 state,
-            ));
+            );
         }
     }
 
@@ -871,18 +894,22 @@ pub(super) fn render_tree_view_inner(
         lines.len(),
         list_area.height,
     );
-    let overflow_line = selected_line_idx.and_then(|sel_idx| {
-        if sel_idx < scroll_offset as usize {
-            return None;
-        }
-        let rel_y = (sel_idx - scroll_offset as usize) as u16;
-        if rel_y >= list_area.height {
-            return None;
-        }
-        let line = selected_full_line.as_ref().or_else(|| lines.get(sel_idx))?;
-        (line.width() > list_area.width as usize)
-            .then(|| (list_area.x, list_area.y + rel_y, line.clone()))
-    });
+    let overflow_line = if state.sidebar_layout.overflow {
+        selected_line_idx.and_then(|sel_idx| {
+            if sel_idx < scroll_offset as usize {
+                return None;
+            }
+            let rel_y = (sel_idx - scroll_offset as usize) as u16;
+            if rel_y >= list_area.height {
+                return None;
+            }
+            let line = selected_full_line.as_ref().or_else(|| lines.get(sel_idx))?;
+            (line.width() > list_area.width as usize)
+                .then(|| (list_area.x, list_area.y + rel_y, line.clone()))
+        })
+    } else {
+        None
+    };
 
     if list_area.height > 0 {
         f.render_widget(Paragraph::new(lines).scroll((scroll_offset, 0)), list_area);

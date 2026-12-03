@@ -83,7 +83,6 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.composer_completion = None;
     app.composer_completion_dismissed = false;
     app.status_notice = None;
-    app.pending_rename_thread_id = None;
     app.transcript_search.clear();
     app.pending_g_prefix = false;
     app.collapsed_threads.clear();
@@ -602,7 +601,6 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 app.config_picker = None;
             }
             app.status_notice = None;
-            app.pending_rename_thread_id = None;
 
             if app.active_thread_id == thread_id
                 || !app.threads.iter().any(|t| t.id == app.active_thread_id)

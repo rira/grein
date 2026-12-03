@@ -5,6 +5,7 @@ mod editing;
 mod input;
 mod mouse;
 mod navigation;
+mod palette;
 mod pickers;
 #[cfg(test)]
 mod tests;
@@ -15,7 +16,7 @@ mod worktrees;
 
 #[allow(unused_imports)]
 pub(crate) use commands::{parse_config_arg, parse_term_cwd};
-pub use commands::palette_command_specs;
+pub use palette::palette_command_specs;
 #[allow(unused_imports)]
 pub(crate) use editing::is_altgr_char;
 pub use editing::{line_end, line_start, next_word_boundary, prev_word_boundary};

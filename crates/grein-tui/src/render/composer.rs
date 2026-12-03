@@ -1,29 +1,10 @@
+use crate::markdown::char_display_width;
+use crate::search::clamp_char_boundary;
 use crate::theme::ThemePalette;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use ratatui::Frame;
-
-fn char_display_width(ch: char) -> usize {
-    if ch.is_ascii() {
-        if ch.is_control() {
-            0
-        } else {
-            1
-        }
-    } else {
-        let mut buf = [0u8; 4];
-        Span::raw(&*ch.encode_utf8(&mut buf)).width()
-    }
-}
-
-pub(super) fn clamp_char_boundary(text: &str, pos: usize) -> usize {
-    let mut idx = pos.min(text.len());
-    while idx > 0 && !text.is_char_boundary(idx) {
-        idx -= 1;
-    }
-    idx
-}
 
 pub(crate) struct ComposerVisualRow {
     pub stops: Vec<(usize, usize)>,

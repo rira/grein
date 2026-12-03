@@ -4,6 +4,7 @@ use ratatui::text::{Line, Span};
 
 use crate::engine_port::{PtyCell, PtyMouseMode};
 use crate::runner::now_epoch_ms;
+use crate::search::line_plain_text;
 use crate::selection::{
     extract_lines_selection, extract_pty_selection, word_bounds_at, PaneRects, PaneSelection,
     SelectionPane,
@@ -70,8 +71,7 @@ impl App {
             .map_or(0, Vec::len);
         let strip_h = crate::layout::subagent_strip_height(sub_count);
         let (pane, _) = self.visible_right_pane_target();
-        let show_composer = (!self.active_is_terminal() && pane == SelectionPane::Transcript)
-            || self.pending_rename_thread_id.is_some();
+        let show_composer = !self.active_is_terminal() && pane == SelectionPane::Transcript;
         let mut layout = crate::render::compute_app_layout(self, area, strip_h, !show_composer);
         if show_composer && layout.composer_area.height > 0 {
             let composer_w = layout.composer_area.width.saturating_sub(2) as usize;
@@ -150,16 +150,8 @@ impl App {
         }
     }
 
-    fn line_plain_text(line: &Line<'_>) -> String {
-        let mut text = String::new();
-        for span in &line.spans {
-            text.push_str(span.content.as_ref());
-        }
-        text
-    }
-
     fn line_trimmed_end_col(line: &Line<'_>, is_hard_ended: bool) -> Option<usize> {
-        let raw = Self::line_plain_text(line);
+        let raw = line_plain_text(line);
         let effective = if is_hard_ended {
             raw.trim_end_matches(' ')
         } else {
@@ -306,7 +298,7 @@ impl App {
                         .last_rendered_meta
                         .get(content_row + 1)
                         .is_some_and(|m| m.soft_wrapped);
-                    let raw = Self::line_plain_text(line);
+                    let raw = line_plain_text(line);
                     let effective = if is_hard_ended {
                         raw.trim_end_matches(' ')
                     } else {
@@ -389,7 +381,6 @@ impl App {
     fn handle_right_pane_press(&mut self, pos: Position, right_inner: Rect) -> bool {
         let (pane, display_thread_id) = self.visible_right_pane_target();
         if pane == SelectionPane::Terminal && display_thread_id == self.active_thread_id {
-            self.pending_rename_thread_id = None;
             self.set_focus(FocusedPane::Terminal);
         }
 
@@ -480,7 +471,6 @@ impl App {
             if composer_inner.contains(pos) {
                 self.clear_pane_selection();
                 if !self.active_is_terminal() {
-                    self.pending_rename_thread_id = None;
                     self.set_focus(FocusedPane::Composer);
                 }
                 return true;
@@ -499,12 +489,10 @@ impl App {
 
     fn handle_middle_press(&mut self, pos: Position, rects: PaneRects) -> bool {
         if rects.composer_inner.is_some_and(|r| r.contains(pos)) && !self.active_is_terminal() {
-            self.pending_rename_thread_id = None;
             self.set_focus(FocusedPane::Composer);
         } else if rects.right_inner.is_some_and(|r| r.contains(pos)) {
             let (pane, display_thread_id) = self.visible_right_pane_target();
             if pane == SelectionPane::Terminal && display_thread_id == self.active_thread_id {
-                self.pending_rename_thread_id = None;
                 self.set_focus(FocusedPane::Terminal);
             }
         }
@@ -537,8 +525,7 @@ impl App {
                         let composer_hidden = self.active_is_terminal()
                             || (self.focused_pane == FocusedPane::Tree
                                 && !self.sidebar_hidden
-                                && self.sidebar_view == SidebarView::Worktrees)
-                            || self.pending_rename_thread_id.is_some();
+                                && self.sidebar_view == SidebarView::Worktrees);
                         let mut layout =
                             crate::render::compute_app_layout(self, area, strip_h, composer_hidden);
                         if !composer_hidden && layout.composer_area.height > 0 {

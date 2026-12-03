@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+use crate::search::clamp_char_boundary;
+
 use super::dictionary::COMMON_WORDS;
 
 const MAX_MATCHES: usize = 12;
@@ -59,14 +61,6 @@ impl ActiveCompletion {
             };
         }
     }
-}
-
-fn clamp_char_boundary(input: &str, pos: usize) -> usize {
-    let mut idx = pos.min(input.len());
-    while idx > 0 && !input.is_char_boundary(idx) {
-        idx -= 1;
-    }
-    idx
 }
 
 fn is_token_char(c: char) -> bool {

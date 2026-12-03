@@ -395,7 +395,6 @@ impl App {
         parent_thread_id: Option<String>,
         cwd: Option<String>,
     ) {
-        self.pending_rename_thread_id = None;
         let (rows, cols) = self.current_terminal_dims_or_default();
         self.status_notice = None;
         self.pending_actions.push_back(AppAction::CreateTerminal {
@@ -409,7 +408,6 @@ impl App {
 
     pub fn switch_thread(&mut self, thread_id: impl Into<String>) {
         let target_thread = thread_id.into();
-        self.pending_rename_thread_id = None;
         self.rename_prompt = None;
         self.composer_desired_col = None;
         self.pending_g_prefix = false;
