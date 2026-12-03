@@ -217,7 +217,7 @@ The `⎇ Worktrees` view displays discovered worktrees grouped by repository (wi
 
 ## 5. Mouse Selection, Copy & Paste
 
-Mouse events are handled when no modal is open (`ShowHelp` intercepts wheel scroll `±3` lines).
+Mouse events are handled when no modal is open (`ShowHelp` intercepts wheel scroll `±3` lines, and the `Themes | Colors | Settings` modal intercepts tab/item left & right clicks and wheel scrolling).
 
 | Gesture | Target Pane | Behavior |
 | :--- | :--- | :--- |
@@ -263,7 +263,9 @@ Commands work both from Composer (`/command`) and the `MANAGE` Sidebar Command P
 | `/worktrees` | — | Open `⎇ Worktrees` sidebar view with optional `[filter]` |
 | `/prune` | `:prune` | Prune stale Git worktree registrations (`git worktree prune`) |
 | `/autocomplete` | `:autocomplete` | Toggle or set Composer inline autocomplete (`on` \| `off` \| `status`) |
-| `/theme` | `:theme` | Open live-preview Theme Picker modal, or apply `/theme <preset>` (`tokyo-night`, `catppuccin-mocha`, `nord`, `gruvbox-dark`, `rose-pine`, `kanagawa`, `dracula`, `everforest`, `one-dark`, `solarized-dark`, `github-dark`, `monokai`, `catppuccin-latte`, `gruvbox-light`, `rose-pine-dawn`, `ansi`) |
+| `/theme` | `:theme` | Open the `Themes` tab of the `Themes \| Colors \| Settings` modal, or apply `/theme <preset>` (`tokyo-night`, `catppuccin-mocha`, `nord`, `gruvbox-dark`, `rose-pine`, `kanagawa`, `dracula`, `everforest`, `one-dark`, `solarized-dark`, `github-dark`, `monokai`, `catppuccin-latte`, `gruvbox-light`, `rose-pine-dawn`, `ansi`) |
+| `/colors` | `:colors` | Open the `Colors` tab of the `Themes \| Colors \| Settings` modal to customize the 28 palette tokens |
+| `/settings` | `:settings` | Open the `Settings` tab of the `Themes \| Colors \| Settings` modal for global UI toggles |
 | `/sidebar` | `:sidebar` | Configure sidebar layout: `dynamic [min max]`, `fixed <cols\|pct%>`, `min <10..50%>`, `max <min..60%>`, `overflow <on\|off>`, or shorthand `<cols>` / `<pct%>` |
 | `/keymap` | `:keymap` | Show or switch keymap hint preset: `macos` (`mac`, `leader`) or `standard` (`default`, `linux`), persisted in `grein.db` (`keybinding.preset`) |
 | `/bind` | `:bind` | Bind a `WRITE` action: `:bind <action> <chords>` (persists to `grein.db`) |
@@ -283,9 +285,11 @@ Commands work both from Composer (`/command`) and the `MANAGE` Sidebar Command P
 - **Confirmation Modals (Permission, Delete Thread, Delete Worktree, Quit Confirm):**
   - `y` / `Y`: Approve / Confirm.
   - `n` / `N` / `Esc` / `Ctrl+C`: Deny / Cancel.
-- **Theme Picker (`:theme` / `/theme`):**
-  - `↑`/`k`, `↓`/`j`, `Home`, `End`: Live-preview each of the 16 presets with 5-dot swatches and tone tags (`dark` / `light` / `term`).
-  - `Enter`: Save preset and clear per-slot overrides; `Esc` / `q` / `Ctrl+C`: Revert to previous preset and overrides.
+- **Tabbed `Themes | Colors | Settings` Modal (`:theme`, `:colors`, `:settings` / `/theme`, `/colors`, `/settings`):**
+  - **Tab & Mouse Controls:** `Left` / `Right` / `Tab` switch between `Themes`, `Colors`, and `Settings`; mouse left/right clicks select tabs, rows, or toggle/edit actions, and mouse wheel scrolls lists.
+  - **`Themes` Tab:** `↑`/`k`, `↓`/`j`, `Home`, `End` live-preview each of the 16 presets with 5-dot swatches and tone tags (`dark` / `light` / `term`); `Enter` saves preset and clears per-slot overrides; `Esc` / `q` / `Ctrl+C` reverts to previous preset and overrides.
+  - **`Colors` Tab:** `↑`/`k`, `↓`/`j` navigate all 28 `THEME_COLOR_FIELDS` tokens (including `user_text`, `inline_code`, `code_comment`); `Space` / `c` cycles quick color swatches; `Enter` opens inline color editing (`#rrggbb`, `#rgb`, named ANSI, or `indexed(n)`) with `Enter` to save via `PreferencesPort::save_theme_color_override` and `Esc` to cancel; `r` / `Backspace` resets the selected token override to its preset default.
+  - **`Settings` Tab:** `↑`/`k`, `↓`/`j` select global UI toggles; `Enter` / `Space` (or mouse click) toggles and persists preferences in `grein.db`. `Esc` / `q` / `Ctrl+C` closes the modal.
 - **Agent Config Picker (`/model`, `/mode`, `/thinking`, `/effort`):**
   - `↑`/`k`, `↓`/`j`: Move selection.
   - `Tab` / `BackTab` / `d`: Toggle scope between `[This branch only]` and `[Default for new branches]`.
