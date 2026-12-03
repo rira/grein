@@ -830,3 +830,62 @@ fn parses_plan_update_and_tool_call_update_title() {
         ))
     );
 }
+
+#[cfg(target_os = "linux")]
+fn is_pid_dead(pid: u32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+        Ok(stat) => stat
+            .rsplit_once(')')
+            .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')),
+        Err(_) => false,
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn is_pid_dead(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .output()
+        .is_ok_and(|o| !o.status.success())
+}
+
+#[tokio::test]
+async fn dropping_acp_stdio_driver_without_shutdown_kills_child_and_closes_streams() {
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    let runner = StdioProcessRunner::spawn(StdioProcessConfig::new("cat", Vec::<String>::new()))
+        .await
+        .expect("spawn cat");
+    let pid = runner.pid().expect("child pid");
+    let driver = AcpStdioDriver::new(runner);
+
+    let mut turn_rx = driver
+        .send_prompt("s-drop", "ping")
+        .await
+        .expect("send_prompt");
+
+    // Drop driver without calling shutdown().
+    drop(driver);
+
+    let ev = timeout(Duration::from_secs(2), turn_rx.recv())
+        .await
+        .expect("turn_rx must not hang after driver drop")
+        .expect("terminal error event expected");
+    assert!(matches!(ev, DriverEvent::Error { .. }));
+
+    let closed = timeout(Duration::from_secs(2), turn_rx.recv())
+        .await
+        .expect("turn_rx must close promptly after driver drop");
+    assert!(closed.is_none(), "expected closed channel, got {closed:?}");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !is_pid_dead(pid) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        is_pid_dead(pid),
+        "child process {pid} leaked after AcpStdioDriver drop"
+    );
+}

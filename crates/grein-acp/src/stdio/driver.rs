@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -57,7 +57,7 @@ impl AcpStdioDriver {
 
         tokio::spawn(pump(
             messages,
-            Arc::clone(&sender),
+            Arc::downgrade(&sender),
             Arc::clone(&pending_rpc),
             Arc::clone(&session_sinks),
             Arc::clone(&persistent_sinks),
@@ -449,6 +449,16 @@ impl AcpStdioDriver {
     }
 }
 
+impl Drop for AcpStdioDriver {
+    fn drop(&mut self) {
+        self.shut_down.store(true, Ordering::SeqCst);
+        lock(&self.sender).take();
+        lock(&self.session_sinks).clear();
+        lock(&self.persistent_sinks).clear();
+        fail_pending_rpcs(&self.pending_rpc, "driver dropped");
+    }
+}
+
 #[async_trait]
 impl AgentDriver for AcpStdioDriver {
     fn is_running(&self) -> bool {
@@ -667,7 +677,7 @@ fn dispatch_to_both_sinks(
 
 async fn pump(
     mut messages: mpsc::UnboundedReceiver<JsonRpcMessage>,
-    sender: Arc<Mutex<Option<mpsc::Sender<JsonRpcMessage>>>>,
+    sender: Weak<Mutex<Option<mpsc::Sender<JsonRpcMessage>>>>,
     pending_rpc: PendingRpcMap,
     session_sinks: SessionSinkMap,
     persistent_sinks: SessionSinkMap,
@@ -718,8 +728,10 @@ async fn pump(
     }
 
     let pending_entries: Vec<_> = {
-        let mut sender_guard = lock(&sender);
-        sender_guard.take();
+        if let Some(sender) = sender.upgrade() {
+            let mut sender_guard = lock(&sender);
+            sender_guard.take();
+        }
         lock(&persistent_sinks).clear();
         lock(&pending_rpc).drain().map(|(_, entry)| entry).collect()
     };

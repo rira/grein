@@ -112,7 +112,8 @@ impl StdioProcessRunner {
         cmd.args(&config.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
 
         if let Some(dir) = &config.current_dir {
             cmd.current_dir(dir);
@@ -397,6 +398,11 @@ impl StdioProcessRunner {
         let stdout_rx = lock(&self.stdout_rx)
             .take()
             .unwrap_or_else(|| mpsc::channel(1).1);
+        if let Some(mut child) = lock(&self.child).take() {
+            tokio::spawn(async move {
+                let _ = child.wait().await;
+            });
+        }
         (stdin_tx, stdout_rx)
     }
 }
