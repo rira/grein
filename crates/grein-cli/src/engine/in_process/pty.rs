@@ -409,6 +409,16 @@ impl EngineRuntime {
         }
 
         let _guard = self.acquire_thread_turn_lock(thread_id).await?;
+        let fresh_thread = self
+            .storage
+            .get_thread(&thread.id)
+            .map_err(storage_err)?
+            .ok_or_else(|| {
+                if let Ok(mut state) = self.lock() {
+                    state.thread_turn_locks.remove(thread_id);
+                }
+                EngineError::NotFound(format!("thread {thread_id}"))
+            })?;
         let pending_size = {
             let sessions = self
                 .active_pty_sessions
@@ -431,7 +441,7 @@ impl EngineRuntime {
                 false,
             ),
         };
-        let cwd = self.resolve_thread_cwd(thread);
+        let cwd = self.resolve_thread_cwd(&fresh_thread);
         let session = self
             .spawn_pty_for_thread(thread_id, cwd, spawn_rows, spawn_cols)
             .await?;

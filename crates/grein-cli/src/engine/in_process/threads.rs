@@ -773,6 +773,17 @@ impl InProcessEngine {
     pub(super) async fn delete_thread_impl(&self, thread_id: &str) -> Result<String, EngineError> {
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let initial_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
+        if !initial_threads.iter().any(|t| t.id == tid) {
+            return Err(EngineError::NotFound(format!("thread {thread_id}")));
+        }
+        if initial_threads.len() <= 1 {
+            return Err(EngineError::InvalidParams(
+                "cannot delete the only thread".to_string(),
+            ));
+        }
+
+        let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
         let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let deleted_thread = threads
             .iter()
@@ -810,7 +821,6 @@ impl InProcessEngine {
         let removed_session = {
             let mut state = self.runtime.lock()?;
             state.pending_thread_config.remove(thread_id);
-            state.thread_turn_locks.remove(thread_id);
             state
                 .active_acp_sessions
                 .remove(thread_id)
@@ -840,6 +850,7 @@ impl InProcessEngine {
             .map_err(storage_err)?;
         let remaining = self.runtime.storage.list_threads().map_err(storage_err)?;
         if let Ok(mut state) = self.runtime.lock() {
+            state.thread_turn_locks.remove(thread_id);
             state.last_node = remaining.first().map(|t| t.active_leaf_id);
         }
 
