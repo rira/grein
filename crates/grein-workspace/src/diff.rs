@@ -50,12 +50,38 @@ fn compute_file_diff(file_path_str: &str, old_content: &str, new_content: &str) 
     out
 }
 
-fn collect_all_relative_files(dir: &Path) -> io::Result<BTreeSet<PathBuf>> {
+fn collect_all_relative_files(
+    dir: &Path,
+    exclude_paths: &[PathBuf],
+) -> io::Result<BTreeSet<PathBuf>> {
     let mut set = BTreeSet::new();
     if !dir.exists() {
         return Ok(set);
     }
-    fn walk(base: &Path, cur: &Path, set: &mut BTreeSet<PathBuf>) -> io::Result<()> {
+    let active_excludes: Vec<PathBuf> = if exclude_paths.is_empty() {
+        Vec::new()
+    } else {
+        let dir_canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        exclude_paths
+            .iter()
+            .filter(|ex| {
+                let ex_canon = fs::canonicalize(ex).unwrap_or_else(|_| (*ex).clone());
+                !(dir == ex.as_path()
+                    || dir.starts_with(ex)
+                    || dir_canon == **ex
+                    || dir_canon.starts_with(ex)
+                    || dir_canon == ex_canon
+                    || dir_canon.starts_with(&ex_canon))
+            })
+            .cloned()
+            .collect()
+    };
+    fn walk(
+        base: &Path,
+        cur: &Path,
+        set: &mut BTreeSet<PathBuf>,
+        exclude_paths: &[PathBuf],
+    ) -> io::Result<()> {
         for entry in fs::read_dir(cur)? {
             let entry = entry?;
             let path = entry.path();
@@ -64,8 +90,11 @@ fn collect_all_relative_files(dir: &Path) -> io::Result<BTreeSet<PathBuf>> {
                     continue;
                 }
             }
+            if !exclude_paths.is_empty() && crate::shadow::is_excluded(&path, exclude_paths) {
+                continue;
+            }
             if path.is_dir() {
-                walk(base, &path, set)?;
+                walk(base, &path, set, exclude_paths)?;
             } else if path.is_file() {
                 if let Ok(rel) = path.strip_prefix(base) {
                     set.insert(rel.to_path_buf());
@@ -74,7 +103,7 @@ fn collect_all_relative_files(dir: &Path) -> io::Result<BTreeSet<PathBuf>> {
         }
         Ok(())
     }
-    walk(dir, dir, &mut set)?;
+    walk(dir, dir, &mut set, &active_excludes)?;
     Ok(set)
 }
 
@@ -95,8 +124,16 @@ fn read_or_empty(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 pub fn compute_directory_diff(primary: &Path, shadow: &Path) -> io::Result<String> {
-    let primary_files = collect_all_relative_files(primary)?;
-    let shadow_files = collect_all_relative_files(shadow)?;
+    compute_directory_diff_with_excludes(primary, shadow, &[])
+}
+
+pub fn compute_directory_diff_with_excludes(
+    primary: &Path,
+    shadow: &Path,
+    exclude_paths: &[PathBuf],
+) -> io::Result<String> {
+    let primary_files = collect_all_relative_files(primary, exclude_paths)?;
+    let shadow_files = collect_all_relative_files(shadow, exclude_paths)?;
     let all_files: BTreeSet<_> = primary_files.union(&shadow_files).cloned().collect();
 
     let mut diff_output = String::new();

@@ -1,4 +1,4 @@
-use grein_workspace::diff::compute_directory_diff;
+use grein_workspace::diff::{compute_directory_diff, compute_directory_diff_with_excludes};
 use grein_workspace::shadow::{detect_git_environment, ShadowSnapshot, SHADOW_META_FILE};
 use std::fs;
 use std::sync::{Mutex, MutexGuard};
@@ -365,5 +365,48 @@ fn test_shadow_create_via_xdg_cache_inside_primary_skips_cache_base_dir() {
 
     shadow.merge_back().expect("merge_back preserves xdg cache");
     assert!(expected_shadow_base.join(SHADOW_META_FILE).is_file());
+    shadow.cleanup().expect("cleanup shadow");
+}
+
+#[test]
+fn test_compute_directory_diff_with_excludes_skips_nested_shadow_and_cache_dirs() {
+    let temp = tempdir().expect("failed to create temp dir");
+    let primary_dir = temp.path().join("home-diff");
+    fs::create_dir_all(primary_dir.join("notes")).expect("create notes");
+    fs::write(primary_dir.join("notes/todo.txt"), "todo\n").expect("write todo");
+
+    let xdg_cache = primary_dir.join(".cache/grein");
+    fs::create_dir_all(xdg_cache.join("logs")).expect("create cache logs");
+    fs::write(xdg_cache.join("logs/app.log"), "log\n").expect("write log");
+    let _env_guard = EnvVarGuard::set("GREIN_CACHE_DIR", &xdg_cache);
+
+    let shadow = ShadowSnapshot::create(&primary_dir, "thread-diff-excludes")
+        .expect("create nested shadow");
+    let shadow_base = shadow.shadow_path().parent().expect("shadow base");
+    let excludes = vec![
+        shadow.shadow_path().to_path_buf(),
+        shadow_base.to_path_buf(),
+        xdg_cache.clone(),
+    ];
+
+    let clean_diff =
+        compute_directory_diff_with_excludes(&primary_dir, shadow.shadow_path(), &excludes)
+            .expect("compute diff with excludes");
+    assert!(
+        clean_diff.trim().is_empty(),
+        "expected empty diff when only nested shadow/cache dirs exist, got:\n{clean_diff}"
+    );
+
+    fs::write(shadow.shadow_path().join("notes/todo.txt"), "done\n")
+        .expect("edit shadow file");
+    let dirty_diff =
+        compute_directory_diff_with_excludes(&primary_dir, shadow.shadow_path(), &excludes)
+            .expect("compute dirty diff with excludes");
+    assert!(dirty_diff.contains("-todo") && dirty_diff.contains("+done"));
+    assert!(
+        !dirty_diff.contains("app.log") && !dirty_diff.contains(".cache/grein"),
+        "excluded cache paths must not appear in diff:\n{dirty_diff}"
+    );
+
     shadow.cleanup().expect("cleanup shadow");
 }

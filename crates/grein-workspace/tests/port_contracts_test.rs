@@ -206,6 +206,78 @@ fn shadow_copy_isolator_implements_workspace_isolation_port_for_non_git_dirs() {
 }
 
 #[test]
+fn shadow_copy_isolator_excludes_nested_cache_and_shadow_dirs_from_diff() {
+    let temp = tempdir().expect("tempdir");
+    let primary_dir = temp.path().join("home-sim");
+    fs::create_dir_all(primary_dir.join("docs")).expect("create docs dir");
+    fs::write(primary_dir.join("notes.txt"), "hello\n").expect("write notes");
+    fs::write(primary_dir.join("docs/guide.md"), "guide\n").expect("write guide");
+    let primary_canon = fs::canonicalize(&primary_dir).expect("canon primary");
+
+    let xdg_cache = primary_canon.join(".cache/grein");
+    fs::create_dir_all(xdg_cache.join("logs")).expect("create nested cache logs dir");
+    fs::write(xdg_cache.join("logs/daemon.log"), "cache log line\n").expect("write cache log");
+    let _env_guard = EnvVarGuard::set("GREIN_CACHE_DIR", &xdg_cache);
+
+    let isolator: Arc<dyn WorkspaceIsolationPort> = Arc::new(ShadowCopyIsolator::new());
+    let shadow_dir = isolator
+        .open_thread_worktree(&primary_canon, "thread-home-1", None)
+        .expect("open nested shadow");
+
+    let listed = isolator.list_worktrees(std::slice::from_ref(&primary_canon), Some(&primary_canon));
+    let shadow_entry = listed
+        .iter()
+        .find(|w| !w.is_primary && w.path == shadow_dir)
+        .expect("shadow entry must be listed");
+    assert_eq!(
+        shadow_entry.dirty_count, 0,
+        "nested cache/shadow dirs must not produce phantom dirty files"
+    );
+
+    let preview = isolator.diff_preview(&shadow_dir, 50);
+    assert!(
+        preview.starts_with("Clean working tree"),
+        "expected clean diff preview without phantom cache diffs, got:\n{preview}"
+    );
+
+    isolator
+        .remove_worktree(&primary_canon, &shadow_dir, false, false)
+        .expect("non-forced remove_worktree must succeed when only nested cache/shadow dirs exist");
+    assert!(!shadow_dir.exists());
+
+    // Real edits in nested shadow are still detected, while cache/shadow dirs remain excluded.
+    let shadow_dir_dirty = isolator
+        .open_thread_worktree(&primary_canon, "thread-home-2", None)
+        .expect("open second nested shadow");
+    fs::write(shadow_dir_dirty.join("notes.txt"), "edited\n").expect("edit shadow notes");
+
+    let listed_dirty =
+        isolator.list_worktrees(std::slice::from_ref(&primary_canon), Some(&primary_canon));
+    let dirty_entry = listed_dirty
+        .iter()
+        .find(|w| !w.is_primary && w.path == shadow_dir_dirty)
+        .expect("dirty shadow entry must be listed");
+    assert_eq!(dirty_entry.dirty_count, 1);
+
+    let dirty_preview = isolator.diff_preview(&shadow_dir_dirty, 50);
+    assert!(
+        dirty_preview.contains("-hello") && dirty_preview.contains("+edited"),
+        "expected real edit in diff preview:\n{dirty_preview}"
+    );
+    assert!(
+        !dirty_preview.contains("daemon.log") && !dirty_preview.contains(".cache/grein"),
+        "cache paths must not appear in diff preview:\n{dirty_preview}"
+    );
+    assert!(isolator
+        .remove_worktree(&primary_canon, &shadow_dir_dirty, false, false)
+        .is_err());
+    isolator
+        .remove_worktree(&primary_canon, &shadow_dir_dirty, true, false)
+        .expect("force remove dirty nested shadow");
+    assert!(!shadow_dir_dirty.exists());
+}
+
+#[test]
 fn unix_pty_spawner_and_terminal_pty_handle_ports_cover_full_lifecycle() {
     let dir1 = tempdir().expect("dir1");
     let dir2 = tempdir().expect("dir2");

@@ -10,12 +10,12 @@ use grein_core::port::dto::{
 };
 
 use crate::allocator::{ThreadId, WorkspaceError, WorktreeAllocator};
-use crate::diff::compute_directory_diff;
+use crate::diff::compute_directory_diff_with_excludes;
 use crate::files::list_workspace_files;
 use crate::git::{GitError, GitRepository};
 use crate::git_status::{inspect_git_status, RepoGitStatus};
 use crate::pty_session::InteractivePtySession;
-use crate::shadow::ShadowSnapshot;
+use crate::shadow::{build_diff_exclude_paths, ShadowSnapshot};
 use crate::shell::run_shell_command_with_pty_blocking;
 use crate::worktrees::{
     list_worktrees_across_paths, prune_worktrees as git_prune_worktrees,
@@ -195,7 +195,8 @@ impl ShadowCopyIsolator {
     }
 
     fn count_diff_files(primary: &Path, shadow: &Path) -> usize {
-        compute_directory_diff(primary, shadow)
+        let excludes = build_diff_exclude_paths(primary, shadow);
+        compute_directory_diff_with_excludes(primary, shadow, &excludes)
             .map(|diff| {
                 diff.lines()
                     .filter(|line| line.starts_with("--- a/") || line.starts_with("Binary files "))
@@ -320,7 +321,8 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
         let Some((primary_root, shadow_root)) = Self::resolve_shadow_pair(path) else {
             return "Not a shadow workspace\n".to_string();
         };
-        match compute_directory_diff(&primary_root, &shadow_root) {
+        let excludes = build_diff_exclude_paths(&primary_root, &shadow_root);
+        match compute_directory_diff_with_excludes(&primary_root, &shadow_root, &excludes) {
             Ok(diff) if diff.trim().is_empty() => {
                 "Clean working tree (no uncommitted changes)\n".to_string()
             }
@@ -360,7 +362,9 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
             )));
         }
         if !force {
-            let diff = compute_directory_diff(&primary_root, &canonical_target)?;
+            let excludes = build_diff_exclude_paths(&primary_root, &canonical_target);
+            let diff =
+                compute_directory_diff_with_excludes(&primary_root, &canonical_target, &excludes)?;
             if !diff.trim().is_empty() {
                 return Err(WorkspaceError::GitError(format!(
                     "shadow workspace {} has uncommitted changes; pass force=true to remove",
