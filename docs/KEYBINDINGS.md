@@ -11,8 +11,10 @@
 
 | Mode | Status Pill | Active Pane | Default Focus |
 | :--- | :--- | :--- | :--- |
-| **`WRITE`** | `WRITE · SHELL` or `WRITE · AGENT` | Embedded `>_` Terminal PTY or Agent `Composer` | Primary workspace input |
+| **`WRITE`** | `WRITE · SHELL` or `WRITE · AGENT` | Embedded `>_` Terminal PTY or Agent `Composer` | Primary workspace input (`Ctrl+G manage · /:help` compact footer by default) |
 | **`MANAGE`** | `MANAGE · GREIN`, `MANAGE · GROUP`, or `MANAGE · WORKTREES` | `ᛇ Grein` context tree (with `Group Overview` when a `Group` is active, showing `GROUP` pill if unfocused) or `⎇ Worktrees` list | Sidebar tree navigation & actions |
+
+> Running with `grein --sandbox` also adds a bold **`SANDBOX`** badge pill right after the mode pill.
 
 On startup, `TerminalGuard` / `TerminalSessionHost` resolves a `TerminalAdapter` via `TerminalRegistry` (from `$TERM_PROGRAM`, `$TERM`, multiplexer variables, or `$GREIN_TERMINAL`), enables raw mode, alternate screen, bracketed paste, mouse capture, and focus change, and runs a bounded Kitty Keyboard Protocol probe (`\x1b[?u\x1b[c`) so `Shift+Enter` and modified navigation chords are distinguished cleanly across terminals while Unix stdin runs through the pure-byte `TerminalInputDecoder`.
 
@@ -22,7 +24,7 @@ On startup, `TerminalGuard` / `TerminalSessionHost` resolves a `TerminalAdapter`
 
 These bindings are evaluated in `WRITE` mode and also checked in `MANAGE` mode (`Ctrl+G` exits `MANAGE` back to `WRITE`, and `Alt+1..9` / `Alt+Z` / `Alt+H/L` / `Alt+K/J` work seamlessly in both modes).
 
-On **macOS**, Grein defaults to the `macos` keymap preset (when `keybinding.preset` is unset) so status bar and `?` Help hints highlight zero-config `Ctrl+G` workflows that never collide with Nordic/European `Option` symbol composition—while keeping `Alt+` and `Shift+Arrows` active whenever your terminal sends them (switchable via `:keymap standard` / `:keymap macos`).
+On **macOS**, Grein's `KeymapProfileProvider` auto-selects the `macos` keymap profile (`Auto (macOS)` in `Settings`) so detailed status bar and `?` Help hints highlight zero-config `Ctrl+G` workflows that never collide with Nordic/European `Option` symbol composition—while keeping `Alt+` and `Shift+Arrows` active whenever your terminal sends them (switchable live via `Settings` → `Keymap profile` or `:keymap standard` / `:keymap macos`).
 
 | Default Key | Action Name (`:bind`) | Scope & Behavior |
 | :--- | :--- | :--- |
@@ -56,14 +58,14 @@ When an Agent thread is active and focused, keystrokes first pass through active
 
 | Key | Behavior |
 | :--- | :--- |
-| `Enter` | Submit prompt, `/slash` command, or `!command` inline shell execution |
+| `Enter` | Submit prompt, `/:<cmd>` Grein command, `/clear`, ACP `/<cmd>`, or `!command` inline shell execution |
 | `Shift+Enter`, `Ctrl+J`, `Alt+Enter`, `Ctrl+Enter` | Insert newline without submitting |
 | `↑` / `↓` | Move cursor up/down across wrapped visual lines while preserving horizontal column (`composer_desired_col`) |
 | `PageUp` / `PageDown` | Scroll active thread transcript up/down (`±10` lines, without `Shift`) |
-| `Ctrl+C` | Cancel active turn if busy (`streaming`/`executing`/`thinking`); otherwise clear non-empty input buffer; if already empty, display hint (`Use Ctrl+G then q (or /quit) to exit`) |
+| `Ctrl+C` | Cancel active turn if busy (`streaming`/`executing`/`thinking`); otherwise clear non-empty input buffer or pending image attachments; if empty, display hint (`Use Ctrl+G then q (or /:quit) to exit`) |
 | `Esc` | Close `/worktree ` popup if open; else cancel active turn if busy; else clear active right-pane mouse selection |
 
-### Readline Editing & Clipboard
+### Readline Editing, Clipboard Text & Image Paste
 
 | Key | Behavior |
 | :--- | :--- |
@@ -72,22 +74,22 @@ When an Agent thread is active and focused, keystrokes first pass through active
 | `Ctrl+B` / `Ctrl+F` | Move backward / forward one character (`←` / `→` also move one char) |
 | `Alt+B` / `Ctrl+←` / `Alt+←` | Move backward to previous word boundary |
 | `Alt+F` / `Ctrl+→` / `Alt+→` | Move forward to next word boundary |
-| `Backspace` / `Ctrl+D` / `Del` | Delete character backward (`Backspace`) or forward (`Ctrl+D` / `Del`) |
+| `Backspace` / `Ctrl+D` / `Del` | Delete character backward (`Backspace`; pops last pending image attachment when input buffer is empty) or forward (`Ctrl+D` / `Del`) |
 | `Ctrl+W` / `Alt+Backspace` | Kill previous word into the Composer `kill_ring` |
 | `Alt+D` / `Ctrl+Del` / `Alt+Del` | Kill next word into the Composer `kill_ring` |
-| `Ctrl+U` | Kill from cursor to start of line (or join with previous line if already at line start) |
+| `Ctrl+U` | Clear pending image attachments if input buffer is empty; otherwise kill from cursor to start of line (or join with previous line if already at line start) |
 | `Ctrl+K` | Kill from cursor to end of line (or join with next line if already at line end) |
 | `Ctrl+Y` | Accept ghost-text completion if visible; otherwise yank `kill_ring` at cursor |
-| `Ctrl+V` | Paste from system clipboard (`\r\n` and `\r` normalized to `\n`) |
+| `Ctrl+V` / `Cmd+V` (`SUPER+V`) / Empty bracketed paste | Paste text from system clipboard (`\r\n` and `\r` normalized to `\n`), or attach a clipboard image (`[img N · PNG · XKB]` via `pngpaste`/`osascript` on macOS, `wl-paste` on Wayland, `xclip` on X11) when text clipboard is empty or unavailable |
 | `AltGr` (`Ctrl+Alt+char`) | Inserts non-control UTF-8 characters directly (for example Swedish `@ £ $ { } [ ] \ \| ~ € µ`) |
 
 ### `!command` Inline Shell Prefix
 
 Prefixing a `WRITE · AGENT` (`Composer`) submission with `!` (for example `!cargo test` or `!git status -sb`) runs the command via `PtyShellExecutor` and renders a collapsible `ShellExecution` transcript card without leaving `WRITE · AGENT`:
 
-- **PTY & `$SHELL` Parity:** Executes via the user's configured `$SHELL -c` (falling back to `/bin/sh`) inside a `40×120` PTY session, inheriting your terminal's `PATH` and supporting `$SHELL` syntax (pipes, redirections, globs, subshells, and `zsh`/`bash` expressions) plus color TTY detection (without breaking downstream pipes via `CLICOLOR_FORCE`).
+- **PTY, `GREIN_BANG=1`, `shellrc` & Interactive Zsh:** Executes via the user's configured `$SHELL -c` (falling back to `/bin/sh`) inside a `40×120` PTY session with `GREIN=1`, `GREIN_BANG=1`, your terminal's `PATH`, full `$SHELL` syntax, and color TTY detection (without breaking downstream pipes via `CLICOLOR_FORCE`). Automatically sources `~/.config/grein/shellrc` (`$XDG_CONFIG_HOME/grein/shellrc`, or custom `("ui", "bang_shell_rc")`) when present; enabling **`Interactive zsh for ! commands`** in `Settings` runs `zsh -i +m -o no_zle -c` when `$SHELL` is `zsh`.
 - **Non-Interactive I/O Guardrails:** Binds `stdin` to `/dev/null` and detaches `/dev/tty` via `setsid` so commands never hang on hidden terminal prompts.
-- **Stateless in Thread `cwd`:** Each `!command` invocation is **stateless** in the thread's `cwd` (`cd` and shell variables do not persist across runs). Use `/wt` or `/worktree` to switch directories, or open a `>_` embedded terminal tab with `s`/`S` in `MANAGE` (or `/term` / `/term --root`) for persistent stateful shells, interactive prompts/TUIs, or interactive rc aliases.
+- **Stateless in Thread `cwd`:** Each `!command` invocation is **stateless** in the thread's `cwd` (`cd` and shell variables do not persist across runs). Use `/:cd <path>` or `/:wt` (`/:worktree`) to switch directories, or open a `>_` embedded terminal tab with `s`/`S` in `MANAGE` (or `/:term` / `/:term --root`) for persistent stateful shells or interactive TUIs.
 - **Timeouts, Truncation & Card Controls:** Enforces a **30 s** process-group timeout (terminating child pipelines cleanly and surfacing a timeout notice in `stderr`), a **64 KiB per-stream** truncation cap (`stdout` and `stderr`), and collapsing/expanding cards via `Ctrl+O` (`WRITE · AGENT` / `MANAGE`) or `o` in `MANAGE` mode.
 
 ### `/worktree ` & `/wt ` Popup
@@ -105,7 +107,7 @@ Typing `/wt ` or `/worktree ` (single-line) opens the floating **Worktrees** sel
 
 When `composer_autocomplete` is enabled (default `on`), **grein** computes up to 12 ranked ghost-text suggestions at the cursor:
 
-1. **Tier 1 (`SlashOrWorkspace`):** Built-in & ACP-advertised `/slash` commands (at command start—e.g. typing `/ag` uniquely completes `/agent`), `@file` workspace paths, workspace paths/basenames (`>= 2` chars, up to 5,000 files via `git ls-files` or directory walk), and Git branches/worktrees.
+1. **Tier 1 (`SlashOrWorkspace`):** Typing `/:` completes Grein's `/:<cmd>` commands exclusively (`/:theme`, `/:colors`, `/:settings`, `/:usage`, `/:group`, `/:cd`, `/:clear`, …); typing `/` completes `/clear` plus ACP-advertised `available_commands_update` commands. Also completes `@file` workspace paths, workspace paths/basenames (`>= 2` chars, up to 5,000 files via `git ls-files` or directory walk), and Git branches/worktrees.
 2. **Tier 2 (`TranscriptOrHistory`):** Col-0 full-line recent prompt recall from SQLite history (`token_start == 0`), plus identifiers extracted from the active transcript (last 256 KB) and recent prompt words (`>= 2` chars).
 3. **Tier 3 (`DictionaryWord`):** Embedded **6,878-word** English & software engineering wordlist (`>= 3` ASCII alphabetic chars, preserving `lowercase`, `Title`, or `UPPERCASE`).
 
@@ -116,7 +118,7 @@ When `composer_autocomplete` is enabled (default `on`), **grein** computes up to
 | `Ctrl+P` | `prev_completion` | Cycle to previous completion match |
 | `Ctrl+E` | `dismiss_completion` | Dismiss ghost text until next edit |
 
-Toggle and persist autocomplete with `/autocomplete [on|off|status]` or `:autocomplete`.
+Toggle and persist autocomplete with `/:autocomplete [on|off|status]` or `:autocomplete`.
 
 ---
 
@@ -234,72 +236,78 @@ Mouse events are handled when no modal is open (`ShowHelp` intercepts wheel scro
 
 ### Clipboard & Copy Commands
 
-- **Copy Backends (`ChainedClipboardDriver`):** Attempts native backends first—`pbcopy` (macOS), `wl-copy` → `xclip` → `xsel` (Wayland), or `xclip` → `xsel` (X11)—with automatic `OSC 52` fallback (automatically wrapped in `\x1bPtmux;...\x1b\\` when `$TMUX` is set).
-- **Keyboard Copy:** `y` (`MANAGE · GREIN`) or `/copy` copies the latest assistant reply or PTY screen; `/copy code` copies the last fenced code block; `/copy all` copies the full transcript; `Alt+Z` / `:zoom` hides the sidebar (`copy zoom`) for distraction-free copying.
+- **Text & Image Backends (`ChainedClipboardDriver` & `clipboard_image.rs`):** Text copy tries `pbcopy` (macOS), `wl-copy` → `xclip` → `xsel` (Wayland), or `xclip` → `xsel` (X11) with automatic `OSC 52` fallback (`\x1bPtmux;...\x1b\\` under `tmux`). Image paste (`Ctrl+V` / `Cmd+V` / empty bracketed paste in Composer) reads `pngpaste` → `osascript` (macOS), `wl-paste` → `xclip` (Wayland), or `xclip` (X11) for `image/png`, `image/jpeg`, `image/webp`, and `image/gif` up to **10 MiB**.
+- **Keyboard Copy:** `y` (`MANAGE · GREIN`) or `/:copy` (`:copy`) copies the latest assistant reply or PTY screen; `/:copy code` copies the last fenced code block; `/:copy all` copies the full transcript; `Alt+Z` / `Ctrl+G z` / `:zoom` (`/:zoom`) hides the sidebar (`copy zoom`) for distraction-free copying.
 
 ---
 
-## 6. Slash Commands, `:` Palette, Modals & `:bind` Customization
+## 6. Composer `/:<cmd>`, `/clear`, `:` Palette, Modals & `:bind` Customization
 
-### Slash Commands & `:` Sidebar Palette
+### Composer `/:<cmd>`, `/clear` & `:` Sidebar Palette
 
-Commands work both from Composer (`/command`) and the `MANAGE` Sidebar Command Palette (`:command`, where a scrollable 5-row dropdown includes built-in commands plus dynamic `:<provider>` sibling-spawn entries for every registered agent; `Tab` completes the highlighted suggestion, `↑`/`Ctrl+P` and `↓`/`Ctrl+N` cycle suggestions, `Ctrl+U`/`Ctrl+W`/`Ctrl+A`/`Ctrl+E`/`Ctrl+V` edit, and `Esc`/`Ctrl+C` or `Backspace` on empty closes).
+In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus **`/clear`** as a shortcut for `/:clear`), while plain **`/<cmd>`** (`/help`, `/compact`, `/review`, `/cost`, etc.) passes cleanly straight to the ACP agent. In **`MANAGE`**, the Sidebar Command Palette uses **`:<cmd>`** (with a scrollable 5-row dropdown including built-in commands plus dynamic `:<provider>` sibling-spawn entries; `Tab` completes, `↑`/`Ctrl+P` and `↓`/`Ctrl+N` cycle, `Ctrl+U`/`Ctrl+W`/`Ctrl+A`/`Ctrl+E`/`Ctrl+V` edit, and `Esc`/`Ctrl+C` or `Backspace` on empty closes).
 
-| Command | Aliases | Arguments & Effect |
+| Composer (`/:<cmd>`) | `MANAGE` Palette & Aliases | Arguments & Effect |
 | :--- | :--- | :--- |
-| `/help` | `/?`, `:help` | Open Help modal with live `/` fuzzy filter (`A, :, /, ?, z, q` & `/agent /model /mode /effort` rows) |
-| `/zoom` | `:zoom` | Toggle sidebar zoom (`Alt+Z`) |
-| `/copy` | `:copy` | `/copy` (last reply or PTY screen), `/copy code` (last fenced code block), `/copy all` (full transcript) |
-| `/commands` | — | Fetch and display ACP-advertised agent slash commands (`available_commands_update`) |
-| `/agent` | `:agent`, `:<provider> [title]` | Bare `/agent` / `:agent` opens **`Select Agent`** modal. With `<provider> [title]` (or `:<provider> [title]` in palette), spawns a sibling thread inheriting `cwd` and sharing `parent_thread_id` (`None` at root depth 0, `Some(parent)` in sub-trees), then focuses `WRITE · AGENT` |
-| `/model` | — | Open Model picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
-| `/mode` | — | Open Mode picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
-| `/thinking` | `/effort` | Open Thinking/Reasoning level picker modal, or pass `<query>` (`[--default\|default] <query>`) |
-| `/root` | `/new`, `:new` | Create a new root Agent thread with optional `[title]` |
-| `/group` | `/folder` | Create a structural `Group` folder with optional `[title]` (nests inside the active/selected `Group` when targeted) |
-| `/fork` | `/branch`, `/grein`, `:fork` | Fork the active/selected thread with optional `[title]` |
-| `/rename` | `:rename` | Set custom name (`/rename <title>`); in `:rename` with no args starts inline `Rename:` prompt |
-| `/join` | `/merge`, `:join` | Synthesize a `DecisionLandmark` onto parent thread (`[summary]` optional) and mark child `[joined]` |
-| `/delete` | `/close` | Delete active/selected thread or `[id\|title]` (refuses if only 1 context remains) |
-| `/term` | `/terminal`, `/zsh`, `/sh`, `/shell`, `/bash`, `:term` | Spawn a child `>_` PTY terminal (or top-level root shell with `--root`) with optional `[cwd]` (supports `~` and quoted paths) |
-| `/usage` | `/context` | Report current context window usage (`used/window` tokens & `%`) in status notice and transcript |
-| `/worktree` | `/wt`, `:worktree` | With no args: allocate branch worktree (or shadow fallback). With `[query]`: switch to matching worktree or open filtered `⎇ Worktrees` |
-| `/worktrees` | — | Open `⎇ Worktrees` sidebar view with optional `[filter]` |
-| `/prune` | `:prune` | Prune stale Git worktree registrations (`git worktree prune`) |
-| `/autocomplete` | `:autocomplete` | Toggle or set Composer inline autocomplete (`on` \| `off` \| `status`) |
-| `/theme` | `:theme` | Open the `Themes` tab of the `Themes \| Colors \| Settings` modal, or apply `/theme <preset>` (`tokyo-night`, `catppuccin-mocha`, `nord`, `gruvbox-dark`, `rose-pine`, `kanagawa`, `dracula`, `everforest`, `one-dark`, `solarized-dark`, `github-dark`, `monokai`, `catppuccin-latte`, `gruvbox-light`, `rose-pine-dawn`, `ansi`) |
-| `/colors` | `/color`, `:colors`, `:color` | Open the `Colors` tab of the `Themes \| Colors \| Settings` modal to customize the 31 palette tokens |
-| `/settings` | `/setting`, `:settings`, `:setting` | Open the `Settings` tab of the `Themes \| Colors \| Settings` modal for global UI toggles |
-| `/sidebar` | `:sidebar` | Configure sidebar layout: `dynamic [min max]`, `fixed <cols\|pct%>`, `min <10..50%>`, `max <min..60%>`, `overflow <on\|off>`, or shorthand `<cols>` / `<pct%>` |
-| `/keymap` | `:keymap` | Show or switch keymap hint preset: `macos` (`mac`, `leader`) or `standard` (`default`, `linux`), persisted in `grein.db` (`keybinding.preset`) |
-| `/bind` | `:bind` | Bind a `WRITE` action: `:bind <action> <chords>` (persists to `grein.db`) |
-| `/unbind` | `:unbind` | Reset an action back to its built-in default: `:unbind <action>` (removes `grein.db` override) |
-| `/keybinds` | `/binds`, `:keybinds` | Display current bindings (pass `custom` to show only overridden actions) |
-| `/quit` | `/q`, `/exit`, `:quit`, `:q`, `:exit` | Quit Grein immediately |
+| `/:help` | `/:?`, `:help` | Open Help modal with live `/` fuzzy filter |
+| `/:zoom` | `:zoom` | Toggle sidebar zoom (`Alt+Z`) |
+| `/:copy` | `:copy` | `/:copy` (last reply or PTY screen), `/:copy code` (last fenced code block), `/:copy all` (full transcript) |
+| `/:commands` | `:commands` | Fetch and display ACP-advertised agent slash commands (`available_commands_update`) |
+| `/:agent` | `:agent`, `:<provider> [title]` | Bare `/:agent` / `:agent` opens **`Select Agent`** modal. With `<provider> [title]` (or `:<provider> [title]` in palette), spawns a sibling thread inheriting `cwd` and sharing `parent_thread_id` (`None` at root depth 0, `Some(parent)` in sub-trees), then focuses `WRITE · AGENT` |
+| `/:model` | `:model` | Open Model picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
+| `/:mode` | `:mode` | Open Mode picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
+| `/:thinking` | `/:effort`, `:thinking` | Open Thinking/Reasoning level picker modal, or pass `<query>` (`[--default\|default] <query>`) |
+| `/:root` | `/:new`, `:new` | Create a new root Agent thread with optional `[title]` |
+| `/:group` | `/:folder`, `:group` | Create a structural `Group` folder with optional `[title]` (nests inside the active/selected `Group` when targeted) |
+| `/:fork` | `/:branch`, `/:grein`, `:fork` | Fork the active/selected thread with optional `[title]` |
+| `/:rename` | `:rename` | Set custom name (`/:rename <title>`); in `:rename` with no args starts inline `Rename:` prompt |
+| `/:join` | `/:merge`, `:join` | Synthesize a `DecisionLandmark` onto parent thread (`[summary]` optional) and mark child `[joined]` |
+| `/:delete` | `/:close`, `:delete` | Delete active/selected thread or `[id\|title]` (refuses if only 1 context remains) |
+| `/:term` | `/:terminal`, `/:zsh`, `/:sh`, `/:shell`, `/:bash`, `:term` | Spawn a child `>_` PTY terminal (or top-level root shell with `--root`) with optional `[cwd]` (supports `~` and quoted paths) |
+| `/:usage` | `/:context`, `:usage` | Report current context window usage (`used/window` tokens & `%`) in status notice and transcript |
+| `/:clear` | `/clear`, `:clear` | Reset the thread's active ACP session and clear its transcript, blocks, live checklist, context usage, thoughts, active tools, and pending attachments |
+| `/:cd` | `:cd` | Change active thread working directory (`/:cd <path>`, expanding `~` and relative paths; restarts shell PTY or resets agent ACP session; shows current dir when omitted) |
+| `/:worktree` | `/:wt`, `:worktree` | With no args: allocate branch worktree (or shadow fallback). With `[query]`: switch to matching worktree or open filtered `⎇ Worktrees` |
+| `/:worktrees` | `:worktrees` | Open `⎇ Worktrees` sidebar view with optional `[filter]` |
+| `/:prune` | `:prune` | Prune stale Git worktree registrations (`git worktree prune`) |
+| `/:autocomplete` | `:autocomplete` | Toggle or set Composer inline autocomplete (`on` \| `off` \| `status`) |
+| `/:theme` | `:theme` | Open the `Themes` tab of the `Themes \| Colors \| Settings` modal, or apply `/:theme <preset>` (`tokyo-night`, `catppuccin-mocha`, `nord`, `gruvbox-dark`, `rose-pine`, `kanagawa`, `dracula`, `everforest`, `one-dark`, `solarized-dark`, `github-dark`, `monokai`, `catppuccin-latte`, `gruvbox-light`, `rose-pine-dawn`, `ansi`) |
+| `/:colors` | `/:color`, `:colors`, `:color` | Open the `Colors` tab of the `Themes \| Colors \| Settings` modal to customize the 31 palette tokens |
+| `/:settings` | `/:setting`, `:settings`, `:setting` | Open the `Settings` tab of the `Themes \| Colors \| Settings` modal (`Auto/macOS/Linux` keymap selector, interactive zsh `!cmd` toggle, and 12 Footer/Header `[x]` checkboxes) |
+| `/:sidebar` | `:sidebar` | Configure sidebar layout: `dynamic [min max]`, `fixed <cols\|pct%>`, `min <10..50%>`, `max <min..60%>`, `overflow <on\|off>`, or shorthand `<cols>` / `<pct%>` |
+| `/:keymap` | `:keymap` | Show or switch keymap hint preset: `macos` (`mac`, `leader`) or `standard` (`default`, `linux`), persisted in `grein.db` (`keybinding.preset`) |
+| `/:bind` | `:bind` | Bind a `WRITE` action: `/:bind <action> <chords>` / `:bind <action> <chords>` (persists to `grein.db`) |
+| `/:unbind` | `:unbind` | Reset an action back to its built-in default: `/:unbind <action>` (removes `grein.db` override) |
+| `/:keybinds` | `/:binds`, `:keybinds` | Display current bindings (pass `custom` to show only overridden actions) |
+| `/:quit` | `/:q`, `/:exit`, `:quit`, `:q`, `:exit` | Quit Grein immediately |
 
 ### Inline Prompts & Modals
 
 - **Inline Rename (`r` in `MANAGE` / `:rename`) & Search (`/` in `MANAGE`):**
   - Rename supports `Enter` (save; empty clears custom name), `Esc`/`Ctrl+C` (cancel), `Ctrl+A`/`Home`, `Ctrl+E`/`End`, `Ctrl+U`, `Ctrl+W`, `←`/`→`, `Backspace`/`Del`, `Ctrl+V`, and `AltGr`.
   - Transcript search supports `Enter` (confirm/lock), `Esc`/`Ctrl+C` (clear), `Backspace`, `Ctrl+V`, `AltGr`, and `n`/`N` once confirmed.
-- **Help Modal (`?` / `/help` / `/?`):**
+- **Help Modal (`?` / `/:help` / `/:?`):**
   - Press `/` to open Smith-Waterman fuzzy filtering across keys, descriptions, section titles, and semantic keywords (e.g. `hide` matches `Alt+Z`/`z`).
   - While filtering: type to match, `Backspace`/`Ctrl+U`/`Ctrl+W` edit, `Enter` locks the filter, `↑`/`Ctrl+P`/`↓`/`Ctrl+N`/`PgUp`/`PgDn`/`Home`/`End` scroll, `Esc`/`Ctrl+C` clears filter.
   - When locked/unfiltered: `j`/`↓`/`k`/`↑`, `Ctrl+D`/`PgDn` (`+10`), `Ctrl+U`/`PgUp` (`-10`), `Ctrl+F` (`+20`), `Ctrl+B` (`-20`), `g`/`Home`, `G`/`End`, mouse wheel (`±3`); `Esc` clears non-empty filter or closes; `q`/`?`/`Enter`/`Ctrl+C` closes.
 - **Confirmation Modals (Permission, Delete Thread, Delete Worktree, Quit Confirm):**
   - `y` / `Y`: Approve / Confirm.
   - `n` / `N` / `Esc` / `Ctrl+C`: Deny / Cancel.
-- **Tabbed `Themes | Colors | Settings` Modal (`:theme`, `:colors`, `:settings` / `/theme`, `/colors`, `/settings`):**
+- **Tabbed `Themes | Colors | Settings` Modal (`:theme`, `:colors`, `:settings` / `/:theme`, `/:colors`, `/:settings`):**
   - **Tab & Mouse Controls:** `Left` / `Right` / `Tab` switch between `Themes`, `Colors`, and `Settings`; mouse left/right clicks select tabs, rows, or toggle/edit actions, and mouse wheel scrolls lists.
   - **`Themes` Tab:** `↑`/`k`, `↓`/`j`, `Home`, `End` live-preview each of the 16 presets with 5-dot swatches and tone tags (`dark` / `light` / `term`); `Enter` saves preset and clears per-slot overrides (confirming the already-saved preset preserves existing overrides); `Esc` / `q` / `Ctrl+C` reverts to previous preset and overrides.
   - **`Colors` Tab:** `↑`/`k`, `↓`/`j` navigate all 31 `THEME_COLOR_FIELDS` tokens (including `table_border`, `table_header`, `heading`, `user_text`, `inline_code`, `code_comment`); `Space` / `c` cycles quick color swatches; `Enter` opens inline color editing (`#rrggbb`, `#rgb`, named ANSI, or `indexed(n)`) with `Ctrl+V` and bracketed paste support, `Enter` to save via `PreferencesPort::save_theme_color_override`, and `Esc` to cancel; `r` / `Backspace` resets the selected token override to its preset default.
-  - **`Settings` Tab:** `↑`/`k`, `↓`/`j` select global UI toggles; `Enter` / `Space` (or mouse click) toggles and persists preferences in `grein.db`. `Esc` / `q` / `Ctrl+C` closes the modal.
-- **Agent Config Picker (`/model`, `/mode`, `/thinking`, `/effort`):**
+  - **`Settings` Tab:** `↑`/`k`, `↓`/`j` select settings (`Home`/`End` jump top/bottom); `Enter` / `Space` (or mouse click) toggles or cycles and persists immediately in `grein.db`:
+    - General & Keymap: `Composer autocomplete`, `Sidebar width mode`, `Sidebar overflow marquee`, **`Keymap profile`** (`Auto (<OS>)` / `macOS` / `Linux`), **`[ ] Interactive zsh for ! commands`**, and `Default agent provider` (when >1 provider is available).
+    - **Footer (`9` `[x]` checkboxes):** `Compact hints` (`[x]`), `Git branch` (`[x]`), `Provider` (`[x]`), `Mode` (`[x]`), `Model` (`[x]`), `Effort` (`[x]`), `Context usage` (`[x]`), `Subagents` (`[x]`), `Hide 0 subagents` (`[ ]`).
+    - **Transcript Header (`3` `[x]` checkboxes):** `Project / repo` (`[x]`), `Git branch` (`[ ]`), `Model / mode` (`[ ]`).
+    - `Esc` / `q` / `Ctrl+C` closes the modal.
+- **Agent Config Picker (`/:model`, `/:mode`, `/:thinking`, `/:effort`):**
   - `↑`/`k`, `↓`/`j`: Move selection.
   - `Tab` / `BackTab` / `d`: Toggle scope between `[This branch only]` and `[Default for new branches]`.
   - `Enter`: Apply config; `Esc` / `q` / `Ctrl+C`: Close.
-- **`Select Agent` Modal (`A` in `MANAGE`, `:agent`, or `/agent`):**
-  - Displays `Active: <provider> · Default: <provider>`, `● ready` / `not found` status with `(active)` / `(default)` / `(active, default)` tags, an `Install:` hint when an unavailable provider is highlighted, and sidebar/status-bar badges (`[<provider>]` in `ᛇ Grein` rows, `<provider> · <mode> · <model>` in the status bar).
+- **`Select Agent` Modal (`A` in `MANAGE`, `:agent`, or `/:agent`):**
+  - Displays `Active: <provider> · Default: <provider>`, `● ready` / `not found` status with `(active)` / `(default)` / `(active, default)` tags, an `Install:` hint when an unavailable provider is highlighted, and sidebar/status-bar badges (`[<provider>]` in `ᛇ Grein` rows, `<provider> · <mode> · <model> · <effort>` in the status bar).
   - `↑` / `k` (`K`) and `↓` / `j` (`J`): Move selection up / down.
   - `Home` / `End`: Jump to first / last provider.
   - `Enter`: Spawn a new sibling agent thread using the selected provider (inherits `cwd`, shares `parent_thread_id`, closes modal, and focuses `WRITE · AGENT`). Blocked with an install hint or `PATH` notice if the provider is `not found`.
@@ -307,19 +315,19 @@ Commands work both from Composer (`/command`) and the `MANAGE` Sidebar Command P
   - `d` (`D`): Set the selected provider as global default (persists `[ui].default_agent_provider` in `UserPrefsStore` `grein.db`; keeps modal open).
   - `Esc` / `q` (`Q`) / `Ctrl+C`: Close modal (`↑/↓/j/k Select · Enter New sibling · s Switch · d Default · Esc/q Close`).
 
-### Keymap Presets (`:keymap macos` / `:keymap standard`)
+### Two-Tier Keymap Profiles (`Settings` & `:keymap` / `/:keymap`)
 
-Use `:keymap <preset>` or `/keymap <preset>` (pass no arguments to view the active preset) to switch between `macos` and `standard`, persisted in SQLite (`grein.db`, `keybinding.preset`):
+Keymap profiles follow Grein's Two-Tier architecture (`KeymapProfileProvider` SPI with `MacOsKeymapProvider` and `LinuxKeymapProvider` leaf plugins):
 
-- **`macos` (aliases: `mac`, `leader`) — Default on macOS when `keybinding.preset` is unset:**
-  - Status bar and `?` Help modal show `Ctrl+G`-first hints (`Ctrl+G manage · Ctrl+G z sidebar · PgUp/PgDn scroll · Ctrl+G 1..9 root · /help`, plus `Ctrl+G Ctrl+P/N, [/]` in Help) without `Alt+` or `Shift+Arrow` clutter.
-  - **All `Alt+` and `Shift+Arrows` bindings stay active** whenever your terminal sends them, while `Ctrl+G` workflows work out of the box without changing macOS `Option`-key behavior—preserving Swedish/Nordic/European `Option` symbols (`@`, `[`, `]`, `{`, `}`, `\`, `|`, `~`).
-- **`standard` (aliases: `default`, `linux`) — Default on Linux/non-macOS when unset:**
-  - Status bar and `?` Help modal display `Alt+Z`, `Alt+K`/`Alt+J`, `Alt+H`/`Alt+L`, `Alt+1..9`, and `Shift+↑/↓/←/→` hints.
+- **Live `Keymap profile` in `Settings`:** Cycles **`Auto (<OS>)`** → **`macOS`** → **`Linux`** (persisted in `grein.db` under `ui.keymap_profile`), updating `app.keymap` immediately without restarting.
+- **Command Toggle (`:keymap <preset>` / `/:keymap <preset>`):** Pass no arguments to view the active preset, or pass `macos` (`mac`, `leader`) or `standard` (`default`, `linux`) to switch hints under `keybinding.preset`:
+  - **`macos` (`MacOsKeymapProvider` — Auto-selected on macOS):** Detailed hints (when `Compact hints` is off) and `?` Help modal emphasize `Ctrl+G`-first shortcuts (`Ctrl+G manage · Ctrl+G z sidebar · PgUp/PgDn scroll · Ctrl+G 1..9 root`, plus `Ctrl+G Ctrl+P/N, [/]` in Help) without `Alt+` or `Shift+Arrow` clutter. **All `Alt+` and `Shift+Arrows` bindings stay active** whenever your terminal sends them, while `Ctrl+G` workflows preserve Swedish/Nordic/European `Option` symbols (`@`, `[`, `]`, `{`, `}`, `\`, `|`, `~`).
+  - **`standard` (`LinuxKeymapProvider` — Auto-selected on Linux/non-macOS):** Detailed hints and `?` Help modal display `Alt+Z`, `Alt+K`/`Alt+J`, `Alt+H`/`Alt+L`, `Alt+1..9`, and `Shift+↑/↓/←/→` hints.
+  - When `Compact hints` is enabled (the default), the `WRITE` footer shows `<manage_key> manage · /:help` regardless of profile.
 
 ### Customizing Keybindings (`:bind`, `:unbind`, `grein.db`)
 
-Use `:bind <action> <chords>` or `/bind <action> <chords>` to bind one or more comma-separated chords (`KeyChord::parse`):
+Use `:bind <action> <chords>` or `/:bind <action> <chords>` to bind one or more comma-separated chords (`KeyChord::parse`):
 
 - **Modifiers:** `ctrl` (`control`, `c`), `alt` (`meta`, `opt`, `option`, `m`), `shift` (`s`) — combined with `+` (for example `ctrl+alt+p` or `ctrl++`).
 - **Special Keys:** `tab`, `backtab`, `enter` (`return`, `ret`), `esc` (`escape`), `space` (`spc`), `backspace` (`bs`), `delete` (`del`), `insert` (`ins`), `pageup` (`pgup`), `pagedown` (`pgdn`, `pgdown`), `home`, `end`, `up`, `down`, `left`, `right`, `f1`…`f12`, or any single character.
