@@ -466,3 +466,50 @@ fn test_merge_back_replaces_directory_with_file_and_file_with_directory() {
     );
     shadow_b.cleanup().expect("cleanup shadow_b");
 }
+
+#[test]
+fn test_shadow_create_in_base_rejects_path_traversal_thread_ids_without_deleting_dirs() {
+    let temp = tempdir().expect("failed to create temp dir");
+    let primary_dir = temp.path().join("primary");
+    fs::create_dir_all(&primary_dir).expect("create primary");
+    fs::write(primary_dir.join("file.txt"), "hello\n").expect("write primary file");
+
+    let shadow_base = temp.path().join("shadow_base");
+    let sibling_dir = shadow_base.join("sibling");
+    fs::create_dir_all(&sibling_dir).expect("create sibling dir");
+    fs::write(sibling_dir.join("keep.txt"), "sibling\n").expect("write sibling file");
+
+    let escape_dir = temp.path().join("escape");
+    fs::create_dir_all(&escape_dir).expect("create escape dir");
+    fs::write(escape_dir.join("keep.txt"), "outside\n").expect("write escape file");
+
+    for bad_id in ["", ".", "..", "a/b", "../escape", r"a\b", "bad\0id"] {
+        let err = match ShadowSnapshot::create_in_base(&primary_dir, &shadow_base, bad_id) {
+            Ok(_) => panic!("expected InvalidInput error for thread_id {bad_id:?}"),
+            Err(err) => err,
+        };
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::InvalidInput,
+            "expected InvalidInput for thread_id {bad_id:?}, got {err:?}"
+        );
+        assert!(
+            shadow_base.is_dir(),
+            "shadow_base must not be deleted for {bad_id:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(sibling_dir.join("keep.txt")).expect("sibling keep.txt intact"),
+            "sibling\n"
+        );
+        assert_eq!(
+            fs::read_to_string(escape_dir.join("keep.txt")).expect("escape keep.txt intact"),
+            "outside\n"
+        );
+    }
+
+    let create_err = match ShadowSnapshot::create(&primary_dir, "../escape") {
+        Ok(_) => panic!("expected InvalidInput error from ShadowSnapshot::create"),
+        Err(err) => err,
+    };
+    assert_eq!(create_err.kind(), std::io::ErrorKind::InvalidInput);
+}

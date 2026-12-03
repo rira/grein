@@ -28,6 +28,27 @@ pub fn detect_git_environment(path: impl AsRef<Path>) -> bool {
         .is_some_and(|out| out.trim() == "true")
 }
 
+fn validate_thread_id(thread_id: &str) -> std::io::Result<()> {
+    if thread_id.trim().is_empty()
+        || thread_id == "."
+        || thread_id == ".."
+        || thread_id.contains(['/', '\\', '\0'])
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid shadow thread_id: {thread_id:?}"),
+        ));
+    }
+    let mut components = Path::new(thread_id).components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(()),
+        _ => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid shadow thread_id: {thread_id:?}"),
+        )),
+    }
+}
+
 /// Manages an ephemeral snapshot directory in non-git environments.
 pub struct ShadowSnapshot {
     primary_path: PathBuf,
@@ -37,6 +58,7 @@ pub struct ShadowSnapshot {
 impl ShadowSnapshot {
     /// Creates an ephemeral shadow directory under the XDG cache shadow dir for `primary_dir`.
     pub fn create(primary_dir: impl AsRef<Path>, thread_id: &str) -> std::io::Result<Self> {
+        validate_thread_id(thread_id)?;
         let primary_ref = primary_dir.as_ref();
         let primary_canon =
             fs::canonicalize(primary_ref).unwrap_or_else(|_| primary_ref.to_path_buf());
@@ -50,6 +72,7 @@ impl ShadowSnapshot {
         shadow_base: impl AsRef<Path>,
         thread_id: &str,
     ) -> std::io::Result<Self> {
+        validate_thread_id(thread_id)?;
         let primary_path = primary_dir.as_ref().to_path_buf();
         let primary_canon =
             fs::canonicalize(&primary_path).unwrap_or_else(|_| primary_path.clone());
