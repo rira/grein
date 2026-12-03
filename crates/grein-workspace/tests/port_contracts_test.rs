@@ -479,3 +479,50 @@ fn assert_workspace_port_object_safety(
     _p: PathBuf,
 ) {
 }
+
+#[test]
+fn git_inspector_port_remote_org_repo_default_and_cli_impl() {
+    struct DefaultOnlyInspector;
+
+    impl GitInspectorPort for DefaultOnlyInspector {
+        fn resolve_primary_repo_root(&self, _path: &std::path::Path) -> Option<PathBuf> {
+            None
+        }
+
+        fn resolve_worktree_toplevel(&self, _path: &std::path::Path) -> Option<PathBuf> {
+            None
+        }
+
+        fn inspect_git_status(
+            &self,
+            _path: &std::path::Path,
+        ) -> Option<grein_workspace::git_status::RepoGitStatus> {
+            None
+        }
+
+        fn list_workspace_files(&self, _root: &std::path::Path, _max_entries: usize) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    let default_inspector: Arc<dyn GitInspectorPort> = Arc::new(DefaultOnlyInspector);
+    let repo = init_git_repo();
+    assert_eq!(default_inspector.remote_org_repo(repo.path()), None);
+
+    let cli_inspector: Arc<dyn GitInspectorPort> = Arc::new(GitCliInspector::new());
+    assert_eq!(cli_inspector.remote_org_repo(repo.path()), None);
+
+    let status = Command::new("git")
+        .args(["remote", "add", "origin", "https://github.com/grein-org/grein.git"])
+        .current_dir(repo.path())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .status()
+        .expect("add remote");
+    assert!(status.success());
+
+    assert_eq!(
+        cli_inspector.remote_org_repo(repo.path()).as_deref(),
+        Some("grein-org/grein")
+    );
+}

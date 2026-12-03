@@ -12,7 +12,7 @@ use grein_core::port::dto::{
 use crate::allocator::{ThreadId, WorkspaceError, WorktreeAllocator};
 use crate::diff::compute_directory_diff_with_excludes;
 use crate::files::list_workspace_files;
-use crate::git::{GitError, GitRepository};
+use crate::git::{inspect_git_remote_org_repo, GitError, GitRepository};
 use crate::git_status::{inspect_git_status, RepoGitStatus};
 use crate::pty_session::InteractivePtySession;
 use crate::shadow::{build_diff_exclude_paths, ShadowSnapshot};
@@ -390,6 +390,10 @@ pub trait GitInspectorPort: Send + Sync {
     fn inspect_git_status(&self, path: &Path) -> Option<RepoGitStatus>;
 
     fn list_workspace_files(&self, root: &Path, max_entries: usize) -> Vec<String>;
+
+    fn remote_org_repo(&self, _path: &Path) -> Option<String> {
+        None
+    }
 }
 
 /// CLI `git` implementation of [`GitInspectorPort`].
@@ -417,6 +421,10 @@ impl GitInspectorPort for GitCliInspector {
 
     fn list_workspace_files(&self, root: &Path, max_entries: usize) -> Vec<String> {
         list_workspace_files(root, max_entries)
+    }
+
+    fn remote_org_repo(&self, path: &Path) -> Option<String> {
+        inspect_git_remote_org_repo(path)
     }
 }
 
