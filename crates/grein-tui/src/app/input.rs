@@ -47,6 +47,16 @@ impl App {
         had_g_prefix: bool,
     ) -> Option<TreeAction> {
         self.sync_focus_in();
+        if self.active_is_group()
+            && matches!(
+                self.focused_pane,
+                FocusedPane::Composer | FocusedPane::Terminal
+            )
+        {
+            self.focused_pane = FocusedPane::Tree;
+            self.sidebar_hidden = false;
+            self.sync_focus_out();
+        }
         if self.focused_pane != FocusedPane::Tree
             || key.modifiers.intersects(UNSUPPORTED_KEY_MODIFIERS)
         {
@@ -54,10 +64,11 @@ impl App {
         }
 
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
         let no_ctrl_alt = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        if !(no_ctrl_alt && key.code == KeyCode::Char('z')) {
+        if !(!alt && matches!(key.code, KeyCode::Char('z' | 'Z'))) {
             self.sidebar_unhidden_by_manage = false;
         }
 
@@ -116,13 +127,22 @@ impl App {
             (KeyCode::Char('f'), _) if no_ctrl_alt => {
                 let (source_thread_id, _) = self.selected_tree_thread_info();
                 self.status_notice = None;
-                self.pending_actions.push_back(AppAction::ForkBranch {
-                    source_thread_id,
-                    title: None,
-                });
+                if self.is_group_thread(&source_thread_id) {
+                    self.pending_actions.push_back(AppAction::CreateAgentThread {
+                        title: None,
+                        cwd: None,
+                        parent_thread_id: Some(source_thread_id),
+                        agent_provider: None,
+                    });
+                } else {
+                    self.pending_actions.push_back(AppAction::ForkBranch {
+                        source_thread_id,
+                        title: None,
+                    });
+                }
                 None
             }
-            (KeyCode::Char('z'), _) if no_ctrl_alt => {
+            (KeyCode::Char('z' | 'Z'), _) if !alt => {
                 self.toggle_manage_zoom_from_z();
                 None
             }
@@ -134,11 +154,31 @@ impl App {
                 self.copy_transcript_content(CopyMode::LastReply);
                 None
             }
-            (KeyCode::Char('n'), _) if no_ctrl_alt => {
+            (KeyCode::Char('n' | 'a'), _) if no_ctrl_alt => {
+                let (sel_id, _) = self.selected_tree_thread_info();
                 self.status_notice = None;
-                self.pending_actions.push_back(AppAction::CreateRoot {
+                if self.is_group_thread(&sel_id) {
+                    self.pending_actions.push_back(AppAction::CreateAgentThread {
+                        title: None,
+                        cwd: None,
+                        parent_thread_id: Some(sel_id),
+                        agent_provider: None,
+                    });
+                } else {
+                    self.pending_actions.push_back(AppAction::CreateRoot {
+                        title: None,
+                        cwd: None,
+                    });
+                }
+                None
+            }
+            (KeyCode::Char('c'), _) if no_ctrl_alt => {
+                let (sel_id, _) = self.selected_tree_thread_info();
+                let parent_thread_id = self.is_group_thread(&sel_id).then_some(sel_id);
+                self.status_notice = None;
+                self.pending_actions.push_back(AppAction::CreateGroup {
                     title: None,
-                    cwd: None,
+                    parent_thread_id,
                 });
                 None
             }
@@ -153,9 +193,13 @@ impl App {
                 } else {
                     sel_id
                 };
-                self.status_notice = Some("Allocating worktree...".to_string());
-                self.pending_actions
-                    .push_back(AppAction::EnsureThreadWorktree { thread_id });
+                if self.is_group_thread(&thread_id) {
+                    self.status_notice = Some("Group folders do not use worktrees".to_string());
+                } else {
+                    self.status_notice = Some("Allocating worktree...".to_string());
+                    self.pending_actions
+                        .push_back(AppAction::EnsureThreadWorktree { thread_id });
+                }
                 None
             }
             (KeyCode::Char('s'), _) if no_ctrl_alt => {
@@ -216,6 +260,16 @@ impl App {
             return false;
         }
         self.sync_focus_in();
+        if self.active_is_group()
+            && matches!(
+                self.focused_pane,
+                FocusedPane::Composer | FocusedPane::Terminal
+            )
+        {
+            self.focused_pane = FocusedPane::Tree;
+            self.sidebar_hidden = false;
+            self.sync_focus_out();
+        }
 
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -488,7 +542,10 @@ impl App {
                     self.sidebar_unhidden_by_manage = false;
                     if self.select_root_by_index((c as u8 - b'0') as usize) {
                         self.sidebar_view = SidebarView::Grein;
-                        self.focused_pane = if self.active_is_terminal() {
+                        self.focused_pane = if self.active_is_group() {
+                            self.sidebar_hidden = false;
+                            FocusedPane::Tree
+                        } else if self.active_is_terminal() {
                             FocusedPane::Terminal
                         } else {
                             FocusedPane::Composer
@@ -563,7 +620,7 @@ impl App {
             }
 
             // Symmetric zoom toggle in MANAGE (both Grein and Worktrees)
-            if no_ctrl_alt && key.code == KeyCode::Char('z') {
+            if !alt && matches!(key.code, KeyCode::Char('z' | 'Z')) {
                 self.toggle_manage_zoom_from_z();
                 self.sync_focus_out();
                 return true;

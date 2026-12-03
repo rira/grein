@@ -218,10 +218,10 @@ fn test_golden_e2e_two_column_integration_and_multiline_sqlite() {
         screen.contains("ᛇ Grein") && screen.contains("Verify [2-col] slice"),
         "Tree pane must render thread context title"
     );
-    // Transcript pane assertions
+    // Agent pane assertions
     assert!(
-        screen.contains("Transcript") && screen.contains("Rendered 2-column layout cleanly"),
-        "Transcript pane must render markdown turns"
+        screen.contains(" ✦ ") && screen.contains("Rendered 2-column layout cleanly"),
+        "Agent pane must render Option 1 header and markdown turns"
     );
     assert!(
         !screen.contains("Blackboard"),

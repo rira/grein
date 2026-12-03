@@ -15,6 +15,9 @@ fn step_wrapped(pos: usize, len: usize, forward: bool) -> usize {
 impl App {
     pub(super) fn focus_tree(&mut self) {
         self.rename_prompt = None;
+        self.palette_active = false;
+        self.worktree_filter_active = false;
+        self.transcript_search.editing = false;
         self.composer_desired_col = None;
         self.pending_g_prefix = false;
         self.focused_pane = FocusedPane::Tree;
@@ -50,7 +53,16 @@ impl App {
     }
 
     pub(crate) fn sync_focus_for_active_thread(&mut self) {
-        if self.active_is_terminal() {
+        if self.active_is_group() {
+            if matches!(
+                self.focused_pane,
+                FocusedPane::Composer | FocusedPane::Terminal
+            ) {
+                self.focused_pane = FocusedPane::Tree;
+                self.sidebar_hidden = false;
+                self.sync_focus_out();
+            }
+        } else if self.active_is_terminal() {
             if matches!(
                 self.focused_pane,
                 FocusedPane::Composer | FocusedPane::Transcript
@@ -279,7 +291,9 @@ impl App {
     pub fn set_focus(&mut self, pane: impl Into<FocusedPane>) {
         self.pending_g_prefix = false;
         let pane = pane.into();
-        if pane == FocusedPane::Tree {
+        if pane == FocusedPane::Tree
+            || (self.active_is_group() && matches!(pane, FocusedPane::Composer | FocusedPane::Terminal))
+        {
             self.focus_tree();
         } else {
             self.rename_prompt = None;
@@ -297,7 +311,10 @@ impl App {
         self.rename_prompt = None;
         self.sidebar_unhidden_by_manage = false;
         let Some(idx) = self.tree.selected_index() else {
-            self.focused_pane = if self.active_is_terminal() {
+            self.focused_pane = if self.active_is_group() {
+                self.sidebar_hidden = false;
+                FocusedPane::Tree
+            } else if self.active_is_terminal() {
                 FocusedPane::Terminal
             } else {
                 FocusedPane::Composer
@@ -318,6 +335,18 @@ impl App {
                 Some(TreeAction::ActivateAnchor(id))
             }
             Some(crate::ui::tree::TreeNode::Thread(thread)) => {
+                if self.is_group_thread(&thread.id) {
+                    let was_active = thread.id == self.active_thread_id;
+                    if !was_active {
+                        self.switch_thread(&thread.id);
+                    } else if self.thread_has_children(&thread.id) {
+                        self.toggle_tree_fold(&thread.id);
+                    }
+                    self.focused_pane = FocusedPane::Tree;
+                    self.sidebar_hidden = false;
+                    self.sync_focus_out();
+                    return None;
+                }
                 if thread.id != self.active_thread_id {
                     self.switch_thread(&thread.id);
                 }
@@ -330,7 +359,10 @@ impl App {
                 None
             }
             None => {
-                self.focused_pane = if self.active_is_terminal() {
+                self.focused_pane = if self.active_is_group() {
+                    self.sidebar_hidden = false;
+                    FocusedPane::Tree
+                } else if self.active_is_terminal() {
                     FocusedPane::Terminal
                 } else {
                     FocusedPane::Composer
@@ -353,7 +385,9 @@ impl App {
             if self.sidebar_view == SidebarView::Worktrees {
                 self.worktree_filter_active = false;
                 self.sidebar_view = SidebarView::Grein;
-                self.focused_pane = if self.active_is_terminal() {
+                self.focused_pane = if self.active_is_group() {
+                    FocusedPane::Tree
+                } else if self.active_is_terminal() {
                     FocusedPane::Terminal
                 } else {
                     FocusedPane::Composer
@@ -362,6 +396,11 @@ impl App {
             } else {
                 let _ = self.activate_selected_tree_node();
             }
+        } else if self.active_is_group() {
+            self.sidebar_unhidden_by_manage = false;
+            self.sidebar_hidden = false;
+            self.focused_pane = FocusedPane::Tree;
+            self.sync_focus_out();
         } else if self.active_is_terminal() {
             self.sidebar_unhidden_by_manage = false;
             self.focused_pane = FocusedPane::Terminal;

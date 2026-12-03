@@ -71,8 +71,11 @@ impl App {
             .get(&self.active_thread_id)
             .map_or(0, Vec::len);
         let strip_h = crate::layout::subagent_strip_height(sub_count);
-        let (pane, _) = self.visible_right_pane_target();
-        let show_composer = !self.active_is_terminal() && pane == SelectionPane::Transcript;
+        let (pane, display_thread_id) = self.visible_right_pane_target();
+        let show_composer = !self.active_is_terminal()
+            && !self.active_is_group()
+            && !self.is_group_thread(&display_thread_id)
+            && pane == SelectionPane::Transcript;
         let mut layout = crate::render::compute_app_layout(self, area, strip_h, !show_composer);
         if show_composer && layout.composer_area.height > 0 {
             let composer_w = layout.composer_area.width.saturating_sub(2) as usize;
@@ -381,6 +384,10 @@ impl App {
 
     fn handle_right_pane_press(&mut self, pos: Position, right_inner: Rect) -> bool {
         let (pane, display_thread_id) = self.visible_right_pane_target();
+        if pane != SelectionPane::WorktreeDiff && self.is_group_thread(&display_thread_id) {
+            self.clear_pane_selection();
+            return true;
+        }
         if pane == SelectionPane::Terminal && display_thread_id == self.active_thread_id {
             self.set_focus(FocusedPane::Terminal);
         }
@@ -459,8 +466,15 @@ impl App {
                         .nth(row_idx)
                         .map(|(idx, _)| idx)
                     {
+                        let was_selected = self.tree.selected_index() == Some(node_idx);
                         self.tree.select_index(node_idx);
                         let (sel_id, _) = self.selected_tree_thread_info();
+                        if was_selected
+                            && self.is_group_thread(&sel_id)
+                            && self.thread_has_children(&sel_id)
+                        {
+                            self.toggle_tree_fold(&sel_id);
+                        }
                         self.maybe_request_pty_snapshot(&sel_id);
                     }
                 }
@@ -471,7 +485,7 @@ impl App {
         if let Some(composer_inner) = rects.composer_inner {
             if composer_inner.contains(pos) {
                 self.clear_pane_selection();
-                if !self.active_is_terminal() {
+                if !self.active_is_terminal() && !self.active_is_group() {
                     self.set_focus(FocusedPane::Composer);
                 }
                 return true;
@@ -489,7 +503,10 @@ impl App {
     }
 
     fn handle_middle_press(&mut self, pos: Position, rects: PaneRects) -> bool {
-        if rects.composer_inner.is_some_and(|r| r.contains(pos)) && !self.active_is_terminal() {
+        if rects.composer_inner.is_some_and(|r| r.contains(pos))
+            && !self.active_is_terminal()
+            && !self.active_is_group()
+        {
             self.set_focus(FocusedPane::Composer);
         } else if rects.right_inner.is_some_and(|r| r.contains(pos)) {
             let (pane, display_thread_id) = self.visible_right_pane_target();
@@ -524,6 +541,7 @@ impl App {
                             .map_or(0, Vec::len);
                         let strip_h = crate::layout::subagent_strip_height(sub_count);
                         let composer_hidden = self.active_is_terminal()
+                            || self.active_is_group()
                             || (self.focused_pane == FocusedPane::Tree
                                 && !self.sidebar_hidden
                                 && self.sidebar_view == SidebarView::Worktrees);
@@ -594,6 +612,9 @@ impl App {
         }
 
         let target_id = self.transcript_scroll_target_id();
+        if self.is_group_thread(&target_id) {
+            return true;
+        }
         if self.is_terminal_thread(&target_id) {
             self.pending_actions.push_back(AppAction::PtyScroll {
                 thread_id: target_id,

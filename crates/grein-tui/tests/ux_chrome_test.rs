@@ -914,7 +914,7 @@ fn test_live_branch_preview_and_rune_lore() {
     );
     assert!(initial_screen.contains("ᛉ Main"));
     assert!(initial_screen.contains("❯ main branch prompt"));
-    assert!(!initial_screen.contains("Transcript (Preview:"));
+    assert!(!initial_screen.contains("(Preview)"));
 
     // Focus left panel and move selection to Feature Alt -> live preview without switching
     app.set_focus(FocusedPane::Tree);
@@ -925,22 +925,23 @@ fn test_live_branch_preview_and_rune_lore() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let preview_screen = render_screen(&terminal);
     assert!(
-        preview_screen.contains("Transcript (Preview: Feature Alt)"),
-        "Expected preview title in Transcript:\n{preview_screen}"
+        preview_screen.contains("✦ Feature Alt (Preview)"),
+        "Expected preview title in agent pane:\n{preview_screen}"
     );
     assert!(
         preview_screen.contains("❯ feature preview prompt"),
         "Expected previewed branch prompt in Transcript:\n{preview_screen}"
     );
 
-    // Enter commits the branch swap, restores non-preview Transcript title, and focuses Composer
+    // Enter commits the branch swap, restores non-preview agent title, and focuses Composer
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(app.active_thread_id(), "t-alt");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let swapped_screen = render_screen(&terminal);
-    assert!(!swapped_screen.contains("Transcript (Preview:"));
+    assert!(!swapped_screen.contains("(Preview)"));
+    assert!(swapped_screen.contains("✦ "));
     assert!(swapped_screen.contains("❯ feature preview prompt"));
 }
 

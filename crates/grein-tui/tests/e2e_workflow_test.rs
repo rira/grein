@@ -2298,7 +2298,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
     let status_text = render_rect_to_string(&terminal, layout.status_bar_area);
 
     assert!(
-        transcript_text.contains("Transcript (Preview: Branch 1A)"),
+        transcript_text.contains("✦ Branch 1A (Preview)"),
         "Expected Tree preview of Branch 1A:\n{transcript_text}"
     );
     assert!(

@@ -148,6 +148,36 @@ impl App {
                     cwd: None,
                 });
             }
+            BindableAction::NewTerminal => {
+                if self.focused_pane == FocusedPane::Tree
+                    && self.sidebar_view == super::types::SidebarView::Worktrees
+                {
+                    if let Some(entry) = self.selected_worktree_entry() {
+                        self.dispatch_create_terminal(
+                            Some(self.active_thread_id.clone()),
+                            Some(entry.path),
+                        );
+                        self.sidebar_view = super::types::SidebarView::Grein;
+                        return;
+                    }
+                }
+                let parent_id = self.selected_or_active_thread_id();
+                let parent = (!parent_id.is_empty()).then_some(parent_id);
+                self.dispatch_create_terminal(parent, None);
+            }
+            BindableAction::NewRootTerminal => {
+                let cwd = if self.focused_pane == FocusedPane::Tree
+                    && self.sidebar_view == super::types::SidebarView::Worktrees
+                {
+                    self.selected_worktree_entry().map(|entry| {
+                        self.sidebar_view = super::types::SidebarView::Grein;
+                        entry.path
+                    })
+                } else {
+                    None
+                };
+                self.dispatch_create_terminal(None, cwd);
+            }
             BindableAction::ForkThread => {
                 let source_thread_id = self.selected_or_active_thread_id();
                 self.status_notice = None;
@@ -320,6 +350,21 @@ impl App {
                 self.status_notice = None;
                 self.pending_actions
                     .push_back(AppAction::CreateRoot { title, cwd: None });
+                true
+            }
+            "/group" | "/folder" => {
+                let title = (!rest.is_empty()).then(|| rest.to_string());
+                let target_id = if from_palette {
+                    self.selected_or_active_thread_id()
+                } else {
+                    self.active_thread_id.clone()
+                };
+                let parent_thread_id = self.is_group_thread(&target_id).then_some(target_id);
+                self.status_notice = None;
+                self.pending_actions.push_back(AppAction::CreateGroup {
+                    title,
+                    parent_thread_id,
+                });
                 true
             }
             "/rename" => {

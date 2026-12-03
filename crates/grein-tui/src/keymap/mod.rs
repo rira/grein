@@ -321,6 +321,8 @@ pub enum BindableAction {
     ToggleWorktrees,
     JumpTerminal,
     NewAgent,
+    NewTerminal,
+    NewRootTerminal,
     ForkThread,
     Worktree,
     CommandPalette,
@@ -350,6 +352,8 @@ impl BindableAction {
             Self::ToggleWorktrees,
             Self::JumpTerminal,
             Self::NewAgent,
+            Self::NewTerminal,
+            Self::NewRootTerminal,
             Self::ForkThread,
             Self::Worktree,
             Self::CommandPalette,
@@ -393,6 +397,8 @@ impl BindableAction {
             Self::ToggleWorktrees => "toggle_worktrees",
             Self::JumpTerminal => "jump_terminal",
             Self::NewAgent => "new_agent",
+            Self::NewTerminal => "new_terminal",
+            Self::NewRootTerminal => "new_root_terminal",
             Self::ForkThread => "fork_thread",
             Self::Worktree => "worktree",
             Self::CommandPalette => "command_palette",
@@ -422,6 +428,8 @@ impl BindableAction {
             Self::ToggleWorktrees => "Toggle Grein <-> Worktrees view",
             Self::JumpTerminal => "Open or jump to terminal",
             Self::NewAgent => "Create new root agent thread",
+            Self::NewTerminal => "Create new child shell terminal",
+            Self::NewRootTerminal => "Create new root shell terminal",
             Self::ForkThread => "Fork active thread",
             Self::Worktree => "Ensure thread worktree",
             Self::CommandPalette => "Open sidebar command palette",
@@ -454,6 +462,12 @@ impl BindableAction {
             "toggle_worktrees" | "worktrees" | "wt_view" => Some(Self::ToggleWorktrees),
             "jump_terminal" | "terminal" | "term" => Some(Self::JumpTerminal),
             "new_agent" | "create_root" | "new_root" | "new" => Some(Self::NewAgent),
+            "new_terminal" | "new_shell" | "child_terminal" | "child_shell" => {
+                Some(Self::NewTerminal)
+            }
+            "new_root_terminal" | "new_root_shell" | "root_terminal" | "root_shell" => {
+                Some(Self::NewRootTerminal)
+            }
             "fork_thread" | "fork" | "branch" => Some(Self::ForkThread),
             "worktree" | "ensure_worktree" | "wt" => Some(Self::Worktree),
             "command_palette" | "palette" | "cmd" => Some(Self::CommandPalette),

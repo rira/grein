@@ -250,6 +250,44 @@ fn dispatch_action(
                 }
             });
         }
+        AppAction::CreateGroup {
+            title,
+            parent_thread_id,
+        } => {
+            tokio::spawn(async move {
+                match engine
+                    .create_group(title.as_deref(), parent_thread_id.as_deref())
+                    .await
+                {
+                    Ok(thread) => {
+                        let optimistic = ThreadMeta {
+                            thread_id: thread.id.clone(),
+                            parent_thread_id,
+                            inherited_turn_count: 0,
+                            merged: false,
+                            kind: grein_core::ThreadKind::Group,
+                            cwd: None,
+                            git_branch: None,
+                            git_remote: None,
+                            git_dirty: 0,
+                            custom_name: thread.custom_name.clone(),
+                            agent_provider: None,
+                        };
+                        let _ =
+                            local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
+                        let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
+                            TuiEngineEvent::ThreadCreated { thread },
+                        ));
+                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Create group failed: {err}"
+                        )));
+                    }
+                }
+            });
+        }
         AppAction::SwitchThreadProvider {
             thread_id,
             provider,

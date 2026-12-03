@@ -156,7 +156,7 @@ fn test_dual_mode_layout_hides_composer_for_terminal_and_preserves_agent() {
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let agent_screen = render_screen(&terminal);
-    assert!(agent_screen.contains("Transcript"));
+    assert!(agent_screen.contains(" ✦ "));
     assert!(agent_screen.contains("Composer"));
 
     app.switch_thread("t-term");
@@ -176,7 +176,7 @@ fn test_dual_mode_layout_hides_composer_for_terminal_and_preserves_agent() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let back_to_agent = render_screen(&terminal);
     assert!(back_to_agent.contains("Composer"));
-    assert!(back_to_agent.contains("Transcript"));
+    assert!(back_to_agent.contains(" ✦ "));
 }
 
 #[test]

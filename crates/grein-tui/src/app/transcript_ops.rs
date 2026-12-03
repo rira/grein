@@ -102,6 +102,9 @@ impl App {
             return;
         }
         let target_id = self.transcript_scroll_target_id();
+        if self.is_group_thread(&target_id) {
+            return;
+        }
         if self.is_terminal_thread(&target_id) {
             let pty_step = if lines >= 15 { 10 } else { 5 };
             let delta = if forward { -pty_step } else { pty_step };
@@ -134,6 +137,10 @@ impl App {
 
     pub fn toggle_transcript_cards(&mut self) {
         let target_id = self.transcript_scroll_target_id();
+        if self.is_group_thread(&target_id) {
+            self.status_notice = Some("Group folders have no collapsible cards".to_string());
+            return;
+        }
         let mut cards_action: Option<bool> = None;
         if let Some(blocks) = self.thread_blocks.get_mut(&target_id) {
             let expanded = blocks.toggle_all_collapsible();
@@ -185,7 +192,9 @@ impl App {
             self.palette_active = false;
             self.rename_prompt = None;
             self.worktree_filter_active = false;
-            self.focused_pane = if self.active_is_terminal() {
+            self.focused_pane = if self.active_is_group() {
+                FocusedPane::Tree
+            } else if self.active_is_terminal() {
                 FocusedPane::Terminal
             } else {
                 FocusedPane::Composer
@@ -212,6 +221,10 @@ impl App {
 
     pub(crate) fn copy_transcript_content(&mut self, mode: CopyMode) {
         let target_id = self.transcript_scroll_target_id();
+        if self.is_group_thread(&target_id) {
+            self.status_notice = Some("Nothing to copy (group folder selected)".to_string());
+            return;
+        }
         if self.is_terminal_thread(&target_id) {
             let text_opt = self
                 .pty_screens
@@ -372,7 +385,7 @@ impl App {
 
     pub(super) fn recompute_transcript_search_and_scroll(&mut self) {
         let target_id = self.transcript_scroll_target_id();
-        if self.is_terminal_thread(&target_id) {
+        if self.is_terminal_thread(&target_id) || self.is_group_thread(&target_id) {
             self.transcript_search.recompute_matches(&[], None);
             return;
         }
@@ -387,7 +400,7 @@ impl App {
 
     pub(super) fn step_transcript_search(&mut self, next: bool) {
         let target_id = self.transcript_scroll_target_id();
-        if self.is_terminal_thread(&target_id) {
+        if self.is_terminal_thread(&target_id) || self.is_group_thread(&target_id) {
             return;
         }
         let width = self.current_transcript_inner_width();

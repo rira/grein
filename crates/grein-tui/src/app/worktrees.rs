@@ -608,6 +608,13 @@ impl App {
                 }
                 Some(WorktreeRow::Entry(entry)) => {
                     let active_id = self.active_thread_id.clone();
+                    if self.is_group_thread(&active_id) {
+                        self.status_notice = Some(
+                            "Group folders do not use worktrees — select an agent/shell, or press n/s/S"
+                                .to_string(),
+                        );
+                        return;
+                    }
                     self.status_notice = Some("Switching worktree...".to_string());
                     self.pending_actions
                         .push_back(AppAction::SwitchThreadWorktree {
@@ -643,8 +650,18 @@ impl App {
                     self.sidebar_view = SidebarView::Grein;
                 }
             }
+            (KeyCode::Char('S'), _) => {
+                if let Some(WorktreeRow::Entry(entry)) = selected_row {
+                    self.dispatch_create_terminal(None, Some(entry.path));
+                    self.sidebar_view = SidebarView::Grein;
+                }
+            }
             (KeyCode::Char('w'), _) => {
                 let thread_id = self.active_thread_id.clone();
+                if self.is_group_thread(&thread_id) {
+                    self.status_notice = Some("Group folders do not use worktrees".to_string());
+                    return;
+                }
                 self.status_notice = Some("Allocating worktree...".to_string());
                 self.pending_actions
                     .push_back(AppAction::EnsureThreadWorktree { thread_id });

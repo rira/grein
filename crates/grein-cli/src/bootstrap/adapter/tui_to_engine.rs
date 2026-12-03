@@ -480,6 +480,14 @@ where
             .await
     }
 
+    async fn create_group(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+    ) -> io::Result<HydratedThread> {
+        EngineClientPort::create_group(self, title, parent_thread_id).await
+    }
+
     async fn list_agent_providers(&self) -> io::Result<Vec<AgentProviderInfo>> {
         self.list_agent_providers_impl().await
     }

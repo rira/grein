@@ -271,6 +271,17 @@ pub trait TuiEnginePort: Send + Sync {
         self.create_root_in_cwd(title, cwd).await
     }
 
+    async fn create_group(
+        &self,
+        _title: Option<&str>,
+        _parent_thread_id: Option<&str>,
+    ) -> io::Result<HydratedThread> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "create_group not supported",
+        ))
+    }
+
     async fn fork_branch_with_provider(
         &self,
         source_thread_id: &str,

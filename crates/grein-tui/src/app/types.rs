@@ -354,6 +354,10 @@ pub enum AppAction {
         parent_thread_id: Option<String>,
         agent_provider: Option<String>,
     },
+    CreateGroup {
+        title: Option<String>,
+        parent_thread_id: Option<String>,
+    },
     SwitchThreadProvider {
         thread_id: String,
         provider: String,

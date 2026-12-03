@@ -165,8 +165,14 @@ impl App {
             self.status_notice = Some(unavailable_provider_notice(provider));
             return false;
         }
-        let parent_thread_id = self.effective_parent_id_for(target_thread_id);
-        let cwd = self.inherited_cwd_for(target_thread_id);
+        let (parent_thread_id, cwd) = if self.is_group_thread(target_thread_id) {
+            (Some(target_thread_id.to_string()), None)
+        } else {
+            (
+                self.effective_parent_id_for(target_thread_id),
+                self.inherited_cwd_for(target_thread_id),
+            )
+        };
         self.status_notice = None;
         self.pending_actions
             .push_back(AppAction::CreateAgentThread {
@@ -328,6 +334,11 @@ impl App {
                 if self.is_terminal_thread(&target_id) {
                     self.status_notice =
                         Some("Cannot switch agent provider on a shell thread".to_string());
+                    return;
+                }
+                if self.is_group_thread(&target_id) {
+                    self.status_notice =
+                        Some("Cannot switch agent provider on a group folder".to_string());
                     return;
                 }
                 self.agent_picker = None;

@@ -262,6 +262,16 @@ impl App {
         self.is_terminal_thread(&self.active_thread_id)
     }
 
+    pub fn is_group_thread(&self, thread_id: &str) -> bool {
+        self.thread_meta
+            .get(thread_id)
+            .is_some_and(|m| m.kind == grein_core::ThreadKind::Group)
+    }
+
+    pub fn active_is_group(&self) -> bool {
+        self.is_group_thread(&self.active_thread_id)
+    }
+
     pub fn terminal_exit_code(&self, thread_id: &str) -> Option<Option<i32>> {
         if let Some(&code) = self.pty_exit_codes.get(thread_id) {
             Some(code)
@@ -473,9 +483,18 @@ impl App {
         source_thread_id: String,
         summary: Option<String>,
     ) {
+        if self.is_group_thread(&source_thread_id) {
+            self.status_notice = Some("Cannot join a group folder".to_string());
+            return;
+        }
         let target_thread_id = self.resolve_merge_target(&source_thread_id);
         if target_thread_id.is_empty() {
             self.status_notice = Some("Cannot join a root context (no parent branch)".to_string());
+            return;
+        }
+        if self.is_group_thread(&target_thread_id) {
+            self.status_notice =
+                Some("Cannot join into a group folder (parent is a group)".to_string());
             return;
         }
         self.status_notice = None;

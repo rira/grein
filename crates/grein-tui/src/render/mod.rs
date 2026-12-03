@@ -2,6 +2,7 @@ mod agent_picker;
 mod checklist;
 mod chrome;
 mod composer;
+mod group_pane;
 mod help_modal;
 mod layout;
 mod modals;
@@ -42,6 +43,7 @@ use ratatui::Frame;
 use agent_picker::render_agent_picker_modal;
 use chrome::{render_status_bar, render_subagent_strip};
 use composer::render_composer_ghost_suffix;
+use group_pane::{format_agent_pane_title, render_group_pane};
 use help_modal::render_help_modal;
 use layout::{rounded_block, themed_border_style};
 use modals::{
@@ -211,7 +213,9 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         };
     let display_thread_id = preview.map(|(id, _)| id).unwrap_or(active_id);
     let display_is_terminal = state.is_terminal_thread(display_thread_id);
-    let show_composer = !active_is_terminal && !display_is_terminal && !showing_worktrees_diff;
+    let display_is_group = state.is_group_thread(display_thread_id);
+    let show_composer =
+        !active_is_terminal && !display_is_terminal && !display_is_group && !showing_worktrees_diff;
     let active_subagents: &[SubagentSnapshot] = state
         .thread_subagents
         .get(active_id)
@@ -289,6 +293,15 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
             terminal_focused,
         );
         terminal_inner_size = right_inner.map(|r| (r.height, r.width));
+    } else if display_is_group {
+        right_inner = render_group_pane(
+            f,
+            layout.transcript_area,
+            state,
+            display_thread_id,
+            preview.is_some(),
+            tree_focused,
+        );
     } else {
         let transcript_borders = if state.sidebar_hidden {
             Borders::TOP | Borders::BOTTOM
@@ -336,15 +349,8 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
             (vp.scroll_offset() as u16).min(max_scroll_u16)
         };
         transcript_scroll_y_usize = transcript_scroll_y as usize;
-        let transcript_title = match preview {
-            Some((_, title)) => {
-                format!(
-                    " Transcript (Preview: {}) ",
-                    state.display_title_for(display_thread_id, title)
-                )
-            }
-            None => " Transcript ".to_string(),
-        };
+        let transcript_title =
+            format_agent_pane_title(state, display_thread_id, preview.is_some());
         let mut transcript_block = Block::default()
             .title(transcript_title)
             .borders(transcript_borders)

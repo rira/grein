@@ -1,0 +1,267 @@
+use crate::app::{is_generic_agent_placeholder, shorten_terminal_cwd, AppState};
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::Frame;
+
+use super::layout::themed_border_style;
+
+pub(super) fn format_agent_pane_title(
+    state: &AppState,
+    display_thread_id: &str,
+    is_preview: bool,
+) -> String {
+    let raw_title = state
+        .threads
+        .iter()
+        .find(|t| t.id == display_thread_id)
+        .map(|t| t.title.as_str())
+        .unwrap_or("Agent");
+    let parts = state.display_parts_for_elided(display_thread_id, raw_title, false);
+    let meta = state.thread_meta.get(display_thread_id);
+    let remote = meta
+        .and_then(|m| m.git_remote.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let resolved_cwd = meta
+        .and_then(|m| m.cwd.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(shorten_terminal_cwd)
+        .or_else(|| {
+            let is_root = meta.is_none_or(|m| m.parent_thread_id.is_none());
+            if !is_preview && is_root {
+                std::env::current_dir()
+                    .ok()
+                    .map(|p| shorten_terminal_cwd(&p.to_string_lossy()))
+            } else {
+                None
+            }
+        });
+    let location = remote.or(resolved_cwd);
+
+    let label = match (parts.custom_name.as_deref(), location.as_deref()) {
+        (Some(name), Some(loc)) if loc != name => format!("[{name}] · {loc}"),
+        (Some(name), Some(_)) => format!("[{name}]"),
+        (Some(name), None)
+            if !is_generic_agent_placeholder(&parts.auto_label)
+                && !parts.auto_label.is_empty()
+                && parts.auto_label != name =>
+        {
+            format!("[{name}] · {}", parts.auto_label)
+        }
+        (Some(name), None) => format!("[{name}]"),
+        (None, Some(loc)) => loc.to_string(),
+        (None, None) => parts.auto_label,
+    };
+
+    if is_preview {
+        format!(" ✦ {label} (Preview) ")
+    } else {
+        format!(" ✦ {label} ")
+    }
+}
+
+pub(super) fn format_grein_sidebar_footer(state: &AppState) -> String {
+    let groups = state
+        .threads
+        .iter()
+        .filter(|t| state.is_group_thread(&t.id))
+        .count();
+    let shells = state
+        .threads
+        .iter()
+        .filter(|t| state.is_terminal_thread(&t.id))
+        .count();
+    let agents = state.threads.len().saturating_sub(shells + groups);
+    let agent_word = if agents == 1 { "agent" } else { "agents" };
+    let shell_word = if shells == 1 { "shell" } else { "shells" };
+    if groups > 0 {
+        let group_word = if groups == 1 { "group" } else { "groups" };
+        format!("{groups} {group_word} · {agents} {agent_word} · {shells} {shell_word}")
+    } else {
+        format!("{agents} {agent_word} · {shells} {shell_word}")
+    }
+}
+
+pub(super) fn render_group_pane(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    group_id: &str,
+    is_preview: bool,
+    focused: bool,
+) -> Option<Rect> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let theme = &state.theme_palette;
+    let borders = if state.sidebar_hidden {
+        Borders::TOP | Borders::BOTTOM
+    } else {
+        Borders::ALL
+    };
+    let raw_title = state
+        .threads
+        .iter()
+        .find(|t| t.id == group_id)
+        .map(|t| t.title.as_str())
+        .unwrap_or("Group");
+    let group_label = state.display_title_for(group_id, raw_title);
+    let title = if is_preview {
+        format!(" Group Overview: {group_label} (Preview) ")
+    } else {
+        format!(" Group Overview: {group_label} ")
+    };
+
+    let children: Vec<&crate::app::ThreadItem> = state
+        .threads
+        .iter()
+        .filter(|t| {
+            state
+                .thread_meta
+                .get(&t.id)
+                .and_then(|m| m.parent_thread_id.as_deref())
+                == Some(group_id)
+        })
+        .collect();
+    let mut child_groups = 0usize;
+    let mut child_shells = 0usize;
+    let mut child_agents = 0usize;
+    for child in &children {
+        if state.is_group_thread(&child.id) {
+            child_groups += 1;
+        } else if state.is_terminal_thread(&child.id) {
+            child_shells += 1;
+        } else {
+            child_agents += 1;
+        }
+    }
+
+    let agent_word = if child_agents == 1 { "agent" } else { "agents" };
+    let shell_word = if child_shells == 1 { "shell" } else { "shells" };
+    let mut summary_text = format!("{child_agents} {agent_word} · {child_shells} {shell_word}");
+    if child_groups > 0 {
+        let group_word = if child_groups == 1 { "group" } else { "groups" };
+        summary_text.push_str(&format!(" · {child_groups} {group_word}"));
+    }
+
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(" Group: ", Style::default().fg(theme.muted)),
+            Span::styled(
+                group_label,
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled(" Contains: ", Style::default().fg(theme.muted)),
+            Span::styled(summary_text, Style::default().fg(theme.text)),
+        ]),
+        Line::default(),
+        Line::from(Span::styled(
+            " Children:",
+            Style::default().fg(theme.muted).add_modifier(Modifier::BOLD),
+        )),
+    ];
+
+    if children.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "   (empty folder)",
+            Style::default().fg(theme.muted),
+        )));
+    } else {
+        for child in children {
+            let child_label = state.display_title_for(&child.id, &child.title);
+            if state.is_group_thread(&child.id) {
+                let arrow = if state.collapsed_threads.contains(&child.id) {
+                    "▸"
+                } else {
+                    "▾"
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(format!("   {arrow} "), Style::default().fg(theme.accent)),
+                    Span::styled(
+                        child_label,
+                        Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled("  [group]", Style::default().fg(theme.muted)),
+                ]));
+            } else if state.is_terminal_thread(&child.id) {
+                let (status_label, status_color) = match state.terminal_exit_code(&child.id) {
+                    Some(Some(0)) => ("✓ exit 0".to_string(), theme.muted),
+                    Some(Some(code)) => (format!("✗ exit {code}"), theme.error),
+                    Some(None) => ("✓ exited".to_string(), theme.muted),
+                    None => ("● live".to_string(), theme.success),
+                };
+                lines.push(Line::from(vec![
+                    Span::styled("   >_ ", Style::default().fg(theme.accent)),
+                    Span::styled(child_label, Style::default().fg(theme.text)),
+                    Span::styled(format!("  {status_label}"), Style::default().fg(status_color)),
+                ]));
+            } else {
+                let raw_status = state
+                    .thread_statuses
+                    .get(&child.id)
+                    .map(String::as_str)
+                    .unwrap_or("idle");
+                let (glyph, color) = match raw_status {
+                    "streaming" | "executing" | "thinking" => ("●", theme.warning),
+                    "permission" | "permission_required" | "error" => ("⚠", theme.error),
+                    _ => ("ᛉ", theme.success),
+                };
+                let mut spans = vec![
+                    Span::styled(format!("   {glyph} "), Style::default().fg(color)),
+                    Span::styled(child_label, Style::default().fg(theme.text)),
+                    Span::styled(format!("  {raw_status}"), Style::default().fg(color)),
+                ];
+                if let Some(provider) = state
+                    .thread_meta
+                    .get(&child.id)
+                    .and_then(|m| m.agent_provider.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    spans.push(Span::styled(
+                        format!(" [{provider}]"),
+                        Style::default().fg(theme.muted),
+                    ));
+                }
+                lines.push(Line::from(spans));
+            }
+        }
+    }
+
+    lines.push(Line::default());
+    lines.push(Line::from(Span::styled(
+        " Quick keys:",
+        Style::default().fg(theme.muted).add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(Span::styled(
+        "   [n]/[a] new child agent   [s] new child shell   [c] nested group",
+        Style::default().fg(theme.text),
+    )));
+    lines.push(Line::from(Span::styled(
+        "   [r] rename   [d] delete   [Space] fold/unfold   [Enter] toggle",
+        Style::default().fg(theme.muted),
+    )));
+
+    let mut block = Block::default()
+        .title(title)
+        .borders(borders)
+        .border_type(BorderType::Rounded)
+        .border_style(themed_border_style(theme, focused));
+    if theme.panel_bg != Color::Reset {
+        block = block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
+    }
+    let inner = block.inner(area);
+    let widget = Paragraph::new(lines)
+        .block(block)
+        .wrap(Wrap { trim: false });
+    f.render_widget(widget, area);
+    (inner.width > 0 && inner.height > 0).then_some(inner)
+}

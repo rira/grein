@@ -63,8 +63,9 @@ fn render_thread_row(
 ) -> Line<'static> {
     let theme = &state.theme_palette;
     let is_active = id == state.active_thread_id;
-    let is_merged = state.thread_meta.get(id).is_some_and(|m| m.merged);
-    let is_terminal = state.is_terminal_thread(id);
+    let is_group = state.is_group_thread(id);
+    let is_merged = !is_group && state.thread_meta.get(id).is_some_and(|m| m.merged);
+    let is_terminal = !is_group && state.is_terminal_thread(id);
     let exit_code_opt = state.terminal_exit_code(id);
     let parts = state.display_parts_for_elided(id, title, elide_sidebar);
     let root_badge = if depth == 0 {
@@ -74,7 +75,14 @@ fn render_thread_row(
     } else {
         None
     };
-    let glyph_opt = if is_terminal {
+    let glyph_opt = if is_group {
+        let arrow = if state.collapsed_threads.contains(id) {
+            "▸"
+        } else {
+            "▾"
+        };
+        Some((arrow, theme.accent))
+    } else if is_terminal {
         let color = match exit_code_opt {
             Some(Some(c)) if c != 0 => theme.error,
             Some(_) => theme.muted,
@@ -96,9 +104,13 @@ fn render_thread_row(
         };
         (label, color)
     });
-    let fold_prefix = if hidden_descendants > 0 { "▸ " } else { "" };
+    let fold_prefix = if !is_group && hidden_descendants > 0 {
+        "▸ "
+    } else {
+        ""
+    };
     let fold_badge = (hidden_descendants > 0).then(|| format!(" (+{hidden_descendants})"));
-    let provider_badge = (!is_terminal)
+    let provider_badge = (!is_terminal && !is_group)
         .then(|| {
             state
                 .thread_meta
@@ -141,7 +153,7 @@ fn render_thread_row(
         }
         if let Some(name) = parts.custom_name {
             spans.push(Span::styled(format!("[{name}]"), sel_title));
-            if is_terminal || !is_generic_agent_placeholder(&parts.auto_label) {
+            if is_terminal || (!is_group && !is_generic_agent_placeholder(&parts.auto_label)) {
                 spans.push(Span::styled(format!(" {}", parts.auto_label), sel_muted));
             }
         } else {
@@ -194,7 +206,7 @@ fn render_thread_row(
         }
         if let Some(name) = parts.custom_name {
             spans.push(Span::styled(format!("[{name}]"), title_style));
-            if is_terminal || !is_generic_agent_placeholder(&parts.auto_label) {
+            if is_terminal || (!is_group && !is_generic_agent_placeholder(&parts.auto_label)) {
                 spans.push(Span::styled(format!(" {}", parts.auto_label), muted_style));
             }
         } else {
@@ -508,15 +520,7 @@ fn render_sidebar_bottom_panel(
 
     let footer_text = match state.sidebar_view {
         SidebarView::Grein => {
-            let shells = state
-                .threads
-                .iter()
-                .filter(|t| state.is_terminal_thread(&t.id))
-                .count();
-            let agents = state.threads.len().saturating_sub(shells);
-            let agent_word = if agents == 1 { "agent" } else { "agents" };
-            let shell_word = if shells == 1 { "shell" } else { "shells" };
-            let text = format!("{agents} {agent_word} · {shells} {shell_word}");
+            let text = super::group_pane::format_grein_sidebar_footer(state);
             truncate_single_line(&text, inner.width as usize)
         }
         SidebarView::Worktrees => {
