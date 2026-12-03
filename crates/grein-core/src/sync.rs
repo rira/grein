@@ -74,7 +74,10 @@ impl ContextPayload {
             &[]
         };
 
-        let full_history = format_history_sections(trunk_nodes, branch_nodes);
+        let trunk_entries: Vec<String> = trunk_nodes.iter().map(format_node_entry).collect();
+        let branch_entries: Vec<String> = branch_nodes.iter().map(format_node_entry).collect();
+
+        let full_history = format_history_sections_from_entries(&trunk_entries, &branch_entries);
         let full = join_preserved_and_history(&preserved, &full_history);
 
         if max_chars == 0 || full.chars().count() <= max_chars {
@@ -92,37 +95,56 @@ impl ContextPayload {
             max_chars - needed_with_sep
         };
 
-        let mut trunk_slice = trunk_nodes;
-        let mut branch_slice = branch_nodes;
+        let trunk_chars: Vec<usize> = trunk_entries.iter().map(|s| s.chars().count()).collect();
+        let branch_chars: Vec<usize> = branch_entries.iter().map(|s| s.chars().count()).collect();
+        let mut trunk_sum: usize = trunk_chars.iter().sum();
+        let mut branch_sum: usize = branch_chars.iter().sum();
+        let mut trunk_start = 0;
+        let mut branch_start = 0;
 
-        while !trunk_slice.is_empty()
-            && !(trunk_slice.len() == 1 && branch_slice.is_empty())
-            && format_history_sections(trunk_slice, branch_slice)
-                .chars()
-                .count()
-                > history_budget
+        while trunk_start < trunk_entries.len()
+            && !(trunk_entries.len() - trunk_start == 1 && branch_entries.is_empty())
+            && history_char_count(
+                trunk_sum,
+                trunk_entries.len() - trunk_start,
+                branch_sum,
+                branch_entries.len() - branch_start,
+            ) > history_budget
         {
-            trunk_slice = &trunk_slice[1..];
+            trunk_sum -= trunk_chars[trunk_start];
+            trunk_start += 1;
         }
 
-        while branch_slice.len() > 1
-            && format_history_sections(trunk_slice, branch_slice)
-                .chars()
-                .count()
-                > history_budget
+        while branch_entries.len() - branch_start > 1
+            && history_char_count(
+                trunk_sum,
+                trunk_entries.len() - trunk_start,
+                branch_sum,
+                branch_entries.len() - branch_start,
+            ) > history_budget
         {
-            branch_slice = &branch_slice[1..];
+            branch_sum -= branch_chars[branch_start];
+            branch_start += 1;
         }
 
-        let trimmed_history = format_history_sections(trunk_slice, branch_slice);
-        if trimmed_history.chars().count() <= history_budget {
+        let trimmed_chars = history_char_count(
+            trunk_sum,
+            trunk_entries.len() - trunk_start,
+            branch_sum,
+            branch_entries.len() - branch_start,
+        );
+        if trimmed_chars <= history_budget {
+            let trimmed_history = format_history_sections_from_entries(
+                &trunk_entries[trunk_start..],
+                &branch_entries[branch_start..],
+            );
             return join_preserved_and_history(&preserved, &trimmed_history);
         }
 
-        let single_section_trimmed = if let Some(node) = branch_slice.first() {
-            trim_single_node_section("# Branch History\n", node, history_budget)
-        } else if let Some(node) = trunk_slice.first() {
-            trim_single_node_section("# Ancestor Conversation Trunk\n", node, history_budget)
+        let single_section_trimmed = if let Some(node) = branch_nodes.get(branch_start) {
+            trim_single_node_section(BRANCH_HEADER, node, history_budget)
+        } else if let Some(node) = trunk_nodes.get(trunk_start) {
+            trim_single_node_section(TRUNK_HEADER, node, history_budget)
         } else {
             String::new()
         };
@@ -139,27 +161,44 @@ impl ContextPayload {
     }
 }
 
+const TRUNK_HEADER: &str = "# Ancestor Conversation Trunk\n";
+const BRANCH_HEADER: &str = "# Branch History\n";
+
 fn format_node_entry(node: &ConversationNode) -> String {
     format!("[{}]\n{}", node.role, node.content)
 }
 
-fn format_history_sections(
-    trunk_nodes: &[ConversationNode],
-    branch_nodes: &[ConversationNode],
+fn format_history_sections_from_entries(
+    trunk_entries: &[String],
+    branch_entries: &[String],
 ) -> String {
     let mut parts = Vec::new();
-    if !trunk_nodes.is_empty() {
-        let entries: Vec<String> = trunk_nodes.iter().map(format_node_entry).collect();
-        parts.push(format!(
-            "# Ancestor Conversation Trunk\n{}",
-            entries.join("\n\n")
-        ));
+    if !trunk_entries.is_empty() {
+        parts.push(format!("{TRUNK_HEADER}{}", trunk_entries.join("\n\n")));
     }
-    if !branch_nodes.is_empty() {
-        let entries: Vec<String> = branch_nodes.iter().map(format_node_entry).collect();
-        parts.push(format!("# Branch History\n{}", entries.join("\n\n")));
+    if !branch_entries.is_empty() {
+        parts.push(format!("{BRANCH_HEADER}{}", branch_entries.join("\n\n")));
     }
     parts.join("\n\n")
+}
+
+fn history_char_count(
+    trunk_sum: usize,
+    trunk_len: usize,
+    branch_sum: usize,
+    branch_len: usize,
+) -> usize {
+    let mut total = 0;
+    if trunk_len > 0 {
+        total += TRUNK_HEADER.chars().count() + trunk_sum + 2 * (trunk_len - 1);
+    }
+    if branch_len > 0 {
+        if trunk_len > 0 {
+            total += 2;
+        }
+        total += BRANCH_HEADER.chars().count() + branch_sum + 2 * (branch_len - 1);
+    }
+    total
 }
 
 fn join_preserved_and_history(preserved: &str, history: &str) -> String {
@@ -180,14 +219,11 @@ fn tail_chars_with_boundary(s: &str, max_chars: usize) -> &str {
         return s;
     }
     let skip = total_chars - max_chars;
-    let mut start = s
+    let start = s
         .char_indices()
         .nth(skip)
         .map(|(idx, _)| idx)
         .unwrap_or(s.len());
-    while start < s.len() && !s.is_char_boundary(start) {
-        start += 1;
-    }
     &s[start..]
 }
 
@@ -318,9 +354,7 @@ pub fn import_thread_knowledge(
         topic = %import.topic,
         "Importing synthesized knowledge turn into target thread"
     );
-    let mut node = import.to_conversation_node(parent_node_id);
-    node.content = import.to_turn_content();
-    Ok(node)
+    Ok(import.to_conversation_node(parent_node_id))
 }
 
 /// Thread merge synthesizer: produces a permanent 2-3 line decision landmark

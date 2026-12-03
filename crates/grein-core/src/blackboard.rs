@@ -2,6 +2,7 @@ use crate::error::CoreError;
 pub use crate::model::BlackboardEntryId;
 use crate::model::{AuthorRole, ConversationNode, NodeId, ThreadId};
 use serde::{Deserialize, Serialize};
+use std::fmt::Write;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -257,60 +258,60 @@ impl Blackboard {
         ));
     }
 
+    fn push_markdown_section(
+        &self,
+        md: &mut String,
+        kind: BlackboardEntryKind,
+        heading: &str,
+        mut format_entry: impl FnMut(&mut String, &BlackboardEntry),
+    ) {
+        let mut entries = self.entries.iter().filter(|e| e.kind == kind).peekable();
+        if entries.peek().is_none() {
+            return;
+        }
+        if !md.is_empty() {
+            md.push('\n');
+        }
+        md.push_str(heading);
+        md.push('\n');
+        for entry in entries {
+            format_entry(md, entry);
+        }
+    }
+
     pub fn to_markdown(&self) -> String {
         let mut md = String::new();
+        let write_kv = |out: &mut String, entry: &BlackboardEntry| {
+            let _ = writeln!(out, "- **{}**: {}", entry.key, entry.value);
+        };
 
-        let decisions = self.find_by_kind(BlackboardEntryKind::Decision);
-        if !decisions.is_empty() {
-            md.push_str("## Active Architectural Decisions\n");
-            for d in decisions {
-                md.push_str(&format!("- **{}**: {}\n", d.key, d.value));
-            }
-        }
-
-        let invariants = self.find_by_kind(BlackboardEntryKind::Invariant);
-        if !invariants.is_empty() {
-            if !md.is_empty() {
-                md.push('\n');
-            }
-            md.push_str("## Established Domain Invariants\n");
-            for inv in invariants {
-                md.push_str(&format!("- **{}**: {}\n", inv.key, inv.value));
-            }
-        }
-
-        let ports = self.find_by_kind(BlackboardEntryKind::PortMapping);
-        if !ports.is_empty() {
-            if !md.is_empty() {
-                md.push('\n');
-            }
-            md.push_str("## Port Mappings\n");
-            for p in ports {
-                md.push_str(&format!("- **{}**: {}\n", p.key, p.value));
-            }
-        }
-
-        let active_files = self.find_by_kind(BlackboardEntryKind::ActiveFile);
-        if !active_files.is_empty() {
-            if !md.is_empty() {
-                md.push('\n');
-            }
-            md.push_str("## Active Files Registry\n");
-            for f in active_files {
-                md.push_str(&format!("- `{}`\n", f.value));
-            }
-        }
-
-        let notes = self.find_by_kind(BlackboardEntryKind::Note);
-        if !notes.is_empty() {
-            if !md.is_empty() {
-                md.push('\n');
-            }
-            md.push_str("## Notes\n");
-            for n in notes {
-                md.push_str(&format!("- **{}**: {}\n", n.key, n.value));
-            }
-        }
+        self.push_markdown_section(
+            &mut md,
+            BlackboardEntryKind::Decision,
+            "## Active Architectural Decisions",
+            write_kv,
+        );
+        self.push_markdown_section(
+            &mut md,
+            BlackboardEntryKind::Invariant,
+            "## Established Domain Invariants",
+            write_kv,
+        );
+        self.push_markdown_section(
+            &mut md,
+            BlackboardEntryKind::PortMapping,
+            "## Port Mappings",
+            write_kv,
+        );
+        self.push_markdown_section(
+            &mut md,
+            BlackboardEntryKind::ActiveFile,
+            "## Active Files Registry",
+            |out, entry| {
+                let _ = writeln!(out, "- `{}`", entry.value);
+            },
+        );
+        self.push_markdown_section(&mut md, BlackboardEntryKind::Note, "## Notes", write_kv);
 
         if !self.scratchpad.content().is_empty() {
             if !md.is_empty() {

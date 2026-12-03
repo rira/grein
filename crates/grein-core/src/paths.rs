@@ -5,7 +5,7 @@ const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
 const MAX_SLUG_LEN: usize = 32;
 const MAX_RUNTIME_TAG_LEN: usize = 12;
 
-fn non_empty_trimmed(val: Option<&str>) -> Option<&str> {
+pub(crate) fn non_empty_trimmed(val: Option<&str>) -> Option<&str> {
     val.map(str::trim).filter(|s| !s.is_empty())
 }
 
@@ -92,6 +92,25 @@ impl WorkspaceKey {
     }
 }
 
+pub(crate) fn xdg_base_from_env(
+    grein_override: &str,
+    xdg_var: &str,
+    home_var: &str,
+    xdg_subpath: &[&str],
+    temp_fallback: &str,
+) -> PathBuf {
+    let grein_val = std::env::var(grein_override).ok();
+    let xdg_val = std::env::var(xdg_var).ok();
+    let home_val = std::env::var(home_var).ok();
+    resolve_xdg_base(
+        grein_val.as_deref(),
+        xdg_val.as_deref(),
+        home_val.as_deref(),
+        xdg_subpath,
+        temp_fallback,
+    )
+}
+
 pub fn resolve_state_base_from_env(
     grein_state: Option<&str>,
     xdg_state: Option<&str>,
@@ -107,13 +126,12 @@ pub fn resolve_state_base_from_env(
 }
 
 pub fn state_base_dir() -> PathBuf {
-    let grein_state = std::env::var("GREIN_STATE_DIR").ok();
-    let xdg_state = std::env::var("XDG_STATE_HOME").ok();
-    let home = std::env::var("HOME").ok();
-    resolve_state_base_from_env(
-        grein_state.as_deref(),
-        xdg_state.as_deref(),
-        home.as_deref(),
+    xdg_base_from_env(
+        "GREIN_STATE_DIR",
+        "XDG_STATE_HOME",
+        "HOME",
+        &[".local", "state"],
+        "grein-state",
     )
 }
 
@@ -171,10 +189,13 @@ pub fn resolve_data_base_from_env(
 }
 
 pub fn data_base_dir() -> PathBuf {
-    let grein_data = std::env::var("GREIN_DATA_DIR").ok();
-    let xdg_data = std::env::var("XDG_DATA_HOME").ok();
-    let home = std::env::var("HOME").ok();
-    resolve_data_base_from_env(grein_data.as_deref(), xdg_data.as_deref(), home.as_deref())
+    xdg_base_from_env(
+        "GREIN_DATA_DIR",
+        "XDG_DATA_HOME",
+        "HOME",
+        &[".local", "share"],
+        "grein-data",
+    )
 }
 
 pub fn resolve_cache_base_from_env(
@@ -186,13 +207,12 @@ pub fn resolve_cache_base_from_env(
 }
 
 pub fn cache_base_dir() -> PathBuf {
-    let grein_cache = std::env::var("GREIN_CACHE_DIR").ok();
-    let xdg_cache = std::env::var("XDG_CACHE_HOME").ok();
-    let home = std::env::var("HOME").ok();
-    resolve_cache_base_from_env(
-        grein_cache.as_deref(),
-        xdg_cache.as_deref(),
-        home.as_deref(),
+    xdg_base_from_env(
+        "GREIN_CACHE_DIR",
+        "XDG_CACHE_HOME",
+        "HOME",
+        &[".cache"],
+        "grein-cache",
     )
 }
 

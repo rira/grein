@@ -3,6 +3,7 @@ use super::{
     SETTINGS_VERSION, THEME_NAMESPACE,
 };
 use crate::error::{CoreError, Result};
+use crate::paths::non_empty_trimmed;
 use crate::port::outbound::PreferenceRepository;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::BTreeMap;
@@ -12,10 +13,6 @@ use std::sync::{Mutex, MutexGuard};
 const KEYBINDING_NAMESPACE: &str = "keybinding";
 const THEME_NAME_KEY: &str = "name";
 const UI_NAMESPACE: &str = "ui";
-
-fn non_empty_trimmed(val: Option<&str>) -> Option<&str> {
-    val.map(str::trim).filter(|s| !s.is_empty())
-}
 
 pub fn resolve_prefs_db_path_from_env(
     config_db: Option<&str>,

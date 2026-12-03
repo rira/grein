@@ -31,17 +31,35 @@ fn node_from_row(row: &rusqlite::Row<'_>) -> Result<ConversationNode> {
     })
 }
 
-fn anchor_from_row(row: &rusqlite::Row<'_>) -> std::result::Result<Anchor, rusqlite::Error> {
-    let level: u8 = row.get(0)?;
-    let title: String = row.get(1)?;
-    let slug: String = row.get(2)?;
-    let line_number: i64 = row.get(3)?;
+fn anchor_from_row_at(
+    row: &rusqlite::Row<'_>,
+    offset: usize,
+) -> std::result::Result<Anchor, rusqlite::Error> {
+    let level: u8 = row.get(offset)?;
+    let title: String = row.get(offset + 1)?;
+    let slug: String = row.get(offset + 2)?;
+    let line_number: i64 = row.get(offset + 3)?;
     Ok(Anchor {
         level,
         title,
         slug,
         line_number: usize::try_from(line_number).unwrap_or(0),
     })
+}
+
+fn anchor_from_row(row: &rusqlite::Row<'_>) -> std::result::Result<Anchor, rusqlite::Error> {
+    anchor_from_row_at(row, 0)
+}
+
+fn query_node_with_stmt(
+    stmt: &mut rusqlite::Statement<'_>,
+    id: &Uuid,
+) -> Result<Option<ConversationNode>> {
+    let mut rows = stmt.query(params![id.to_string()])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(node_from_row(row)?)),
+        None => Ok(None),
+    }
 }
 
 impl SqliteStorage {
@@ -86,19 +104,7 @@ impl SqliteStorage {
         while let Some(row) = rows.next()? {
             let id_str: String = row.get(0)?;
             let anchor_id = AnchorId(parse_uuid(0, &id_str)?);
-            let level: u8 = row.get(1)?;
-            let title: String = row.get(2)?;
-            let slug: String = row.get(3)?;
-            let line_number: i64 = row.get(4)?;
-            anchors.push((
-                anchor_id,
-                Anchor {
-                    level,
-                    title,
-                    slug,
-                    line_number: usize::try_from(line_number).unwrap_or(0),
-                },
-            ));
+            anchors.push((anchor_id, anchor_from_row_at(row, 1)?));
         }
         Ok(anchors)
     }
@@ -169,16 +175,10 @@ impl SqliteStorage {
     }
 
     pub fn get_node<B: Borrow<Uuid>>(&self, id: B) -> Result<Option<ConversationNode>> {
-        let id_ref = id.borrow();
         let conn = self.lock()?;
         let mut stmt =
             conn.prepare("SELECT id, parent_id, role, content FROM nodes WHERE id = ?1")?;
-        let mut rows = stmt.query(params![id_ref.to_string()])?;
-
-        match rows.next()? {
-            Some(row) => Ok(Some(node_from_row(row)?)),
-            None => Ok(None),
-        }
+        query_node_with_stmt(&mut stmt, id.borrow())
     }
 
     pub fn get_children<B: Borrow<Uuid>>(&self, parent_id: B) -> Result<Vec<ConversationNode>> {
@@ -252,11 +252,14 @@ impl SqliteStorage {
     }
 
     pub fn get_trunk_path<B: Borrow<Uuid>>(&self, leaf_id: B) -> Result<Vec<ConversationNode>> {
+        let conn = self.lock()?;
+        let mut stmt =
+            conn.prepare("SELECT id, parent_id, role, content FROM nodes WHERE id = ?1")?;
         let mut path = Vec::new();
         let mut current_id = *leaf_id.borrow();
         let mut visited = HashSet::new();
 
-        while let Some(node) = self.get_node(current_id)? {
+        while let Some(node) = query_node_with_stmt(&mut stmt, &current_id)? {
             if !visited.insert(node.id.0) {
                 return Err(CoreError::CycleDetected(format!(
                     "cycle detected at node {}",

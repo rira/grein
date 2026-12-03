@@ -173,7 +173,7 @@ impl SqliteStorage {
 
     fn update_thread_field<P: rusqlite::ToSql>(
         &self,
-        thread_id: &ThreadId,
+        thread_id: &Uuid,
         sql: &str,
         value: P,
     ) -> Result<()> {
@@ -187,7 +187,7 @@ impl SqliteStorage {
 
     pub fn update_thread_title(&self, thread_id: &ThreadId, title: &str) -> Result<()> {
         self.update_thread_field(
-            thread_id,
+            &thread_id.0,
             "UPDATE threads SET title = ?1 WHERE id = ?2",
             title,
         )
@@ -199,7 +199,7 @@ impl SqliteStorage {
         session_id: Option<&str>,
     ) -> Result<()> {
         self.update_thread_field(
-            thread_id,
+            &thread_id.0,
             "UPDATE threads SET acp_session_id = ?1 WHERE id = ?2",
             session_id,
         )
@@ -208,14 +208,18 @@ impl SqliteStorage {
     pub fn mark_thread_merged(&self, thread_id: &ThreadId, merged: bool) -> Result<()> {
         let merged_flag = i64::from(merged);
         self.update_thread_field(
-            thread_id,
+            &thread_id.0,
             "UPDATE threads SET merged = ?1 WHERE id = ?2",
             merged_flag,
         )
     }
 
     pub fn update_thread_cwd(&self, thread_id: &ThreadId, cwd: Option<&str>) -> Result<()> {
-        self.update_thread_field(thread_id, "UPDATE threads SET cwd = ?1 WHERE id = ?2", cwd)
+        self.update_thread_field(
+            &thread_id.0,
+            "UPDATE threads SET cwd = ?1 WHERE id = ?2",
+            cwd,
+        )
     }
 
     pub fn update_thread_custom_name(
@@ -224,7 +228,7 @@ impl SqliteStorage {
         custom_name: Option<&str>,
     ) -> Result<()> {
         self.update_thread_field(
-            thread_id,
+            &thread_id.0,
             "UPDATE threads SET custom_name = ?1 WHERE id = ?2",
             custom_name,
         )
@@ -236,7 +240,7 @@ impl SqliteStorage {
         provider: Option<&str>,
     ) -> Result<()> {
         self.update_thread_field(
-            thread_id,
+            &thread_id.0,
             "UPDATE threads SET agent_provider = ?1 WHERE id = ?2",
             provider,
         )
@@ -325,21 +329,13 @@ impl SqliteStorage {
         thread_id: B,
         status: ThreadStatus,
     ) -> Result<()> {
-        let t_ref = thread_id.borrow();
-        let mut conn = self.lock()?;
         let status_str = serde_json::to_string(&status)?;
         let status_trimmed = status_str.trim_matches('"');
-
-        let tx = conn.transaction()?;
-        let rows = tx.execute(
+        self.update_thread_field(
+            thread_id.borrow(),
             "UPDATE threads SET status = ?1 WHERE id = ?2",
-            params![status_trimmed, t_ref.to_string()],
-        )?;
-        if rows == 0 {
-            return Err(CoreError::ThreadNotFound(t_ref.to_string()));
-        }
-        tx.commit()?;
-        Ok(())
+            status_trimmed,
+        )
     }
 
     pub fn update_thread_state<B: Borrow<Uuid>>(
