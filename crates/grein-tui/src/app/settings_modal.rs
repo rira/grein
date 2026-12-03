@@ -112,12 +112,17 @@ impl App {
             if preset == picker.original_preset {
                 self.recompute_theme_palette();
             } else {
+                let cleared_tokens: Vec<String> = self.theme_overrides.keys().cloned().collect();
                 self.theme_overrides.clear();
                 self.theme_palette = ThemePalette::from_preset(preset);
                 self.pending_actions
                     .push_back(AppAction::SaveThemePreference {
                         theme: preset.as_str().to_string(),
                     });
+                for token in cleared_tokens {
+                    self.pending_actions
+                        .push_back(AppAction::SaveThemeColorOverride { token, value: None });
+                }
             }
             self.status_notice = Some(format!("Theme: {}", preset.display_name()));
         }

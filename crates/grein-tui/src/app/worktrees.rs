@@ -634,7 +634,9 @@ impl App {
                 if let Some(WorktreeRow::Entry(entry)) = selected_row {
                     self.status_notice = None;
                     self.sidebar_view = SidebarView::Grein;
-                    self.focused_pane = FocusedPane::Composer;
+                    if !self.active_is_group() {
+                        self.focused_pane = FocusedPane::Composer;
+                    }
                     self.pending_actions.push_back(AppAction::CreateRoot {
                         title: None,
                         cwd: Some(entry.path),

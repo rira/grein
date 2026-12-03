@@ -580,14 +580,6 @@ impl App {
             return true;
         }
 
-        if self.active_is_terminal() && !over_tree_pane {
-            self.pending_actions.push_back(AppAction::PtyScroll {
-                thread_id: self.active_thread_id.clone(),
-                delta,
-            });
-            return true;
-        }
-
         if over_tree_pane {
             if self.sidebar_view == SidebarView::Worktrees {
                 let row_count = self.visible_worktree_rows().len();
@@ -611,13 +603,13 @@ impl App {
             return true;
         }
 
-        let target_id = self.transcript_scroll_target_id();
-        if self.is_group_thread(&target_id) {
+        let (pane, display_thread_id) = self.visible_right_pane_target();
+        if self.is_group_thread(&display_thread_id) {
             return true;
         }
-        if self.is_terminal_thread(&target_id) {
+        if pane == SelectionPane::Terminal {
             self.pending_actions.push_back(AppAction::PtyScroll {
-                thread_id: target_id,
+                thread_id: display_thread_id,
                 delta,
             });
         } else if is_up {

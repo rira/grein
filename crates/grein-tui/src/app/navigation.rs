@@ -297,6 +297,9 @@ impl App {
             self.focus_tree();
         } else {
             self.rename_prompt = None;
+            self.palette_active = false;
+            self.worktree_filter_active = false;
+            self.transcript_search.editing = false;
             self.sidebar_unhidden_by_manage = false;
             self.focused_pane = pane;
             self.sync_focus_out();

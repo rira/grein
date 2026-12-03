@@ -442,6 +442,15 @@ pub(super) fn render_status_bar(
     ];
     let mut left_len = pill_text.chars().count() + 1;
 
+    let width = area.width as usize;
+    let scrollback_len = scrollback_badge.chars().count();
+    let tail_subagent = (!active_is_group && subagent_count > 0 && right_segments.len() > 1)
+        .then(|| format!(" · {sa_label}"));
+    let min_right_reserve = tail_subagent
+        .as_ref()
+        .map(|tail| (tail.chars().count() + 6).min(total_right_chars + 1))
+        .unwrap_or(0);
+
     if search.is_visible() {
         let prefix = match search.direction {
             SearchDirection::Forward => '/',
@@ -471,7 +480,7 @@ pub(super) fn render_status_bar(
             Style::default().fg(counter_color).bg(bar_bg),
         ));
         left_len += query_part.chars().count() + counter_part.chars().count();
-        if left_len + search_hint.chars().count() + 1 + total_right_chars <= area.width as usize {
+        if left_len + search_hint.chars().count() + 1 + total_right_chars <= width {
             spans.push(Span::styled(
                 search_hint,
                 Style::default().fg(theme.muted).bg(bar_bg),
@@ -486,7 +495,7 @@ pub(super) fn render_status_bar(
                     .bg(bar_bg)
                     .add_modifier(Modifier::BOLD),
             ));
-            left_len += scrollback_badge.chars().count();
+            left_len += scrollback_len;
         }
     } else {
         let left_hint = if tree_focused {
@@ -509,18 +518,25 @@ pub(super) fn render_status_bar(
             )
         };
 
+        let avail_for_left_extra = width.saturating_sub(left_len + scrollback_len + min_right_reserve);
         if let Some(notice) = state.status_notice.as_deref() {
-            let notice_text = format!(" {notice} ");
-            left_len += notice_text.chars().count();
-            spans.push(Span::styled(
-                notice_text,
-                Style::default()
-                    .fg(theme.warning)
-                    .bg(bar_bg)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            let remaining_for_hint = (area.width as usize)
-                .saturating_sub(left_len + total_right_chars + scrollback_badge.chars().count() + 4);
+            let max_notice_inner = avail_for_left_extra.saturating_sub(2);
+            if max_notice_inner > 0 {
+                let clamped_notice = truncate_single_line(notice, max_notice_inner);
+                if !clamped_notice.is_empty() {
+                    let notice_text = format!(" {clamped_notice} ");
+                    left_len += notice_text.chars().count();
+                    spans.push(Span::styled(
+                        notice_text,
+                        Style::default()
+                            .fg(theme.warning)
+                            .bg(bar_bg)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                }
+            }
+            let remaining_for_hint =
+                width.saturating_sub(left_len + total_right_chars + scrollback_len + 4);
             if remaining_for_hint >= 16 {
                 let compact_hint = truncate_single_line(&format!("· {left_hint}"), remaining_for_hint);
                 left_len += compact_hint.chars().count();
@@ -530,18 +546,19 @@ pub(super) fn render_status_bar(
                 ));
             }
         } else {
-            let max_hint = (area.width as usize)
-                .saturating_sub(left_len + total_right_chars + scrollback_badge.chars().count() + 1)
-                .max(12);
-            let fitted_hint = truncate_single_line(&left_hint, max_hint);
-            left_len += fitted_hint.chars().count();
-            spans.push(Span::styled(
-                fitted_hint,
-                Style::default().fg(theme.muted).bg(bar_bg),
-            ));
+            let ideal_hint = width.saturating_sub(left_len + total_right_chars + scrollback_len + 1);
+            let max_hint = ideal_hint.max(12).min(avail_for_left_extra);
+            if max_hint > 0 {
+                let fitted_hint = truncate_single_line(&left_hint, max_hint);
+                left_len += fitted_hint.chars().count();
+                spans.push(Span::styled(
+                    fitted_hint,
+                    Style::default().fg(theme.muted).bg(bar_bg),
+                ));
+            }
         }
         if !scrollback_badge.is_empty() {
-            left_len += scrollback_badge.chars().count();
+            left_len += scrollback_len;
             spans.push(Span::styled(
                 scrollback_badge,
                 Style::default()
@@ -552,7 +569,6 @@ pub(super) fn render_status_bar(
         }
     }
 
-    let width = area.width as usize;
     if left_len + 1 + total_right_chars <= width {
         let gap = width - left_len - total_right_chars;
         spans.push(Span::styled(" ".repeat(gap), Style::default().bg(bar_bg)));
@@ -567,10 +583,9 @@ pub(super) fn render_status_bar(
         if remaining >= 2 {
             spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
             let avail = remaining - 1;
-            if !active_is_group && subagent_count > 0 && right_segments.len() > 1 {
-                let tail = format!(" · {sa_label}");
+            if let Some(ref tail) = tail_subagent {
                 let tail_chars = tail.chars().count();
-                if avail > tail_chars + 4 {
+                if avail >= tail_chars + 2 {
                     let head_joined = right_segments[..right_segments.len() - 1]
                         .iter()
                         .map(|(s, _)| s.as_str())
@@ -579,15 +594,20 @@ pub(super) fn render_status_bar(
                     let head_trunc = truncate_single_line(&head_joined, avail - tail_chars);
                     let used = head_trunc.chars().count() + tail_chars;
                     spans.push(Span::styled(head_trunc, muted_style));
-                    spans.push(Span::styled(tail, muted_style));
+                    spans.push(Span::styled(tail.clone(), muted_style));
                     let pad = avail.saturating_sub(used);
                     if pad > 0 {
                         spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
                     }
                 } else {
-                    let tail_trunc = truncate_single_line(&sa_label, avail);
-                    let pad = avail.saturating_sub(tail_trunc.chars().count());
-                    spans.push(Span::styled(tail_trunc, muted_style));
+                    let compact_sa = format!("· {sa_label}");
+                    let candidate = if avail >= compact_sa.chars().count() {
+                        compact_sa
+                    } else {
+                        truncate_single_line(&sa_label, avail)
+                    };
+                    let pad = avail.saturating_sub(candidate.chars().count());
+                    spans.push(Span::styled(candidate, muted_style));
                     if pad > 0 {
                         spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
                     }

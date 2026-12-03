@@ -563,3 +563,44 @@ fn test_tree_fork_and_enter_switches_thread_to_composer() {
     assert!(app.active_transcript_md.contains("branch"));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 }
+
+#[test]
+fn test_bindable_fork_and_worktree_guard_group_threads() {
+    let mut app = App {
+        active_thread_id: "g1".to_string(),
+        threads: vec![ThreadItem {
+            id: "g1".to_string(),
+            title: "Backend".to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        }],
+        ..App::default()
+    };
+    app.thread_meta.insert(
+        "g1".to_string(),
+        crate::engine_port::ThreadMeta {
+            thread_id: "g1".to_string(),
+            kind: grein_core::ThreadKind::Group,
+            ..Default::default()
+        },
+    );
+
+    app.execute_bindable_action(crate::keymap::BindableAction::Worktree);
+    assert!(app.pending_actions.is_empty(), "{:?}", app.pending_actions);
+    assert!(app
+        .status_notice
+        .as_deref()
+        .is_some_and(|s| s.to_ascii_lowercase().contains("group")));
+
+    app.status_notice = None;
+    app.execute_bindable_action(crate::keymap::BindableAction::ForkThread);
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::CreateAgentThread {
+            title: None,
+            cwd: None,
+            parent_thread_id: Some("g1".to_string()),
+            agent_provider: None,
+        })
+    );
+}

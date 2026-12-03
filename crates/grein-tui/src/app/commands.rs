@@ -181,16 +181,29 @@ impl App {
             BindableAction::ForkThread => {
                 let source_thread_id = self.selected_or_active_thread_id();
                 self.status_notice = None;
-                self.pending_actions.push_back(AppAction::ForkBranch {
-                    source_thread_id,
-                    title: None,
-                });
+                if self.is_group_thread(&source_thread_id) {
+                    self.pending_actions.push_back(AppAction::CreateAgentThread {
+                        title: None,
+                        cwd: None,
+                        parent_thread_id: Some(source_thread_id),
+                        agent_provider: None,
+                    });
+                } else {
+                    self.pending_actions.push_back(AppAction::ForkBranch {
+                        source_thread_id,
+                        title: None,
+                    });
+                }
             }
             BindableAction::Worktree => {
                 let thread_id = self.selected_or_active_thread_id();
-                self.status_notice = Some("Allocating worktree...".to_string());
-                self.pending_actions
-                    .push_back(AppAction::EnsureThreadWorktree { thread_id });
+                if self.is_group_thread(&thread_id) {
+                    self.status_notice = Some("Group folders do not use worktrees".to_string());
+                } else {
+                    self.status_notice = Some("Allocating worktree...".to_string());
+                    self.pending_actions
+                        .push_back(AppAction::EnsureThreadWorktree { thread_id });
+                }
             }
             BindableAction::CommandPalette => {
                 self.open_command_palette("");
@@ -339,10 +352,20 @@ impl App {
                 } else {
                     self.active_thread_id.clone()
                 };
-                self.pending_actions.push_back(AppAction::ForkBranch {
-                    source_thread_id,
-                    title,
-                });
+                self.status_notice = None;
+                if self.is_group_thread(&source_thread_id) {
+                    self.pending_actions.push_back(AppAction::CreateAgentThread {
+                        title,
+                        cwd: None,
+                        parent_thread_id: Some(source_thread_id),
+                        agent_provider: None,
+                    });
+                } else {
+                    self.pending_actions.push_back(AppAction::ForkBranch {
+                        source_thread_id,
+                        title,
+                    });
+                }
                 true
             }
             "/root" | "/new" => {
@@ -426,6 +449,10 @@ impl App {
                 } else {
                     self.active_thread_id.clone()
                 };
+                if self.is_group_thread(&target_thread) {
+                    self.status_notice = Some("Group folders do not use worktrees".to_string());
+                    return true;
+                }
                 if rest.is_empty() {
                     self.status_notice = Some("Allocating worktree...".to_string());
                     self.pending_actions
@@ -505,6 +532,14 @@ impl App {
         } else {
             self.active_thread_id.clone()
         };
+        if self.is_group_thread(&target_id) {
+            self.status_notice = Some("Group folders do not track context usage".to_string());
+            return;
+        }
+        if self.is_terminal_thread(&target_id) {
+            self.status_notice = Some("Shell terminals do not track context usage".to_string());
+            return;
+        }
         let msg = match self
             .thread_context_usage
             .get(&target_id)
