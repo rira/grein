@@ -8,6 +8,13 @@ use crate::stdio::{
     AcpConfigOption, AcpInitializeResult, AcpSessionInfo, DriverEvent, StdioRunnerError,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpImageAttachment {
+    pub mime_type: String,
+    pub data_base64: String,
+}
+
 /// Transport-agnostic error returned by [`AgentDriver`] and [`AgentDriverFactory`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentDriverError {
@@ -155,6 +162,20 @@ pub trait AgentDriver: Send + Sync {
     ) -> Result<(), AgentDriverError> {
         Err(AgentDriverError::Unsupported(
             "submit_prompt not supported by this driver".into(),
+        ))
+    }
+
+    async fn submit_prompt_with_images(
+        &self,
+        session_id: &str,
+        prompt: &str,
+        images: &[AcpImageAttachment],
+    ) -> Result<(), AgentDriverError> {
+        if images.is_empty() {
+            return self.submit_prompt(session_id, prompt).await;
+        }
+        Err(AgentDriverError::Unsupported(
+            "image prompts not supported by this driver".into(),
         ))
     }
 

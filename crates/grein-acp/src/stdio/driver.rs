@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -14,9 +14,9 @@ use super::parser::{
 };
 use super::process::{StdioProcessConfig, StdioProcessRunner};
 use super::protocol::{
-    AcpConfigOption, AcpInitializeResult, AcpSessionInfo, AcpSpawnConfig, AgentDriver,
-    AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcMessage, JsonRpcNotification,
-    JsonRpcRequest, JsonRpcResponse, StdioRunnerError, JSONRPC_VERSION,
+    AcpConfigOption, AcpImageAttachment, AcpInitializeResult, AcpSessionInfo, AcpSpawnConfig,
+    AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcMessage,
+    JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, StdioRunnerError, JSONRPC_VERSION,
 };
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -24,14 +24,22 @@ const STDERR_WAIT_TIMEOUT: Duration = Duration::from_millis(150);
 const EXIT_HARVEST_WAIT: Duration = Duration::from_millis(20);
 const MAX_STDERR_SNIPPET_LINES: usize = 3;
 const MAX_STDERR_SNIPPET_CHARS: usize = 300;
+const MAX_EARLY_EVENTS_PER_SESSION: usize = 64;
 
 struct PendingRpc {
     tx: oneshot::Sender<Result<serde_json::Value, String>>,
     persistent_prompt_session: Option<String>,
 }
 
+#[derive(Default)]
+struct PersistentSinkState {
+    sinks: HashMap<String, mpsc::UnboundedSender<DriverEvent>>,
+    early_events: HashMap<String, VecDeque<DriverEvent>>,
+}
+
 type PendingRpcMap = Arc<Mutex<HashMap<u64, PendingRpc>>>;
 type SessionSinkMap = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<DriverEvent>>>>;
+type PersistentSinkStateMap = Arc<Mutex<PersistentSinkState>>;
 
 /// AgentDriver over an ACP v1 child process speaking NDJSON JSON-RPC 2.0 on stdio.
 /// Must be constructed inside a tokio runtime.
@@ -40,7 +48,7 @@ pub struct AcpStdioDriver {
     sender: Arc<Mutex<Option<mpsc::Sender<JsonRpcMessage>>>>,
     pending_rpc: PendingRpcMap,
     session_sinks: SessionSinkMap,
-    persistent_sinks: SessionSinkMap,
+    persistent_state: PersistentSinkStateMap,
     next_id: AtomicU64,
     shut_down: AtomicBool,
 }
@@ -53,14 +61,15 @@ impl AcpStdioDriver {
         let sender = Arc::new(Mutex::new(runner.sender()));
         let pending_rpc: PendingRpcMap = Arc::new(Mutex::new(HashMap::new()));
         let session_sinks: SessionSinkMap = Arc::new(Mutex::new(HashMap::new()));
-        let persistent_sinks: SessionSinkMap = Arc::new(Mutex::new(HashMap::new()));
+        let persistent_state: PersistentSinkStateMap =
+            Arc::new(Mutex::new(PersistentSinkState::default()));
 
         tokio::spawn(pump(
             messages,
             Arc::downgrade(&sender),
             Arc::clone(&pending_rpc),
             Arc::clone(&session_sinks),
-            Arc::clone(&persistent_sinks),
+            Arc::clone(&persistent_state),
         ));
 
         Self {
@@ -68,7 +77,7 @@ impl AcpStdioDriver {
             sender,
             pending_rpc,
             session_sinks,
-            persistent_sinks,
+            persistent_state,
             next_id: AtomicU64::new(1),
             shut_down: AtomicBool::new(false),
         }
@@ -271,11 +280,25 @@ impl AcpStdioDriver {
 
     pub fn subscribe_session(&self, session_id: &str) -> mpsc::UnboundedReceiver<DriverEvent> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let sender_guard = lock(&self.sender);
-        if sender_guard.is_some() {
-            lock(&self.persistent_sinks).insert(session_id.to_string(), tx);
+        loop {
+            let buffered = {
+                let sender_guard = lock(&self.sender);
+                if sender_guard.is_none() {
+                    return rx;
+                }
+                let mut state = lock(&self.persistent_state);
+                match state.early_events.remove(session_id) {
+                    Some(events) if !events.is_empty() => events,
+                    _ => {
+                        state.sinks.insert(session_id.to_string(), tx);
+                        return rx;
+                    }
+                }
+            };
+            for event in buffered {
+                let _ = tx.send(event);
+            }
         }
-        rx
     }
 
     pub async fn submit_prompt(
@@ -283,9 +306,32 @@ impl AcpStdioDriver {
         session_id: &str,
         prompt: &str,
     ) -> Result<(), StdioRunnerError> {
+        self.submit_prompt_with_images(session_id, prompt, &[]).await
+    }
+
+    pub async fn submit_prompt_with_images(
+        &self,
+        session_id: &str,
+        prompt: &str,
+        images: &[AcpImageAttachment],
+    ) -> Result<(), StdioRunnerError> {
+        let mut blocks = Vec::with_capacity(images.len() + 1);
+        if !prompt.is_empty() || images.is_empty() {
+            blocks.push(serde_json::json!({
+                "type": "text",
+                "text": prompt,
+            }));
+        }
+        for image in images {
+            blocks.push(serde_json::json!({
+                "type": "image",
+                "data": image.data_base64,
+                "mimeType": image.mime_type,
+            }));
+        }
         let params = serde_json::json!({
             "sessionId": session_id,
-            "prompt": [{"type": "text", "text": prompt}],
+            "prompt": blocks,
         });
         self.rpc_call_inner("session/prompt", Some(params), Some(session_id.to_string()))
             .await?;
@@ -384,7 +430,11 @@ impl AcpStdioDriver {
     pub async fn close_session(&self, session_id: &str) -> Result<(), StdioRunnerError> {
         let params = serde_json::json!({ "sessionId": session_id });
         let res = self.rpc_call("session/close", Some(params)).await;
-        lock(&self.persistent_sinks).remove(session_id);
+        {
+            let mut state = lock(&self.persistent_state);
+            state.sinks.remove(session_id);
+            state.early_events.remove(session_id);
+        }
         res?;
         Ok(())
     }
@@ -437,7 +487,9 @@ impl AcpStdioDriver {
         {
             let mut sender_guard = lock(&self.sender);
             sender_guard.take();
-            lock(&self.persistent_sinks).clear();
+            let mut state = lock(&self.persistent_state);
+            state.sinks.clear();
+            state.early_events.clear();
         }
         let res = match self.runner.terminate(SHUTDOWN_GRACE).await {
             Ok(_) => Ok(()),
@@ -454,7 +506,10 @@ impl Drop for AcpStdioDriver {
         self.shut_down.store(true, Ordering::SeqCst);
         lock(&self.sender).take();
         lock(&self.session_sinks).clear();
-        lock(&self.persistent_sinks).clear();
+        let mut state = lock(&self.persistent_state);
+        state.sinks.clear();
+        state.early_events.clear();
+        drop(state);
         fail_pending_rpcs(&self.pending_rpc, "driver dropped");
     }
 }
@@ -519,6 +574,15 @@ impl AgentDriver for AcpStdioDriver {
 
     async fn submit_prompt(&self, session_id: &str, prompt: &str) -> Result<(), AgentDriverError> {
         Ok(AcpStdioDriver::submit_prompt(self, session_id, prompt).await?)
+    }
+
+    async fn submit_prompt_with_images(
+        &self,
+        session_id: &str,
+        prompt: &str,
+        images: &[AcpImageAttachment],
+    ) -> Result<(), AgentDriverError> {
+        Ok(AcpStdioDriver::submit_prompt_with_images(self, session_id, prompt, images).await?)
     }
 
     async fn set_session_model(
@@ -638,6 +702,21 @@ fn fail_pending_rpcs(pending_rpc: &PendingRpcMap, reason: &str) {
     }
 }
 
+fn remove_persistent_sink_if_same(
+    persistent_state: &PersistentSinkStateMap,
+    session_id: &str,
+    expected: &mpsc::UnboundedSender<DriverEvent>,
+) {
+    let mut state = lock(persistent_state);
+    if state
+        .sinks
+        .get(session_id)
+        .is_some_and(|existing| existing.same_channel(expected))
+    {
+        state.sinks.remove(session_id);
+    }
+}
+
 fn send_or_prune(
     sinks: &SessionSinkMap,
     session_id: &str,
@@ -649,27 +728,61 @@ fn send_or_prune(
     }
 }
 
-fn dispatch_to_session(sinks: &SessionSinkMap, session_id: &str, event: DriverEvent) {
-    let tx = lock(sinks).get(session_id).cloned();
+fn send_or_prune_persistent(
+    persistent_state: &PersistentSinkStateMap,
+    session_id: &str,
+    tx: &mpsc::UnboundedSender<DriverEvent>,
+    event: DriverEvent,
+) {
+    if tx.send(event).is_err() {
+        remove_persistent_sink_if_same(persistent_state, session_id, tx);
+    }
+}
+
+fn dispatch_to_persistent_session(
+    persistent_state: &PersistentSinkStateMap,
+    session_id: &str,
+    event: DriverEvent,
+) {
+    let tx = lock(persistent_state).sinks.get(session_id).cloned();
     if let Some(tx) = tx {
-        send_or_prune(sinks, session_id, &tx, event);
+        send_or_prune_persistent(persistent_state, session_id, &tx, event);
     }
 }
 
 fn dispatch_to_both_sinks(
     session_sinks: &SessionSinkMap,
-    persistent_sinks: &SessionSinkMap,
+    persistent_state: &PersistentSinkStateMap,
     session_id: &str,
     event: DriverEvent,
 ) {
-    let persistent_tx = lock(persistent_sinks).get(session_id).cloned();
     let session_tx = lock(session_sinks).get(session_id).cloned();
+    let persistent_tx = {
+        let mut state = lock(persistent_state);
+        if let Some(ptx) = state.sinks.get(session_id).cloned() {
+            Some(ptx)
+        } else if session_tx.is_none() {
+            let queue = state
+                .early_events
+                .entry(session_id.to_string())
+                .or_default();
+            if queue.len() >= MAX_EARLY_EVENTS_PER_SESSION {
+                queue.pop_front();
+            }
+            queue.push_back(event);
+            return;
+        } else {
+            None
+        }
+    };
     match (persistent_tx, session_tx) {
         (Some(ptx), Some(stx)) => {
-            send_or_prune(persistent_sinks, session_id, &ptx, event.clone());
+            send_or_prune_persistent(persistent_state, session_id, &ptx, event.clone());
             send_or_prune(session_sinks, session_id, &stx, event);
         }
-        (Some(ptx), None) => send_or_prune(persistent_sinks, session_id, &ptx, event),
+        (Some(ptx), None) => {
+            send_or_prune_persistent(persistent_state, session_id, &ptx, event);
+        }
         (None, Some(stx)) => send_or_prune(session_sinks, session_id, &stx, event),
         (None, None) => {}
     }
@@ -680,18 +793,28 @@ async fn pump(
     sender: Weak<Mutex<Option<mpsc::Sender<JsonRpcMessage>>>>,
     pending_rpc: PendingRpcMap,
     session_sinks: SessionSinkMap,
-    persistent_sinks: SessionSinkMap,
+    persistent_state: PersistentSinkStateMap,
 ) {
     while let Some(msg) = messages.recv().await {
         match msg {
             JsonRpcMessage::Notification(n) => {
                 if let Some((session_id, event)) = translate_session_update(&n) {
-                    dispatch_to_both_sinks(&session_sinks, &persistent_sinks, &session_id, event);
+                    dispatch_to_both_sinks(
+                        &session_sinks,
+                        &persistent_state,
+                        &session_id,
+                        event,
+                    );
                 }
             }
             JsonRpcMessage::Request(req) => {
                 if let Some((session_id, event)) = parse_permission_request(&req) {
-                    dispatch_to_both_sinks(&session_sinks, &persistent_sinks, &session_id, event);
+                    dispatch_to_both_sinks(
+                        &session_sinks,
+                        &persistent_state,
+                        &session_id,
+                        event,
+                    );
                 } else {
                     tracing::debug!("ignoring server-initiated request: {}", req.method);
                 }
@@ -701,7 +824,11 @@ async fn pump(
                     if let Some(pending) = lock(&pending_rpc).remove(&id) {
                         if let Some(session_id) = pending.persistent_prompt_session {
                             let completed = build_prompt_completed(&session_id, &resp.result);
-                            dispatch_to_session(&persistent_sinks, &session_id, completed);
+                            dispatch_to_persistent_session(
+                                &persistent_state,
+                                &session_id,
+                                completed,
+                            );
                         }
                         let _ = pending.tx.send(Ok(resp.result));
                     }
@@ -715,7 +842,8 @@ async fn pump(
                         continue;
                     }
                 }
-                let mut sinks: Vec<_> = lock(&persistent_sinks).values().cloned().collect();
+                let mut sinks: Vec<_> =
+                    lock(&persistent_state).sinks.values().cloned().collect();
                 sinks.extend(lock(&session_sinks).values().cloned());
                 for tx in sinks {
                     let _ = tx.send(DriverEvent::Error {
@@ -732,7 +860,11 @@ async fn pump(
             let mut sender_guard = lock(&sender);
             sender_guard.take();
         }
-        lock(&persistent_sinks).clear();
+        {
+            let mut state = lock(&persistent_state);
+            state.sinks.clear();
+            state.early_events.clear();
+        }
         lock(&pending_rpc).drain().map(|(_, entry)| entry).collect()
     };
     for entry in pending_entries {

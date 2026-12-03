@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-pub use crate::driver::{AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory};
+pub use crate::driver::{
+    AcpImageAttachment, AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory,
+};
 
 pub(super) const JSONRPC_VERSION: &str = "2.0";
 
@@ -163,10 +165,50 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+fn deserialize_scalar_to_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Null => Ok(String::new()),
+        serde_json::Value::Bool(b) => Ok(b.to_string()),
+        serde_json::Value::Number(n) => Ok(n.to_string()),
+        serde_json::Value::String(s) => Ok(s),
+        other => Err(serde::de::Error::custom(format!(
+            "expected scalar or null, got {other}"
+        ))),
+    }
+}
+
+fn deserialize_config_choices<'de, D>(deserializer: D) -> Result<Vec<AcpConfigChoice>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let Some(items) = value.as_array() else {
+        return Ok(Vec::new());
+    };
+    let mut choices = Vec::new();
+    for item in items {
+        if let Some(group_items) = item.get("options").and_then(|v| v.as_array()) {
+            for sub in group_items {
+                if let Ok(choice) = serde_json::from_value::<AcpConfigChoice>(sub.clone()) {
+                    choices.push(choice);
+                }
+            }
+        } else if let Ok(choice) = serde_json::from_value::<AcpConfigChoice>(item.clone()) {
+            choices.push(choice);
+        }
+    }
+    Ok(choices)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpModelOption {
+    #[serde(alias = "id", alias = "model_id")]
     pub model_id: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -175,7 +217,9 @@ pub struct AcpModelOption {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpModeOption {
+    #[serde(alias = "modeId", alias = "mode_id")]
     pub id: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -184,7 +228,9 @@ pub struct AcpModeOption {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpConfigChoice {
+    #[serde(default, deserialize_with = "deserialize_scalar_to_string")]
     pub value: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -193,12 +239,24 @@ pub struct AcpConfigChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpConfigOption {
+    #[serde(
+        default,
+        alias = "configId",
+        deserialize_with = "deserialize_null_default"
+    )]
     pub id: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
     #[serde(default)]
     pub category: Option<String>,
+    #[serde(
+        default,
+        alias = "current_value",
+        alias = "value",
+        deserialize_with = "deserialize_scalar_to_string"
+    )]
     pub current_value: String,
-    #[serde(default, deserialize_with = "deserialize_null_default")]
+    #[serde(default, deserialize_with = "deserialize_config_choices")]
     pub options: Vec<AcpConfigChoice>,
 }
 
@@ -229,12 +287,14 @@ pub struct AcpSessionInfo {
     pub config_options: Vec<AcpConfigOption>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AcpInitializeResult {
     pub protocol_version: u64,
     pub agent_name: Option<String>,
     pub agent_version: Option<String>,
     pub supports_system_prompt_append: bool,
+    #[serde(default)]
+    pub supports_image_prompts: bool,
     pub auth_method_ids: Vec<String>,
 }
 
@@ -284,6 +344,10 @@ pub enum DriverEvent {
     CurrentModeUpdate {
         session_id: String,
         current_mode_id: String,
+    },
+    CurrentModelUpdate {
+        session_id: String,
+        model_id: String,
     },
     ConfigOptionUpdate {
         session_id: String,

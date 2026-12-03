@@ -6,7 +6,9 @@ pub mod runner;
 pub mod session;
 pub mod stdio;
 
-pub use driver::{AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory};
+pub use driver::{
+    AcpImageAttachment, AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory,
+};
 pub use permissions::{PermissionDecision, ToolInvocationRequest};
 pub use policy::{
     PermissionPolicyPort, PolicyDecision, PolicyError, PolicyGate, SecurityPolicy,

@@ -36,6 +36,10 @@ pub(super) fn parse_initialize_result(
         .pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let supports_image_prompts = result
+        .pointer("/agentCapabilities/promptCapabilities/image")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let auth_method_ids = result
         .get("authMethods")
         .and_then(|v| v.as_array())
@@ -51,6 +55,7 @@ pub(super) fn parse_initialize_result(
         agent_name,
         agent_version,
         supports_system_prompt_append,
+        supports_image_prompts,
         auth_method_ids,
     })
 }
@@ -60,7 +65,17 @@ fn parse_json_vec<T: serde::de::DeserializeOwned>(value: Option<&serde_json::Val
         .and_then(|v| v.as_array())
         .map(|arr| {
             arr.iter()
-                .filter_map(|item| serde_json::from_value::<T>(item.clone()).ok())
+                .filter_map(|item| match serde_json::from_value::<T>(item.clone()) {
+                    Ok(parsed) => Some(parsed),
+                    Err(err) => {
+                        tracing::debug!(
+                            error = %err,
+                            item = %item,
+                            "skipping unparseable ACP array item"
+                        );
+                        None
+                    }
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -338,12 +353,29 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
                 .get("currentModeId")
                 .and_then(|v| v.as_str())
                 .or_else(|| update.get("modeId").and_then(|v| v.as_str()))
+                .or_else(|| update.get("current_mode_id").and_then(|v| v.as_str()))
+                .or_else(|| update.get("mode_id").and_then(|v| v.as_str()))
                 .unwrap_or_default()
                 .to_string(),
         },
-        "config_option_update" => DriverEvent::ConfigOptionUpdate {
+        "current_model_update" => DriverEvent::CurrentModelUpdate {
             session_id: session_id.clone(),
-            config_options: parse_json_vec(update.get("configOptions")),
+            model_id: update
+                .get("currentModelId")
+                .and_then(|v| v.as_str())
+                .or_else(|| update.get("modelId").and_then(|v| v.as_str()))
+                .or_else(|| update.get("current_model_id").and_then(|v| v.as_str()))
+                .or_else(|| update.get("model_id").and_then(|v| v.as_str()))
+                .unwrap_or_default()
+                .to_string(),
+        },
+        "config_option_update" | "config_options_update" => DriverEvent::ConfigOptionUpdate {
+            session_id: session_id.clone(),
+            config_options: parse_json_vec(
+                update
+                    .get("configOptions")
+                    .or_else(|| update.get("config_options")),
+            ),
         },
         "available_commands_update" => DriverEvent::AvailableCommandsUpdate {
             session_id: session_id.clone(),

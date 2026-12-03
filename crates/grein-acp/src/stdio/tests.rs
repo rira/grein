@@ -35,6 +35,7 @@ fn parses_initialize_result_with_capabilities_and_auth_methods() {
             agent_name: Some("agy".into()),
             agent_version: Some("1.5.14".into()),
             supports_system_prompt_append: true,
+            supports_image_prompts: false,
             auth_method_ids: vec!["oauth-personal".into(), "vertex".into()],
         }
     );
