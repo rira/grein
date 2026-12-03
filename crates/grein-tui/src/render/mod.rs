@@ -14,7 +14,8 @@ pub use checklist::{plan_strip_height, render_plan_strip};
 pub(crate) use chrome::format_elapsed_ms;
 #[allow(unused_imports)]
 pub(crate) use composer::{
-    layout_composer_visual_rows, ComposerVisualLayout, ComposerVisualRow,
+    layout_composer_visual_rows, layout_composer_visual_rows_styled, ComposerVisualLayout,
+    ComposerVisualRow,
 };
 pub use help_modal::{fuzzy_match_positions, HelpEntry};
 pub(crate) use layout::apply_composer_auto_grow;
@@ -38,7 +39,7 @@ use ratatui::Frame;
 
 use agent_picker::render_agent_picker_modal;
 use chrome::{render_status_bar, render_subagent_strip};
-use composer::{layout_composer_text, render_composer_ghost_suffix};
+use composer::render_composer_ghost_suffix;
 use help_modal::render_help_modal;
 use layout::{rounded_block, themed_border_style};
 use modals::{
@@ -219,10 +220,11 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
     let (composer_layout, visual_line_count) = if show_composer && layout.composer_area.height > 0
     {
         composer_inner_width = layout.composer_area.width.saturating_sub(2);
-        let composer_layout = layout_composer_text(
+        let composer_layout = layout_composer_visual_rows_styled(
             &state.input_buffer,
             state.cursor_position,
-            composer_inner_width as usize,
+            Some(composer_inner_width as usize),
+            Some(&state.theme_palette),
         );
         let visual_line_count = composer_layout.lines.len().max(1) as u16;
         apply_composer_auto_grow(&mut layout, visual_line_count);
@@ -344,8 +346,18 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
             .borders(transcript_borders)
             .border_type(BorderType::Rounded)
             .border_style(themed_border_style(theme, transcript_focused));
+        let mut block_style = Style::default();
+        let mut has_block_style = false;
         if theme.panel_bg != Color::Reset {
-            transcript_block = transcript_block.style(Style::default().bg(theme.panel_bg));
+            block_style = block_style.bg(theme.panel_bg);
+            has_block_style = true;
+        }
+        if theme.text != Color::Reset {
+            block_style = block_style.fg(theme.text);
+            has_block_style = true;
+        }
+        if has_block_style {
+            transcript_block = transcript_block.style(block_style);
         }
         let transcript_inner = transcript_block.inner(layout.transcript_area);
         right_inner = (transcript_inner.width > 0 && transcript_inner.height > 0)

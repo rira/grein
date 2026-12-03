@@ -425,7 +425,7 @@ pub fn build_transcript_wrapped_lines_with_meta(
             );
             transcript_lines.push(Line::from(Span::styled(
                 banner,
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(state.theme_palette.muted),
             )));
             let has_body = if use_blocks {
                 state
@@ -443,13 +443,17 @@ pub fn build_transcript_wrapped_lines_with_meta(
 
     if use_blocks {
         if let Some(blocks) = state.thread_blocks.get(display_thread_id) {
-            transcript_lines.extend(blocks.render_lines(inner_width));
+            transcript_lines
+                .extend(blocks.render_lines_with_theme(inner_width, &state.theme_palette));
         }
     } else {
-        transcript_lines.extend(crate::markdown::render_markdown_lines_with_width(
-            display_md,
-            inner_width,
-        ));
+        transcript_lines.extend(
+            crate::markdown::render_markdown_lines_with_width_and_theme(
+                display_md,
+                inner_width,
+                &state.theme_palette,
+            ),
+        );
     }
 
     crate::markdown::wrap_styled_lines_with_meta(transcript_lines, inner_width)

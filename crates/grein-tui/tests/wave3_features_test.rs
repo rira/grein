@@ -269,7 +269,7 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
             let ghost_col = written_col + 5; // right after "Imple"
             let written_cell = &buf[(written_col, y)];
             let ghost_cell = &buf[(ghost_col, y)];
-            if written_cell.fg == palette.text
+            if written_cell.fg == palette.user_text
                 && !written_cell.modifier.contains(Modifier::ITALIC)
                 && ghost_cell.fg == palette.ghost_text
                 && ghost_cell.modifier.contains(Modifier::ITALIC)
@@ -281,7 +281,7 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     }
     assert!(
         found_distinct_ghost,
-        "Written cell must render in theme.text without ITALIC, and ghost suffix in theme.ghost_text with ITALIC"
+        "Written cell must render in theme.user_text without ITALIC, and ghost suffix in theme.ghost_text with ITALIC"
     );
 
     // Shift+Tab -> next, Ctrl+N -> next, Ctrl+P -> prev

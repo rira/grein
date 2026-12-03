@@ -14,7 +14,7 @@ use scanners::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Lang {
+pub enum Lang {
     Rust,
     JsTs,
     Python,
@@ -30,27 +30,29 @@ pub(super) enum Lang {
     Plain,
 }
 
-fn normalize_lang(lang: &str) -> Lang {
-    let norm = lang
-        .trim()
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match norm.as_str() {
-        "rust" | "rs" => Lang::Rust,
-        "ts" | "tsx" | "js" | "jsx" | "typescript" | "javascript" => Lang::JsTs,
-        "py" | "python" => Lang::Python,
-        "sh" | "bash" | "zsh" | "shell" => Lang::Shell,
-        "json" | "jsonc" => Lang::Json,
-        "toml" => Lang::Toml,
-        "yaml" | "yml" => Lang::Yaml,
-        "nix" => Lang::Nix,
-        "sql" => Lang::Sql,
-        "go" => Lang::Go,
-        "c" | "cpp" | "cc" | "cxx" | "c++" | "h" | "hpp" => Lang::CFamily,
-        "diff" | "patch" => Lang::Diff,
-        _ => Lang::Plain,
+impl Lang {
+    pub fn from_fence_tag(lang: &str) -> Self {
+        let norm = lang
+            .trim()
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        match norm.as_str() {
+            "rust" | "rs" => Self::Rust,
+            "ts" | "tsx" | "js" | "jsx" | "typescript" | "javascript" => Self::JsTs,
+            "py" | "python" => Self::Python,
+            "sh" | "bash" | "zsh" | "shell" => Self::Shell,
+            "json" | "jsonc" => Self::Json,
+            "toml" => Self::Toml,
+            "yaml" | "yml" => Self::Yaml,
+            "nix" => Self::Nix,
+            "sql" => Self::Sql,
+            "go" => Self::Go,
+            "c" | "cpp" | "cc" | "cxx" | "c++" | "h" | "hpp" => Self::CFamily,
+            "diff" | "patch" => Self::Diff,
+            _ => Self::Plain,
+        }
     }
 }
 
@@ -72,9 +74,9 @@ fn number_style() -> Style {
     Style::default().fg(Color::LightYellow)
 }
 
-fn comment_style() -> Style {
+fn comment_style(comment_color: Color) -> Style {
     Style::default()
-        .fg(Color::DarkGray)
+        .fg(comment_color)
         .add_modifier(Modifier::ITALIC)
 }
 
@@ -127,8 +129,20 @@ pub fn highlight_code_line(
     line: &str,
     in_block_comment: &mut bool,
 ) -> Line<'static> {
-    let kind = normalize_lang(lang);
+    highlight_code_line_with_comment_color(
+        Lang::from_fence_tag(lang),
+        line,
+        in_block_comment,
+        Color::DarkGray,
+    )
+}
 
+pub fn highlight_code_line_with_comment_color(
+    kind: Lang,
+    line: &str,
+    in_block_comment: &mut bool,
+    comment_color: Color,
+) -> Line<'static> {
     if kind == Lang::Diff {
         return highlight_diff_line(line);
     }
@@ -137,9 +151,11 @@ pub fn highlight_code_line(
         return Line::from(Span::styled(line.to_string(), plain_style()));
     }
 
+    let c_style = comment_style(comment_color);
+
     if line.is_empty() {
         let style = if *in_block_comment && supports_block_comments(kind) {
-            comment_style()
+            c_style
         } else {
             plain_style()
         };
@@ -152,11 +168,11 @@ pub fn highlight_code_line(
     if *in_block_comment && supports_block_comments(kind) {
         if let Some(end_rel) = line.find("*/") {
             let end = end_rel + 2;
-            push_span(&mut spans, &line[..end], comment_style());
+            push_span(&mut spans, &line[..end], c_style);
             *in_block_comment = false;
             i = end;
         } else {
-            push_span(&mut spans, line, comment_style());
+            push_span(&mut spans, line, c_style);
             return Line::from(spans);
         }
     }
@@ -166,10 +182,10 @@ pub fn highlight_code_line(
         if supports_block_comments(kind) && line[i..].starts_with("/*") {
             if let Some(close_rel) = line[i + 2..].find("*/") {
                 let end = i + 2 + close_rel + 2;
-                push_span(&mut spans, &line[i..end], comment_style());
+                push_span(&mut spans, &line[i..end], c_style);
                 i = end;
             } else {
-                push_span(&mut spans, &line[i..], comment_style());
+                push_span(&mut spans, &line[i..], c_style);
                 *in_block_comment = true;
                 break;
             }
@@ -177,7 +193,7 @@ pub fn highlight_code_line(
         }
 
         if is_line_comment_start(kind, line, i) {
-            push_span(&mut spans, &line[i..], comment_style());
+            push_span(&mut spans, &line[i..], c_style);
             break;
         }
 

@@ -14,16 +14,49 @@ pub use wrap::{
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use crate::theme::{ThemePalette, ThemePreset};
 use ansi::render_ansi_line;
-use inline::parse_inline_spans_with_base;
+pub(crate) use inline::{
+    find_closing_backtick_run, find_closing_single_star, find_closing_star_run,
+    find_closing_tilde_run, parse_inline_spans_with_theme,
+};
 use table::{render_table, try_parse_table};
 
 pub fn render_markdown_lines(markdown: &str) -> Vec<Line<'static>> {
-    render_markdown_internal(markdown, None)
+    let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
+    render_markdown_internal(markdown, None, &ansi, Style::default(), true)
 }
 
 pub fn render_markdown_lines_with_width(markdown: &str, max_width: usize) -> Vec<Line<'static>> {
-    render_markdown_internal(markdown, Some(max_width))
+    let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
+    render_markdown_lines_with_width_and_theme(markdown, max_width, &ansi)
+}
+
+pub fn render_markdown_lines_with_width_and_theme(
+    markdown: &str,
+    max_width: usize,
+    theme: &ThemePalette,
+) -> Vec<Line<'static>> {
+    let text_base = if theme.text == Color::Reset {
+        Style::default()
+    } else {
+        Style::default().fg(theme.text)
+    };
+    render_markdown_internal(markdown, Some(max_width), theme, text_base, true)
+}
+
+pub(crate) fn render_user_markdown_lines_with_width_and_theme(
+    markdown: &str,
+    max_width: Option<usize>,
+    theme: &ThemePalette,
+) -> Vec<Line<'static>> {
+    render_markdown_internal(
+        markdown,
+        max_width,
+        theme,
+        Style::default().fg(theme.user_text),
+        false,
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -60,14 +93,20 @@ fn push_with_pending_accent(
     out.push(line);
 }
 
-fn render_markdown_internal(markdown: &str, max_width: Option<usize>) -> Vec<Line<'static>> {
+fn render_markdown_internal(
+    markdown: &str,
+    max_width: Option<usize>,
+    theme: &ThemePalette,
+    base_style: Style,
+    allow_role_markers: bool,
+) -> Vec<Line<'static>> {
     let raw_lines: Vec<&str> = markdown.lines().collect();
     let mut out = Vec::new();
     let mut active_fence: Option<ActiveFence> = None;
     let mut in_user_block = false;
     let mut pending_assistant_accent = false;
     let accent_style = Style::default()
-        .fg(Color::Cyan)
+        .fg(theme.accent)
         .add_modifier(Modifier::BOLD);
     let mut idx = 0usize;
 
@@ -80,18 +119,27 @@ fn render_markdown_internal(markdown: &str, max_width: Option<usize>) -> Vec<Lin
                 if !fence.lang.eq_ignore_ascii_case("ansi") {
                     out.push(Line::from(Span::styled(
                         "╰───".to_string(),
-                        Style::default().fg(Color::DarkGray),
+                        Style::default().fg(theme.muted),
                     )));
                 }
                 active_fence = None;
             } else if fence.lang.eq_ignore_ascii_case("ansi") {
                 out.push(render_ansi_line(line, &mut fence.ansi_style));
             } else {
-                out.push(crate::syntax::highlight_code_line(
-                    &fence.lang,
+                let mut code_line = crate::syntax::highlight_code_line_with_comment_color(
+                    crate::syntax::Lang::from_fence_tag(&fence.lang),
                     line,
                     &mut fence.in_block_comment,
-                ));
+                    theme.code_comment,
+                );
+                if let Some(base_fg) = base_style.fg {
+                    for span in &mut code_line.spans {
+                        if span.style.fg == Some(Color::Reset) {
+                            span.style.fg = Some(base_fg);
+                        }
+                    }
+                }
+                out.push(code_line);
             }
             idx += 1;
             continue;
@@ -108,7 +156,7 @@ fn render_markdown_internal(markdown: &str, max_width: Option<usize>) -> Vec<Lin
                 };
                 out.push(Line::from(Span::styled(
                     header,
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(theme.muted),
                 )));
             }
             active_fence = Some(ActiveFence {
@@ -122,40 +170,53 @@ fn render_markdown_internal(markdown: &str, max_width: Option<usize>) -> Vec<Lin
             continue;
         }
 
-        if let Some(user_prompt) = trimmed
-            .strip_prefix("# User: ")
-            .or_else(|| (trimmed == "# User:").then_some(""))
-        {
-            flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-            in_user_block = true;
-            let user_style = Style::default().fg(Color::Green);
-            let mut spans = vec![Span::styled("❯ ", user_style.add_modifier(Modifier::BOLD))];
-            if !user_prompt.is_empty() {
-                spans.extend(parse_inline_spans_with_base(user_prompt, user_style));
-            }
-            out.push(Line::from(spans));
-            idx += 1;
-            continue;
-        }
-
-        if trimmed == "## Assistant" || trimmed == "## Agent (agy)" {
-            in_user_block = false;
-            flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-            pending_assistant_accent = true;
-            idx += 1;
-            continue;
-        }
-
-        if in_user_block {
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                in_user_block = false;
-            } else {
-                let user_style = Style::default().fg(Color::Green);
-                let mut spans = vec![Span::styled("  ", user_style)];
-                spans.extend(parse_inline_spans_with_base(line, user_style));
+        if allow_role_markers {
+            if let Some(user_prompt) = trimmed
+                .strip_prefix("# User: ")
+                .or_else(|| (trimmed == "# User:").then_some(""))
+            {
+                flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
+                in_user_block = true;
+                let user_text_style = Style::default().fg(theme.user_text);
+                let user_accent_style = Style::default()
+                    .fg(theme.user_accent)
+                    .add_modifier(Modifier::BOLD);
+                let mut spans = vec![Span::styled("❯ ", user_accent_style)];
+                if !user_prompt.is_empty() {
+                    spans.extend(parse_inline_spans_with_theme(
+                        user_prompt,
+                        user_text_style,
+                        theme.inline_code,
+                    ));
+                }
                 out.push(Line::from(spans));
                 idx += 1;
                 continue;
+            }
+
+            if trimmed == "## Assistant" || trimmed == "## Agent (agy)" {
+                in_user_block = false;
+                flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
+                pending_assistant_accent = true;
+                idx += 1;
+                continue;
+            }
+
+            if in_user_block {
+                if trimmed.is_empty() || trimmed.starts_with('#') {
+                    in_user_block = false;
+                } else {
+                    let user_text_style = Style::default().fg(theme.user_text);
+                    let mut spans = vec![Span::styled("  ", user_text_style)];
+                    spans.extend(parse_inline_spans_with_theme(
+                        line,
+                        user_text_style,
+                        theme.inline_code,
+                    ));
+                    out.push(Line::from(spans));
+                    idx += 1;
+                    continue;
+                }
             }
         }
 
@@ -175,14 +236,14 @@ fn render_markdown_internal(markdown: &str, max_width: Option<usize>) -> Vec<Lin
 
         if let Some((cmd, exit_code)) = parse_shell_header_line(trimmed) {
             let exit_color = if exit_code == 0 {
-                Color::Green
+                theme.success
             } else {
-                Color::Red
+                theme.error
             };
             let rendered_line = Line::from(vec![
                 Span::styled(
                     format!("$ {cmd} "),
-                    Style::default().add_modifier(Modifier::BOLD),
+                    base_style.add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
                     format!("(exit {exit_code})"),
@@ -196,8 +257,9 @@ fn render_markdown_internal(markdown: &str, max_width: Option<usize>) -> Vec<Lin
                 accent_style,
             );
         } else if let Some(heading_text) = strip_heading_prefix(trimmed) {
-            let heading_style = Style::default().add_modifier(Modifier::BOLD);
-            let spans = parse_inline_spans_with_base(heading_text, heading_style);
+            let heading_style = base_style.add_modifier(Modifier::BOLD);
+            let spans =
+                parse_inline_spans_with_theme(heading_text, heading_style, theme.inline_code);
             let rendered_line = Line::from(if spans.is_empty() {
                 vec![Span::styled(String::new(), heading_style)]
             } else {
@@ -217,14 +279,18 @@ fn render_markdown_internal(markdown: &str, max_width: Option<usize>) -> Vec<Lin
             };
             out.push(Line::from(Span::styled(
                 "─".repeat(rule_len),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             )));
         } else if let Some(quote) = strip_blockquote_prefix(trimmed) {
             let quote_base = Style::default()
-                .fg(Color::DarkGray)
+                .fg(theme.muted)
                 .add_modifier(Modifier::ITALIC);
-            let mut spans = vec![Span::styled("│ ", Style::default().fg(Color::DarkGray))];
-            spans.extend(parse_inline_spans_with_base(quote, quote_base));
+            let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
+            spans.extend(parse_inline_spans_with_theme(
+                quote,
+                quote_base,
+                theme.inline_code,
+            ));
             push_with_pending_accent(
                 &mut out,
                 Line::from(spans),
@@ -232,8 +298,12 @@ fn render_markdown_internal(markdown: &str, max_width: Option<usize>) -> Vec<Lin
                 accent_style,
             );
         } else if let Some((indent, bullet)) = split_list_bullet(line) {
-            let mut spans = vec![Span::raw(format!("{indent}• "))];
-            spans.extend(parse_inline_spans(bullet));
+            let mut spans = vec![Span::styled(format!("{indent}• "), base_style)];
+            spans.extend(parse_inline_spans_with_theme(
+                bullet,
+                base_style,
+                theme.inline_code,
+            ));
             push_with_pending_accent(
                 &mut out,
                 Line::from(spans),
@@ -245,7 +315,11 @@ fn render_markdown_internal(markdown: &str, max_width: Option<usize>) -> Vec<Lin
         } else {
             push_with_pending_accent(
                 &mut out,
-                Line::from(parse_inline_spans(line)),
+                Line::from(parse_inline_spans_with_theme(
+                    line,
+                    base_style,
+                    theme.inline_code,
+                )),
                 &mut pending_assistant_accent,
                 accent_style,
             );
@@ -257,12 +331,12 @@ fn render_markdown_internal(markdown: &str, max_width: Option<usize>) -> Vec<Lin
     flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
 
     if out.is_empty() && !markdown.is_empty() {
-        out.push(Line::raw(markdown.to_string()));
+        out.push(Line::from(Span::styled(markdown.to_string(), base_style)));
     }
     out
 }
 
-pub(super) fn parse_opening_fence(line: &str) -> Option<(char, usize, String)> {
+pub(crate) fn parse_opening_fence(line: &str) -> Option<(char, usize, String)> {
     let trimmed_start = line.trim_start();
     let first = trimmed_start.chars().next()?;
     if first != '`' && first != '~' {

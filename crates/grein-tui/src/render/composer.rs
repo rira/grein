@@ -1,9 +1,13 @@
-use crate::markdown::char_display_width;
+use crate::markdown::{
+    char_display_width, find_closing_backtick_run, find_closing_single_star,
+    find_closing_star_run, find_closing_tilde_run, parse_opening_fence,
+};
 use crate::search::clamp_char_boundary;
+use crate::syntax::{highlight_code_line_with_comment_color, Lang};
 use crate::theme::ThemePalette;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::Frame;
 
 pub(crate) struct ComposerVisualRow {
@@ -17,16 +21,240 @@ pub(crate) struct ComposerVisualLayout {
     pub cursor_row: u16,
 }
 
-pub(super) struct ComposerTextLayout {
-    pub(super) lines: Vec<Line<'static>>,
-    pub(super) cursor_col: u16,
-    pub(super) cursor_row: u16,
+fn is_closing_fence_line(trimmed: &str, fence_char: char, min_len: usize) -> bool {
+    let count = trimmed.bytes().take_while(|&b| b == fence_char as u8).count();
+    count >= min_len && trimmed[count..].trim().is_empty()
+}
+
+fn style_inline_markdown(
+    text: &str,
+    styles: &mut [Style],
+    base: Style,
+    delim_color: Color,
+    inline_code_color: Color,
+) {
+    let delim_style = Style::default().fg(delim_color);
+    let mut i = 0usize;
+    while i < text.len() {
+        let ch = text[i..].chars().next().unwrap();
+        let next_i = i + ch.len_utf8();
+        match ch {
+            '\\' => {
+                if let Some(escaped) = text[next_i..].chars().next() {
+                    if matches!(escaped, '*' | '_' | '`' | '\\' | '|' | '~') {
+                        i = next_i + escaped.len_utf8();
+                        continue;
+                    }
+                }
+                i = next_i;
+            }
+            '`' => {
+                if let Some((open_len, close_start, next_pos)) =
+                    find_closing_backtick_run(text, i)
+                {
+                    if close_start > i + open_len {
+                        styles[i..i + open_len].fill(delim_style);
+                        styles[i + open_len..close_start]
+                            .fill(Style::default().fg(inline_code_color));
+                        styles[close_start..next_pos].fill(delim_style);
+                        i = next_pos;
+                        continue;
+                    }
+                }
+                let run = text[i..].bytes().take_while(|&b| b == b'`').count();
+                i += run;
+            }
+            '*' => {
+                if text[i..].starts_with("***") {
+                    let rest = &text[i + 3..];
+                    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                        if let Some(rel_end) = find_closing_star_run(rest, 3) {
+                            let close_start = i + 3 + rel_end;
+                            let close_end = close_start + 3;
+                            let inner_base = base.add_modifier(Modifier::BOLD | Modifier::ITALIC);
+                            styles[i..i + 3].fill(delim_style);
+                            styles[i + 3..close_start].fill(inner_base);
+                            style_inline_markdown(
+                                &text[i + 3..close_start],
+                                &mut styles[i + 3..close_start],
+                                inner_base,
+                                delim_color,
+                                inline_code_color,
+                            );
+                            styles[close_start..close_end].fill(delim_style);
+                            i = close_end;
+                            continue;
+                        }
+                    }
+                }
+
+                if text[i..].starts_with("**") {
+                    let rest = &text[i + 2..];
+                    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                        if let Some(rel_end) = find_closing_star_run(rest, 2) {
+                            let close_start = i + 2 + rel_end;
+                            let close_end = close_start + 2;
+                            let inner_base = base.add_modifier(Modifier::BOLD);
+                            styles[i..i + 2].fill(delim_style);
+                            styles[i + 2..close_start].fill(inner_base);
+                            style_inline_markdown(
+                                &text[i + 2..close_start],
+                                &mut styles[i + 2..close_start],
+                                inner_base,
+                                delim_color,
+                                inline_code_color,
+                            );
+                            styles[close_start..close_end].fill(delim_style);
+                            i = close_end;
+                            continue;
+                        }
+                    }
+                    let star_run = text[i..].bytes().take_while(|&b| b == b'*').count();
+                    i += star_run;
+                    continue;
+                }
+
+                let rest = &text[next_i..];
+                if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                    if let Some(rel_end) = find_closing_single_star(rest) {
+                        let close_start = next_i + rel_end;
+                        let close_end = close_start + 1;
+                        let inner_base = base.add_modifier(Modifier::ITALIC);
+                        styles[i..next_i].fill(delim_style);
+                        styles[next_i..close_start].fill(inner_base);
+                        style_inline_markdown(
+                            &text[next_i..close_start],
+                            &mut styles[next_i..close_start],
+                            inner_base,
+                            delim_color,
+                            inline_code_color,
+                        );
+                        styles[close_start..close_end].fill(delim_style);
+                        i = close_end;
+                        continue;
+                    }
+                }
+                i = next_i;
+            }
+            '~' => {
+                if text[i..].starts_with("~~") {
+                    let rest = &text[i + 2..];
+                    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                        if let Some(rel_end) = find_closing_tilde_run(rest) {
+                            let close_start = i + 2 + rel_end;
+                            let close_end = close_start + 2;
+                            let inner_base = base.add_modifier(Modifier::CROSSED_OUT);
+                            styles[i..i + 2].fill(delim_style);
+                            styles[i + 2..close_start].fill(inner_base);
+                            style_inline_markdown(
+                                &text[i + 2..close_start],
+                                &mut styles[i + 2..close_start],
+                                inner_base,
+                                delim_color,
+                                inline_code_color,
+                            );
+                            styles[close_start..close_end].fill(delim_style);
+                            i = close_end;
+                            continue;
+                        }
+                    }
+                    let tilde_run = text[i..].bytes().take_while(|&b| b == b'~').count();
+                    i += tilde_run;
+                    continue;
+                }
+                i = next_i;
+            }
+            _ => i = next_i,
+        }
+    }
+}
+
+pub(crate) fn style_composer_markdown(input: &str, theme: &ThemePalette) -> Vec<Style> {
+    let base = Style::default().fg(theme.user_text);
+    let mut styles = vec![base; input.len()];
+    let mut active_fence: Option<(char, usize, Lang, bool)> = None;
+    let mut line_start = 0usize;
+
+    for line in input.split('\n') {
+        let line_end = line_start + line.len();
+        let trimmed = line.trim();
+
+        if let Some((fence_char, fence_len, lang, ref mut in_block_comment)) = active_fence {
+            if is_closing_fence_line(trimmed, fence_char, fence_len) {
+                styles[line_start..line_end].fill(Style::default().fg(theme.muted));
+                active_fence = None;
+            } else if lang == Lang::Plain {
+                styles[line_start..line_end].fill(Style::default().fg(theme.inline_code));
+            } else {
+                let hl = highlight_code_line_with_comment_color(
+                    lang,
+                    line,
+                    in_block_comment,
+                    theme.code_comment,
+                );
+                let mut offset = 0usize;
+                for span in hl.spans {
+                    let span_len = span.content.len();
+                    let mut st = span.style;
+                    if st.fg == Some(Color::Reset) && theme.text != Color::Reset {
+                        st.fg = Some(theme.text);
+                    }
+                    let end = (offset + span_len).min(line.len());
+                    styles[line_start + offset..line_start + end].fill(st);
+                    offset = end;
+                }
+            }
+        } else if let Some((fence_char, fence_len, tag)) = parse_opening_fence(line) {
+            styles[line_start..line_end].fill(Style::default().fg(theme.muted));
+            active_fence = Some((fence_char, fence_len, Lang::from_fence_tag(&tag), false));
+        } else {
+            style_inline_markdown(
+                line,
+                &mut styles[line_start..line_end],
+                base,
+                theme.muted,
+                theme.inline_code,
+            );
+        }
+
+        line_start = line_end + 1;
+    }
+
+    debug_assert_eq!(styles.len(), input.len());
+    styles
+}
+
+fn push_styled_char(spans: &mut Vec<Span<'static>>, ch: char, style: Style) {
+    if let Some(last) = spans.last_mut() {
+        if last.style == style {
+            last.content.to_mut().push(ch);
+            return;
+        }
+    }
+    spans.push(Span::styled(ch.to_string(), style));
+}
+
+fn take_styled_line(spans: &mut Vec<Span<'static>>) -> Line<'static> {
+    if spans.is_empty() {
+        Line::raw("")
+    } else {
+        Line::from(std::mem::take(spans))
+    }
 }
 
 pub(crate) fn layout_composer_visual_rows(
     input: &str,
     cursor_pos: usize,
     max_width: Option<usize>,
+) -> ComposerVisualLayout {
+    layout_composer_visual_rows_styled(input, cursor_pos, max_width, None)
+}
+
+pub(crate) fn layout_composer_visual_rows_styled(
+    input: &str,
+    cursor_pos: usize,
+    max_width: Option<usize>,
+    theme: Option<&ThemePalette>,
 ) -> ComposerVisualLayout {
     if max_width == Some(0) {
         return ComposerVisualLayout {
@@ -37,6 +265,7 @@ pub(crate) fn layout_composer_visual_rows(
         };
     }
 
+    let byte_styles = theme.map(|t| style_composer_markdown(input, t));
     let cursor_byte = clamp_char_boundary(input, cursor_pos);
     let mut out_lines: Vec<Line<'static>> = Vec::new();
     let mut out_rows: Vec<ComposerVisualRow> = Vec::new();
@@ -46,7 +275,7 @@ pub(crate) fn layout_composer_visual_rows(
     let mut line_start = 0usize;
 
     for logical_line in input.split('\n') {
-        let mut cur_line = String::new();
+        let mut cur_spans: Vec<Span<'static>> = Vec::new();
         let mut cur_stops: Vec<(usize, usize)> = Vec::new();
         let mut cur_w = 0usize;
         let mut idx = 0usize;
@@ -58,7 +287,7 @@ pub(crate) fn layout_composer_visual_rows(
                 let byte_idx = line_start + idx;
                 let cw = if ch == '\t' { 1 } else { char_display_width(ch) };
                 if max_width.is_some_and(|w| cur_w > 0 && cur_w + cw > w) {
-                    out_lines.push(Line::from(std::mem::take(&mut cur_line)));
+                    out_lines.push(take_styled_line(&mut cur_spans));
                     out_rows.push(ComposerVisualRow {
                         stops: std::mem::take(&mut cur_stops),
                     });
@@ -70,7 +299,10 @@ pub(crate) fn layout_composer_visual_rows(
                     cursor_row = out_rows.len();
                     cursor_set = true;
                 }
-                cur_line.push(if ch == '\t' { ' ' } else { ch });
+                let style = byte_styles
+                    .as_ref()
+                    .map_or_else(Style::default, |s| s[byte_idx]);
+                push_styled_char(&mut cur_spans, if ch == '\t' { ' ' } else { ch }, style);
                 cur_w += cw;
                 idx += ch.len_utf8();
             } else {
@@ -86,7 +318,7 @@ pub(crate) fn layout_composer_visual_rows(
                 }
                 let word = &logical_line[word_start..idx];
                 if max_width.is_some_and(|w| cur_w > 0 && cur_w + word_w > w && word_w <= w) {
-                    out_lines.push(Line::from(std::mem::take(&mut cur_line)));
+                    out_lines.push(take_styled_line(&mut cur_spans));
                     out_rows.push(ComposerVisualRow {
                         stops: std::mem::take(&mut cur_stops),
                     });
@@ -96,7 +328,7 @@ pub(crate) fn layout_composer_visual_rows(
                     let byte_idx = line_start + word_start + rel_idx;
                     let cw = char_display_width(wch);
                     if max_width.is_some_and(|w| cur_w > 0 && cur_w + cw > w) {
-                        out_lines.push(Line::from(std::mem::take(&mut cur_line)));
+                        out_lines.push(take_styled_line(&mut cur_spans));
                         out_rows.push(ComposerVisualRow {
                             stops: std::mem::take(&mut cur_stops),
                         });
@@ -108,7 +340,10 @@ pub(crate) fn layout_composer_visual_rows(
                         cursor_row = out_rows.len();
                         cursor_set = true;
                     }
-                    cur_line.push(wch);
+                    let style = byte_styles
+                        .as_ref()
+                        .map_or_else(Style::default, |s| s[byte_idx]);
+                    push_styled_char(&mut cur_spans, wch, style);
                     cur_w += cw;
                 }
             }
@@ -117,7 +352,7 @@ pub(crate) fn layout_composer_visual_rows(
         let line_end = line_start + logical_line.len();
         if line_end == cursor_byte && !cursor_set {
             if max_width.is_some_and(|w| cur_w >= w) {
-                out_lines.push(Line::from(std::mem::take(&mut cur_line)));
+                out_lines.push(take_styled_line(&mut cur_spans));
                 out_rows.push(ComposerVisualRow {
                     stops: std::mem::take(&mut cur_stops),
                 });
@@ -128,7 +363,7 @@ pub(crate) fn layout_composer_visual_rows(
             cursor_set = true;
         }
         cur_stops.push((line_end, cur_w));
-        out_lines.push(Line::from(cur_line));
+        out_lines.push(take_styled_line(&mut cur_spans));
         out_rows.push(ComposerVisualRow { stops: cur_stops });
         line_start = line_end + 1;
     }
@@ -143,19 +378,6 @@ pub(crate) fn layout_composer_visual_rows(
         rows: out_rows,
         cursor_col: cursor_col.min(u16::MAX as usize) as u16,
         cursor_row: cursor_row.min(u16::MAX as usize) as u16,
-    }
-}
-
-pub(super) fn layout_composer_text(
-    input: &str,
-    cursor_pos: usize,
-    inner_width: usize,
-) -> ComposerTextLayout {
-    let layout = layout_composer_visual_rows(input, cursor_pos, Some(inner_width));
-    ComposerTextLayout {
-        lines: layout.lines,
-        cursor_col: layout.cursor_col,
-        cursor_row: layout.cursor_row,
     }
 }
 
@@ -258,5 +480,51 @@ mod tests {
         assert_eq!(ansi_cell.fg, ansi.ghost_text);
         assert_eq!(ansi_cell.bg, Color::Reset);
         assert!(ansi_cell.modifier.contains(Modifier::ITALIC));
+    }
+
+    #[test]
+    fn test_style_composer_markdown_and_stops_invariance() {
+        let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+        let sample = "Plain `*not italic*` ***both*** **bold** *ital* ~~strike~~\n```rust\n// comment\nlet x = 1;\n```\n```\nunlabeled\n```";
+        let styles = style_composer_markdown(sample, &theme);
+        assert_eq!(styles.len(), sample.len());
+
+        let code_start = sample.find("*not italic*").unwrap();
+        assert_eq!(styles[code_start - 1].fg, Some(theme.muted));
+        assert_eq!(styles[code_start].fg, Some(theme.inline_code));
+        assert!(!styles[code_start].add_modifier.contains(Modifier::ITALIC));
+
+        let both_start = sample.find("both").unwrap();
+        assert!(styles[both_start].add_modifier.contains(Modifier::BOLD | Modifier::ITALIC));
+        assert_eq!(styles[both_start - 1].fg, Some(theme.muted));
+
+        let bold_start = sample.find("bold").unwrap();
+        assert!(styles[bold_start].add_modifier.contains(Modifier::BOLD));
+
+        let ital_start = sample.find("ital*").unwrap();
+        assert!(styles[ital_start].add_modifier.contains(Modifier::ITALIC));
+
+        let strike_start = sample.find("strike").unwrap();
+        assert!(styles[strike_start].add_modifier.contains(Modifier::CROSSED_OUT));
+
+        let comment_start = sample.find("// comment").unwrap();
+        assert_eq!(styles[comment_start].fg, Some(theme.code_comment));
+
+        let unlab_start = sample.find("unlabeled").unwrap();
+        assert_eq!(styles[unlab_start].fg, Some(theme.inline_code));
+
+        for width in [None, Some(12), Some(20), Some(40)] {
+            for pos in [0, 10, sample.len() / 2, sample.len()] {
+                let plain = layout_composer_visual_rows(sample, pos, width);
+                let styled = layout_composer_visual_rows_styled(sample, pos, width, Some(&theme));
+                assert_eq!(plain.lines.len(), styled.lines.len());
+                assert_eq!(plain.cursor_col, styled.cursor_col);
+                assert_eq!(plain.cursor_row, styled.cursor_row);
+                assert_eq!(plain.rows.len(), styled.rows.len());
+                for (p_row, s_row) in plain.rows.iter().zip(styled.rows.iter()) {
+                    assert_eq!(p_row.stops, s_row.stops);
+                }
+            }
+        }
     }
 }

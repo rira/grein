@@ -7,13 +7,26 @@ pub fn parse_inline_spans(text: &str) -> Vec<Span<'static>> {
     parse_inline_spans_with_base(text, Style::default())
 }
 
-pub(super) fn parse_inline_spans_with_base(text: &str, base: Style) -> Vec<Span<'static>> {
+pub(crate) fn parse_inline_spans_with_base(text: &str, base: Style) -> Vec<Span<'static>> {
+    parse_inline_spans_with_theme(text, base, Color::Yellow)
+}
+
+pub(crate) fn parse_inline_spans_with_theme(
+    text: &str,
+    base: Style,
+    inline_code_color: Color,
+) -> Vec<Span<'static>> {
     let mut out = Vec::new();
-    parse_inline_into(text, base, &mut out);
+    parse_inline_into(text, base, inline_code_color, &mut out);
     out
 }
 
-fn parse_inline_into(text: &str, base: Style, out: &mut Vec<Span<'static>>) {
+fn parse_inline_into(
+    text: &str,
+    base: Style,
+    inline_code_color: Color,
+    out: &mut Vec<Span<'static>>,
+) {
     let mut plain_start = 0usize;
     let mut i = 0usize;
 
@@ -24,7 +37,7 @@ fn parse_inline_into(text: &str, base: Style, out: &mut Vec<Span<'static>>) {
         match ch {
             '\\' => {
                 if let Some(escaped) = text[next_i..].chars().next() {
-                    if matches!(escaped, '*' | '_' | '`' | '\\' | '|') {
+                    if matches!(escaped, '*' | '_' | '`' | '\\' | '|' | '~') {
                         push_merged_span(out, &text[plain_start..i], base);
                         push_merged_char(out, escaped, base);
                         i = next_i + escaped.len_utf8();
@@ -50,7 +63,7 @@ fn parse_inline_into(text: &str, base: Style, out: &mut Vec<Span<'static>>) {
                     };
                     if !code.is_empty() {
                         push_merged_span(out, &text[plain_start..i], base);
-                        push_merged_span(out, code, base.fg(Color::Yellow));
+                        push_merged_span(out, code, base.fg(inline_code_color));
                         i = next_pos;
                         plain_start = i;
                         continue;
@@ -68,6 +81,7 @@ fn parse_inline_into(text: &str, base: Style, out: &mut Vec<Span<'static>>) {
                             parse_inline_into(
                                 &rest[..rel_end],
                                 base.add_modifier(Modifier::BOLD | Modifier::ITALIC),
+                                inline_code_color,
                                 out,
                             );
                             i = i + 3 + rel_end + 3;
@@ -85,6 +99,7 @@ fn parse_inline_into(text: &str, base: Style, out: &mut Vec<Span<'static>>) {
                             parse_inline_into(
                                 &rest[..rel_end],
                                 base.add_modifier(Modifier::BOLD),
+                                inline_code_color,
                                 out,
                             );
                             i = i + 2 + rel_end + 2;
@@ -104,6 +119,7 @@ fn parse_inline_into(text: &str, base: Style, out: &mut Vec<Span<'static>>) {
                         parse_inline_into(
                             &rest[..rel_end],
                             base.add_modifier(Modifier::ITALIC),
+                            inline_code_color,
                             out,
                         );
                         i = next_i + rel_end + 1;
@@ -126,12 +142,36 @@ fn parse_inline_into(text: &str, base: Style, out: &mut Vec<Span<'static>>) {
                         parse_inline_into(
                             &rest[..rel_end],
                             base.add_modifier(Modifier::ITALIC),
+                            inline_code_color,
                             out,
                         );
                         i = next_i + rel_end + 1;
                         plain_start = i;
                         continue;
                     }
+                }
+                i = next_i;
+            }
+            '~' => {
+                if text[i..].starts_with("~~") {
+                    let rest = &text[i + 2..];
+                    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                        if let Some(rel_end) = find_closing_tilde_run(rest) {
+                            push_merged_span(out, &text[plain_start..i], base);
+                            parse_inline_into(
+                                &rest[..rel_end],
+                                base.add_modifier(Modifier::CROSSED_OUT),
+                                inline_code_color,
+                                out,
+                            );
+                            i = i + 2 + rel_end + 2;
+                            plain_start = i;
+                            continue;
+                        }
+                    }
+                    let tilde_run = text[i..].bytes().take_while(|&b| b == b'~').count();
+                    i += tilde_run;
+                    continue;
                 }
                 i = next_i;
             }
@@ -144,7 +184,7 @@ fn parse_inline_into(text: &str, base: Style, out: &mut Vec<Span<'static>>) {
     push_merged_span(out, &text[plain_start..], base);
 }
 
-fn find_closing_backtick_run(text: &str, start: usize) -> Option<(usize, usize, usize)> {
+pub(crate) fn find_closing_backtick_run(text: &str, start: usize) -> Option<(usize, usize, usize)> {
     let open_len = text[start..].bytes().take_while(|&b| b == b'`').count();
     if open_len == 0 {
         return None;
@@ -174,7 +214,7 @@ fn skip_escaped_or_backtick(text: &str, i: usize, ch: char) -> Option<usize> {
         '\\' => {
             let next_i = i + 1;
             if let Some(escaped) = text[next_i..].chars().next() {
-                if matches!(escaped, '*' | '_' | '`' | '\\' | '|') {
+                if matches!(escaped, '*' | '_' | '`' | '\\' | '|' | '~') {
                     return Some(next_i + escaped.len_utf8());
                 }
             }
@@ -188,7 +228,7 @@ fn skip_escaped_or_backtick(text: &str, i: usize, ch: char) -> Option<usize> {
     }
 }
 
-fn find_closing_star_run(rest: &str, count: usize) -> Option<usize> {
+pub(crate) fn find_closing_star_run(rest: &str, count: usize) -> Option<usize> {
     let mut i = 0usize;
     while i < rest.len() {
         let ch = rest[i..].chars().next().unwrap();
@@ -212,7 +252,7 @@ fn find_closing_star_run(rest: &str, count: usize) -> Option<usize> {
     None
 }
 
-fn find_closing_single_star(rest: &str) -> Option<usize> {
+pub(crate) fn find_closing_single_star(rest: &str) -> Option<usize> {
     let mut i = 0usize;
     while i < rest.len() {
         let ch = rest[i..].chars().next().unwrap();
@@ -265,6 +305,30 @@ fn find_closing_underscore(rest: &str) -> Option<usize> {
                 }
             }
             i += 1;
+        } else {
+            i += ch.len_utf8();
+        }
+    }
+    None
+}
+
+pub(crate) fn find_closing_tilde_run(rest: &str) -> Option<usize> {
+    let mut i = 0usize;
+    while i < rest.len() {
+        let ch = rest[i..].chars().next().unwrap();
+        if let Some(next_i) = skip_escaped_or_backtick(rest, i, ch) {
+            i = next_i;
+            continue;
+        }
+        if ch == '~' {
+            let run = rest[i..].bytes().take_while(|&b| b == b'~').count();
+            if run >= 2 && i > 0 {
+                let before_run = rest[..i].chars().next_back();
+                if before_run.is_some_and(|c| !c.is_whitespace()) {
+                    return Some(i + (run - 2));
+                }
+            }
+            i += run;
         } else {
             i += ch.len_utf8();
         }

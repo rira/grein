@@ -1,4 +1,5 @@
 use grein_tui::clipboard::{copy_to_clipboard, encode_osc52};
+use grein_tui::theme::{ThemePalette, ThemePreset};
 use grein_tui::transcript::{
     MessageRole, ThreadTranscript, TranscriptBlock, TranscriptMessage, TranscriptPane,
     TranscriptViewport,
@@ -697,4 +698,80 @@ fn test_assistant_markdown_code_fence_empty_and_plain_text_contracts() {
         .add_modifier
         .contains(Modifier::BOLD));
     assert_eq!(ws_block.full_plain_text(), "✦");
+}
+
+#[test]
+fn test_user_turn_renders_full_markdown_and_fences_with_theme() {
+    let palette = ThemePalette::from_preset(ThemePreset::CatppuccinLatte);
+
+    let mut empty = ThreadTranscript::new();
+    empty.push_user("");
+    let empty_lines = empty.render_lines_with_theme(40, &palette);
+    assert_eq!(lines_text(&empty_lines), vec!["❯ "]);
+    assert_eq!(empty_lines[0].spans[0].style.fg, Some(palette.user_accent));
+    assert!(empty_lines[0].spans[0]
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
+
+    let mut t = ThreadTranscript::new();
+    t.push_user("Check `inline` **bold** *ital* ~~gone~~\n```rust\n// comment\nlet n = 7;\n```\nWrap this long user sentence cleanly");
+    let lines = t.render_lines_with_theme(26, &palette);
+    let texts = lines_text(&lines);
+
+    assert!(texts[0].starts_with("❯ "));
+    for line_txt in &texts[1..] {
+        assert!(
+            line_txt.starts_with("  "),
+            "continuation line must start with 2 spaces: {line_txt:?}"
+        );
+    }
+    for line in &lines {
+        assert!(
+            line.width() <= 26,
+            "user turn wrapped line exceeded 26 cols: {:?}",
+            line_text(line)
+        );
+    }
+
+    let has_inline_code = lines.iter().any(|l| {
+        l.spans
+            .iter()
+            .any(|s| s.content == "inline" && s.style.fg == Some(palette.inline_code))
+    });
+    assert!(has_inline_code, "expected themed inline code in UserTurn");
+
+    let has_bold = lines.iter().any(|l| {
+        l.spans.iter().any(|s| {
+            s.content == "bold"
+                && s.style.fg == Some(palette.user_text)
+                && s.style.add_modifier.contains(Modifier::BOLD)
+        })
+    });
+    assert!(has_bold, "expected bold user_text in UserTurn");
+
+    let has_italic = lines.iter().any(|l| {
+        l.spans.iter().any(|s| {
+            s.content == "ital"
+                && s.style.fg == Some(palette.user_text)
+                && s.style.add_modifier.contains(Modifier::ITALIC)
+        })
+    });
+    assert!(has_italic, "expected italic user_text in UserTurn");
+
+    let has_strike = lines.iter().any(|l| {
+        l.spans.iter().any(|s| {
+            s.content == "gone"
+                && s.style.fg == Some(palette.user_text)
+                && s.style.add_modifier.contains(Modifier::CROSSED_OUT)
+        })
+    });
+    assert!(has_strike, "expected strikethrough user_text in UserTurn");
+
+    let has_comment = lines.iter().any(|l| {
+        l.spans.iter().any(|s| {
+            s.content.contains("// comment") && s.style.fg == Some(palette.code_comment)
+        })
+    });
+    assert!(has_comment, "expected themed code comment in UserTurn fence");
 }

@@ -645,7 +645,7 @@ fn test_assistant_accent_wrapping_and_ratatui_screen() {
         if let Some(byte_idx) = row.find("✦ Hello world") {
             let col = row[..byte_idx].chars().count() as u16;
             let cell = &buf[(col, y)];
-            assert_eq!(cell.fg, Color::Cyan);
+            assert_eq!(cell.fg, app.theme_palette.accent);
             assert!(cell.modifier.contains(Modifier::BOLD));
             found_cyan_bold_star = true;
             break;
@@ -932,9 +932,9 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     };
 
     let (exit0_fg, _) = find_cell("(exit 0)");
-    assert_eq!(exit0_fg, Color::Green);
+    assert_eq!(exit0_fg, app.theme_palette.success);
     let (exit2_fg, _) = find_cell("(exit 2)");
-    assert_eq!(exit2_fg, Color::Red);
+    assert_eq!(exit2_fg, app.theme_palette.error);
     let (dir_fg, dir_mod) = find_cell("src");
     assert_eq!(dir_fg, Color::Blue);
     assert!(dir_mod.contains(Modifier::BOLD));
@@ -943,7 +943,7 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     let (rgb_fg, _) = find_cell("rgb");
     assert_eq!(rgb_fg, Color::Rgb(10, 200, 30));
     let (plain_fg, _) = find_cell("plain");
-    assert_eq!(plain_fg, Color::Reset);
+    assert_eq!(plain_fg, app.theme_palette.text);
     let (stderr_fg, _) = find_cell("[stderr]");
     assert_eq!(stderr_fg, Color::Red);
 }

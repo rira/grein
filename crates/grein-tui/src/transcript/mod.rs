@@ -4,10 +4,11 @@ mod render;
 pub use pane::{MessageRole, TranscriptMessage, TranscriptPane};
 pub(crate) use render::extract_last_fenced_code_block;
 
+use crate::theme::{ThemePalette, ThemePreset};
 use ratatui::text::Line;
 
 use render::{
-    clean_summary, render_block, shell_output_line_count, starts_with_code_fence,
+    clean_summary, render_block_with_theme, shell_output_line_count, starts_with_code_fence,
     strip_ansi_sequences, trim_trailing_newlines, trimmed_line_count,
 };
 
@@ -490,6 +491,15 @@ impl ThreadTranscript {
     }
 
     pub fn render_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
+        self.render_lines_with_theme(width, &ansi)
+    }
+
+    pub fn render_lines_with_theme(
+        &self,
+        width: usize,
+        theme: &ThemePalette,
+    ) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         for (idx, block) in self.blocks.iter().enumerate() {
             if idx > 0 {
@@ -506,7 +516,7 @@ impl ThreadTranscript {
                     out.push(Line::raw(""));
                 }
             }
-            render_block(block, width, &mut out);
+            render_block_with_theme(block, width, theme, &mut out);
         }
         out
     }

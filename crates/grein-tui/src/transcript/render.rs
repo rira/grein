@@ -1,4 +1,5 @@
-use ratatui::style::{Color, Modifier, Style};
+use crate::theme::ThemePalette;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::TranscriptBlock;
@@ -37,33 +38,55 @@ fn format_line_count_label(count: usize) -> String {
     }
 }
 
-pub(super) fn render_block(block: &TranscriptBlock, width: usize, out: &mut Vec<Line<'static>>) {
+pub(super) fn render_block_with_theme(
+    block: &TranscriptBlock,
+    width: usize,
+    theme: &ThemePalette,
+    out: &mut Vec<Line<'static>>,
+) {
     match block {
         TranscriptBlock::UserTurn { content } => {
-            let user_style = Style::default().fg(Color::Green);
+            let prompt_style = Style::default()
+                .fg(theme.user_accent)
+                .add_modifier(Modifier::BOLD);
+            let cont_style = Style::default().fg(theme.user_text);
             let clean = trim_trailing_newlines(content);
-            let mut iter = clean.split('\n');
-            let first = iter.next().unwrap_or("").trim_end_matches('\r');
-            let mut first_spans =
-                vec![Span::styled("❯ ", user_style.add_modifier(Modifier::BOLD))];
-            if !first.is_empty() {
-                first_spans.push(Span::styled(first.to_string(), user_style));
+            if clean.is_empty() {
+                out.push(Line::from(Span::styled("❯ ", prompt_style)));
+                return;
             }
-            out.push(Line::from(first_spans));
-            for cont in iter {
-                let cont = cont.trim_end_matches('\r');
-                let mut spans = vec![Span::styled("  ", user_style)];
-                if !cont.is_empty() {
-                    spans.push(Span::styled(cont.to_string(), user_style));
+            let inner_width = (width > 0).then(|| width.saturating_sub(2).max(1));
+            let md_lines = crate::markdown::render_user_markdown_lines_with_width_and_theme(
+                clean,
+                inner_width,
+                theme,
+            );
+            let wrapped = match inner_width {
+                Some(w) => crate::markdown::wrap_styled_lines(md_lines, w),
+                None => md_lines,
+            };
+            if wrapped.is_empty() {
+                out.push(Line::from(Span::styled("❯ ", prompt_style)));
+                return;
+            }
+            for (idx, line) in wrapped.into_iter().enumerate() {
+                let mut spans = Vec::with_capacity(line.spans.len() + 1);
+                if idx == 0 {
+                    spans.push(Span::styled("❯ ", prompt_style));
+                } else {
+                    spans.push(Span::styled("  ", cont_style));
                 }
+                spans.extend(line.spans);
                 out.push(Line::from(spans));
             }
         }
         TranscriptBlock::AssistantMarkdown { content } => {
             let accent_style = Style::default()
-                .fg(Color::Cyan)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD);
-            let body = crate::markdown::render_markdown_lines_with_width(content, width);
+            let body = crate::markdown::render_markdown_lines_with_width_and_theme(
+                content, width, theme,
+            );
             if content.trim().is_empty() || body.is_empty() {
                 out.push(Line::from(Span::styled("✦", accent_style)));
                 return;
@@ -110,6 +133,7 @@ pub(super) fn render_block(block: &TranscriptBlock, width: usize, out: &mut Vec<
                 completed_at_ms: *completed_at_ms,
                 live_status: live_status.as_deref(),
             },
+            theme,
             out,
         ),
         TranscriptBlock::ShellExecution {
@@ -118,10 +142,10 @@ pub(super) fn render_block(block: &TranscriptBlock, width: usize, out: &mut Vec<
             stderr,
             exit_code,
             collapsed,
-        } => render_shell_execution(command, stdout, stderr, *exit_code, *collapsed, out),
+        } => render_shell_execution(command, stdout, stderr, *exit_code, *collapsed, theme, out),
         TranscriptBlock::JoinNote { text } => {
             let style = Style::default()
-                .fg(Color::DarkGray)
+                .fg(theme.muted)
                 .add_modifier(Modifier::ITALIC);
             for (idx, line) in trim_trailing_newlines(text).split('\n').enumerate() {
                 let prefix = if idx == 0 { "↳ " } else { "  " };
@@ -132,7 +156,9 @@ pub(super) fn render_block(block: &TranscriptBlock, width: usize, out: &mut Vec<
             }
         }
         TranscriptBlock::ErrorNotice { message } => {
-            let style = Style::default().fg(Color::Red).add_modifier(Modifier::BOLD);
+            let style = Style::default()
+                .fg(theme.error)
+                .add_modifier(Modifier::BOLD);
             for (idx, line) in trim_trailing_newlines(message).split('\n').enumerate() {
                 let prefix = if idx == 0 { "✖ Error: " } else { "         " };
                 out.push(Line::from(Span::styled(
@@ -156,7 +182,7 @@ struct ToolCallView<'a> {
     live_status: Option<&'a str>,
 }
 
-fn render_tool_call(view: ToolCallView<'_>, out: &mut Vec<Line<'static>>) {
+fn render_tool_call(view: ToolCallView<'_>, theme: &ThemePalette, out: &mut Vec<Line<'static>>) {
     let ToolCallView {
         tool_name,
         summary,
@@ -172,25 +198,25 @@ fn render_tool_call(view: ToolCallView<'_>, out: &mut Vec<Line<'static>>) {
     if !completed {
         let mut spans = vec![Span::styled(
             format!("⚙ {tool_name}"),
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(theme.warning),
         )];
         if let Some(sum) = summary {
             spans.push(Span::styled(
                 format!(" ({sum})"),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ));
         }
         if let Some(st) = clean_summary(live_status) {
             spans.push(Span::styled(
                 format!(" · {st}"),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ));
         }
         if let Some(start) = started_at_ms {
             let elapsed = crate::render::format_elapsed_ms(start, crate::runner::now_epoch_ms());
             spans.push(Span::styled(
                 format!(" · {elapsed}"),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ));
         }
         out.push(Line::from(spans));
@@ -198,9 +224,9 @@ fn render_tool_call(view: ToolCallView<'_>, out: &mut Vec<Line<'static>>) {
     }
 
     let (status_glyph, status_color) = if is_error {
-        ("✖", Color::Red)
+        ("✖", theme.error)
     } else {
-        ("✓", Color::Green)
+        ("✓", theme.success)
     };
     let line_count = trimmed_line_count(output);
     let elapsed_label = match (started_at_ms, completed_at_ms) {
@@ -210,7 +236,7 @@ fn render_tool_call(view: ToolCallView<'_>, out: &mut Vec<Line<'static>>) {
 
     if collapsed {
         let mut spans = vec![
-            Span::styled("▶ ", Style::default().fg(Color::DarkGray)),
+            Span::styled("▶ ", Style::default().fg(theme.muted)),
             Span::styled(status_glyph, Style::default().fg(status_color)),
             Span::raw(" "),
             Span::styled(
@@ -221,7 +247,7 @@ fn render_tool_call(view: ToolCallView<'_>, out: &mut Vec<Line<'static>>) {
         if let Some(sum) = summary {
             spans.push(Span::styled(
                 format!(" ({sum})"),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ));
         }
         if line_count > 0 {
@@ -233,11 +259,11 @@ fn render_tool_call(view: ToolCallView<'_>, out: &mut Vec<Line<'static>>) {
                 ),
                 None => format!(" · {}  [Ctrl+O]", format_line_count_label(line_count)),
             };
-            spans.push(Span::styled(suffix, Style::default().fg(Color::DarkGray)));
+            spans.push(Span::styled(suffix, Style::default().fg(theme.muted)));
         } else if let Some(ref elapsed) = elapsed_label {
             spans.push(Span::styled(
                 format!(" · {elapsed}"),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ));
         }
         out.push(Line::from(spans));
@@ -245,7 +271,7 @@ fn render_tool_call(view: ToolCallView<'_>, out: &mut Vec<Line<'static>>) {
     }
 
     let mut header_spans = vec![
-        Span::styled("▼ ", Style::default().fg(Color::DarkGray)),
+        Span::styled("▼ ", Style::default().fg(theme.muted)),
         Span::styled(status_glyph, Style::default().fg(status_color)),
         Span::raw(" "),
         Span::styled(
@@ -256,13 +282,13 @@ fn render_tool_call(view: ToolCallView<'_>, out: &mut Vec<Line<'static>>) {
     if let Some(sum) = summary {
         header_spans.push(Span::styled(
             format!(" ({sum})"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     }
     if let Some(ref elapsed) = elapsed_label {
         header_spans.push(Span::styled(
             format!(" · {elapsed}"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
     }
     out.push(Line::from(header_spans));
@@ -272,12 +298,12 @@ fn render_tool_call(view: ToolCallView<'_>, out: &mut Vec<Line<'static>>) {
         return;
     }
 
-    let gutter_style = Style::default().fg(Color::DarkGray);
+    let gutter_style = Style::default().fg(theme.muted);
     if looks_like_unified_diff(clean_output) {
         for body_line in clean_output.lines() {
             out.push(Line::from(vec![
                 Span::styled("│ ", gutter_style),
-                style_diff_line(body_line),
+                style_diff_line(body_line, theme),
             ]));
         }
     } else {
@@ -312,9 +338,9 @@ fn looks_like_unified_diff(output: &str) -> bool {
     false
 }
 
-fn style_diff_line(line: &str) -> Span<'static> {
+fn style_diff_line(line: &str, theme: &ThemePalette) -> Span<'static> {
     if line.starts_with("@@") {
-        Span::styled(line.to_string(), Style::default().fg(Color::Cyan))
+        Span::styled(line.to_string(), Style::default().fg(theme.diff_hunk))
     } else if line.starts_with("diff --git ")
         || line.starts_with("index ")
         || line.starts_with("--- ")
@@ -323,13 +349,13 @@ fn style_diff_line(line: &str) -> Span<'static> {
         Span::styled(
             line.to_string(),
             Style::default()
-                .fg(Color::Cyan)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         )
     } else if line.starts_with('+') {
-        Span::styled(line.to_string(), Style::default().fg(Color::Green))
+        Span::styled(line.to_string(), Style::default().fg(theme.diff_add))
     } else if line.starts_with('-') {
-        Span::styled(line.to_string(), Style::default().fg(Color::Red))
+        Span::styled(line.to_string(), Style::default().fg(theme.diff_del))
     } else {
         Span::raw(line.to_string())
     }
@@ -341,6 +367,7 @@ fn render_shell_execution(
     stderr: &str,
     exit_code: Option<i32>,
     collapsed: bool,
+    theme: &ThemePalette,
     out: &mut Vec<Line<'static>>,
 ) {
     let Some(code) = exit_code else {
@@ -351,7 +378,7 @@ fn render_shell_execution(
         return;
     };
 
-    let exit_color = if code == 0 { Color::Green } else { Color::Red };
+    let exit_color = if code == 0 { theme.success } else { theme.error };
     out.push(Line::from(vec![
         Span::styled(
             format!("$ {command} "),
@@ -367,10 +394,10 @@ fn render_shell_execution(
 
     if collapsed {
         out.push(Line::from(vec![
-            Span::styled("▶ ", Style::default().fg(Color::DarkGray)),
+            Span::styled("▶ ", Style::default().fg(theme.muted)),
             Span::styled(
                 format!("{}  [Ctrl+O]", format_line_count_label(total_lines)),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ),
         ]));
         return;

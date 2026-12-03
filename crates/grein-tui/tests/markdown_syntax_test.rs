@@ -1,8 +1,12 @@
 use grein_tui::markdown::{
-    parse_inline_spans, render_ansi_text, render_markdown_lines, wrap_styled_line,
-    wrap_styled_lines,
+    parse_inline_spans, render_ansi_text, render_markdown_lines,
+    render_markdown_lines_with_width_and_theme, wrap_styled_line, wrap_styled_lines,
 };
-use grein_tui::syntax::{highlight_code_line, highlight_code_lines, safe_fence_for};
+use grein_tui::syntax::{
+    highlight_code_line, highlight_code_line_with_comment_color, highlight_code_lines,
+    safe_fence_for, Lang,
+};
+use grein_tui::theme::{ThemePalette, ThemePreset};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -482,5 +486,63 @@ fn test_assistant_accent_wrapping_and_fenced_headers() {
     assert_eq!(
         lines_text(&render_markdown_lines(fenced)),
         vec!["╭─ markdown ─", "## Assistant", "## Agent (agy)", "╰───"]
+    );
+}
+
+#[test]
+fn test_themed_markdown_comment_color_inline_code_and_strikethrough() {
+    let mut in_comment = false;
+    let custom_comment = Color::Rgb(0xaa, 0xbb, 0xcc);
+    let hl = highlight_code_line_with_comment_color(
+        Lang::from_fence_tag("rust"),
+        "let x = 1; // themed comment",
+        &mut in_comment,
+        custom_comment,
+    );
+    let comment_span = find_span(&hl, "// themed comment");
+    assert_eq!(comment_span.style.fg, Some(custom_comment));
+    assert!(comment_span.style.add_modifier.contains(Modifier::ITALIC));
+
+    let strike_spans = parse_inline_spans("say ~~old~~ **new**");
+    let strike_span = strike_spans
+        .iter()
+        .find(|s| s.content == "old")
+        .expect("expected strikethrough span");
+    assert!(strike_span
+        .style
+        .add_modifier
+        .contains(Modifier::CROSSED_OUT));
+
+    let palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    let md = "# User: check `code` here\n## Assistant\nUse `val`:\n```rust\n// note\nlet a = 1;\n```";
+    let lines = render_markdown_lines_with_width_and_theme(md, 80, &palette);
+
+    let user_line = lines
+        .iter()
+        .find(|l| line_text(l).contains("❯ check code here"))
+        .expect("user line missing");
+    assert_eq!(user_line.spans[0].style.fg, Some(palette.user_accent));
+    assert_eq!(find_span(user_line, "check ").style.fg, Some(palette.user_text));
+    assert_eq!(find_span(user_line, "code").style.fg, Some(palette.inline_code));
+
+    let asst_line = lines
+        .iter()
+        .find(|l| line_text(l).contains("Use val:"))
+        .expect("assistant line missing");
+    assert_eq!(find_span(asst_line, "val").style.fg, Some(palette.inline_code));
+
+    let fence_hdr = lines
+        .iter()
+        .find(|l| line_text(l) == "╭─ rust ─")
+        .expect("fence header missing");
+    assert_eq!(fence_hdr.spans[0].style.fg, Some(palette.muted));
+
+    let code_comment_line = lines
+        .iter()
+        .find(|l| line_text(l) == "// note")
+        .expect("code comment line missing");
+    assert_eq!(
+        code_comment_line.spans[0].style.fg,
+        Some(palette.code_comment)
     );
 }

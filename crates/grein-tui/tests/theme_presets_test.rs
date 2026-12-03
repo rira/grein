@@ -429,3 +429,58 @@ fn color_caps_detection_and_render_256color_fallback() {
         "render_app_mut_with_color_support(false) must not emit Color::Rgb cells"
     );
 }
+
+#[test]
+fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
+    let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
+    assert_eq!(ansi.user_text, Color::Green);
+    assert_eq!(ansi.inline_code, Color::Yellow);
+    assert_eq!(ansi.code_comment, Color::DarkGray);
+
+    let map = ansi.to_color_map("ansi");
+    assert_eq!(map.len(), 29, "expected 'name' + 28 color fields");
+    assert_eq!(map.get("user_text").map(String::as_str), Some("green"));
+    assert_eq!(map.get("inline_code").map(String::as_str), Some("yellow"));
+    assert_eq!(
+        map.get("code_comment").map(String::as_str),
+        Some("dark_gray")
+    );
+
+    let mut overrides = BTreeMap::new();
+    overrides.insert("user_text".to_string(), "#11aa22".to_string());
+    overrides.insert("inline_code".to_string(), "#ffaa00".to_string());
+    overrides.insert("code_comment".to_string(), "#667788".to_string());
+    let custom = ThemePalette::from_prefs(Some("tokyo-night"), &overrides);
+    assert_eq!(custom.user_text, Color::Rgb(0x11, 0xaa, 0x22));
+    assert_eq!(custom.inline_code, Color::Rgb(0xff, 0xaa, 0x00));
+    assert_eq!(custom.code_comment, Color::Rgb(0x66, 0x77, 0x88));
+
+    for &preset in ThemePreset::all() {
+        let palette = ThemePalette::from_preset(preset);
+        if preset == ThemePreset::Ansi {
+            continue;
+        }
+        for (name, color) in [
+            ("user_text", palette.user_text),
+            ("inline_code", palette.inline_code),
+            ("code_comment", palette.code_comment),
+        ] {
+            assert_ne!(
+                color,
+                Color::Reset,
+                "Preset {preset:?} {name} must not be Reset"
+            );
+            let cr_panel = contrast_ratio(color, palette.panel_bg);
+            let min_cr = if name == "code_comment" { 2.5 } else { 3.5 };
+            assert!(
+                cr_panel >= min_cr,
+                "Preset {preset:?} CR({name}, panel_bg) = {cr_panel:.2} < {min_cr}"
+            );
+        }
+
+        let adapted = palette.adapt_for_color_support(false);
+        assert_ne!(adapted.user_text, adapted.panel_bg);
+        assert_ne!(adapted.inline_code, adapted.panel_bg);
+        assert_ne!(adapted.code_comment, adapted.panel_bg);
+    }
+}

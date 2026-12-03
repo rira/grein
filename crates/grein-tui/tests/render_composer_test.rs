@@ -1,6 +1,8 @@
-use grein_tui::app::App;
+use grein_tui::app::{App, FocusedPane};
 use grein_tui::render::render_app;
+use grein_tui::theme::{ThemePalette, ThemePreset};
 use ratatui::backend::TestBackend;
+use ratatui::style::Modifier;
 use ratatui::Terminal;
 
 #[test]
@@ -28,4 +30,36 @@ fn test_render_app_auto_grows_composer_for_multiline_input() {
             && rendered.contains("fourth_line"),
         "Composer must auto-grow to display all 4 lines of multi-line input_buffer (render.rs:40 render.rs:120 render.rs:200)"
     );
+}
+
+#[test]
+fn test_render_app_styles_composer_markdown_preserving_raw_delimiters() {
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).unwrap();
+    let mut app = App::new();
+    app.set_focus(FocusedPane::Composer);
+    app.theme_palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    app.input_buffer = "hi `code` **bold**".to_string();
+    app.cursor_position = app.input_buffer.len();
+
+    terminal.draw(|f| render_app(f, &app)).unwrap();
+
+    let buf = terminal.backend().buffer();
+    let mut found_backtick_muted = false;
+    let mut found_code_fg = false;
+    let mut found_bold = false;
+    for y in 0..buf.area.height {
+        let row_str: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+        if let Some(pos) = row_str.find("hi `code` **bold**") {
+            let start_x = row_str[..pos].chars().count() as u16;
+            assert_eq!(buf[(start_x, y)].fg, app.theme_palette.user_text);
+            assert_eq!(buf[(start_x + 3, y)].fg, app.theme_palette.muted);
+            found_backtick_muted = true;
+            assert_eq!(buf[(start_x + 4, y)].fg, app.theme_palette.inline_code);
+            found_code_fg = true;
+            assert!(buf[(start_x + 12, y)].modifier.contains(Modifier::BOLD));
+            found_bold = true;
+        }
+    }
+    assert!(found_backtick_muted && found_code_fg && found_bold);
 }
