@@ -12,17 +12,27 @@ use super::super::types::{
 };
 use super::{EngineRuntime, InProcessEngine};
 
-fn is_worktree_cwd(cwd: &Path) -> bool {
+fn is_worktree_cwd_with_bases(cwd: &Path, worktrees_base: &Path, shadow_base: &Path) -> bool {
     if let Some(git_root) = cwd.ancestors().find(|dir| dir.join(".git").exists()) {
         if git_root.join(".git").is_file() {
             return true;
         }
     }
-    let s = cwd.to_string_lossy();
-    s.contains("/.grein/worktrees/")
-        || s.ends_with("/.grein/worktrees")
-        || s.contains("\\.grein\\worktrees\\")
-        || s.ends_with("\\.grein\\worktrees")
+    cwd.starts_with(worktrees_base)
+        || cwd.starts_with(shadow_base)
+        || grein_core::paths::extract_worktree_slug_and_subpath_with_base(
+            &cwd.to_string_lossy(),
+            Some(worktrees_base),
+        )
+        .is_some()
+}
+
+fn is_worktree_cwd(cwd: &Path) -> bool {
+    is_worktree_cwd_with_bases(
+        cwd,
+        &grein_core::paths::worktrees_base_dir(),
+        &grein_core::paths::shadow_base_dir(),
+    )
 }
 
 impl EngineRuntime {
@@ -639,5 +649,39 @@ impl InProcessEngine {
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
         Ok(snap)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_worktree_cwd_with_bases;
+
+    #[test]
+    fn test_is_worktree_cwd_detects_git_file_and_xdg_bases() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let worktrees_base = temp.path().join("xdg-data/grein/worktrees");
+        let shadow_base = temp.path().join("xdg-cache/grein/shadow");
+
+        let plain = temp.path().join("plain");
+        std::fs::create_dir_all(&plain).expect("mkdir plain");
+        assert!(!is_worktree_cwd_with_bases(&plain, &worktrees_base, &shadow_base));
+
+        let primary_repo = temp.path().join("primary");
+        std::fs::create_dir_all(primary_repo.join(".git")).expect("mkdir .git dir");
+        assert!(!is_worktree_cwd_with_bases(&primary_repo, &worktrees_base, &shadow_base));
+
+        let linked_wt = temp.path().join("linked");
+        std::fs::create_dir_all(&linked_wt).expect("mkdir linked");
+        std::fs::write(linked_wt.join(".git"), "gitdir: /tmp/somewhere\n").expect("write .git file");
+        assert!(is_worktree_cwd_with_bases(&linked_wt, &worktrees_base, &shadow_base));
+
+        let xdg_wt = worktrees_base.join("repo-0123456789abcdef/feat");
+        assert!(is_worktree_cwd_with_bases(&xdg_wt, &worktrees_base, &shadow_base));
+
+        let xdg_shadow = shadow_base.join("plain-0123456789abcdef");
+        assert!(is_worktree_cwd_with_bases(&xdg_shadow, &worktrees_base, &shadow_base));
+
+        let generic_wt = std::path::Path::new("/custom/grein/worktrees/repo-0123456789abcdef/feat-a");
+        assert!(is_worktree_cwd_with_bases(generic_wt, &worktrees_base, &shadow_base));
     }
 }

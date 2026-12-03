@@ -11,7 +11,7 @@ use grein_tui::terminal::{ColorCapability, TerminalEnv, TerminalKind};
 use serde::{Deserialize, Serialize};
 
 use crate::args::DoctorArgs;
-use crate::daemon::resolve_state_dir;
+use crate::daemon::{resolve_db_path, resolve_socket_path, resolve_state_dir};
 use crate::discovery::{resolve_agents_configuration, AcpAgent, AcpAgentKind, DiscoveryError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +40,9 @@ pub type AgentDiscoverer = Arc<dyn Fn() -> Result<Vec<AcpAgent>, DiscoveryError>
 
 pub struct DoctorDeps {
     pub cwd: PathBuf,
+    pub state_dir: PathBuf,
+    pub default_db_path: PathBuf,
+    pub default_socket_path: PathBuf,
     pub prefs_db_path: Option<PathBuf>,
     pub session_db_probe: DbProbe,
     pub prefs_db_probe: DbProbe,
@@ -48,8 +51,12 @@ pub struct DoctorDeps {
 
 impl DoctorDeps {
     pub fn from_env() -> Self {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self {
-            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            state_dir: resolve_state_dir(&cwd),
+            default_db_path: resolve_db_path(&cwd),
+            default_socket_path: resolve_socket_path(&cwd),
+            cwd,
             prefs_db_path: default_prefs_db_path(),
             session_db_probe: Arc::new(|path| {
                 SqliteStorage::open(path)
@@ -312,14 +319,16 @@ fn check_terminal_env() -> DoctorCheck {
     check_terminal_env_with_env(&TerminalEnv::from_env())
 }
 
-fn check_workspace_state(cwd: &Path, probe: &DbProbe) -> DoctorCheck {
-    let state_dir = resolve_state_dir(cwd);
-    let db_path = state_dir.join("session.db");
-    let socket_path = state_dir.join("daemon.sock");
-    let socket_reachable = socket_path.exists() && UnixStream::connect(&socket_path).is_ok();
+fn check_workspace_state(
+    state_dir: &Path,
+    db_path: &Path,
+    socket_path: &Path,
+    probe: &DbProbe,
+) -> DoctorCheck {
+    let socket_reachable = socket_path.exists() && UnixStream::connect(socket_path).is_ok();
 
     if db_path.exists() {
-        match (probe)(&db_path) {
+        match (probe)(db_path) {
             Ok(()) => DoctorCheck {
                 name: "workspace_state".to_string(),
                 status: CheckStatus::Ok,
@@ -387,7 +396,12 @@ pub fn collect_doctor_report_with(deps: &DoctorDeps) -> DoctorReport {
         check_shell(),
         check_acp_agents(&deps.agent_discoverer),
         check_terminal_env(),
-        check_workspace_state(&deps.cwd, &deps.session_db_probe),
+        check_workspace_state(
+            &deps.state_dir,
+            &deps.default_db_path,
+            &deps.default_socket_path,
+            &deps.session_db_probe,
+        ),
         check_preferences_db(deps.prefs_db_path.as_deref(), &deps.prefs_db_probe),
     ];
     let ok = !checks.iter().any(|c| c.status == CheckStatus::Error);
@@ -555,5 +569,59 @@ mod tests {
             Some("C"),
         );
         assert_eq!(dumb.status, CheckStatus::Warn);
+    }
+
+    #[test]
+    fn test_check_workspace_state_probes_decoupled_db_and_socket() {
+        use std::os::unix::net::UnixListener;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let state_dir = temp.path().join("xdg-state/workspaces/demo-0123456789abcdef");
+        let db_path = state_dir.join("session.db");
+        let runtime_dir = temp.path().join("xdg-run");
+        std::fs::create_dir_all(&state_dir).expect("mkdir state_dir");
+        std::fs::create_dir_all(&runtime_dir).expect("mkdir runtime_dir");
+        let socket_path = runtime_dir.join("0123456789abcdef.sock");
+        let _listener = UnixListener::bind(&socket_path).expect("bind socket");
+
+        let mut deps = DoctorDeps::from_env();
+        deps.cwd = temp.path().to_path_buf();
+        deps.state_dir = state_dir.clone();
+        deps.default_db_path = db_path.clone();
+        deps.default_socket_path = socket_path.clone();
+        deps.prefs_db_path = Some(temp.path().join("prefs.db"));
+
+        let missing_report = collect_doctor_report_with(&deps);
+        let ws_missing = missing_report
+            .checks
+            .iter()
+            .find(|c| c.name == "workspace_state")
+            .expect("workspace_state check");
+        assert_eq!(ws_missing.status, CheckStatus::Ok);
+        assert!(ws_missing.detail.contains(&state_dir.display().to_string()));
+        assert!(ws_missing.detail.contains(&db_path.display().to_string()));
+        assert!(ws_missing.detail.contains(&socket_path.display().to_string()));
+        assert!(ws_missing.detail.contains("reachable=true"));
+
+        SqliteStorage::open(&db_path).expect("create valid session.db");
+        let ok_report = collect_doctor_report_with(&deps);
+        let ws_ok = ok_report
+            .checks
+            .iter()
+            .find(|c| c.name == "workspace_state")
+            .expect("workspace_state check");
+        assert_eq!(ws_ok.status, CheckStatus::Ok);
+        assert!(ws_ok.detail.contains("(ok)"));
+        assert!(ws_ok.detail.contains("reachable=true"));
+
+        std::fs::remove_file(&db_path).expect("rm db");
+        std::fs::create_dir_all(&db_path).expect("corrupt db dir");
+        let err_report = collect_doctor_report_with(&deps);
+        let ws_err = err_report
+            .checks
+            .iter()
+            .find(|c| c.name == "workspace_state")
+            .expect("workspace_state check");
+        assert_eq!(ws_err.status, CheckStatus::Error);
     }
 }

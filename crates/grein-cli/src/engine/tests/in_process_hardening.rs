@@ -363,7 +363,7 @@ async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
         EngineError::InvalidParams(ref m) if m.contains("not inside a git repository")
     ));
 
-    // 2. Git repo: legacy `.grein/worktrees/<tid>` reuse + guards + subdir cleanup
+    // 2. Git repo: XDG worktree reuse + guards + subdir cleanup
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(&repo).expect("mkdir repo");
     init_git_repo(&repo);
@@ -381,15 +381,20 @@ async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
         .await
         .expect("fork");
 
-    // Create a git worktree manually at legacy path `.grein/worktrees/<tid>`
-    let legacy_dir = canonical_repo
-        .join(".grein")
-        .join("worktrees")
-        .join(&branch.thread_id);
-    std::fs::create_dir_all(legacy_dir.parent().unwrap()).expect("mkdir worktrees");
+    // Create a git worktree manually at the XDG worktree path `<data>/worktrees/<repo-key>/<tid>`
+    struct RemoveDirGuard(std::path::PathBuf);
+    impl Drop for RemoveDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let repo_worktrees_dir = grein_core::paths::worktrees_dir_for_repo(&canonical_repo);
+    let _wt_cleanup_guard = RemoveDirGuard(repo_worktrees_dir.clone());
+    let xdg_wt_dir = repo_worktrees_dir.join(&branch.thread_id);
+    std::fs::create_dir_all(&repo_worktrees_dir).expect("mkdir worktrees");
     assert!(Command::new("git")
         .args(["worktree", "add", "-b", "legacy-wt"])
-        .arg(&legacy_dir)
+        .arg(&xdg_wt_dir)
         .current_dir(&canonical_repo)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -399,8 +404,8 @@ async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
     let reused_path = engine
         .ensure_thread_worktree(&branch.thread_id)
         .await
-        .expect("should reuse legacy worktree");
-    assert_eq!(reused_path, std::fs::canonicalize(&legacy_dir).unwrap().to_string_lossy());
+        .expect("should reuse XDG worktree");
+    assert_eq!(reused_path, std::fs::canonicalize(&xdg_wt_dir).unwrap().to_string_lossy());
 
     // Create a subdir inside the worktree and attach a terminal thread whose cwd is that subdir
     let sub_dir = std::path::PathBuf::from(&reused_path).join("nested/sub");

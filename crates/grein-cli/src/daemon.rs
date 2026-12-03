@@ -7,28 +7,35 @@ use tokio::net::UnixListener;
 
 use crate::engine::{dispatch_json_rpc, GreinEngine, InProcessEngine};
 
-const STATE_DIR_NAME: &str = ".grein";
-
-/// Resolves `<git_root>/.grein` inside a Git repository, `<cwd>/.grein` otherwise.
-pub fn resolve_state_dir(cwd: &Path) -> PathBuf {
-    let root = cwd
-        .ancestors()
-        .find(|dir| dir.join(".git").exists())
-        .unwrap_or(cwd);
-    root.join(STATE_DIR_NAME)
+/// Resolves the canonical workspace anchor: primary git repo root (including from linked
+/// worktrees and nested subdirectories), falling back to canonicalized `cwd`.
+pub fn resolve_workspace_anchor(cwd: &Path) -> PathBuf {
+    grein_workspace::worktrees::resolve_primary_repo_root(cwd)
+        .unwrap_or_else(|| cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()))
 }
 
-fn current_state_dir() -> PathBuf {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    resolve_state_dir(&cwd)
+pub fn resolve_state_dir(cwd: &Path) -> PathBuf {
+    grein_core::paths::workspace_state_dir(&resolve_workspace_anchor(cwd))
+}
+
+pub fn resolve_db_path(cwd: &Path) -> PathBuf {
+    grein_core::paths::workspace_db_path(&resolve_workspace_anchor(cwd))
+}
+
+pub fn resolve_socket_path(cwd: &Path) -> PathBuf {
+    grein_core::paths::workspace_socket_path(&resolve_workspace_anchor(cwd))
+}
+
+fn current_cwd() -> PathBuf {
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 pub fn default_db_path() -> PathBuf {
-    current_state_dir().join("session.db")
+    resolve_db_path(&current_cwd())
 }
 
 pub fn default_socket_path() -> PathBuf {
-    current_state_dir().join("daemon.sock")
+    resolve_socket_path(&current_cwd())
 }
 
 pub async fn run_daemon_with_socket(
@@ -841,5 +848,101 @@ done
         )));
 
         server.abort();
+    }
+
+    #[test]
+    fn test_resolve_workspace_anchor_and_xdg_paths_match_across_root_subdir_and_worktree() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let plain = temp.path().join("plain");
+        std::fs::create_dir_all(&plain).expect("mkdir plain");
+        assert_eq!(
+            resolve_workspace_anchor(&plain),
+            std::fs::canonicalize(&plain).unwrap()
+        );
+
+        let repo = temp.path().join("repo");
+        std::fs::create_dir_all(&repo).expect("mkdir repo");
+        let git_run = |dir: &Path, args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .expect("git");
+            assert!(status.success(), "git failed: {args:?}");
+        };
+        git_run(&repo, &["init"]);
+        git_run(&repo, &["config", "user.name", "Grein Test"]);
+        git_run(&repo, &["config", "user.email", "test@grein.dev"]);
+        std::fs::write(repo.join("README.md"), "base\n").expect("write");
+        git_run(&repo, &["add", "."]);
+        git_run(&repo, &["commit", "-m", "init"]);
+
+        let canonical_repo = std::fs::canonicalize(&repo).expect("canonical repo");
+        let subdir = canonical_repo.join("crates/nested");
+        std::fs::create_dir_all(&subdir).expect("mkdir subdir");
+        let linked_wt = temp.path().join("linked-wt");
+        git_run(
+            &canonical_repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "feat/anchor-check",
+                &linked_wt.to_string_lossy(),
+            ],
+        );
+
+        assert_eq!(resolve_workspace_anchor(&canonical_repo), canonical_repo);
+        assert_eq!(resolve_workspace_anchor(&subdir), canonical_repo);
+        assert_eq!(resolve_workspace_anchor(&linked_wt), canonical_repo);
+
+        let expected_key = grein_core::paths::WorkspaceKey::from_anchor(&canonical_repo);
+        for probe in [&canonical_repo, &subdir, &linked_wt] {
+            let state_dir = resolve_state_dir(probe);
+            assert_eq!(
+                state_dir.file_name().and_then(|n| n.to_str()),
+                Some(expected_key.dir_name().as_str())
+            );
+            assert_eq!(
+                state_dir.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
+                Some("workspaces")
+            );
+
+            let db_path = resolve_db_path(probe);
+            assert_eq!(db_path.file_name().and_then(|n| n.to_str()), Some("session.db"));
+            assert_eq!(
+                db_path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
+                Some(expected_key.dir_name().as_str())
+            );
+
+            let sock_path = resolve_socket_path(probe);
+            assert_eq!(
+                sock_path.file_name().and_then(|n| n.to_str()),
+                Some(format!("{}.sock", expected_key.hash).as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn test_resolve_socket_path_stays_under_104_bytes_for_deep_repo() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let deep = temp
+            .path()
+            .join("very-long-segment-alpha-0123456789")
+            .join("very-long-segment-bravo-0123456789")
+            .join("very-long-segment-charlie-0123456789")
+            .join("very-long-segment-delta-0123456789");
+        std::fs::create_dir_all(&deep).expect("mkdir deep");
+        assert!(deep.to_string_lossy().len() > 120);
+
+        let sock = resolve_socket_path(&deep);
+        assert!(
+            sock.to_string_lossy().len() < 104,
+            "socket path {} exceeds 104 bytes ({})",
+            sock.display(),
+            sock.to_string_lossy().len()
+        );
     }
 }

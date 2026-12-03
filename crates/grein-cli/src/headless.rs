@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::args::{AgentsArgs, StatusArgs, ThreadsArgs};
-use crate::daemon::{default_db_path, default_socket_path, resolve_state_dir};
+use crate::daemon::{resolve_db_path, resolve_socket_path, resolve_state_dir};
 use crate::discovery::{resolve_agents_configuration, AcpAgent, AcpAgentKind, DiscoveryError};
 use crate::engine::{EngineError, InProcessEngine, ThreadUseCasePort};
 
@@ -45,6 +45,7 @@ pub type AgentConfigResolver =
 
 pub struct HeadlessDeps {
     pub cwd: PathBuf,
+    pub state_dir: PathBuf,
     pub default_db_path: PathBuf,
     pub default_socket_path: PathBuf,
     pub open_thread_engine: ThreadEngineOpener,
@@ -53,10 +54,12 @@ pub struct HeadlessDeps {
 
 impl HeadlessDeps {
     pub fn from_env() -> Self {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self {
-            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            default_db_path: default_db_path(),
-            default_socket_path: default_socket_path(),
+            state_dir: resolve_state_dir(&cwd),
+            default_db_path: resolve_db_path(&cwd),
+            default_socket_path: resolve_socket_path(&cwd),
+            cwd,
             open_thread_engine: Arc::new(|db_path, cwd| {
                 let engine = InProcessEngine::open_with_config(db_path, cwd.to_path_buf(), None)?;
                 Ok(Arc::new(engine))
@@ -140,7 +143,7 @@ pub async fn handle_threads(
 }
 
 pub async fn collect_status_output_with(args: &StatusArgs, deps: &HeadlessDeps) -> StatusOutput {
-    let state_dir = resolve_state_dir(&deps.cwd);
+    let state_dir = deps.state_dir.clone();
     let db_path = args
         .db
         .clone()
@@ -309,5 +312,32 @@ mod tests {
         })
         .await
         .expect("handle_status");
+    }
+
+    #[tokio::test]
+    async fn test_collect_status_output_with_uses_decoupled_deps_paths() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let state_dir = temp.path().join("xdg-state/workspaces/ws-0123");
+        let default_db_path = state_dir.join("session.db");
+        let default_socket_path = temp.path().join("xdg-runtime/0123.sock");
+
+        let mut deps = HeadlessDeps::from_env();
+        deps.cwd = temp.path().to_path_buf();
+        deps.state_dir = state_dir.clone();
+        deps.default_db_path = default_db_path.clone();
+        deps.default_socket_path = default_socket_path.clone();
+
+        let status = collect_status_output_with(
+            &StatusArgs {
+                json: true,
+                socket: None,
+                db: None,
+            },
+            &deps,
+        )
+        .await;
+        assert_eq!(status.state_dir, state_dir);
+        assert_eq!(status.db_path, default_db_path);
+        assert_eq!(status.socket_path, default_socket_path);
     }
 }

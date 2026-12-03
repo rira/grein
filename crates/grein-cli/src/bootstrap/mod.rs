@@ -13,7 +13,9 @@ use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::port::{GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner};
 
 use crate::args::{AttachArgs, Cli, Command, DaemonArgs, KeysArgs, SettingsCommand, ThemeCommand};
-use crate::daemon::{resolve_state_dir, run_daemon_with_engine};
+use crate::daemon::{
+    resolve_db_path, resolve_socket_path, resolve_state_dir, run_daemon_with_engine,
+};
 use crate::discovery::{discover_acp_agents, resolve_agents_configuration, AcpAgent, AcpAgentKind};
 use crate::doctor::{handle_doctor_with, DoctorDeps};
 use crate::engine::{
@@ -50,9 +52,11 @@ impl BootstrapConfig {
     pub fn from_env(initial_mode: InitialSessionMode) -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let state_dir = resolve_state_dir(&cwd);
+        let default_db_path = resolve_db_path(&cwd);
+        let default_socket_path = resolve_socket_path(&cwd);
         Self {
-            default_db_path: state_dir.join("session.db"),
-            default_socket_path: state_dir.join("daemon.sock"),
+            default_db_path,
+            default_socket_path,
             cwd,
             search_path: std::env::var("PATH").ok(),
             acp_config_path: None,
@@ -261,6 +265,9 @@ pub fn build_doctor_deps(config: &BootstrapConfig, registry: &FrozenPluginRegist
     let search_path = config.search_path.clone();
     DoctorDeps {
         cwd: config.cwd.clone(),
+        state_dir: config.state_dir.clone(),
+        default_db_path: config.default_db_path.clone(),
+        default_socket_path: config.default_socket_path.clone(),
         prefs_db_path: config.prefs_db_path.clone(),
         session_db_probe: Arc::new(|path| {
             SqliteStorage::open(path)
@@ -294,6 +301,7 @@ pub fn build_headless_deps(
 
     HeadlessDeps {
         cwd: config.cwd.clone(),
+        state_dir: config.state_dir.clone(),
         default_db_path: config.default_db_path.clone(),
         default_socket_path: config.default_socket_path.clone(),
         open_thread_engine: Arc::new(move |db_path, cwd| {
@@ -344,6 +352,22 @@ pub fn build_settings_deps(
     })
 }
 
+fn resolve_daemon_paths(socket: Option<PathBuf>, config: &BootstrapConfig) -> (PathBuf, PathBuf) {
+    match socket {
+        Some(explicit_socket) => {
+            let db_path = explicit_socket
+                .parent()
+                .map(|p| p.join("session.db"))
+                .unwrap_or_else(|| config.default_db_path.clone());
+            (explicit_socket, db_path)
+        }
+        None => (
+            config.default_socket_path.clone(),
+            config.default_db_path.clone(),
+        ),
+    }
+}
+
 async fn dispatch_cli(
     command: Option<Command>,
     config: &BootstrapConfig,
@@ -372,11 +396,7 @@ async fn dispatch_cli(
             }
         }
         Some(Command::Daemon(DaemonArgs { socket })) => {
-            let socket_path = socket.unwrap_or_else(|| config.default_socket_path.clone());
-            let db_path = socket_path
-                .parent()
-                .map(|p| p.join("session.db"))
-                .unwrap_or_else(|| config.default_db_path.clone());
+            let (socket_path, db_path) = resolve_daemon_paths(socket, config);
             let engine: Arc<dyn GreinEngine> =
                 Arc::new(build_engine_for_db(&db_path, config, registry)?);
             run_daemon_with_engine(socket_path, engine).await?;
@@ -489,7 +509,7 @@ mod tests {
             agent_args_env: None,
             agent_auth_env: None,
             prefs_db_path: Some(prefs_db.clone()),
-            state_dir: temp.path().join(".grein"),
+            state_dir: temp.path().join("state"),
             default_db_path: db_path.clone(),
             default_socket_path: temp.path().join("daemon.sock"),
             initial_mode: InitialSessionMode::Terminal,
@@ -557,5 +577,36 @@ mod tests {
         handle.await.unwrap().expect("standalone exit");
 
         registry.shutdown_all().await.expect("shutdown_all");
+    }
+
+    #[test]
+    fn resolve_daemon_paths_decouples_defaults_and_preserves_explicit_socket_isolation() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let default_db = temp.path().join("xdg-state/workspaces/ws-0123/session.db");
+        let default_socket = temp.path().join("xdg-runtime/0123.sock");
+        let config = BootstrapConfig {
+            cwd: temp.path().to_path_buf(),
+            search_path: None,
+            acp_config_path: None,
+            agent_bin_env: None,
+            agent_args_env: None,
+            agent_auth_env: None,
+            prefs_db_path: None,
+            state_dir: temp.path().join("xdg-state/workspaces/ws-0123"),
+            default_db_path: default_db.clone(),
+            default_socket_path: default_socket.clone(),
+            initial_mode: InitialSessionMode::Terminal,
+        };
+
+        assert_eq!(
+            resolve_daemon_paths(None, &config),
+            (default_socket, default_db)
+        );
+
+        let explicit_sock = temp.path().join("custom/daemon.sock");
+        assert_eq!(
+            resolve_daemon_paths(Some(explicit_sock.clone()), &config),
+            (explicit_sock, temp.path().join("custom/session.db"))
+        );
     }
 }

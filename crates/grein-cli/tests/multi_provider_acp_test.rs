@@ -576,9 +576,9 @@ async fn test_list_agent_providers_and_bootstrap_registry_injection() {
         agent_args_env: None,
         agent_auth_env: None,
         prefs_db_path: None,
-        state_dir: temp.path().join(".grein"),
-        default_db_path: temp.path().join(".grein/session.db"),
-        default_socket_path: temp.path().join(".grein/daemon.sock"),
+        state_dir: temp.path().join("state"),
+        default_db_path: temp.path().join("state/session.db"),
+        default_socket_path: temp.path().join("daemon.sock"),
         initial_mode: InitialSessionMode::Agent,
     };
 

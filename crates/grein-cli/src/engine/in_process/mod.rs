@@ -68,7 +68,7 @@ impl EngineDependencies {
         acp_config: Option<AcpBackendConfig>,
     ) -> Self {
         let brain_root = SubagentWatcher::default_brain_root()
-            .unwrap_or_else(|| cwd.join(".grein").join("brain_missing"));
+            .unwrap_or_else(|| grein_core::paths::state_base_dir().join("brain_missing"));
         Self {
             storage,
             agent_factory: Arc::new(StdioAgentDriverFactory::new()),

@@ -28,7 +28,7 @@ pub struct AgyAgentPlugin {
 impl AgyAgentPlugin {
     pub fn new(executable_path: Option<PathBuf>, auth_override: Option<Option<String>>) -> Self {
         let brain_root = AntigravityBrainObserver::default_brain_root()
-            .unwrap_or_else(|| PathBuf::from(".grein/brain_missing"));
+            .unwrap_or_else(|| grein_core::paths::state_base_dir().join("brain_missing"));
         let auth_method = auth_override.unwrap_or_else(|| Some("oauth-personal".to_string()));
         Self {
             id: "agent.agy".to_string(),
