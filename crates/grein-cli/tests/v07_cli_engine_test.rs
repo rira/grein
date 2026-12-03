@@ -1009,3 +1009,32 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
 
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn test_send_turn_no_provider_group_only_workspace_reports_group_thread() {
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let _group = engine
+        .create_group(Some("Only Group"), None)
+        .await
+        .expect("create_group");
+
+    let err = engine
+        .send_turn("hello")
+        .await
+        .expect_err("offline send_turn with only group must fail");
+    match err {
+        EngineError::InvalidParams(msg) => {
+            assert!(
+                msg.contains("group"),
+                "expected error mentioning group thread, got: {msg}"
+            );
+            assert!(
+                !msg.contains("terminal"),
+                "must not misreport group thread as terminal, got: {msg}"
+            );
+        }
+        other => panic!("expected InvalidParams, got: {other:?}"),
+    }
+
+    engine.shutdown().await;
+}

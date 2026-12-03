@@ -22,10 +22,11 @@ impl InProcessEngine {
             let mut state = self.runtime.lock()?;
             let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
             let target_agent = threads.iter().find(|t| t.kind == ThreadKind::Agent);
-            if target_agent.is_none() && !threads.is_empty() {
-                return Err(EngineError::InvalidParams(
-                    "cannot send agent prompt to a terminal thread".to_string(),
-                ));
+            if let Some(first_thread) = threads.first().filter(|_| target_agent.is_none()) {
+                return Err(EngineError::InvalidParams(format!(
+                    "cannot send agent prompt to a {} thread",
+                    first_thread.kind
+                )));
             }
             let parent = target_agent.map(|t| t.active_leaf_id).or(state.last_node);
             let node_id = NodeId::new();
