@@ -541,8 +541,22 @@ fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blob
         .get("Basic")
         .and_then(Value::as_dictionary)
         .expect("Basic");
-    assert!(basic_after.get("useOptionAsMetaKey").is_none());
-    assert!(basic_after.get("keyMapBoundKeys").is_none());
+    assert_eq!(
+        basic_after.get("CursorBlink").and_then(Value::as_boolean),
+        Some(true)
+    );
+    assert_eq!(
+        basic_after.get("useOptionAsMetaKey").and_then(Value::as_boolean),
+        Some(true)
+    );
+    let basic_keymap = basic_after
+        .get("keyMapBoundKeys")
+        .and_then(Value::as_dictionary)
+        .expect("Basic keymap");
+    assert_eq!(
+        basic_keymap.get("$F700").and_then(Value::as_string),
+        Some("\x1b[1;2A")
+    );
 }
 
 #[test]
@@ -708,6 +722,295 @@ fn test_apple_terminal_revert_without_backup_surgically_removes_grein_keys() {
     assert_eq!(
         keymap_after.get("$F704").and_then(Value::as_string),
         Some("keep-me")
+    );
+}
+
+#[test]
+fn test_apple_terminal_multi_profile_partial_detection_and_patching() {
+    let fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+    let env = TerminalEnv::default().with_term_program("Apple_Terminal");
+
+    let mut basic_keymap = Dictionary::new();
+    basic_keymap.insert("$F700".to_string(), Value::String("\x1b[1;2A".to_string()));
+    basic_keymap.insert("$F701".to_string(), Value::String("\x1b[1;2B".to_string()));
+    basic_keymap.insert("$F702".to_string(), Value::String("\x1b[1;2D".to_string()));
+    basic_keymap.insert("$F703".to_string(), Value::String("\x1b[1;2C".to_string()));
+    let mut basic = Dictionary::new();
+    basic.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
+    basic.insert("keyMapBoundKeys".to_string(), Value::Dictionary(basic_keymap));
+
+    let mut pro = Dictionary::new();
+    pro.insert("Font".to_string(), Value::Data(vec![0x01, 0x02]));
+
+    let mut ws = Dictionary::new();
+    ws.insert("Basic".to_string(), Value::Dictionary(basic));
+    ws.insert("Pro".to_string(), Value::Dictionary(pro));
+
+    let mut root = Dictionary::new();
+    root.insert(
+        "Default Window Settings".to_string(),
+        Value::String("Basic".to_string()),
+    );
+    root.insert(
+        "Startup Window Settings".to_string(),
+        Value::String("Basic".to_string()),
+    );
+    root.insert("Window Settings".to_string(), Value::Dictionary(ws));
+
+    fs.seed_bytes(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        &encode_binary_plist(&Value::Dictionary(root)),
+    );
+
+    let host = make_host(Arc::clone(&fs));
+    let status_before = host
+        .status(&env)
+        .expect("status")
+        .into_iter()
+        .find(|e| e.kind == TerminalKind::AppleTerminal)
+        .expect("apple");
+    assert_eq!(status_before.install_status, InstallStatus::Partial);
+    assert!(
+        status_before.notes.iter().any(|n| n.contains("Pro")),
+        "status notes should surface unconfigured profile `Pro`, got: {:?}",
+        status_before.notes
+    );
+
+    let plan = host.plan("apple-terminal", &env).expect("plan");
+    assert_eq!(plan.status_before, InstallStatus::Partial);
+    assert!(plan.changes.iter().any(|c| c.summary.contains("Pro")));
+
+    let receipt = host.apply("apple-terminal", &env).expect("apply");
+    assert!(receipt.applied);
+    assert_eq!(receipt.status_after, InstallStatus::Configured);
+
+    let decoded = decode_plist(
+        &fs.read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
+            .expect("plist"),
+    );
+    let pro_after = decoded
+        .as_dictionary()
+        .and_then(|d| d.get("Window Settings"))
+        .and_then(Value::as_dictionary)
+        .and_then(|w| w.get("Pro"))
+        .and_then(Value::as_dictionary)
+        .expect("Pro");
+    assert_eq!(
+        pro_after.get("Font").and_then(Value::as_data),
+        Some([0x01, 0x02].as_slice())
+    );
+    assert_eq!(
+        pro_after.get("useOptionAsMetaKey").and_then(Value::as_boolean),
+        Some(true)
+    );
+    let pro_keymap = pro_after
+        .get("keyMapBoundKeys")
+        .and_then(Value::as_dictionary)
+        .expect("Pro keymap");
+    assert_eq!(
+        pro_keymap.get("$F700").and_then(Value::as_string),
+        Some("\x1b[1;2A")
+    );
+    assert_eq!(
+        pro_keymap.get("$F703").and_then(Value::as_string),
+        Some("\x1b[1;2C")
+    );
+
+    let second = host.apply("apple-terminal", &env).expect("second apply");
+    assert!(!second.applied);
+    assert_eq!(second.status_after, InstallStatus::Configured);
+
+    // Adding a new unconfigured profile when snippet + Basic/Pro are already Configured must flip to Partial
+    let mut current_plist = decode_plist(
+        &fs.read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
+            .expect("plist"),
+    );
+    let mut custom = Dictionary::new();
+    custom.insert("Font".to_string(), Value::Data(vec![0x03, 0x04]));
+    current_plist
+        .as_dictionary_mut()
+        .and_then(|d| d.get_mut("Window Settings"))
+        .and_then(Value::as_dictionary_mut)
+        .expect("Window Settings")
+        .insert("Homebrew".to_string(), Value::Dictionary(custom));
+    fs.seed_bytes(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        &encode_binary_plist(&current_plist),
+    );
+
+    let after_add = host
+        .status(&env)
+        .expect("status")
+        .into_iter()
+        .find(|e| e.kind == TerminalKind::AppleTerminal)
+        .expect("apple");
+    assert_eq!(after_add.install_status, InstallStatus::Partial);
+    assert!(
+        after_add.notes.iter().any(|n| n.contains("Homebrew")),
+        "status notes should surface unconfigured profile `Homebrew`, got: {:?}",
+        after_add.notes
+    );
+
+    let third = host.apply("apple-terminal", &env).expect("third apply");
+    assert!(third.applied);
+    assert_eq!(third.status_after, InstallStatus::Configured);
+}
+
+#[test]
+fn test_apple_terminal_cleans_stale_bare_grein_keys_and_preserves_custom_bare_keys() {
+    let fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+    let env = TerminalEnv::default().with_term_program("Apple_Terminal");
+
+    let mut basic_keymap = Dictionary::new();
+    basic_keymap.insert("$F700".to_string(), Value::String("\x1b[1;2A".to_string()));
+    basic_keymap.insert("$F701".to_string(), Value::String("\x1b[1;2B".to_string()));
+    basic_keymap.insert("$F702".to_string(), Value::String("\x1b[1;2D".to_string()));
+    basic_keymap.insert("$F703".to_string(), Value::String("\x1b[1;2C".to_string()));
+    basic_keymap.insert("F700".to_string(), Value::String("\\033[1;2A".to_string()));
+    basic_keymap.insert("F701".to_string(), Value::String("\\033[1;2B".to_string()));
+    basic_keymap.insert("F702".to_string(), Value::String("\\033[1;2D".to_string()));
+    basic_keymap.insert("F703".to_string(), Value::String("\\033[1;2C".to_string()));
+    let mut basic = Dictionary::new();
+    basic.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
+    basic.insert("keyMapBoundKeys".to_string(), Value::Dictionary(basic_keymap));
+
+    let mut pro_keymap = Dictionary::new();
+    pro_keymap.insert("F700".to_string(), Value::String("\x1b[A".to_string()));
+    pro_keymap.insert("F701".to_string(), Value::String("custom-down".to_string()));
+    let mut pro = Dictionary::new();
+    pro.insert("Font".to_string(), Value::Data(vec![9, 8]));
+    pro.insert("keyMapBoundKeys".to_string(), Value::Dictionary(pro_keymap));
+
+    let mut ws = Dictionary::new();
+    ws.insert("Basic".to_string(), Value::Dictionary(basic));
+    ws.insert("Pro".to_string(), Value::Dictionary(pro));
+
+    let mut root = Dictionary::new();
+    root.insert(
+        "Default Window Settings".to_string(),
+        Value::String("Basic".to_string()),
+    );
+    root.insert("Window Settings".to_string(), Value::Dictionary(ws));
+
+    fs.seed_bytes(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        &encode_binary_plist(&Value::Dictionary(root)),
+    );
+
+    let host = make_host(Arc::clone(&fs));
+    let status_before = host
+        .status(&env)
+        .expect("status")
+        .into_iter()
+        .find(|e| e.kind == TerminalKind::AppleTerminal)
+        .expect("apple");
+    assert_eq!(status_before.install_status, InstallStatus::Partial);
+
+    let receipt = host.apply("apple-terminal", &env).expect("apply");
+    assert!(receipt.applied);
+    assert_eq!(receipt.status_after, InstallStatus::Configured);
+
+    let decoded = decode_plist(
+        &fs.read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
+            .expect("plist"),
+    );
+    let ws_after = decoded
+        .as_dictionary()
+        .and_then(|d| d.get("Window Settings"))
+        .and_then(Value::as_dictionary)
+        .expect("Window Settings");
+
+    let basic_km_after = ws_after
+        .get("Basic")
+        .and_then(Value::as_dictionary)
+        .and_then(|p| p.get("keyMapBoundKeys"))
+        .and_then(Value::as_dictionary)
+        .expect("Basic keymap");
+    for bare in ["F700", "F701", "F702", "F703"] {
+        assert!(
+            basic_km_after.get(bare).is_none(),
+            "stale legacy {bare} must be removed"
+        );
+    }
+    assert_eq!(
+        basic_km_after.get("$F700").and_then(Value::as_string),
+        Some("\x1b[1;2A")
+    );
+
+    let pro_after = ws_after
+        .get("Pro")
+        .and_then(Value::as_dictionary)
+        .expect("Pro");
+    assert_eq!(
+        pro_after.get("Font").and_then(Value::as_data),
+        Some([9, 8].as_slice())
+    );
+    let pro_km_after = pro_after
+        .get("keyMapBoundKeys")
+        .and_then(Value::as_dictionary)
+        .expect("Pro keymap");
+    assert_eq!(
+        pro_km_after.get("F700").and_then(Value::as_string),
+        Some("\x1b[A")
+    );
+    assert_eq!(
+        pro_km_after.get("F701").and_then(Value::as_string),
+        Some("custom-down")
+    );
+    assert_eq!(
+        pro_km_after.get("$F700").and_then(Value::as_string),
+        Some("\x1b[1;2A")
+    );
+
+    let second = host.apply("apple-terminal", &env).expect("second apply");
+    assert!(!second.applied);
+    assert_eq!(second.status_after, InstallStatus::Configured);
+
+    // Even when snippet and $F700..$F703 are configured, a stale bare F700="\\033[1;2A" forces Partial and gets cleaned up on apply
+    let mut reinjected = decode_plist(
+        &fs.read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
+            .expect("plist"),
+    );
+    reinjected
+        .as_dictionary_mut()
+        .and_then(|d| d.get_mut("Window Settings"))
+        .and_then(Value::as_dictionary_mut)
+        .and_then(|ws| ws.get_mut("Basic"))
+        .and_then(Value::as_dictionary_mut)
+        .and_then(|b| b.get_mut("keyMapBoundKeys"))
+        .and_then(Value::as_dictionary_mut)
+        .expect("Basic keymap")
+        .insert("F700".to_string(), Value::String("\\033[1;2A".to_string()));
+    fs.seed_bytes(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        &encode_binary_plist(&reinjected),
+    );
+    let stale_status = host
+        .status(&env)
+        .expect("status")
+        .into_iter()
+        .find(|e| e.kind == TerminalKind::AppleTerminal)
+        .expect("apple");
+    assert_eq!(stale_status.install_status, InstallStatus::Partial);
+
+    let cleaned = host.apply("apple-terminal", &env).expect("clean apply");
+    assert!(cleaned.applied);
+    assert_eq!(cleaned.status_after, InstallStatus::Configured);
+    let cleaned_plist = decode_plist(
+        &fs.read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
+            .expect("plist"),
+    );
+    assert!(
+        cleaned_plist
+            .as_dictionary()
+            .and_then(|d| d.get("Window Settings"))
+            .and_then(Value::as_dictionary)
+            .and_then(|ws| ws.get("Basic"))
+            .and_then(Value::as_dictionary)
+            .and_then(|b| b.get("keyMapBoundKeys"))
+            .and_then(Value::as_dictionary)
+            .and_then(|km| km.get("F700"))
+            .is_none()
     );
 }
 

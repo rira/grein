@@ -18,6 +18,8 @@ pub struct AppleTerminalSetupProvider;
 
 const TERMINAL_DOMAIN: &str = "com.apple.Terminal";
 const PROCESS_RUNNING_GUIDANCE: &str = "Quit Terminal.app (Cmd+Q) before running --apply/--revert, or run from another terminal/SSH so Terminal.app does not overwrite profile caches on exit.";
+const LEGACY_ESCAPED_SHIFT_PREFIX: &str = "\\033[1;2";
+const BARE_STALE_KEYS: [&str; 4] = ["F700", "F701", "F702", "F703"];
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -71,16 +73,40 @@ fn temp_plist_path(label: &str) -> PathBuf {
     ))
 }
 
-fn resolve_target_profiles(fs: &dyn ConfigFsPort) -> Vec<String> {
+fn push_unique_profile(profiles: &mut Vec<String>, candidate: &str) {
+    let name = candidate.trim();
+    if !name.is_empty() && !profiles.iter().any(|existing| existing == name) {
+        profiles.push(name.to_string());
+    }
+}
+
+fn parse_plist_root(bytes: Option<&[u8]>) -> Option<Value> {
+    let raw = bytes.filter(|b| !b.is_empty())?;
+    Value::from_reader(Cursor::new(raw)).ok()
+}
+
+fn resolve_target_profiles(fs: &dyn ConfigFsPort, root: Option<&Dictionary>) -> Vec<String> {
     let mut profiles = Vec::new();
     for key in ["Default Window Settings", "Startup Window Settings"] {
         if let Ok(out) = fs.run_command("defaults", &["read", TERMINAL_DOMAIN, key]) {
-            let name = out.trim();
-            if !name.is_empty() && !profiles.iter().any(|existing| existing == name) {
-                profiles.push(name.to_string());
-            }
+            push_unique_profile(&mut profiles, &out);
+        }
+        if let Some(name) = root.and_then(|d| d.get(key)).and_then(Value::as_string) {
+            push_unique_profile(&mut profiles, name);
         }
     }
+
+    if let Some(ws) = root
+        .and_then(|d| d.get("Window Settings"))
+        .and_then(Value::as_dictionary)
+    {
+        let mut ws_names: Vec<&str> = ws.keys().map(String::as_str).collect();
+        ws_names.sort_unstable();
+        for name in ws_names {
+            push_unique_profile(&mut profiles, name);
+        }
+    }
+
     if profiles.is_empty() {
         profiles.push("Basic".to_string());
     }
@@ -138,6 +164,35 @@ fn serialize_plist_binary(value: &Value, path: &Path) -> Result<Vec<u8>, Termina
     Ok(buf)
 }
 
+struct PlistInspection {
+    all_ok: bool,
+    any_partial: bool,
+    missing_profiles: Vec<String>,
+}
+
+fn is_stale_bare_grein_entry(keymap: &Dictionary, bare_key: &str) -> bool {
+    keymap
+        .get(bare_key)
+        .and_then(Value::as_string)
+        .is_some_and(|val| val.starts_with(LEGACY_ESCAPED_SHIFT_PREFIX))
+}
+
+fn profile_has_stale_bare_keys(keymap: &Dictionary) -> bool {
+    BARE_STALE_KEYS
+        .iter()
+        .any(|key| is_stale_bare_grein_entry(keymap, key))
+}
+
+fn remove_stale_bare_keys(keymap: &mut Dictionary) -> bool {
+    let mut changed = false;
+    for key in BARE_STALE_KEYS {
+        if is_stale_bare_grein_entry(keymap, key) && keymap.remove(key).is_some() {
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn profile_is_configured(root: &Dictionary, profile: &str) -> bool {
     let Some(profile_dict) = root
         .get("Window Settings")
@@ -163,9 +218,10 @@ fn profile_is_configured(root: &Dictionary, profile: &str) -> bool {
         return false;
     };
 
-    KEY_BINDINGS
-        .iter()
-        .all(|(key, expected)| keymap.get(key).and_then(Value::as_string) == Some(*expected))
+    !profile_has_stale_bare_keys(keymap)
+        && KEY_BINDINGS
+            .iter()
+            .all(|(key, expected)| keymap.get(key).and_then(Value::as_string) == Some(*expected))
 }
 
 fn profile_has_any_grein_binding(root: &Dictionary, profile: &str) -> bool {
@@ -180,31 +236,36 @@ fn profile_has_any_grein_binding(root: &Dictionary, profile: &str) -> bool {
         return false;
     };
 
-    KEY_BINDINGS
-        .iter()
-        .any(|(key, expected)| keymap.get(key).and_then(Value::as_string) == Some(*expected))
+    profile_has_stale_bare_keys(keymap)
+        || KEY_BINDINGS
+            .iter()
+            .any(|(key, expected)| keymap.get(key).and_then(Value::as_string) == Some(*expected))
 }
 
-fn inspect_plist_status(bytes: Option<&[u8]>, profiles: &[String]) -> (bool, bool) {
-    let Some(raw) = bytes.filter(|b| !b.is_empty()) else {
-        return (false, false);
-    };
-    let Ok(value) = Value::from_reader(Cursor::new(raw)) else {
-        return (false, false);
-    };
-    let Some(root) = value.as_dictionary() else {
-        return (false, false);
+fn inspect_plist_status(root: Option<&Dictionary>, profiles: &[String]) -> PlistInspection {
+    let Some(root) = root else {
+        return PlistInspection {
+            all_ok: false,
+            any_partial: false,
+            missing_profiles: profiles.to_vec(),
+        };
     };
 
-    let all_ok = !profiles.is_empty()
-        && profiles
-            .iter()
-            .all(|profile| profile_is_configured(root, profile));
+    let missing_profiles: Vec<String> = profiles
+        .iter()
+        .filter(|profile| !profile_is_configured(root, profile))
+        .cloned()
+        .collect();
+    let all_ok = !profiles.is_empty() && missing_profiles.is_empty();
     let any_partial = all_ok
         || profiles
             .iter()
             .any(|profile| profile_has_any_grein_binding(root, profile));
-    (all_ok, any_partial)
+    PlistInspection {
+        all_ok,
+        any_partial,
+        missing_profiles,
+    }
 }
 
 fn ensure_child_dict<'a>(
@@ -254,6 +315,9 @@ fn patch_plist(
         }
 
         let keymap = ensure_child_dict(profile_dict, "keyMapBoundKeys", path, &mut changed)?;
+        if remove_stale_bare_keys(keymap) {
+            changed = true;
+        }
         for (key, seq) in KEY_BINDINGS {
             if keymap.get(key).and_then(Value::as_string) != Some(seq) {
                 keymap.insert(key.to_string(), Value::String(seq.to_string()));
@@ -298,6 +362,9 @@ fn unpatch_plist(
         else {
             continue;
         };
+        if remove_stale_bare_keys(keymap) {
+            changed = true;
+        }
         for (key, _) in KEY_BINDINGS {
             if keymap.remove(key).is_some() {
                 changed = true;
@@ -353,13 +420,19 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         let snippet_content = fs.read_to_string(&snippet)?;
         let snippet_ok = snippet_content.as_deref() == Some(GREIN_TERMINAL_XML);
 
-        let profiles = resolve_target_profiles(fs);
         let plist_bytes = read_live_plist_bytes(fs, &plist)?;
-        let (plist_ok, plist_partial) = inspect_plist_status(plist_bytes.as_deref(), &profiles);
+        let plist_value = parse_plist_root(plist_bytes.as_deref());
+        let root_dict = plist_value.as_ref().and_then(Value::as_dictionary);
+        let profiles = resolve_target_profiles(fs, root_dict);
+        let inspection = inspect_plist_status(root_dict, &profiles);
 
-        let install_status = if snippet_ok && plist_ok {
+        let install_status = if snippet_ok && inspection.all_ok {
             InstallStatus::Configured
-        } else if snippet_ok || plist_ok || snippet_content.is_some() || plist_partial {
+        } else if snippet_ok
+            || inspection.all_ok
+            || snippet_content.is_some()
+            || inspection.any_partial
+        {
             InstallStatus::Partial
         } else {
             InstallStatus::NotConfigured
@@ -368,6 +441,12 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         let mut notes = Vec::new();
         if let Some(warn) = running_terminal_warning(fs) {
             notes.push(warn);
+        }
+        if install_status == InstallStatus::Partial && !inspection.missing_profiles.is_empty() {
+            notes.push(format!(
+                "Unconfigured Apple Terminal profile(s): {}",
+                inspection.missing_profiles.join(", ")
+            ));
         }
 
         Ok(TerminalStatusEntry {
@@ -399,7 +478,10 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         let status = self.detect_status(env, fs)?;
         let snippet = snippet_path(fs)?;
         let plist = plist_path(fs)?;
-        let profiles = resolve_target_profiles(fs);
+        let plist_bytes = read_live_plist_bytes(fs, &plist)?;
+        let plist_value = parse_plist_root(plist_bytes.as_deref());
+        let root_dict = plist_value.as_ref().and_then(Value::as_dictionary);
+        let profiles = resolve_target_profiles(fs, root_dict);
         let profiles_label = profiles.join(", ");
         let mut changes = Vec::new();
 
@@ -417,9 +499,8 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
             });
         }
 
-        let plist_bytes = read_live_plist_bytes(fs, &plist)?;
-        let (plist_ok, _) = inspect_plist_status(plist_bytes.as_deref(), &profiles);
-        if !plist_ok {
+        let inspection = inspect_plist_status(root_dict, &profiles);
+        if !inspection.all_ok {
             changes.push(PlannedChange {
                 path: plist,
                 action: ChangeAction::Command,
@@ -501,12 +582,12 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
             changed_paths.push(snippet);
         }
 
-        let profiles = resolve_target_profiles(fs);
         let live_bytes = read_live_plist_bytes(fs, &plist)?;
         let mut value = match live_bytes.as_deref() {
             Some(bytes) if !bytes.is_empty() => parse_plist_value(bytes, &plist)?,
             _ => Value::Dictionary(Dictionary::new()),
         };
+        let profiles = resolve_target_profiles(fs, value.as_dictionary());
 
         if patch_plist(&mut value, &profiles, &plist)? {
             let plist_backup = backup_path_for(&plist);
@@ -573,8 +654,8 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
             removed_paths.push(plist_backup);
         } else if let Some(live_bytes) = read_live_plist_bytes(fs, &plist)? {
             if !live_bytes.is_empty() {
-                let profiles = resolve_target_profiles(fs);
                 let mut value = parse_plist_value(&live_bytes, &plist)?;
+                let profiles = resolve_target_profiles(fs, value.as_dictionary());
                 if unpatch_plist(&mut value, &profiles, &plist)? {
                     let encoded = serialize_plist_binary(&value, &plist)?;
                     commit_plist_via_defaults(fs, &encoded)?;
