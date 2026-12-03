@@ -465,6 +465,7 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
             thread_id: "t-child".to_string(),
             model: Some("claude-sonnet".to_string()),
             mode: Some("code".to_string()),
+            effort: None,
         },
     );
     app.collapsed_threads.insert("t-root".to_string());
@@ -497,6 +498,7 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
             thread_id: "t-grand".to_string(),
             model: Some("claude-sonnet".to_string()),
             mode: Some("code".to_string()),
+            effort: None,
         },
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();

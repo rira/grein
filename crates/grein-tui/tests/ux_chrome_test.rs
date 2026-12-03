@@ -696,6 +696,7 @@ fn test_bottom_status_bar_minimal_composer_and_live_activity() {
             thread_id: "t-1".to_string(),
             model: Some("claude-sonnet".to_string()),
             mode: Some("code".to_string()),
+            effort: None,
         },
     );
 

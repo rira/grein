@@ -1501,6 +1501,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
         thread_id: "t-trunk".to_string(),
         model: Some("claude-sonnet".to_string()),
         mode: Some("code".to_string()),
+        effort: None,
     });
     tokio::time::sleep(Duration::from_millis(60)).await;
     send_key(&key_tx_a, KeyCode::Char('g'), KeyModifiers::CONTROL);
@@ -1546,6 +1547,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
         thread_id: "t-trunk".to_string(),
         model: Some("gemini-2.5-pro".to_string()),
         mode: Some("agent".to_string()),
+        effort: None,
     });
     engine_busy.emit(TuiEngineEvent::ThoughtChunk {
         thread_id: "t-trunk".to_string(),
@@ -1844,6 +1846,7 @@ async fn test_e2e_optimistic_fork_nesting_startup_subscription_order_and_metadat
                     thread_id: "t-root".to_string(),
                     model: Some("early-model".to_string()),
                     mode: Some("code".to_string()),
+                    effort: None,
                 });
             }
             Ok(HydratedSession {

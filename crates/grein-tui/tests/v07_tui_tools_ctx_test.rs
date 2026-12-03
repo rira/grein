@@ -399,6 +399,7 @@ fn status_bar_omits_default_placeholders_handles_groups_and_no_live_badge() {
             thread_id: "t-1".to_string(),
             model: Some("default".to_string()),
             mode: Some("agent".to_string()),
+            effort: None,
         },
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -415,6 +416,7 @@ fn status_bar_omits_default_placeholders_handles_groups_and_no_live_badge() {
             thread_id: "t-1".to_string(),
             model: Some("claude-sonnet-4".to_string()),
             mode: Some("plan".to_string()),
+            effort: None,
         },
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();

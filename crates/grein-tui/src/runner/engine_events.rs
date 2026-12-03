@@ -627,6 +627,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             model,
             mode,
+            ..
         } => {
             let entry = app.thread_agent_meta.entry(thread_id).or_default();
             if model.is_some() {
