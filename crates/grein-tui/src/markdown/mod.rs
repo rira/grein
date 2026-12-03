@@ -18,7 +18,7 @@ use crate::theme::{ThemePalette, ThemePreset};
 use ansi::render_ansi_line;
 pub(crate) use inline::{
     find_closing_backtick_run, find_closing_single_star, find_closing_star_run,
-    find_closing_tilde_run, parse_inline_spans_with_theme,
+    find_closing_tilde_run, parse_inline_spans_with_theme_and_arrow,
 };
 use table::{render_table, try_parse_table};
 
@@ -128,6 +128,7 @@ fn render_markdown_internal(
     let accent_style = Style::default()
         .fg(theme.accent)
         .add_modifier(Modifier::BOLD);
+    let arrow_color = Some(theme.accent_secondary);
     let mut idx = 0usize;
 
     while idx < raw_lines.len() {
@@ -219,10 +220,11 @@ fn render_markdown_internal(
                 } else {
                     let mut spans = vec![Span::styled("❯ ", user_accent_style)];
                     if !user_prompt.is_empty() {
-                        spans.extend(parse_inline_spans_with_theme(
+                        spans.extend(parse_inline_spans_with_theme_and_arrow(
                             user_prompt,
                             user_text_style,
                             theme.inline_code,
+                            arrow_color,
                         ));
                     }
                     out.push(Line::from(spans));
@@ -245,10 +247,11 @@ fn render_markdown_internal(
                 } else {
                     let user_text_style = Style::default().fg(theme.user_text);
                     let mut spans = vec![Span::styled("  ", user_text_style)];
-                    spans.extend(parse_inline_spans_with_theme(
+                    spans.extend(parse_inline_spans_with_theme_and_arrow(
                         line,
                         user_text_style,
                         theme.inline_code,
+                        arrow_color,
                     ));
                     out.push(Line::from(spans));
                     idx += 1;
@@ -265,7 +268,7 @@ fn render_markdown_internal(
         if idx + 1 < raw_lines.len() {
             if let Some((table, next_idx)) = try_parse_table(&raw_lines, idx) {
                 flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-                out.extend(render_table(&table, max_width));
+                out.extend(render_table(&table, max_width, theme, base_style));
                 idx = next_idx;
                 continue;
             }
@@ -294,9 +297,15 @@ fn render_markdown_internal(
                 accent_style,
             );
         } else if let Some(heading_text) = strip_heading_prefix(trimmed) {
-            let heading_style = base_style.add_modifier(Modifier::BOLD);
-            let spans =
-                parse_inline_spans_with_theme(heading_text, heading_style, theme.inline_code);
+            let heading_style = Style::default()
+                .fg(theme.heading)
+                .add_modifier(Modifier::BOLD);
+            let spans = parse_inline_spans_with_theme_and_arrow(
+                heading_text,
+                heading_style,
+                theme.inline_code,
+                arrow_color,
+            );
             let rendered_line = Line::from(if spans.is_empty() {
                 vec![Span::styled(String::new(), heading_style)]
             } else {
@@ -316,17 +325,18 @@ fn render_markdown_internal(
             };
             out.push(Line::from(Span::styled(
                 "─".repeat(rule_len),
-                Style::default().fg(theme.muted),
+                Style::default().fg(theme.table_border),
             )));
         } else if let Some(quote) = strip_blockquote_prefix(trimmed) {
             let quote_base = Style::default()
                 .fg(theme.muted)
                 .add_modifier(Modifier::ITALIC);
             let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
-            spans.extend(parse_inline_spans_with_theme(
+            spans.extend(parse_inline_spans_with_theme_and_arrow(
                 quote,
                 quote_base,
                 theme.inline_code,
+                arrow_color,
             ));
             push_with_pending_accent(
                 &mut out,
@@ -334,12 +344,16 @@ fn render_markdown_internal(
                 &mut pending_assistant_accent,
                 accent_style,
             );
-        } else if let Some((indent, bullet)) = split_list_bullet(line) {
-            let mut spans = vec![Span::styled(format!("{indent}• "), base_style)];
-            spans.extend(parse_inline_spans_with_theme(
-                bullet,
+        } else if let Some((indent, marker, item)) = split_list_prefix(line) {
+            let mut spans = vec![Span::styled(
+                format!("{indent}{marker}"),
+                Style::default().fg(theme.muted),
+            )];
+            spans.extend(parse_inline_spans_with_theme_and_arrow(
+                item,
                 base_style,
                 theme.inline_code,
+                arrow_color,
             ));
             push_with_pending_accent(
                 &mut out,
@@ -352,10 +366,11 @@ fn render_markdown_internal(
         } else {
             push_with_pending_accent(
                 &mut out,
-                Line::from(parse_inline_spans_with_theme(
+                Line::from(parse_inline_spans_with_theme_and_arrow(
                     line,
                     base_style,
                     theme.inline_code,
+                    arrow_color,
                 )),
                 &mut pending_assistant_accent,
                 accent_style,
@@ -426,13 +441,20 @@ pub(super) fn strip_blockquote_prefix(trimmed: &str) -> Option<&str> {
     }
 }
 
-fn split_list_bullet(line: &str) -> Option<(String, &str)> {
+fn split_list_prefix(line: &str) -> Option<(String, &str, &str)> {
     let indent_len = line.len() - line.trim_start().len();
-    let indent_raw = &line[..indent_len];
+    let indent = line[..indent_len].replace('\t', "  ");
     let rest = &line[indent_len..];
-    let bullet = rest.strip_prefix("- ").or_else(|| rest.strip_prefix("* "))?;
-    let indent = indent_raw.replace('\t', "  ");
-    Some((indent, bullet))
+    if let Some(body) = rest.strip_prefix("- ").or_else(|| rest.strip_prefix("* ")) {
+        return Some((indent, "• ", body));
+    }
+    let digits_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if (1..=9).contains(&digits_len) {
+        if let Some(body) = rest[digits_len..].strip_prefix(". ") {
+            return Some((indent, &rest[..digits_len + 2], body));
+        }
+    }
+    None
 }
 
 pub(super) fn is_horizontal_rule(trimmed: &str) -> bool {

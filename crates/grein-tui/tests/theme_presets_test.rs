@@ -438,7 +438,7 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
     assert_eq!(ansi.code_comment, Color::DarkGray);
 
     let map = ansi.to_color_map("ansi");
-    assert_eq!(map.len(), 29, "expected 'name' + 28 color fields");
+    assert_eq!(map.len(), 32, "expected 'name' + 31 color fields");
     assert_eq!(map.get("user_text").map(String::as_str), Some("green"));
     assert_eq!(map.get("inline_code").map(String::as_str), Some("yellow"));
     assert_eq!(
@@ -482,5 +482,62 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
         assert_ne!(adapted.user_text, adapted.panel_bg);
         assert_ne!(adapted.inline_code, adapted.panel_bg);
         assert_ne!(adapted.code_comment, adapted.panel_bg);
+    }
+}
+
+#[test]
+fn table_border_table_header_and_heading_tokens_across_all_presets() {
+    let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
+    assert_eq!(ansi.table_border, Color::DarkGray);
+    assert_eq!(ansi.table_header, Color::DarkGray);
+    assert_eq!(ansi.heading, Color::Cyan);
+
+    let map = ansi.to_color_map("ansi");
+    assert_eq!(map.len(), 32, "expected 'name' + 31 color fields");
+    assert_eq!(map.get("table_border").map(String::as_str), Some("dark_gray"));
+    assert_eq!(map.get("table_header").map(String::as_str), Some("dark_gray"));
+    assert_eq!(map.get("heading").map(String::as_str), Some("cyan"));
+
+    let mut overrides = BTreeMap::new();
+    overrides.insert("table_border".to_string(), "#223344".to_string());
+    overrides.insert("table_header".to_string(), "#8899aa".to_string());
+    overrides.insert("heading".to_string(), "#ffaaee".to_string());
+    let custom = ThemePalette::from_prefs(Some("tokyo-night"), &overrides);
+    assert_eq!(custom.table_border, Color::Rgb(0x22, 0x33, 0x44));
+    assert_eq!(custom.table_header, Color::Rgb(0x88, 0x99, 0xaa));
+    assert_eq!(custom.heading, Color::Rgb(0xff, 0xaa, 0xee));
+
+    for &preset in ThemePreset::all() {
+        let palette = ThemePalette::from_preset(preset);
+        assert_eq!(
+            palette.table_border, palette.border_unfocused,
+            "Preset {preset:?} table_border must default to border_unfocused"
+        );
+        assert_eq!(
+            palette.table_header, palette.muted,
+            "Preset {preset:?} table_header must default to muted"
+        );
+        assert_eq!(
+            palette.heading, palette.accent,
+            "Preset {preset:?} heading must default to accent"
+        );
+
+        if preset == ThemePreset::Ansi {
+            continue;
+        }
+        for (name, color) in [
+            ("table_border", palette.table_border),
+            ("table_header", palette.table_header),
+            ("heading", palette.heading),
+        ] {
+            assert_ne!(
+                color,
+                Color::Reset,
+                "Preset {preset:?} {name} must not be Reset"
+            );
+        }
+        let adapted = palette.adapt_for_color_support(false);
+        assert_ne!(adapted.table_header, adapted.panel_bg);
+        assert_ne!(adapted.heading, adapted.panel_bg);
     }
 }

@@ -187,10 +187,13 @@ fn palette_registers_colors_and_settings_commands() {
 #[test]
 fn ordered_color_fields_puts_key_tokens_at_top_and_backwards_compat_new() {
     let fields = ordered_color_fields();
-    assert!(fields.len() >= 28);
+    assert_eq!(fields.len(), 31);
     assert_eq!(fields[0], ("user_text", "User text"));
     assert_eq!(fields[1], ("inline_code", "Inline code (`code`)"));
     assert_eq!(fields[2], ("code_comment", "Code comments"));
+    assert!(fields.iter().any(|(k, _)| *k == "heading"));
+    assert!(fields.iter().any(|(k, _)| *k == "table_header"));
+    assert!(fields.iter().any(|(k, _)| *k == "table_border"));
 
     let modal = ThemePickerModal::new(ThemePreset::Nord, BTreeMap::new());
     assert_eq!(modal.active_tab, SettingsModalTab::Themes);
@@ -1003,4 +1006,43 @@ fn composer_slash_autocomplete_suggests_colors_and_settings() {
         set_matches.iter().any(|m| m == "/settings"),
         "expected /settings in {set_matches:?}"
     );
+}
+
+#[test]
+fn settings_colors_tab_persists_heading_table_header_and_table_border_overrides() {
+    let mut app = App::new();
+    app.apply_preferences(&UserPreferencesSnapshot {
+        theme: Some("nord".to_string()),
+        ..Default::default()
+    });
+    app.open_theme_picker_on_tab(SettingsModalTab::Colors);
+
+    let fields = ordered_color_fields();
+    for (token, expected_hex) in [
+        ("heading", "#a6e3a1"),
+        ("table_header", "#a6e3a1"),
+        ("table_border", "#a6e3a1"),
+    ] {
+        let target_idx = fields
+            .iter()
+            .position(|(k, _)| *k == token)
+            .unwrap_or_else(|| panic!("missing token {token}"));
+        app.theme_picker.as_mut().unwrap().color_selected = target_idx;
+        app.pending_actions.clear();
+        app.handle_key_event(key(KeyCode::Char(' ')));
+        assert_eq!(
+            app.theme_overrides.get(token).map(String::as_str),
+            Some(expected_hex)
+        );
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::SaveThemeColorOverride {
+                token: token.to_string(),
+                value: Some(expected_hex.to_string()),
+            })
+        );
+    }
+    assert_eq!(app.theme_palette.heading, Color::Rgb(0xa6, 0xe3, 0xa1));
+    assert_eq!(app.theme_palette.table_header, Color::Rgb(0xa6, 0xe3, 0xa1));
+    assert_eq!(app.theme_palette.table_border, Color::Rgb(0xa6, 0xe3, 0xa1));
 }

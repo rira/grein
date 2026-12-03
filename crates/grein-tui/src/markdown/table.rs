@@ -1,7 +1,9 @@
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::inline::{parse_inline_spans, parse_inline_spans_with_base};
+use crate::theme::ThemePalette;
+
+use super::inline::parse_inline_spans_with_theme_and_arrow;
 use super::wrap::{spans_display_width, wrap_spans_to_width};
 use super::{
     is_horizontal_rule, parse_opening_fence, strip_blockquote_prefix, strip_heading_prefix,
@@ -159,21 +161,47 @@ pub(super) fn try_parse_table(raw_lines: &[&str], start: usize) -> Option<(Table
     ))
 }
 
-pub(super) fn render_table(table: &TableData, max_width: Option<usize>) -> Vec<Line<'static>> {
+pub(super) fn render_table(
+    table: &TableData,
+    max_width: Option<usize>,
+    theme: &ThemePalette,
+    base_style: Style,
+) -> Vec<Line<'static>> {
     let ncols = table.header.len();
-    let header_style = Style::default().add_modifier(Modifier::BOLD);
-    let border_style = Style::default().fg(Color::DarkGray);
+    let header_style = Style::default()
+        .fg(theme.table_header)
+        .add_modifier(Modifier::BOLD);
+    let border_style = Style::default().fg(theme.table_border);
+    let arrow_color = Some(theme.accent_secondary);
 
     let parsed_header: Vec<Vec<Span<'static>>> = table
         .header
         .iter()
-        .map(|cell| parse_inline_spans_with_base(cell, header_style))
+        .map(|cell| {
+            parse_inline_spans_with_theme_and_arrow(
+                cell,
+                header_style,
+                theme.inline_code,
+                arrow_color,
+            )
+        })
         .collect();
 
     let parsed_rows: Vec<Vec<Vec<Span<'static>>>> = table
         .rows
         .iter()
-        .map(|row| row.iter().map(|cell| parse_inline_spans(cell)).collect())
+        .map(|row| {
+            row.iter()
+                .map(|cell| {
+                    parse_inline_spans_with_theme_and_arrow(
+                        cell,
+                        base_style,
+                        theme.inline_code,
+                        arrow_color,
+                    )
+                })
+                .collect()
+        })
         .collect();
 
     let mut natural_widths = vec![1usize; ncols];

@@ -4,27 +4,47 @@ use ratatui::text::Span;
 use super::wrap::{push_merged_char, push_merged_span};
 
 pub fn parse_inline_spans(text: &str) -> Vec<Span<'static>> {
-    parse_inline_spans_with_base(text, Style::default())
+    parse_inline_spans_with_theme_and_arrow(text, Style::default(), Color::Yellow, None)
 }
 
-pub(crate) fn parse_inline_spans_with_base(text: &str, base: Style) -> Vec<Span<'static>> {
-    parse_inline_spans_with_theme(text, base, Color::Yellow)
-}
-
-pub(crate) fn parse_inline_spans_with_theme(
+pub(crate) fn parse_inline_spans_with_theme_and_arrow(
     text: &str,
     base: Style,
     inline_code_color: Color,
+    arrow_color: Option<Color>,
 ) -> Vec<Span<'static>> {
     let mut out = Vec::new();
-    parse_inline_into(text, base, inline_code_color, &mut out);
+    parse_inline_into(text, base, inline_code_color, arrow_color, &mut out);
     out
+}
+
+fn match_directional_arrow(text: &str, i: usize, ch: char) -> Option<&'static str> {
+    match ch {
+        '→' => Some("→"),
+        '←' => Some("←"),
+        '↔' => Some("↔"),
+        '-' if text[i..].starts_with("->")
+            && !text[..i].ends_with('-')
+            && !text[i + 2..].starts_with('>') =>
+        {
+            Some("->")
+        }
+        '=' if text[i..].starts_with("=>")
+            && !text[..i].ends_with('=')
+            && !text[..i].ends_with('<')
+            && !text[i + 2..].starts_with('=') =>
+        {
+            Some("=>")
+        }
+        _ => None,
+    }
 }
 
 fn parse_inline_into(
     text: &str,
     base: Style,
     inline_code_color: Color,
+    arrow_color: Option<Color>,
     out: &mut Vec<Span<'static>>,
 ) {
     let mut plain_start = 0usize;
@@ -82,6 +102,7 @@ fn parse_inline_into(
                                 &rest[..rel_end],
                                 base.add_modifier(Modifier::BOLD | Modifier::ITALIC),
                                 inline_code_color,
+                                arrow_color,
                                 out,
                             );
                             i = i + 3 + rel_end + 3;
@@ -100,6 +121,7 @@ fn parse_inline_into(
                                 &rest[..rel_end],
                                 base.add_modifier(Modifier::BOLD),
                                 inline_code_color,
+                                arrow_color,
                                 out,
                             );
                             i = i + 2 + rel_end + 2;
@@ -120,6 +142,7 @@ fn parse_inline_into(
                             &rest[..rel_end],
                             base.add_modifier(Modifier::ITALIC),
                             inline_code_color,
+                            arrow_color,
                             out,
                         );
                         i = next_i + rel_end + 1;
@@ -143,6 +166,7 @@ fn parse_inline_into(
                             &rest[..rel_end],
                             base.add_modifier(Modifier::ITALIC),
                             inline_code_color,
+                            arrow_color,
                             out,
                         );
                         i = next_i + rel_end + 1;
@@ -162,6 +186,7 @@ fn parse_inline_into(
                                 &rest[..rel_end],
                                 base.add_modifier(Modifier::CROSSED_OUT),
                                 inline_code_color,
+                                arrow_color,
                                 out,
                             );
                             i = i + 2 + rel_end + 2;
@@ -176,6 +201,15 @@ fn parse_inline_into(
                 i = next_i;
             }
             _ => {
+                if let Some(ac) = arrow_color {
+                    if let Some(arrow) = match_directional_arrow(text, i, ch) {
+                        push_merged_span(out, &text[plain_start..i], base);
+                        push_merged_span(out, arrow, base.fg(ac));
+                        i += arrow.len();
+                        plain_start = i;
+                        continue;
+                    }
+                }
                 i = next_i;
             }
         }

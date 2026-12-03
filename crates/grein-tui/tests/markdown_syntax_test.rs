@@ -556,3 +556,155 @@ fn test_themed_markdown_comment_color_inline_code_and_strikethrough() {
         Some(palette.code_comment)
     );
 }
+
+#[test]
+fn test_themed_markdown_tables_headings_lists_rules_and_arrows() {
+    let mut overrides = std::collections::BTreeMap::new();
+    overrides.insert("table_border".to_string(), "#334455".to_string());
+    overrides.insert("table_header".to_string(), "#8899aa".to_string());
+    overrides.insert("heading".to_string(), "#ff88cc".to_string());
+    let palette = ThemePalette::from_prefs(Some("tokyo-night"), &overrides);
+
+    assert_eq!(palette.table_border, Color::Rgb(0x33, 0x44, 0x55));
+    assert_eq!(palette.table_header, Color::Rgb(0x88, 0x99, 0xaa));
+    assert_eq!(palette.heading, Color::Rgb(0xff, 0x88, 0xcc));
+
+    let md = "\
+# Main **Title**
+## Sub `head_fn`
+
+- bullet **item**
+1. first **step**
+  2. nested `cmd`
+
+---
+> quote line
+
+Settings → Connections and A -> B or X => Y, keep `a -> b`.
+
+| Col A | `Col B` |
+| --- | --- |
+| val1 | `code1` -> next |";
+
+    let lines = render_markdown_lines_with_width_and_theme(md, 80, &palette);
+
+    let h1 = lines
+        .iter()
+        .find(|l| line_text(l) == "Main Title")
+        .expect("h1 missing");
+    for span in &h1.spans {
+        assert_eq!(span.style.fg, Some(palette.heading));
+        assert!(span.style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    let h2 = lines
+        .iter()
+        .find(|l| line_text(l) == "Sub head_fn")
+        .expect("h2 missing");
+    assert_eq!(find_span(h2, "Sub ").style.fg, Some(palette.heading));
+    assert!(find_span(h2, "Sub ")
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
+    assert_eq!(find_span(h2, "head_fn").style.fg, Some(palette.inline_code));
+    assert!(find_span(h2, "head_fn")
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
+
+    let bullet_line = lines
+        .iter()
+        .find(|l| line_text(l) == "• bullet item")
+        .expect("bullet line missing");
+    assert_eq!(bullet_line.spans[0].content, "• ");
+    assert_eq!(bullet_line.spans[0].style.fg, Some(palette.muted));
+    assert_eq!(find_span(bullet_line, "bullet ").style.fg, Some(palette.text));
+    assert_eq!(find_span(bullet_line, "item").style.fg, Some(palette.text));
+    assert!(find_span(bullet_line, "item")
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
+
+    let num1_line = lines
+        .iter()
+        .find(|l| line_text(l) == "1. first step")
+        .expect("numbered line 1 missing");
+    assert_eq!(num1_line.spans[0].content, "1. ");
+    assert_eq!(num1_line.spans[0].style.fg, Some(palette.muted));
+    assert_eq!(find_span(num1_line, "first ").style.fg, Some(palette.text));
+    assert!(find_span(num1_line, "step")
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
+
+    let num2_line = lines
+        .iter()
+        .find(|l| line_text(l) == "  2. nested cmd")
+        .expect("numbered line 2 missing");
+    assert_eq!(num2_line.spans[0].content, "  2. ");
+    assert_eq!(num2_line.spans[0].style.fg, Some(palette.muted));
+    assert_eq!(find_span(num2_line, "nested ").style.fg, Some(palette.text));
+    assert_eq!(find_span(num2_line, "cmd").style.fg, Some(palette.inline_code));
+
+    let rule_line = lines
+        .iter()
+        .find(|l| line_text(l).chars().all(|c| c == '─') && !line_text(l).is_empty())
+        .expect("horizontal rule missing");
+    assert_eq!(rule_line.spans[0].style.fg, Some(palette.table_border));
+
+    let quote_line = lines
+        .iter()
+        .find(|l| line_text(l) == "│ quote line")
+        .expect("blockquote missing");
+    assert_eq!(quote_line.spans[0].style.fg, Some(palette.muted));
+
+    let arrow_line = lines
+        .iter()
+        .find(|l| line_text(l).contains("Settings → Connections"))
+        .expect("arrow line missing");
+    assert_eq!(
+        find_span(arrow_line, "→").style.fg,
+        Some(palette.accent_secondary)
+    );
+    assert_eq!(
+        find_span(arrow_line, "->").style.fg,
+        Some(palette.accent_secondary)
+    );
+    assert_eq!(
+        find_span(arrow_line, "=>").style.fg,
+        Some(palette.accent_secondary)
+    );
+    assert_eq!(
+        find_span(arrow_line, "a -> b").style.fg,
+        Some(palette.inline_code)
+    );
+
+    let top_border = lines
+        .iter()
+        .find(|l| line_text(l).starts_with('┌'))
+        .expect("table top border missing");
+    assert_eq!(top_border.spans[0].style.fg, Some(palette.table_border));
+
+    let header_row = lines
+        .iter()
+        .find(|l| line_text(l).contains("Col A"))
+        .expect("table header missing");
+    assert_eq!(header_row.spans[0].style.fg, Some(palette.table_border));
+    let col_a_span = find_span(header_row, "Col A");
+    assert_eq!(col_a_span.style.fg, Some(palette.table_header));
+    assert!(col_a_span.style.add_modifier.contains(Modifier::BOLD));
+    let col_b_span = find_span(header_row, "Col B");
+    assert_eq!(col_b_span.style.fg, Some(palette.inline_code));
+    assert!(col_b_span.style.add_modifier.contains(Modifier::BOLD));
+
+    let body_row = lines
+        .iter()
+        .find(|l| line_text(l).contains("val1"))
+        .expect("table body row missing");
+    assert_eq!(body_row.spans[0].style.fg, Some(palette.table_border));
+    assert_eq!(find_span(body_row, "code1").style.fg, Some(palette.inline_code));
+    assert_eq!(
+        find_span(body_row, "->").style.fg,
+        Some(palette.accent_secondary)
+    );
+}

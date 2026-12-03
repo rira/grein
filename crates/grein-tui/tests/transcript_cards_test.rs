@@ -606,7 +606,11 @@ fn test_assistant_markdown_inline_accent_and_exact_width_wrapping() {
         .style
         .add_modifier
         .contains(Modifier::BOLD));
-    assert!(heading_lines[0].spans[1]
+    assert!(heading_lines[0]
+        .spans
+        .iter()
+        .find(|s| s.content.contains("Auth Overview"))
+        .unwrap()
         .style
         .add_modifier
         .contains(Modifier::BOLD));
