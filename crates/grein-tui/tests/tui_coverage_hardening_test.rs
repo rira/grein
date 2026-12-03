@@ -776,6 +776,7 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
                 selected_idx: idx,
                 original_preset: ThemePreset::TokyoNight,
                 original_overrides: BTreeMap::new(),
+                ..ThemePickerModal::default()
             });
             let _ = render_to_string(&mut app, w, h);
         }
@@ -850,6 +851,7 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
         selected_idx: ThemePreset::all().len() - 1,
         original_preset: ThemePreset::TokyoNight,
         original_overrides: BTreeMap::new(),
+        ..ThemePickerModal::default()
     });
     let screen = render_to_string(&mut app, 80, 14);
     assert!(screen.contains("Rose Pine Dawn"));

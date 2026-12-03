@@ -717,6 +717,7 @@ fn test_shift_arrows_are_not_treated_as_plain_movement_in_pickers_modals_and_com
         selected_idx: 1,
         original_preset: ThemePreset::TokyoNight,
         original_overrides: Default::default(),
+        ..ThemePickerModal::default()
     });
     app.handle_key_event(shift(KeyCode::Up));
     app.handle_key_event(shift(KeyCode::Down));

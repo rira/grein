@@ -1,0 +1,660 @@
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use grein_tui::app::{App, AppAction, SidebarMode};
+use grein_tui::engine_port::{
+    AgentProviderInfo, HydratedSession, HydratedThread, TuiEngineEvent, TuiEnginePort,
+    UserPreferencesSnapshot,
+};
+use grein_tui::keymap::{KeymapPreset, PRESET_PREF_KEY};
+use grein_tui::render::{render_app_mut, SettingsModalHitMap};
+use grein_tui::runner::run_with_engine_events_and_services;
+use grein_tui::theme::{
+    ordered_color_fields, SettingsModalTab, ThemePickerModal, ThemePreset,
+};
+use ratatui::backend::TestBackend;
+use ratatui::style::Color;
+use ratatui::Terminal;
+use tokio::sync::mpsc;
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn ctrl(ch: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+}
+
+fn shift(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::SHIFT)
+}
+
+fn mouse_left(column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }
+}
+
+fn mouse_right(column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Right),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }
+}
+
+fn mouse_scroll(up: bool, column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind: if up {
+            MouseEventKind::ScrollUp
+        } else {
+            MouseEventKind::ScrollDown
+        },
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }
+}
+
+fn render_screen(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|f| render_app_mut(f, app)).unwrap();
+    let buf = terminal.backend().buffer();
+    let mut out = String::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            out.push_str(buf[(x, y)].symbol());
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn sample_providers() -> Vec<AgentProviderInfo> {
+    vec![
+        AgentProviderInfo {
+            id: "alpha".to_string(),
+            plugin_id: "p.alpha".to_string(),
+            display_name: "Alpha Agent".to_string(),
+            kind: "alpha".to_string(),
+            available: true,
+            executable: Some("/usr/bin/alpha".to_string()),
+            is_default: true,
+            install_hint: None,
+        },
+        AgentProviderInfo {
+            id: "beta".to_string(),
+            plugin_id: "p.beta".to_string(),
+            display_name: "Beta Code".to_string(),
+            kind: "beta".to_string(),
+            available: true,
+            executable: Some("/usr/bin/beta".to_string()),
+            is_default: false,
+            install_hint: None,
+        },
+    ]
+}
+
+#[test]
+fn settings_modal_tabs_and_commands_open_expected_tabs() {
+    assert_eq!(
+        SettingsModalTab::all(),
+        &[
+            SettingsModalTab::Themes,
+            SettingsModalTab::Colors,
+            SettingsModalTab::Settings,
+        ]
+    );
+    assert_eq!(SettingsModalTab::Themes.next(), SettingsModalTab::Colors);
+    assert_eq!(SettingsModalTab::Colors.next(), SettingsModalTab::Settings);
+    assert_eq!(SettingsModalTab::Settings.next(), SettingsModalTab::Themes);
+    assert_eq!(SettingsModalTab::Themes.prev(), SettingsModalTab::Settings);
+    assert_eq!(SettingsModalTab::Settings.prev(), SettingsModalTab::Colors);
+    assert_eq!(SettingsModalTab::Colors.prev(), SettingsModalTab::Themes);
+
+    let mut app = App::new();
+    app.execute_sidebar_command("theme");
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
+    app.handle_key_event(key(KeyCode::Esc));
+    assert!(app.theme_picker.is_none());
+
+    app.execute_sidebar_command("colors");
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
+    app.handle_key_event(key(KeyCode::Esc));
+
+    app.submit_composer_prompt("/settings");
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
+
+    // Keyboard tab switching: Left/Right/Tab/BackTab/h/l
+    app.handle_key_event(key(KeyCode::Right));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
+    app.handle_key_event(key(KeyCode::Tab));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
+    app.handle_key_event(shift(KeyCode::BackTab));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
+    app.handle_key_event(key(KeyCode::Left));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
+    app.handle_key_event(key(KeyCode::Char('h')));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
+    app.handle_key_event(key(KeyCode::Char('l')));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
+}
+
+#[test]
+fn palette_registers_colors_and_settings_commands() {
+    let specs = grein_tui::app::palette_command_specs();
+    assert!(specs.iter().any(|(cmd, _)| *cmd == "theme"));
+    assert!(specs.iter().any(|(cmd, _)| *cmd == "colors"));
+    assert!(specs.iter().any(|(cmd, _)| *cmd == "settings"));
+}
+
+#[test]
+fn ordered_color_fields_puts_key_tokens_at_top_and_backwards_compat_new() {
+    let fields = ordered_color_fields();
+    assert!(fields.len() >= 28);
+    assert_eq!(fields[0], ("user_text", "User text"));
+    assert_eq!(fields[1], ("inline_code", "Inline code (`code`)"));
+    assert_eq!(fields[2], ("code_comment", "Code comments"));
+
+    let modal = ThemePickerModal::new(ThemePreset::Nord, BTreeMap::new());
+    assert_eq!(modal.active_tab, SettingsModalTab::Themes);
+    assert_eq!(modal.color_selected, 0);
+    assert_eq!(modal.color_input, None);
+    assert_eq!(modal.color_error, None);
+    assert_eq!(modal.settings_selected, 0);
+}
+
+#[test]
+fn colors_tab_cycle_inline_hex_validation_reset_and_esc_preserves_committed_colors() {
+    let mut app = App::new();
+    app.apply_preferences(&UserPreferencesSnapshot {
+        theme: Some("nord".to_string()),
+        ..Default::default()
+    });
+    app.open_theme_picker_on_tab(SettingsModalTab::Colors);
+
+    // First token is user_text; Space cycles swatch from "default" -> "#a6e3a1"
+    app.handle_key_event(key(KeyCode::Char(' ')));
+    assert_eq!(
+        app.theme_overrides.get("user_text").map(String::as_str),
+        Some("#a6e3a1")
+    );
+    assert_eq!(app.theme_palette.user_text, Color::Rgb(0xa6, 0xe3, 0xa1));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveThemeColorOverride {
+            token: "user_text".to_string(),
+            value: Some("#a6e3a1".to_string()),
+        })
+    );
+
+    // 'c' cycles to next swatch "#89b4fa"
+    app.handle_key_event(key(KeyCode::Char('c')));
+    assert_eq!(
+        app.theme_overrides.get("user_text").map(String::as_str),
+        Some("#89b4fa")
+    );
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveThemeColorOverride {
+            token: "user_text".to_string(),
+            value: Some("#89b4fa".to_string()),
+        })
+    );
+
+    // Move down to inline_code and open inline color_input via Enter
+    app.handle_key_event(key(KeyCode::Down));
+    assert_eq!(app.theme_picker.as_ref().unwrap().color_selected, 1);
+    app.handle_key_event(key(KeyCode::Enter));
+    assert!(app.theme_picker.as_ref().unwrap().color_input.is_some());
+
+    // Esc cancels inline input while staying on Colors tab
+    app.handle_key_event(key(KeyCode::Esc));
+    assert!(app.theme_picker.is_some());
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
+    assert!(app.theme_picker.as_ref().unwrap().color_input.is_none());
+
+    // Re-open inline input, clear, enter invalid color -> sets color_error without closing
+    app.handle_key_event(key(KeyCode::Enter));
+    let len = app
+        .theme_picker
+        .as_ref()
+        .unwrap()
+        .color_input
+        .as_ref()
+        .unwrap()
+        .len();
+    for _ in 0..len {
+        app.handle_key_event(key(KeyCode::Backspace));
+    }
+    for ch in "not-a-color".chars() {
+        app.handle_key_event(key(KeyCode::Char(ch)));
+    }
+    app.handle_key_event(key(KeyCode::Enter));
+    assert!(app.theme_picker.as_ref().unwrap().color_input.is_some());
+    assert!(app.theme_picker.as_ref().unwrap().color_error.is_some());
+    assert!(app.pending_actions.is_empty());
+
+    // Replace with valid #ff00aa and Enter -> commits and clears input & error
+    for _ in 0.."not-a-color".len() {
+        app.handle_key_event(key(KeyCode::Backspace));
+    }
+    for ch in "#ff00aa".chars() {
+        app.handle_key_event(key(KeyCode::Char(ch)));
+    }
+    app.handle_key_event(key(KeyCode::Enter));
+    assert!(app.theme_picker.as_ref().unwrap().color_input.is_none());
+    assert!(app.theme_picker.as_ref().unwrap().color_error.is_none());
+    assert_eq!(
+        app.theme_overrides.get("inline_code").map(String::as_str),
+        Some("#ff00aa")
+    );
+    assert_eq!(
+        app.theme_palette.inline_code,
+        Color::Rgb(0xff, 0x00, 0xaa)
+    );
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveThemeColorOverride {
+            token: "inline_code".to_string(),
+            value: Some("#ff00aa".to_string()),
+        })
+    );
+
+    // Switch to Themes, preview another preset, then Esc -> reverts preset preview BUT keeps committed Colors edits!
+    app.handle_key_event(key(KeyCode::Left));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
+    app.handle_key_event(key(KeyCode::Down));
+    assert_ne!(app.theme_preset, ThemePreset::Nord);
+    app.handle_key_event(key(KeyCode::Esc));
+    assert!(app.theme_picker.is_none());
+    assert_eq!(app.theme_preset, ThemePreset::Nord);
+    assert_eq!(
+        app.theme_overrides.get("inline_code").map(String::as_str),
+        Some("#ff00aa")
+    );
+    assert_eq!(
+        app.theme_palette.inline_code,
+        Color::Rgb(0xff, 0x00, 0xaa)
+    );
+
+    // Re-open Colors and reset inline_code via 'r'
+    app.open_theme_picker_on_tab(SettingsModalTab::Colors);
+    app.handle_key_event(key(KeyCode::Down));
+    app.handle_key_event(key(KeyCode::Char('r')));
+    assert!(!app.theme_overrides.contains_key("inline_code"));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveThemeColorOverride {
+            token: "inline_code".to_string(),
+            value: None,
+        })
+    );
+}
+
+#[test]
+fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
+    let mut app = App::new();
+    app.set_agent_providers(sample_providers());
+    app.open_theme_picker_on_tab(SettingsModalTab::Settings);
+
+    // 0: Composer autocomplete (true -> false)
+    assert!(app.composer_autocomplete_enabled);
+    app.handle_key_event(key(KeyCode::Enter));
+    assert!(!app.composer_autocomplete_enabled);
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveUiPreference {
+            key: "composer_autocomplete".to_string(),
+            value: "off".to_string(),
+        })
+    );
+
+    // 1: Sidebar width mode (Dynamic -> Fixed)
+    app.handle_key_event(key(KeyCode::Down));
+    app.handle_key_event(key(KeyCode::Char(' ')));
+    assert_eq!(app.sidebar_layout.mode, SidebarMode::Fixed);
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveUiPreference {
+            key: "sidebar_mode".to_string(),
+            value: "fixed".to_string(),
+        })
+    );
+
+    // 2: Sidebar overflow marquee (true -> false)
+    app.handle_key_event(key(KeyCode::Down));
+    app.handle_key_event(key(KeyCode::Enter));
+    assert!(!app.sidebar_layout.overflow);
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveUiPreference {
+            key: "sidebar_overflow".to_string(),
+            value: "off".to_string(),
+        })
+    );
+
+    // 3: Keymap preset (Standard -> MacOs)
+    app.handle_key_event(key(KeyCode::Down));
+    app.handle_key_event(key(KeyCode::Enter));
+    assert_eq!(app.keymap.preset, KeymapPreset::MacOs);
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveKeybindingPreference {
+            action: PRESET_PREF_KEY.to_string(),
+            binding: "macos".to_string(),
+        })
+    );
+
+    // 4: Default agent provider (alpha -> beta)
+    app.handle_key_event(key(KeyCode::Down));
+    app.handle_key_event(key(KeyCode::Char(' ')));
+    assert_eq!(app.default_agent_provider.as_deref(), Some("beta"));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveDefaultAgentProvider {
+            provider: "beta".to_string(),
+        })
+    );
+
+    // When <= 1 agent provider, Default agent provider row is hidden (4 items only)
+    let mut single_agent_app = App::new();
+    single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Settings);
+    let screen = render_screen(&mut single_agent_app, 90, 24);
+    assert!(screen.contains("Composer autocomplete"), "{screen}");
+    assert!(screen.contains("Sidebar width mode"), "{screen}");
+    assert!(screen.contains("Sidebar overflow marquee"), "{screen}");
+    assert!(screen.contains("Keymap preset"), "{screen}");
+    assert!(!screen.contains("Default agent provider"), "{screen}");
+    assert_eq!(single_agent_app.settings_modal_hit_map.unwrap().item_count, 4);
+
+    // Colors tab renders top 3 tokens visibly
+    single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Colors);
+    let colors_screen = render_screen(&mut single_agent_app, 90, 24);
+    assert!(colors_screen.contains("User text"), "{colors_screen}");
+    assert!(colors_screen.contains("Inline code (`code`)"), "{colors_screen}");
+    assert!(colors_screen.contains("Code comments"), "{colors_screen}");
+}
+
+#[test]
+fn mouse_navigation_tabs_arrows_right_click_list_click_scroll_and_dismiss() {
+    let mut app = App::new();
+    app.set_agent_providers(sample_providers());
+    app.open_theme_picker();
+
+    let screen = render_screen(&mut app, 90, 26);
+    assert!(screen.contains("Themes"), "{screen}");
+    assert!(screen.contains("Colors"), "{screen}");
+    assert!(screen.contains("Settings"), "{screen}");
+    let hit_map: SettingsModalHitMap = app
+        .settings_modal_hit_map
+        .expect("settings_modal_hit_map should be populated");
+
+    // Left-click next_tab_rect -> Colors
+    assert!(app.handle_mouse_event(mouse_left(
+        hit_map.next_tab_rect.x,
+        hit_map.next_tab_rect.y
+    )));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
+
+    // Re-render to refresh hit_map for Colors
+    let _ = render_screen(&mut app, 90, 26);
+    let hit_map = app.settings_modal_hit_map.unwrap();
+
+    // Left-click prev_tab_rect -> Themes
+    assert!(app.handle_mouse_event(mouse_left(
+        hit_map.prev_tab_rect.x,
+        hit_map.prev_tab_rect.y
+    )));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
+
+    // Left-click Settings tab pill directly
+    let settings_rect = hit_map
+        .tab_rects
+        .iter()
+        .find(|(t, _)| *t == SettingsModalTab::Settings)
+        .unwrap()
+        .1;
+    assert!(app.handle_mouse_event(mouse_left(settings_rect.x + 1, settings_rect.y)));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
+
+    // Right-click anywhere inside popup_area -> cycles Settings -> Themes
+    assert!(app.handle_mouse_event(mouse_right(
+        hit_map.popup_area.x + 2,
+        hit_map.popup_area.y + 3
+    )));
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
+
+    // ScrollDown / ScrollUp inside popup_area moves selection
+    assert!(app.handle_mouse_event(mouse_scroll(
+        false,
+        hit_map.popup_area.x + 2,
+        hit_map.popup_area.y + 3
+    )));
+    assert_eq!(app.theme_picker.as_ref().unwrap().selected_idx, 1);
+    assert!(app.handle_mouse_event(mouse_scroll(
+        true,
+        hit_map.popup_area.x + 2,
+        hit_map.popup_area.y + 3
+    )));
+    assert_eq!(app.theme_picker.as_ref().unwrap().selected_idx, 0);
+
+    // Click row 2 in Themes -> previews Nord; click row 2 again -> confirms & closes
+    let _ = render_screen(&mut app, 90, 26);
+    let hit_map = app.settings_modal_hit_map.unwrap();
+    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 2)));
+    assert_eq!(app.theme_preset, ThemePreset::Nord);
+    assert!(app.theme_picker.is_some());
+    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 2)));
+    assert!(app.theme_picker.is_none());
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveThemePreference {
+            theme: "nord".to_string(),
+        })
+    );
+
+    // Click row in Colors: first selects, second cycles swatch
+    app.open_theme_picker_on_tab(SettingsModalTab::Colors);
+    let _ = render_screen(&mut app, 90, 26);
+    let hit_map = app.settings_modal_hit_map.unwrap();
+    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 1)));
+    assert_eq!(app.theme_picker.as_ref().unwrap().color_selected, 1);
+    assert!(!app.theme_overrides.contains_key("inline_code"));
+    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 1)));
+    assert_eq!(
+        app.theme_overrides.get("inline_code").map(String::as_str),
+        Some("#a6e3a1")
+    );
+
+    // Click row 0 in Settings -> toggles Composer autocomplete
+    app.open_theme_picker_on_tab(SettingsModalTab::Settings);
+    let _ = render_screen(&mut app, 90, 26);
+    let hit_map = app.settings_modal_hit_map.unwrap();
+    assert!(app.composer_autocomplete_enabled);
+    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y)));
+    assert!(!app.composer_autocomplete_enabled);
+
+    // Click outside popup_area -> dismisses modal and reverts uncommitted preset preview
+    app.open_theme_picker();
+    app.handle_key_event(key(KeyCode::Down));
+    assert_ne!(app.theme_preset, ThemePreset::Nord);
+    let _ = render_screen(&mut app, 90, 26);
+    let hit_map = app.settings_modal_hit_map.unwrap();
+    assert!(hit_map.popup_area.x > 0);
+    assert!(app.handle_mouse_event(mouse_left(0, 0)));
+    assert!(app.theme_picker.is_none());
+    assert_eq!(app.theme_preset, ThemePreset::Nord);
+    assert!(app.settings_modal_hit_map.is_none());
+}
+
+#[test]
+fn settings_modal_zero_size_and_narrow_geometry_safety() {
+    for (w, h) in [(0u16, 0u16), (12, 4), (36, 10), (80, 14)] {
+        for tab in SettingsModalTab::all() {
+            let mut app = App::new();
+            app.set_agent_providers(sample_providers());
+            app.open_theme_picker_on_tab(*tab);
+            if *tab == SettingsModalTab::Colors {
+                app.theme_picker.as_mut().unwrap().color_input = Some("#123456".to_string());
+                app.theme_picker.as_mut().unwrap().color_error = Some("err".to_string());
+            }
+            let _ = render_screen(&mut app, w, h);
+            if w == 0 || h == 0 {
+                assert!(app.settings_modal_hit_map.is_none());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn runner_dispatches_save_theme_color_override_to_engine() {
+    type SavedColorCalls = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+    struct ColorMockEngine {
+        saved: SavedColorCalls,
+        events_tx: Mutex<Option<mpsc::UnboundedSender<TuiEngineEvent>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl TuiEnginePort for ColorMockEngine {
+        async fn hydrate_session(&self) -> io::Result<HydratedSession> {
+            Ok(HydratedSession {
+                threads: vec![HydratedThread {
+                    id: "t1".to_string(),
+                    title: "Root".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                }],
+                active_thread_id: "t1".to_string(),
+            })
+        }
+        async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> io::Result<()> {
+            Ok(())
+        }
+        async fn fork_thread(&self, _thread_id: &str, _anchor_id: &str) -> io::Result<String> {
+            Ok("t2".to_string())
+        }
+        async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> io::Result<()> {
+            Ok(())
+        }
+        async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> io::Result<()> {
+            Ok(())
+        }
+        async fn subscribe_events(&self) -> io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (tx, rx) = mpsc::unbounded_channel();
+            *self.events_tx.lock().unwrap() = Some(tx);
+            Ok(rx)
+        }
+        async fn save_theme_color_override(
+            &self,
+            token: &str,
+            value: Option<&str>,
+        ) -> io::Result<()> {
+            self.saved
+                .lock()
+                .unwrap()
+                .push((token.to_string(), value.map(str::to_string)));
+            Ok(())
+        }
+    }
+
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let engine = Arc::new(ColorMockEngine {
+        saved: Arc::clone(&saved),
+        events_tx: Mutex::new(None),
+    });
+
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+    let app = App::new();
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+
+    ev_tx.send(Event::Key(ctrl('g'))).unwrap();
+    ev_tx.send(Event::Key(key(KeyCode::Char(':')))).unwrap();
+    for ch in "colors".chars() {
+        ev_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    ev_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
+    // Space cycles user_text -> #a6e3a1
+    ev_tx.send(Event::Key(key(KeyCode::Char(' ')))).unwrap();
+    // 'r' resets user_text -> None
+    ev_tx.send(Event::Key(key(KeyCode::Char('r')))).unwrap();
+    // Esc closes modal, then /quit exits runner
+    ev_tx.send(Event::Key(key(KeyCode::Esc))).unwrap();
+    ev_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+
+    run_with_engine_events_and_services(
+        &mut terminal,
+        app,
+        engine,
+        grein_tui::TuiServices::default(),
+        ev_rx,
+    )
+    .await
+    .unwrap();
+
+    // Give spawned tasks a brief moment to complete
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let recorded = saved.lock().unwrap().clone();
+    assert_eq!(
+        recorded,
+        vec![
+            ("user_text".to_string(), Some("#a6e3a1".to_string())),
+            ("user_text".to_string(), None),
+        ]
+    );
+}

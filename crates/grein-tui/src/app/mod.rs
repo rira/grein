@@ -7,6 +7,7 @@ mod mouse;
 mod navigation;
 mod palette;
 mod pickers;
+mod settings_modal;
 #[cfg(test)]
 mod tests;
 mod threads;
@@ -22,6 +23,7 @@ pub(crate) use editing::is_altgr_char;
 pub use editing::{line_end, line_start, next_word_boundary, prev_word_boundary};
 #[allow(unused_imports)]
 pub(crate) use pickers::{find_config_option, is_config_option_kind, match_config_choice};
+pub(crate) use settings_modal::settings_modal_rows;
 pub use threads::{
     active_shell_label, display_thread_title, format_terminal_sidebar_cwd_with_home,
     is_generic_agent_placeholder, normalize_custom_name, shell_label_from_env,

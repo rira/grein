@@ -9,6 +9,8 @@ pub fn palette_command_specs() -> &'static [(&'static str, &'static str)] {
     &[
         ("agent", "Open agent picker or spawn sibling thread"),
         ("theme", "Open theme picker or set theme"),
+        ("colors", "Customize theme color overrides"),
+        ("settings", "Open global settings modal"),
         ("keymap", "Switch keymap preset (standard|macos)"),
         ("bind", "Bind WRITE key: :bind <action> <chord>"),
         ("unbind", "Reset/unbind action: :unbind <action>"),

@@ -14,6 +14,7 @@ use crate::engine_port::{
 use crate::keymap::Keymap;
 use crate::markdown::LineMeta;
 use crate::pager::{DefaultPagerRunner, PagerRunner};
+use crate::render::SettingsModalHitMap;
 use crate::selection::{PaneRects, PaneSelection};
 use crate::terminal::{TerminalAdapter, TerminalEnv};
 use crate::theme::{ThemePalette, ThemePickerModal, ThemePreset};
@@ -446,6 +447,10 @@ pub enum AppAction {
     SaveThemePreference {
         theme: String,
     },
+    SaveThemeColorOverride {
+        token: String,
+        value: Option<String>,
+    },
     SaveKeybindingPreference {
         action: String,
         binding: String,
@@ -653,6 +658,7 @@ pub struct App {
     pub theme_overrides: BTreeMap<String, String>,
     pub theme_palette: ThemePalette,
     pub theme_picker: Option<ThemePickerModal>,
+    pub settings_modal_hit_map: Option<SettingsModalHitMap>,
     pub agent_providers: Vec<AgentProviderInfo>,
     pub agent_picker: Option<AgentPickerModal>,
     pub default_agent_provider: Option<String>,
@@ -766,6 +772,7 @@ impl Default for App {
             theme_overrides: BTreeMap::new(),
             theme_palette: ThemePalette::from_preset(ThemePreset::TokyoNight),
             theme_picker: None,
+            settings_modal_hit_map: None,
             agent_providers: Vec::new(),
             agent_picker: None,
             default_agent_provider: None,

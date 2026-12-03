@@ -1,4 +1,5 @@
 use crate::keymap::{BindableAction, PRESET_PREF_KEY};
+use crate::theme::SettingsModalTab;
 
 use super::pickers::{find_config_option, match_config_choice};
 use super::transcript_ops::{CopyMode, TranscriptScroll};
@@ -391,6 +392,14 @@ impl App {
             }
             "/theme" => {
                 self.apply_theme_by_name(rest);
+                true
+            }
+            "/colors" => {
+                self.open_theme_picker_on_tab(SettingsModalTab::Colors);
+                true
+            }
+            "/settings" => {
+                self.open_theme_picker_on_tab(SettingsModalTab::Settings);
                 true
             }
             "/keymap" => {

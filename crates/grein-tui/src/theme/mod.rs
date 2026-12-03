@@ -305,6 +305,14 @@ impl ThemePalette {
         map
     }
 
+    pub fn color_for_field(&self, field: &str) -> Option<Color> {
+        let normalized = field.trim().to_ascii_lowercase();
+        THEME_COLOR_FIELDS
+            .iter()
+            .find(|&&(name, _, _)| name == normalized)
+            .map(|&(_, getter, _)| getter(self))
+    }
+
     pub fn parse_color(spec: &str) -> Option<Color> {
         let s = spec.trim();
         if let Some(hex) = s.strip_prefix('#') {
@@ -377,9 +385,148 @@ impl ThemePalette {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsModalTab {
+    #[default]
+    Themes,
+    Colors,
+    Settings,
+}
+
+impl SettingsModalTab {
+    pub fn all() -> &'static [Self] {
+        &[Self::Themes, Self::Colors, Self::Settings]
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Themes => Self::Colors,
+            Self::Colors => Self::Settings,
+            Self::Settings => Self::Themes,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Themes => Self::Settings,
+            Self::Colors => Self::Themes,
+            Self::Settings => Self::Colors,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Themes => "Themes",
+            Self::Colors => "Colors",
+            Self::Settings => "Settings",
+        }
+    }
+}
+
+pub const COLOR_SWATCHES: &[&str] = &[
+    "default",
+    "#a6e3a1",
+    "#89b4fa",
+    "#f9e2af",
+    "#fab387",
+    "#f38ba8",
+    "#cba6f7",
+    "#94e2d5",
+    "#cdd6f4",
+    "#a6adc8",
+    "green",
+    "yellow",
+    "cyan",
+    "magenta",
+    "blue",
+    "gray",
+    "white",
+];
+
+pub fn color_swatches() -> &'static [&'static str] {
+    COLOR_SWATCHES
+}
+
+const ORDERED_COLOR_FIELDS: &[(&str, &str)] = &[
+    ("user_text", "User text"),
+    ("inline_code", "Inline code (`code`)"),
+    ("code_comment", "Code comments"),
+    ("bg", "Main background"),
+    ("panel_bg", "Panel background"),
+    ("status_bar_bg", "Status bar background"),
+    ("selection_bg", "Selection highlight bg"),
+    ("selection_fg", "Selection highlight text"),
+    ("selection_bar", "Selection indicator bar"),
+    ("border_focused", "Focused pane border"),
+    ("border_unfocused", "Unfocused pane border"),
+    ("text", "Primary body text"),
+    ("muted", "Muted / secondary text"),
+    ("ghost_text", "Inline ghost completion"),
+    ("accent", "Primary accent"),
+    ("accent_secondary", "Secondary accent"),
+    ("user_accent", "User prompt accent"),
+    ("dirty", "Dirty git status"),
+    ("success", "Success / ready indicator"),
+    ("error", "Error / failure indicator"),
+    ("warning", "Warning / caution indicator"),
+    ("diff_add", "Diff added line"),
+    ("diff_del", "Diff deleted line"),
+    ("diff_hunk", "Diff hunk header"),
+    ("pill_write_bg", "WRITE badge background"),
+    ("pill_write_fg", "WRITE badge text"),
+    ("pill_manage_bg", "MANAGE badge background"),
+    ("pill_manage_fg", "MANAGE badge text"),
+];
+
+pub fn ordered_color_fields() -> &'static [(&'static str, &'static str)] {
+    ORDERED_COLOR_FIELDS
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ThemePickerModal {
     pub selected_idx: usize,
     pub original_preset: ThemePreset,
     pub original_overrides: BTreeMap<String, String>,
+    pub active_tab: SettingsModalTab,
+    pub color_selected: usize,
+    pub color_input: Option<String>,
+    pub color_error: Option<String>,
+    pub settings_selected: usize,
+}
+
+impl ThemePickerModal {
+    pub fn new(original_preset: ThemePreset, original_overrides: BTreeMap<String, String>) -> Self {
+        let selected_idx = ThemePreset::all()
+            .iter()
+            .position(|&p| p == original_preset)
+            .unwrap_or(0);
+        Self {
+            selected_idx,
+            original_preset,
+            original_overrides,
+            active_tab: SettingsModalTab::Themes,
+            color_selected: 0,
+            color_input: None,
+            color_error: None,
+            settings_selected: 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn ordered_color_fields_covers_all_theme_color_fields_without_duplicates() {
+        let ordered = ordered_color_fields();
+        assert_eq!(ordered[0].0, "user_text");
+        assert_eq!(ordered[1].0, "inline_code");
+        assert_eq!(ordered[2].0, "code_comment");
+        let ordered_names: BTreeSet<&str> = ordered.iter().map(|(k, _)| *k).collect();
+        let all_names: BTreeSet<&str> = THEME_COLOR_FIELDS.iter().map(|(k, _, _)| *k).collect();
+        assert_eq!(ordered.len(), ordered_names.len());
+        assert_eq!(ordered_names, all_names);
+    }
 }

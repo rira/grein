@@ -6,6 +6,7 @@ mod help_modal;
 mod layout;
 mod modals;
 mod panes;
+mod settings_modal;
 mod sidebar;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ pub use help_modal::{fuzzy_match_positions, HelpEntry};
 pub(crate) use layout::apply_composer_auto_grow;
 pub use layout::{border_style, compute_app_layout, compute_sidebar_width, render_markdown_lines};
 pub use panes::{build_transcript_wrapped_lines, build_transcript_wrapped_lines_with_meta};
+pub use settings_modal::SettingsModalHitMap;
 pub use sidebar::render_tree_view;
 
 use std::io::IsTerminal;
@@ -107,6 +109,7 @@ struct RenderMetrics {
     transcript_scroll_y: usize,
     rendered_lines: Vec<Line<'static>>,
     rendered_meta: Vec<LineMeta>,
+    settings_modal_hit_map: Option<SettingsModalHitMap>,
 }
 
 pub fn render_app_mut(f: &mut Frame, state: &mut AppState) {
@@ -156,6 +159,7 @@ pub fn render_app_mut_with_color_support(
     state.last_transcript_scroll_y = metrics.transcript_scroll_y;
     state.last_rendered_lines = metrics.rendered_lines;
     state.last_rendered_meta = metrics.rendered_meta;
+    state.settings_modal_hit_map = metrics.settings_modal_hit_map;
     if let Some(updated_search) = metrics.updated_search {
         state.transcript_search = updated_search;
     }
@@ -531,6 +535,7 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
 
     let mut rendered_help_scroll = state.help_scroll_offset;
     let mut help_max_scroll = state.help_max_scroll;
+    let mut settings_modal_hit_map = None;
     if let Some(ref perm) = state.pending_permission {
         render_permission_modal(f, f.area(), perm, theme);
     } else if let Some(ref pending) = state.pending_worktree_delete {
@@ -540,7 +545,7 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
     } else if let Some(ref pending) = state.pending_quit_confirm {
         render_quit_confirm_modal(f, f.area(), pending, theme);
     } else if let Some(ref picker) = state.theme_picker {
-        render_theme_picker_modal(f, f.area(), picker, state);
+        settings_modal_hit_map = render_theme_picker_modal(f, f.area(), picker, state);
     } else if let Some(ref picker) = state.agent_picker {
         render_agent_picker_modal(f, f.area(), picker, state);
     } else if let Some(ref picker) = state.config_picker {
@@ -575,5 +580,6 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         transcript_scroll_y: transcript_scroll_y_usize,
         rendered_lines,
         rendered_meta,
+        settings_modal_hit_map,
     }
 }

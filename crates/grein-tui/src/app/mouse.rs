@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use crate::engine_port::{PtyCell, PtyMouseMode};
 use crate::runner::now_epoch_ms;
 use crate::search::line_plain_text;
+use crate::theme::SettingsModalTab;
 use crate::selection::{
     extract_lines_selection, extract_pty_selection, word_bounds_at, PaneRects, PaneSelection,
     SelectionPane,
@@ -606,8 +607,119 @@ impl App {
         true
     }
 
+    fn handle_settings_modal_mouse(&mut self, mouse: MouseEvent) -> Option<bool> {
+        if self.theme_picker.is_none()
+            || self.pending_permission.is_some()
+            || self.pending_worktree_delete.is_some()
+            || self.pending_thread_delete.is_some()
+            || self.pending_quit_confirm.is_some()
+        {
+            return None;
+        }
+        let hit_map = self.settings_modal_hit_map?;
+        let pos = Position::new(mouse.column, mouse.row);
+        let handled = match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                if !hit_map.popup_area.contains(pos) {
+                    self.close_settings_modal_reverting();
+                    true
+                } else if hit_map.prev_tab_rect.contains(pos) {
+                    let prev = self
+                        .theme_picker
+                        .as_ref()
+                        .map(|p| p.active_tab.prev())
+                        .unwrap_or(SettingsModalTab::Themes);
+                    self.switch_settings_modal_tab(prev);
+                    true
+                } else if hit_map.next_tab_rect.contains(pos) {
+                    let next = self
+                        .theme_picker
+                        .as_ref()
+                        .map(|p| p.active_tab.next())
+                        .unwrap_or(SettingsModalTab::Themes);
+                    self.switch_settings_modal_tab(next);
+                    true
+                } else if let Some((tab, _)) = hit_map
+                    .tab_rects
+                    .iter()
+                    .find(|(_, rect)| rect.contains(pos))
+                    .copied()
+                {
+                    self.switch_settings_modal_tab(tab);
+                    true
+                } else if hit_map.list_area.contains(pos) {
+                    let row = usize::from(pos.y - hit_map.list_area.y) + hit_map.scroll_offset;
+                    if row < hit_map.item_count {
+                        let active_tab = self
+                            .theme_picker
+                            .as_ref()
+                            .map(|p| p.active_tab)
+                            .unwrap_or(SettingsModalTab::Themes);
+                        match active_tab {
+                            SettingsModalTab::Themes => {
+                                let already_selected = self
+                                    .theme_picker
+                                    .as_ref()
+                                    .is_some_and(|p| p.selected_idx == row);
+                                if already_selected {
+                                    self.confirm_selected_theme();
+                                } else {
+                                    self.preview_theme_at(row);
+                                }
+                            }
+                            SettingsModalTab::Colors => {
+                                let already_selected = self
+                                    .theme_picker
+                                    .as_ref()
+                                    .is_some_and(|p| p.color_selected == row);
+                                if already_selected {
+                                    self.cycle_selected_color_swatch();
+                                } else if let Some(ref mut picker) = self.theme_picker {
+                                    picker.color_selected = row;
+                                    picker.color_input = None;
+                                    picker.color_error = None;
+                                }
+                            }
+                            SettingsModalTab::Settings => {
+                                if let Some(ref mut picker) = self.theme_picker {
+                                    picker.settings_selected = row;
+                                }
+                                self.toggle_setting_at(row);
+                            }
+                        }
+                    }
+                    true
+                } else {
+                    true
+                }
+            }
+            MouseEventKind::Down(MouseButton::Right) if hit_map.popup_area.contains(pos) => {
+                let next = self
+                    .theme_picker
+                    .as_ref()
+                    .map(|p| p.active_tab.next())
+                    .unwrap_or(SettingsModalTab::Themes);
+                self.switch_settings_modal_tab(next);
+                true
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if hit_map.popup_area.contains(pos) =>
+            {
+                let is_up = matches!(mouse.kind, MouseEventKind::ScrollUp);
+                self.step_settings_modal_selection(is_up);
+                true
+            }
+            _ => false,
+        };
+        Some(handled)
+    }
+
     pub fn handle_mouse_event(&mut self, mouse: MouseEvent) -> bool {
         self.sync_focus_in();
+        if let Some(handled) = self.handle_settings_modal_mouse(mouse) {
+            self.sync_focus_out();
+            return handled;
+        }
         if self.show_help_modal {
             let handled = match mouse.kind {
                 MouseEventKind::ScrollUp => {

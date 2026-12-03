@@ -707,6 +707,18 @@ fn dispatch_action(
                 }
             });
         }
+        AppAction::SaveThemeColorOverride { token, value } => {
+            tokio::spawn(async move {
+                if let Err(err) = engine
+                    .save_theme_color_override(&token, value.as_deref())
+                    .await
+                {
+                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                        "Save color override failed: {err}"
+                    )));
+                }
+            });
+        }
         AppAction::SaveKeybindingPreference { action, binding } => {
             tokio::spawn(async move {
                 if let Err(err) = engine.save_keybinding_preference(&action, &binding).await {

@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::engine_port::{AgentConfigChoice, AgentConfigOption, UserPreferencesSnapshot};
 use crate::keymap::{Keymap, KeymapPreset};
-use crate::theme::{ThemePalette, ThemePickerModal, ThemePreset};
+use crate::theme::{SettingsModalTab, ThemePalette, ThemePreset};
 
 use super::editing::{clamp_char_boundary, is_altgr_char, prev_word_boundary};
 use super::threads::normalize_custom_name;
@@ -323,17 +323,7 @@ impl App {
     }
 
     pub fn open_theme_picker(&mut self) {
-        let selected_idx = ThemePreset::all()
-            .iter()
-            .position(|&p| p == self.theme_preset)
-            .unwrap_or(0);
-        self.palette_active = false;
-        self.rename_prompt = None;
-        self.theme_picker = Some(ThemePickerModal {
-            selected_idx,
-            original_preset: self.theme_preset,
-            original_overrides: self.theme_overrides.clone(),
-        });
+        self.open_theme_picker_on_tab(SettingsModalTab::Themes);
     }
 
     pub fn preview_theme_at(&mut self, idx: usize) {
@@ -375,76 +365,7 @@ impl App {
     }
 
     pub(super) fn handle_key_theme_picker(&mut self, key: KeyEvent) {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        let no_ctrl_alt = !ctrl && !alt;
-        let count = ThemePreset::all().len();
-        match (key.code, shift) {
-            (KeyCode::Up, false) | (KeyCode::Char('k' | 'K'), _) if no_ctrl_alt => {
-                if let Some(ref picker) = self.theme_picker {
-                    let next = picker.selected_idx.saturating_sub(1);
-                    self.preview_theme_at(next);
-                }
-            }
-            (KeyCode::Down, false) | (KeyCode::Char('j' | 'J'), _) if no_ctrl_alt => {
-                if let Some(ref picker) = self.theme_picker {
-                    let next = if count == 0 {
-                        0
-                    } else {
-                        (picker.selected_idx + 1).min(count - 1)
-                    };
-                    self.preview_theme_at(next);
-                }
-            }
-            (KeyCode::Home, _) if no_ctrl_alt => {
-                self.preview_theme_at(0);
-            }
-            (KeyCode::End, _) if no_ctrl_alt => {
-                if count > 0 {
-                    self.preview_theme_at(count - 1);
-                }
-            }
-            (KeyCode::Enter, _) if no_ctrl_alt => {
-                if let Some(picker) = self.theme_picker.take() {
-                    let preset = ThemePreset::all()
-                        .get(picker.selected_idx)
-                        .copied()
-                        .unwrap_or(ThemePreset::TokyoNight);
-                    self.theme_preset = preset;
-                    self.theme_overrides.clear();
-                    self.theme_palette = ThemePalette::from_preset(preset);
-                    self.pending_actions
-                        .push_back(AppAction::SaveThemePreference {
-                            theme: preset.as_str().to_string(),
-                        });
-                    self.status_notice = Some(format!("Theme: {}", preset.display_name()));
-                }
-            }
-            (KeyCode::Esc | KeyCode::Char('q' | 'Q'), _) if no_ctrl_alt => {
-                if let Some(picker) = self.theme_picker.take() {
-                    self.theme_preset = picker.original_preset;
-                    self.theme_overrides = picker.original_overrides;
-                    self.theme_palette = ThemePalette::from_prefs(
-                        Some(self.theme_preset.as_str()),
-                        &self.theme_overrides,
-                    );
-                    self.status_notice = Some("Theme preview cancelled".to_string());
-                }
-            }
-            (KeyCode::Char('c' | 'C'), _) if ctrl && !alt => {
-                if let Some(picker) = self.theme_picker.take() {
-                    self.theme_preset = picker.original_preset;
-                    self.theme_overrides = picker.original_overrides;
-                    self.theme_palette = ThemePalette::from_prefs(
-                        Some(self.theme_preset.as_str()),
-                        &self.theme_overrides,
-                    );
-                    self.status_notice = Some("Theme preview cancelled".to_string());
-                }
-            }
-            _ => {}
-        }
+        self.handle_key_settings_modal(key);
     }
 
     pub(super) fn handle_key_rename_prompt(&mut self, key: KeyEvent) {

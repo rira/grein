@@ -113,11 +113,10 @@ fn all_modals_render_without_panic_on_zero_sized_terminal() {
             app.show_help_modal = true;
         }),
         ("theme_picker", |app| {
-            app.theme_picker = Some(ThemePickerModal {
-                selected_idx: 0,
-                original_preset: ThemePreset::default(),
-                original_overrides: BTreeMap::new(),
-            });
+            app.theme_picker = Some(ThemePickerModal::new(
+                ThemePreset::default(),
+                BTreeMap::new(),
+            ));
         }),
         ("agent_picker", |app| {
             app.agent_picker = Some(AgentPickerModal {
