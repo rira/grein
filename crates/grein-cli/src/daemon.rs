@@ -160,27 +160,53 @@ where
                                 }
                                 if trimmed.starts_with('{') {
                                     if let Some(id) = parse_subscribe_events_id(trimmed) {
-                                        let ack = json!({
-                                            "jsonrpc": "2.0",
-                                            "id": id,
-                                            "result": {"subscribed": true}
-                                        });
-                                        if writer.write_all(format!("{ack}\n").as_bytes()).await.is_err()
-                                            || writer.flush().await.is_err()
-                                        {
-                                            break;
-                                        }
-                                        let Ok(Some(mut rx)) = engine.subscribe_events().await else {
-                                            break;
-                                        };
-                                        while let Some(ev) = rx.recv().await {
-                                            let Ok(encoded) = serde_json::to_string(&ev) else {
-                                                continue;
-                                            };
-                                            if writer.write_all(format!("{encoded}\n").as_bytes()).await.is_err()
-                                                || writer.flush().await.is_err()
-                                            {
-                                                break;
+                                        match engine.subscribe_events().await {
+                                            Ok(Some(mut rx)) => {
+                                                let ack = json!({
+                                                    "jsonrpc": "2.0",
+                                                    "id": id,
+                                                    "result": {"subscribed": true}
+                                                });
+                                                if writer.write_all(format!("{ack}\n").as_bytes()).await.is_err()
+                                                    || writer.flush().await.is_err()
+                                                {
+                                                    break;
+                                                }
+                                                while let Some(ev) = rx.recv().await {
+                                                    let Ok(encoded) = serde_json::to_string(&ev) else {
+                                                        continue;
+                                                    };
+                                                    if writer.write_all(format!("{encoded}\n").as_bytes()).await.is_err()
+                                                        || writer.flush().await.is_err()
+                                                    {
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            Ok(None) => {
+                                                let err = json!({
+                                                    "jsonrpc": "2.0",
+                                                    "id": id,
+                                                    "error": {"code": -32000, "message": "event stream unavailable"}
+                                                });
+                                                let _ = writer.write_all(format!("{err}\n").as_bytes()).await;
+                                                let _ = writer.flush().await;
+                                            }
+                                            Err(e) => {
+                                                let code = match e {
+                                                    crate::engine::EngineError::InvalidParams(_) => -32602,
+                                                    crate::engine::EngineError::NotFound(_) => -32004,
+                                                    crate::engine::EngineError::Protocol(_) => -32600,
+                                                    crate::engine::EngineError::Storage(_)
+                                                    | crate::engine::EngineError::Transport(_) => -32000,
+                                                };
+                                                let err = json!({
+                                                    "jsonrpc": "2.0",
+                                                    "id": id,
+                                                    "error": {"code": code, "message": e.to_string()}
+                                                });
+                                                let _ = writer.write_all(format!("{err}\n").as_bytes()).await;
+                                                let _ = writer.flush().await;
                                             }
                                         }
                                         break;

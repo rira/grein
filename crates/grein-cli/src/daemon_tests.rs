@@ -836,88 +836,50 @@ done
         cwd: temp.path().to_path_buf(),
     };
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
-            .expect("open engine"),
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg)).expect("open"),
     );
-
     let sock_clone = socket_path.clone();
     let engine_clone = Arc::clone(&engine);
-    let server = tokio::spawn(async move {
-        let _ = run_daemon_with_engine(sock_clone, engine_clone).await;
-    });
-
+    let server = tokio::spawn(async move { let _ = run_daemon_with_engine(sock_clone, engine_clone).await; });
     wait_for_socket_ready(&socket_path).await;
 
-    let client = Arc::new(
-        UnixSocketEngineClient::connect(&socket_path)
-            .await
-            .expect("connect"),
-    );
+    let client = Arc::new(UnixSocketEngineClient::connect(&socket_path).await.expect("connect"));
     let main = client.ensure_main_thread().await.expect("ensure main");
-
     let turn_client = Arc::clone(&client);
     let turn_tid = main.thread_id.clone();
-    let turn_handle = tokio::spawn(async move {
-        turn_client
-            .send_turn_for_thread(&turn_tid, "slow prompt")
-            .await
-    });
+    let turn_handle = tokio::spawn(async move { turn_client.send_turn_for_thread(&turn_tid, "slow prompt").await });
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     let threads = timeout(Duration::from_millis(200), client.list_threads())
-        .await
-        .expect("list_threads must not block behind self.io")
-        .expect("list_threads");
+        .await.expect("list_threads must not block").expect("list_threads");
     assert_eq!(threads.len(), 1);
 
-    let opts = timeout(
-        Duration::from_millis(200),
-        client.agent_options(&main.thread_id),
-    )
-    .await
-    .expect("agent_options must not block behind self.io")
-    .expect("agent_options");
+    let opts = timeout(Duration::from_millis(200), client.agent_options(&main.thread_id))
+        .await.expect("agent_options must not block").expect("agent_options");
     assert_eq!(opts.thread_id, main.thread_id);
 
-    let transcript = timeout(
-        Duration::from_millis(200),
-        client.get_thread_transcript(&main.thread_id),
-    )
-    .await
-    .expect("get_thread_transcript must not block behind self.io")
-    .expect("get_thread_transcript");
+    let transcript = timeout(Duration::from_millis(200), client.get_thread_transcript(&main.thread_id))
+        .await.expect("get_thread_transcript must not block").expect("get_thread_transcript");
     assert!(transcript.len() <= 1);
 
     let forked = timeout(
         Duration::from_millis(200),
         client.fork_thread_with_provider(Some(&main.thread_id), Some("concurrent-branch"), None),
-    )
-    .await
-    .expect("fork_thread_with_provider must not block behind self.io")
-    .expect("fork_thread_with_provider");
+    ).await.expect("fork must not block").expect("fork");
 
     let merged = timeout(
         Duration::from_millis(200),
         client.merge_thread_with_summary(&forked.thread_id, Some(&main.thread_id), Some("summary")),
-    )
-    .await
-    .expect("merge_thread_with_summary must not block behind self.io")
-    .expect("merge_thread_with_summary");
+    ).await.expect("merge must not block").expect("merge");
     assert!(merged.merged);
 
     let cfg_err = timeout(
         Duration::from_millis(200),
         client.set_agent_config(&main.thread_id, "", "val", false),
-    )
-    .await
-    .expect("set_agent_config must not block behind self.io");
+    ).await.expect("set_agent_config must not block");
     assert!(cfg_err.is_err());
 
-    turn_handle
-        .await
-        .expect("turn join")
-        .expect("slow turn completes");
-
+    turn_handle.await.expect("turn join").expect("slow turn completes");
     server.abort();
     let _ = server.await;
 }
@@ -938,21 +900,96 @@ async fn test_run_daemon_with_engine_until_invokes_shutdown_hook_on_exit() {
         run_daemon_with_engine_until(
             sock_clone,
             engine,
-            async move {
-                let _ = shutdown_rx.await;
-            },
-            move || async move {
-                flag.store(true, Ordering::SeqCst);
-            },
-        )
-        .await
+            async move { let _ = shutdown_rx.await; },
+            move || async move { flag.store(true, Ordering::SeqCst); },
+        ).await
     });
 
     wait_for_socket_ready(&socket_path).await;
     let _ = shutdown_tx.send(());
     handle.await.expect("join").expect("clean daemon exit");
-    assert!(
-        shutdown_called.load(Ordering::SeqCst),
-        "daemon shutdown hook must be awaited when daemon exits"
-    );
+    assert!(shutdown_called.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn test_daemon_subscribe_events_errors_before_sending_ack() {
+    use crate::engine::{
+        AgentTurnPort, AutocompleteContextPort, EngineError, EngineEvent, EngineEventPort,
+        PermissionDecisionPayload, SessionSnapshot, ShellCommandResult, ShellUseCasePort,
+        TerminalPtyUseCasePort, ThreadSummary, ThreadUseCasePort, TranscriptEntry,
+        TurnDispatchResult, WorktreeUseCasePort,
+    };
+    use grein_core::port::dto::EngineStreamEvent;
+    use tokio::sync::mpsc;
+
+    struct SubMockEngine { fail: bool }
+    #[async_trait::async_trait]
+    impl ThreadUseCasePort for SubMockEngine {
+        async fn ensure_main_thread(&self) -> Result<ThreadSummary, EngineError> { unreachable!() }
+        async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
+        async fn fork_thread_with_title(&self, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
+        async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
+        async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
+        async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> { unreachable!() }
+        async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> { unreachable!() }
+        async fn get_thread_transcript(&self, _: &str) -> Result<Vec<TranscriptEntry>, EngineError> { unreachable!() }
+        async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
+        async fn merge_thread_with_summary(&self, _: &str, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
+        async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> { unreachable!() }
+    }
+    #[async_trait::async_trait]
+    impl AgentTurnPort for SubMockEngine {
+        async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
+        async fn send_turn_for_thread(&self, _: &str, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
+        async fn resolve_permission(&self, _: PermissionDecisionPayload) -> Result<EngineEvent, EngineError> { unreachable!() }
+        async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> { unreachable!() }
+    }
+    #[async_trait::async_trait]
+    impl ShellUseCasePort for SubMockEngine {
+        async fn run_shell_command(&self, _: &str, _: &str) -> Result<ShellCommandResult, EngineError> { unreachable!() }
+    }
+    impl TerminalPtyUseCasePort for SubMockEngine {}
+    impl WorktreeUseCasePort for SubMockEngine {}
+    impl AutocompleteContextPort for SubMockEngine {}
+    #[async_trait::async_trait]
+    impl EngineEventPort for SubMockEngine {
+        async fn ping(&self) -> Result<(), EngineError> { Ok(()) }
+        async fn subscribe_events(&self) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
+            if self.fail { Err(EngineError::Transport("stream boom".into())) } else { Ok(None) }
+        }
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    for (idx, fail) in [(0, false), (1, true)] {
+        let sock = temp.path().join(format!("sub_{idx}.sock"));
+        let sock_clone = sock.clone();
+        let server = tokio::spawn(async move {
+            let _ = run_daemon_with_engine(sock_clone, Arc::new(SubMockEngine { fail })).await;
+        });
+        wait_for_socket_ready(&sock).await;
+
+        let stream = UnixStream::connect(&sock).await.expect("connect");
+        let (read, mut writer) = stream.into_split();
+        writer
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session.subscribe_events\",\"params\":{}}\n")
+            .await
+            .expect("write");
+        writer.flush().await.expect("flush");
+
+        let mut reader = BufReader::new(read);
+        let mut line = String::new();
+        let n = timeout(Duration::from_millis(500), reader.read_line(&mut line))
+            .await
+            .expect("response line")
+            .expect("read");
+        assert!(n > 0, "expected JSON-RPC error response, got EOF");
+        let resp: Value = serde_json::from_str(line.trim()).expect("valid json");
+        assert!(resp.get("result").is_none(), "must not send subscribed ACK on failure: {resp}");
+        assert!(resp.get("error").is_some(), "expected JSON-RPC error: {resp}");
+        if fail {
+            assert!(resp["error"]["message"].as_str().unwrap().contains("stream boom"));
+        }
+        server.abort();
+        let _ = server.await;
+    }
 }
