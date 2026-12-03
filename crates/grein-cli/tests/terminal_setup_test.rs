@@ -1310,7 +1310,7 @@ fn test_tmux_precedence_idempotency_and_revert() {
     assert!(grein_conf.contains("set -sg escape-time 10"));
 
     let tmux_conf = fs.read_file("/home/alice/.tmux.conf").expect(".tmux.conf");
-    assert!(tmux_conf.contains("source-file -q /home/alice/.config/tmux/grein.conf"));
+    assert!(tmux_conf.contains("source-file -q \"/home/alice/.config/tmux/grein.conf\""));
 
     let second = host.apply("tmux", &env).expect("second");
     assert!(!second.applied);
@@ -1322,6 +1322,122 @@ fn test_tmux_precedence_idempotency_and_revert() {
         Some("set -g mouse on\n")
     );
     assert!(!fs.has_file("/home/alice/.config/tmux/grein.conf"));
+}
+
+#[test]
+fn test_tmux_quotes_snippet_path_with_spaces_and_handles_legacy_unquoted() {
+    let fs = Arc::new(InMemoryConfigFs::new(
+        "/Users/Alice Doe",
+        None,
+        OsFamily::MacOs,
+    ));
+    fs.seed_file("/Users/Alice Doe/.tmux.conf", "set -g mouse on\n");
+    let host = make_host(Arc::clone(&fs));
+    let env = TerminalEnv::default().with_tmux("/tmp/tmux-1000/default,123,0");
+
+    let receipt = host.apply("tmux", &env).expect("apply");
+    assert!(receipt.applied);
+    assert_eq!(receipt.status_after, InstallStatus::Configured);
+
+    let tmux_conf = fs
+        .read_file("/Users/Alice Doe/.tmux.conf")
+        .expect(".tmux.conf");
+    assert!(
+        tmux_conf.contains("source-file -q \"/Users/Alice Doe/.config/tmux/grein.conf\""),
+        "expected quoted source-file path, got:\n{tmux_conf}"
+    );
+
+    let second = host.apply("tmux", &env).expect("second");
+    assert!(!second.applied);
+    assert_eq!(second.status_after, InstallStatus::Configured);
+
+    let revert = host.revert("tmux", &env).expect("revert");
+    assert!(revert.reverted);
+    assert_eq!(
+        fs.read_file("/Users/Alice Doe/.tmux.conf").as_deref(),
+        Some("set -g mouse on\n")
+    );
+    assert!(!fs.has_file("/Users/Alice Doe/.config/tmux/grein.conf"));
+
+    // Legacy unquoted include line must also be recognized as Configured and reverted cleanly.
+    let legacy_fs = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    legacy_fs.seed_file(
+        "/home/alice/.tmux.conf",
+        "set -g mouse on\nsource-file -q /home/alice/.config/tmux/grein.conf\n",
+    );
+    legacy_fs.seed_file(
+        "/home/alice/.config/tmux/grein.conf",
+        "set -g xterm-keys on\nset -g extended-keys always\nset -g extended-keys-format csi-u\nset -as terminal-features ',*:RGB:extkeys'\nset -sg escape-time 10\n",
+    );
+    let legacy_host = make_host(Arc::clone(&legacy_fs));
+    let status = legacy_host.status(&env).expect("status");
+    let tmux_entry = status
+        .iter()
+        .find(|e| e.kind == TerminalKind::Tmux)
+        .expect("tmux entry");
+    assert_eq!(tmux_entry.install_status, InstallStatus::Configured);
+
+    let legacy_apply = legacy_host.apply("tmux", &env).expect("legacy apply");
+    assert!(!legacy_apply.applied);
+
+    let legacy_revert = legacy_host.revert("tmux", &env).expect("legacy revert");
+    assert!(legacy_revert.reverted);
+    assert_eq!(
+        legacy_fs.read_file("/home/alice/.tmux.conf").as_deref(),
+        Some("set -g mouse on\n")
+    );
+}
+
+#[test]
+fn test_alacritty_reverts_comma_adjacent_and_tilde_imports_without_backup() {
+    let env = TerminalEnv::default().with_term_program("Alacritty");
+
+    let fs_leading = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    fs_leading.seed_file(
+        "/home/alice/.config/alacritty/alacritty.toml",
+        "[general]\nimport = [\"~/.config/alacritty/grein.toml\",\"/other.toml\"]\n",
+    );
+    let host_leading = make_host(Arc::clone(&fs_leading));
+    let rev_leading = host_leading.revert("alacritty", &env).expect("revert leading");
+    assert!(rev_leading.reverted);
+    assert_eq!(
+        fs_leading
+            .read_file("/home/alice/.config/alacritty/alacritty.toml")
+            .as_deref(),
+        Some("[general]\nimport = [\"/other.toml\"]\n")
+    );
+
+    let fs_middle = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    fs_middle.seed_file(
+        "/home/alice/.config/alacritty/alacritty.toml",
+        "[general]\nimport = [\"/first.toml\",\"/home/alice/.config/alacritty/grein.toml\",\"/last.toml\"]\n",
+    );
+    let host_middle = make_host(Arc::clone(&fs_middle));
+    let rev_middle = host_middle.revert("alacritty", &env).expect("revert middle");
+    assert!(rev_middle.reverted);
+    let middle_after = fs_middle
+        .read_file("/home/alice/.config/alacritty/alacritty.toml")
+        .expect("middle after");
+    assert!(
+        middle_after == "[general]\nimport = [\"/first.toml\", \"/last.toml\"]\n"
+            || middle_after == "[general]\nimport = [\"/first.toml\",\"/last.toml\"]\n",
+        "unexpected middle revert: {middle_after}"
+    );
+
+    let fs_trailing = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    fs_trailing.seed_file(
+        "/home/alice/.config/alacritty/alacritty.toml",
+        "[general]\nimport = [\"/first.toml\",\"/home/alice/.config/alacritty/grein.toml\"]\n",
+    );
+    let host_trailing = make_host(Arc::clone(&fs_trailing));
+    let rev_trailing = host_trailing.revert("alacritty", &env).expect("revert trailing");
+    assert!(rev_trailing.reverted);
+    assert_eq!(
+        fs_trailing
+            .read_file("/home/alice/.config/alacritty/alacritty.toml")
+            .as_deref(),
+        Some("[general]\nimport = [\"/first.toml\"]\n")
+    );
 }
 
 #[test]

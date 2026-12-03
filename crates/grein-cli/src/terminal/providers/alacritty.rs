@@ -29,13 +29,29 @@ fn toml_escaped_path(path: &Path) -> String {
         .replace('"', "\\\"")
 }
 
-fn has_import_entry(content: &str, snippet_path: &Path) -> bool {
-    let escaped = toml_escaped_path(snippet_path);
-    let quoted_full = format!("\"{escaped}\"");
-    content.contains(&quoted_full) || content.contains("\"grein.toml\"")
+fn target_import_entries(home_dir: Option<&Path>, snippet_path: &Path) -> Vec<String> {
+    let mut entries = vec![format!("\"{}\"", toml_escaped_path(snippet_path))];
+    if let Some(home) = home_dir {
+        if let Ok(rel) = snippet_path.strip_prefix(home) {
+            let tilde = PathBuf::from("~").join(rel);
+            entries.push(format!("\"{}\"", toml_escaped_path(&tilde)));
+        }
+    }
+    entries.push("\"grein.toml\"".to_string());
+    entries
 }
 
-fn add_import_to_alacritty_toml(existing: Option<&str>, snippet_path: &Path) -> String {
+fn has_import_entry(content: &str, home_dir: Option<&Path>, snippet_path: &Path) -> bool {
+    target_import_entries(home_dir, snippet_path)
+        .iter()
+        .any(|entry| content.contains(entry))
+}
+
+fn add_import_to_alacritty_toml(
+    existing: Option<&str>,
+    home_dir: Option<&Path>,
+    snippet_path: &Path,
+) -> String {
     let escaped = toml_escaped_path(snippet_path);
     let entry = format!("\"{escaped}\"");
 
@@ -43,7 +59,7 @@ fn add_import_to_alacritty_toml(existing: Option<&str>, snippet_path: &Path) -> 
         return format!("[general]\nimport = [{entry}]\n");
     };
 
-    if has_import_entry(prev, snippet_path) {
+    if has_import_entry(prev, home_dir, snippet_path) {
         return prev.to_string();
     }
 
@@ -107,25 +123,110 @@ fn add_import_to_alacritty_toml(existing: Option<&str>, snippet_path: &Path) -> 
     format!("{}\n", out.join("\n"))
 }
 
-fn remove_import_from_alacritty_toml(content: &str, snippet_path: &Path) -> String {
-    let escaped = toml_escaped_path(snippet_path);
-    let quoted_full = format!("\"{escaped}\"");
+fn find_inline_array_bounds(line: &str) -> Option<(usize, usize)> {
+    let trimmed = line.trim_start();
+    let after_key = trimmed.strip_prefix("import")?;
+    if !after_key.starts_with(|c: char| c.is_ascii_whitespace() || c == '=') {
+        return None;
+    }
+    let eq_pos = line.find('=')?;
+    let open_rel = line[eq_pos + 1..].find('[')?;
+    let open_pos = eq_pos + 1 + open_rel;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (rel_idx, ch) in line[open_pos + 1..].char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if q == '"' && ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            ']' => return Some((open_pos, open_pos + 1 + rel_idx)),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn split_toml_array_items(inner: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut start = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in inner.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if q == '"' && ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            ',' => {
+                items.push(&inner[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&inner[start..]);
+    items
+}
+
+fn remove_import_from_inline_line(line: &str, targets: &[String]) -> Option<Option<String>> {
+    let (open_pos, close_pos) = find_inline_array_bounds(line)?;
+    let inner = &line[open_pos + 1..close_pos];
+    let kept: Vec<&str> = split_toml_array_items(inner)
+        .into_iter()
+        .map(str::trim)
+        .filter(|item| !item.is_empty() && !targets.iter().any(|t| t == item))
+        .collect();
+    if kept.is_empty() {
+        return Some(None);
+    }
+    let sep = if inner.contains(", ") { ", " } else { "," };
+    let rebuilt = format!(
+        "{}{}{}",
+        &line[..=open_pos],
+        kept.join(sep),
+        &line[close_pos..]
+    );
+    Some(Some(rebuilt))
+}
+
+fn remove_import_from_alacritty_toml(
+    content: &str,
+    home_dir: Option<&Path>,
+    snippet_path: &Path,
+) -> String {
+    let targets = target_import_entries(home_dir, snippet_path);
     let mut out = Vec::new();
     for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed == format!("import = [{quoted_full}]")
-            || trimmed == "import = [\"grein.toml\"]"
-        {
+        if let Some(maybe_line) = remove_import_from_inline_line(line, &targets) {
+            if let Some(rebuilt) = maybe_line {
+                out.push(rebuilt);
+            }
             continue;
         }
-        if trimmed == format!("{quoted_full},") || trimmed == quoted_full {
+        let item_trimmed = line.trim().trim_end_matches(',').trim();
+        if targets.iter().any(|t| t == item_trimmed) {
             continue;
         }
-        let cleaned = line
-            .replace(&format!(", {quoted_full}"), "")
-            .replace(&format!("{quoted_full}, "), "")
-            .replace(&quoted_full, "");
-        out.push(cleaned);
+        out.push(line.to_string());
     }
     if out.is_empty() {
         String::new()
@@ -149,12 +250,13 @@ impl TerminalSetupProvider for AlacrittySetupProvider {
         fs: &dyn ConfigFsPort,
     ) -> Result<TerminalStatusEntry, TerminalSetupError> {
         let (main_path, snippet_path) = resolve_paths(fs)?;
+        let home = fs.home_dir();
         let snippet_ok = fs
             .read_to_string(&snippet_path)?
             .is_some_and(|c| c == ALACRITTY_SNIPPET);
         let main_ok = fs
             .read_to_string(&main_path)?
-            .is_some_and(|c| has_import_entry(&c, &snippet_path));
+            .is_some_and(|c| has_import_entry(&c, home.as_deref(), &snippet_path));
 
         let install_status = if snippet_ok && main_ok {
             InstallStatus::Configured
@@ -207,11 +309,16 @@ impl TerminalSetupProvider for AlacrittySetupProvider {
         }
 
         let existing_main = fs.read_to_string(&main_path)?;
+        let home = fs.home_dir();
         if !existing_main
             .as_deref()
-            .is_some_and(|c| has_import_entry(c, &snippet_path))
+            .is_some_and(|c| has_import_entry(c, home.as_deref(), &snippet_path))
         {
-            let updated = add_import_to_alacritty_toml(existing_main.as_deref(), &snippet_path);
+            let updated = add_import_to_alacritty_toml(
+                existing_main.as_deref(),
+                home.as_deref(),
+                &snippet_path,
+            );
             changes.push(PlannedChange {
                 path: main_path,
                 action: if existing_main.is_some() {
@@ -251,12 +358,17 @@ impl TerminalSetupProvider for AlacrittySetupProvider {
         }
 
         let existing_main = fs.read_to_string(&main_path)?;
+        let home = fs.home_dir();
         if !existing_main
             .as_deref()
-            .is_some_and(|c| has_import_entry(c, &snippet_path))
+            .is_some_and(|c| has_import_entry(c, home.as_deref(), &snippet_path))
         {
             ensure_backup_if_needed(fs, &main_path, &mut backup_paths)?;
-            let updated = add_import_to_alacritty_toml(existing_main.as_deref(), &snippet_path);
+            let updated = add_import_to_alacritty_toml(
+                existing_main.as_deref(),
+                home.as_deref(),
+                &snippet_path,
+            );
             fs.write_atomic(&main_path, &updated)?;
             changed_paths.push(main_path);
         }
@@ -278,12 +390,13 @@ impl TerminalSetupProvider for AlacrittySetupProvider {
         fs: &dyn ConfigFsPort,
     ) -> Result<RevertReceipt, TerminalSetupError> {
         let (main_path, snippet_path) = resolve_paths(fs)?;
+        let home = fs.home_dir();
         revert_main_file_and_snippet(
             self.kind(),
             &main_path,
             &snippet_path,
             fs,
-            |content| remove_import_from_alacritty_toml(content, &snippet_path),
+            |content| remove_import_from_alacritty_toml(content, home.as_deref(), &snippet_path),
         )
     }
 }
