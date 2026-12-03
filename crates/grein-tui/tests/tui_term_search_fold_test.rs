@@ -104,6 +104,7 @@ fn meta_entry(
         kind,
         cwd: cwd.map(str::to_string),
         git_branch: git_branch.map(str::to_string),
+        git_remote: None,
         git_dirty,
         custom_name: None,
         agent_provider: None,

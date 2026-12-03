@@ -33,6 +33,7 @@ fn make_meta(id: &str, parent: Option<&str>, kind: ThreadKind, cwd: Option<&str>
         kind,
         cwd: cwd.map(str::to_string),
         git_branch: None,
+        git_remote: None,
         git_dirty: 0,
         custom_name: None,
         agent_provider: None,

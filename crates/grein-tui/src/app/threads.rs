@@ -593,6 +593,7 @@ impl App {
                     kind: grein_core::ThreadKind::Terminal,
                     cwd: Some(cwd),
                     git_branch: None,
+                    git_remote: None,
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,

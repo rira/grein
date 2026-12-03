@@ -36,6 +36,7 @@ fn make_meta(id: &str, parent: Option<&str>, kind: ThreadKind) -> ThreadMeta {
         kind,
         cwd: None,
         git_branch: None,
+        git_remote: None,
         git_dirty: 0,
         custom_name: None,
         agent_provider: None,

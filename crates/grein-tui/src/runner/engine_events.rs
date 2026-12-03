@@ -513,6 +513,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     kind: grein_core::ThreadKind::Agent,
                     cwd: None,
                     git_branch: None,
+                    git_remote: None,
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
@@ -680,6 +681,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         } => {
             app.thread_commands.insert(thread_id, commands);
         }
+        TuiEngineEvent::ContextUsageUpdated { .. } => {}
         TuiEngineEvent::SubagentUpdated {
             thread_id,
             subagent,
