@@ -52,7 +52,7 @@ When `FocusedPane::Terminal` is active on a live PTY running an alternate-screen
 
 ## 2. `WRITE` Mode — Agent Composer (`WRITE · AGENT`)
 
-When an Agent thread is active and focused, keystrokes first pass through active modals, global gateway bindings, the `/worktree ` popup (if open), `Ctrl+C` / `Esc`, and active inline autocomplete controls before reaching the multiline readline editor.
+When an Agent thread is active and focused, keystrokes first pass through active modals, global gateway bindings, the `/:worktree ` popup (if open), `Ctrl+C` / `Esc`, and active inline autocomplete controls before reaching the multiline readline editor.
 
 ### Submit, Cancel & Multiline Navigation
 
@@ -63,7 +63,7 @@ When an Agent thread is active and focused, keystrokes first pass through active
 | `↑` / `↓` | Move cursor up/down across wrapped visual lines while preserving horizontal column (`composer_desired_col`) |
 | `PageUp` / `PageDown` | Scroll active thread transcript up/down (`±10` lines, without `Shift`) |
 | `Ctrl+C` | Cancel active turn if busy (`streaming`/`executing`/`thinking`); otherwise clear non-empty input buffer or pending image attachments; if empty, display hint (`Use Ctrl+G then q (or /:quit) to exit`) |
-| `Esc` | Close `/worktree ` popup if open; else cancel active turn if busy; else clear active right-pane mouse selection |
+| `Esc` | Close `/:worktree ` popup if open; else cancel active turn if busy; else clear active right-pane mouse selection |
 
 ### Readline Editing, Clipboard Text & Image Paste
 
@@ -92,14 +92,14 @@ Prefixing a `WRITE · AGENT` (`Composer`) submission with `!` (for example `!car
 - **Stateless in Thread `cwd`:** Each `!command` invocation is **stateless** in the thread's `cwd` (`cd` and shell variables do not persist across runs). Use `/:cd <path>` or `/:wt` (`/:worktree`) to switch directories, or open a `>_` embedded terminal tab with `s`/`S` in `MANAGE` (or `/:term` / `/:term --root`) for persistent stateful shells or interactive TUIs.
 - **Timeouts, Truncation & Card Controls:** Enforces a **30 s** process-group timeout (terminating child pipelines cleanly and surfacing a timeout notice in `stderr`), a **64 KiB per-stream** truncation cap (`stdout` and `stderr`), and collapsing/expanding cards via `Ctrl+O` (`WRITE · AGENT` / `MANAGE`) or `o` in `MANAGE` mode.
 
-### `/worktree ` & `/wt ` Popup
+### `/:worktree ` & `/:wt ` Popup
 
-Typing `/wt ` or `/worktree ` (single-line) opens the floating **Worktrees** selector directly above the Composer, prioritizing worktrees from the active repository:
+Typing `/:wt ` or `/:worktree ` (single-line) opens the floating **Worktrees** selector directly above the Composer, prioritizing worktrees from the active repository:
 
 | Key | Behavior |
 | :--- | :--- |
 | `↓` / `↑` / `Shift+Tab` | Cycle through `+ New isolated worktree` and discovered worktrees |
-| `Tab` | Insert `/worktree <path>` (or `/worktree`) into Composer and close popup |
+| `Tab` | Insert `/:worktree <path>` (or `/:worktree`) into Composer and close popup |
 | `Enter` | Immediately allocate a new worktree (`EnsureThreadWorktree`) or switch the active thread to the selected worktree (`SwitchThreadWorktree`) |
 | `Esc` | Dismiss the popup |
 

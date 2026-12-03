@@ -52,8 +52,8 @@ Outside Git repositories (or when `git` is unavailable on `$PATH`), `grein-works
 - Clones files via copy-on-write reflinks (`cp --reflink=auto` on Linux, falling back to plain file copy—never hard links) while excluding `.git`.
 - Computes unified diffs against the primary directory with an embedded line-diff engine and merges verified additions, modifications, and deletions back cleanly.
 
-### Composer `/worktree` Popup & `⎇ Worktrees` Sidebar
-- **Composer `/wt ` / `/worktree ` popup & `/:wt` command:** Typing `/wt ` or `/worktree ` opens a live popup of discovered worktrees prioritizing the active repository (`↑`/`↓` navigate, `Tab` completes, `Enter` allocates or switches); submitting `/:wt` / `/:worktree [query]` executes Grein's worktree command directly.
+### Composer `/:worktree` Popup & `⎇ Worktrees` Sidebar
+- **Composer `/:wt ` / `/:worktree ` popup & `/:wt` command:** Typing `/:wt ` or `/:worktree ` opens a live popup of discovered worktrees prioritizing the active repository (`↑`/`↓` navigate, `Tab` completes, `Enter` allocates or switches); submitting `/:wt` / `/:worktree [query]` executes Grein's worktree command directly.
 - **`⎇ Worktrees` view (`Tab` in `MANAGE` or `/:worktrees [filter]`):**
   - Lists discovered worktrees grouped by repository (active repository first, `(primary)` pinned first), showing `●` for the active worktree, `*N` dirty counts, `[N]` attached thread badges, `/` live filtering, and `h`/`l`/`H`/`L` repo folding.
   - **Synced `Target:` footer:** Automatically tracks the active/selected thread (`Target: <thread> · <M> repos · <N> wt`).
