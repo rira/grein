@@ -25,11 +25,19 @@ fn optional_str<'a>(params: &'a Value, key: &str) -> Result<Option<&'a str>, Eng
     }
 }
 
-fn optional_provider(params: &Value) -> Result<Option<&str>, EngineError> {
-    if let Some(p) = optional_str(params, "agent_provider")? {
-        return Ok(Some(p));
+fn optional_str_alias<'a>(
+    params: &'a Value,
+    primary: &str,
+    alias: &str,
+) -> Result<Option<&'a str>, EngineError> {
+    if let Some(val) = optional_str(params, primary)? {
+        return Ok(Some(val));
     }
-    optional_str(params, "provider")
+    optional_str(params, alias)
+}
+
+fn optional_provider(params: &Value) -> Result<Option<&str>, EngineError> {
+    optional_str_alias(params, "agent_provider", "provider")
 }
 
 pub(super) fn rpc_error(id: Value, code: i64, message: String) -> Value {
@@ -49,7 +57,7 @@ async fn route(
         "session.ensure_main_thread" => to_json(&engine.ensure_main_thread().await?)?,
         "session.send_turn" => {
             let prompt = required_str(params, "prompt")?;
-            if let Some(tid) = params.get("thread_id").and_then(Value::as_str) {
+            if let Some(tid) = optional_str(params, "thread_id")? {
                 to_json(&engine.send_turn_for_thread(tid, prompt).await?)?
             } else {
                 to_json(&engine.send_turn(prompt).await?)?
@@ -61,10 +69,7 @@ async fn route(
             to_json(&engine.send_turn_for_thread(thread_id, prompt).await?)?
         }
         "session.fork_thread" => {
-            let source = params
-                .get("parent_node_id")
-                .or_else(|| params.get("source_thread_id"))
-                .and_then(Value::as_str);
+            let source = optional_str_alias(params, "parent_node_id", "source_thread_id")?;
             let title = optional_str(params, "title")?;
             let provider = optional_provider(params)?;
             if provider.is_some() {
@@ -99,7 +104,7 @@ async fn route(
         }
         "session.list_threads" => to_json(&engine.list_threads().await?)?,
         "session.get_transcript" => {
-            if let Some(tid) = params.get("thread_id").and_then(Value::as_str) {
+            if let Some(tid) = optional_str(params, "thread_id")? {
                 to_json(&engine.get_thread_transcript(tid).await?)?
             } else {
                 to_json(&engine.get_transcript().await?)?
@@ -107,11 +112,8 @@ async fn route(
         }
         "session.merge_thread" => {
             let source_id = required_str(params, "thread_id")?;
-            let target_id = params
-                .get("target_thread_id")
-                .or_else(|| params.get("target_id"))
-                .and_then(Value::as_str);
-            let summary = params.get("summary").and_then(Value::as_str);
+            let target_id = optional_str_alias(params, "target_thread_id", "target_id")?;
+            let summary = optional_str(params, "summary")?;
             to_json(
                 &engine
                     .merge_thread_with_summary(source_id, target_id, summary)
@@ -148,10 +150,7 @@ async fn route(
         }
         "session.switch_thread_provider" | "switch_thread_provider" => {
             let thread_id = required_str(params, "thread_id")?;
-            let provider = params
-                .get("provider")
-                .or_else(|| params.get("agent_provider"))
-                .and_then(Value::as_str)
+            let provider = optional_str_alias(params, "provider", "agent_provider")?
                 .ok_or_else(|| {
                     EngineError::InvalidParams("missing string param `provider`".to_string())
                 })?;
@@ -174,9 +173,9 @@ async fn route(
             to_json(&engine.run_shell_command(thread_id, command).await?)?
         }
         "session.create_terminal" | "create_terminal" => {
-            let parent_thread_id = params.get("parent_thread_id").and_then(Value::as_str);
-            let title = params.get("title").and_then(Value::as_str);
-            let cwd = params.get("cwd").and_then(Value::as_str);
+            let parent_thread_id = optional_str(params, "parent_thread_id")?;
+            let title = optional_str(params, "title")?;
+            let cwd = optional_str(params, "cwd")?;
             let rows = parse_opt_u16(params, "rows", 24)?;
             let cols = parse_opt_u16(params, "cols", 80)?;
             to_json(
@@ -217,13 +216,9 @@ async fn route(
         "session.list_worktrees" | "list_worktrees" => to_json(&engine.list_worktrees().await?)?,
         "session.switch_thread_worktree" | "switch_thread_worktree" => {
             let thread_id = required_str(params, "thread_id")?;
-            let target_path = params
-                .get("target_path")
-                .or_else(|| params.get("path"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    EngineError::InvalidParams("missing string param `target_path`".to_string())
-                })?;
+            let target_path = optional_str_alias(params, "target_path", "path")?.ok_or_else(|| {
+                EngineError::InvalidParams("missing string param `target_path`".to_string())
+            })?;
             let cwd = engine
                 .switch_thread_worktree(thread_id, target_path)
                 .await?;
@@ -263,7 +258,7 @@ async fn route(
             to_json(&engine.list_recent_user_prompts(limit).await?)?
         }
         "session.list_workspace_files" | "list_workspace_files" => {
-            let root = params.get("root").and_then(Value::as_str);
+            let root = optional_str(params, "root")?;
             to_json(&engine.list_workspace_files(root).await?)?
         }
         _ => return Ok(None),
@@ -324,4 +319,68 @@ pub async fn dispatch_json_rpc(engine: &dyn GreinEngine, line: &str) -> String {
         Err(e) => rpc_error(id, e.rpc_code(), e.to_string()),
     };
     response.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::InProcessEngine;
+
+    #[tokio::test]
+    async fn optional_string_params_reject_non_string_values_and_allow_null() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let engine = InProcessEngine::in_memory().expect("in-memory engine");
+        let main = engine.ensure_main_thread().await.expect("ensure main");
+
+        let invalid_cases = [
+            ("session.send_turn", json!({"prompt": "hi", "thread_id": 123})),
+            ("session.fork_thread", json!({"parent_node_id": 123})),
+            ("session.fork_thread", json!({"source_thread_id": true})),
+            ("session.get_transcript", json!({"thread_id": 123})),
+            (
+                "session.merge_thread",
+                json!({"thread_id": main.thread_id, "target_thread_id": 123}),
+            ),
+            (
+                "session.merge_thread",
+                json!({"thread_id": main.thread_id, "target_id": false}),
+            ),
+            (
+                "session.merge_thread",
+                json!({"thread_id": main.thread_id, "summary": 456}),
+            ),
+            ("session.create_terminal", json!({"parent_thread_id": 123})),
+            ("session.create_terminal", json!({"title": 123})),
+            ("session.create_terminal", json!({"cwd": ["not", "str"]})),
+            ("session.list_workspace_files", json!({"root": 123})),
+            (
+                "session.switch_thread_provider",
+                json!({"thread_id": main.thread_id, "provider": 123}),
+            ),
+            (
+                "session.switch_thread_worktree",
+                json!({"thread_id": main.thread_id, "target_path": 123}),
+            ),
+        ];
+
+        for (method, params) in invalid_cases {
+            let req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
+            let resp: Value = serde_json::from_str(&dispatch_json_rpc(&engine, &req).await).expect("json");
+            assert_eq!(
+                resp["error"]["code"], -32602,
+                "{method} with {params} must return -32602 InvalidParams, got: {resp}"
+            );
+        }
+
+        // Null optional params must still be accepted as None.
+        let transcript_null = dispatch_json_rpc(
+            &engine,
+            r#"{"jsonrpc":"2.0","id":2,"method":"session.get_transcript","params":{"thread_id":null}}"#,
+        )
+        .await;
+        let transcript_val: Value = serde_json::from_str(&transcript_null).expect("json");
+        assert!(transcript_val.get("result").is_some(), "expected result: {transcript_val}");
+
+        let _ = temp;
+    }
 }
