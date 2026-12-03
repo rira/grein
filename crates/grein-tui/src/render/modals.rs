@@ -18,6 +18,9 @@ pub(super) fn render_config_picker_modal(
     picker: &ConfigPickerModal,
     theme: &ThemePalette,
 ) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
     let popup_width = area.width.saturating_sub(6).clamp(32, 74).min(area.width);
     let content_rows = picker.options.len() + 3;
     let popup_height = (content_rows as u16 + 2)
@@ -182,6 +185,9 @@ pub(super) fn render_theme_picker_modal(
     picker: &ThemePickerModal,
     state: &AppState,
 ) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
     let theme = &state.theme_palette;
     let presets = ThemePreset::all();
     let popup_width = area.width.saturating_sub(6).clamp(32, 62).min(area.width);
@@ -309,6 +315,9 @@ pub(super) fn render_permission_modal(
     perm: &PendingPermission,
     theme: &ThemePalette,
 ) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
     let popup_width = area.width.saturating_sub(8).clamp(20, 64).min(area.width);
     let popup_height = 9u16.min(area.height.max(1));
     let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
@@ -354,6 +363,9 @@ pub(super) fn render_worktree_delete_modal(
     pending: &PendingWorktreeDelete,
     theme: &ThemePalette,
 ) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
     let popup_width = area.width.saturating_sub(8).clamp(28, 72).min(area.width);
     let mut lines = Vec::new();
     lines.push(Line::raw(""));
@@ -431,6 +443,9 @@ pub(super) fn render_thread_delete_modal(
     pending: &PendingThreadDelete,
     theme: &ThemePalette,
 ) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
     let popup_width = area.width.saturating_sub(8).clamp(28, 64).min(area.width);
     let display = if pending.title.trim().is_empty() {
         pending.thread_id.clone()
@@ -487,6 +502,9 @@ pub(super) fn render_quit_confirm_modal(
     pending: &PendingQuitConfirm,
     theme: &ThemePalette,
 ) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
     let popup_width = area.width.saturating_sub(8).clamp(28, 60).min(area.width);
     let mut details = Vec::new();
     if pending.active_terminals > 0 {

@@ -37,6 +37,9 @@ pub(super) fn render_agent_picker_modal(
     picker: &AgentPickerModal,
     state: &AppState,
 ) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
     let theme = &state.theme_palette;
     let providers = &state.agent_providers;
     let selected_idx = picker.selected_idx.min(providers.len().saturating_sub(1));

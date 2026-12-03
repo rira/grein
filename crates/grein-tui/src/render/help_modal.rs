@@ -516,6 +516,9 @@ fn entry_matches<'a>(entry: &'a HelpEntry, query: &str) -> Option<MatchedHelpEnt
 }
 
 pub(super) fn render_help_modal(f: &mut Frame, area: Rect, state: &AppState) -> (u16, u16) {
+    if area.width == 0 || area.height == 0 {
+        return (0, 0);
+    }
     let theme = &state.theme_palette;
     let section_style = Style::default()
         .fg(theme.warning)

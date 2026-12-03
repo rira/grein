@@ -1,7 +1,12 @@
 use super::*;
-use crate::app::{App, FocusedPane, PendingPermission, ThreadItem};
+use crate::app::{
+    AgentPickerModal, App, ConfigPickerModal, FocusedPane, PendingPermission, PendingQuitConfirm,
+    PendingThreadDelete, PendingWorktreeDelete, ThreadItem,
+};
+use crate::theme::{ThemePickerModal, ThemePreset};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
+use std::collections::BTreeMap;
 
 #[test]
 fn test_composer_multiline_auto_grow_and_scroll() {
@@ -92,4 +97,80 @@ fn test_render_writes_max_scroll_renders_popup_and_tree_status() {
     assert!(screen.contains("WRITE · AGENT"));
     assert!(screen.contains("Esc cancel · Ctrl+G manage · Alt+Z sidebar"));
     assert!(!screen.contains("Enter: Send"));
+}
+
+#[test]
+fn all_modals_render_without_panic_on_zero_sized_terminal() {
+    type ModalCase = (&'static str, fn(&mut App));
+    let cases: [ModalCase; 8] = [
+        ("pending_permission", |app| {
+            app.pending_permission = Some(PendingPermission {
+                request_id: "req-1".to_string(),
+                description: "Allow tool execution?".to_string(),
+            });
+        }),
+        ("show_help_modal", |app| {
+            app.show_help_modal = true;
+        }),
+        ("theme_picker", |app| {
+            app.theme_picker = Some(ThemePickerModal {
+                selected_idx: 0,
+                original_preset: ThemePreset::default(),
+                original_overrides: BTreeMap::new(),
+            });
+        }),
+        ("agent_picker", |app| {
+            app.agent_picker = Some(AgentPickerModal {
+                selected_idx: 0,
+                target_thread_id: "t-1".to_string(),
+            });
+        }),
+        ("config_picker", |app| {
+            app.config_picker = Some(ConfigPickerModal {
+                thread_id: "t-1".to_string(),
+                config_id: "model".to_string(),
+                title: "Model".to_string(),
+                current_value: "default".to_string(),
+                options: Vec::new(),
+                selected_index: 0,
+                set_default: false,
+            });
+        }),
+        ("pending_worktree_delete", |app| {
+            app.pending_worktree_delete = Some(PendingWorktreeDelete {
+                path: "/tmp/wt".to_string(),
+                label: "wt-1".to_string(),
+                dirty_count: 1,
+                attached_count: 1,
+                force: false,
+            });
+        }),
+        ("pending_thread_delete", |app| {
+            app.pending_thread_delete = Some(PendingThreadDelete {
+                thread_id: "t-1".to_string(),
+                title: "Thread".to_string(),
+            });
+        }),
+        ("pending_quit_confirm", |app| {
+            app.pending_quit_confirm = Some(PendingQuitConfirm {
+                active_terminals: 1,
+                busy_agents: 1,
+            });
+        }),
+    ];
+
+    for (name, setup) in cases {
+        for (w, h) in [(80, 0), (0, 24), (0, 0)] {
+            let mut app = App::new();
+            setup(&mut app);
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                terminal.draw(|f| render_app(f, &app)).unwrap();
+            }));
+            assert!(
+                result.is_ok(),
+                "modal '{name}' panicked on ({w}, {h}) terminal"
+            );
+        }
+    }
 }
