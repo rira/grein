@@ -1,4 +1,6 @@
 mod presets;
+pub mod provider;
+pub mod spi;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -8,6 +10,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 
 pub use presets::{KeymapPrefs, KeymapPreset, PRESET_PREF_KEY};
+pub use provider::{available_providers, resolve_provider};
+pub use spi::KeymapProfileProvider;
 
 pub(crate) const UNSUPPORTED_KEY_MODIFIERS: KeyModifiers = KeyModifiers::SUPER
     .union(KeyModifiers::HYPER)
@@ -526,6 +530,7 @@ impl FromStr for BindableAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keymap {
     pub preset: KeymapPreset,
+    defaults: BTreeMap<BindableAction, Vec<KeyChord>>,
     bindings: BTreeMap<BindableAction, Vec<KeyChord>>,
 }
 
@@ -536,15 +541,33 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    pub fn with_preset(preset: KeymapPreset) -> Self {
+    pub fn from_provider(provider: &dyn KeymapProfileProvider) -> Self {
         let mut bindings = BTreeMap::new();
-        for &action in BindableAction::all() {
-            let defaults = action.default_chords();
-            if !defaults.is_empty() {
-                bindings.insert(action, defaults);
+        for (action, chords) in provider.default_bindings() {
+            if chords.is_empty() {
+                bindings.remove(&action);
+            } else {
+                let mut deduped = Vec::with_capacity(chords.len());
+                for chord in chords {
+                    if !deduped.contains(&chord) {
+                        deduped.push(chord);
+                    }
+                }
+                bindings.insert(action, deduped);
             }
         }
-        Self { preset, bindings }
+        Self {
+            preset: provider.preset_kind(),
+            defaults: bindings.clone(),
+            bindings,
+        }
+    }
+
+    pub fn with_preset(preset: KeymapPreset) -> Self {
+        match preset {
+            KeymapPreset::Standard => Self::from_provider(&provider::LinuxKeymapProvider),
+            KeymapPreset::MacOs => Self::from_provider(&provider::MacOsKeymapProvider),
+        }
     }
 
     pub fn set_preset(&mut self, preset: KeymapPreset) {
@@ -587,8 +610,15 @@ impl Keymap {
         Ok(Some(preset))
     }
 
+    fn default_chords_for(&self, action: BindableAction) -> &[KeyChord] {
+        self.defaults
+            .get(&action)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
     pub fn is_default_chords(&self, action: BindableAction) -> bool {
-        self.chords_for(action) == action.default_chords().as_slice()
+        self.chords_for(action) == self.default_chords_for(action)
     }
 
     pub fn parse_chord_list(spec: &str) -> Result<Vec<KeyChord>, String> {
@@ -646,7 +676,7 @@ impl Keymap {
     }
 
     pub fn unbind(&mut self, action: BindableAction) {
-        let defaults = action.default_chords();
+        let defaults = self.default_chords_for(action).to_vec();
         if defaults.is_empty() {
             self.bindings.remove(&action);
         } else {
@@ -725,8 +755,8 @@ impl Keymap {
             .iter()
             .filter_map(|&action| {
                 let current = self.chords_for(action);
-                let defaults = action.default_chords();
-                if current != defaults.as_slice() {
+                let defaults = self.default_chords_for(action);
+                if current != defaults {
                     Some((action, self.display_for(action)))
                 } else {
                     None

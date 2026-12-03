@@ -29,11 +29,7 @@ impl KeymapPreset {
     }
 
     pub fn platform_default() -> Self {
-        if cfg!(target_os = "macos") {
-            Self::MacOs
-        } else {
-            Self::Standard
-        }
+        super::provider::default_platform_preset()
     }
 
     pub fn status_notice(self) -> String {
@@ -139,11 +135,9 @@ mod tests {
         }
         assert!("bogus".parse::<KeymapPreset>().is_err());
 
-        let expected = if cfg!(target_os = "macos") {
-            KeymapPreset::MacOs
-        } else {
-            KeymapPreset::Standard
-        };
-        assert_eq!(KeymapPreset::platform_default(), expected);
+        assert_eq!(
+            KeymapPreset::platform_default(),
+            crate::keymap::resolve_provider(None).preset_kind()
+        );
     }
 }
