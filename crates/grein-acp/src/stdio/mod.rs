@@ -4,6 +4,8 @@ mod process;
 mod protocol;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_claude_acp;
 
 use std::sync::{Mutex, MutexGuard};
 

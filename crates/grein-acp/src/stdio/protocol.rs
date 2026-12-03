@@ -102,17 +102,45 @@ impl From<std::io::Error> for StdioRunnerError {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpUsage {
-    #[serde(default)]
+    #[serde(
+        default,
+        alias = "input_tokens",
+        deserialize_with = "deserialize_null_default"
+    )]
     pub input_tokens: u64,
-    #[serde(default)]
+    #[serde(
+        default,
+        alias = "output_tokens",
+        deserialize_with = "deserialize_null_default"
+    )]
     pub output_tokens: u64,
-    #[serde(default)]
+    #[serde(
+        default,
+        alias = "cached_read_tokens",
+        alias = "cache_read_input_tokens",
+        alias = "cacheReadInputTokens",
+        deserialize_with = "deserialize_null_default"
+    )]
     pub cached_read_tokens: u64,
-    #[serde(default)]
+    #[serde(
+        default,
+        alias = "cached_write_tokens",
+        alias = "cache_creation_input_tokens",
+        alias = "cacheCreationInputTokens",
+        deserialize_with = "deserialize_null_default"
+    )]
     pub cached_write_tokens: u64,
-    #[serde(default)]
+    #[serde(
+        default,
+        alias = "thought_tokens",
+        deserialize_with = "deserialize_null_default"
+    )]
     pub thought_tokens: u64,
-    #[serde(default)]
+    #[serde(
+        default,
+        alias = "total_tokens",
+        deserialize_with = "deserialize_null_default"
+    )]
     pub total_tokens: u64,
 }
 
@@ -228,6 +256,9 @@ pub enum DriverEvent {
         title: String,
         args: serde_json::Value,
         status: String,
+        kind: Option<String>,
+        claude_tool_name: Option<String>,
+        raw_input: Option<serde_json::Value>,
     },
     ToolCallUpdate {
         session_id: String,
@@ -236,6 +267,9 @@ pub enum DriverEvent {
         title: Option<String>,
         status: String,
         output: String,
+        kind: Option<String>,
+        claude_tool_name: Option<String>,
+        raw_input: Option<serde_json::Value>,
     },
     PlanUpdate {
         session_id: String,

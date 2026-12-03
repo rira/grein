@@ -207,6 +207,9 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
                 title: "Reading".into(),
                 args: json!({ "Path": "src/lib.rs" }),
                 status: "pending".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             }
         ))
     );
@@ -228,6 +231,9 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
                 title: None,
                 status: "completed".into(),
                 output: "file body".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             }
         ))
     );
@@ -249,6 +255,9 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
                 title: None,
                 status: "completed".into(),
                 output: "stdout text".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             }
         ))
     );
@@ -627,6 +636,9 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 title: None,
                 status: "completed".into(),
                 output: "direct content text".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             }
         ))
     );
@@ -648,6 +660,9 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 title: None,
                 status: "completed".into(),
                 output: "{\"exitCode\":0}".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             }
         ))
     );
@@ -669,6 +684,9 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 title: None,
                 status: "completed".into(),
                 output: String::new(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             }
         ))
     );
@@ -690,6 +708,9 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 title: None,
                 status: "completed".into(),
                 output: String::new(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             }
         ))
     );
@@ -826,6 +847,9 @@ fn parses_plan_update_and_tool_call_update_title() {
                 title: Some("Running cargo test".into()),
                 status: "in_progress".into(),
                 output: "compiling...".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             }
         ))
     );

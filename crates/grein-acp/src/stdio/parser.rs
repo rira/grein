@@ -114,12 +114,20 @@ pub(super) fn parse_session_info(
 pub(super) fn build_prompt_completed(session_id: &str, result: &serde_json::Value) -> DriverEvent {
     let stop_reason = result
         .get("stopReason")
+        .or_else(|| result.get("stop_reason"))
         .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
         .unwrap_or("end_turn")
         .to_string();
     let usage = result
         .get("usage")
         .filter(|v| !v.is_null())
+        .or_else(|| result.pointer("/_meta/usage").filter(|v| !v.is_null()))
+        .or_else(|| {
+            result
+                .pointer("/_meta/claudeCode/usage")
+                .filter(|v| !v.is_null())
+        })
         .and_then(|v| serde_json::from_value::<AcpUsage>(v.clone()).ok());
     DriverEvent::PromptCompleted {
         session_id: session_id.to_string(),
@@ -134,6 +142,34 @@ fn str_field(value: &serde_json::Value, key: &str) -> String {
         .and_then(|v| v.as_str())
         .map(str::to_string)
         .unwrap_or_default()
+}
+
+fn non_empty_str(value: Option<&serde_json::Value>) -> Option<String> {
+    value
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+}
+
+fn extract_claude_tool_name(
+    params: &serde_json::Value,
+    update: &serde_json::Value,
+) -> Option<String> {
+    non_empty_str(update.pointer("/_meta/claudeCode/toolName"))
+        .or_else(|| non_empty_str(params.pointer("/_meta/claudeCode/toolName")))
+}
+
+fn extract_raw_input(update: &serde_json::Value) -> Option<serde_json::Value> {
+    update.get("rawInput").filter(|v| !v.is_null()).cloned()
+}
+
+fn parse_u64_field(value: Option<&serde_json::Value>) -> Option<u64> {
+    let v = value?;
+    v.as_u64().or_else(|| {
+        v.as_f64()
+            .filter(|f| f.is_finite() && *f >= 0.0)
+            .map(|f| f as u64)
+    })
 }
 
 fn extract_tool_call_update_output(update: &serde_json::Value) -> String {
@@ -162,36 +198,43 @@ fn extract_tool_call_update_output(update: &serde_json::Value) -> String {
     String::new()
 }
 
-fn parse_plan_entries(update: &serde_json::Value) -> Vec<AcpPlanEntry> {
-    update
-        .get("entries")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let content = item
-                        .get("content")
-                        .or_else(|| item.get("title"))
-                        .and_then(|v| v.as_str())?
-                        .to_string();
-                    let status = item
-                        .get("status")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("pending")
-                        .to_string();
-                    let priority = item
-                        .get("priority")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string);
-                    Some(AcpPlanEntry {
-                        content,
-                        status,
-                        priority,
-                    })
-                })
-                .collect()
+/// Parses ACP `plan` update entries, preserving the distinction between a valid empty plan
+/// (`entries: []` -> `Some(vec![])`) and missing, non-array, or wholly unparseable `entries` (`None`).
+pub(super) fn parse_plan_entries(update: &serde_json::Value) -> Option<Vec<AcpPlanEntry>> {
+    let arr = update.get("entries")?.as_array()?;
+    if arr.is_empty() {
+        return Some(Vec::new());
+    }
+    let parsed: Vec<AcpPlanEntry> = arr
+        .iter()
+        .filter_map(|item| {
+            let content = item
+                .get("content")
+                .or_else(|| item.get("title"))
+                .or_else(|| item.get("subject"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())?
+                .to_string();
+            let status = item
+                .get("status")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("pending")
+                .to_string();
+            let priority = non_empty_str(item.get("priority"));
+            Some(AcpPlanEntry {
+                content,
+                status,
+                priority,
+            })
         })
-        .unwrap_or_default()
+        .collect();
+    if parsed.is_empty() {
+        None
+    } else {
+        Some(parsed)
+    }
 }
 
 pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(String, DriverEvent)> {
@@ -235,6 +278,9 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
                 .cloned()
                 .unwrap_or(serde_json::Value::Null),
             status: str_field(update, "status"),
+            kind: non_empty_str(update.get("kind")).or_else(|| non_empty_str(params.get("kind"))),
+            claude_tool_name: extract_claude_tool_name(params, update),
+            raw_input: extract_raw_input(update),
         },
         "tool_call_update" => DriverEvent::ToolCallUpdate {
             session_id: session_id.clone(),
@@ -246,10 +292,13 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
                 .map(str::to_string),
             status: str_field(update, "status"),
             output: extract_tool_call_update_output(update),
+            kind: non_empty_str(update.get("kind")).or_else(|| non_empty_str(params.get("kind"))),
+            claude_tool_name: extract_claude_tool_name(params, update),
+            raw_input: extract_raw_input(update),
         },
         "plan" => DriverEvent::PlanUpdate {
             session_id: session_id.clone(),
-            entries: parse_plan_entries(update),
+            entries: parse_plan_entries(update)?,
         },
         "session_info_update" => DriverEvent::SessionInfoUpdate {
             session_id: session_id.clone(),
@@ -274,8 +323,22 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
         },
         "usage_update" => DriverEvent::UsageUpdate {
             session_id: session_id.clone(),
-            used: update.get("used").and_then(|v| v.as_u64()).unwrap_or(0),
-            size: update.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+            used: parse_u64_field(
+                update
+                    .get("used")
+                    .or_else(|| update.get("usedTokens"))
+                    .or_else(|| update.get("used_tokens"))
+                    .or_else(|| update.get("totalTokens"))
+                    .or_else(|| update.get("total_tokens")),
+            )
+            .unwrap_or(0),
+            size: parse_u64_field(
+                update
+                    .get("size")
+                    .or_else(|| update.get("contextWindow"))
+                    .or_else(|| update.get("context_window")),
+            )
+            .unwrap_or(0),
         },
         other => {
             tracing::debug!("ignoring unknown session/update variant: {other}");

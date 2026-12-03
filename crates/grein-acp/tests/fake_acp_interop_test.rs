@@ -477,6 +477,9 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
                 title: "echo ok".into(),
                 args: json!({}),
                 status: "pending".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::ToolCallUpdate {
                 session_id: sess.session_id.clone(),
@@ -485,6 +488,9 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
                 title: None,
                 status: "completed".into(),
                 output: "ok".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),
@@ -528,6 +534,9 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
                 title: "echo ok".into(),
                 args: json!({}),
                 status: "pending".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::ToolCallUpdate {
                 session_id: sess.session_id.clone(),
@@ -536,6 +545,9 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
                 title: None,
                 status: "failed".into(),
                 output: "deny".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),
@@ -618,6 +630,9 @@ async fn test_fake_acp_unsolicited_subagent_wakeup_over_persistent_stream() {
                     "Prompt": "check codebase",
                 }),
                 status: "in_progress".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::ToolCallUpdate {
                 session_id: sess.session_id.clone(),
@@ -626,6 +641,9 @@ async fn test_fake_acp_unsolicited_subagent_wakeup_over_persistent_stream() {
                 title: None,
                 status: "completed".into(),
                 output: String::new(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),

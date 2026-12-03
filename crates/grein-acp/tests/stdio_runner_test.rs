@@ -426,6 +426,9 @@ sleep 1
                 title: "Read lib.rs".into(),
                 args: serde_json::json!({"Path": "lib.rs"}),
                 status: "running".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::ToolCallUpdate {
                 session_id: "sess-a".into(),
@@ -434,6 +437,9 @@ sleep 1
                 title: None,
                 status: "completed".into(),
                 output: "fn main() {}".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::SessionInfoUpdate {
                 session_id: "sess-a".into(),
@@ -488,6 +494,9 @@ sleep 1
                 title: None,
                 status: "completed".into(),
                 output: "ok-from-content".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: "sess-b".into(),
@@ -898,6 +907,9 @@ sleep 1
                 title: "Background job".into(),
                 args: serde_json::json!({"cmd": "echo hi"}),
                 status: "running".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::ToolCallUpdate {
                 session_id: "sess-persist".into(),
@@ -906,6 +918,9 @@ sleep 1
                 title: None,
                 status: "completed".into(),
                 output: "bg-ok".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
             },
             DriverEvent::UsageUpdate {
                 session_id: "sess-persist".into(),
