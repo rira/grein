@@ -256,7 +256,26 @@ impl App {
     }
 
     pub fn handle_key_event(&mut self, key: KeyEvent) -> bool {
-        if key.kind == KeyEventKind::Release || key.modifiers.intersects(UNSUPPORTED_KEY_MODIFIERS) {
+        if key.kind == KeyEventKind::Release {
+            return false;
+        }
+        let is_super_paste = (key.modifiers == KeyModifiers::SUPER
+            || key.modifiers == (KeyModifiers::SUPER | KeyModifiers::SHIFT))
+            && matches!(key.code, KeyCode::Char('v' | 'V'));
+        if is_super_paste {
+            self.sync_focus_in();
+            if !self.has_active_modal()
+                && !self.active_is_group()
+                && !self.transcript_search.editing
+                && self.focused_pane == FocusedPane::Composer
+            {
+                self.paste_from_clipboard();
+                self.sync_focus_out();
+                return true;
+            }
+            return false;
+        }
+        if key.modifiers.intersects(UNSUPPORTED_KEY_MODIFIERS) {
             return false;
         }
         self.sync_focus_in();
@@ -364,15 +383,21 @@ impl App {
                     self.pending_actions.push_back(AppAction::CancelTurn {
                         thread_id: self.active_thread_id.clone(),
                     });
-                } else if !self.input_buffer.is_empty() {
+                } else if !self.input_buffer.is_empty() || !self.pending_attachments.is_empty() {
+                    let had_text = !self.input_buffer.is_empty();
                     self.input_buffer.clear();
+                    self.pending_attachments.clear();
                     self.cursor_position = 0;
                     self.composer_desired_col = None;
                     self.worktree_autocomplete_open = false;
                     self.worktree_autocomplete_idx = 0;
                     self.composer_completion = None;
                     self.composer_completion_dismissed = false;
-                    self.status_notice = Some("Cleared input".to_string());
+                    self.status_notice = Some(if had_text {
+                        "Cleared input".to_string()
+                    } else {
+                        "Cleared attachments".to_string()
+                    });
                 } else {
                     let manage_hint = self.keymap.display_for(BindableAction::EnterManageMode);
                     self.status_notice =

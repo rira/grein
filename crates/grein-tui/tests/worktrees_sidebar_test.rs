@@ -294,7 +294,7 @@ fn test_alt_z_toggles_zoom_globally_without_interfering_with_ctrl_t() {
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
     assert!(app.sidebar_hidden);
-    app.submit_composer_prompt("/zoom");
+    app.submit_composer_prompt("/:zoom");
     assert!(!app.sidebar_hidden);
 }
 
@@ -712,7 +712,7 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     // Slash commands: /worktrees, /wt <unique>, /worktree <ambiguous>
     app.input_buffer.clear();
     app.pending_actions.clear();
-    app.submit_composer_prompt("/worktrees");
+    app.submit_composer_prompt("/:worktrees");
     assert_eq!(app.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(!app.sidebar_hidden);
@@ -722,7 +722,7 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     );
 
     app.set_focus(FocusedPane::Composer);
-    app.submit_composer_prompt("/wt develop");
+    app.submit_composer_prompt("/:wt develop");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SwitchThreadWorktree {
@@ -732,7 +732,7 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     );
 
     // Ambiguous query 'auth' opens Worktrees sidebar filtered to 'auth'
-    app.submit_composer_prompt("/worktree auth");
+    app.submit_composer_prompt("/:worktree auth");
     assert_eq!(app.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert_eq!(app.worktree_filter_query, "auth");

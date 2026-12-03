@@ -512,6 +512,23 @@ where
         self.switch_thread_provider_impl(thread_id, provider).await
     }
 
+    async fn reset_thread_session(&self, thread_id: &str) -> io::Result<()> {
+        EngineClientPort::reset_thread_session(self, thread_id).await
+    }
+
+    async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> io::Result<String> {
+        EngineClientPort::set_thread_cwd(self, thread_id, cwd).await
+    }
+
+    async fn send_turn_with_attachments(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[grein_core::ImageAttachment],
+    ) -> io::Result<()> {
+        EngineClientPort::send_turn_with_attachments(self, thread_id, prompt, attachments).await
+    }
+
     async fn rename_thread(&self, thread_id: &str, title: &str) -> io::Result<()> {
         let renamed = self
             .client

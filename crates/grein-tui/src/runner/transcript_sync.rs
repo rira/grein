@@ -271,7 +271,7 @@ impl App {
         self.composer_completion_dismissed = false;
         let prompt = prompt.into();
         let trimmed = prompt.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() && self.pending_attachments.is_empty() {
             return;
         }
 
@@ -304,28 +304,56 @@ impl App {
             return;
         }
 
-        if trimmed.starts_with('/') {
-            let cmd = App::normalize_slash_alias(trimmed);
-            if self.execute_slash_command(cmd.as_ref(), false) {
+        if let Some(colon_rest) = trimmed.strip_prefix("/:") {
+            let rest = colon_rest.trim_start();
+            if rest.is_empty() {
+                self.status_notice = Some("Unknown grein command: :".to_string());
                 return;
             }
+            let slash_cmd = format!("/{rest}");
+            let cmd = App::normalize_slash_alias(&slash_cmd);
+            if !self.execute_slash_command(cmd.as_ref(), false) {
+                let name = rest.split_whitespace().next().unwrap_or(rest);
+                self.status_notice = Some(format!("Unknown grein command: :{name}"));
+            }
+            return;
         }
+
+        if trimmed
+            .split_whitespace()
+            .next()
+            .is_some_and(|head| head.eq_ignore_ascii_case("/clear"))
+        {
+            let _ = self.execute_slash_command("/clear", false);
+            return;
+        }
+
+        let attachments = std::mem::take(&mut self.pending_attachments);
+        let display_prompt = if attachments.is_empty() {
+            trimmed.to_string()
+        } else if trimmed.is_empty() {
+            format!("[{} image attachment(s)]", attachments.len())
+        } else {
+            format!("{trimmed}\n[{} image attachment(s)]", attachments.len())
+        };
 
         ensure_paragraph_break(&mut self.active_transcript_md);
         self.active_transcript_md
-            .push_str(&render_node(&AuthorRole::User, trimmed));
-        self.last_submitted_prompt = Some(trimmed.to_string());
-        self.autocomplete_recent_prompts.retain(|p| p != trimmed);
-        self.autocomplete_recent_prompts.insert(0, trimmed.to_string());
-        if self.autocomplete_recent_prompts.len() > 200 {
-            self.autocomplete_recent_prompts.truncate(200);
+            .push_str(&render_node(&AuthorRole::User, &display_prompt));
+        if !trimmed.is_empty() {
+            self.last_submitted_prompt = Some(trimmed.to_string());
+            self.autocomplete_recent_prompts.retain(|p| p != trimmed);
+            self.autocomplete_recent_prompts.insert(0, trimmed.to_string());
+            if self.autocomplete_recent_prompts.len() > 200 {
+                self.autocomplete_recent_prompts.truncate(200);
+            }
         }
         self.sync_anchors();
         let active_id = self.active_thread_id.clone();
         self.thread_blocks
             .entry(active_id.clone())
             .or_default()
-            .push_user(trimmed);
+            .push_user(&display_prompt);
         sync_thread_blocks_md(self, &active_id);
         self.transcript_viewport_mut(&active_id).scroll_to_bottom();
         self.status_notice = None;
@@ -335,10 +363,19 @@ impl App {
             .insert(active_id.clone(), now_epoch_ms());
         self.thread_statuses
             .insert(active_id.clone(), "streaming".to_string());
-        self.pending_actions.push_back(AppAction::SendPrompt {
-            thread_id: active_id,
-            prompt: trimmed.to_string(),
-        });
+        if attachments.is_empty() {
+            self.pending_actions.push_back(AppAction::SendPrompt {
+                thread_id: active_id,
+                prompt: trimmed.to_string(),
+            });
+        } else {
+            self.pending_actions
+                .push_back(AppAction::SendPromptWithAttachments {
+                    thread_id: active_id,
+                    prompt: trimmed.to_string(),
+                    attachments,
+                });
+        }
     }
 
     pub fn apply_agent_response(&mut self, response: &str) {

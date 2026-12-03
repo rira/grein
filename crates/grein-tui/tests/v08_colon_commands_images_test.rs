@@ -1,0 +1,685 @@
+use std::collections::VecDeque;
+use std::io;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use grein_core::port::dto::{ContextUsage, ThreadMeta};
+use grein_core::ImageAttachment;
+use grein_tui::app::{App, AppAction, FocusedPane, TuiServices};
+use grein_tui::clipboard::ClipboardPort;
+use grein_tui::engine_port::{
+    AgentSlashCommand, HydratedSession, HydratedThread, PlanEntry, PlanEntryStatus, TuiEngineEvent,
+    TuiEnginePort,
+};
+use grein_tui::runner::{handle_event, run_with_engine_events};
+use grein_tui::theme::SettingsModalTab;
+use grein_tui::transcript::ThreadTranscript;
+use ratatui::backend::TestBackend;
+use ratatui::Terminal;
+use tokio::sync::mpsc;
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn ctrl(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+}
+
+fn super_key(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::SUPER)
+}
+
+fn type_str(app: &mut App, s: &str) {
+    for ch in s.chars() {
+        app.handle_key_event(key(KeyCode::Char(ch)));
+    }
+}
+
+struct MockImageClipboard {
+    text_result: Mutex<Result<String, String>>,
+    image_queue: Mutex<VecDeque<Result<Option<ImageAttachment>, String>>>,
+}
+
+impl MockImageClipboard {
+    fn with_image(att: ImageAttachment) -> Self {
+        Self {
+            text_result: Mutex::new(Ok(String::new())),
+            image_queue: Mutex::new(VecDeque::from([Ok(Some(att))])),
+        }
+    }
+
+    fn with_text_err_and_image(att: ImageAttachment) -> Self {
+        Self {
+            text_result: Mutex::new(Err("no text targets".to_string())),
+            image_queue: Mutex::new(VecDeque::from([Ok(Some(att))])),
+        }
+    }
+
+    fn with_text(text: &str) -> Self {
+        Self {
+            text_result: Mutex::new(Ok(text.to_string())),
+            image_queue: Mutex::new(VecDeque::new()),
+        }
+    }
+}
+
+impl ClipboardPort for MockImageClipboard {
+    fn copy(&self, _text: &str) -> Result<String, String> {
+        Ok("mock".to_string())
+    }
+
+    fn read_clipboard(&self) -> Result<String, String> {
+        self.text_result.lock().unwrap().clone()
+    }
+
+    fn read_primary(&self) -> Result<String, String> {
+        Ok(String::new())
+    }
+
+    fn read_image(&self) -> Result<Option<ImageAttachment>, String> {
+        self.image_queue
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Ok(None))
+    }
+}
+
+#[derive(Default)]
+struct RecordedEngineCalls {
+    prompts: Vec<(String, String)>,
+    attachment_turns: Vec<(String, String, Vec<ImageAttachment>)>,
+    reset_calls: Vec<String>,
+    cwd_calls: Vec<(String, String)>,
+}
+
+struct RecordingEngine {
+    calls: Arc<Mutex<RecordedEngineCalls>>,
+    event_tx: Mutex<Option<mpsc::UnboundedSender<TuiEngineEvent>>>,
+    cwd: Mutex<String>,
+}
+
+impl RecordingEngine {
+    fn new(initial_cwd: &str) -> Self {
+        Self {
+            calls: Arc::new(Mutex::new(RecordedEngineCalls::default())),
+            event_tx: Mutex::new(None),
+            cwd: Mutex::new(initial_cwd.to_string()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl TuiEnginePort for RecordingEngine {
+    async fn hydrate_session(&self) -> io::Result<HydratedSession> {
+        Ok(HydratedSession {
+            active_thread_id: "t-1".to_string(),
+            threads: vec![HydratedThread {
+                id: "t-1".to_string(),
+                title: "Main".to_string(),
+                custom_name: None,
+                agent_provider: None,
+                turns: Vec::new(),
+            }],
+        })
+    }
+
+    async fn send_turn(&self, thread_id: &str, prompt: &str) -> io::Result<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .prompts
+            .push((thread_id.to_string(), prompt.to_string()));
+        Ok(())
+    }
+
+    async fn send_turn_with_attachments(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> io::Result<()> {
+        self.calls.lock().unwrap().attachment_turns.push((
+            thread_id.to_string(),
+            prompt.to_string(),
+            attachments.to_vec(),
+        ));
+        Ok(())
+    }
+
+    async fn reset_thread_session(&self, thread_id: &str) -> io::Result<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .reset_calls
+            .push(thread_id.to_string());
+        Ok(())
+    }
+
+    async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> io::Result<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .cwd_calls
+            .push((thread_id.to_string(), cwd.to_string()));
+        *self.cwd.lock().unwrap() = cwd.to_string();
+        Ok(cwd.to_string())
+    }
+
+    async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, String> {
+        Ok(vec![ThreadMeta {
+            thread_id: "t-1".to_string(),
+            cwd: Some(self.cwd.lock().unwrap().clone()),
+            ..ThreadMeta::default()
+        }])
+    }
+
+    async fn list_workspace_files(&self, root: Option<&str>) -> io::Result<Vec<String>> {
+        Ok(match root {
+            Some("/tmp/next-dir") => vec!["next_dir_file.rs".to_string()],
+            _ => vec!["initial_file.rs".to_string()],
+        })
+    }
+
+    async fn fork_thread(&self, _thread_id: &str, _anchor_id: &str) -> io::Result<String> {
+        Ok("t-2".to_string())
+    }
+
+    async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> io::Result<()> {
+        Ok(())
+    }
+
+    async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> io::Result<()> {
+        Ok(())
+    }
+
+    async fn subscribe_events(&self) -> io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.event_tx.lock().unwrap() = Some(tx);
+        Ok(rx)
+    }
+}
+
+#[test]
+fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
+    let mut app = App::new();
+    app.active_thread_id = "t-1".to_string();
+    app.threads.push(grein_tui::app::ThreadItem {
+        id: "t-1".to_string(),
+        title: "Main".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    });
+
+    // Plain slash commands (/help, /compact, /review, /usage, /cost, /model, /theme) go straight to ACP!
+    for slash in [
+        "/help",
+        "/compact",
+        "/review",
+        "/usage",
+        "/cost",
+        "/model",
+        "/theme",
+        "/custom-skill arg1",
+    ] {
+        app.pending_actions.clear();
+        app.show_help_modal = false;
+        app.submit_composer_prompt(slash);
+        assert!(
+            !app.show_help_modal,
+            "plain '{slash}' must not open Grein help modal"
+        );
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::SendPrompt {
+                thread_id: "t-1".to_string(),
+                prompt: slash.to_string(),
+            }),
+            "plain '{slash}' must forward to ACP agent"
+        );
+    }
+
+    // /:unknown does NOT forward to ACP and sets status_notice
+    app.pending_actions.clear();
+    app.submit_composer_prompt("/:doesnotexist arg");
+    assert!(app.pending_actions.is_empty());
+    assert_eq!(
+        app.status_notice.as_deref(),
+        Some("Unknown grein command: :doesnotexist")
+    );
+
+    // /: alone does NOT forward to ACP
+    app.pending_actions.clear();
+    app.submit_composer_prompt("/:");
+    assert!(app.pending_actions.is_empty());
+    assert_eq!(
+        app.status_notice.as_deref(),
+        Some("Unknown grein command: :")
+    );
+
+    // /:color -> colors tab, /:setting -> settings tab, /:help -> help modal
+    app.submit_composer_prompt("/:color");
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Colors
+    );
+    app.theme_picker = None;
+
+    app.submit_composer_prompt("/:setting");
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
+    app.theme_picker = None;
+
+    app.submit_composer_prompt("/:help");
+    assert!(app.show_help_modal);
+    app.show_help_modal = false;
+
+    // !cmd shell escape still queues RunShell
+    app.pending_actions.clear();
+    app.submit_composer_prompt("!echo hello");
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::RunShell {
+            thread_id: "t-1".to_string(),
+            command: "echo hello".to_string(),
+        })
+    );
+}
+
+#[test]
+fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
+    let mut app = App::new();
+    app.active_thread_id = "t-1".to_string();
+    app.threads = vec![
+        grein_tui::app::ThreadItem {
+            id: "t-1".to_string(),
+            title: "Main".to_string(),
+            custom_name: None,
+            anchors: vec![grein_tui::app::AnchorItem {
+                id: "sec".to_string(),
+                label: "Section".to_string(),
+            }],
+        },
+        grein_tui::app::ThreadItem {
+            id: "g-1".to_string(),
+            title: "Group".to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        },
+        grein_tui::app::ThreadItem {
+            id: "term-1".to_string(),
+            title: "Shell".to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        },
+    ];
+    app.thread_meta.insert(
+        "g-1".to_string(),
+        ThreadMeta {
+            thread_id: "g-1".to_string(),
+            kind: grein_core::ThreadKind::Group,
+            ..ThreadMeta::default()
+        },
+    );
+    app.thread_meta.insert(
+        "term-1".to_string(),
+        ThreadMeta {
+            thread_id: "term-1".to_string(),
+            kind: grein_core::ThreadKind::Terminal,
+            ..ThreadMeta::default()
+        },
+    );
+
+    // Seed state on t-1
+    app.active_transcript_md = "# User: hi\n\n## Section\n\n## Agent (agy)\nhello\n\n".to_string();
+    app.thread_transcripts
+        .insert("t-1".to_string(), app.active_transcript_md.clone());
+    let mut blocks = ThreadTranscript::new();
+    blocks.push_user("hi");
+    app.thread_blocks.insert("t-1".to_string(), blocks);
+    app.thread_blocks_synced_md
+        .insert("t-1".to_string(), app.active_transcript_md.clone());
+    app.thread_plans.insert(
+        "t-1".to_string(),
+        vec![PlanEntry {
+            content: "Step 1".to_string(),
+            status: PlanEntryStatus::InProgress,
+            priority: None,
+        }],
+    );
+    app.thread_context_usage
+        .insert("t-1".to_string(), ContextUsage::new(1000, 10_000));
+    app.pending_attachments.push(ImageAttachment {
+        mime_type: "image/png".to_string(),
+        data_base64: "AAAA".to_string(),
+        label: None,
+    });
+
+    // /clear clears transcript, blocks, plans, context usage, attachments and queues ResetThreadSession
+    app.submit_composer_prompt("/clear");
+    assert!(app.active_transcript_md.is_empty());
+    assert!(!app.thread_blocks.contains_key("t-1"));
+    assert!(!app.thread_blocks_synced_md.contains_key("t-1"));
+    assert!(!app.thread_plans.contains_key("t-1"));
+    assert!(!app.thread_context_usage.contains_key("t-1"));
+    assert!(app.pending_attachments.is_empty());
+    assert_eq!(
+        app.status_notice.as_deref(),
+        Some("Cleared session & transcript")
+    );
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::ResetThreadSession {
+            thread_id: "t-1".to_string(),
+        })
+    );
+
+    // /:clear and sidebar :clear also work
+    app.active_transcript_md = "again".to_string();
+    app.submit_composer_prompt("/:clear");
+    assert!(app.active_transcript_md.is_empty());
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::ResetThreadSession {
+            thread_id: "t-1".to_string(),
+        })
+    );
+
+    app.execute_sidebar_command("clear");
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::ResetThreadSession {
+            thread_id: "t-1".to_string(),
+        })
+    );
+
+    // Group & Terminal reject /clear
+    app.switch_thread("g-1");
+    app.pending_actions.clear();
+    app.submit_composer_prompt("/:clear");
+    assert!(app.pending_actions.is_empty());
+
+    app.switch_thread("term-1");
+    app.pending_actions.clear();
+    app.execute_sidebar_command("clear");
+    assert!(app.pending_actions.is_empty());
+
+    // /:cd blank shows usage, /:cd <path> queues SetThreadCwd, /:cd ~/sub expands ~
+    app.switch_thread("t-1");
+    app.pending_actions.clear();
+    app.submit_composer_prompt("/:cd");
+    assert!(app.pending_actions.is_empty());
+    assert!(app
+        .status_notice
+        .as_deref()
+        .is_some_and(|s| s.contains("Usage: /:cd")));
+
+    app.submit_composer_prompt("/:cd \"/tmp/my work\"");
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SetThreadCwd {
+            thread_id: "t-1".to_string(),
+            path: "/tmp/my work".to_string(),
+        })
+    );
+
+    app.execute_sidebar_command("cd ~/projects");
+    match app.pending_actions.pop_front() {
+        Some(AppAction::SetThreadCwd { thread_id, path }) => {
+            assert_eq!(thread_id, "t-1");
+            assert!(
+                !path.starts_with('~') || std::env::var_os("HOME").is_none(),
+                "expected ~ expansion when HOME is set, got {path}"
+            );
+            assert!(path.ends_with("projects"), "got {path}");
+        }
+        other => panic!("expected SetThreadCwd, got {other:?}"),
+    }
+
+    // Group rejects /:cd
+    app.switch_thread("g-1");
+    app.pending_actions.clear();
+    app.submit_composer_prompt("/:cd /tmp");
+    assert!(app.pending_actions.is_empty());
+}
+
+#[test]
+fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
+    let mut app = App::new();
+    app.active_thread_id = "t-1".to_string();
+    app.thread_commands.insert(
+        "t-1".to_string(),
+        vec![
+            AgentSlashCommand {
+                name: "/compact".to_string(),
+                description: "Compact context".to_string(),
+            },
+            AgentSlashCommand {
+                name: "review".to_string(),
+                description: "Review diff".to_string(),
+            },
+        ],
+    );
+    app.set_focus(FocusedPane::Composer);
+
+    // Typing /:th suggests /:theme
+    type_str(&mut app, "/:th");
+    let matches: Vec<String> = app
+        .composer_completion
+        .as_ref()
+        .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
+        .unwrap_or_default();
+    assert!(matches.contains(&"/:theme".to_string()), "{matches:?}");
+    assert!(!matches.contains(&"/compact".to_string()), "{matches:?}");
+
+    // Typing /:cl suggests /:clear
+    app.input_buffer.clear();
+    app.cursor_position = 0;
+    type_str(&mut app, "/:cl");
+    let cl_matches: Vec<String> = app
+        .composer_completion
+        .as_ref()
+        .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
+        .unwrap_or_default();
+    assert_eq!(cl_matches, vec!["/:clear".to_string()]);
+
+    // Typing /:cd? -> /:c suggests /:cd, /:clear, /:colors, etc.
+    app.input_buffer.clear();
+    app.cursor_position = 0;
+    type_str(&mut app, "/:c");
+    let c_colon_matches: Vec<String> = app
+        .composer_completion
+        .as_ref()
+        .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
+        .unwrap_or_default();
+    assert!(c_colon_matches.contains(&"/:cd".to_string()), "{c_colon_matches:?}");
+    assert!(
+        c_colon_matches.contains(&"/:clear".to_string()),
+        "{c_colon_matches:?}"
+    );
+
+    // Typing /c (without :) suggests ONLY /clear + advertised ACP commands (/compact), NOT Grein's /colors or /copy
+    app.input_buffer.clear();
+    app.cursor_position = 0;
+    type_str(&mut app, "/c");
+    let slash_c_matches: Vec<String> = app
+        .composer_completion
+        .as_ref()
+        .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
+        .unwrap_or_default();
+    assert!(
+        slash_c_matches.contains(&"/clear".to_string()),
+        "{slash_c_matches:?}"
+    );
+    assert!(
+        slash_c_matches.contains(&"/compact".to_string()),
+        "{slash_c_matches:?}"
+    );
+    assert!(
+        !slash_c_matches.contains(&"/colors".to_string()),
+        "{slash_c_matches:?}"
+    );
+    assert!(
+        !slash_c_matches.contains(&"/copy".to_string()),
+        "{slash_c_matches:?}"
+    );
+
+    // Typing /r suggests /review (ACP advertised)
+    app.input_buffer.clear();
+    app.cursor_position = 0;
+    type_str(&mut app, "/r");
+    let slash_r_matches: Vec<String> = app
+        .composer_completion
+        .as_ref()
+        .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
+        .unwrap_or_default();
+    assert_eq!(slash_r_matches, vec!["/review".to_string()]);
+}
+
+#[test]
+fn clipboard_image_paste_super_v_ctrl_v_empty_paste_backspace_and_submit() {
+    let png_att = ImageAttachment {
+        mime_type: "image/png".to_string(),
+        data_base64: "A".repeat(4 * 1024 * 4 / 3),
+        label: Some("clipboard.png".to_string()),
+    };
+    let jpg_att = ImageAttachment {
+        mime_type: "image/jpeg".to_string(),
+        data_base64: "B".repeat(10 * 1024 * 4 / 3),
+        label: None,
+    };
+
+    // 1. Ctrl+V when read_clipboard returns empty string attaches image
+    let mut app = App::with_services(
+        TuiServices::default().with_clipboard(Arc::new(MockImageClipboard::with_image(png_att.clone()))),
+    );
+    app.set_focus(FocusedPane::Composer);
+    assert!(app.handle_key_event(ctrl('v')));
+    assert_eq!(app.pending_attachments, vec![png_att.clone()]);
+    assert!(app
+        .status_notice
+        .as_deref()
+        .is_some_and(|s| s.contains("Attached image/png (4 KB)")));
+
+    // 2. SUPER+v when read_clipboard errors falls back to read_image; SUPER+x stays ignored
+    app.services = TuiServices::default().with_clipboard(Arc::new(
+        MockImageClipboard::with_text_err_and_image(jpg_att.clone()),
+    ));
+    assert!(!app.handle_key_event(super_key('x')));
+    assert!(app.handle_key_event(super_key('v')));
+    assert_eq!(app.pending_attachments.len(), 2);
+    assert_eq!(app.pending_attachments[1], jpg_att);
+
+    // 3. Backspace on empty input_buffer pops last attachment
+    assert!(app.handle_key_event(key(KeyCode::Backspace)));
+    assert_eq!(app.pending_attachments, vec![png_att.clone()]);
+
+    // 4. Empty bracketed paste Event::Paste("") triggers image paste too
+    app.services = TuiServices::default()
+        .with_clipboard(Arc::new(MockImageClipboard::with_image(jpg_att.clone())));
+    handle_event(&mut app, Event::Paste(String::new())).unwrap();
+    assert_eq!(app.pending_attachments.len(), 2);
+
+    // 5. Normal text paste via SUPER+v inserts text instead of touching image
+    app.services = TuiServices::default()
+        .with_clipboard(Arc::new(MockImageClipboard::with_text("describe this")));
+    assert!(app.handle_key_event(super_key('V')));
+    assert_eq!(app.composer_input(), "describe this");
+    assert_eq!(app.pending_attachments.len(), 2);
+
+    // 6. Enter submits SendPromptWithAttachments with prompt + attachments
+    app.pending_actions.clear();
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
+    let expected_tid = app.active_thread_id().to_string();
+    assert!(app.composer_input().is_empty());
+    assert!(app.pending_attachments.is_empty());
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SendPromptWithAttachments {
+            thread_id: expected_tid.clone(),
+            prompt: "describe this".to_string(),
+            attachments: vec![png_att.clone(), jpg_att.clone()],
+        })
+    );
+
+    // 7. Enter on empty input_buffer with attachment still submits SendPromptWithAttachments
+    app.pending_attachments.push(png_att.clone());
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
+    assert!(app.pending_attachments.is_empty());
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SendPromptWithAttachments {
+            thread_id: expected_tid,
+            prompt: String::new(),
+            attachments: vec![png_att],
+        })
+    );
+}
+
+#[tokio::test]
+async fn runner_dispatches_clear_cd_and_image_attachments_end_to_end() {
+    let engine = Arc::new(RecordingEngine::new("/tmp/start"));
+    let calls = Arc::clone(&engine.calls);
+
+    let png_att = ImageAttachment {
+        mime_type: "image/png".to_string(),
+        data_base64: "iVBORw0KGgo=".to_string(),
+        label: None,
+    };
+    let app = App::with_services(
+        TuiServices::default().with_clipboard(Arc::new(MockImageClipboard::with_image(png_att.clone()))),
+    );
+    let (key_tx, key_rx) = mpsc::unbounded_channel();
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).unwrap();
+
+    let runner = tokio::spawn({
+        let engine = Arc::clone(&engine) as Arc<dyn TuiEnginePort>;
+        async move { run_with_engine_events(&mut terminal, app, engine, key_rx).await }
+    });
+
+    // Attach image via Ctrl+V, type prompt, submit
+    key_tx.send(Event::Key(ctrl('v'))).unwrap();
+    for ch in "inspect".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
+
+    // Change directory via /:cd
+    for ch in "/:cd /tmp/next-dir".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
+
+    // Clear session via /clear
+    for ch in "/clear".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
+
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    // Quit via /:quit
+    for ch in "/:quit".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
+
+    runner.await.unwrap().unwrap();
+
+    let guard = calls.lock().unwrap();
+    assert_eq!(guard.attachment_turns.len(), 1);
+    assert_eq!(guard.attachment_turns[0].0, "t-1");
+    assert_eq!(guard.attachment_turns[0].1, "inspect");
+    assert_eq!(guard.attachment_turns[0].2, vec![png_att]);
+    assert_eq!(
+        guard.cwd_calls,
+        vec![("t-1".to_string(), "/tmp/next-dir".to_string())]
+    );
+    assert_eq!(guard.reset_calls, vec!["t-1".to_string()]);
+    assert!(guard.prompts.is_empty());
+}

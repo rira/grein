@@ -281,7 +281,7 @@ fn test_branch_deletion_key_command_and_sole_thread_guard() {
     // Sole-thread guard via /delete in Composer
     app.status_notice = None;
     app.set_focus(FocusedPane::Composer);
-    app.submit_composer_prompt("/delete");
+    app.submit_composer_prompt("/:delete");
     assert!(app.pending_actions.is_empty());
     assert!(app.status_notice.is_some());
 
@@ -327,19 +327,19 @@ fn test_branch_deletion_key_command_and_sole_thread_guard() {
     );
 
     app.set_focus(FocusedPane::Composer);
-    app.submit_composer_prompt("/delete");
+    app.submit_composer_prompt("/:delete");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::DeleteThread("t-2".to_string()))
     );
 
-    app.submit_composer_prompt("/close");
+    app.submit_composer_prompt("/:close");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::DeleteThread("t-2".to_string()))
     );
 
-    app.submit_composer_prompt("/grein alt-idea");
+    app.submit_composer_prompt("/:grein alt-idea");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::ForkBranch {
@@ -456,7 +456,7 @@ async fn test_engine_port_delete_thread_and_thread_metadata_roundtrip() {
     });
 
     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
-    for ch in "/delete".chars() {
+    for ch in "/:delete".chars() {
         key_tx
             .send(Event::Key(KeyEvent::new(
                 KeyCode::Char(ch),
@@ -801,7 +801,7 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     app.cursor_position = 0;
 
     // Submit /? in Composer -> opens modal
-    app.submit_composer_prompt("/?");
+    app.submit_composer_prompt("/:? ");
     assert!(app.show_help_modal);
 
     // Render modal and check 2-mode keybind contents
@@ -835,13 +835,13 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     app.cursor_position = 0;
 
     // Submit /? and /help in Composer -> opens modal; dismiss with q, ?, Enter
-    app.submit_composer_prompt("/?");
+    app.submit_composer_prompt("/:? ");
     assert!(app.show_help_modal);
     app.handle_key_event(key(KeyCode::Char('q')));
     assert!(!app.show_help_modal);
     assert!(!app.should_quit());
 
-    app.submit_composer_prompt("/help");
+    app.submit_composer_prompt("/:help");
     assert!(app.show_help_modal);
     app.handle_key_event(key(KeyCode::Char('?')));
     assert!(!app.show_help_modal);
@@ -1190,7 +1190,7 @@ fn test_root_create_rename_and_global_alt_n_alt_r_f2_shortcuts() {
 
     // /root and /new in Composer
     app.set_focus(FocusedPane::Composer);
-    app.submit_composer_prompt("/root Fresh Trunk");
+    app.submit_composer_prompt("/:root Fresh Trunk");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateRoot {
@@ -1198,7 +1198,7 @@ fn test_root_create_rename_and_global_alt_n_alt_r_f2_shortcuts() {
             cwd: None,
         })
     );
-    app.submit_composer_prompt("/new");
+    app.submit_composer_prompt("/:new");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateRoot {
@@ -1234,7 +1234,7 @@ fn test_root_create_rename_and_global_alt_n_alt_r_f2_shortcuts() {
     assert_eq!(app.composer_input(), "");
 
     // Empty /rename sets usage status_notice without emitting RenameThread
-    app.submit_composer_prompt("/rename   ");
+    app.submit_composer_prompt("/:rename   ");
     assert!(app.pending_actions.is_empty());
     assert_eq!(
         app.status_notice.as_deref(),
@@ -1266,7 +1266,7 @@ fn test_root_create_rename_and_global_alt_n_alt_r_f2_shortcuts() {
 
     // '/rename' command in Composer still renames active_thread_id (t-main)
     app.set_focus(FocusedPane::Composer);
-    app.submit_composer_prompt("/rename Main Renamed");
+    app.submit_composer_prompt("/:rename Main Renamed");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::RenameThread {
@@ -1337,7 +1337,7 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
 
     // /join with summary and /merge without summary on child thread
     app.set_focus(FocusedPane::Composer);
-    app.submit_composer_prompt("/join JWT check works");
+    app.submit_composer_prompt("/:join JWT check works");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::MergeBranch {
@@ -1346,7 +1346,7 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
             summary: Some("JWT check works".to_string()),
         })
     );
-    app.submit_composer_prompt("/merge");
+    app.submit_composer_prompt("/:merge");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::MergeBranch {

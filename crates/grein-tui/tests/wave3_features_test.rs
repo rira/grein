@@ -352,7 +352,7 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     type_str(&mut app, "Imple");
     assert!(app.composer_completion.is_none());
 
-    app.submit_composer_prompt("/autocomplete on");
+    app.submit_composer_prompt("/:autocomplete on");
     assert!(app.composer_autocomplete_enabled);
     assert_eq!(
         app.pending_actions.pop_front(),

@@ -299,7 +299,7 @@ fn test_theme_presets_overrides_export_and_live_preview_picker() {
     assert_eq!(app.theme_preset, ThemePreset::Nord);
     assert_eq!(app.theme_palette, orig_palette);
 
-    app.submit_composer_prompt("/theme");
+    app.submit_composer_prompt("/:theme");
     assert!(app.theme_picker.is_some());
     app.handle_key_event(key(KeyCode::Down)); // Nord -> Ansi
     assert_eq!(app.theme_preset, ThemePreset::Ansi);
@@ -367,7 +367,7 @@ fn test_custom_keymap_bind_unbind_conflict_and_help_sync() {
     // Unbind resets to default (empty for jump_terminal) and emits RemoveKeybindingPreference
     app.show_help_modal = false;
     app.pending_actions.clear();
-    app.submit_composer_prompt("/unbind jump_terminal");
+    app.submit_composer_prompt("/:unbind jump_terminal");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::RemoveKeybindingPreference {
@@ -458,7 +458,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
     let dyn_w = compute_sidebar_width(&app, 100);
     assert!((18..=32).contains(&dyn_w), "dyn_w={dyn_w}");
 
-    app.submit_composer_prompt("/sidebar fixed 24");
+    app.submit_composer_prompt("/:sidebar fixed 24");
     assert_eq!(app.sidebar_layout.mode, SidebarMode::Fixed);
     assert_eq!(compute_sidebar_width(&app, 100), 24);
     assert!(app.pending_actions.iter().any(|a| matches!(

@@ -169,31 +169,31 @@ fn test_composer_agent_autocomplete_and_direct_sibling_spawn() {
     let mut app = setup_tree_app();
     app.set_focus(FocusedPane::Composer);
 
-    // /a ranks /agent high, /ag uniquely completes /agent
-    type_str(&mut app, "/a");
+    // /:a ranks /:agent high, /:ag uniquely completes /:agent
+    type_str(&mut app, "/:a");
     let first_match = app
         .composer_completion
         .as_ref()
         .and_then(|ac| ac.active())
         .map(|s| s.full_text.as_str());
-    assert_eq!(first_match, Some("/agent"));
+    assert_eq!(first_match, Some("/:agent"));
 
     type_str(&mut app, "g");
-    let ac = app.composer_completion.as_ref().expect("/ag completion");
+    let ac = app.composer_completion.as_ref().expect("/:ag completion");
     assert_eq!(ac.matches.len(), 1);
-    assert_eq!(ac.active().unwrap().full_text, "/agent");
+    assert_eq!(ac.active().unwrap().full_text, "/:agent");
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.composer_input(), "/agent");
+    assert_eq!(app.composer_input(), "/:agent");
 
-    // Bare /agent opens AgentPickerModal
+    // Bare /:agent opens AgentPickerModal
     app.handle_key_event(key(KeyCode::Enter));
     assert!(app.agent_picker.is_some());
     app.handle_key_event(key(KeyCode::Esc));
     assert!(app.agent_picker.is_none());
 
-    // /agent <provider> [title] at depth >= 1 spawns sibling under same parent & inherited cwd
+    // /:agent <provider> [title] at depth >= 1 spawns sibling under same parent & inherited cwd
     app.pending_actions.clear();
-    app.submit_composer_prompt("/agent BETA Fix auth flow");
+    app.submit_composer_prompt("/:agent BETA Fix auth flow");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateAgentThread {
@@ -207,7 +207,7 @@ fn test_composer_agent_autocomplete_and_direct_sibling_spawn() {
     // /agent matching by display_name on depth-0 root yields parent_thread_id: None
     app.switch_thread("t-root");
     app.pending_actions.clear();
-    app.submit_composer_prompt("/agent Beta Code Root sibling");
+    app.submit_composer_prompt("/:agent Beta Code Root sibling");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateAgentThread {
@@ -219,7 +219,7 @@ fn test_composer_agent_autocomplete_and_direct_sibling_spawn() {
     );
 
     // /agent on unavailable provider blocks spawn and shows install_hint
-    app.submit_composer_prompt("/agent gamma Should fail");
+    app.submit_composer_prompt("/:agent gamma Should fail");
     assert!(app.pending_actions.is_empty());
     let notice = app.status_notice.as_deref().unwrap_or("");
     assert!(
@@ -712,8 +712,8 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
     }
     assert_eq!(*engine.list_calls.lock().unwrap(), 1);
 
-    // 1. Open /agent in Composer, move to Beta, press 'd' (persist default via TuiServices::preferences + refresh), then Enter (spawn sibling)
-    for ch in "/agent".chars() {
+    // 1. Open /:agent in Composer, move to Beta, press 'd' (persist default via TuiServices::preferences + refresh), then Enter (spawn sibling)
+    for ch in "/:agent".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
@@ -738,8 +738,8 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
     }
     tokio::time::sleep(Duration::from_millis(40)).await;
 
-    // 2. Now on t-sibling in Composer (WRITE · AGENT), open /agent and switch provider via 's' to alpha
-    for ch in "/agent".chars() {
+    // 2. Now on t-sibling in Composer (WRITE · AGENT), open /:agent and switch provider via 's' to alpha
+    for ch in "/:agent".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();

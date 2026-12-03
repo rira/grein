@@ -5,53 +5,67 @@ use crate::autocomplete::{
 use super::editing::clamp_char_boundary;
 use super::types::{App, AppAction, FocusedPane};
 
-const STATIC_SLASH_COMMANDS: &[&str] = &[
-    "/theme",
-    "/colors",
-    "/color",
-    "/settings",
-    "/setting",
-    "/agent",
-    "/sidebar",
-    "/keymap",
-    "/bind",
-    "/unbind",
-    "/keybinds",
-    "/zoom",
-    "/help",
-    "/quit",
-    "/root",
-    "/group",
-    "/folder",
-    "/fork",
-    "/rename",
-    "/join",
-    "/delete",
-    "/term",
-    "/usage",
-    "/context",
-    "/worktree",
-    "/wt",
-    "/worktrees",
-    "/prune",
-    "/autocomplete",
-    "/model",
-    "/mode",
-    "/thinking",
-    "/commands",
-    "/copy",
+const STATIC_GREIN_COMMANDS: &[&str] = &[
+    "theme",
+    "colors",
+    "color",
+    "settings",
+    "setting",
+    "clear",
+    "cd",
+    "agent",
+    "sidebar",
+    "keymap",
+    "bind",
+    "unbind",
+    "keybinds",
+    "zoom",
+    "help",
+    "quit",
+    "root",
+    "new",
+    "group",
+    "folder",
+    "fork",
+    "rename",
+    "join",
+    "delete",
+    "term",
+    "usage",
+    "context",
+    "worktree",
+    "wt",
+    "worktrees",
+    "prune",
+    "autocomplete",
+    "model",
+    "mode",
+    "thinking",
+    "commands",
+    "copy",
 ];
 
 impl App {
     pub(crate) fn build_autocomplete_context(&self) -> AutocompleteContext {
-        let mut slash_commands: Vec<String> = STATIC_SLASH_COMMANDS
-            .iter()
-            .map(|&s| s.to_string())
-            .collect();
-        if let Some(cmds) = self.thread_commands.get(&self.active_thread_id) {
-            for cmd in cmds {
-                if !cmd.name.trim().is_empty() {
-                    slash_commands.push(cmd.name.clone());
+        let mut slash_commands: Vec<String> = Vec::new();
+        let trimmed_input = self.input_buffer.trim_start();
+        if trimmed_input.starts_with("/:") {
+            slash_commands.extend(STATIC_GREIN_COMMANDS.iter().map(|&s| format!("/:{s}")));
+        } else {
+            slash_commands.push("/clear".to_string());
+            if let Some(cmds) = self.thread_commands.get(&self.active_thread_id) {
+                for cmd in cmds {
+                    let name = cmd.name.trim();
+                    if !name.is_empty() {
+                        let normalized = if name.starts_with('/') {
+                            name.to_string()
+                        } else {
+                            format!("/{name}")
+                        };
+                        if !slash_commands.iter().any(|existing| existing == &normalized) {
+                            slash_commands.push(normalized);
+                        }
+                    }
                 }
             }
         }

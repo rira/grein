@@ -727,7 +727,7 @@ async fn test_send_turn_shell_fork_and_create_root_failures_recover_cleanly() {
     engine.state.lock().unwrap().fail_fork_branch = true;
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/branch broken-fork");
+    submit_line(&key_tx, "/:branch broken-fork");
     wait_for("fork_branch called", || engine.has_call("fork_branch:t-1:")).await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(screen.contains("Error: fork_branch boom"), "{screen}");
@@ -738,7 +738,7 @@ async fn test_send_turn_shell_fork_and_create_root_failures_recover_cleanly() {
     engine.state.lock().unwrap().fail_create_root = true;
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/new broken-root");
+    submit_line(&key_tx, "/:new broken-root");
     wait_for("create_root called", || engine.has_call("create_root:")).await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(screen.contains("Error: create_root boom"), "{screen}");
@@ -831,7 +831,7 @@ async fn test_merge_failure_aborts_and_merge_fallback_completes_when_event_omitt
     wait_subscribed(&abort_engine).await;
     wait_for("metadata loaded", || abort_engine.has_call("thread_metadata")).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
-    submit_line(&key_tx_a, "/join abort only");
+    submit_line(&key_tx_a, "/:join abort only");
     wait_for("merge attempt", || {
         abort_engine.call_count("merge_thread_with_summary:") >= 1
     })
@@ -849,7 +849,7 @@ async fn test_merge_failure_aborts_and_merge_fallback_completes_when_event_omitt
     tokio::time::sleep(Duration::from_millis(30)).await;
 
     // Step 1: Failing merge triggers MergeAborted + err_rx without marking [joined]
-    submit_line(&key_tx, "/join abort test");
+    submit_line(&key_tx, "/:join abort test");
     wait_for("merge attempt 1", || {
         engine.call_count("merge_thread_with_summary:") >= 1
     })
@@ -863,7 +863,7 @@ async fn test_merge_failure_aborts_and_merge_fallback_completes_when_event_omitt
         // Clear post-merge metadata response so only MergeFallback can mark [joined].
         g.metadata.clear();
     }
-    submit_line(&key_tx, "/join fallback summary");
+    submit_line(&key_tx, "/:join fallback summary");
     wait_for("merge attempt 2", || {
         engine.call_count("merge_thread_with_summary:") >= 2
     })
@@ -965,7 +965,7 @@ async fn test_cancel_turn_permission_delete_and_rename_failures() {
     engine.state.lock().unwrap().fail_delete_thread = true;
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/delete t-2");
+    submit_line(&key_tx, "/:delete t-2");
     wait_for("delete_thread called", || engine.has_call("delete_thread:t-2")).await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(screen.contains("Error: delete boom"), "{screen}");
@@ -976,7 +976,7 @@ async fn test_cancel_turn_permission_delete_and_rename_failures() {
     engine.state.lock().unwrap().fail_rename_thread = true;
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/rename RejectedName");
+    submit_line(&key_tx, "/:rename RejectedName");
     wait_for("rename_thread called", || {
         engine.has_call("rename_thread:t-1:RejectedName")
     })
@@ -990,9 +990,9 @@ async fn test_cancel_turn_permission_delete_and_rename_failures() {
 async fn test_agent_options_failures_query_resolution_and_empty_config_applied_fallback() {
     // 1. agent_options failures across picker, query, and commands modes
     for (cmd, expected_notice) in [
-        ("/model", "Failed to load options: agent_options boom"),
-        ("/model gpt", "Failed to load options: agent_options boom"),
-        ("/commands", "Failed to load commands: agent_options boom"),
+        ("/:model", "Failed to load options: agent_options boom"),
+        ("/:model gpt", "Failed to load options: agent_options boom"),
+        ("/:commands", "Failed to load commands: agent_options boom"),
     ] {
         let engine = FailingMockEngine::with_session(single_thread_session("t-1", "Main"));
         engine.state.lock().unwrap().fail_agent_options = true;
@@ -1035,7 +1035,7 @@ async fn test_agent_options_failures_query_resolution_and_empty_config_applied_f
     };
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/model zzz-no-match");
+    submit_line(&key_tx, "/:model zzz-no-match");
     wait_for("agent_options called for no-match", || {
         engine.has_call("agent_options:t-1")
     })
@@ -1055,7 +1055,7 @@ async fn test_agent_options_failures_query_resolution_and_empty_config_applied_f
     };
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/thinking high");
+    submit_line(&key_tx, "/:thinking high");
     wait_for("agent_options called for not-exposed", || {
         engine.has_call("agent_options:t-1")
     })
@@ -1087,7 +1087,7 @@ async fn test_agent_options_failures_query_resolution_and_empty_config_applied_f
     }
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/model custom-freeform");
+    submit_line(&key_tx, "/:model custom-freeform");
     wait_for("set_agent_config called for freeform", || {
         engine.has_call("set_agent_config:t-1:model:custom-freeform:false")
     })
@@ -1115,7 +1115,7 @@ async fn test_agent_options_failures_query_resolution_and_empty_config_applied_f
     }
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/model default claude-sonnet");
+    submit_line(&key_tx, "/:model default claude-sonnet");
     wait_for("set_agent_config called for fallback", || {
         engine.has_call("set_agent_config:t-1:model:claude-sonnet:true")
     })
@@ -1138,7 +1138,7 @@ async fn test_pty_write_resize_snapshot_scroll_restart_and_create_terminal_failu
     engine.state.lock().unwrap().fail_create_terminal = true;
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/term");
+    submit_line(&key_tx, "/:term");
     wait_for("create_terminal called", || engine.has_call("create_terminal:")).await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
@@ -1319,7 +1319,7 @@ async fn test_worktree_dispatch_failures_and_list_recovery() {
     engine.state.lock().unwrap().fail_ensure_thread_worktree = true;
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/worktree");
+    submit_line(&key_tx, "/:worktree");
     wait_for("ensure_thread_worktree called", || {
         engine.has_call("ensure_thread_worktree:t-1")
     })
@@ -1388,7 +1388,7 @@ async fn test_worktree_dispatch_failures_and_list_recovery() {
     engine.state.lock().unwrap().fail_prune_worktrees = true;
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/prune");
+    submit_line(&key_tx, "/:prune");
     wait_for("prune_worktrees called", || engine.has_call("prune_worktrees")).await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
@@ -1466,19 +1466,19 @@ async fn test_fetch_autocomplete_context_failures_degrade_gracefully() {
 #[tokio::test]
 async fn test_preference_save_and_remove_failures_surface_status_notices() {
     let cases = [
-        ("/theme dracula", "save_theme:dracula", "Save theme failed: save_theme boom"),
+        ("/:theme dracula", "save_theme:dracula", "Save theme failed: save_theme boom"),
         (
-            "/bind help F1",
+            "/:bind help F1",
             "save_keybinding:help:f1",
             "Save keybinding failed: save_keybinding boom",
         ),
         (
-            "/unbind help",
+            "/:unbind help",
             "remove_keybinding:help",
             "Remove keybinding failed: remove_keybinding boom",
         ),
         (
-            "/autocomplete off",
+            "/:autocomplete off",
             "save_ui:composer_autocomplete:off",
             "Save UI preference failed: save_ui boom",
         ),
@@ -1776,7 +1776,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
     };
     let (key_tx, handle) = spawn_runner(&engine, 140, 28);
     wait_subscribed(&engine).await;
-    submit_line(&key_tx, "/model");
+    submit_line(&key_tx, "/:model");
     wait_for("agent_options for modal", || {
         engine.has_call("agent_options:t-2")
     })

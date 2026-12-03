@@ -512,7 +512,7 @@ async fn test_e2e_run_with_engine_full_interactive_workflow() {
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     tokio::time::sleep(Duration::from_millis(40)).await;
 
-    send_text(&key_tx, "/branch bugfix");
+    send_text(&key_tx, "/:branch bugfix");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     wait_for("/branch bugfix created", || {
         engine.state.lock().unwrap().threads.len() == 3
@@ -777,7 +777,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     .unwrap();
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
-    app.input_buffer = "/branch bugfix".to_string();
+    app.input_buffer = "/:branch bugfix".to_string();
     app.cursor_position = app.input_buffer.len();
     handle_event(
         &mut app,
@@ -1304,9 +1304,9 @@ async fn test_e2e_fork_grein_close_delete_tree_x_d_and_sole_thread_guard() {
     .await;
 
     // 1. Sole-thread guard refuses /close and /delete in Composer
-    send_text(&key_tx, "/close");
+    send_text(&key_tx, "/:close");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
-    send_text(&key_tx, "/delete");
+    send_text(&key_tx, "/:delete");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     tokio::time::sleep(Duration::from_millis(40)).await;
     assert!(engine.deleted_threads().is_empty());
@@ -1314,10 +1314,10 @@ async fn test_e2e_fork_grein_close_delete_tree_x_d_and_sole_thread_guard() {
 
     // 2. Create 4 forks via /grein, /fork, /branch
     for (cmd, expected_count) in [
-        ("/grein idea-a", 2usize),
-        ("/grein idea-b", 3usize),
-        ("/fork idea-c", 4usize),
-        ("/branch idea-d", 5usize),
+        ("/:grein idea-a", 2usize),
+        ("/:grein idea-b", 3usize),
+        ("/:fork idea-c", 4usize),
+        ("/:branch idea-d", 5usize),
     ] {
         send_text(&key_tx, cmd);
         send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
@@ -1326,7 +1326,7 @@ async fn test_e2e_fork_grein_close_delete_tree_x_d_and_sole_thread_guard() {
     }
 
     // 3. Close/delete forks via Composer /close and /delete
-    send_text(&key_tx, "/close");
+    send_text(&key_tx, "/:close");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     wait_for("/close deleted t-branch-4", || {
         engine.deleted_threads().contains(&"t-branch-4".to_string())
@@ -1334,7 +1334,7 @@ async fn test_e2e_fork_grein_close_delete_tree_x_d_and_sole_thread_guard() {
     .await;
     tokio::time::sleep(Duration::from_millis(40)).await;
 
-    send_text(&key_tx, "/delete");
+    send_text(&key_tx, "/:delete");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     wait_for("/delete deleted t-branch-3", || {
         engine.deleted_threads().contains(&"t-branch-3".to_string())
@@ -1363,7 +1363,7 @@ async fn test_e2e_fork_grein_close_delete_tree_x_d_and_sole_thread_guard() {
     // 5. Sole-thread guard on remaining Main context via Tree 'd' and Composer /close
     send_key(&key_tx, KeyCode::Char('d'), KeyModifiers::NONE);
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
-    send_text(&key_tx, "/close");
+    send_text(&key_tx, "/:close");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     tokio::time::sleep(Duration::from_millis(70)).await;
 
@@ -1420,7 +1420,7 @@ async fn test_e2e_transcript_fork_banner_on_branch_vs_omitted_on_root() {
     wait_for("root turn completed", || engine.completed_turns_count() >= 1).await;
     tokio::time::sleep(Duration::from_millis(40)).await;
 
-    send_text(&key_tx_a, "/grein experiment");
+    send_text(&key_tx_a, "/:grein experiment");
     send_key(&key_tx_a, KeyCode::Enter, KeyModifiers::NONE);
     wait_for("fork created", || engine.threads_count() == 2).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1682,7 +1682,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
 #[tokio::test]
 async fn test_e2e_minimal_composer_and_help_modal_triggers_dismissal() {
     // 1. /?, /help in Composer and '?' in MANAGE open centered Help modal & Composer bottom border stays minimal
-    for trigger in ["manage?", "/?", "/help"] {
+    for trigger in ["manage?", "/:?", "/:help"] {
         let engine = MockLiveEngine::new_with_trunk("t-trunk", "Main");
         let engine_dyn: Arc<dyn TuiEnginePort> = engine.clone();
         let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
@@ -1778,18 +1778,18 @@ async fn test_e2e_minimal_composer_and_help_modal_triggers_dismissal() {
     })
     .await;
 
-    // Open with '/?', dismiss with 'q' without quitting
-    send_text(&key_tx, "/?");
+    // Open with '/:?', dismiss with 'q' without quitting
+    send_text(&key_tx, "/:?");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     send_key(&key_tx, KeyCode::Char('q'), KeyModifiers::NONE);
 
-    // Open with '/help', dismiss with '?'
-    send_text(&key_tx, "/help");
+    // Open with '/:help', dismiss with '?'
+    send_text(&key_tx, "/:help");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     send_key(&key_tx, KeyCode::Char('?'), KeyModifiers::NONE);
 
-    // Open with '/help', dismiss with Enter
-    send_text(&key_tx, "/help");
+    // Open with '/:help', dismiss with Enter
+    send_text(&key_tx, "/:help");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
 
@@ -1939,7 +1939,7 @@ async fn test_e2e_optimistic_fork_nesting_startup_subscription_order_and_metadat
     }
 
     // Fork a branch while second thread_metadata() call is still blocked on Notify
-    send_text(&key_tx, "/branch opt-child");
+    send_text(&key_tx, "/:branch opt-child");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     tokio::time::sleep(Duration::from_millis(60)).await;
 
@@ -1996,7 +1996,7 @@ async fn test_e2e_root_create_rename_shortcuts_and_join_workflow() {
     .await;
 
     // 1. Fork child from Main and rename it inline in MANAGE (Ctrl+G -> 'r')
-    send_text(&key_tx, "/branch temp-name");
+    send_text(&key_tx, "/:branch temp-name");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     wait_for("child forked", || engine.threads_count() == 2).await;
     tokio::time::sleep(Duration::from_millis(40)).await;
@@ -2019,7 +2019,7 @@ async fn test_e2e_root_create_rename_shortcuts_and_join_workflow() {
 
     // 2. Join child into Main via MANAGE 'm' or /join with summary
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
-    send_text(&key_tx, "/join Token rotation verified");
+    send_text(&key_tx, "/:join Token rotation verified");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     wait_for("child marked merged", || {
         engine
@@ -2277,7 +2277,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
     send_key(&key_tx, KeyCode::Char('g'), KeyModifiers::CONTROL);
     send_key(&key_tx, KeyCode::Char('m'), KeyModifiers::NONE);
     send_key(&key_tx, KeyCode::Esc, KeyModifiers::NONE);
-    send_text(&key_tx, "/join");
+    send_text(&key_tx, "/:join");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
 
     // 5. Enter Tree, preview b1, scroll preview transcript to top via Ctrl+B / Ctrl+U steps so line 01 renders

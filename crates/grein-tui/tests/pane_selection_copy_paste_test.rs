@@ -915,7 +915,7 @@ fn test_app_with_services_injected_clipboard_copy_ctrl_v_and_middle_click_withou
     app.select_active_thread_in_tree();
 
     // 1. Copy via /copy routes through injected ClipboardPort
-    app.submit_composer_prompt("/copy");
+    app.submit_composer_prompt("/:copy");
     assert_eq!(clip.copied(), vec!["reply payload".to_string()]);
     assert_eq!(app.last_copied_text.as_deref(), Some("reply payload"));
     assert_eq!(
@@ -1030,7 +1030,7 @@ async fn test_run_with_engine_events_and_services_injects_clipboard_port() {
     }
 
     let clip = Arc::new(InjectedTestClipboard::new(
-        Ok("/copy"),
+        Ok("/:copy"),
         Ok("unused-primary"),
     ));
     let services = TuiServices::default().with_clipboard(clip.clone());

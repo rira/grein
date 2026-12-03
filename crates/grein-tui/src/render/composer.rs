@@ -429,6 +429,132 @@ pub(super) fn render_composer_ghost_suffix(
     f.buffer_mut().set_stringn(x, y, &clipped, remaining, style);
 }
 
+#[allow(dead_code)]
+pub(crate) fn short_image_mime_label(mime_type: &str) -> String {
+    let lower = mime_type.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "image/png" => "PNG".to_string(),
+        "image/jpeg" | "image/jpg" => "JPEG".to_string(),
+        "image/webp" => "WEBP".to_string(),
+        "image/gif" => "GIF".to_string(),
+        _ => lower
+            .strip_prefix("image/")
+            .unwrap_or(&lower)
+            .split(['+', ';'])
+            .next()
+            .unwrap_or("IMG")
+            .trim()
+            .to_ascii_uppercase(),
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn attachment_decoded_size_kb(att: &grein_core::ImageAttachment) -> usize {
+    let raw = att
+        .data_base64
+        .split_once(";base64,")
+        .map_or(att.data_base64.as_str(), |(_, b)| b)
+        .trim();
+    if raw.is_empty() {
+        return 0;
+    }
+    let padding = raw.bytes().rev().take(2).filter(|&b| b == b'=').count();
+    let decoded = (raw.len() * 3 / 4).saturating_sub(padding);
+    if decoded == 0 {
+        0
+    } else {
+        decoded.div_ceil(1024).max(1)
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn format_attachment_chip(
+    index_one_based: usize,
+    att: &grein_core::ImageAttachment,
+) -> String {
+    let mime = short_image_mime_label(&att.mime_type);
+    let kb = attachment_decoded_size_kb(att);
+    format!("[img {index_one_based} · {mime} · {kb}KB]")
+}
+
+#[allow(dead_code)]
+pub(crate) fn build_attachment_chips_line(
+    attachments: &[grein_core::ImageAttachment],
+    max_width: usize,
+    theme: &ThemePalette,
+) -> Option<Line<'static>> {
+    if attachments.is_empty() || max_width == 0 {
+        return None;
+    }
+    let mut chip_style = Style::default()
+        .fg(theme.accent)
+        .add_modifier(Modifier::BOLD);
+    if theme.selection_bg != Color::Reset {
+        chip_style = chip_style.bg(theme.selection_bg);
+    }
+    let sep_style = if theme.panel_bg != Color::Reset {
+        Style::default().fg(theme.muted).bg(theme.panel_bg)
+    } else {
+        Style::default().fg(theme.muted)
+    };
+
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut used = 0usize;
+    let total = attachments.len();
+
+    for (idx, att) in attachments.iter().enumerate() {
+        let chip = format_attachment_chip(idx + 1, att);
+        let chip_w: usize = chip.chars().map(char_display_width).sum();
+        let sep_w = usize::from(!spans.is_empty()) * 2;
+        if used + sep_w + chip_w <= max_width {
+            if !spans.is_empty() {
+                spans.push(Span::styled("  ", sep_style));
+                used += 2;
+            }
+            spans.push(Span::styled(chip, chip_style));
+            used += chip_w;
+        } else {
+            let remaining = total - idx;
+            let overflow = format!("+{remaining}");
+            let overflow_w: usize = overflow.chars().map(char_display_width).sum();
+            let overflow_sep = usize::from(!spans.is_empty());
+            if used + overflow_sep + overflow_w <= max_width {
+                if !spans.is_empty() {
+                    spans.push(Span::styled(" ", sep_style));
+                }
+                spans.push(Span::styled(overflow, sep_style));
+            } else if spans.is_empty() {
+                let clipped = clip_to_display_width(&chip, max_width);
+                if !clipped.is_empty() {
+                    spans.push(Span::styled(clipped, chip_style));
+                }
+            }
+            break;
+        }
+    }
+
+    (!spans.is_empty()).then(|| Line::from(spans))
+}
+
+#[allow(dead_code)]
+pub(crate) fn render_composer_attachment_chips(
+    f: &mut Frame,
+    inner_area: Rect,
+    attachments: &[grein_core::ImageAttachment],
+    theme: &ThemePalette,
+) -> u16 {
+    if inner_area.width == 0 || inner_area.height == 0 || attachments.is_empty() {
+        return 0;
+    }
+    let Some(line) = build_attachment_chips_line(attachments, inner_area.width as usize, theme)
+    else {
+        return 0;
+    };
+    let row_area = Rect::new(inner_area.x, inner_area.y, inner_area.width, 1);
+    f.render_widget(ratatui::widgets::Paragraph::new(line), row_area);
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,6 +606,63 @@ mod tests {
         assert_eq!(ansi_cell.fg, ansi.ghost_text);
         assert_eq!(ansi_cell.bg, Color::Reset);
         assert!(ansi_cell.modifier.contains(Modifier::ITALIC));
+    }
+
+    #[test]
+    fn test_attachment_chips_formatting_and_rendering() {
+        let png_b64 = "A".repeat(12 * 1024 * 4 / 3);
+        let jpg_b64 = "B".repeat(48 * 1024 * 4 / 3);
+        let attachments = vec![
+            grein_core::ImageAttachment {
+                mime_type: "image/png".to_string(),
+                data_base64: png_b64,
+                label: None,
+            },
+            grein_core::ImageAttachment {
+                mime_type: "image/jpeg".to_string(),
+                data_base64: jpg_b64,
+                label: None,
+            },
+        ];
+        assert_eq!(
+            format_attachment_chip(1, &attachments[0]),
+            "[img 1 · PNG · 12KB]"
+        );
+        assert_eq!(
+            format_attachment_chip(2, &attachments[1]),
+            "[img 2 · JPEG · 48KB]"
+        );
+
+        let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+        let backend = TestBackend::new(60, 3);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                let rows = render_composer_attachment_chips(
+                    f,
+                    Rect::new(0, 0, 60, 3),
+                    &attachments,
+                    &theme,
+                );
+                assert_eq!(rows, 1);
+            })
+            .unwrap();
+        let row_text: String = (0..60)
+            .map(|x| terminal.backend().buffer()[(x, 0)].symbol().to_string())
+            .collect();
+        assert!(
+            row_text.contains("[img 1 · PNG · 12KB]  [img 2 · JPEG · 48KB]"),
+            "{row_text}"
+        );
+        let first_cell = &terminal.backend().buffer()[(0, 0)];
+        assert_eq!(first_cell.fg, theme.accent);
+        assert_eq!(first_cell.bg, theme.selection_bg);
+
+        // Narrow area clips cleanly with +1 overflow badge without panic
+        let narrow = build_attachment_chips_line(&attachments, 25, &theme).unwrap();
+        let narrow_text: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(narrow_text.contains("[img 1 · PNG · 12KB]"), "{narrow_text}");
+        assert!(narrow_text.contains("+1"), "{narrow_text}");
     }
 
     #[test]

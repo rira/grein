@@ -722,7 +722,7 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
 
     // /term [path] and /worktree in Composer
     app.set_focus(FocusedPane::Composer);
-    app.submit_composer_prompt("/term");
+    app.submit_composer_prompt("/:term");
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal {
@@ -732,7 +732,7 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
         }) if pid == "t-main"
     ));
 
-    app.submit_composer_prompt("/term /tmp/custom-dir");
+    app.submit_composer_prompt("/:term /tmp/custom-dir");
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal {
@@ -742,7 +742,7 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
         }) if pid == "t-main" && path == "/tmp/custom-dir"
     ));
 
-    app.submit_composer_prompt("/worktree");
+    app.submit_composer_prompt("/:worktree");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::EnsureThreadWorktree {
@@ -803,7 +803,7 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
     assert_eq!(app.last_copied_text.as_deref(), Some("hello pty\nline two"));
 
     app.last_copied_text = None;
-    app.submit_composer_prompt("/copy");
+    app.submit_composer_prompt("/:copy");
     assert_eq!(app.last_copied_text.as_deref(), Some("hello pty\nline two"));
 
     // Help modal includes WRITE / MANAGE sections, s / S, Ctrl+G, Tab, Alt+Z, /term, /wt
@@ -1042,8 +1042,8 @@ async fn test_e2e_cold_reopen_terminal_create_passthrough_zoom_resize_and_worktr
     })
     .await;
 
-    // 1. /worktree on t-agent
-    for ch in "/worktree".chars() {
+    // 1. /:worktree on t-agent
+    for ch in "/:worktree".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
@@ -1665,18 +1665,18 @@ fn test_terminal_slash_command_aliases_case_insensitive() {
     app.active_thread_id = "t-main".to_string();
 
     for cmd in [
-        "/term",
-        "/TERM",
-        "/terminal",
-        "/Terminal",
-        "/zsh",
-        "/ZSH",
-        "/sh",
-        "/SH",
-        "/shell",
-        "/Shell",
-        "/bash",
-        "/Bash",
+        "/:term",
+        "/:TERM",
+        "/:terminal",
+        "/:Terminal",
+        "/:zsh",
+        "/:ZSH",
+        "/:sh",
+        "/:SH",
+        "/:shell",
+        "/:Shell",
+        "/:bash",
+        "/:Bash",
     ] {
         app.pending_actions.clear();
         app.submit_composer_prompt(cmd);

@@ -409,7 +409,7 @@ fn test_composer_command_parsing_and_root_join_guard() {
         })
     );
 
-    app.input_buffer = "/branch feature-x".to_string();
+    app.input_buffer = "/:branch feature-x".to_string();
     app.cursor_position = app.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(
@@ -420,7 +420,7 @@ fn test_composer_command_parsing_and_root_join_guard() {
         })
     );
 
-    app.input_buffer = "/fork".to_string();
+    app.input_buffer = "/:fork".to_string();
     app.cursor_position = app.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(
@@ -431,8 +431,8 @@ fn test_composer_command_parsing_and_root_join_guard() {
         })
     );
 
-    // /join and Tree 'm' on a root context set status_notice without emitting MergeBranch
-    app.input_buffer = "/join".to_string();
+    // /:join and Tree 'm' on a root context set status_notice without emitting MergeBranch
+    app.input_buffer = "/:join".to_string();
     app.cursor_position = app.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(app.pending_actions.is_empty());
@@ -463,7 +463,7 @@ fn test_composer_command_parsing_and_root_join_guard() {
         })
     );
 
-    app.input_buffer = "/quit".to_string();
+    app.input_buffer = "/:quit".to_string();
     app.cursor_position = app.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(app.should_quit());

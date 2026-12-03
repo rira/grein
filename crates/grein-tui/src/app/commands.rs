@@ -1,6 +1,9 @@
 use crate::keymap::{BindableAction, PRESET_PREF_KEY};
 use crate::theme::SettingsModalTab;
 
+#[path = "slash_extra.rs"]
+mod slash_extra;
+
 use super::pickers::{find_config_option, match_config_choice};
 use super::transcript_ops::{CopyMode, TranscriptScroll};
 use super::types::{App, AppAction, FocusedPane, SidebarMode};
@@ -516,6 +519,14 @@ impl App {
             }
             "/sidebar" => {
                 self.execute_sidebar_layout_command(rest);
+                true
+            }
+            "/clear" => {
+                self.execute_clear_command(from_palette);
+                true
+            }
+            "/cd" => {
+                self.execute_cd_command(rest, from_palette);
                 true
             }
             "/quit" | "/q" | "/exit" => {

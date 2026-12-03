@@ -4,10 +4,10 @@ use tokio::sync::mpsc;
 
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentProviderInfo,
-    AgentSlashCommand, HydratedSession, HydratedThread, HydratedTurn, PlanEntry, PlanEntryStatus,
-    PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SubagentSnapshot,
-    SubagentStatus, ThreadMeta, ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot,
-    WorktreeEntry,
+    AgentSlashCommand, HydratedSession, HydratedThread, HydratedTurn, ImageAttachment, PlanEntry,
+    PlanEntryStatus, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
+    SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadStatus, TuiEngineEvent,
+    UserPreferencesSnapshot, WorktreeEntry,
 };
 
 /// Service provider interface for loading and persisting user preferences.
@@ -295,6 +295,35 @@ pub trait TuiEnginePort: Send + Sync {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "switch_thread_provider not supported",
+        ))
+    }
+
+    async fn reset_thread_session(&self, _thread_id: &str) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "reset_thread_session not supported",
+        ))
+    }
+
+    async fn set_thread_cwd(&self, _thread_id: &str, _cwd: &str) -> io::Result<String> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "set_thread_cwd not supported",
+        ))
+    }
+
+    async fn send_turn_with_attachments(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> io::Result<()> {
+        if attachments.is_empty() {
+            return self.send_turn(thread_id, prompt).await;
+        }
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "send_turn_with_attachments not supported",
         ))
     }
 }

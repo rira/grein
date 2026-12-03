@@ -389,9 +389,9 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     assert!(palette_command_specs().iter().any(|(cmd, _)| *cmd == "keymap"));
 
     let mut app = build_multi_root_app();
-    // Composer slash autocomplete exposes /keymap
+    // Composer slash autocomplete exposes /:keymap
     app.set_focus(FocusedPane::Composer);
-    for ch in "/keym".chars() {
+    for ch in "/:keym".chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     assert_eq!(
@@ -399,7 +399,7 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
-        Some("/keymap")
+        Some("/:keymap")
     );
     app.input_buffer.clear();
     app.cursor_position = 0;
@@ -492,7 +492,7 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     // Slash command /keymap standard restores Alt+ hints and saves preference
     app.switch_thread("r1");
     app.pending_actions.clear();
-    app.submit_composer_prompt("/keymap standard");
+    app.submit_composer_prompt("/:keymap standard");
     assert_eq!(app.keymap.preset, KeymapPreset::Standard);
     assert_eq!(
         app.pending_actions.pop_front(),

@@ -76,12 +76,76 @@ pub fn next_word_boundary(buf: &str, pos: usize) -> usize {
     idx
 }
 
+fn attachment_size_kb(att: &grein_core::ImageAttachment) -> usize {
+    let raw = att
+        .data_base64
+        .split_once(";base64,")
+        .map_or(att.data_base64.as_str(), |(_, b)| b)
+        .trim();
+    if raw.is_empty() {
+        return 0;
+    }
+    let padding = raw.bytes().rev().take(2).filter(|&b| b == b'=').count();
+    let decoded = (raw.len() * 3 / 4).saturating_sub(padding);
+    if decoded == 0 {
+        0
+    } else {
+        decoded.div_ceil(1024).max(1)
+    }
+}
+
 impl App {
+    fn can_attach_image_in_composer(&self) -> bool {
+        !self.has_active_modal()
+            && !self.transcript_search.editing
+            && self.focused_pane == FocusedPane::Composer
+            && !self.active_is_group()
+            && !self.active_is_terminal()
+    }
+
+    fn try_paste_clipboard_image(&mut self) -> Option<Result<(), String>> {
+        match self.services.clipboard.read_image() {
+            Ok(Some(att)) => {
+                let kb = attachment_size_kb(&att);
+                let mime = att.mime_type.clone();
+                self.pending_attachments.push(att);
+                self.status_notice = Some(format!("Attached {mime} ({kb} KB)"));
+                self.sync_focus_out();
+                Some(Ok(()))
+            }
+            Ok(None) => None,
+            Err(err) => Some(Err(err)),
+        }
+    }
+
     pub(super) fn paste_from_clipboard(&mut self) -> bool {
         match self.services.clipboard.read_clipboard() {
             Ok(text) if !text.is_empty() => self.handle_paste_event(&text),
-            Ok(_) => false,
+            Ok(_) => {
+                if self.can_attach_image_in_composer() {
+                    match self.try_paste_clipboard_image() {
+                        Some(Ok(())) => true,
+                        Some(Err(err)) => {
+                            self.status_notice = Some(format!("Paste failed: {err}"));
+                            false
+                        }
+                        None => false,
+                    }
+                } else {
+                    false
+                }
+            }
             Err(err) => {
+                if self.can_attach_image_in_composer() {
+                    match self.try_paste_clipboard_image() {
+                        Some(Ok(())) => return true,
+                        Some(Err(img_err)) => {
+                            self.status_notice = Some(format!("Paste failed: {img_err}"));
+                            return false;
+                        }
+                        None => {}
+                    }
+                }
                 self.status_notice = Some(format!("Paste failed: {err}"));
                 false
             }
@@ -165,6 +229,19 @@ impl App {
             return true;
         }
         if self.focused_pane == FocusedPane::Composer {
+            if text.is_empty() {
+                if self.can_attach_image_in_composer() {
+                    return match self.try_paste_clipboard_image() {
+                        Some(Ok(())) => true,
+                        Some(Err(err)) => {
+                            self.status_notice = Some(format!("Paste failed: {err}"));
+                            false
+                        }
+                        None => false,
+                    };
+                }
+                return false;
+            }
             let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
             let pos = clamp_char_boundary(&self.input_buffer, self.cursor_position);
             self.input_buffer.insert_str(pos, &normalized);
@@ -318,15 +395,20 @@ impl App {
                 true
             }
             (KeyCode::Char('u' | 'U'), true, false) => {
-                let start = line_start(&self.input_buffer, pos);
-                let kill_start = if pos > start {
-                    start
-                } else if pos > 0 {
-                    pos - 1
+                if self.input_buffer.is_empty() && !self.pending_attachments.is_empty() {
+                    self.pending_attachments.clear();
+                    self.status_notice = Some("Cleared attachments".to_string());
                 } else {
-                    pos
-                };
-                self.kill_range(kill_start, pos);
+                    let start = line_start(&self.input_buffer, pos);
+                    let kill_start = if pos > start {
+                        start
+                    } else if pos > 0 {
+                        pos - 1
+                    } else {
+                        pos
+                    };
+                    self.kill_range(kill_start, pos);
+                }
                 true
             }
             (KeyCode::Char('w' | 'W'), true, false) | (KeyCode::Backspace, false, true) => {
@@ -373,6 +455,20 @@ impl App {
             (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
                 self.input_buffer.insert(pos, c);
                 self.cursor_position = pos + c.len_utf8();
+                true
+            }
+            (KeyCode::Backspace, false, false)
+                if pos == 0
+                    && self.input_buffer.is_empty()
+                    && !self.pending_attachments.is_empty() =>
+            {
+                self.pending_attachments.pop();
+                let remaining = self.pending_attachments.len();
+                self.status_notice = Some(if remaining == 0 {
+                    "Removed attachment".to_string()
+                } else {
+                    format!("Removed attachment ({remaining} remaining)")
+                });
                 true
             }
             (KeyCode::Backspace, false, false) if pos > 0 => {

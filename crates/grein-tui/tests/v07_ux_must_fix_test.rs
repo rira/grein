@@ -205,14 +205,14 @@ fn mf1_commands_group_guards_and_completion_sync() {
         }
     }
 
-    // Autocomplete sync: /group, /folder, /usage, /context
+    // Autocomplete sync: /:group, /:folder, /:usage, /:context
     app.switch_thread("a1");
     app.set_focus(FocusedPane::Composer);
     for (typed, expected) in [
-        ("/gro", "/group"),
-        ("/fol", "/folder"),
-        ("/usa", "/usage"),
-        ("/con", "/context"),
+        ("/:gro", "/:group"),
+        ("/:fol", "/:folder"),
+        ("/:usa", "/:usage"),
+        ("/:con", "/:context"),
     ] {
         app.input_buffer = typed.to_string();
         app.cursor_position = typed.len();

@@ -137,7 +137,7 @@ fn settings_modal_tabs_and_commands_open_expected_tabs() {
     );
     app.handle_key_event(key(KeyCode::Esc));
 
-    app.submit_composer_prompt("/settings");
+    app.submit_composer_prompt("/:settings");
     assert_eq!(
         app.theme_picker.as_ref().unwrap().active_tab,
         SettingsModalTab::Settings
@@ -980,7 +980,7 @@ fn composer_slash_autocomplete_suggests_colors_and_settings() {
     let mut app = App::new();
     app.set_focus(FocusedPane::Composer);
 
-    for ch in "/col".chars() {
+    for ch in "/:col".chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let col_matches: Vec<String> = app
@@ -989,12 +989,12 @@ fn composer_slash_autocomplete_suggests_colors_and_settings() {
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
     assert!(
-        col_matches.iter().any(|m| m == "/colors"),
-        "expected /colors in {col_matches:?}"
+        col_matches.iter().any(|m| m == "/:colors"),
+        "expected /:colors in {col_matches:?}"
     );
 
     app.handle_key_event(ctrl('u'));
-    for ch in "/set".chars() {
+    for ch in "/:set".chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let set_matches: Vec<String> = app
@@ -1003,8 +1003,8 @@ fn composer_slash_autocomplete_suggests_colors_and_settings() {
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
     assert!(
-        set_matches.iter().any(|m| m == "/settings"),
-        "expected /settings in {set_matches:?}"
+        set_matches.iter().any(|m| m == "/:settings"),
+        "expected /:settings in {set_matches:?}"
     );
 }
 

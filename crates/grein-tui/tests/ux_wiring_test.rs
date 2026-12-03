@@ -689,8 +689,8 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
         },
     );
 
-    // Bare /model, /mode, /thinking, /effort emit OpenConfigPicker
-    app.submit_composer_prompt("/model");
+    // Bare /:model, /:mode, /:thinking, /:effort emit OpenConfigPicker
+    app.submit_composer_prompt("/:model");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::OpenConfigPicker {
@@ -698,7 +698,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
             config_id: "model".to_string(),
         })
     );
-    app.submit_composer_prompt("/mode");
+    app.submit_composer_prompt("/:mode");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::OpenConfigPicker {
@@ -706,7 +706,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
             config_id: "mode".to_string(),
         })
     );
-    app.submit_composer_prompt("/thinking");
+    app.submit_composer_prompt("/:thinking");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::OpenConfigPicker {
@@ -714,7 +714,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
             config_id: "thought_level".to_string(),
         })
     );
-    app.submit_composer_prompt("/effort");
+    app.submit_composer_prompt("/:effort");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::OpenConfigPicker {
@@ -739,7 +739,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
         ))
     );
 
-    app.submit_composer_prompt("/model sonnet");
+    app.submit_composer_prompt("/:model sonnet");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SetAgentConfig {
@@ -749,7 +749,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
             set_default: false,
         })
     );
-    app.submit_composer_prompt("/mode --default plan");
+    app.submit_composer_prompt("/:mode --default plan");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SetAgentConfig {
@@ -759,7 +759,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
             set_default: true,
         })
     );
-    app.submit_composer_prompt("/thinking default high");
+    app.submit_composer_prompt("/:thinking default high");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SetAgentConfig {
@@ -778,7 +778,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
             commands: sample_commands(),
         },
     );
-    app.submit_composer_prompt("/commands");
+    app.submit_composer_prompt("/:commands");
     assert!(app
         .status_notice
         .as_deref()
@@ -810,7 +810,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
     .await;
 
     // Bare /model opens ConfigPickerModal
-    send_text(&key_tx, "/model");
+    send_text(&key_tx, "/:model");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     wait_for("agent_options called for /model", || {
         engine.state.lock().unwrap().agent_options_calls >= 1
@@ -828,7 +828,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
     .await;
 
     // Argument form with empty cache: /thinking high
-    send_text(&key_tx, "/thinking high");
+    send_text(&key_tx, "/:thinking high");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     wait_for("set_agent_config called for /thinking high", || {
         engine.state.lock().unwrap().set_calls.len() >= 2
@@ -836,7 +836,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
     .await;
 
     // /commands fetches and displays commands
-    send_text(&key_tx, "/commands");
+    send_text(&key_tx, "/:commands");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -1015,7 +1015,7 @@ fn test_borderless_sides_zoom_layout_and_clipboard_copy_modes() {
     assert!(!zoomed_transcript.contains("Assistant"));
     assert!(zoomed_transcript.contains("fn demo() {}"));
 
-    app.submit_composer_prompt("/zoom");
+    app.submit_composer_prompt("/:zoom");
     assert!(!app.sidebar_hidden);
 
     // Clipboard copy via 'y' in Tree, Alt+Y globally, /copy code, /copy all; then Tree 'z' zoom
@@ -1037,24 +1037,24 @@ fn test_borderless_sides_zoom_layout_and_clipboard_copy_modes() {
     assert!(!app.handle_key_event(alt('y')));
     assert_eq!(app.last_copied_text, None);
 
-    app.submit_composer_prompt("/copy");
+    app.submit_composer_prompt("/:copy");
     assert_eq!(
         app.last_copied_text.as_deref(),
         Some("Explanation:\n```rust\nfn demo() {}\n```\nDone.")
     );
 
     app.last_copied_text = None;
-    app.submit_composer_prompt("/bind copy_reply alt+y");
+    app.submit_composer_prompt("/:bind copy_reply alt+y");
     assert!(app.handle_key_event(alt('y')));
     assert_eq!(
         app.last_copied_text.as_deref(),
         Some("Explanation:\n```rust\nfn demo() {}\n```\nDone.")
     );
 
-    app.submit_composer_prompt("/copy code");
+    app.submit_composer_prompt("/:copy code");
     assert_eq!(app.last_copied_text.as_deref(), Some("fn demo() {}"));
 
-    app.submit_composer_prompt("/copy all");
+    app.submit_composer_prompt("/:copy all");
     let copied_all = app.last_copied_text.as_deref().unwrap_or("");
     assert!(copied_all.contains("Show snippet"));
     assert!(copied_all.contains("✦ Explanation:"));

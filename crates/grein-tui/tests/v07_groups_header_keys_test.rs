@@ -265,7 +265,7 @@ fn test_group_creation_children_keys_and_slash_commands() {
 
     // /group and /folder from Composer (non-group active -> top-level group)
     app.set_focus(FocusedPane::Composer);
-    app.submit_composer_prompt("/group Platform");
+    app.submit_composer_prompt("/:group Platform");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateGroup {
@@ -273,7 +273,7 @@ fn test_group_creation_children_keys_and_slash_commands() {
             parent_thread_id: None,
         })
     );
-    app.submit_composer_prompt("/folder Infra");
+    app.submit_composer_prompt("/:folder Infra");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateGroup {
@@ -659,7 +659,7 @@ async fn test_runner_create_group_roundtrip_focuses_tree_and_renders_overview() 
     });
 
     tokio::time::sleep(Duration::from_millis(60)).await;
-    for ch in "/group Backend".chars() {
+    for ch in "/:group Backend".chars() {
         let _ = key_tx.send(crossterm::event::Event::Key(key(KeyCode::Char(ch))));
     }
     let _ = key_tx.send(crossterm::event::Event::Key(key(KeyCode::Enter)));

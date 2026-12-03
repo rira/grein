@@ -341,14 +341,14 @@ fn color_and_setting_aliases_work_in_palette_composer_and_autocomplete() {
     );
     app.handle_key_event(key(KeyCode::Esc));
 
-    app.submit_composer_prompt("/color");
+    app.submit_composer_prompt("/:color");
     assert_eq!(
         app.theme_picker.as_ref().unwrap().active_tab,
         SettingsModalTab::Colors
     );
     app.handle_key_event(key(KeyCode::Esc));
 
-    app.submit_composer_prompt("/setting");
+    app.submit_composer_prompt("/:setting");
     assert_eq!(
         app.theme_picker.as_ref().unwrap().active_tab,
         SettingsModalTab::Settings
@@ -356,7 +356,7 @@ fn color_and_setting_aliases_work_in_palette_composer_and_autocomplete() {
     app.handle_key_event(key(KeyCode::Esc));
 
     app.set_focus(FocusedPane::Composer);
-    for ch in "/col".chars() {
+    for ch in "/:col".chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let color_matches: Vec<String> = app
@@ -364,11 +364,11 @@ fn color_and_setting_aliases_work_in_palette_composer_and_autocomplete() {
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
-    assert!(color_matches.iter().any(|m| m == "/color"), "{color_matches:?}");
-    assert!(color_matches.iter().any(|m| m == "/colors"), "{color_matches:?}");
+    assert!(color_matches.iter().any(|m| m == "/:color"), "{color_matches:?}");
+    assert!(color_matches.iter().any(|m| m == "/:colors"), "{color_matches:?}");
 
     app.handle_key_event(ctrl('u'));
-    for ch in "/set".chars() {
+    for ch in "/:set".chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let setting_matches: Vec<String> = app
@@ -377,11 +377,11 @@ fn color_and_setting_aliases_work_in_palette_composer_and_autocomplete() {
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
     assert!(
-        setting_matches.iter().any(|m| m == "/setting"),
+        setting_matches.iter().any(|m| m == "/:setting"),
         "{setting_matches:?}"
     );
     assert!(
-        setting_matches.iter().any(|m| m == "/settings"),
+        setting_matches.iter().any(|m| m == "/:settings"),
         "{setting_matches:?}"
     );
 }

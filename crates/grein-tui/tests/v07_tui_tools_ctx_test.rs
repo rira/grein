@@ -273,7 +273,7 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     app.theme_palette = palette.clone();
 
     // Before any usage reported: /usage and /context report "No context usage reported yet"
-    app.submit_composer_prompt("/usage");
+    app.submit_composer_prompt("/:usage");
     assert_eq!(
         app.status_notice.as_deref(),
         Some("No context usage reported yet")
@@ -304,7 +304,7 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     assert_eq!(buf[(col, status_row)].fg, palette.muted);
 
     // /context command displays stats
-    app.submit_composer_prompt("/context");
+    app.submit_composer_prompt("/:context");
     assert!(app
         .status_notice
         .as_deref()
@@ -500,7 +500,7 @@ fn status_bar_omits_default_placeholders_handles_groups_and_no_live_badge() {
 #[test]
 fn slash_commands_term_root_color_and_setting_aliases() {
     let mut app = seed_agent_app();
-    app.submit_composer_prompt("/term --root /tmp/my-root");
+    app.submit_composer_prompt("/:term --root /tmp/my-root");
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal {
@@ -510,7 +510,7 @@ fn slash_commands_term_root_color_and_setting_aliases() {
         }) if cwd == "/tmp/my-root"
     ));
 
-    app.submit_composer_prompt("/terminal --root");
+    app.submit_composer_prompt("/:terminal --root");
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal {

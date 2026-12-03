@@ -415,7 +415,7 @@ async fn test_engine_port_default_methods_and_nonblocking_event_loop() {
     key_tx
         .send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
         .unwrap();
-    for ch in "/fork side-check".chars() {
+    for ch in "/:fork side-check".chars() {
         key_tx
             .send(Event::Key(KeyEvent::new(
                 KeyCode::Char(ch),
@@ -443,7 +443,7 @@ async fn test_engine_port_default_methods_and_nonblocking_event_loop() {
         .unwrap();
 
     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
-    for ch in "/quit".chars() {
+    for ch in "/:quit".chars() {
         key_tx
             .send(Event::Key(KeyEvent::new(
                 KeyCode::Char(ch),

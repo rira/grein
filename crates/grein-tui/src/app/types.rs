@@ -469,6 +469,18 @@ pub enum AppAction {
     FetchAutocompleteContext {
         cwd: Option<String>,
     },
+    SendPromptWithAttachments {
+        thread_id: String,
+        prompt: String,
+        attachments: Vec<grein_core::ImageAttachment>,
+    },
+    ResetThreadSession {
+        thread_id: String,
+    },
+    SetThreadCwd {
+        thread_id: String,
+        path: String,
+    },
 }
 
 #[allow(non_upper_case_globals)]
@@ -686,6 +698,7 @@ pub struct App {
     pub autocomplete_recent_prompts: Vec<String>,
     pub composer_completion: Option<crate::autocomplete::ActiveCompletion>,
     pub composer_completion_dismissed: bool,
+    pub pending_attachments: Vec<grein_core::ImageAttachment>,
     pub pane_rects: PaneRects,
     pub last_transcript_scroll_y: usize,
     pub last_rendered_lines: Vec<Line<'static>>,
@@ -801,6 +814,7 @@ impl Default for App {
             autocomplete_recent_prompts: Vec::new(),
             composer_completion: None,
             composer_completion_dismissed: false,
+            pending_attachments: Vec::new(),
             pane_rects: PaneRects::default(),
             last_transcript_scroll_y: 0,
             last_rendered_lines: Vec::new(),

@@ -803,6 +803,59 @@ fn dispatch_action(
                 });
             });
         }
+        AppAction::SendPromptWithAttachments {
+            thread_id,
+            prompt,
+            attachments,
+        } => {
+            tokio::spawn(async move {
+                if let Err(err) = engine
+                    .send_turn_with_attachments(&thread_id, &prompt, &attachments)
+                    .await
+                {
+                    let _ = err_tx.send((Some(thread_id), err.to_string()));
+                }
+            });
+        }
+        AppAction::ResetThreadSession { thread_id } => {
+            tokio::spawn(async move {
+                match engine.reset_thread_session(&thread_id).await {
+                    Ok(()) => {
+                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Clear session failed: {err}"
+                        )));
+                    }
+                }
+            });
+        }
+        AppAction::SetThreadCwd { thread_id, path } => {
+            tokio::spawn(async move {
+                match engine.set_thread_cwd(&thread_id, &path).await {
+                    Ok(resolved) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Working directory: {resolved}"
+                        )));
+                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                        let (prompts_res, files_res) = tokio::join!(
+                            engine.list_recent_user_prompts(200),
+                            engine.list_workspace_files(Some(&resolved)),
+                        );
+                        let _ = local_ev_tx.send(RunnerLocalEvent::AutocompleteContextLoaded {
+                            prompts: prompts_res.unwrap_or_default(),
+                            files: files_res.unwrap_or_default(),
+                        });
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "cd failed: {err}"
+                        )));
+                    }
+                }
+            });
+        }
         AppAction::Scrolled { .. } | AppAction::None => {}
     }
 }

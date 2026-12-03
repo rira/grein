@@ -28,6 +28,8 @@ pub fn palette_command_specs() -> &'static [(&'static str, &'static str)] {
         ("rename", "Rename thread"),
         ("join", "Join branch into parent"),
         ("copy", "Copy reply/screen/code/all"),
+        ("clear", "Reset ACP session and clear transcript"),
+        ("cd", "Change active thread working directory"),
         ("zoom", "Toggle sidebar zoom"),
         ("help", "Open keybindings help"),
         ("quit", "Quit Grein"),
