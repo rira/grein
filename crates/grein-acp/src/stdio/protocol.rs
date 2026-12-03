@@ -259,6 +259,7 @@ pub enum DriverEvent {
         kind: Option<String>,
         claude_tool_name: Option<String>,
         raw_input: Option<serde_json::Value>,
+        parent_tool_use_id: Option<String>,
     },
     ToolCallUpdate {
         session_id: String,
@@ -270,6 +271,7 @@ pub enum DriverEvent {
         kind: Option<String>,
         claude_tool_name: Option<String>,
         raw_input: Option<serde_json::Value>,
+        parent_tool_use_id: Option<String>,
     },
     PlanUpdate {
         session_id: String,

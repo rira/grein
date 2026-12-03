@@ -429,6 +429,7 @@ sleep 1
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::ToolCallUpdate {
                 session_id: "sess-a".into(),
@@ -440,6 +441,7 @@ sleep 1
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::SessionInfoUpdate {
                 session_id: "sess-a".into(),
@@ -497,6 +499,7 @@ sleep 1
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: "sess-b".into(),
@@ -910,6 +913,7 @@ sleep 1
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::ToolCallUpdate {
                 session_id: "sess-persist".into(),
@@ -921,6 +925,7 @@ sleep 1
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::UsageUpdate {
                 session_id: "sess-persist".into(),

@@ -480,6 +480,7 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::ToolCallUpdate {
                 session_id: sess.session_id.clone(),
@@ -491,6 +492,7 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),
@@ -537,6 +539,7 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::ToolCallUpdate {
                 session_id: sess.session_id.clone(),
@@ -548,6 +551,7 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),
@@ -633,6 +637,7 @@ async fn test_fake_acp_unsolicited_subagent_wakeup_over_persistent_stream() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::ToolCallUpdate {
                 session_id: sess.session_id.clone(),
@@ -644,6 +649,7 @@ async fn test_fake_acp_unsolicited_subagent_wakeup_over_persistent_stream() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             },
             DriverEvent::StreamChunk {
                 session_id: sess.session_id.clone(),

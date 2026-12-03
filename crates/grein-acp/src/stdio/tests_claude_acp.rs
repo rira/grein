@@ -42,6 +42,7 @@ fn tool_call_extracts_kind_claude_tool_name_and_raw_input() {
                 kind: Some("execute".into()),
                 claude_tool_name: Some("Bash".into()),
                 raw_input: Some(json!({ "command": "cargo test" })),
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -84,6 +85,7 @@ fn tool_call_and_update_check_top_level_and_nested_claude_meta() {
                 kind: Some("think".into()),
                 claude_tool_name: Some("TaskCreate".into()),
                 raw_input: None,
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -137,6 +139,7 @@ fn tool_call_and_update_check_top_level_and_nested_claude_meta() {
                         { "content": "Step 1", "status": "completed" }
                     ]
                 })),
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -297,4 +300,162 @@ fn usage_update_and_prompt_completed_handle_claude_and_acp_telemetry() {
             }),
         }
     );
+}
+
+#[test]
+fn tool_call_and_update_extract_parent_tool_use_id_precedence_and_normalization() {
+    let make_params_notif = |params: serde_json::Value| JsonRpcNotification {
+        jsonrpc: "2.0".into(),
+        method: "session/update".into(),
+        params: Some(params),
+    };
+
+    // 1. update._meta.claudeCode.parentToolUseId takes precedence over all lower fallbacks and trims whitespace
+    let update_meta_camel = make_params_notif(json!({
+        "sessionId": "s-claude",
+        "parentToolUseId": "params-top",
+        "_meta": {
+            "claudeCode": {
+                "parentToolUseId": "params-meta"
+            }
+        },
+        "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "tc-1",
+            "name": "Bash",
+            "title": "Child command",
+            "status": "pending",
+            "parentToolUseId": "update-top",
+            "_meta": {
+                "claudeCode": {
+                    "parentToolUseId": "  parent-update-meta  ",
+                    "parent_tool_use_id": "parent-update-snake"
+                }
+            }
+        }
+    }));
+    match translate_session_update(&update_meta_camel) {
+        Some((_, DriverEvent::ToolCall { parent_tool_use_id, .. })) => {
+            assert_eq!(parent_tool_use_id.as_deref(), Some("parent-update-meta"));
+        }
+        other => panic!("expected ToolCall, got {other:?}"),
+    }
+
+    // 1b. update._meta.claudeCode.parent_tool_use_id snake_case fallback on tool_call_update
+    let update_meta_snake = make_update_notif(json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "tc-1",
+        "name": "Bash",
+        "status": "completed",
+        "_meta": {
+            "claudeCode": {
+                "parentToolUseId": "   ",
+                "parent_tool_use_id": " parent-snake-1 "
+            }
+        }
+    }));
+    match translate_session_update(&update_meta_snake) {
+        Some((_, DriverEvent::ToolCallUpdate { parent_tool_use_id, .. })) => {
+            assert_eq!(parent_tool_use_id.as_deref(), Some("parent-snake-1"));
+        }
+        other => panic!("expected ToolCallUpdate, got {other:?}"),
+    }
+
+    // 2. params._meta.claudeCode.parentToolUseId fallback over update.parentToolUseId and params.parentToolUseId
+    let params_meta = make_params_notif(json!({
+        "sessionId": "s-claude",
+        "parentToolUseId": "params-top",
+        "_meta": {
+            "claudeCode": {
+                "parentToolUseId": "parent-params-meta"
+            }
+        },
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "tc-2",
+            "name": "Read",
+            "status": "in_progress",
+            "parentToolUseId": "update-top"
+        }
+    }));
+    match translate_session_update(&params_meta) {
+        Some((_, DriverEvent::ToolCallUpdate { parent_tool_use_id, .. })) => {
+            assert_eq!(parent_tool_use_id.as_deref(), Some("parent-params-meta"));
+        }
+        other => panic!("expected ToolCallUpdate, got {other:?}"),
+    }
+
+    // 3. update.parentToolUseId fallback over params.parentToolUseId
+    let update_direct = make_params_notif(json!({
+        "sessionId": "s-claude",
+        "parentToolUseId": "params-top",
+        "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "tc-3",
+            "name": "Glob",
+            "title": "Search",
+            "status": "pending",
+            "parentToolUseId": "  parent-update-direct  "
+        }
+    }));
+    match translate_session_update(&update_direct) {
+        Some((_, DriverEvent::ToolCall { parent_tool_use_id, .. })) => {
+            assert_eq!(parent_tool_use_id.as_deref(), Some("parent-update-direct"));
+        }
+        other => panic!("expected ToolCall, got {other:?}"),
+    }
+
+    // 4. params.parentToolUseId fallback when update and _meta omit it
+    let params_direct = make_params_notif(json!({
+        "sessionId": "s-claude",
+        "parentToolUseId": " parent-params-direct ",
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "tc-4",
+            "name": "Grep",
+            "status": "completed"
+        }
+    }));
+    match translate_session_update(&params_direct) {
+        Some((_, DriverEvent::ToolCallUpdate { parent_tool_use_id, .. })) => {
+            assert_eq!(parent_tool_use_id.as_deref(), Some("parent-params-direct"));
+        }
+        other => panic!("expected ToolCallUpdate, got {other:?}"),
+    }
+
+    // 5. Blank or whitespace-only values normalize to None across both variants
+    let blank_tool_call = make_params_notif(json!({
+        "sessionId": "s-claude",
+        "parentToolUseId": "   ",
+        "_meta": { "claudeCode": { "parentToolUseId": "" } },
+        "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "tc-5",
+            "name": "Edit",
+            "title": "Edit",
+            "status": "pending",
+            "parentToolUseId": "\t\n ",
+            "_meta": { "claudeCode": { "parentToolUseId": "  ", "parent_tool_use_id": "" } }
+        }
+    }));
+    match translate_session_update(&blank_tool_call) {
+        Some((_, DriverEvent::ToolCall { parent_tool_use_id, .. })) => {
+            assert_eq!(parent_tool_use_id, None);
+        }
+        other => panic!("expected ToolCall, got {other:?}"),
+    }
+
+    let blank_tool_call_update = make_update_notif(json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "tc-6",
+        "name": "Edit",
+        "status": "completed",
+        "parentToolUseId": "   "
+    }));
+    match translate_session_update(&blank_tool_call_update) {
+        Some((_, DriverEvent::ToolCallUpdate { parent_tool_use_id, .. })) => {
+            assert_eq!(parent_tool_use_id, None);
+        }
+        other => panic!("expected ToolCallUpdate, got {other:?}"),
+    }
 }

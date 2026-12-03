@@ -210,6 +210,7 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -234,6 +235,7 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -258,6 +260,7 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -639,6 +642,7 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -663,6 +667,7 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -687,6 +692,7 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -711,6 +717,7 @@ fn parser_tool_call_update_and_fallback_edge_cases() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -850,6 +857,7 @@ fn parses_plan_update_and_tool_call_update_title() {
                 kind: None,
                 claude_tool_name: None,
                 raw_input: None,
+                parent_tool_use_id: None,
             }
         ))
     );

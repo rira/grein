@@ -151,12 +151,38 @@ fn non_empty_str(value: Option<&serde_json::Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+fn trimmed_non_empty_str(value: Option<&serde_json::Value>) -> Option<String> {
+    value
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 fn extract_claude_tool_name(
     params: &serde_json::Value,
     update: &serde_json::Value,
 ) -> Option<String> {
     non_empty_str(update.pointer("/_meta/claudeCode/toolName"))
         .or_else(|| non_empty_str(params.pointer("/_meta/claudeCode/toolName")))
+}
+
+fn extract_parent_tool_use_id(
+    params: &serde_json::Value,
+    update: &serde_json::Value,
+) -> Option<String> {
+    [
+        update.pointer("/_meta/claudeCode/parentToolUseId"),
+        update.pointer("/_meta/claudeCode/parent_tool_use_id"),
+        params.pointer("/_meta/claudeCode/parentToolUseId"),
+        params.pointer("/_meta/claudeCode/parent_tool_use_id"),
+        update.get("parentToolUseId"),
+        update.get("parent_tool_use_id"),
+        params.get("parentToolUseId"),
+        params.get("parent_tool_use_id"),
+    ]
+    .into_iter()
+    .find_map(trimmed_non_empty_str)
 }
 
 fn extract_raw_input(update: &serde_json::Value) -> Option<serde_json::Value> {
@@ -281,6 +307,7 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
             kind: non_empty_str(update.get("kind")).or_else(|| non_empty_str(params.get("kind"))),
             claude_tool_name: extract_claude_tool_name(params, update),
             raw_input: extract_raw_input(update),
+            parent_tool_use_id: extract_parent_tool_use_id(params, update),
         },
         "tool_call_update" => DriverEvent::ToolCallUpdate {
             session_id: session_id.clone(),
@@ -295,6 +322,7 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
             kind: non_empty_str(update.get("kind")).or_else(|| non_empty_str(params.get("kind"))),
             claude_tool_name: extract_claude_tool_name(params, update),
             raw_input: extract_raw_input(update),
+            parent_tool_use_id: extract_parent_tool_use_id(params, update),
         },
         "plan" => DriverEvent::PlanUpdate {
             session_id: session_id.clone(),
