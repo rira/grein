@@ -5,6 +5,7 @@ pub mod blackboard;
 pub mod dag;
 pub mod error;
 pub mod model;
+pub mod paths;
 pub mod port;
 pub mod prefs;
 pub mod storage;
