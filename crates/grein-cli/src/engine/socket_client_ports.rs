@@ -98,6 +98,22 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
             .await
     }
 
+    async fn create_group(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        let mut params = serde_json::Map::new();
+        if let Some(title) = title {
+            params.insert("title".to_string(), json!(title));
+        }
+        if let Some(pid) = parent_thread_id {
+            params.insert("parent_thread_id".to_string(), json!(pid));
+        }
+        self.call_dedicated_typed("session.create_group", Value::Object(params))
+            .await
+    }
+
     async fn rename_thread(
         &self,
         thread_id: &str,

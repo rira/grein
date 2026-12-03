@@ -11,7 +11,8 @@ use grein_acp::{
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId};
 use grein_core::port::dto::{
     AgentConfigOption, AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo, AgentSlashCommand,
-    EngineStreamEvent, PlanEntry, PtyScreenSnapshot, SubagentSnapshot, ThreadMeta, WorktreeEntry,
+    ContextUsage, EngineStreamEvent, PlanEntry, PtyScreenSnapshot, SubagentSnapshot, ThreadMeta,
+    WorktreeEntry,
 };
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::storage::sqlite::SqliteStorage;
@@ -36,9 +37,11 @@ use crate::subagent_watch::{SubagentObserverPort, SubagentWatcher};
 mod acp;
 mod acp_turns;
 mod listener;
+mod listener_tools;
 mod ports_impl;
 mod providers;
 mod pty;
+mod task_tracker;
 #[cfg(test)]
 mod tests_listener;
 mod threads;
@@ -113,6 +116,7 @@ pub(super) struct ActiveAcpSession {
     pub(super) has_legacy_mode: bool,
     pub(super) pending_landmarks: Vec<String>,
     pub plan_entries: Vec<PlanEntry>,
+    pub context_usage: Option<ContextUsage>,
     pub(super) cmd_tx: mpsc::UnboundedSender<SessionListenerCmd>,
     pub(super) listener_handle: tokio::task::JoinHandle<()>,
 }
@@ -162,9 +166,18 @@ pub(super) struct ConfigTarget<'a> {
     pub(super) is_mode_hint: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SubagentOrigin {
+    InvokeSubagent,
+    ClaudeAgent,
+}
+
 #[derive(Clone)]
 pub(super) struct TrackedLayer1Subagent {
     pub(super) snapshot: SubagentSnapshot,
+    pub(super) origin: SubagentOrigin,
+    pub(super) run_in_background: bool,
+    pub(super) generation: u64,
     pub(super) launched_turn_seq: u64,
     pub(super) launched_unsolicited: bool,
     pub(super) launched_wakeup_seq: u64,
@@ -188,6 +201,8 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) tui_subscribers: Arc<Mutex<Vec<mpsc::UnboundedSender<EngineStreamEvent>>>>,
     pub(super) next_perm_seq: AtomicU64,
     pub(super) unsolicited_quiet_timeout: Mutex<Duration>,
+    pub(super) subagent_removal_delay: Mutex<Duration>,
+    pub(super) repo_remote_cache: Mutex<HashMap<PathBuf, Option<String>>>,
     pub(super) active_pty_sessions: Arc<Mutex<HashMap<String, Arc<dyn TerminalPtyHandle>>>>,
     pub(in crate::engine) pending_pty_sizes: Arc<Mutex<HashMap<String, (u16, u16)>>>,
     pub(super) pty_exited_threads: Mutex<HashSet<String>>,
@@ -228,6 +243,13 @@ impl EngineRuntime {
     pub(super) fn quiet_timeout(&self) -> Duration {
         *self
             .unsolicited_quiet_timeout
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub(super) fn subagent_removal_delay(&self) -> Duration {
+        *self
+            .subagent_removal_delay
             .lock()
             .unwrap_or_else(|p| p.into_inner())
     }
@@ -353,6 +375,8 @@ impl InProcessEngine {
                 tui_subscribers,
                 next_perm_seq: AtomicU64::new(1),
                 unsolicited_quiet_timeout: Mutex::new(UNSOLICITED_QUIET_TIMEOUT),
+                subagent_removal_delay: Mutex::new(Duration::from_millis(2500)),
+                repo_remote_cache: Mutex::new(HashMap::new()),
                 active_pty_sessions: Arc::new(Mutex::new(HashMap::new())),
                 pending_pty_sizes: Arc::new(Mutex::new(HashMap::new())),
                 pty_exited_threads: Mutex::new(HashSet::new()),
@@ -411,6 +435,15 @@ impl InProcessEngine {
         *self
             .runtime
             .unsolicited_quiet_timeout
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = dur;
+    }
+
+    #[doc(hidden)]
+    pub fn set_subagent_removal_delay(&self, dur: Duration) {
+        *self
+            .runtime
+            .subagent_removal_delay
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = dur;
     }
@@ -506,6 +539,14 @@ impl InProcessEngine {
             agent_provider,
         )
         .await
+    }
+
+    pub async fn create_group(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        ThreadUseCasePort::create_group(self, title, parent_thread_id).await
     }
 
     pub async fn rename_thread(

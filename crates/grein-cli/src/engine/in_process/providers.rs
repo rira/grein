@@ -476,10 +476,11 @@ impl InProcessEngine {
             .get_thread(&tid)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        if initial_thread.kind == ThreadKind::Terminal {
-            return Err(EngineError::InvalidParams(
-                "cannot switch agent provider on a terminal thread".to_string(),
-            ));
+        if initial_thread.kind != ThreadKind::Agent {
+            return Err(EngineError::InvalidParams(format!(
+                "cannot switch agent provider on a {} thread",
+                initial_thread.kind
+            )));
         }
 
         let target = self.runtime.require_available_provider(provider)?;

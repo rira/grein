@@ -510,14 +510,16 @@ impl InProcessEngine {
         let explicit_custom = normalize_custom_name(title);
 
         let (parent_node_id, parent_tid_opt) = match parent_thread.as_ref() {
-            Some(parent) => (parent.active_leaf_id, Some(parent.id)),
-            None => {
+            Some(parent) if parent.kind != ThreadKind::Group => {
+                (parent.active_leaf_id, Some(parent.id))
+            }
+            other => {
                 let root_node = ConversationNode::new_root(AuthorRole::System, "");
                 self.runtime
                     .storage
                     .insert_node(&root_node)
                     .map_err(storage_err)?;
-                (root_node.id, None)
+                (root_node.id, other.map(|p| p.id))
             }
         };
 

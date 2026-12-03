@@ -258,6 +258,7 @@ impl EngineRuntime {
                     has_legacy_mode,
                     pending_landmarks: Vec::new(),
                     plan_entries: Vec::new(),
+                    context_usage: None,
                     cmd_tx,
                     listener_handle,
                 },
@@ -417,7 +418,7 @@ impl InProcessEngine {
                 config_options: s.config_options.clone(),
                 available_commands: s.available_commands.clone(),
                 plan_entries: s.plan_entries.clone(),
-                context_usage: None,
+                context_usage: s.context_usage,
             })
             .collect())
     }
@@ -434,7 +435,7 @@ impl InProcessEngine {
             .get_thread(&tid)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        if thread.kind == ThreadKind::Terminal {
+        if thread.kind != ThreadKind::Agent {
             return Ok(AgentOptionsSnapshot {
                 thread_id: thread_id.to_string(),
                 config_options: Vec::new(),
@@ -529,10 +530,11 @@ impl InProcessEngine {
             .get_thread(&tid)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        if thread.kind == ThreadKind::Terminal {
-            return Err(EngineError::InvalidParams(
-                "cannot set agent config on a terminal thread".to_string(),
-            ));
+        if thread.kind != ThreadKind::Agent {
+            return Err(EngineError::InvalidParams(format!(
+                "cannot set agent config on a {} thread",
+                thread.kind
+            )));
         }
 
         let provider = self

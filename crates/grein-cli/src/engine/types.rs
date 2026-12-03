@@ -234,6 +234,8 @@ pub(super) fn thread_to_summary(thread: &Thread, is_first: bool) -> ThreadSummar
         thread.title.clone()
     } else if thread.kind == ThreadKind::Terminal {
         "Terminal".to_string()
+    } else if thread.kind == ThreadKind::Group {
+        "Group".to_string()
     } else if is_first {
         "Main".to_string()
     } else {
@@ -316,6 +318,8 @@ pub(super) fn path_from_node_map(
 pub(super) fn extract_subagent_role(args: &Value, title: &str) -> String {
     args.get("Role")
         .or_else(|| args.get("role"))
+        .or_else(|| args.get("description"))
+        .or_else(|| args.get("name"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -329,6 +333,7 @@ pub(super) fn extract_subagent_type(args: &Value) -> String {
         .or_else(|| args.get("typeName"))
         .or_else(|| args.get("type_name"))
         .or_else(|| args.get("agent_type"))
+        .or_else(|| args.get("subagent_type"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -340,38 +345,61 @@ fn normalize_single_line(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn find_arg_string(raw_input: Option<&Value>, args: &Value, keys: &[&str]) -> Option<String> {
+    let sources = [raw_input.filter(|v| !v.is_null()), Some(args)];
+    for src in sources.into_iter().flatten() {
+        for key in keys {
+            if let Some(raw_val) = src.get(*key).and_then(Value::as_str) {
+                let normalized_val = normalize_single_line(raw_val);
+                if !normalized_val.is_empty() {
+                    return Some(truncate_chars_with_ellipsis(&normalized_val, 80));
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
 pub(super) fn extract_tool_call_summary(
     tool_name: &str,
     title: &str,
     args: &Value,
 ) -> Option<String> {
+    extract_tool_call_summary_with_raw_input(tool_name, title, None, args)
+}
+
+pub(super) fn extract_tool_call_summary_with_raw_input(
+    tool_name: &str,
+    title: &str,
+    raw_input: Option<&Value>,
+    args: &Value,
+) -> Option<String> {
+    const DESCRIPTION_KEYS: &[&str] = &["description", "Description"];
     const PRIMARY_ARG_KEYS: &[&str] = &[
         "CommandLine",
         "command",
         "cmd",
         "Path",
         "path",
+        "file_path",
         "TargetFile",
         "SearchPath",
+        "pattern",
         "Query",
         "query",
     ];
+
+    if let Some(desc) = find_arg_string(raw_input, args, DESCRIPTION_KEYS) {
+        return Some(desc);
+    }
 
     let normalized_title = normalize_single_line(title);
     if !normalized_title.is_empty() && normalized_title != tool_name.trim() {
         return Some(truncate_chars_with_ellipsis(&normalized_title, 80));
     }
 
-    for key in PRIMARY_ARG_KEYS {
-        if let Some(raw_val) = args.get(*key).and_then(Value::as_str) {
-            let normalized_val = normalize_single_line(raw_val);
-            if !normalized_val.is_empty() {
-                return Some(truncate_chars_with_ellipsis(&normalized_val, 80));
-            }
-        }
-    }
-
-    None
+    find_arg_string(raw_input, args, PRIMARY_ARG_KEYS)
 }
 
 pub(super) fn acp_config_option_to_core(opt: &AcpConfigOption) -> AgentConfigOption {

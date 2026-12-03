@@ -81,12 +81,17 @@ impl InProcessEngine {
     ) -> Result<String, EngineError> {
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        let _initial = self
+        let initial = self
             .runtime
             .storage
             .get_thread(&tid)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        if initial.kind == ThreadKind::Group {
+            return Err(EngineError::InvalidParams(
+                "cannot create a worktree for a group thread".to_string(),
+            ));
+        }
 
         let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
         let thread = self
@@ -176,6 +181,7 @@ impl InProcessEngine {
         let preferred_hint = self.runtime.cwd.clone();
         let thread_dirs: Vec<(String, PathBuf)> = threads
             .iter()
+            .filter(|t| t.kind != ThreadKind::Group)
             .map(|t| (t.id.0.to_string(), self.runtime.effective_thread_dir(t)))
             .collect();
         let workspace = Arc::clone(&self.runtime.workspace);
@@ -233,12 +239,17 @@ impl InProcessEngine {
 
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        let _initial = self
+        let initial = self
             .runtime
             .storage
             .get_thread(&tid)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        if initial.kind == ThreadKind::Group {
+            return Err(EngineError::InvalidParams(
+                "cannot switch worktree for a group thread".to_string(),
+            ));
+        }
 
         let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
         let thread = self
@@ -392,6 +403,9 @@ impl InProcessEngine {
 
                 let mut attached = Vec::new();
                 for thread in &threads {
+                    if thread.kind == ThreadKind::Group {
+                        continue;
+                    }
                     let Some(raw_cwd) = thread
                         .cwd
                         .as_deref()

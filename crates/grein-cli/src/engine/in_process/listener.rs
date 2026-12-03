@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -9,52 +8,23 @@ use grein_acp::{
 };
 use grein_core::model::{NodeId, ThreadId, ThreadStatus};
 use grein_core::port::dto::{
-    AgentConfigOption, AgentSlashCommand, EngineStreamEvent, PlanEntry, PlanEntryStatus,
-    SubagentSnapshot, SubagentStatus,
+    AgentConfigOption, AgentSlashCommand, ContextUsage, EngineStreamEvent, PlanEntry,
+    PlanEntryStatus,
 };
 use tokio::sync::{mpsc, oneshot};
 
 use crate::subagent_watch::SubagentObserverPort;
 
 use super::super::types::{
-    acp_config_option_to_core, extract_model_and_mode_from_options, extract_subagent_role,
-    extract_subagent_type, extract_tool_call_summary, format_permission_description,
-    merge_updated_config_options, now_epoch_ms, select_permission_option, EngineError,
+    acp_config_option_to_core, extract_model_and_mode_from_options,
+    format_permission_description, merge_updated_config_options, select_permission_option,
+    EngineError,
 };
-use super::{EngineRuntime, PendingPermissionRecord, SessionListenerCmd, TrackedLayer1Subagent};
-
-fn finalize_eligible_subagents(
-    observer: &dyn SubagentObserverPort,
-    thread_id: &str,
-    active_subagents: &mut HashMap<String, TrackedLayer1Subagent>,
-    current_turn_seq: u64,
-    current_wakeup_seq: u64,
-    is_unsolicited: bool,
-) {
-    let eligible_ids: Vec<String> = active_subagents
-        .iter()
-        .filter(|(_, sa)| {
-            if is_unsolicited {
-                !(sa.launched_unsolicited && sa.launched_wakeup_seq == current_wakeup_seq)
-            } else {
-                sa.launched_unsolicited || sa.launched_turn_seq < current_turn_seq
-            }
-        })
-        .map(|(id, _)| id.clone())
-        .collect();
-
-    for id in eligible_ids {
-        if !observer.is_confirmed_running(thread_id, &id) {
-            observer.mark_terminal(
-                thread_id,
-                &id,
-                SubagentStatus::Completed,
-                Some("done".to_string()),
-            );
-            active_subagents.remove(&id);
-        }
-    }
-}
+use super::listener_tools::{
+    sync_session_plan_entries, ListenerToolContext, ListenerToolTracker, ToolCallInput,
+    ToolCallUpdateInput,
+};
+use super::{EngineRuntime, PendingPermissionRecord, SessionListenerCmd};
 
 pub(super) fn is_thread_in_isolated_worktree(runtime: &EngineRuntime, tid: ThreadId) -> bool {
     let Ok(Some(thread)) = runtime.storage.get_thread(&tid) else {
@@ -121,16 +91,15 @@ pub(super) fn spawn_session_listener_with_observer(
         let mut current_leaf_id = initial_leaf_id;
         let mut unsolicited_streaming_emitted = false;
         let mut quiet_deadline: Option<tokio::time::Instant> = None;
-        let mut active_tool_names: HashMap<String, String> = HashMap::new();
-        let mut active_subagents: HashMap<String, TrackedLayer1Subagent> = HashMap::new();
+        let (mut tool_tracker, _shutdown_guard) = ListenerToolTracker::new();
 
-        let finalize_unsolicited = |runtime: &EngineRuntime,
+        let finalize_unsolicited = |runtime: &Arc<EngineRuntime>,
                                     current_leaf_id: &mut NodeId,
                                     accumulated_text: &mut String,
                                     unsolicited_streaming_emitted: &mut bool,
                                     quiet_deadline: &mut Option<tokio::time::Instant>,
                                     wakeup_active: &mut bool,
-                                    active_subagents: &mut HashMap<String, TrackedLayer1Subagent>,
+                                    tool_tracker: &mut ListenerToolTracker,
                                     solicited_turn_seq: u64,
                                     wakeup_seq: u64| {
             if !accumulated_text.trim().is_empty() {
@@ -152,10 +121,10 @@ pub(super) fn spawn_session_listener_with_observer(
             *unsolicited_streaming_emitted = false;
             *quiet_deadline = None;
             *wakeup_active = false;
-            finalize_eligible_subagents(
+            tool_tracker.finalize_eligible_subagents(
+                runtime,
                 subagent_observer.as_ref(),
                 &thread_id,
-                active_subagents,
                 solicited_turn_seq,
                 wakeup_seq,
                 true,
@@ -188,7 +157,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                     &mut unsolicited_streaming_emitted,
                                     &mut quiet_deadline,
                                     &mut wakeup_active,
-                                    &mut active_subagents,
+                                    &mut tool_tracker,
                                     solicited_turn_seq,
                                     wakeup_seq,
                                 );
@@ -210,6 +179,7 @@ pub(super) fn spawn_session_listener_with_observer(
                             unsolicited_streaming_emitted = false;
                             quiet_deadline = None;
                             wakeup_active = false;
+                            tool_tracker.on_start_solicited();
                             solicited_done_tx = Some(done_tx);
                             let _ = ack_tx.send(());
                         }
@@ -251,7 +221,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                 &mut unsolicited_streaming_emitted,
                                 &mut quiet_deadline,
                                 &mut wakeup_active,
-                                &mut active_subagents,
+                                &mut tool_tracker,
                                 solicited_turn_seq,
                                 wakeup_seq,
                             );
@@ -297,7 +267,16 @@ pub(super) fn spawn_session_listener_with_observer(
                                 content: text,
                             });
                         }
-                        DriverEvent::ToolCall { tool_call_id, name, title, args, .. } => {
+                        DriverEvent::ToolCall {
+                            tool_call_id,
+                            name,
+                            title,
+                            args,
+                            claude_tool_name,
+                            raw_input,
+                            parent_tool_use_id,
+                            ..
+                        } => {
                             if !solicited_in_flight {
                                 if !wakeup_active {
                                     wakeup_active = true;
@@ -307,56 +286,27 @@ pub(super) fn spawn_session_listener_with_observer(
                                     quiet_deadline = Some(tokio::time::Instant::now() + runtime.quiet_timeout());
                                 }
                             }
-                            let tool_name = if !name.is_empty() {
-                                name.clone()
-                            } else if !title.is_empty() {
-                                title.clone()
-                            } else {
-                                "tool".to_string()
+                            let ctx = ListenerToolContext {
+                                runtime: &runtime,
+                                observer: subagent_observer.as_ref(),
+                                thread_id: &thread_id,
+                                session_id: &session_id,
+                                solicited_in_flight,
+                                solicited_turn_seq,
+                                wakeup_seq,
                             };
-                            active_tool_names.insert(tool_call_id.clone(), tool_name.clone());
-                            let summary = extract_tool_call_summary(&tool_name, &title, &args);
-                            runtime.emit_tui(EngineStreamEvent::ToolInvoked {
-                                thread_id: thread_id.clone(),
-                                tool_name: tool_name.clone(),
-                                tool_call_id: (!tool_call_id.is_empty())
-                                    .then(|| tool_call_id.clone()),
-                                summary,
-                                started_at_ms: Some(now_epoch_ms()),
-                            });
-                            runtime.emit_tui(EngineStreamEvent::ToolActivityUpdated {
-                                thread_id: thread_id.clone(),
-                                tool_name: Some(tool_name.clone()),
-                            });
-
-                            if name == "invoke_subagent"
-                                || name.contains("invoke_subagent")
-                                || tool_name.contains("invoke_subagent")
-                            {
-                                let snap = SubagentSnapshot {
-                                    id: tool_call_id.clone(),
-                                    role: extract_subagent_role(&args, &title),
-                                    agent_type: extract_subagent_type(&args),
-                                    model: None,
-                                    activity: Some("running".to_string()),
-                                    status: SubagentStatus::Running,
-                                    started_at_ms: now_epoch_ms(),
-                                };
-                                active_subagents.insert(
-                                    tool_call_id.clone(),
-                                    TrackedLayer1Subagent {
-                                        snapshot: snap.clone(),
-                                        launched_turn_seq: solicited_turn_seq,
-                                        launched_unsolicited: !solicited_in_flight,
-                                        launched_wakeup_seq: wakeup_seq,
-                                    },
-                                );
-                                runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
-                                    thread_id: thread_id.clone(),
-                                    subagent: snap.clone(),
-                                });
-                                subagent_observer.register_subagent(&thread_id, snap);
-                            }
+                            tool_tracker.handle_tool_call(
+                                &ctx,
+                                ToolCallInput {
+                                    tool_call_id,
+                                    name,
+                                    title,
+                                    args,
+                                    claude_tool_name,
+                                    raw_input,
+                                    parent_tool_use_id,
+                                },
+                            );
                         }
                         DriverEvent::ToolCallUpdate {
                             tool_call_id,
@@ -364,101 +314,36 @@ pub(super) fn spawn_session_listener_with_observer(
                             title,
                             status,
                             output,
+                            claude_tool_name,
+                            raw_input,
+                            parent_tool_use_id,
                             ..
                         } => {
                             if !solicited_in_flight && quiet_deadline.is_some() {
                                 quiet_deadline = Some(tokio::time::Instant::now() + runtime.quiet_timeout());
                             }
-                            let is_done = status.eq_ignore_ascii_case("completed")
-                                || status.eq_ignore_ascii_case("done");
-                            let is_failed = status.eq_ignore_ascii_case("failed")
-                                || status.eq_ignore_ascii_case("error");
-
-                            if is_done || is_failed {
-                                let resolved_name = if !name.is_empty() {
-                                    active_tool_names.remove(&tool_call_id);
-                                    name
-                                } else {
-                                    active_tool_names
-                                        .remove(&tool_call_id)
-                                        .unwrap_or_else(|| "tool".to_string())
-                                };
-                                let resolved_output = if output.is_empty() && !is_done {
-                                    status.clone()
-                                } else {
-                                    output.clone()
-                                };
-                                runtime.emit_tui(EngineStreamEvent::ToolResult {
-                                    thread_id: thread_id.clone(),
-                                    tool_name: resolved_name,
-                                    output: resolved_output.clone(),
-                                    tool_call_id: (!tool_call_id.is_empty())
-                                        .then(|| tool_call_id.clone()),
-                                    is_error: is_failed,
-                                    completed_at_ms: Some(now_epoch_ms()),
-                                });
-                                runtime.emit_tui(EngineStreamEvent::ToolActivityUpdated {
-                                    thread_id: thread_id.clone(),
-                                    tool_name: active_tool_names.values().next().cloned(),
-                                });
-
-                                let watch = subagent_observer.as_ref();
-                                if let Some(sa) = active_subagents.get_mut(&tool_call_id) {
-                                    if is_failed {
-                                        let reason = if resolved_output.trim().is_empty() {
-                                            "failed".to_string()
-                                        } else {
-                                            resolved_output.trim().chars().take(60).collect()
-                                        };
-                                        watch.mark_terminal(
-                                            &thread_id,
-                                            &tool_call_id,
-                                            SubagentStatus::Failed,
-                                            Some(reason),
-                                        );
-                                        active_subagents.remove(&tool_call_id);
-                                    } else {
-                                        watch.ingest_tool_output(&thread_id, &tool_call_id, &output);
-                                        sa.snapshot.activity = Some("background active".to_string());
-                                        watch.update_activity_if_unlinked(
-                                            &thread_id,
-                                            &tool_call_id,
-                                            "background active",
-                                        );
-                                    }
-                                }
-                            } else {
-                                let resolved_name = if !name.is_empty() {
-                                    if !tool_call_id.is_empty() {
-                                        active_tool_names.insert(tool_call_id.clone(), name.clone());
-                                    }
-                                    name
-                                } else if let Some(existing) = active_tool_names.get(&tool_call_id) {
-                                    existing.clone()
-                                } else {
-                                    let fallback = title
-                                        .as_deref()
-                                        .map(str::trim)
-                                        .filter(|s| !s.is_empty())
-                                        .unwrap_or("tool")
-                                        .to_string();
-                                    if !tool_call_id.is_empty() {
-                                        active_tool_names
-                                            .insert(tool_call_id.clone(), fallback.clone());
-                                    }
-                                    fallback
-                                };
-                                runtime.emit_tui(EngineStreamEvent::ToolProgress {
-                                    thread_id: thread_id.clone(),
-                                    tool_call_id: (!tool_call_id.is_empty())
-                                        .then(|| tool_call_id.clone()),
-                                    tool_name: resolved_name,
-                                    status: (!status.is_empty()).then_some(status),
-                                    summary: title.filter(|t| !t.trim().is_empty()),
-                                    output: (!output.is_empty()).then_some(output),
-                                    updated_at_ms: Some(now_epoch_ms()),
-                                });
-                            }
+                            let ctx = ListenerToolContext {
+                                runtime: &runtime,
+                                observer: subagent_observer.as_ref(),
+                                thread_id: &thread_id,
+                                session_id: &session_id,
+                                solicited_in_flight,
+                                solicited_turn_seq,
+                                wakeup_seq,
+                            };
+                            tool_tracker.handle_tool_call_update(
+                                &ctx,
+                                ToolCallUpdateInput {
+                                    tool_call_id,
+                                    name,
+                                    title,
+                                    status,
+                                    output,
+                                    claude_tool_name,
+                                    raw_input,
+                                    parent_tool_use_id,
+                                },
+                            );
                         }
                         DriverEvent::SessionInfoUpdate { title, .. } => {
                             let trimmed = title.trim();
@@ -471,7 +356,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                 });
                             }
                         }
-                        DriverEvent::UsageUpdate { .. } => {
+                        DriverEvent::UsageUpdate { used, size, .. } => {
                             if !solicited_in_flight && !accumulated_text.trim().is_empty() {
                                 finalize_unsolicited(
                                     &runtime,
@@ -480,10 +365,34 @@ pub(super) fn spawn_session_listener_with_observer(
                                     &mut unsolicited_streaming_emitted,
                                     &mut quiet_deadline,
                                     &mut wakeup_active,
-                                    &mut active_subagents,
+                                    &mut tool_tracker,
                                     solicited_turn_seq,
                                     wakeup_seq,
                                 );
+                            }
+                            let resolved_usage = if let Ok(mut state) = runtime.lock() {
+                                match state.active_acp_sessions.get_mut(&thread_id) {
+                                    Some(entry) if entry.session_id == session_id => {
+                                        let window = if size > 0 {
+                                            size
+                                        } else {
+                                            entry.context_usage.map_or(0, |prev| prev.window_tokens)
+                                        };
+                                        let next = ContextUsage::new(used, window);
+                                        entry.context_usage = Some(next);
+                                        Some(next)
+                                    }
+                                    Some(_) => None,
+                                    None => Some(ContextUsage::new(used, size)),
+                                }
+                            } else {
+                                None
+                            };
+                            if let Some(usage) = resolved_usage {
+                                runtime.emit_tui(EngineStreamEvent::ContextUsageUpdated {
+                                    thread_id: thread_id.clone(),
+                                    usage,
+                                });
                             }
                         }
                         DriverEvent::PermissionRequested {
@@ -550,7 +459,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                 description,
                             });
                         }
-                        DriverEvent::PromptCompleted { .. } => {
+                        DriverEvent::PromptCompleted { usage, .. } => {
                             if !accumulated_text.is_empty() {
                                 let text = std::mem::take(&mut accumulated_text);
                                 match runtime.persist_assistant_node(tid, current_leaf_id, text) {
@@ -567,6 +476,46 @@ pub(super) fn spawn_session_listener_with_observer(
                                     }
                                 }
                             }
+                            if let Some(u) = usage {
+                                let context_in = u
+                                    .input_tokens
+                                    .saturating_add(u.cached_read_tokens)
+                                    .saturating_add(u.cached_write_tokens);
+                                let computed_used = if context_in > 0 {
+                                    context_in
+                                } else {
+                                    u.total_tokens
+                                };
+                                if computed_used > 0 {
+                                    let emit_usage = if let Ok(mut state) = runtime.lock() {
+                                        if let Some(entry) =
+                                            state.active_acp_sessions.get_mut(&thread_id)
+                                        {
+                                            if entry.session_id == session_id {
+                                                let window_tokens = entry
+                                                    .context_usage
+                                                    .map_or(0, |prev| prev.window_tokens);
+                                                let next =
+                                                    ContextUsage::new(computed_used, window_tokens);
+                                                entry.context_usage = Some(next);
+                                                (window_tokens > 0).then_some(next)
+                                            } else {
+                                                None
+                                            }
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(next) = emit_usage {
+                                        runtime.emit_tui(EngineStreamEvent::ContextUsageUpdated {
+                                            thread_id: thread_id.clone(),
+                                            usage: next,
+                                        });
+                                    }
+                                }
+                            }
                             let _ = runtime.storage.update_thread_status(&tid, ThreadStatus::Idle);
                             runtime.emit_tui(EngineStreamEvent::TurnCompleted {
                                 thread_id: thread_id.clone(),
@@ -580,10 +529,10 @@ pub(super) fn spawn_session_listener_with_observer(
                             unsolicited_streaming_emitted = false;
                             quiet_deadline = None;
                             wakeup_active = false;
-                            finalize_eligible_subagents(
+                            tool_tracker.finalize_eligible_subagents(
+                                &runtime,
                                 subagent_observer.as_ref(),
                                 &thread_id,
-                                &mut active_subagents,
                                 solicited_turn_seq,
                                 wakeup_seq,
                                 false,
@@ -736,24 +685,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                     priority: entry.priority,
                                 })
                                 .collect();
-                            let should_emit = if let Ok(mut state) = runtime.lock() {
-                                match state.active_acp_sessions.get_mut(&thread_id) {
-                                    Some(entry) if entry.session_id == session_id => {
-                                        entry.plan_entries = converted.clone();
-                                        true
-                                    }
-                                    Some(_) => false,
-                                    None => true,
-                                }
-                            } else {
-                                false
-                            };
-                            if should_emit {
-                                runtime.emit_tui(EngineStreamEvent::PlanUpdated {
-                                    thread_id: thread_id.clone(),
-                                    entries: converted,
-                                });
-                            }
+                            sync_session_plan_entries(&runtime, &thread_id, &session_id, converted);
                         }
                     }
                 }
@@ -768,7 +700,7 @@ pub(super) fn spawn_session_listener_with_observer(
                             &mut unsolicited_streaming_emitted,
                             &mut quiet_deadline,
                             &mut wakeup_active,
-                            &mut active_subagents,
+                            &mut tool_tracker,
                             solicited_turn_seq,
                             wakeup_seq,
                         );

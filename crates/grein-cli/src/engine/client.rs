@@ -112,6 +112,13 @@ impl ThreadUseCasePort for EngineClient {
             .create_agent_thread(title, cwd, parent_thread_id, agent_provider)
             .await
     }
+    async fn create_group(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.inner.create_group(title, parent_thread_id).await
+    }
     async fn rename_thread(
         &self,
         thread_id: &str,

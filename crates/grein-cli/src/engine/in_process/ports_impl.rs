@@ -70,6 +70,14 @@ impl ThreadUseCasePort for InProcessEngine {
             .await
     }
 
+    async fn create_group(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.create_group_impl(title, parent_thread_id).await
+    }
+
     async fn rename_thread(
         &self,
         thread_id: &str,

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use grein_acp::{PermissionDecision, SessionId as AcpSessionId, ThreadId as AcpThreadId};
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind, ThreadStatus};
-use grein_core::port::dto::EngineStreamEvent;
+use grein_core::port::dto::{EngineStreamEvent, PlanEntryStatus};
 use tokio::sync::oneshot;
 
 use super::super::ports::{AgentTurnPort, ThreadUseCasePort};
@@ -69,10 +69,11 @@ impl InProcessEngine {
             .get_thread(&tid)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        if existing_thread.kind == ThreadKind::Terminal {
-            return Err(EngineError::InvalidParams(
-                "cannot send agent prompt to a terminal thread".to_string(),
-            ));
+        if existing_thread.kind != ThreadKind::Agent {
+            return Err(EngineError::InvalidParams(format!(
+                "cannot send agent prompt to a {} thread",
+                existing_thread.kind
+            )));
         }
 
         let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
@@ -187,7 +188,15 @@ impl InProcessEngine {
                         .active_acp_sessions
                         .get_mut(thread_id)
                         .map(|entry| {
-                            entry.plan_entries.clear();
+                            let has_active_plan = entry.plan_entries.iter().any(|p| {
+                                matches!(
+                                    p.status,
+                                    PlanEntryStatus::Pending | PlanEntryStatus::InProgress
+                                )
+                            });
+                            if !has_active_plan {
+                                entry.plan_entries.clear();
+                            }
                             std::mem::take(&mut entry.pending_landmarks)
                         })
                         .unwrap_or_default();

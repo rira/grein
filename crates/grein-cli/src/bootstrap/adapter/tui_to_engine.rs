@@ -163,6 +163,19 @@ impl<E: GreinEngine> EngineClientPort<E> {
         }
     }
 
+    pub async fn create_group(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+    ) -> io::Result<HydratedThread> {
+        let created = self
+            .client
+            .create_group(title, parent_thread_id)
+            .await
+            .map_err(to_io)?;
+        Ok(self.finish_created_root(created).await)
+    }
+
     pub(super) async fn finish_created_root(&self, created: ThreadSummary) -> HydratedThread {
         let hydrated = HydratedThread {
             id: created.thread_id,
@@ -211,7 +224,7 @@ where
 {
     async fn hydrate_session(&self) -> io::Result<HydratedSession> {
         let summaries = self.client.list_threads().await.map_err(to_io)?;
-        let (active_thread_id, threads) = if !summaries.is_empty() {
+        let (mut active_thread_id, threads) = if !summaries.is_empty() {
             let threads = self.hydrate_summaries(summaries).await?;
             let active_thread_id = threads
                 .first()
@@ -257,7 +270,19 @@ where
                 }
             }
         };
-        let _ = self.fetch_and_emit_thread_metadata().await;
+        if let Some(meta) = self.fetch_and_emit_thread_metadata().await {
+            let group_ids: std::collections::HashSet<&str> = meta
+                .iter()
+                .filter(|m| m.kind == grein_core::model::ThreadKind::Group)
+                .map(|m| m.thread_id.as_str())
+                .collect();
+            if group_ids.contains(active_thread_id.as_str()) {
+                if let Some(non_group) = threads.iter().find(|t| !group_ids.contains(t.id.as_str()))
+                {
+                    active_thread_id = non_group.id.clone();
+                }
+            }
+        }
         if let Ok(agent_metas) = self.client.agent_metadata().await {
             for entry in agent_metas {
                 if entry.model.is_some() || entry.mode.is_some() {
@@ -277,6 +302,12 @@ where
                     self.emit(TuiEngineEvent::AgentCommandsUpdated {
                         thread_id: entry.thread_id.clone(),
                         commands: entry.available_commands,
+                    });
+                }
+                if let Some(usage) = entry.context_usage.filter(|u| u.window_tokens > 0) {
+                    self.emit(TuiEngineEvent::ContextUsageUpdated {
+                        thread_id: entry.thread_id.clone(),
+                        usage,
                     });
                 }
                 if !entry.plan_entries.is_empty() {

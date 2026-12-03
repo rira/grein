@@ -97,6 +97,11 @@ async fn route(
                 to_json(&engine.create_root_thread_in_cwd(title, cwd).await?)?
             }
         }
+        "session.create_group" | "create_group" => {
+            let title = optional_str(params, "title")?;
+            let parent_thread_id = optional_str(params, "parent_thread_id")?;
+            to_json(&engine.create_group(title, parent_thread_id).await?)?
+        }
         "session.rename_thread" => {
             let thread_id = required_str(params, "thread_id")?;
             let title = required_str(params, "title")?;
@@ -350,6 +355,8 @@ mod tests {
                 json!({"thread_id": main.thread_id, "summary": 456}),
             ),
             ("session.create_terminal", json!({"parent_thread_id": 123})),
+            ("session.create_group", json!({"title": 123})),
+            ("session.create_group", json!({"parent_thread_id": 123})),
             ("session.create_terminal", json!({"title": 123})),
             ("session.create_terminal", json!({"cwd": ["not", "str"]})),
             ("session.list_workspace_files", json!({"root": 123})),

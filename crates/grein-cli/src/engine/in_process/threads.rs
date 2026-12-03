@@ -123,19 +123,27 @@ impl EngineRuntime {
                     .count()
             };
 
-            let target_path = thread
-                .cwd
-                .as_deref()
-                .map(str::trim)
-                .filter(|c| !c.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| self.cwd.clone());
-            let git_status = git_cache
-                .entry(target_path)
-                .or_insert_with_key(|path| self.git_inspector.inspect_git_status(path))
-                .as_ref();
-            let git_branch = git_status.and_then(|s| s.branch.clone());
-            let git_dirty = git_status.map_or(0, |s| s.dirty_count);
+            let (git_branch, git_remote, git_dirty) = if thread.kind == ThreadKind::Group {
+                (None, None, 0)
+            } else {
+                let target_path = thread
+                    .cwd
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.cwd.clone());
+                let git_remote = self.cached_git_remote(&target_path);
+                let git_status = git_cache
+                    .entry(target_path)
+                    .or_insert_with_key(|path| self.git_inspector.inspect_git_status(path))
+                    .as_ref();
+                (
+                    git_status.and_then(|s| s.branch.clone()),
+                    git_remote,
+                    git_status.map_or(0, |s| s.dirty_count),
+                )
+            };
 
             meta.push(ThreadMeta {
                 thread_id: thread.id.0.to_string(),
@@ -145,7 +153,7 @@ impl EngineRuntime {
                 kind: thread.kind,
                 cwd: thread.cwd.clone(),
                 git_branch,
-                git_remote: None,
+                git_remote,
                 git_dirty,
                 custom_name: normalize_custom_name(thread.custom_name.as_deref()),
                 agent_provider: thread.agent_provider.clone(),
@@ -153,6 +161,40 @@ impl EngineRuntime {
         }
 
         Ok(meta)
+    }
+
+    pub(super) fn emit_thread_created_with_turns(
+        &self,
+        created: &Thread,
+        is_first: bool,
+        turns: Vec<HydratedTurn>,
+    ) -> Result<ThreadSummary, EngineError> {
+        let summary = thread_to_summary(created, is_first);
+        self.emit_tui(EngineStreamEvent::ThreadCreated {
+            thread: HydratedThread {
+                id: summary.thread_id.clone(),
+                title: summary.title.clone(),
+                custom_name: summary.custom_name.clone(),
+                agent_provider: summary.agent_provider.clone(),
+                turns,
+            },
+        });
+        let meta = self.compute_thread_metadata()?;
+        self.emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
+        Ok(summary)
+    }
+
+    fn cached_git_remote(&self, target_path: &PathBuf) -> Option<String> {
+        if let Ok(cache) = self.repo_remote_cache.lock() {
+            if let Some(cached) = cache.get(target_path) {
+                return cached.clone();
+            }
+        }
+        let computed = self.git_inspector.remote_org_repo(target_path);
+        if let Ok(mut cache) = self.repo_remote_cache.lock() {
+            cache.insert(target_path.clone(), computed.clone());
+        }
+        computed
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -288,11 +330,11 @@ impl InProcessEngine {
                         if let Some(thread) =
                             self.runtime.storage.get_thread(&tid).map_err(storage_err)?
                         {
-                            if thread.kind == ThreadKind::Terminal {
-                                return Err(EngineError::InvalidParams(
-                                    "cannot fork an agent branch from a terminal thread"
-                                        .to_string(),
-                                ));
+                            if thread.kind != ThreadKind::Agent {
+                                return Err(EngineError::InvalidParams(format!(
+                                    "cannot fork an agent branch from a {} thread",
+                                    thread.kind
+                                )));
                             }
                             (
                                 thread.active_leaf_id,
@@ -316,10 +358,11 @@ impl InProcessEngine {
                 }
                 None => {
                     if let Some(first) = existing_threads.first() {
-                        if first.kind == ThreadKind::Terminal {
-                            return Err(EngineError::InvalidParams(
-                                "cannot fork an agent branch from a terminal thread".to_string(),
-                            ));
+                        if first.kind != ThreadKind::Agent {
+                            return Err(EngineError::InvalidParams(format!(
+                                "cannot fork an agent branch from a {} thread",
+                                first.kind
+                            )));
                         }
                         (
                             first.active_leaf_id,
@@ -368,20 +411,8 @@ impl InProcessEngine {
             })
             .collect();
 
-        let summary = thread_to_summary(&created, false);
-        self.runtime.emit_tui(EngineStreamEvent::ThreadCreated {
-            thread: HydratedThread {
-                id: summary.thread_id.clone(),
-                title: summary.title.clone(),
-                custom_name: summary.custom_name.clone(),
-                agent_provider: summary.agent_provider.clone(),
-                turns,
-            },
-        });
-        let meta = self.runtime.compute_thread_metadata()?;
         self.runtime
-            .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
-        Ok(summary)
+            .emit_thread_created_with_turns(&created, false, turns)
     }
 
     pub(super) async fn create_root_thread_in_cwd_impl(
@@ -498,20 +529,63 @@ impl InProcessEngine {
             state.last_node = Some(root_node.id);
         }
 
-        let summary = thread_to_summary(&created, false);
-        self.runtime.emit_tui(EngineStreamEvent::ThreadCreated {
-            thread: HydratedThread {
-                id: summary.thread_id.clone(),
-                title: summary.title.clone(),
-                custom_name: summary.custom_name.clone(),
-                agent_provider: summary.agent_provider.clone(),
-                turns: Vec::new(),
-            },
-        });
-        let meta = self.runtime.compute_thread_metadata()?;
         self.runtime
-            .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
-        Ok(summary)
+            .emit_thread_created_with_turns(&created, false, Vec::new())
+    }
+
+    pub(super) async fn create_group_impl(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        let parent_id = match parent_thread_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => {
+                let pid: ThreadId = parse_typed_id(raw)
+                    .ok_or_else(|| EngineError::NotFound(format!("parent thread {raw}")))?;
+                let thread = self
+                    .runtime
+                    .storage
+                    .get_thread(&pid)
+                    .map_err(storage_err)?
+                    .ok_or_else(|| EngineError::NotFound(format!("parent thread {raw}")))?;
+                if thread.kind == ThreadKind::Terminal {
+                    return Err(EngineError::InvalidParams(
+                        "cannot create a group under a terminal thread".to_string(),
+                    ));
+                }
+                Some(thread.id)
+            }
+            None => None,
+        };
+        let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
+        let explicit_custom = normalize_custom_name(title);
+        let mut n = existing_threads
+            .iter()
+            .filter(|t| t.kind == ThreadKind::Group)
+            .count()
+            + 1;
+        while existing_threads
+            .iter()
+            .any(|t| t.title == format!("Group {n}"))
+        {
+            n += 1;
+        }
+        let root_node = ConversationNode::new_root(AuthorRole::System, "");
+        self.runtime
+            .storage
+            .insert_node(&root_node)
+            .map_err(storage_err)?;
+        let created = self.runtime.insert_new_thread_with_anchor(
+            root_node.id,
+            format!("Group {n}"),
+            explicit_custom,
+            parent_id,
+            ThreadKind::Group,
+            None,
+            None,
+        )?;
+        self.runtime
+            .emit_thread_created_with_turns(&created, false, Vec::new())
     }
 
     pub(super) async fn list_recent_user_prompts_impl(
@@ -629,10 +703,11 @@ impl InProcessEngine {
             .get_thread(&source_tid)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {source_id}")))?;
-        if source.kind == ThreadKind::Terminal {
-            return Err(EngineError::InvalidParams(
-                "cannot merge a terminal thread into an agent context".to_string(),
-            ));
+        if source.kind != ThreadKind::Agent {
+            return Err(EngineError::InvalidParams(format!(
+                "cannot merge a {} thread into an agent context",
+                source.kind
+            )));
         }
 
         let explicit_target = match target_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -667,10 +742,11 @@ impl InProcessEngine {
                 "cannot join a root context without a parent branch".to_string(),
             ));
         };
-        if target.kind == ThreadKind::Terminal {
-            return Err(EngineError::InvalidParams(
-                "cannot merge into a terminal thread".to_string(),
-            ));
+        if target.kind != ThreadKind::Agent {
+            return Err(EngineError::InvalidParams(format!(
+                "cannot merge into a {} thread",
+                target.kind
+            )));
         }
 
         let source_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
@@ -863,7 +939,17 @@ impl InProcessEngine {
         }
 
         let next_active_thread_id = parent_thread_id
-            .filter(|pid| remaining.iter().any(|t| t.id.0.to_string() == *pid))
+            .filter(|pid| {
+                remaining
+                    .iter()
+                    .any(|t| t.id.0.to_string() == *pid && t.kind != ThreadKind::Group)
+            })
+            .or_else(|| {
+                remaining
+                    .iter()
+                    .find(|t| t.kind != ThreadKind::Group)
+                    .map(|t| t.id.0.to_string())
+            })
             .or_else(|| remaining.first().map(|t| t.id.0.to_string()))
             .unwrap_or_default();
 

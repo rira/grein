@@ -47,6 +47,15 @@ pub trait ThreadUseCasePort: Send + Sync {
     ) -> Result<ThreadSummary, EngineError> {
         self.create_root_thread_in_cwd(title, cwd).await
     }
+    async fn create_group(
+        &self,
+        _title: Option<&str>,
+        _parent_thread_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        Err(EngineError::Protocol(
+            "create_group not supported".to_string(),
+        ))
+    }
     async fn rename_thread(
         &self,
         thread_id: &str,
@@ -294,6 +303,13 @@ impl<T: ThreadUseCasePort + ?Sized> ThreadUseCasePort for Arc<T> {
         (**self)
             .create_agent_thread(title, cwd, parent_thread_id, agent_provider)
             .await
+    }
+    async fn create_group(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        (**self).create_group(title, parent_thread_id).await
     }
     async fn rename_thread(
         &self,
