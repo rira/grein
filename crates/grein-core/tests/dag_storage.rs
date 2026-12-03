@@ -1224,3 +1224,65 @@ fn test_legacy_threads_migration_adds_agent_provider_column_idempotently(
 
     Ok(())
 }
+
+#[test]
+fn test_group_thread_kind_sqlite_and_serde_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
+    let storage = SqliteDagStorage::in_memory()?;
+    let root_node = ConversationNode::new_root(AuthorRole::System, "");
+    storage.insert_node(&root_node)?;
+
+    let group_id = storage.create_thread_with_kind(
+        root_node.id,
+        AnchorId::new_v7(),
+        Some("Backend Group"),
+        None,
+        ThreadKind::Group,
+        None,
+    )?;
+
+    let child_id = storage.create_thread_with_kind(
+        root_node.id,
+        AnchorId::new_v7(),
+        Some("Worker"),
+        Some(group_id),
+        ThreadKind::Agent,
+        None,
+    )?;
+
+    let direct_group = Thread::new(
+        ThreadId::new_v7(),
+        root_node.id,
+        AnchorId::new_v7(),
+        root_node.id,
+        ThreadLifecycleState::Idle,
+    )
+    .with_title("Direct Group")
+    .with_kind(ThreadKind::Group);
+    storage.insert_thread(&direct_group)?;
+
+    let fetched_group = storage
+        .get_thread(group_id)?
+        .expect("Group thread should exist");
+    assert_eq!(fetched_group.kind, ThreadKind::Group);
+    assert!(fetched_group.kind().is_group());
+    assert_eq!(fetched_group.title, "Backend Group");
+
+    let fetched_child = storage
+        .get_thread(child_id)?
+        .expect("Child thread under group should exist");
+    assert_eq!(fetched_child.parent_thread_id, Some(group_id));
+    assert_eq!(fetched_child.kind, ThreadKind::Agent);
+
+    let all = storage.list_threads()?;
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0].kind, ThreadKind::Group);
+    assert_eq!(all[2].kind, ThreadKind::Group);
+
+    let json = serde_json::to_string(&direct_group)?;
+    assert!(json.contains("\"kind\":\"group\""));
+    let decoded: Thread = serde_json::from_str(&json)?;
+    assert_eq!(decoded, direct_group);
+    assert_eq!(decoded.kind(), ThreadKind::Group);
+
+    Ok(())
+}

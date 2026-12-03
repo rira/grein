@@ -312,6 +312,29 @@ pub struct PlanEntry {
     pub priority: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextUsage {
+    pub used_tokens: u64,
+    pub window_tokens: u64,
+}
+
+impl ContextUsage {
+    pub fn new(used_tokens: u64, window_tokens: u64) -> Self {
+        Self {
+            used_tokens,
+            window_tokens,
+        }
+    }
+
+    pub fn percent(&self) -> u8 {
+        if self.window_tokens == 0 {
+            return 0;
+        }
+        let pct = (self.used_tokens as u128 * 100) / self.window_tokens as u128;
+        pct.min(100) as u8
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentMetaEntry {
     pub thread_id: String,
@@ -323,6 +346,8 @@ pub struct AgentMetaEntry {
     pub available_commands: Vec<AgentSlashCommand>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan_entries: Vec<PlanEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_usage: Option<ContextUsage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -446,6 +471,10 @@ pub enum EngineStreamEvent {
     AgentCommandsUpdated {
         thread_id: String,
         commands: Vec<AgentSlashCommand>,
+    },
+    ContextUsageUpdated {
+        thread_id: String,
+        usage: ContextUsage,
     },
     SubagentUpdated {
         thread_id: String,

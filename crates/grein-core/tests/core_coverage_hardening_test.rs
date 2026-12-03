@@ -355,7 +355,13 @@ fn sqlite_storage_node_anchor_thread_errors_and_corrupt_rows() -> Result<(), Box
 
     assert_eq!(ThreadKind::from_str("agent")?, ThreadKind::Agent);
     assert_eq!(ThreadKind::from_str("terminal")?, ThreadKind::Terminal);
+    assert_eq!(ThreadKind::from_str("group")?, ThreadKind::Group);
     assert_eq!(ThreadKind::Terminal.to_string(), "terminal");
+    assert_eq!(ThreadKind::Group.to_string(), "group");
+    assert_eq!(ThreadKind::Group.as_str(), "group");
+    assert!(ThreadKind::Group.is_group());
+    assert!(!ThreadKind::Agent.is_group());
+    assert!(!ThreadKind::Terminal.is_group());
     assert!(matches!(
         ThreadKind::from_str("unknown"),
         Err(CoreError::Serialization(_))

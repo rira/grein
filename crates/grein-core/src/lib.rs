@@ -17,6 +17,7 @@ pub use blackboard::{
 };
 pub use error::{CoreError, Result};
 pub use model::ThreadKind;
+pub use port::dto::ContextUsage;
 pub use prefs::{
     default_prefs_db_path, ImportReport, JsonSettingsCodec, SectionPatch, SettingsFormat,
     SettingsPatch, SettingsSnapshot, TomlSettingsCodec, UserPrefsStore,

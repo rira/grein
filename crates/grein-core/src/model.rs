@@ -170,6 +170,7 @@ pub enum ThreadKind {
     #[default]
     Agent,
     Terminal,
+    Group,
 }
 
 impl ThreadKind {
@@ -177,7 +178,12 @@ impl ThreadKind {
         match self {
             Self::Agent => "agent",
             Self::Terminal => "terminal",
+            Self::Group => "group",
         }
+    }
+
+    pub fn is_group(&self) -> bool {
+        matches!(self, Self::Group)
     }
 }
 
@@ -194,6 +200,7 @@ impl std::str::FromStr for ThreadKind {
         match s {
             "agent" => Ok(Self::Agent),
             "terminal" => Ok(Self::Terminal),
+            "group" => Ok(Self::Group),
             other => Err(crate::error::CoreError::Serialization(
                 serde::de::Error::custom(format!("Unknown thread kind: {other}")),
             )),

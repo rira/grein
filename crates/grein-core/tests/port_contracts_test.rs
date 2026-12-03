@@ -9,11 +9,11 @@ use grein_core::model::{
 };
 use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo,
-    AgentSlashCommand, EngineControlEvent, EngineStreamEvent, HydratedSession, HydratedThread,
-    HydratedTurn, PermissionDecisionPayload, PlanEntry, PlanEntryStatus, PtyCell, PtyColor,
-    PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SessionSnapshot, ShellCommandResult,
-    SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadSummary, TranscriptEntry, TuiEngineEvent,
-    TurnDispatchResult, UserPreferencesSnapshot, WorktreeEntry,
+    AgentSlashCommand, ContextUsage, EngineControlEvent, EngineStreamEvent, HydratedSession,
+    HydratedThread, HydratedTurn, PermissionDecisionPayload, PlanEntry, PlanEntryStatus, PtyCell,
+    PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SessionSnapshot,
+    ShellCommandResult, SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadSummary,
+    TranscriptEntry, TuiEngineEvent, TurnDispatchResult, UserPreferencesSnapshot, WorktreeEntry,
 };
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository, SettingsCodec};
 use grein_core::prefs::codec_for;
@@ -368,7 +368,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
     let snap_roundtrip: PtyScreenSnapshot = serde_json::from_str(&snap_json)?;
     assert_eq!(snap_roundtrip, full_snap);
 
-    // 3. EngineStreamEvent / TuiEngineEvent preserves externally-tagged wire format across all 25 variants
+    // 3. EngineStreamEvent / TuiEngineEvent preserves externally-tagged wire format across all 26 variants
     let config_opt = AgentConfigOption {
         id: "model".into(),
         name: "Model".into(),
@@ -505,6 +505,10 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             thread_id: "t-1".into(),
             commands: vec![slash_cmd.clone()],
         },
+        EngineStreamEvent::ContextUsageUpdated {
+            thread_id: "t-1".into(),
+            usage: ContextUsage::new(4096, 16384),
+        },
         EngineStreamEvent::SubagentUpdated {
             thread_id: "t-1".into(),
             subagent,
@@ -536,7 +540,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             message: "boom".into(),
         },
     ];
-    assert_eq!(stream_events.len(), 25);
+    assert_eq!(stream_events.len(), 26);
 
     let turn_completed_val = serde_json::to_value(&stream_events[1])?;
     assert_eq!(
@@ -579,6 +583,9 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
     let legacy_agent_meta: AgentMetaEntry =
         serde_json::from_str(r#"{"thread_id":"t","model":null,"mode":null}"#)?;
     assert!(legacy_agent_meta.plan_entries.is_empty());
+    assert_eq!(legacy_agent_meta.context_usage, None);
+    let legacy_meta_json = serde_json::to_string(&legacy_agent_meta)?;
+    assert!(!legacy_meta_json.contains("context_usage"));
 
     let legacy_plan_entry: PlanEntry = serde_json::from_str(r#"{"content":"Write tests"}"#)?;
     assert_eq!(legacy_plan_entry.status, PlanEntryStatus::Pending);
@@ -638,7 +645,31 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             status: PlanEntryStatus::Completed,
             priority: None,
         }],
+        context_usage: Some(ContextUsage::new(12_000, 200_000)),
     };
+    let agent_meta_json = serde_json::to_string(&agent_meta)?;
+    let agent_meta_rt: AgentMetaEntry = serde_json::from_str(&agent_meta_json)?;
+    assert_eq!(agent_meta_rt, agent_meta);
+
+    let root_usage = grein_core::ContextUsage::new(50, 200);
+    let port_usage = grein_core::port::ContextUsage::new(0, 0);
+    assert_eq!(root_usage.percent(), 25);
+    assert_eq!(port_usage.percent(), 0);
+    assert_eq!(ContextUsage::new(300, 200).percent(), 100);
+    assert_eq!(ContextUsage::new(u64::MAX, u64::MAX).percent(), 100);
+    let usage_json = serde_json::to_string(&root_usage)?;
+    let usage_rt: ContextUsage = serde_json::from_str(&usage_json)?;
+    assert_eq!(usage_rt, root_usage);
+
+    let group_meta = ThreadMeta {
+        thread_id: "g-1".into(),
+        kind: ThreadKind::Group,
+        ..ThreadMeta::default()
+    };
+    let group_meta_json = serde_json::to_string(&group_meta)?;
+    assert!(group_meta_json.contains("\"kind\":\"group\""));
+    let group_meta_rt: ThreadMeta = serde_json::from_str(&group_meta_json)?;
+    assert_eq!(group_meta_rt.kind, ThreadKind::Group);
     let hydrated_session = HydratedSession {
         active_thread_id: "t-1".into(),
         threads: vec![hydrated_thread],
