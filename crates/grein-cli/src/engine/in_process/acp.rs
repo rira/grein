@@ -333,6 +333,7 @@ impl EngineRuntime {
                     thread_id: thread_id.to_string(),
                     model: final_model,
                     mode: final_mode,
+                    effort: None,
                 });
             }
             if !final_opts.is_empty() {
@@ -415,6 +416,7 @@ impl InProcessEngine {
                 thread_id: thread_id.clone(),
                 model: s.model.clone(),
                 mode: s.mode.clone(),
+                effort: None,
                 config_options: s.config_options.clone(),
                 available_commands: s.available_commands.clone(),
                 plan_entries: s.plan_entries.clone(),
@@ -654,6 +656,7 @@ impl InProcessEngine {
             thread_id: thread_id.to_string(),
             model,
             mode,
+            effort: None,
         });
 
         Ok(snapshot)

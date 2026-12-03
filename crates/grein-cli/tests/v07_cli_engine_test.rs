@@ -64,6 +64,7 @@ impl AgentDriver for StubDriver {
             agent_name: Some("claude-stub".into()),
             agent_version: Some("1.0".into()),
             supports_system_prompt_append: true,
+            supports_image_prompts: false,
             auth_method_ids: Vec::new(),
         })
     }

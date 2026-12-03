@@ -510,6 +510,7 @@ async fn test_engine_client_port_hydrates_cached_options_commands_and_config_rpc
                 thread_id: "t-cached".into(),
                 model: Some("fake-model".into()),
                 mode: Some("default".into()),
+                effort: None,
                 config_options: vec![AgentConfigOption {
                     id: "model".into(),
                     name: "Model".into(),

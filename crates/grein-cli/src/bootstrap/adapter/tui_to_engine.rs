@@ -285,11 +285,12 @@ where
         }
         if let Ok(agent_metas) = self.client.agent_metadata().await {
             for entry in agent_metas {
-                if entry.model.is_some() || entry.mode.is_some() {
+                if entry.model.is_some() || entry.mode.is_some() || entry.effort.is_some() {
                     self.emit(TuiEngineEvent::AgentMetaUpdated {
                         thread_id: entry.thread_id.clone(),
                         model: entry.model,
                         mode: entry.mode,
+                        effort: entry.effort,
                     });
                 }
                 if !entry.config_options.is_empty() {

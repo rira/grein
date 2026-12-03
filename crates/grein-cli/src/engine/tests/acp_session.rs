@@ -98,7 +98,7 @@ done
 
     assert!(evs.iter().any(|e| matches!(
         e,
-        TuiEngineEvent::AgentMetaUpdated { thread_id, model, mode }
+        TuiEngineEvent::AgentMetaUpdated { thread_id, model, mode, effort: None }
             if thread_id == &main.thread_id
                 && model.as_deref() == Some("gemini-2.5-pro")
                 && mode.as_deref() == Some("code")

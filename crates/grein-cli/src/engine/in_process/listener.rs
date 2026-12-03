@@ -588,12 +588,35 @@ pub(super) fn spawn_session_listener_with_observer(
                                     thread_id: thread_id.clone(),
                                     model,
                                     mode,
+                                    effort: None,
                                 });
                             }
                             if let Some(config_options) = updated_opts {
                                 runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
                                     thread_id: thread_id.to_string(),
                                     config_options,
+                                });
+                            }
+                        }
+                        DriverEvent::CurrentModelUpdate { model_id, .. } => {
+                            let mut updated_meta = None;
+                            if let Ok(mut state) = runtime.lock() {
+                                if let Some(entry) = state.active_acp_sessions.get_mut(&thread_id) {
+                                    if entry.session_id == session_id
+                                        && !model_id.trim().is_empty()
+                                    {
+                                        entry.model = Some(model_id);
+                                        updated_meta =
+                                            Some((entry.model.clone(), entry.mode.clone()));
+                                    }
+                                }
+                            }
+                            if let Some((model, mode)) = updated_meta {
+                                runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
+                                    thread_id: thread_id.clone(),
+                                    model,
+                                    mode,
+                                    effort: None,
                                 });
                             }
                         }
@@ -646,6 +669,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                     thread_id: thread_id.clone(),
                                     model,
                                     mode,
+                                    effort: None,
                                 });
                             }
                         }
