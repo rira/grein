@@ -402,7 +402,8 @@ fn test_build_pty_shell_script_with_options_and_shell_args() {
     let zsh_interactive =
         build_pty_shell_script_with_options("/bin/zsh", "echo 'hi'", None, true);
     assert!(zsh_interactive.contains("setopt aliases"));
-    assert!(zsh_interactive.ends_with("eval -- 'echo '\\''hi'\\'''"));
+    assert!(zsh_interactive.ends_with("eval ' echo '\\''hi'\\'''"));
+    assert!(!zsh_interactive.contains("eval --"));
     assert!(!zsh_interactive.contains("ls() {"));
 
     let bash_rc = build_pty_shell_script_with_options(
@@ -413,7 +414,8 @@ fn test_build_pty_shell_script_with_options_and_shell_args() {
     );
     assert!(bash_rc.contains(". '/tmp/it'\\''s/shellrc'"));
     assert!(bash_rc.contains("shopt -s expand_aliases"));
-    assert!(bash_rc.ends_with("eval -- 'my_alias'"));
+    assert!(bash_rc.ends_with("eval ' my_alias'"));
+    assert!(!bash_rc.contains("eval --"));
 
     let sh_rc = build_pty_shell_script_with_options(
         "/bin/sh",
@@ -424,7 +426,17 @@ fn test_build_pty_shell_script_with_options_and_shell_args() {
     assert!(sh_rc.contains(". './local.rc'"));
     assert!(!sh_rc.contains("shopt"));
     assert!(!sh_rc.contains("setopt"));
-    assert!(sh_rc.ends_with("eval -- 'my_fn'"));
+    assert!(sh_rc.ends_with("eval ' my_fn'"));
+    assert!(!sh_rc.contains("eval --"));
+
+    let leading_dash = build_pty_shell_script_with_options(
+        "/bin/sh",
+        "-n; printf -- -ok",
+        Some(Path::new("local.rc")),
+        false,
+    );
+    assert!(leading_dash.ends_with("eval ' -n; printf -- -ok'"));
+    assert!(!leading_dash.contains("eval --"));
 }
 
 #[test]
@@ -809,4 +821,58 @@ fn test_pty_home_config_shellrc_and_relative_rc_file_isolated() {
     .expect("relative rc runs");
     assert_eq!(rel_out.exit_code, 0, "stderr: {}", rel_out.stderr);
     assert_eq!(rel_out.stdout.trim(), "REL_RC:1");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_pty_sh_eval_handles_leading_dash_command_without_double_dash() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    let dash_cmd = bin_dir.join("-dashcmd");
+    std::fs::write(&dash_cmd, "#!/bin/sh\nprintf -- -ok\n").expect("write -dashcmd");
+    let mut perms = std::fs::metadata(&dash_cmd).expect("metadata").permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&dash_cmd, perms).expect("chmod -dashcmd");
+
+    let rc_path = dir.path().join("dash.rc");
+    std::fs::write(
+        &rc_path,
+        format!("PATH={}:$PATH\n", posix_single_quote(&bin_dir.to_string_lossy())),
+    )
+    .expect("write dash.rc");
+
+    let rc_opts = ShellExecOptions {
+        interactive: false,
+        rc_file: Some(rc_path),
+    };
+    let dash_out = run_shell_command_with_pty_and_options_blocking(
+        dir.path(),
+        "-dashcmd",
+        Duration::from_secs(5),
+        4096,
+        Some("/bin/sh"),
+        &rc_opts,
+    )
+    .expect("leading dash command runs under /bin/sh");
+    assert_eq!(dash_out.exit_code, 0, "stderr: {}", dash_out.stderr);
+    assert_eq!(dash_out.stdout.trim(), "-ok");
+
+    let interactive_opts = ShellExecOptions {
+        interactive: true,
+        rc_file: None,
+    };
+    let printf_out = run_shell_command_with_pty_and_options_blocking(
+        dir.path(),
+        "printf -- -ok",
+        Duration::from_secs(5),
+        4096,
+        Some("/bin/sh"),
+        &interactive_opts,
+    )
+    .expect("printf -- -ok runs under /bin/sh");
+    assert_eq!(printf_out.exit_code, 0, "stderr: {}", printf_out.stderr);
+    assert_eq!(printf_out.stdout.trim(), "-ok");
 }

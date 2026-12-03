@@ -553,7 +553,8 @@ fn build_pty_shell_script_with_options(
     } else if is_bash_shell(shell) {
         parts.push("shopt -s expand_aliases".to_string());
     }
-    parts.push(format!("eval -- {}", posix_single_quote(command)));
+    let padded = format!(" {command}");
+    parts.push(format!("eval {}", posix_single_quote(&padded)));
     parts.join("; ")
 }
 
