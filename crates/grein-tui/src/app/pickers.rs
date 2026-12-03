@@ -337,7 +337,8 @@ impl App {
         }
         let preset = presets[clamped];
         self.theme_preset = preset;
-        self.theme_palette = ThemePalette::from_preset(preset);
+        self.theme_palette =
+            ThemePalette::from_prefs(Some(preset.as_str()), &self.theme_overrides);
     }
 
     pub fn apply_theme_by_name(&mut self, name: &str) {

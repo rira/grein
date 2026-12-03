@@ -700,7 +700,7 @@ fn dispatch_action(
         }
         AppAction::SaveThemePreference { theme } => {
             tokio::spawn(async move {
-                if let Err(err) = engine.save_theme_preference(&theme).await {
+                if let Err(err) = preferences.save_theme_preference(&theme).await {
                     let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
                         "Save theme failed: {err}"
                     )));
@@ -709,7 +709,7 @@ fn dispatch_action(
         }
         AppAction::SaveThemeColorOverride { token, value } => {
             tokio::spawn(async move {
-                if let Err(err) = engine
+                if let Err(err) = preferences
                     .save_theme_color_override(&token, value.as_deref())
                     .await
                 {
@@ -721,7 +721,10 @@ fn dispatch_action(
         }
         AppAction::SaveKeybindingPreference { action, binding } => {
             tokio::spawn(async move {
-                if let Err(err) = engine.save_keybinding_preference(&action, &binding).await {
+                if let Err(err) = preferences
+                    .save_keybinding_preference(&action, &binding)
+                    .await
+                {
                     let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
                         "Save keybinding failed: {err}"
                     )));
@@ -730,7 +733,7 @@ fn dispatch_action(
         }
         AppAction::RemoveKeybindingPreference { action } => {
             tokio::spawn(async move {
-                if let Err(err) = engine.remove_keybinding_preference(&action).await {
+                if let Err(err) = preferences.remove_keybinding_preference(&action).await {
                     let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
                         "Remove keybinding failed: {err}"
                     )));
@@ -739,7 +742,7 @@ fn dispatch_action(
         }
         AppAction::SaveUiPreference { key, value } => {
             tokio::spawn(async move {
-                if let Err(err) = engine.save_ui_preference(&key, &value).await {
+                if let Err(err) = preferences.save_ui_pref(&key, &value).await {
                     let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
                         "Save UI preference failed: {err}"
                     )));

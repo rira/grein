@@ -7,15 +7,16 @@ use crossterm::event::{
 };
 use grein_tui::app::{App, AppAction, SidebarMode};
 use grein_tui::engine_port::{
-    AgentProviderInfo, HydratedSession, HydratedThread, TuiEngineEvent, TuiEnginePort,
-    UserPreferencesSnapshot,
+    AgentProviderInfo, HydratedSession, HydratedThread, PreferencesPort, TuiEngineEvent,
+    TuiEnginePort, UserPreferencesSnapshot,
 };
 use grein_tui::keymap::{KeymapPreset, PRESET_PREF_KEY};
 use grein_tui::render::{render_app_mut, SettingsModalHitMap};
 use grein_tui::runner::run_with_engine_events_and_services;
 use grein_tui::theme::{
-    ordered_color_fields, SettingsModalTab, ThemePickerModal, ThemePreset,
+    ordered_color_fields, SettingsModalTab, ThemePalette, ThemePickerModal, ThemePreset,
 };
+use grein_tui::{FocusedPane, TuiServices};
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
 use ratatui::Terminal;
@@ -656,5 +657,350 @@ async fn runner_dispatches_save_theme_color_override_to_engine() {
             ("user_text".to_string(), Some("#a6e3a1".to_string())),
             ("user_text".to_string(), None),
         ]
+    );
+}
+
+#[test]
+fn themes_preview_reverts_when_switching_tab_and_preserves_overrides() {
+    let mut overrides = BTreeMap::new();
+    overrides.insert("user_text".to_string(), "#a6e3a1".to_string());
+    let mut app = App::new();
+    app.apply_preferences(&UserPreferencesSnapshot {
+        theme: Some("nord".to_string()),
+        theme_overrides: overrides.clone(),
+        ..Default::default()
+    });
+    let nord_idx = ThemePreset::all()
+        .iter()
+        .position(|&p| p == ThemePreset::Nord)
+        .unwrap();
+
+    // Open Themes tab, preview another preset: active saved overrides must remain applied
+    app.open_theme_picker();
+    app.handle_key_event(key(KeyCode::Down));
+    assert_ne!(app.theme_preset, ThemePreset::Nord);
+    assert_eq!(app.theme_palette.user_text, Color::Rgb(0xa6, 0xe3, 0xa1));
+
+    // Switch to Colors tab: uncommitted Themes preview reverts to Nord + saved overrides
+    app.handle_key_event(key(KeyCode::Tab));
+    let picker = app.theme_picker.as_ref().unwrap();
+    assert_eq!(picker.active_tab, SettingsModalTab::Colors);
+    assert_eq!(picker.selected_idx, nord_idx);
+    assert_eq!(app.theme_preset, ThemePreset::Nord);
+    assert_eq!(
+        app.theme_overrides.get("user_text").map(String::as_str),
+        Some("#a6e3a1")
+    );
+    assert_eq!(
+        app.theme_palette,
+        ThemePalette::from_prefs(Some("nord"), &overrides)
+    );
+
+    // Esc from Colors closes cleanly without reverting theme or emitting "Theme preview cancelled"
+    app.handle_key_event(key(KeyCode::Esc));
+    assert!(app.theme_picker.is_none());
+    assert_eq!(app.theme_preset, ThemePreset::Nord);
+    assert_eq!(app.status_notice, None);
+
+    // Esc from Themes WITHOUT previewing another preset also closes silently without "Theme preview cancelled"
+    app.open_theme_picker();
+    app.handle_key_event(key(KeyCode::Esc));
+    assert!(app.theme_picker.is_none());
+    assert_eq!(app.status_notice, None);
+
+    // Esc from Themes WITH an uncommitted preview reverts and emits "Theme preview cancelled"
+    app.open_theme_picker();
+    app.handle_key_event(key(KeyCode::Down));
+    assert_ne!(app.theme_preset, ThemePreset::Nord);
+    app.handle_key_event(key(KeyCode::Esc));
+    assert!(app.theme_picker.is_none());
+    assert_eq!(app.theme_preset, ThemePreset::Nord);
+    assert_eq!(
+        app.status_notice.as_deref(),
+        Some("Theme preview cancelled")
+    );
+}
+
+#[test]
+fn mouse_scroll_and_row_click_while_editing_color_input_do_not_apply_draft_to_other_token() {
+    let mut app = App::new();
+    app.open_theme_picker_on_tab(SettingsModalTab::Colors);
+    let _ = render_screen(&mut app, 90, 26);
+    let hit_map = app.settings_modal_hit_map.unwrap();
+
+    // Open inline color_input on row 0 (user_text) and type a draft
+    app.handle_key_event(key(KeyCode::Enter));
+    let existing_len = app
+        .theme_picker
+        .as_ref()
+        .unwrap()
+        .color_input
+        .as_ref()
+        .unwrap()
+        .len();
+    for _ in 0..existing_len {
+        app.handle_key_event(key(KeyCode::Backspace));
+    }
+    for ch in "#112233".chars() {
+        app.handle_key_event(key(KeyCode::Char(ch)));
+    }
+    app.pending_actions.clear();
+
+    // Mouse wheel scroll inside modal must be ignored while color_input is open
+    assert!(app.handle_mouse_event(mouse_scroll(
+        false,
+        hit_map.popup_area.x + 2,
+        hit_map.popup_area.y + 3
+    )));
+    {
+        let picker = app.theme_picker.as_ref().unwrap();
+        assert_eq!(picker.color_selected, 0);
+        assert_eq!(picker.color_input.as_deref(), Some("#112233"));
+    }
+
+    // Left-clicking the same row (row 0) while editing must NOT cycle swatch
+    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y)));
+    assert!(app.theme_overrides.is_empty());
+    assert!(app.pending_actions.is_empty());
+    assert_eq!(
+        app.theme_picker.as_ref().unwrap().color_input.as_deref(),
+        Some("#112233")
+    );
+
+    // Left-clicking row 1 (inline_code) cancels token A's draft before selecting row 1
+    assert!(app.handle_mouse_event(mouse_left(
+        hit_map.list_area.x + 2,
+        hit_map.list_area.y + 1
+    )));
+    {
+        let picker = app.theme_picker.as_ref().unwrap();
+        assert_eq!(picker.color_selected, 1);
+        assert_eq!(picker.color_input, None);
+        assert_eq!(picker.color_error, None);
+    }
+    assert!(app.theme_overrides.is_empty());
+    assert!(app.pending_actions.is_empty());
+}
+
+#[tokio::test]
+async fn runner_dispatches_preferences_through_preferences_port() {
+    #[derive(Default)]
+    struct RecordedPrefs {
+        themes: Mutex<Vec<String>>,
+        colors: Mutex<Vec<(String, Option<String>)>>,
+        keybinds_saved: Mutex<Vec<(String, String)>>,
+        keybinds_removed: Mutex<Vec<String>>,
+        ui_prefs: Mutex<Vec<(String, String)>>,
+        engine_calls: Mutex<Vec<&'static str>>,
+    }
+
+    struct SpyPrefs(Arc<RecordedPrefs>);
+
+    #[async_trait::async_trait]
+    impl PreferencesPort for SpyPrefs {
+        async fn load_preferences(&self) -> io::Result<UserPreferencesSnapshot> {
+            Ok(UserPreferencesSnapshot::default())
+        }
+        async fn save_theme_preference(&self, theme: &str) -> io::Result<()> {
+            self.0.themes.lock().unwrap().push(theme.to_string());
+            Ok(())
+        }
+        async fn save_theme_color_override(
+            &self,
+            token: &str,
+            value: Option<&str>,
+        ) -> io::Result<()> {
+            self.0
+                .colors
+                .lock()
+                .unwrap()
+                .push((token.to_string(), value.map(str::to_string)));
+            Ok(())
+        }
+        async fn save_keybinding_preference(&self, action: &str, binding: &str) -> io::Result<()> {
+            self.0
+                .keybinds_saved
+                .lock()
+                .unwrap()
+                .push((action.to_string(), binding.to_string()));
+            Ok(())
+        }
+        async fn remove_keybinding_preference(&self, action: &str) -> io::Result<()> {
+            self.0
+                .keybinds_removed
+                .lock()
+                .unwrap()
+                .push(action.to_string());
+            Ok(())
+        }
+        async fn save_ui_pref(&self, key: &str, value: &str) -> io::Result<()> {
+            self.0
+                .ui_prefs
+                .lock()
+                .unwrap()
+                .push((key.to_string(), value.to_string()));
+            Ok(())
+        }
+    }
+
+    struct SpyEngine {
+        recorded: Arc<RecordedPrefs>,
+        events_tx: Mutex<Option<mpsc::UnboundedSender<TuiEngineEvent>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl TuiEnginePort for SpyEngine {
+        async fn hydrate_session(&self) -> io::Result<HydratedSession> {
+            Ok(HydratedSession {
+                threads: vec![HydratedThread {
+                    id: "t1".to_string(),
+                    title: "Root".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                }],
+                active_thread_id: "t1".to_string(),
+            })
+        }
+        async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> io::Result<()> {
+            Ok(())
+        }
+        async fn fork_thread(&self, _thread_id: &str, _anchor_id: &str) -> io::Result<String> {
+            Ok("t2".to_string())
+        }
+        async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> io::Result<()> {
+            Ok(())
+        }
+        async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> io::Result<()> {
+            Ok(())
+        }
+        async fn subscribe_events(&self) -> io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (tx, rx) = mpsc::unbounded_channel();
+            *self.events_tx.lock().unwrap() = Some(tx);
+            Ok(rx)
+        }
+        async fn save_theme_preference(&self, _theme: &str) -> io::Result<()> {
+            self.recorded.engine_calls.lock().unwrap().push("theme");
+            Ok(())
+        }
+        async fn save_theme_color_override(
+            &self,
+            _token: &str,
+            _value: Option<&str>,
+        ) -> io::Result<()> {
+            self.recorded.engine_calls.lock().unwrap().push("color");
+            Ok(())
+        }
+        async fn save_keybinding_preference(
+            &self,
+            _action: &str,
+            _binding: &str,
+        ) -> io::Result<()> {
+            self.recorded.engine_calls.lock().unwrap().push("bind");
+            Ok(())
+        }
+        async fn remove_keybinding_preference(&self, _action: &str) -> io::Result<()> {
+            self.recorded.engine_calls.lock().unwrap().push("unbind");
+            Ok(())
+        }
+        async fn save_ui_preference(&self, _key: &str, _value: &str) -> io::Result<()> {
+            self.recorded.engine_calls.lock().unwrap().push("ui");
+            Ok(())
+        }
+    }
+
+    let recorded = Arc::new(RecordedPrefs::default());
+    let engine = Arc::new(SpyEngine {
+        recorded: Arc::clone(&recorded),
+        events_tx: Mutex::new(None),
+    });
+    let services = TuiServices::default().with_preferences(Arc::new(SpyPrefs(Arc::clone(&recorded))));
+
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+    let mut app = App::new();
+    app.pending_actions.push_back(AppAction::SaveThemePreference {
+        theme: "nord".to_string(),
+    });
+    app.pending_actions
+        .push_back(AppAction::SaveThemeColorOverride {
+            token: "user_text".to_string(),
+            value: Some("#a6e3a1".to_string()),
+        });
+    app.pending_actions
+        .push_back(AppAction::SaveKeybindingPreference {
+            action: PRESET_PREF_KEY.to_string(),
+            binding: "macos".to_string(),
+        });
+    app.pending_actions
+        .push_back(AppAction::RemoveKeybindingPreference {
+            action: "quit".to_string(),
+        });
+    app.pending_actions.push_back(AppAction::SaveUiPreference {
+        key: "composer_autocomplete".to_string(),
+        value: "off".to_string(),
+    });
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    ev_tx.send(Event::Key(ctrl('g'))).unwrap();
+    ev_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
+
+    run_with_engine_events_and_services(&mut terminal, app, engine, services, ev_rx)
+        .await
+        .unwrap();
+
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(recorded.themes.lock().unwrap().as_slice(), &["nord"]);
+    assert_eq!(
+        recorded.colors.lock().unwrap().as_slice(),
+        &[("user_text".to_string(), Some("#a6e3a1".to_string()))]
+    );
+    assert_eq!(
+        recorded.keybinds_saved.lock().unwrap().as_slice(),
+        &[(PRESET_PREF_KEY.to_string(), "macos".to_string())]
+    );
+    assert_eq!(
+        recorded.keybinds_removed.lock().unwrap().as_slice(),
+        &["quit"]
+    );
+    assert_eq!(
+        recorded.ui_prefs.lock().unwrap().as_slice(),
+        &[("composer_autocomplete".to_string(), "off".to_string())]
+    );
+    assert!(
+        recorded.engine_calls.lock().unwrap().is_empty(),
+        "engine preference methods should not be called directly when PreferencesPort is wired"
+    );
+}
+
+#[test]
+fn composer_slash_autocomplete_suggests_colors_and_settings() {
+    let mut app = App::new();
+    app.set_focus(FocusedPane::Composer);
+
+    for ch in "/col".chars() {
+        app.handle_key_event(key(KeyCode::Char(ch)));
+    }
+    let col_matches: Vec<String> = app
+        .composer_completion
+        .as_ref()
+        .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
+        .unwrap_or_default();
+    assert!(
+        col_matches.iter().any(|m| m == "/colors"),
+        "expected /colors in {col_matches:?}"
+    );
+
+    app.handle_key_event(ctrl('u'));
+    for ch in "/set".chars() {
+        app.handle_key_event(key(KeyCode::Char(ch)));
+    }
+    let set_matches: Vec<String> = app
+        .composer_completion
+        .as_ref()
+        .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
+        .unwrap_or_default();
+    assert!(
+        set_matches.iter().any(|m| m == "/settings"),
+        "expected /settings in {set_matches:?}"
     );
 }

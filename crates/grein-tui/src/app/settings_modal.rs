@@ -80,10 +80,24 @@ impl App {
     }
 
     pub(crate) fn switch_settings_modal_tab(&mut self, tab: SettingsModalTab) {
+        let mut reverted = false;
         if let Some(ref mut picker) = self.theme_picker {
+            let old_tab = picker.active_tab;
+            if old_tab == SettingsModalTab::Themes && tab != SettingsModalTab::Themes {
+                self.theme_preset = picker.original_preset;
+                self.theme_overrides = picker.original_overrides.clone();
+                picker.selected_idx = ThemePreset::all()
+                    .iter()
+                    .position(|&p| p == picker.original_preset)
+                    .unwrap_or(0);
+                reverted = true;
+            }
             picker.active_tab = tab;
             picker.color_input = None;
             picker.color_error = None;
+        }
+        if reverted {
+            self.recompute_theme_palette();
         }
     }
 
@@ -112,17 +126,20 @@ impl App {
             self.theme_preset = picker.original_preset;
             self.theme_overrides = picker.original_overrides;
             self.recompute_theme_palette();
-            self.status_notice = Some(
-                if had_uncommitted_preview || picker.active_tab == SettingsModalTab::Themes {
-                    "Theme preview cancelled".to_string()
-                } else {
-                    "Settings closed".to_string()
-                },
-            );
+            if had_uncommitted_preview {
+                self.status_notice = Some("Theme preview cancelled".to_string());
+            }
         }
     }
 
     pub(crate) fn step_settings_modal_selection(&mut self, up: bool) {
+        if self
+            .theme_picker
+            .as_ref()
+            .is_some_and(|p| p.color_input.is_some())
+        {
+            return;
+        }
         let Some(active_tab) = self.theme_picker.as_ref().map(|p| p.active_tab) else {
             return;
         };
@@ -197,6 +214,13 @@ impl App {
     }
 
     pub(crate) fn cycle_selected_color_swatch(&mut self) {
+        if self
+            .theme_picker
+            .as_ref()
+            .is_some_and(|p| p.color_input.is_some())
+        {
+            return;
+        }
         let fields = ordered_color_fields();
         let Some(idx) = self.theme_picker.as_ref().map(|p| p.color_selected) else {
             return;

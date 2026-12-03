@@ -668,16 +668,19 @@ impl App {
                                 }
                             }
                             SettingsModalTab::Colors => {
-                                let already_selected = self
+                                let (already_selected, editing) = self
                                     .theme_picker
                                     .as_ref()
-                                    .is_some_and(|p| p.color_selected == row);
+                                    .map(|p| (p.color_selected == row, p.color_input.is_some()))
+                                    .unwrap_or((false, false));
                                 if already_selected {
-                                    self.cycle_selected_color_swatch();
+                                    if !editing {
+                                        self.cycle_selected_color_swatch();
+                                    }
                                 } else if let Some(ref mut picker) = self.theme_picker {
-                                    picker.color_selected = row;
                                     picker.color_input = None;
                                     picker.color_error = None;
+                                    picker.color_selected = row;
                                 }
                             }
                             SettingsModalTab::Settings => {
