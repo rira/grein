@@ -40,7 +40,12 @@ fn test_gfm_table_box_borders_and_alignments() {
     );
 
     assert!(rendered[0].starts_with('┌') && rendered[0].contains('┬') && rendered[0].ends_with('┐'));
-    assert!(rendered[2].starts_with('├') && rendered[2].contains('┼') && rendered[2].ends_with('┤'));
+    assert!(
+        rendered[2].starts_with('╞')
+            && rendered[2].contains('═')
+            && rendered[2].contains('╪')
+            && rendered[2].ends_with('╡')
+    );
     assert!(rendered[5].starts_with('└') && rendered[5].contains('┴') && rendered[5].ends_with('┘'));
 
     for (idx, line) in lines.iter().enumerate() {
@@ -97,22 +102,32 @@ fn test_gfm_table_narrow_width_wrapping_50_and_72() {
             let first = txt.chars().next().unwrap();
             let last = txt.chars().last().unwrap();
             assert!(
-                matches!(first, '┌' | '│' | '├' | '└'),
+                matches!(first, '┌' | '│' | '╞' | '├' | '└'),
                 "line {i} unexpected start char in {txt:?}"
             );
             assert!(
-                matches!(last, '┐' | '│' | '┤' | '┘'),
+                matches!(last, '┐' | '│' | '╡' | '┤' | '┘'),
                 "line {i} unexpected end char in {txt:?}"
             );
         }
 
+        let header_sep_count = rendered
+            .iter()
+            .filter(|r| r.starts_with('╞') && r.contains('═') && r.contains('╪') && r.ends_with('╡'))
+            .count();
+        assert_eq!(
+            header_sep_count,
+            1,
+            "wrapped table at width {max_width} should emit one double-line header sep; got:\n{}",
+            rendered.join("\n")
+        );
         let divider_count = rendered
             .iter()
             .filter(|r| r.starts_with('├') && r.contains('┼') && r.ends_with('┤'))
             .count();
         assert!(
-            divider_count >= 2,
-            "wrapped table at width {max_width} should emit header sep + body row dividers; got:\n{}",
+            divider_count >= 1,
+            "wrapped table at width {max_width} should emit body row dividers; got:\n{}",
             rendered.join("\n")
         );
 

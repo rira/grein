@@ -1,4 +1,4 @@
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::theme::ThemePalette;
@@ -168,9 +168,12 @@ pub(super) fn render_table(
     base_style: Style,
 ) -> Vec<Line<'static>> {
     let ncols = table.header.len();
-    let header_style = Style::default()
+    let mut header_style = Style::default()
         .fg(theme.table_header)
         .add_modifier(Modifier::BOLD);
+    if theme.status_bar_bg != Color::Reset {
+        header_style = header_style.bg(theme.status_bar_bg);
+    }
     let border_style = Style::default().fg(theme.table_border);
     let arrow_color = Some(theme.accent_secondary);
 
@@ -240,7 +243,7 @@ pub(super) fn render_table(
     let has_wrapped_rows = header_height > 1 || body_heights.iter().any(|&h| h > 1);
 
     let mut lines = Vec::new();
-    lines.push(build_border_line(&col_widths, '┌', '┬', '┐', border_style));
+    lines.push(build_border_line(&col_widths, '┌', '─', '┬', '┐', border_style));
 
     for sub in 0..header_height {
         lines.push(build_table_content_line(
@@ -249,10 +252,11 @@ pub(super) fn render_table(
             &col_widths,
             &table.alignments,
             border_style,
+            header_style,
         ));
     }
 
-    lines.push(build_border_line(&col_widths, '├', '┼', '┤', border_style));
+    lines.push(build_border_line(&col_widths, '╞', '═', '╪', '╡', border_style));
 
     for (r_idx, row) in wrapped_rows.iter().enumerate() {
         let height = body_heights[r_idx];
@@ -263,14 +267,15 @@ pub(super) fn render_table(
                 &col_widths,
                 &table.alignments,
                 border_style,
+                Style::default(),
             ));
         }
         if has_wrapped_rows && r_idx + 1 < wrapped_rows.len() {
-            lines.push(build_border_line(&col_widths, '├', '┼', '┤', border_style));
+            lines.push(build_border_line(&col_widths, '├', '─', '┼', '┤', border_style));
         }
     }
 
-    lines.push(build_border_line(&col_widths, '└', '┴', '┘', border_style));
+    lines.push(build_border_line(&col_widths, '└', '─', '┴', '┘', border_style));
     lines
 }
 
@@ -325,6 +330,7 @@ fn allocate_column_widths(natural_widths: &[usize], max_width: Option<usize>) ->
 fn build_border_line(
     col_widths: &[usize],
     left: char,
+    fill: char,
     mid: char,
     right: char,
     style: Style,
@@ -336,7 +342,7 @@ fn build_border_line(
             s.push(mid);
         }
         for _ in 0..(w + 2) {
-            s.push('─');
+            s.push(fill);
         }
     }
     s.push(right);
@@ -349,6 +355,7 @@ fn build_table_content_line(
     col_widths: &[usize],
     alignments: &[Alignment],
     border_style: Style,
+    cell_pad_style: Style,
 ) -> Line<'static> {
     let mut spans = Vec::new();
     spans.push(Span::styled("│", border_style));
@@ -363,9 +370,9 @@ fn build_table_content_line(
             Alignment::Center => (pad_total / 2, pad_total - pad_total / 2),
         };
 
-        spans.push(Span::raw(" ".repeat(1 + pad_left)));
+        spans.push(Span::styled(" ".repeat(1 + pad_left), cell_pad_style));
         spans.extend(cell_spans.iter().cloned());
-        spans.push(Span::raw(" ".repeat(pad_right + 1)));
+        spans.push(Span::styled(" ".repeat(pad_right + 1), cell_pad_style));
         spans.push(Span::styled("│", border_style));
     }
 

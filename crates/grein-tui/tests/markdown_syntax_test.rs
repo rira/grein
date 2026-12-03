@@ -617,7 +617,7 @@ Settings → Connections and A -> B or X => Y, keep `a -> b`.
         .find(|l| line_text(l) == "• bullet item")
         .expect("bullet line missing");
     assert_eq!(bullet_line.spans[0].content, "• ");
-    assert_eq!(bullet_line.spans[0].style.fg, Some(palette.muted));
+    assert_eq!(bullet_line.spans[0].style.fg, Some(palette.accent_secondary));
     assert_eq!(find_span(bullet_line, "bullet ").style.fg, Some(palette.text));
     assert_eq!(find_span(bullet_line, "item").style.fg, Some(palette.text));
     assert!(find_span(bullet_line, "item")
@@ -630,7 +630,7 @@ Settings → Connections and A -> B or X => Y, keep `a -> b`.
         .find(|l| line_text(l) == "1. first step")
         .expect("numbered line 1 missing");
     assert_eq!(num1_line.spans[0].content, "1. ");
-    assert_eq!(num1_line.spans[0].style.fg, Some(palette.muted));
+    assert_eq!(num1_line.spans[0].style.fg, Some(palette.accent_secondary));
     assert_eq!(find_span(num1_line, "first ").style.fg, Some(palette.text));
     assert!(find_span(num1_line, "step")
         .style
@@ -642,7 +642,7 @@ Settings → Connections and A -> B or X => Y, keep `a -> b`.
         .find(|l| line_text(l) == "  2. nested cmd")
         .expect("numbered line 2 missing");
     assert_eq!(num2_line.spans[0].content, "  2. ");
-    assert_eq!(num2_line.spans[0].style.fg, Some(palette.muted));
+    assert_eq!(num2_line.spans[0].style.fg, Some(palette.accent_secondary));
     assert_eq!(find_span(num2_line, "nested ").style.fg, Some(palette.text));
     assert_eq!(find_span(num2_line, "cmd").style.fg, Some(palette.inline_code));
 
@@ -690,12 +690,54 @@ Settings → Connections and A -> B or X => Y, keep `a -> b`.
         .find(|l| line_text(l).contains("Col A"))
         .expect("table header missing");
     assert_eq!(header_row.spans[0].style.fg, Some(palette.table_border));
+    assert_eq!(header_row.spans[0].style.bg, None);
+    for span in header_row.spans.iter().filter(|s| s.content != "│") {
+        assert_eq!(
+            span.style.bg,
+            Some(palette.status_bar_bg),
+            "header cell span {span:?} must carry status_bar_bg"
+        );
+    }
     let col_a_span = find_span(header_row, "Col A");
     assert_eq!(col_a_span.style.fg, Some(palette.table_header));
     assert!(col_a_span.style.add_modifier.contains(Modifier::BOLD));
+    assert_eq!(col_a_span.style.bg, Some(palette.status_bar_bg));
     let col_b_span = find_span(header_row, "Col B");
     assert_eq!(col_b_span.style.fg, Some(palette.inline_code));
     assert!(col_b_span.style.add_modifier.contains(Modifier::BOLD));
+    assert_eq!(col_b_span.style.bg, Some(palette.status_bar_bg));
+
+    let header_sep = lines
+        .iter()
+        .find(|l| line_text(l).starts_with('╞'))
+        .expect("table header double-line separator missing");
+    let header_sep_text = line_text(header_sep);
+    assert!(
+        header_sep_text.contains('═')
+            && header_sep_text.contains('╪')
+            && header_sep_text.ends_with('╡'),
+        "unexpected header separator: {header_sep_text:?}"
+    );
+    assert_eq!(header_sep.spans[0].style.fg, Some(palette.table_border));
+
+    let ansi_palette = ThemePalette::from_preset(ThemePreset::Ansi);
+    let ansi_table_lines = render_markdown_lines_with_width_and_theme(
+        "| H1 | H2 |\n| --- | --- |\n| v1 | v2 |",
+        40,
+        &ansi_palette,
+    );
+    let ansi_header = &ansi_table_lines[1];
+    assert_eq!(find_span(ansi_header, "H1").style.fg, Some(Color::Magenta));
+    assert!(find_span(ansi_header, "H1")
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
+    assert!(
+        ansi_header.spans.iter().all(|s| s.style.bg.is_none()),
+        "Ansi preset must omit bg on table header when status_bar_bg == Color::Reset: {:?}",
+        ansi_header.spans
+    );
+    assert!(line_text(&ansi_table_lines[2]).starts_with('╞'));
 
     let body_row = lines
         .iter()

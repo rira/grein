@@ -1134,7 +1134,7 @@ async fn test_e2e_context_only_nested_tree_and_gfm_table_transcript() {
         !transcript_text.contains("Assistant"),
         "Transcript must not render Assistant header:\n{transcript_text}"
     );
-    for box_ch in ['┌', '┬', '┐', '├', '┼', '┤', '└', '┴', '┘', '│'] {
+    for box_ch in ['┌', '┬', '┐', '╞', '═', '╪', '╡', '└', '┴', '┘', '│'] {
         assert!(
             transcript_text.contains(box_ch),
             "expected box-drawn GFM table char {box_ch:?} in Transcript:\n{transcript_text}"

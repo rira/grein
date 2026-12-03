@@ -347,7 +347,7 @@ fn render_markdown_internal(
         } else if let Some((indent, marker, item)) = split_list_prefix(line) {
             let mut spans = vec![Span::styled(
                 format!("{indent}{marker}"),
-                Style::default().fg(theme.muted),
+                Style::default().fg(theme.accent_secondary),
             )];
             spans.extend(parse_inline_spans_with_theme_and_arrow(
                 item,

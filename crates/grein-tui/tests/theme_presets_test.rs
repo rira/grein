@@ -489,13 +489,13 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
 fn table_border_table_header_and_heading_tokens_across_all_presets() {
     let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
     assert_eq!(ansi.table_border, Color::DarkGray);
-    assert_eq!(ansi.table_header, Color::DarkGray);
+    assert_eq!(ansi.table_header, Color::Magenta);
     assert_eq!(ansi.heading, Color::Cyan);
 
     let map = ansi.to_color_map("ansi");
     assert_eq!(map.len(), 32, "expected 'name' + 31 color fields");
     assert_eq!(map.get("table_border").map(String::as_str), Some("dark_gray"));
-    assert_eq!(map.get("table_header").map(String::as_str), Some("dark_gray"));
+    assert_eq!(map.get("table_header").map(String::as_str), Some("magenta"));
     assert_eq!(map.get("heading").map(String::as_str), Some("cyan"));
 
     let mut overrides = BTreeMap::new();
@@ -514,8 +514,8 @@ fn table_border_table_header_and_heading_tokens_across_all_presets() {
             "Preset {preset:?} table_border must default to border_unfocused"
         );
         assert_eq!(
-            palette.table_header, palette.muted,
-            "Preset {preset:?} table_header must default to muted"
+            palette.table_header, palette.accent_secondary,
+            "Preset {preset:?} table_header must default to accent_secondary"
         );
         assert_eq!(
             palette.heading, palette.accent,
