@@ -251,11 +251,13 @@ impl UserPrefsStore {
         raw: &str,
         format: Option<SettingsFormat>,
     ) -> Result<SettingsPatch> {
-        codec_for(detect_format(raw, format)).decode(raw)
+        let cleaned = raw.trim_start_matches('\u{feff}');
+        codec_for(detect_format(cleaned, format)).decode(cleaned)
     }
 
     pub fn parse_theme_patch(raw: &str, format: Option<SettingsFormat>) -> Result<SettingsPatch> {
-        codec_for(detect_format(raw, format)).decode_theme(raw)
+        let cleaned = raw.trim_start_matches('\u{feff}');
+        codec_for(detect_format(cleaned, format)).decode_theme(cleaned)
     }
 
     pub fn import_patch(

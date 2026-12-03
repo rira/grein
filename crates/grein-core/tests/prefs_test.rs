@@ -1111,3 +1111,93 @@ fn test_edge_cases_serde_crlf_unicode_escapes_and_theme_null_resets() {
         BTreeMap::from([("theme".to_string(), SectionPatch::ResetToDefault)])
     );
 }
+
+#[test]
+fn test_imports_and_patch_parsers_strip_leading_utf8_bom() {
+    let bom_json = "\u{feff}{\"ui\":{\"a\":\"1\"}}";
+    let bom_toml = "\u{feff}[ui]\na = \"1\"\n";
+
+    let json_patch =
+        UserPrefsStore::parse_settings_patch(bom_json, None).expect("parse BOM-prefixed json");
+    assert_eq!(
+        json_patch.preferences.get("ui"),
+        Some(&SectionPatch::Entries(BTreeMap::from([(
+            "a".to_string(),
+            Some("1".to_string()),
+        )])))
+    );
+
+    let toml_patch =
+        UserPrefsStore::parse_settings_patch(bom_toml, None).expect("parse BOM-prefixed toml");
+    assert_eq!(
+        toml_patch.preferences.get("ui"),
+        Some(&SectionPatch::Entries(BTreeMap::from([(
+            "a".to_string(),
+            Some("1".to_string()),
+        )])))
+    );
+
+    let store = UserPrefsStore::in_memory().expect("in_memory store");
+    let json_report = store
+        .import_str(bom_json, None, None, false)
+        .expect("import BOM-prefixed json");
+    assert_eq!(json_report.updated, 1);
+    assert_eq!(store.get("ui", "a").expect("read ui.a"), Some("1".to_string()));
+
+    let toml_store = UserPrefsStore::in_memory().expect("in_memory store for toml");
+    let toml_report = toml_store
+        .import_str(bom_toml, Some(SettingsFormat::Toml), None, false)
+        .expect("import BOM-prefixed toml");
+    assert_eq!(toml_report.updated, 1);
+    assert_eq!(
+        toml_store.get("ui", "a").expect("read ui.a from toml"),
+        Some("1".to_string())
+    );
+
+    let bom_theme_json = "\u{feff}{\"name\":\"nord\",\"accent\":\"#88c0d0\"}";
+    let bom_theme_toml = "\u{feff}[theme]\nname = \"tokyo-night\"\n";
+    let bom_flat_theme_toml = "\u{feff}name = \"gruvbox\"\n";
+
+    let theme_json_patch = UserPrefsStore::parse_theme_patch(bom_theme_json, None)
+        .expect("parse BOM-prefixed theme json");
+    assert_eq!(
+        theme_json_patch.preferences.get("theme"),
+        Some(&SectionPatch::Entries(BTreeMap::from([
+            ("accent".to_string(), Some("#88c0d0".to_string())),
+            ("name".to_string(), Some("nord".to_string())),
+        ])))
+    );
+
+    let theme_toml_patch = UserPrefsStore::parse_theme_patch(bom_theme_toml, None)
+        .expect("parse BOM-prefixed theme toml");
+    assert_eq!(
+        theme_toml_patch.preferences.get("theme"),
+        Some(&SectionPatch::Entries(BTreeMap::from([(
+            "name".to_string(),
+            Some("tokyo-night".to_string()),
+        )])))
+    );
+
+    let flat_theme_patch = UserPrefsStore::parse_theme_patch(bom_flat_theme_toml, None)
+        .expect("parse BOM-prefixed flat theme toml");
+    assert_eq!(
+        flat_theme_patch.preferences.get("theme"),
+        Some(&SectionPatch::Entries(BTreeMap::from([(
+            "name".to_string(),
+            Some("gruvbox".to_string()),
+        )])))
+    );
+
+    store
+        .import_theme_str(bom_theme_json, None, true)
+        .expect("import BOM-prefixed theme json");
+    assert_eq!(store.theme().expect("theme after json"), Some("nord".to_string()));
+
+    store
+        .import_theme_str(bom_theme_toml, None, true)
+        .expect("import BOM-prefixed theme toml");
+    assert_eq!(
+        store.theme().expect("theme after toml"),
+        Some("tokyo-night".to_string())
+    );
+}

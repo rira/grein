@@ -577,17 +577,25 @@ ctrl_bell_val = "x"
         );
     }
 
-    // BOM detection routes `{...}` to JSON (failing serde_json) and TOML to TOML.
+    // Leading UTF-8 BOM is stripped before format detection and decoding.
     let bom_json = "\u{feff}{\"theme\":{\"name\":\"nord\"}}";
-    assert!(matches!(
-        UserPrefsStore::parse_settings_patch(bom_json, None),
-        Err(CoreError::Serialization(_))
-    ));
+    let bom_json_patch = UserPrefsStore::parse_settings_patch(bom_json, None)?;
+    assert_eq!(
+        bom_json_patch.preferences.get("theme"),
+        Some(&grein_core::SectionPatch::Entries(BTreeMap::from([(
+            "name".to_string(),
+            Some("nord".to_string()),
+        )])))
+    );
     let bom_toml = "\u{feff}[theme]\nname = \"nord\"\n";
-    assert!(matches!(
-        UserPrefsStore::parse_settings_patch(bom_toml, None),
-        Err(CoreError::SyncError(_))
-    ));
+    let bom_toml_patch = UserPrefsStore::parse_settings_patch(bom_toml, None)?;
+    assert_eq!(
+        bom_toml_patch.preferences.get("theme"),
+        Some(&grein_core::SectionPatch::Entries(BTreeMap::from([(
+            "name".to_string(),
+            Some("nord".to_string()),
+        )])))
+    );
 
     let store = UserPrefsStore::in_memory()?;
     store.set("theme", "ctrl", "a\x07b\r\nc")?;
