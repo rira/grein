@@ -79,7 +79,7 @@ impl KeyChord {
                             code: KeyCode::Char(c.to_ascii_uppercase()),
                             modifiers: KeyModifiers::NONE,
                         }
-                    } else if c.is_uppercase() {
+                    } else if c.is_uppercase() || c.is_ascii_punctuation() {
                         Self {
                             code: KeyCode::Char(c),
                             modifiers: KeyModifiers::NONE,
@@ -834,6 +834,23 @@ mod tests {
         assert_eq!(
             km.match_write_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)),
             Some(BindableAction::ToggleCards)
+        );
+    }
+
+    #[test]
+    fn shifted_punctuation_matches_unmodified_punctuation_binding() {
+        let question = KeyChord::parse("?").unwrap();
+        assert!(question.matches(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT)));
+        assert!(question.matches(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE)));
+
+        let bang = KeyChord::parse("!").unwrap();
+        assert!(bang.matches(KeyEvent::new(KeyCode::Char('!'), KeyModifiers::SHIFT)));
+
+        let mut km = Keymap::default();
+        km.bind(BindableAction::Help, "?").unwrap();
+        assert_eq!(
+            km.match_write_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT)),
+            Some(BindableAction::Help)
         );
     }
 }
