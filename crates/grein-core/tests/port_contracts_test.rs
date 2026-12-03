@@ -401,6 +401,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         kind: ThreadKind::Terminal,
         cwd: Some("/work".into()),
         git_branch: Some("main".into()),
+        git_remote: Some("org/repo".into()),
         git_dirty: 1,
         custom_name: Some("Shell".into()),
         agent_provider: Some("claude".into()),
@@ -788,6 +789,34 @@ fn agent_provider_dtos_roundtrip_and_default_missing_fields(
     assert!(summary_some_json.contains("\"agent_provider\":\"claude\""));
     let summary_roundtrip: ThreadSummary = serde_json::from_str(&summary_some_json)?;
     assert_eq!(summary_roundtrip, summary_with_provider);
+
+    Ok(())
+}
+
+#[test]
+fn thread_meta_git_remote_serde_defaults_skips_none_and_roundtrips(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let legacy_meta: ThreadMeta = serde_json::from_str(
+        r#"{
+            "thread_id": "t-1",
+            "parent_thread_id": null,
+            "inherited_turn_count": 0
+        }"#,
+    )?;
+    assert_eq!(legacy_meta.git_remote, None);
+
+    let none_json = serde_json::to_string(&legacy_meta)?;
+    assert!(!none_json.contains("git_remote"));
+
+    let with_remote = ThreadMeta {
+        git_remote: Some("owner/repo".into()),
+        ..legacy_meta
+    };
+    let some_json = serde_json::to_string(&with_remote)?;
+    assert!(some_json.contains("\"git_remote\":\"owner/repo\""));
+
+    let roundtrip: ThreadMeta = serde_json::from_str(&some_json)?;
+    assert_eq!(roundtrip, with_remote);
 
     Ok(())
 }

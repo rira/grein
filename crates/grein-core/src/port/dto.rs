@@ -104,6 +104,8 @@ pub struct ThreadMeta {
     pub cwd: Option<String>,
     #[serde(default)]
     pub git_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_remote: Option<String>,
     #[serde(default)]
     pub git_dirty: usize,
     #[serde(default)]
