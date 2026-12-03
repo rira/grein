@@ -177,7 +177,10 @@ pub(super) fn spawn_session_listener_with_observer(
                     };
                     match cmd {
                         SessionListenerCmd::PrepareSolicited { reply_tx } => {
-                            if !solicited_in_flight && !accumulated_text.trim().is_empty() {
+                            if !solicited_in_flight
+                                && (!accumulated_text.trim().is_empty()
+                                    || unsolicited_streaming_emitted)
+                            {
                                 finalize_unsolicited(
                                     &runtime,
                                     &mut current_leaf_id,
@@ -231,7 +234,9 @@ pub(super) fn spawn_session_listener_with_observer(
                             if let Some(tx) = solicited_done_tx.take() {
                                 let _ = tx.send(Err(EngineError::Transport(msg)));
                             }
-                        } else if !accumulated_text.trim().is_empty() {
+                        } else if !accumulated_text.trim().is_empty()
+                            || unsolicited_streaming_emitted
+                        {
                             finalize_unsolicited(
                                 &runtime,
                                 &mut current_leaf_id,
@@ -746,7 +751,9 @@ pub(super) fn spawn_session_listener_with_observer(
                     }
                 }
                 _ = sleep_fut, if quiet_deadline.is_some() => {
-                    if !solicited_in_flight && !accumulated_text.trim().is_empty() {
+                    if !solicited_in_flight
+                        && (!accumulated_text.trim().is_empty() || unsolicited_streaming_emitted)
+                    {
                         finalize_unsolicited(
                             &runtime,
                             &mut current_leaf_id,

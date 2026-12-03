@@ -6,7 +6,7 @@ use grein_acp::{
     AcpPermissionOption, AcpSpawnConfig, AgentDriver, AgentDriverFactory, DriverEvent,
     StdioAgentDriverFactory,
 };
-use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId};
+use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadStatus};
 use grein_core::port::dto::TuiEngineEvent;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
@@ -399,4 +399,179 @@ async fn test_is_thread_in_isolated_worktree_detects_symlinked_cache_shadow() {
         canon_shadow_ws.display(),
         link_cache.display()
     );
+}
+
+#[tokio::test]
+async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_status() {
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+    engine.set_test_quiet_timeout(Duration::from_millis(40));
+
+    // 1. Quiet timeout after whitespace-only unsolicited StreamChunk
+    let mut rx1 = engine.subscribe_tui_events();
+    let (ev_tx1, ev_rx1) = mpsc::unbounded_channel();
+    let (cmd_tx1, cmd_rx1) = mpsc::unbounded_channel();
+    let h1 = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-ws-quiet".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx1,
+        cmd_rx1,
+    );
+    ev_tx1
+        .send(DriverEvent::StreamChunk {
+            session_id: "s-ws-quiet".into(),
+            text: "   \n".into(),
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    drop(cmd_tx1);
+    h1.await.unwrap();
+
+    let mut events1 = Vec::new();
+    while let Ok(ev) = rx1.try_recv() {
+        events1.push(ev);
+    }
+    assert!(
+        events1.iter().any(|e| matches!(
+            e,
+            TuiEngineEvent::ThreadStatusChanged { thread_id, status }
+                if thread_id == &main.thread_id && status == "streaming"
+        )),
+        "expected streaming status event on quiet-timeout case: {events1:?}"
+    );
+    assert!(
+        events1.iter().any(|e| matches!(
+            e,
+            TuiEngineEvent::ThreadStatusChanged { thread_id, status }
+                if thread_id == &main.thread_id && status == "idle"
+        )),
+        "expected idle status reset after quiet timeout: {events1:?}"
+    );
+    assert!(
+        events1
+            .iter()
+            .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { thread_id } if thread_id == &main.thread_id)),
+        "expected TurnCompleted after quiet timeout: {events1:?}"
+    );
+    assert_eq!(
+        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        ThreadStatus::Idle
+    );
+
+    // 2. EOF after whitespace-only unsolicited StreamChunk
+    engine.set_test_quiet_timeout(Duration::from_secs(10));
+    let mut rx2 = engine.subscribe_tui_events();
+    let (ev_tx2, ev_rx2) = mpsc::unbounded_channel();
+    let (_cmd_tx2, cmd_rx2) = mpsc::unbounded_channel();
+    let h2 = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-ws-eof".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx2,
+        cmd_rx2,
+    );
+    ev_tx2
+        .send(DriverEvent::StreamChunk {
+            session_id: "s-ws-eof".into(),
+            text: " \t\n".into(),
+        })
+        .unwrap();
+    drop(ev_tx2);
+    h2.await.unwrap();
+
+    let mut events2 = Vec::new();
+    while let Ok(ev) = rx2.try_recv() {
+        events2.push(ev);
+    }
+    assert!(
+        events2.iter().any(|e| matches!(
+            e,
+            TuiEngineEvent::ThreadStatusChanged { thread_id, status }
+                if thread_id == &main.thread_id && status == "idle"
+        )),
+        "expected idle status reset on EOF: {events2:?}"
+    );
+    assert!(
+        events2
+            .iter()
+            .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { thread_id } if thread_id == &main.thread_id)),
+        "expected TurnCompleted on EOF: {events2:?}"
+    );
+    assert_eq!(
+        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        ThreadStatus::Idle
+    );
+
+    // 3. PrepareSolicited after whitespace-only unsolicited StreamChunk
+    let mut rx3 = engine.subscribe_tui_events();
+    let (ev_tx3, ev_rx3) = mpsc::unbounded_channel();
+    let (cmd_tx3, cmd_rx3) = mpsc::unbounded_channel();
+    let h3 = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-ws-prep".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx3,
+        cmd_rx3,
+    );
+    ev_tx3
+        .send(DriverEvent::StreamChunk {
+            session_id: "s-ws-prep".into(),
+            text: "  \n".into(),
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let (prep_tx, prep_rx) = oneshot::channel();
+    cmd_tx3
+        .send(SessionListenerCmd::PrepareSolicited { reply_tx: prep_tx })
+        .unwrap();
+    let returned_leaf = prep_rx.await.unwrap();
+    assert_eq!(returned_leaf, leaf);
+    drop(cmd_tx3);
+    h3.await.unwrap();
+
+    let mut events3 = Vec::new();
+    while let Ok(ev) = rx3.try_recv() {
+        events3.push(ev);
+    }
+    assert!(
+        events3.iter().any(|e| matches!(
+            e,
+            TuiEngineEvent::ThreadStatusChanged { thread_id, status }
+                if thread_id == &main.thread_id && status == "idle"
+        )),
+        "expected idle status reset on PrepareSolicited: {events3:?}"
+    );
+    assert!(
+        events3
+            .iter()
+            .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { thread_id } if thread_id == &main.thread_id)),
+        "expected TurnCompleted on PrepareSolicited: {events3:?}"
+    );
+    assert_eq!(
+        engine.runtime.storage.get_thread(&tid).unwrap().unwrap().status,
+        ThreadStatus::Idle
+    );
+    assert!(
+        engine
+            .get_thread_transcript(&main.thread_id)
+            .await
+            .unwrap()
+            .is_empty(),
+        "whitespace-only unsolicited chunks must not persist an assistant node"
+    );
+
+    let _ = driver.shutdown().await;
 }
