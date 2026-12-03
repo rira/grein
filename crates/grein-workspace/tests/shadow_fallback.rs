@@ -410,3 +410,59 @@ fn test_compute_directory_diff_with_excludes_skips_nested_shadow_and_cache_dirs(
 
     shadow.cleanup().expect("cleanup shadow");
 }
+
+#[test]
+fn test_merge_back_replaces_directory_with_file_and_file_with_directory() {
+    let temp = tempdir().expect("failed to create temp dir");
+
+    // Case (a): existing directory primary/item/nested.txt replaced by regular file shadow/item
+    let primary_a = temp.path().join("primary_a");
+    fs::create_dir_all(primary_a.join("item")).expect("create primary_a/item");
+    fs::write(primary_a.join("item/nested.txt"), "nested\n").expect("write nested.txt");
+    let shadow_base_a = temp.path().join("shadow_base_a");
+    let shadow_a = ShadowSnapshot::create_in_base(&primary_a, &shadow_base_a, "thread-dir-to-file")
+        .expect("create shadow_a");
+
+    fs::remove_dir_all(shadow_a.shadow_path().join("item")).expect("remove shadow_a/item dir");
+    fs::write(shadow_a.shadow_path().join("item"), "now a file\n")
+        .expect("write shadow_a/item file");
+
+    shadow_a
+        .merge_back()
+        .expect("merge_back should replace directory with file");
+    assert!(
+        primary_a.join("item").is_file(),
+        "primary_a/item should now be a regular file"
+    );
+    assert_eq!(
+        fs::read_to_string(primary_a.join("item")).expect("read replaced file"),
+        "now a file\n"
+    );
+    shadow_a.cleanup().expect("cleanup shadow_a");
+
+    // Case (b): existing regular file primary/item replaced by directory shadow/item/sub.txt
+    let primary_b = temp.path().join("primary_b");
+    fs::create_dir_all(&primary_b).expect("create primary_b");
+    fs::write(primary_b.join("item"), "was a file\n").expect("write primary_b/item");
+    let shadow_base_b = temp.path().join("shadow_base_b");
+    let shadow_b = ShadowSnapshot::create_in_base(&primary_b, &shadow_base_b, "thread-file-to-dir")
+        .expect("create shadow_b");
+
+    fs::remove_file(shadow_b.shadow_path().join("item")).expect("remove shadow_b/item file");
+    fs::create_dir_all(shadow_b.shadow_path().join("item")).expect("create shadow_b/item dir");
+    fs::write(shadow_b.shadow_path().join("item/sub.txt"), "inside dir\n")
+        .expect("write shadow_b/item/sub.txt");
+
+    shadow_b
+        .merge_back()
+        .expect("merge_back should replace file with directory");
+    assert!(
+        primary_b.join("item").is_dir(),
+        "primary_b/item should now be a directory"
+    );
+    assert_eq!(
+        fs::read_to_string(primary_b.join("item/sub.txt")).expect("read sub.txt"),
+        "inside dir\n"
+    );
+    shadow_b.cleanup().expect("cleanup shadow_b");
+}

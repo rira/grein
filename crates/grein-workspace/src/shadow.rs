@@ -257,9 +257,17 @@ fn remove_deleted_entries(
 /// Copies a single file, attempting a copy-on-write reflink clone on Linux when
 /// `same_fs` is true and falling back to a plain `fs::copy`. Never creates hard links.
 fn copy_file_cow(src: &Path, dst: &Path, same_fs: bool) -> std::io::Result<()> {
-    if fs::symlink_metadata(dst).is_ok() {
-        // Remove first so existing links/targets are never written through.
-        fs::remove_file(dst)?;
+    match fs::symlink_metadata(dst) {
+        Ok(meta) => {
+            // Remove first so existing links/targets or replaced directories are never written through.
+            if meta.is_dir() {
+                fs::remove_dir_all(dst)?;
+            } else {
+                fs::remove_file(dst)?;
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
 
     if cfg!(target_os = "linux") && same_fs {
@@ -293,8 +301,16 @@ fn copy_directory_recursive(
     if !src.exists() {
         return Ok(());
     }
-    if !dst.exists() {
-        fs::create_dir_all(dst)?;
+    match fs::symlink_metadata(dst) {
+        Ok(meta) if !meta.is_dir() => {
+            fs::remove_file(dst)?;
+            fs::create_dir_all(dst)?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(dst)?;
+        }
+        Err(e) => return Err(e),
+        Ok(_) => {}
     }
 
     for entry in fs::read_dir(src)? {
