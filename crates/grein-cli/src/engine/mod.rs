@@ -8,6 +8,8 @@ mod types;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_types;
 
 pub use client::EngineClient;
 pub use in_process::{EngineDependencies, InProcessEngine};

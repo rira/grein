@@ -345,6 +345,25 @@ impl EngineRuntime {
         Ok((driver, handle))
     }
 
+    pub(super) fn agent_options_snapshot(
+        &self,
+        thread_id: &str,
+    ) -> Result<AgentOptionsSnapshot, EngineError> {
+        let state = self.lock()?;
+        Ok(match state.active_acp_sessions.get(thread_id) {
+            Some(s) => AgentOptionsSnapshot {
+                thread_id: thread_id.to_string(),
+                config_options: s.config_options.clone(),
+                available_commands: s.available_commands.clone(),
+            },
+            None => AgentOptionsSnapshot {
+                thread_id: thread_id.to_string(),
+                config_options: Vec::new(),
+                available_commands: Vec::new(),
+            },
+        })
+    }
+
     pub(super) async fn reset_thread_acp_session(
         &self,
         tid: ThreadId,
@@ -411,25 +430,9 @@ impl InProcessEngine {
         let provider_opt = self
             .runtime
             .resolve_runtime_for_thread(&thread)?
-            .and_then(|provider| {
-                provider
-                    .acp_config(&self.runtime.cwd)
-                    .map(|cfg| (provider, cfg))
-            });
-        let Some((provider, _cfg)) = provider_opt else {
-            let state = self.runtime.lock()?;
-            return Ok(match state.active_acp_sessions.get(thread_id) {
-                Some(s) => AgentOptionsSnapshot {
-                    thread_id: thread_id.to_string(),
-                    config_options: s.config_options.clone(),
-                    available_commands: s.available_commands.clone(),
-                },
-                None => AgentOptionsSnapshot {
-                    thread_id: thread_id.to_string(),
-                    config_options: Vec::new(),
-                    available_commands: Vec::new(),
-                },
-            });
+            .filter(|provider| provider.acp_config(&self.runtime.cwd).is_some());
+        let Some(provider) = provider_opt else {
+            return self.runtime.agent_options_snapshot(thread_id);
         };
 
         if let Some((_, current_gen)) = provider.current_driver_if_running(&self.runtime.state).await
@@ -461,19 +464,7 @@ impl InProcessEngine {
             .resolve_runtime_for_thread(&fresh_thread)?
             .and_then(|p| p.acp_config(&self.runtime.cwd).map(|c| (p, c)))
         else {
-            let state = self.runtime.lock()?;
-            return Ok(match state.active_acp_sessions.get(thread_id) {
-                Some(s) => AgentOptionsSnapshot {
-                    thread_id: thread_id.to_string(),
-                    config_options: s.config_options.clone(),
-                    available_commands: s.available_commands.clone(),
-                },
-                None => AgentOptionsSnapshot {
-                    thread_id: thread_id.to_string(),
-                    config_options: Vec::new(),
-                    available_commands: Vec::new(),
-                },
-            });
+            return self.runtime.agent_options_snapshot(thread_id);
         };
 
         self.runtime
@@ -488,19 +479,7 @@ impl InProcessEngine {
             )
             .await?;
 
-        let state = self.runtime.lock()?;
-        Ok(match state.active_acp_sessions.get(thread_id) {
-            Some(s) => AgentOptionsSnapshot {
-                thread_id: thread_id.to_string(),
-                config_options: s.config_options.clone(),
-                available_commands: s.available_commands.clone(),
-            },
-            None => AgentOptionsSnapshot {
-                thread_id: thread_id.to_string(),
-                config_options: Vec::new(),
-                available_commands: Vec::new(),
-            },
-        })
+        self.runtime.agent_options_snapshot(thread_id)
     }
 
     pub(super) async fn set_agent_config_impl(
@@ -530,10 +509,10 @@ impl InProcessEngine {
             ));
         }
 
-        let (provider, cfg) = self
+        let provider = self
             .runtime
             .resolve_runtime_for_thread(&thread)?
-            .and_then(|p| p.acp_config(&self.runtime.cwd).map(|c| (p, c)))
+            .filter(|p| p.acp_config(&self.runtime.cwd).is_some())
             .ok_or_else(|| EngineError::Transport("no ACP agent configured".to_string()))?;
 
         let existing = if let Some((driver, current_gen)) =
@@ -562,7 +541,6 @@ impl InProcessEngine {
             None
         };
 
-        let _ = cfg;
         let (resolved_provider_id, driver, session_id, is_model_hint, is_mode_hint) = match existing
         {
             Some(found) => found,
