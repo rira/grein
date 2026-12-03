@@ -1,6 +1,6 @@
 use super::{
-    codec_for, ImportReport, SectionPatch, SettingsFormat, SettingsPatch, SettingsSnapshot,
-    SETTINGS_VERSION, THEME_NAMESPACE,
+    codec_for, parse_bool_lossy, ChromeVisibilityPrefs, ImportReport, SectionPatch, SettingsFormat,
+    SettingsPatch, SettingsSnapshot, SETTINGS_VERSION, THEME_NAMESPACE,
 };
 use crate::error::{CoreError, Result};
 use crate::paths::non_empty_trimmed;
@@ -10,9 +10,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+const CHROME_NAMESPACE: &str = "chrome";
 const KEYBINDING_NAMESPACE: &str = "keybinding";
 const THEME_NAME_KEY: &str = "name";
 const UI_NAMESPACE: &str = "ui";
+const KEYMAP_PROFILE_KEY: &str = "keymap_profile";
+const BANG_INTERACTIVE_SHELL_KEY: &str = "bang_interactive_shell";
+const BANG_SHELL_RC_KEY: &str = "bang_shell_rc";
 
 pub fn resolve_prefs_db_path_from_env(
     config_db: Option<&str>,
@@ -245,6 +249,68 @@ impl UserPrefsStore {
         self.clear_namespace(UI_NAMESPACE)
     }
 
+    pub fn chrome_visibility(&self) -> Result<ChromeVisibilityPrefs> {
+        let entries = self.list_namespace(CHROME_NAMESPACE)?;
+        Ok(ChromeVisibilityPrefs::from_entries(&entries))
+    }
+
+    pub fn set_chrome_visibility(&self, prefs: &ChromeVisibilityPrefs) -> Result<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        for (key, value) in prefs.to_entries() {
+            upsert_preference(&tx, CHROME_NAMESPACE, &key, &value)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn clear_chrome_visibility(&self) -> Result<usize> {
+        self.clear_namespace(CHROME_NAMESPACE)
+    }
+
+    pub fn keymap_profile(&self) -> Result<Option<String>> {
+        let raw = self.get(UI_NAMESPACE, KEYMAP_PROFILE_KEY)?;
+        Ok(raw.as_deref().and_then(normalize_keymap_profile_lossy))
+    }
+
+    pub fn set_keymap_profile(&self, profile: Option<&str>) -> Result<()> {
+        match validate_keymap_profile(profile)? {
+            Some(normalized) => self.set(UI_NAMESPACE, KEYMAP_PROFILE_KEY, normalized),
+            None => {
+                let _ = self.delete(UI_NAMESPACE, KEYMAP_PROFILE_KEY)?;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn bang_interactive_shell(&self) -> Result<bool> {
+        let raw = self.get(UI_NAMESPACE, BANG_INTERACTIVE_SHELL_KEY)?;
+        Ok(raw.as_deref().and_then(parse_bool_lossy).unwrap_or(false))
+    }
+
+    pub fn set_bang_interactive_shell(&self, interactive: bool) -> Result<()> {
+        self.set(
+            UI_NAMESPACE,
+            BANG_INTERACTIVE_SHELL_KEY,
+            if interactive { "true" } else { "false" },
+        )
+    }
+
+    pub fn bang_shell_rc(&self) -> Result<Option<String>> {
+        let raw = self.get(UI_NAMESPACE, BANG_SHELL_RC_KEY)?;
+        Ok(non_empty_trimmed(raw.as_deref()).map(str::to_string))
+    }
+
+    pub fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> Result<()> {
+        match non_empty_trimmed(rc_path) {
+            Some(trimmed) => self.set(UI_NAMESPACE, BANG_SHELL_RC_KEY, trimmed),
+            None => {
+                let _ = self.delete(UI_NAMESPACE, BANG_SHELL_RC_KEY)?;
+                Ok(())
+            }
+        }
+    }
+
     pub fn export_snapshot(&self, only_sections: Option<&[String]>) -> Result<SettingsSnapshot> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
@@ -466,6 +532,42 @@ impl PreferenceRepository for UserPrefsStore {
         UserPrefsStore::clear_ui_prefs(self)
     }
 
+    fn chrome_visibility(&self) -> Result<ChromeVisibilityPrefs> {
+        UserPrefsStore::chrome_visibility(self)
+    }
+
+    fn set_chrome_visibility(&self, prefs: &ChromeVisibilityPrefs) -> Result<()> {
+        UserPrefsStore::set_chrome_visibility(self, prefs)
+    }
+
+    fn clear_chrome_visibility(&self) -> Result<usize> {
+        UserPrefsStore::clear_chrome_visibility(self)
+    }
+
+    fn keymap_profile(&self) -> Result<Option<String>> {
+        UserPrefsStore::keymap_profile(self)
+    }
+
+    fn set_keymap_profile(&self, profile: Option<&str>) -> Result<()> {
+        UserPrefsStore::set_keymap_profile(self, profile)
+    }
+
+    fn bang_interactive_shell(&self) -> Result<bool> {
+        UserPrefsStore::bang_interactive_shell(self)
+    }
+
+    fn set_bang_interactive_shell(&self, interactive: bool) -> Result<()> {
+        UserPrefsStore::set_bang_interactive_shell(self, interactive)
+    }
+
+    fn bang_shell_rc(&self) -> Result<Option<String>> {
+        UserPrefsStore::bang_shell_rc(self)
+    }
+
+    fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> Result<()> {
+        UserPrefsStore::set_bang_shell_rc(self, rc_path)
+    }
+
     fn export_snapshot(&self, only_sections: Option<&[String]>) -> Result<SettingsSnapshot> {
         UserPrefsStore::export_snapshot(self, only_sections)
     }
@@ -540,6 +642,42 @@ fn list_distinct_namespaces(conn: &Connection) -> Result<Vec<String>> {
         namespaces.push(row?);
     }
     Ok(namespaces)
+}
+
+fn normalize_keymap_profile_lossy(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("macos") {
+        Some("macos".to_string())
+    } else if trimmed.eq_ignore_ascii_case("linux") {
+        Some("linux".to_string())
+    } else {
+        None
+    }
+}
+
+fn validate_keymap_profile(profile: Option<&str>) -> Result<Option<&'static str>> {
+    match profile {
+        None => Ok(None),
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.eq_ignore_ascii_case("auto") {
+                Ok(None)
+            } else if trimmed.eq_ignore_ascii_case("macos") {
+                Ok(Some("macos"))
+            } else if trimmed.eq_ignore_ascii_case("linux") {
+                Ok(Some("linux"))
+            } else if trimmed.is_empty() {
+                Err(CoreError::SyncError(
+                    "keymap_profile cannot be empty; expected 'macos', 'linux', or 'auto'"
+                        .to_string(),
+                ))
+            } else {
+                Err(CoreError::SyncError(format!(
+                    "invalid keymap_profile '{trimmed}'; expected 'macos', 'linux', or 'auto'"
+                )))
+            }
+        }
+    }
 }
 
 fn section_matches_filter(only_sections: Option<&[String]>, section: &str) -> bool {

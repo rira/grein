@@ -17,9 +17,9 @@ pub use blackboard::{
 };
 pub use error::{CoreError, Result};
 pub use model::ThreadKind;
-pub use port::dto::ContextUsage;
+pub use port::dto::{ContextUsage, ImageAttachment};
 pub use prefs::{
-    default_prefs_db_path, ImportReport, JsonSettingsCodec, SectionPatch, SettingsFormat,
-    SettingsPatch, SettingsSnapshot, TomlSettingsCodec, UserPrefsStore,
+    default_prefs_db_path, ChromeVisibilityPrefs, ImportReport, JsonSettingsCodec, SectionPatch,
+    SettingsFormat, SettingsPatch, SettingsSnapshot, TomlSettingsCodec, UserPrefsStore,
 };
 pub use sync::{build_context_prompt, ContextCompiler, ContextPayload};

@@ -10,18 +10,19 @@ use grein_core::model::{
 use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo,
     AgentSlashCommand, ContextUsage, EngineControlEvent, EngineStreamEvent, HydratedSession,
-    HydratedThread, HydratedTurn, PermissionDecisionPayload, PlanEntry, PlanEntryStatus, PtyCell,
-    PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SessionSnapshot,
-    ShellCommandResult, SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadSummary,
-    TranscriptEntry, TuiEngineEvent, TurnDispatchResult, UserPreferencesSnapshot, WorktreeEntry,
+    HydratedThread, HydratedTurn, ImageAttachment, PermissionDecisionPayload, PlanEntry,
+    PlanEntryStatus, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
+    SessionSnapshot, ShellCommandResult, SubagentSnapshot, SubagentStatus, ThreadMeta,
+    ThreadSummary, TranscriptEntry, TuiEngineEvent, TurnDispatchResult, UserPreferencesSnapshot,
+    WorktreeEntry,
 };
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository, SettingsCodec};
 use grein_core::prefs::codec_for;
 use grein_core::storage::SqliteStorage;
 use grein_core::sync::ContextCompiler;
 use grein_core::{
-    CoreError, JsonSettingsCodec, SectionPatch, SettingsFormat, SettingsPatch, SettingsSnapshot,
-    TomlSettingsCodec, UserPrefsStore,
+    ChromeVisibilityPrefs, CoreError, JsonSettingsCodec, SectionPatch, SettingsFormat,
+    SettingsPatch, SettingsSnapshot, TomlSettingsCodec, UserPrefsStore,
 };
 use serde_json::{json, Value};
 
@@ -497,6 +498,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             thread_id: "t-1".into(),
             model: Some("m1".into()),
             mode: Some("code".into()),
+            effort: Some("high".into()),
         },
         EngineStreamEvent::AgentConfigUpdated {
             thread_id: "t-1".into(),
@@ -585,8 +587,10 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         serde_json::from_str(r#"{"thread_id":"t","model":null,"mode":null}"#)?;
     assert!(legacy_agent_meta.plan_entries.is_empty());
     assert_eq!(legacy_agent_meta.context_usage, None);
+    assert_eq!(legacy_agent_meta.effort, None);
     let legacy_meta_json = serde_json::to_string(&legacy_agent_meta)?;
     assert!(!legacy_meta_json.contains("context_usage"));
+    assert!(!legacy_meta_json.contains("effort"));
 
     let legacy_plan_entry: PlanEntry = serde_json::from_str(r#"{"content":"Write tests"}"#)?;
     assert_eq!(legacy_plan_entry.status, PlanEntryStatus::Pending);
@@ -639,6 +643,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         thread_id: "t-1".into(),
         model: Some("m1".into()),
         mode: Some("code".into()),
+        effort: Some("medium".into()),
         config_options: vec![config_opt],
         available_commands: vec![slash_cmd],
         plan_entries: vec![PlanEntry {
@@ -817,6 +822,157 @@ fn thread_meta_git_remote_serde_defaults_skips_none_and_roundtrips(
 
     let roundtrip: ThreadMeta = serde_json::from_str(&some_json)?;
     assert_eq!(roundtrip, with_remote);
+
+    Ok(())
+}
+
+
+struct MinimalPreferenceRepoMock;
+
+impl PreferenceRepository for MinimalPreferenceRepoMock {
+    fn get(&self, _namespace: &str, _key: &str) -> grein_core::Result<Option<String>> {
+        Ok(None)
+    }
+    fn set(&self, _namespace: &str, _key: &str, _value: &str) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn delete(&self, _namespace: &str, _key: &str) -> grein_core::Result<bool> {
+        Ok(false)
+    }
+    fn list_namespace(&self, _namespace: &str) -> grein_core::Result<BTreeMap<String, String>> {
+        Ok(BTreeMap::new())
+    }
+    fn keybindings(&self) -> grein_core::Result<BTreeMap<String, String>> {
+        Ok(BTreeMap::new())
+    }
+    fn set_keybinding(&self, _action: &str, _binding: &str) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn remove_keybinding(&self, _action: &str) -> grein_core::Result<bool> {
+        Ok(false)
+    }
+    fn clear_keybindings(&self) -> grein_core::Result<usize> {
+        Ok(0)
+    }
+    fn theme(&self) -> grein_core::Result<Option<String>> {
+        Ok(None)
+    }
+    fn set_theme(&self, _name: &str) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn theme_prefs(&self) -> grein_core::Result<BTreeMap<String, String>> {
+        Ok(BTreeMap::new())
+    }
+    fn set_theme_pref(&self, _key: &str, _value: &str) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn set_theme_color_override(&self, _token: &str, _value: Option<&str>) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn clear_theme_prefs(&self) -> grein_core::Result<usize> {
+        Ok(0)
+    }
+    fn ui_prefs(&self) -> grein_core::Result<BTreeMap<String, String>> {
+        Ok(BTreeMap::new())
+    }
+    fn set_ui_pref(&self, _key: &str, _value: &str) -> grein_core::Result<()> {
+        Ok(())
+    }
+    fn clear_ui_prefs(&self) -> grein_core::Result<usize> {
+        Ok(0)
+    }
+    fn export_snapshot(&self, _only_sections: Option<&[String]>) -> grein_core::Result<SettingsSnapshot> {
+        Ok(SettingsSnapshot::default())
+    }
+    fn export_string(
+        &self,
+        _format: SettingsFormat,
+        _only_sections: Option<&[String]>,
+    ) -> grein_core::Result<String> {
+        Ok(String::new())
+    }
+    fn import_patch(
+        &self,
+        _patch: &SettingsPatch,
+        _only_sections: Option<&[String]>,
+        _replace_all: bool,
+    ) -> grein_core::Result<grein_core::ImportReport> {
+        Ok(grein_core::ImportReport::default())
+    }
+    fn import_str(
+        &self,
+        _raw: &str,
+        _format: Option<SettingsFormat>,
+        _only_sections: Option<&[String]>,
+        _replace_all: bool,
+    ) -> grein_core::Result<grein_core::ImportReport> {
+        Ok(grein_core::ImportReport::default())
+    }
+    fn import_theme_str(
+        &self,
+        _raw: &str,
+        _format: Option<SettingsFormat>,
+        _replace_theme: bool,
+    ) -> grein_core::Result<grein_core::ImportReport> {
+        Ok(grein_core::ImportReport::default())
+    }
+}
+
+#[test]
+fn preference_repository_default_impls_and_v08_dtos_contract(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mock: Arc<dyn PreferenceRepository> = Arc::new(MinimalPreferenceRepoMock);
+    assert_eq!(mock.chrome_visibility()?, ChromeVisibilityPrefs::default());
+    mock.set_chrome_visibility(&ChromeVisibilityPrefs::default())?;
+    assert_eq!(mock.keymap_profile()?, None);
+    mock.set_keymap_profile(Some("macos"))?;
+    assert!(!mock.bang_interactive_shell()?);
+    mock.set_bang_interactive_shell(true)?;
+    assert_eq!(mock.bang_shell_rc()?, None);
+    mock.set_bang_shell_rc(Some("~/.zshrc"))?;
+
+    let attachment_labeled: grein_core::ImageAttachment = ImageAttachment {
+        mime_type: "image/png".into(),
+        data_base64: "iVBORw0KGgo=".into(),
+        label: Some("screenshot.png".into()),
+    };
+    let port_reexport: grein_core::port::ImageAttachment = attachment_labeled.clone();
+    let encoded_labeled = serde_json::to_string(&port_reexport)?;
+    assert!(encoded_labeled.contains("\"label\":\"screenshot.png\""));
+    let decoded_labeled: ImageAttachment = serde_json::from_str(&encoded_labeled)?;
+    assert_eq!(decoded_labeled, attachment_labeled);
+
+    let attachment_unlabeled: ImageAttachment =
+        serde_json::from_str(r#"{"mime_type":"image/jpeg","data_base64":"/9j/4AAQ"}"#)?;
+    assert_eq!(attachment_unlabeled.label, None);
+    let encoded_unlabeled = serde_json::to_string(&attachment_unlabeled)?;
+    assert!(!encoded_unlabeled.contains("label"));
+
+    let legacy_event: EngineStreamEvent = serde_json::from_str(
+        r#"{"AgentMetaUpdated":{"thread_id":"t-1","model":"m1","mode":"code"}}"#,
+    )?;
+    assert_eq!(
+        legacy_event,
+        EngineStreamEvent::AgentMetaUpdated {
+            thread_id: "t-1".into(),
+            model: Some("m1".into()),
+            mode: Some("code".into()),
+            effort: None,
+        }
+    );
+    let legacy_event_json = serde_json::to_string(&legacy_event)?;
+    assert!(!legacy_event_json.contains("effort"));
+
+    let effort_event = EngineStreamEvent::AgentMetaUpdated {
+        thread_id: "t-1".into(),
+        model: Some("m1".into()),
+        mode: Some("code".into()),
+        effort: Some("high".into()),
+    };
+    let effort_event_json = serde_json::to_string(&effort_event)?;
+    assert!(effort_event_json.contains("\"effort\":\"high\""));
+    let effort_event_rt: EngineStreamEvent = serde_json::from_str(&effort_event_json)?;
+    assert_eq!(effort_event_rt, effort_event);
 
     Ok(())
 }

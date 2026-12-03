@@ -1,8 +1,10 @@
 use grein_core::prefs::resolve_prefs_db_path_from_env;
 use grein_core::{
-    default_prefs_db_path, CoreError, ImportReport, SectionPatch, SettingsFormat, SettingsPatch,
-    SettingsSnapshot, UserPrefsStore,
+    default_prefs_db_path, ChromeVisibilityPrefs, CoreError, ImportReport, JsonSettingsCodec,
+    SectionPatch, SettingsFormat, SettingsPatch, SettingsSnapshot, TomlSettingsCodec,
+    UserPrefsStore,
 };
+use grein_core::port::outbound::{PreferenceRepository, SettingsCodec};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -1276,4 +1278,253 @@ fn test_set_theme_color_override_set_overwrite_reset_and_validation() {
             ("name".to_string(), "nord".to_string()),
         ])
     );
+}
+
+
+#[test]
+fn test_chrome_visibility_prefs_defaults_and_serde_partial_json() {
+    let defaults = ChromeVisibilityPrefs::default();
+    assert!(defaults.compact_hints);
+    assert!(defaults.show_git_branch);
+    assert!(defaults.show_provider);
+    assert!(defaults.show_mode);
+    assert!(defaults.show_model);
+    assert!(defaults.show_effort);
+    assert!(defaults.show_context_usage);
+    assert!(defaults.show_subagents);
+    assert!(!defaults.hide_zero_subagents);
+    assert!(defaults.header_show_project);
+    assert!(!defaults.header_show_branch);
+    assert!(!defaults.header_show_model_mode);
+
+    let from_empty: ChromeVisibilityPrefs =
+        serde_json::from_str("{}").expect("empty object uses field defaults");
+    assert_eq!(from_empty, defaults);
+
+    let from_partial: ChromeVisibilityPrefs = serde_json::from_str(
+        r#"{"compact_hints": false, "hide_zero_subagents": true, "header_show_branch": true}"#,
+    )
+    .expect("partial object keeps defaults for omitted fields");
+    assert_eq!(
+        from_partial,
+        ChromeVisibilityPrefs {
+            compact_hints: false,
+            hide_zero_subagents: true,
+            header_show_branch: true,
+            ..ChromeVisibilityPrefs::default()
+        }
+    );
+
+    let encoded = serde_json::to_string(&from_partial).expect("serialize ChromeVisibilityPrefs");
+    let decoded: ChromeVisibilityPrefs =
+        serde_json::from_str(&encoded).expect("round-trip ChromeVisibilityPrefs");
+    assert_eq!(decoded, from_partial);
+}
+
+#[test]
+fn test_chrome_visibility_keymap_and_bang_shell_store_codecs_and_reopen() {
+    let temp = TempDirGuard::new();
+    let db_path = temp.path().join("prefs_v08.db");
+
+    let custom_chrome = ChromeVisibilityPrefs {
+        compact_hints: false,
+        show_git_branch: false,
+        show_provider: true,
+        show_mode: false,
+        show_model: true,
+        show_effort: false,
+        show_context_usage: true,
+        show_subagents: false,
+        hide_zero_subagents: true,
+        header_show_project: false,
+        header_show_branch: true,
+        header_show_model_mode: true,
+    };
+
+    {
+        let store = UserPrefsStore::open(&db_path).expect("open store");
+        assert_eq!(
+            store.chrome_visibility().expect("default chrome_visibility"),
+            ChromeVisibilityPrefs::default()
+        );
+        assert_eq!(store.keymap_profile().expect("default keymap_profile"), None);
+        assert!(!store
+            .bang_interactive_shell()
+            .expect("default bang_interactive_shell"));
+        assert_eq!(store.bang_shell_rc().expect("default bang_shell_rc"), None);
+        assert!(store
+            .export_snapshot(None)
+            .expect("fresh export snapshot")
+            .preferences
+            .is_empty());
+
+        store
+            .set_chrome_visibility(&custom_chrome)
+            .expect("set chrome_visibility");
+        store
+            .set_keymap_profile(Some(" MacOS "))
+            .expect("set keymap_profile macos");
+        assert_eq!(
+            store.keymap_profile().expect("read normalized macos"),
+            Some("macos".to_string())
+        );
+
+        let invalid_profile = store.set_keymap_profile(Some("windows"));
+        assert!(matches!(invalid_profile, Err(CoreError::SyncError(_))));
+        let empty_profile = store.set_keymap_profile(Some("   "));
+        assert!(matches!(empty_profile, Err(CoreError::SyncError(_))));
+
+        store
+            .set_keymap_profile(Some("LINUX"))
+            .expect("set keymap_profile linux");
+        store
+            .set_bang_interactive_shell(true)
+            .expect("set bang_interactive_shell");
+        store
+            .set_bang_shell_rc(Some("  ~/.zshrc  "))
+            .expect("set bang_shell_rc");
+
+        let repo: &dyn PreferenceRepository = &store;
+        assert_eq!(
+            repo.chrome_visibility().expect("repo chrome_visibility"),
+            custom_chrome
+        );
+        assert_eq!(
+            repo.keymap_profile().expect("repo keymap_profile"),
+            Some("linux".to_string())
+        );
+        assert!(repo
+            .bang_interactive_shell()
+            .expect("repo bang_interactive_shell"));
+        assert_eq!(
+            repo.bang_shell_rc().expect("repo bang_shell_rc"),
+            Some("~/.zshrc".to_string())
+        );
+
+        let snap = store.export_snapshot(None).expect("export snapshot");
+        let toml_encoded = TomlSettingsCodec.encode(&snap).expect("encode toml");
+        let json_encoded = JsonSettingsCodec.encode(&snap).expect("encode json");
+
+        let from_toml = UserPrefsStore::in_memory().expect("mem store for toml");
+        let toml_patch = TomlSettingsCodec
+            .decode(&toml_encoded)
+            .expect("decode toml");
+        from_toml
+            .import_patch(&toml_patch, None, false)
+            .expect("import toml patch");
+        assert_eq!(
+            from_toml.chrome_visibility().expect("toml chrome"),
+            custom_chrome
+        );
+        assert_eq!(
+            from_toml.keymap_profile().expect("toml keymap_profile"),
+            Some("linux".to_string())
+        );
+        assert!(from_toml
+            .bang_interactive_shell()
+            .expect("toml bang_interactive_shell"));
+        assert_eq!(
+            from_toml.bang_shell_rc().expect("toml bang_shell_rc"),
+            Some("~/.zshrc".to_string())
+        );
+
+        let from_json = UserPrefsStore::in_memory().expect("mem store for json");
+        let json_patch = JsonSettingsCodec
+            .decode(&json_encoded)
+            .expect("decode json");
+        from_json
+            .import_patch(&json_patch, None, false)
+            .expect("import json patch");
+        assert_eq!(
+            from_json.chrome_visibility().expect("json chrome"),
+            custom_chrome
+        );
+        assert_eq!(
+            from_json.keymap_profile().expect("json keymap_profile"),
+            Some("linux".to_string())
+        );
+        assert!(from_json
+            .bang_interactive_shell()
+            .expect("json bang_interactive_shell"));
+        assert_eq!(
+            from_json.bang_shell_rc().expect("json bang_shell_rc"),
+            Some("~/.zshrc".to_string())
+        );
+    }
+
+    let reopened = UserPrefsStore::open(&db_path).expect("reopen store");
+    assert_eq!(
+        reopened.chrome_visibility().expect("persisted chrome"),
+        custom_chrome
+    );
+    assert_eq!(
+        reopened.keymap_profile().expect("persisted keymap_profile"),
+        Some("linux".to_string())
+    );
+    assert!(reopened
+        .bang_interactive_shell()
+        .expect("persisted bang_interactive_shell"));
+    assert_eq!(
+        reopened.bang_shell_rc().expect("persisted bang_shell_rc"),
+        Some("~/.zshrc".to_string())
+    );
+
+    reopened
+        .set_keymap_profile(Some("auto"))
+        .expect("auto resets keymap_profile to None");
+    assert_eq!(reopened.keymap_profile().expect("auto -> None"), None);
+    reopened
+        .set_bang_shell_rc(Some("   "))
+        .expect("blank rc clears to None");
+    assert_eq!(reopened.bang_shell_rc().expect("blank rc -> None"), None);
+
+    let partial_toml = r#"
+[chrome]
+compact_hints = false
+header_show_branch = true
+
+[ui]
+keymap_profile = "macos"
+bang_interactive_shell = false
+bang_shell_rc = "~/.bashrc"
+"#;
+    let partial_store = UserPrefsStore::in_memory().expect("partial store");
+    partial_store
+        .import_str(partial_toml, Some(SettingsFormat::Toml), None, false)
+        .expect("import partial toml");
+    assert_eq!(
+        partial_store
+            .chrome_visibility()
+            .expect("partial chrome"),
+        ChromeVisibilityPrefs {
+            compact_hints: false,
+            header_show_branch: true,
+            ..ChromeVisibilityPrefs::default()
+        }
+    );
+    assert_eq!(
+        partial_store.keymap_profile().expect("partial keymap"),
+        Some("macos".to_string())
+    );
+    assert!(!partial_store
+        .bang_interactive_shell()
+        .expect("partial bang interactive"));
+    assert_eq!(
+        partial_store.bang_shell_rc().expect("partial bang rc"),
+        Some("~/.bashrc".to_string())
+    );
+
+    let reset_json = r#"{"chrome": null, "ui": {"keymap_profile": null, "bang_shell_rc": null}}"#;
+    partial_store
+        .import_str(reset_json, Some(SettingsFormat::Json), None, false)
+        .expect("import reset json");
+    assert_eq!(
+        partial_store.chrome_visibility().expect("reset chrome"),
+        ChromeVisibilityPrefs::default()
+    );
+    assert_eq!(
+        partial_store.keymap_profile().expect("reset keymap"),
+        None
+    );
+    assert_eq!(partial_store.bang_shell_rc().expect("reset bang rc"), None);
 }

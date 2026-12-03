@@ -338,10 +338,20 @@ impl ContextUsage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageAttachment {
+    pub mime_type: String,
+    pub data_base64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentMetaEntry {
     pub thread_id: String,
     pub model: Option<String>,
     pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     #[serde(default)]
     pub config_options: Vec<AgentConfigOption>,
     #[serde(default)]
@@ -465,6 +475,8 @@ pub enum EngineStreamEvent {
         thread_id: String,
         model: Option<String>,
         mode: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
     AgentConfigUpdated {
         thread_id: String,
