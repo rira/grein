@@ -15,6 +15,45 @@ use grein_tui::engine_port::{
 };
 use tokio::sync::{mpsc, Mutex};
 
+struct InFlightTurnGuard<'a> {
+    in_flight_turns: &'a AtomicUsize,
+    buffered_sync_errors: &'a StdMutex<Vec<String>>,
+    events_tx: &'a mpsc::UnboundedSender<TuiEngineEvent>,
+}
+
+impl<'a> InFlightTurnGuard<'a> {
+    fn acquire(
+        in_flight_turns: &'a AtomicUsize,
+        buffered_sync_errors: &'a StdMutex<Vec<String>>,
+        events_tx: &'a mpsc::UnboundedSender<TuiEngineEvent>,
+    ) -> Self {
+        in_flight_turns.fetch_add(1, Ordering::SeqCst);
+        Self {
+            in_flight_turns,
+            buffered_sync_errors,
+            events_tx,
+        }
+    }
+}
+
+impl Drop for InFlightTurnGuard<'_> {
+    fn drop(&mut self) {
+        let remaining = self.in_flight_turns.fetch_sub(1, Ordering::SeqCst) - 1;
+        if remaining == 0 {
+            let leftover: Vec<String> = {
+                let mut buf = self
+                    .buffered_sync_errors
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                std::mem::take(&mut *buf)
+            };
+            for msg in leftover {
+                let _ = self.events_tx.send(TuiEngineEvent::Error { message: msg });
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitialSessionMode {
     Terminal,
@@ -29,7 +68,7 @@ pub struct EngineClientPort<E> {
     events_tx: mpsc::UnboundedSender<TuiEngineEvent>,
     pub(super) events_rx: Mutex<Option<mpsc::UnboundedReceiver<TuiEngineEvent>>>,
     pub(super) has_live_stream: AtomicBool,
-    in_flight_turns: Arc<AtomicUsize>,
+    pub(super) in_flight_turns: Arc<AtomicUsize>,
     buffered_sync_errors: Arc<StdMutex<Vec<String>>>,
     pub(super) suppressed_sync_errors: Arc<StdMutex<Vec<(String, Instant)>>>,
 }
@@ -256,7 +295,11 @@ where
 
     async fn send_turn(&self, thread_id: &str, prompt: &str) -> io::Result<()> {
         if self.has_live_stream.load(Ordering::SeqCst) {
-            self.in_flight_turns.fetch_add(1, Ordering::SeqCst);
+            let guard = InFlightTurnGuard::acquire(
+                &self.in_flight_turns,
+                &self.buffered_sync_errors,
+                &self.events_tx,
+            );
             let res = self.client.send_turn_for_thread(thread_id, prompt).await;
             if let Err(ref err) = res {
                 let err_msg = err.to_string();
@@ -280,19 +323,7 @@ where
                     sup.push((err_msg, Instant::now()));
                 }
             }
-            let remaining = self.in_flight_turns.fetch_sub(1, Ordering::SeqCst) - 1;
-            if remaining == 0 {
-                let leftover: Vec<String> = {
-                    let mut buf = self
-                        .buffered_sync_errors
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
-                    std::mem::take(&mut *buf)
-                };
-                for msg in leftover {
-                    self.emit(TuiEngineEvent::Error { message: msg });
-                }
-            }
+            drop(guard);
             res.map(|_| ()).map_err(to_io)?;
             return Ok(());
         }
