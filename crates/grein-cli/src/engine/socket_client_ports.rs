@@ -58,7 +58,7 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         if let Some(provider) = agent_provider {
             params.insert("agent_provider".to_string(), json!(provider));
         }
-        self.call_typed("session.fork_thread", Value::Object(params))
+        self.call_dedicated_typed("session.fork_thread", Value::Object(params))
             .await
     }
 
@@ -111,7 +111,8 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
     }
 
     async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> {
-        self.call_typed("session.list_threads", json!({})).await
+        self.call_dedicated_typed("session.list_threads", json!({}))
+            .await
     }
 
     async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> {
@@ -122,7 +123,7 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         &self,
         thread_id: &str,
     ) -> Result<Vec<TranscriptEntry>, EngineError> {
-        self.call_typed(
+        self.call_dedicated_typed(
             "session.get_transcript",
             json!({"thread_id": thread_id}),
         )
@@ -147,7 +148,7 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         if let Some(summary) = summary {
             params.insert("summary".to_string(), json!(summary));
         }
-        self.call_typed("session.merge_thread", Value::Object(params))
+        self.call_dedicated_typed("session.merge_thread", Value::Object(params))
             .await
     }
 
@@ -215,7 +216,7 @@ impl AgentTurnPort for UnixSocketEngineClient {
     }
 
     async fn agent_options(&self, thread_id: &str) -> Result<AgentOptionsSnapshot, EngineError> {
-        self.call_typed("session.agent_options", json!({"thread_id": thread_id}))
+        self.call_dedicated_typed("session.agent_options", json!({"thread_id": thread_id}))
             .await
     }
 
@@ -226,7 +227,7 @@ impl AgentTurnPort for UnixSocketEngineClient {
         value: &str,
         set_default: bool,
     ) -> Result<AgentOptionsSnapshot, EngineError> {
-        self.call_typed(
+        self.call_dedicated_typed(
             "session.set_agent_config",
             json!({
                 "thread_id": thread_id,

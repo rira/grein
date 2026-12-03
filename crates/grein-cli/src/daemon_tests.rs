@@ -796,3 +796,128 @@ fn test_resolve_workspace_anchor_resolves_shadow_workspace_to_primary_root() {
         resolve_socket_path(&canonical_primary)
     );
 }
+
+#[tokio::test]
+async fn test_daemon_socket_cross_thread_rpcs_do_not_block_behind_in_flight_turn() {
+    use crate::engine::{AcpBackendConfig, InProcessEngine};
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let script_path = temp.path().join("slow_turn_acp.sh");
+    let script = r#"#!/bin/sh
+while IFS= read -r line; do
+    rest=${line#*\"id\":}; id=${rest%%,*}; id=${id%%\}*}
+    case "$line" in
+        *'"method":"initialize"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"slow","version":"1.0"},"authMethods":[],"agentCapabilities":{}}}\n' "$id"
+            ;;
+        *'"method":"session/new"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess-slow-2"}}\n' "$id"
+            ;;
+        *'"method":"session/prompt"'*)
+            sleep 0.5
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-slow-2","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}\n'
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+            ;;
+    esac
+done
+"#;
+    std::fs::write(&script_path, script).expect("write slow script");
+    let mut perms = std::fs::metadata(&script_path).expect("meta").permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&script_path, perms).expect("chmod");
+
+    let socket_path = temp.path().join("dedicated_cross_thread.sock");
+    let db_path = temp.path().join("dedicated_cross_thread.db");
+    let cfg = AcpBackendConfig {
+        command: script_path.to_string_lossy().into_owned(),
+        args: Vec::new(),
+        auth_method: None,
+        cwd: temp.path().to_path_buf(),
+    };
+    let engine = Arc::new(
+        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
+            .expect("open engine"),
+    );
+
+    let sock_clone = socket_path.clone();
+    let engine_clone = Arc::clone(&engine);
+    let server = tokio::spawn(async move {
+        let _ = run_daemon_with_engine(sock_clone, engine_clone).await;
+    });
+
+    wait_for_socket_ready(&socket_path).await;
+
+    let client = Arc::new(
+        UnixSocketEngineClient::connect(&socket_path)
+            .await
+            .expect("connect"),
+    );
+    let main = client.ensure_main_thread().await.expect("ensure main");
+
+    let turn_client = Arc::clone(&client);
+    let turn_tid = main.thread_id.clone();
+    let turn_handle = tokio::spawn(async move {
+        turn_client
+            .send_turn_for_thread(&turn_tid, "slow prompt")
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let threads = timeout(Duration::from_millis(200), client.list_threads())
+        .await
+        .expect("list_threads must not block behind self.io")
+        .expect("list_threads");
+    assert_eq!(threads.len(), 1);
+
+    let opts = timeout(
+        Duration::from_millis(200),
+        client.agent_options(&main.thread_id),
+    )
+    .await
+    .expect("agent_options must not block behind self.io")
+    .expect("agent_options");
+    assert_eq!(opts.thread_id, main.thread_id);
+
+    let transcript = timeout(
+        Duration::from_millis(200),
+        client.get_thread_transcript(&main.thread_id),
+    )
+    .await
+    .expect("get_thread_transcript must not block behind self.io")
+    .expect("get_thread_transcript");
+    assert!(transcript.len() <= 1);
+
+    let forked = timeout(
+        Duration::from_millis(200),
+        client.fork_thread_with_provider(Some(&main.thread_id), Some("concurrent-branch"), None),
+    )
+    .await
+    .expect("fork_thread_with_provider must not block behind self.io")
+    .expect("fork_thread_with_provider");
+
+    let merged = timeout(
+        Duration::from_millis(200),
+        client.merge_thread_with_summary(&forked.thread_id, Some(&main.thread_id), Some("summary")),
+    )
+    .await
+    .expect("merge_thread_with_summary must not block behind self.io")
+    .expect("merge_thread_with_summary");
+    assert!(merged.merged);
+
+    let cfg_err = timeout(
+        Duration::from_millis(200),
+        client.set_agent_config(&main.thread_id, "", "val", false),
+    )
+    .await
+    .expect("set_agent_config must not block behind self.io");
+    assert!(cfg_err.is_err());
+
+    turn_handle
+        .await
+        .expect("turn join")
+        .expect("slow turn completes");
+
+    server.abort();
+    let _ = server.await;
+}
