@@ -60,20 +60,16 @@ Sleep 350ms
 Type "s"
 Sleep 800ms
 
-# 3. Navigate in WRITE mode (Alt+H/L, Shift+Arrows, Alt+1) and toggle symmetric copy zoom (Ctrl+G z)
+# 3. Navigate in WRITE mode (Alt+H/L), jump to root 1 (Ctrl+G 1), and toggle symmetric copy zoom (Ctrl+G z)
 Alt+h
 Sleep 450ms
 Alt+l
 Sleep 450ms
-Shift+Up
+Ctrl+G
+Sleep 350ms
+Type "1"
 Sleep 450ms
-Shift+Down
-Sleep 450ms
-Shift+Left
-Sleep 550ms
-Shift+Right
-Sleep 550ms
-Alt+1
+Enter
 Sleep 550ms
 Ctrl+G
 Sleep 350ms
