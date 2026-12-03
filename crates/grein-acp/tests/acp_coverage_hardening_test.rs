@@ -373,6 +373,80 @@ async fn subprocess_runner_send_after_shutdown_and_error_variants() {
 }
 
 #[tokio::test]
+async fn subprocess_runner_drains_large_stderr_without_deadlock() {
+    let script = concat!(
+        "i=0; while [ $i -lt 4000 ]; do ",
+        "echo '0123456789012345678901234567890123456789012345678901234567890123456789012345678' >&2; ",
+        "i=$((i+1)); done; ",
+        "IFS= read -r line; echo \"$line\""
+    );
+    let mut runner =
+        SubprocessRunner::spawn(SubprocessConfig::new("sh", vec!["-c".into(), script.into()]))
+            .await
+            .expect("spawn");
+
+    let rx = runner
+        .send_request(RunnerRequest::new("stderr-1", "ping", json!({})))
+        .await
+        .expect("send_request");
+
+    let resp = timeout(Duration::from_secs(3), rx)
+        .await
+        .expect("must not deadlock on >64 KiB stderr")
+        .expect("response channel must resolve");
+    assert_eq!(resp.id, "stderr-1");
+
+    runner.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn subprocess_runner_unblocks_pending_requests_on_early_exit_and_shutdown() {
+    let mut exiting = SubprocessRunner::spawn(SubprocessConfig::new(
+        "sh",
+        vec!["-c".into(), "IFS= read -r _line; exit 1".into()],
+    ))
+    .await
+    .expect("spawn exiting");
+
+    let rx_exit = exiting
+        .send_request(RunnerRequest::new("early-1", "ping", json!({})))
+        .await
+        .expect("send_request to exiting process");
+
+    let exit_res = timeout(Duration::from_secs(2), rx_exit)
+        .await
+        .expect("pending request must unblock when subprocess exits early");
+    assert!(
+        exit_res.is_err(),
+        "expected RecvError when subprocess exits without replying"
+    );
+    exiting.shutdown().await.expect("shutdown exited");
+
+    let mut sleeper = SubprocessRunner::spawn(SubprocessConfig::new(
+        "sh",
+        vec!["-c".into(), "IFS= read -r _line; sleep 30".into()],
+    ))
+    .await
+    .expect("spawn sleeper");
+
+    let rx_shutdown = sleeper
+        .send_request(RunnerRequest::new("shut-1", "ping", json!({})))
+        .await
+        .expect("send_request to sleeper");
+
+    sleeper.shutdown().await.expect("shutdown sleeper");
+
+    let shut_res = timeout(Duration::from_secs(2), rx_shutdown)
+        .await
+        .expect("pending request must unblock on shutdown while runner remains alive");
+    assert!(
+        shut_res.is_err(),
+        "expected RecvError when runner is shut down"
+    );
+    drop(sleeper);
+}
+
+#[tokio::test]
 async fn stdio_process_runner_drops_non_v2_frames_and_handles_kill_and_double_terminate() {
     let script = concat!(
         "printf 'not valid json\\n\\n';",

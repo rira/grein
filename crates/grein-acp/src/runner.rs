@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -85,7 +86,9 @@ pub struct SubprocessRunner {
     child: Arc<Mutex<Option<Child>>>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     pending_requests: Arc<Mutex<HashMap<String, oneshot::Sender<JsonRpcResponse>>>>,
+    stdout_closed: Arc<AtomicBool>,
     stdout_task: Option<tokio::task::JoinHandle<()>>,
+    stderr_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl SubprocessRunner {
@@ -95,6 +98,7 @@ impl SubprocessRunner {
         command.stdin(std::process::Stdio::piped());
         command.stdout(std::process::Stdio::piped());
         command.stderr(std::process::Stdio::piped());
+        command.kill_on_drop(true);
 
         let mut child = command
             .spawn()
@@ -108,10 +112,17 @@ impl SubprocessRunner {
             .stdout
             .take()
             .ok_or_else(|| RunnerError::Io("Subprocess stdout was not piped".to_string()))?;
+        let stderr_task = child.stderr.take().map(|mut stderr| {
+            tokio::spawn(async move {
+                let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+            })
+        });
 
         let pending_requests: Arc<Mutex<HashMap<String, oneshot::Sender<JsonRpcResponse>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let pending_requests_clone = Arc::clone(&pending_requests);
+        let stdout_closed = Arc::new(AtomicBool::new(false));
+        let stdout_closed_clone = Arc::clone(&stdout_closed);
 
         let stdout_task = tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
@@ -127,13 +138,18 @@ impl SubprocessRunner {
                     }
                 }
             }
+            let mut pending = pending_requests_clone.lock().await;
+            stdout_closed_clone.store(true, Ordering::SeqCst);
+            pending.clear();
         });
 
         Ok(Self {
             child: Arc::new(Mutex::new(Some(child))),
             stdin: Arc::new(Mutex::new(Some(stdin))),
             pending_requests,
+            stdout_closed,
             stdout_task: Some(stdout_task),
+            stderr_task,
         })
     }
 
@@ -157,10 +173,15 @@ impl SubprocessRunner {
             .map_err(|e| RunnerError::Serialization(e.to_string()))?;
         json_line.push('\n');
 
-        {
+        let already_closed = {
             let mut pending = self.pending_requests.lock().await;
-            pending.insert(id.clone(), tx);
-        }
+            if self.stdout_closed.load(Ordering::SeqCst) {
+                true
+            } else {
+                pending.insert(id.clone(), tx);
+                false
+            }
+        };
 
         let write_result = {
             let mut stdin_guard = self.stdin.lock().await;
@@ -183,6 +204,10 @@ impl SubprocessRunner {
             return Err(RunnerError::Io(e.to_string()));
         }
 
+        if already_closed {
+            return Err(RunnerError::NotRunning);
+        }
+
         Ok(rx)
     }
 
@@ -195,6 +220,14 @@ impl SubprocessRunner {
         if let Some(task) = self.stdout_task.take() {
             task.abort();
         }
+        if let Some(task) = self.stderr_task.take() {
+            task.abort();
+        }
+
+        {
+            let mut pending = self.pending_requests.lock().await;
+            pending.clear();
+        }
 
         let mut child_guard = self.child.lock().await;
         if let Some(mut child) = child_guard.take() {
@@ -206,5 +239,16 @@ impl SubprocessRunner {
         }
 
         Ok(())
+    }
+}
+
+impl Drop for SubprocessRunner {
+    fn drop(&mut self) {
+        if let Some(task) = self.stdout_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.stderr_task.take() {
+            task.abort();
+        }
     }
 }
