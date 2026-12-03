@@ -582,24 +582,13 @@ impl App {
                 }
                 return true;
             }
-            let target_id = self.selected_tree_thread_info().0;
-            if self.is_terminal_thread(&target_id)
-                && self.last_frame_area.is_some()
-                && self.active_is_terminal()
-            {
-                self.pending_actions.push_back(AppAction::PtyScroll {
-                    thread_id: target_id,
-                    delta,
-                });
-            } else if is_up {
+            if is_up {
                 self.tree.select_previous();
-                let (sel_id, _) = self.selected_tree_thread_info();
-                self.maybe_request_pty_snapshot(&sel_id);
             } else {
                 self.tree.select_next();
-                let (sel_id, _) = self.selected_tree_thread_info();
-                self.maybe_request_pty_snapshot(&sel_id);
             }
+            let (sel_id, _) = self.selected_tree_thread_info();
+            self.maybe_request_pty_snapshot(&sel_id);
             return true;
         }
 
@@ -717,5 +706,116 @@ impl App {
         };
         self.sync_focus_out();
         handled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{App, ThreadItem};
+    use crate::engine_port::ThreadMeta;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    #[test]
+    fn mouse_wheel_over_sidebar_tree_scrolls_selection_not_pty_when_terminal_active() {
+        let mut app = App::new();
+        app.threads = vec![
+            ThreadItem {
+                id: "term-1".to_string(),
+                title: "Shell".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            },
+            ThreadItem {
+                id: "agent-2".to_string(),
+                title: "Agent".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            },
+        ];
+        app.thread_meta.insert(
+            "term-1".to_string(),
+            ThreadMeta {
+                thread_id: "term-1".to_string(),
+                parent_thread_id: None,
+                inherited_turn_count: 0,
+                merged: false,
+                kind: grein_core::ThreadKind::Terminal,
+                cwd: None,
+                git_branch: None,
+                git_dirty: 0,
+                custom_name: None,
+                agent_provider: None,
+            },
+        );
+        app.thread_meta.insert(
+            "agent-2".to_string(),
+            ThreadMeta {
+                thread_id: "agent-2".to_string(),
+                parent_thread_id: None,
+                inherited_turn_count: 0,
+                merged: false,
+                kind: grein_core::ThreadKind::Agent,
+                cwd: None,
+                git_branch: None,
+                git_dirty: 0,
+                custom_name: None,
+                agent_provider: None,
+            },
+        );
+        app.active_thread_id = "term-1".to_string();
+        app.sync_anchors();
+        app.tree.select_index(0);
+        app.set_focus(FocusedPane::Tree);
+
+        let mut terminal = Terminal::new(TestBackend::new(110, 24)).unwrap();
+        terminal
+            .draw(|f| crate::render::render_app_mut(f, &mut app))
+            .unwrap();
+        app.pending_actions.clear();
+
+        assert!(app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 2,
+            row: 2,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert_eq!(app.tree.selected_index(), Some(1));
+        assert!(
+            app.pending_actions.is_empty(),
+            "hovering sidebar tree should not dispatch PtyScroll: {:?}",
+            app.pending_actions
+        );
+
+        assert!(app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 2,
+            row: 2,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert_eq!(app.tree.selected_index(), Some(0));
+        assert!(
+            !app.pending_actions
+                .iter()
+                .any(|a| matches!(a, AppAction::PtyScroll { .. })),
+            "hovering sidebar tree should not dispatch PtyScroll: {:?}",
+            app.pending_actions
+        );
+        app.pending_actions.clear();
+
+        assert!(app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 60,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::PtyScroll {
+                thread_id: "term-1".to_string(),
+                delta: 3,
+            })
+        );
     }
 }
