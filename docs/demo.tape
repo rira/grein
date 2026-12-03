@@ -15,6 +15,8 @@ Set Theme "TokyoNight"
 Set TypingSpeed 45ms
 
 Hide
+Type 'unset GREIN_STATE_DIR GREIN_DATA_DIR GREIN_CACHE_DIR GREIN_RUNTIME_DIR GREIN_ACP_BIN'
+Enter
 Type 'DEMO_TMP=$(mktemp -d) && export XDG_CONFIG_HOME="$DEMO_TMP/xdg/config" XDG_STATE_HOME="$DEMO_TMP/xdg/state" XDG_DATA_HOME="$DEMO_TMP/xdg/data" XDG_CACHE_HOME="$DEMO_TMP/xdg/cache" XDG_RUNTIME_DIR="$DEMO_TMP/xdg/run" GREIN_CONFIG_DB="$DEMO_TMP/grein.db"'
 Enter
 Type 'git -C "$DEMO_TMP" init -q -b main && git -C "$DEMO_TMP" config user.name demo && git -C "$DEMO_TMP" config user.email demo@example.com'
@@ -40,110 +42,120 @@ Sleep 700ms
 Alt+j
 Sleep 700ms
 
-# 2. Enter MANAGE mode (Ctrl+G), create [n]ew root agent (n) and spawn child [s]hell threads (s)
+# 2. Enter MANAGE mode (Ctrl+G), create a structural Group (c), child agent (n), and child shells (s)
 Ctrl+G
-Sleep 600ms
+Sleep 500ms
+Type "c"
+Sleep 800ms
 Type "n"
-Sleep 900ms
+Sleep 800ms
 Ctrl+G
-Sleep 500ms
+Sleep 450ms
 Type "s"
-Sleep 900ms
+Sleep 800ms
 Ctrl+G
-Sleep 500ms
+Sleep 450ms
 Type "k"
-Sleep 400ms
+Sleep 350ms
 Type "s"
-Sleep 900ms
+Sleep 800ms
 
-# 3. Navigate in WRITE mode: Alt+H/L & Shift+Up/Down siblings, Shift+Left/Right parent/child, and Alt+1..9 root jumps
+# 3. Navigate in WRITE mode (Alt+H/L, Shift+Arrows, Alt+1) and toggle symmetric copy zoom (Ctrl+G z)
 Alt+h
-Sleep 500ms
+Sleep 450ms
 Alt+l
-Sleep 500ms
+Sleep 450ms
 Shift+Up
-Sleep 500ms
+Sleep 450ms
 Shift+Down
-Sleep 500ms
+Sleep 450ms
 Shift+Left
-Sleep 600ms
-Alt+1
-Sleep 600ms
-Alt+2
-Sleep 600ms
+Sleep 550ms
 Shift+Right
-Sleep 600ms
-
-# 4. Return to MANAGE (Ctrl+G), fuzzy-filter Help (? -> /), delete a thread (d -> y), and switch to Worktrees view (Tab)
+Sleep 550ms
+Alt+1
+Sleep 550ms
 Ctrl+G
-Sleep 500ms
+Sleep 350ms
+Type "z"
+Sleep 700ms
+Ctrl+G
+Sleep 350ms
+Type "z"
+Sleep 550ms
+
+# 4. Return to MANAGE (Ctrl+G), fuzzy-filter Help (? -> /), delete a child thread (G -> d -> y), and switch to Worktrees view (Tab)
+Ctrl+G
+Sleep 450ms
 Type "?"
 Sleep 500ms
 Type "/"
 Type "hide"
-Sleep 700ms
+Sleep 650ms
 Enter
-Sleep 400ms
+Sleep 350ms
 Escape
 Sleep 300ms
 Escape
-Sleep 400ms
+Sleep 350ms
+Type "G"
+Sleep 350ms
 Type "d"
-Sleep 500ms
+Sleep 450ms
 Type "y"
-Sleep 600ms
+Sleep 550ms
 Tab
-Sleep 1s
+Sleep 900ms
 
 # 5. Inspect the feature worktree, attached threads, and its live diff preview
 Down
-Sleep 400ms
+Sleep 350ms
 Down
-Sleep 1.6s
+Sleep 1.4s
 
-# 6. Open : command palette and live-preview themes across the 16 swatch-tagged presets via :theme
+# 6. Open : command palette and live-preview themes in the tabbed Settings modal via :theme
 Type ":"
-Sleep 400ms
+Sleep 350ms
 Type "theme"
+Sleep 500ms
+Enter
+Sleep 700ms
+Type "j"
+Sleep 400ms
+Type "j"
+Sleep 400ms
+Type "j"
+Sleep 400ms
+Type "j"
+Sleep 400ms
+Type "j"
 Sleep 600ms
 Enter
 Sleep 800ms
-Type "j"
-Sleep 450ms
-Type "j"
-Sleep 450ms
-Type "j"
-Sleep 450ms
-Type "j"
-Sleep 450ms
-Type "j"
-Sleep 700ms
-Enter
-Sleep 900ms
 
 # 7. Create a [n]ew root agent in the worktree (auto-returns to Grein + WRITE · AGENT) & use Composer word autocomplete
 Type "n"
-Sleep 900ms
+Sleep 800ms
 Type "refac"
-Sleep 600ms
+Sleep 550ms
 Tab
 Type " @lib"
-Sleep 600ms
+Sleep 550ms
 Tab
-Sleep 700ms
+Sleep 650ms
 Ctrl+C
-Sleep 400ms
+Sleep 350ms
 
 # 8. Return to MANAGE (Ctrl+G), jump to root 1 (gg), and press Enter to enter WRITE in $SHELL
 Ctrl+G
-Sleep 400ms
+Sleep 350ms
 Type "gg"
-Sleep 400ms
+Sleep 350ms
 Enter
-Sleep 700ms
+Sleep 650ms
 Type 'git status -sb'
 Enter
-Sleep 1.5s
+Sleep 1.4s
 
 Hide
 Ctrl+G
@@ -152,5 +164,6 @@ Type "q"
 Sleep 250ms
 Type "y"
 Sleep 400ms
+Ctrl+U
 Type 'cd / && rm -rf "$DEMO_TMP"'
 Enter

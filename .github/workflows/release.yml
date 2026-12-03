@@ -176,9 +176,58 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  demo:
+    name: Record Release Demo GIF
+    needs: [build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Linux x86_64 build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-x86_64-unknown-linux-gnu
+          path: .tmp-dist
+
+      - name: Install built grein binary
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/grein-extract" "$RUNNER_TEMP/grein-bin"
+          tar -xzf ".tmp-dist/grein-${TAG}-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/grein-extract"
+          mv "$RUNNER_TEMP/grein-extract/grein" "$RUNNER_TEMP/grein-bin/grein"
+          chmod +x "$RUNNER_TEMP/grein-bin/grein"
+          echo "$RUNNER_TEMP/grein-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/grein-bin/grein" --version
+          rm -rf .tmp-dist "$RUNNER_TEMP/grein-extract"
+
+      - name: Record demo GIF with VHS
+        uses: charmbracelet/vhs-action@v2
+        with:
+          path: docs/demo.tape
+          install-fonts: true
+        env:
+          VHS_NO_SANDBOX: "true"
+
+      - name: Stage demo.gif artifact
+        run: |
+          test -s docs/demo.gif
+          mkdir -p dist
+          cp docs/demo.gif dist/demo.gif
+
+      - name: Upload demo GIF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-demo
+          path: dist/demo.gif
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, demo]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
@@ -191,6 +240,12 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
+
+      - name: Download demo GIF artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-demo
+          path: dist
 
       - name: Generate and verify SHA256SUMS
         run: |
@@ -207,6 +262,7 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
+            dist/demo.gif
           generate_release_notes: true
           fail_on_unmatched_files: true
 
