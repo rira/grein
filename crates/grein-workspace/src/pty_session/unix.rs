@@ -241,6 +241,25 @@ pub(super) fn set_pty_winsize(fd: RawFd, rows: u16, cols: u16) -> io::Result<()>
     Ok(())
 }
 
+fn disable_pty_ixon(fd: RawFd) {
+    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
+    if unsafe { libc::tcgetattr(fd, termios.as_mut_ptr()) } != 0 {
+        tracing::warn!(
+            error = %io::Error::last_os_error(),
+            "failed to read PTY termios attributes to clear IXON"
+        );
+        return;
+    }
+    let mut termios = unsafe { termios.assume_init() };
+    termios.c_iflag &= !libc::IXON;
+    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &termios) } != 0 {
+        tracing::warn!(
+            error = %io::Error::last_os_error(),
+            "failed to clear IXON on PTY termios"
+        );
+    }
+}
+
 pub(crate) fn open_pty_pair(rows: u16, cols: u16) -> io::Result<(OwnedFd, OwnedFd)> {
     let master_fd = open_master_fd()?;
     if unsafe { libc::grantpt(master_fd.as_raw_fd()) } != 0 {
@@ -259,6 +278,7 @@ pub(crate) fn open_pty_pair(rows: u16, cols: u16) -> io::Result<(OwnedFd, OwnedF
     let slave_fd = OwnedFd::from(slave_file);
     set_cloexec(slave_fd.as_raw_fd())?;
     set_pty_winsize(slave_fd.as_raw_fd(), rows, cols)?;
+    disable_pty_ixon(slave_fd.as_raw_fd());
 
     Ok((master_fd, slave_fd))
 }

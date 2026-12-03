@@ -4,7 +4,7 @@ use super::reader::{process_pty_bytes, DA1_REPLY, DA2_REPLY, OSC10_FG_REPLY, OSC
 use super::scanner::{parse_osc7_cwd, ScannerEvent, TerminalScanner, MAX_OSC_PAYLOAD_BYTES};
 use super::state::{fit_row_to_cols, map_vt100_color, PtyState};
 #[cfg(unix)]
-use super::unix::{build_pty_command, resolve_shell, SCRUBBED_TERMINAL_ENV_VARS};
+use super::unix::{build_pty_command, open_pty_pair, resolve_shell, SCRUBBED_TERMINAL_ENV_VARS};
 use super::*;
 
 #[test]
@@ -496,4 +496,24 @@ fn test_snapshot_tracks_row_wrapped_and_mouse_protocol() {
     let snap = state.snapshot();
     assert_eq!(snap.mouse_protocol_mode, PtyMouseMode::None);
     assert_eq!(snap.mouse_protocol_encoding, PtyMouseEncoding::Default);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_open_pty_pair_clears_ixon_flow_control() {
+    let (_master, slave) = open_pty_pair(24, 80).expect("open pty pair");
+    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
+    let rc = unsafe { libc::tcgetattr(slave.as_raw_fd(), termios.as_mut_ptr()) };
+    assert_eq!(
+        rc,
+        0,
+        "tcgetattr on slave PTY fd failed: {}",
+        io::Error::last_os_error()
+    );
+    let termios = unsafe { termios.assume_init() };
+    assert_eq!(
+        termios.c_iflag & libc::IXON,
+        0,
+        "expected IXON software flow control to be disabled on child PTY"
+    );
 }
