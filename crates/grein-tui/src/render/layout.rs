@@ -1,5 +1,5 @@
 use crate::app::{AppState, SidebarMode};
-use crate::layout::{compute_layout_with_plan_options, ChromeLayout};
+use crate::layout::{compute_layout_with_plan_and_composer_options, ChromeLayout};
 use crate::runner::compute_ordered_thread_entries_with_folds;
 use crate::theme::{ThemePalette, ThemePreset};
 use crate::ui::tree::TreeNode;
@@ -151,10 +151,12 @@ pub fn compute_app_layout(
     composer_hidden: bool,
 ) -> ChromeLayout {
     let plan_rows = crate::render::checklist::plan_strip_height(state, composer_hidden);
-    let mut layout = compute_layout_with_plan_options(
+    let composer_extra_rows = u16::from(!composer_hidden && !state.pending_attachments.is_empty());
+    let mut layout = compute_layout_with_plan_and_composer_options(
         area,
         subagent_rows,
         plan_rows,
+        composer_extra_rows,
         state.sidebar_hidden,
         composer_hidden,
     );

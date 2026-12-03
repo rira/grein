@@ -429,7 +429,6 @@ pub(super) fn render_composer_ghost_suffix(
     f.buffer_mut().set_stringn(x, y, &clipped, remaining, style);
 }
 
-#[allow(dead_code)]
 pub(crate) fn short_image_mime_label(mime_type: &str) -> String {
     let lower = mime_type.trim().to_ascii_lowercase();
     match lower.as_str() {
@@ -448,7 +447,6 @@ pub(crate) fn short_image_mime_label(mime_type: &str) -> String {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn attachment_decoded_size_kb(att: &grein_core::ImageAttachment) -> usize {
     let raw = att
         .data_base64
@@ -467,7 +465,6 @@ pub(crate) fn attachment_decoded_size_kb(att: &grein_core::ImageAttachment) -> u
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn format_attachment_chip(
     index_one_based: usize,
     att: &grein_core::ImageAttachment,
@@ -477,7 +474,6 @@ pub(crate) fn format_attachment_chip(
     format!("[img {index_one_based} · {mime} · {kb}KB]")
 }
 
-#[allow(dead_code)]
 pub(crate) fn build_attachment_chips_line(
     attachments: &[grein_core::ImageAttachment],
     max_width: usize,
@@ -536,7 +532,6 @@ pub(crate) fn build_attachment_chips_line(
     (!spans.is_empty()).then(|| Line::from(spans))
 }
 
-#[allow(dead_code)]
 pub(crate) fn render_composer_attachment_chips(
     f: &mut Frame,
     inner_area: Rect,

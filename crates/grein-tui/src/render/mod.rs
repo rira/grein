@@ -42,7 +42,7 @@ use ratatui::Frame;
 
 use agent_picker::render_agent_picker_modal;
 use chrome::{render_status_bar, render_subagent_strip};
-use composer::render_composer_ghost_suffix;
+use composer::{render_composer_attachment_chips, render_composer_ghost_suffix};
 use group_pane::{format_agent_pane_title, render_group_pane};
 use help_modal::render_help_modal;
 use layout::{rounded_block, themed_border_style};
@@ -234,8 +234,9 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
             Some(composer_inner_width as usize),
             Some(&state.theme_palette),
         );
+        let chip_rows = u16::from(!state.pending_attachments.is_empty());
         let visual_line_count = composer_layout.lines.len().max(1) as u16;
-        apply_composer_auto_grow(&mut layout, visual_line_count);
+        apply_composer_auto_grow(&mut layout, visual_line_count + chip_rows);
         (Some(composer_layout), visual_line_count)
     } else {
         (None, 0)
@@ -434,7 +435,22 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
             }
         }
 
-        let inner_height = layout.composer_area.height.saturating_sub(2).max(1);
+        let c_inner = composer_block.inner(layout.composer_area);
+        composer_inner = (c_inner.width > 0 && c_inner.height > 0).then_some(c_inner);
+        f.render_widget(composer_block, layout.composer_area);
+
+        let chips_row_height = if let Some(inner) = composer_inner {
+            if !state.pending_attachments.is_empty() && inner.height >= 2 {
+                let chips_area = Rect::new(inner.x, inner.y, inner.width, 1);
+                render_composer_attachment_chips(f, chips_area, &state.pending_attachments, theme)
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+
+        let inner_height = c_inner.height.saturating_sub(chips_row_height).max(1);
         let max_composer_scroll = visual_line_count.saturating_sub(inner_height);
         composer_scroll_y = state.composer_scroll_y.min(max_composer_scroll);
         if composer_layout.cursor_row < composer_scroll_y {
@@ -443,23 +459,27 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
             composer_scroll_y = composer_layout.cursor_row + 1 - inner_height;
         }
 
-        let c_inner = composer_block.inner(layout.composer_area);
-        composer_inner = (c_inner.width > 0 && c_inner.height > 0).then_some(c_inner);
-        let composer_widget = Paragraph::new(composer_layout.lines)
-            .block(composer_block)
-            .scroll((composer_scroll_y, 0));
-        f.render_widget(composer_widget, layout.composer_area);
+        if let Some(inner) = composer_inner {
+            let text_area = Rect::new(
+                inner.x,
+                inner.y + chips_row_height,
+                inner.width,
+                inner.height.saturating_sub(chips_row_height),
+            );
+            f.render_widget(
+                Paragraph::new(composer_layout.lines).scroll((composer_scroll_y, 0)),
+                text_area,
+            );
 
-        if composer_focused && !state.has_active_modal() && !state.transcript_search.editing {
-            if let Some(c_inner) = composer_inner {
+            if composer_focused && !state.has_active_modal() && !state.transcript_search.editing {
                 let visible_row = composer_layout.cursor_row.saturating_sub(composer_scroll_y);
                 if let Some(ghost) = active_ghost {
                     if composer_layout.cursor_row >= composer_scroll_y
-                        && visible_row < c_inner.height
+                        && visible_row < text_area.height
                     {
                         render_composer_ghost_suffix(
                             f,
-                            c_inner,
+                            text_area,
                             composer_layout.cursor_col,
                             visible_row,
                             ghost,
@@ -467,11 +487,11 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
                         );
                     }
                 }
-                let cursor_x = c_inner.x
+                let cursor_x = text_area.x
                     + composer_layout
                         .cursor_col
-                        .min(c_inner.width.saturating_sub(1));
-                let cursor_y = c_inner.y + visible_row.min(c_inner.height.saturating_sub(1));
+                        .min(text_area.width.saturating_sub(1));
+                let cursor_y = text_area.y + visible_row.min(text_area.height.saturating_sub(1));
                 f.set_cursor_position(Position::new(cursor_x, cursor_y));
             }
         }

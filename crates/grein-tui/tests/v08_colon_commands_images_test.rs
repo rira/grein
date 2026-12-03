@@ -12,6 +12,7 @@ use grein_tui::engine_port::{
     AgentSlashCommand, HydratedSession, HydratedThread, PlanEntry, PlanEntryStatus, TuiEngineEvent,
     TuiEnginePort,
 };
+use grein_tui::render::{render_app, render_app_mut};
 use grein_tui::runner::{handle_event, run_with_engine_events};
 use grein_tui::theme::SettingsModalTab;
 use grein_tui::transcript::ThreadTranscript;
@@ -676,10 +677,80 @@ async fn runner_dispatches_clear_cd_and_image_attachments_end_to_end() {
     assert_eq!(guard.attachment_turns[0].0, "t-1");
     assert_eq!(guard.attachment_turns[0].1, "inspect");
     assert_eq!(guard.attachment_turns[0].2, vec![png_att]);
-    assert_eq!(
-        guard.cwd_calls,
-        vec![("t-1".to_string(), "/tmp/next-dir".to_string())]
-    );
+    assert_eq!(guard.cwd_calls, vec![("t-1".to_string(), "/tmp/next-dir".to_string())]);
     assert_eq!(guard.reset_calls, vec!["t-1".to_string()]);
     assert!(guard.prompts.is_empty());
+}
+
+fn buffer_row_text(buf: &ratatui::buffer::Buffer, y: u16, width: u16) -> String {
+    (0..width)
+        .map(|x| buf[(x, y)].symbol().to_string())
+        .collect()
+}
+
+#[test]
+fn render_app_displays_composer_attachment_chips_above_prompt_and_offsets_cursor() {
+    let mut app = App::new();
+    app.set_focus(FocusedPane::Composer);
+    app.pending_attachments.push(ImageAttachment {
+        mime_type: "image/png".to_string(),
+        data_base64: "A".repeat(4 * 1024 * 4 / 3),
+        label: None,
+    });
+    app.input_buffer = "describe screenshot".to_string();
+    app.cursor_position = app.input_buffer.len();
+
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|f| render_app(f, &app)).unwrap();
+
+    // First verify with render_app directly (status bar is row 29, composer borders + 2 inner rows = rows 25..=28)
+    let buf = terminal.backend().buffer();
+    let title_row = buffer_row_text(buf, 25, 100);
+    let chip_row = buffer_row_text(buf, 26, 100);
+    let text_row = buffer_row_text(buf, 27, 100);
+    let bottom_row = buffer_row_text(buf, 28, 100);
+
+    assert!(title_row.contains("Composer"), "expected Composer title on row 25, got: {title_row}");
+    assert!(chip_row.contains("[img 1 · PNG"), "expected chip on row 26, got: {chip_row}");
+    assert!(
+        text_row.contains("describe screenshot"),
+        "expected typed prompt below chip row on row 27, got: {text_row}"
+    );
+    assert!(bottom_row.contains('╰'), "expected Composer bottom border on row 28, got: {bottom_row}");
+
+    // Also verify render_app_mut caches composer_inner and offsets cursor y by +1
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
+    let c_inner = app.pane_rects.composer_inner.expect("composer_inner cached");
+    assert_eq!(c_inner.y, 26);
+    assert_eq!(c_inner.height, 2);
+
+    let cursor = terminal.get_cursor_position().unwrap();
+    assert_eq!(cursor.y, c_inner.y + 1);
+    assert_eq!(
+        cursor.x,
+        c_inner.x + "describe screenshot".len() as u16
+    );
+
+    // Worktree autocomplete popup aligns immediately above expanded Composer without covering chips
+    app.worktree_autocomplete_open = true;
+    terminal.draw(|f| render_app(f, &app)).unwrap();
+    let popup_buf = terminal.backend().buffer();
+    let popup_chip_row = buffer_row_text(popup_buf, 26, 100);
+    assert!(
+        popup_chip_row.contains("[img 1 · PNG"),
+        "autocomplete popup must not overwrite Composer chip row: {popup_chip_row}"
+    );
+    let popup_bottom_row = buffer_row_text(popup_buf, 24, 100);
+    assert!(
+        popup_bottom_row.contains('╰'),
+        "expected worktree popup bottom border directly above Composer top border on row 24, got: {popup_bottom_row}"
+    );
+    app.worktree_autocomplete_open = false;
+
+    // Tiny terminal height gracefully falls back without panicking or hiding prompt/cursor
+    let mut tiny_term = Terminal::new(TestBackend::new(80, 7)).unwrap();
+    tiny_term.draw(|f| render_app_mut(f, &mut app)).unwrap();
+    let tiny_inner = app.pane_rects.composer_inner.expect("tiny composer_inner");
+    let tiny_cursor = tiny_term.get_cursor_position().unwrap();
+    assert!(tiny_inner.contains(tiny_cursor));
 }

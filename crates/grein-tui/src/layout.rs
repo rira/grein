@@ -89,6 +89,25 @@ pub fn compute_layout_with_plan_options(
     sidebar_hidden: bool,
     composer_hidden: bool,
 ) -> ChromeLayout {
+    compute_layout_with_plan_and_composer_options(
+        area,
+        subagent_rows,
+        plan_rows,
+        0,
+        sidebar_hidden,
+        composer_hidden,
+    )
+}
+
+/// Computes the chrome layout with optional docked plan strip and extra Composer rows.
+pub fn compute_layout_with_plan_and_composer_options(
+    area: Rect,
+    subagent_rows: u16,
+    plan_rows: u16,
+    composer_extra_rows: u16,
+    sidebar_hidden: bool,
+    composer_hidden: bool,
+) -> ChromeLayout {
     let status_h = u16::from(area.height > 0);
     let (top_area, plan_strip_area, composer_area, subagent_strip_area, status_bar_area) =
         if composer_hidden {
@@ -130,10 +149,12 @@ pub fn compute_layout_with_plan_options(
                 let max_strip = area.height.saturating_sub(7).max(1);
                 subagent_rows.min(max_strip)
             };
+            let avail_extra = area.height.saturating_sub(3 + 3 + strip_h + status_h);
+            let composer_h = 3 + composer_extra_rows.min(avail_extra);
             let plan_h = if plan_rows == 0 {
                 0
             } else {
-                let avail_for_plan = area.height.saturating_sub(3 + 3 + strip_h + status_h);
+                let avail_for_plan = area.height.saturating_sub(3 + composer_h + strip_h + status_h);
                 plan_rows.min(avail_for_plan)
             };
             match (plan_h > 0, strip_h > 0) {
@@ -142,7 +163,7 @@ pub fn compute_layout_with_plan_options(
                         .direction(Direction::Vertical)
                         .constraints([
                             Constraint::Min(3),
-                            Constraint::Length(3),
+                            Constraint::Length(composer_h),
                             Constraint::Length(status_h),
                         ])
                         .split(area);
@@ -154,7 +175,7 @@ pub fn compute_layout_with_plan_options(
                         .constraints([
                             Constraint::Min(3),
                             Constraint::Length(plan_h),
-                            Constraint::Length(3),
+                            Constraint::Length(composer_h),
                             Constraint::Length(status_h),
                         ])
                         .split(area);
@@ -171,7 +192,7 @@ pub fn compute_layout_with_plan_options(
                         .direction(Direction::Vertical)
                         .constraints([
                             Constraint::Min(3),
-                            Constraint::Length(3),
+                            Constraint::Length(composer_h),
                             Constraint::Length(strip_h),
                             Constraint::Length(status_h),
                         ])
@@ -190,7 +211,7 @@ pub fn compute_layout_with_plan_options(
                         .constraints([
                             Constraint::Min(3),
                             Constraint::Length(plan_h),
-                            Constraint::Length(3),
+                            Constraint::Length(composer_h),
                             Constraint::Length(strip_h),
                             Constraint::Length(status_h),
                         ])
