@@ -1,5 +1,5 @@
 use grein_acp::permissions::{PermissionDecision, ToolInvocationRequest};
-use grein_acp::policy::{PolicyDecision, PolicyGate, SecurityPolicy};
+use grein_acp::policy::{PolicyDecision, PolicyError, PolicyGate, SecurityPolicy};
 use grein_acp::session::{SessionId, SessionManager, ThreadId};
 
 #[test]
@@ -321,4 +321,47 @@ fn test_loads_declarative_policy_hierarchy_from_toml() {
         serde_json::json!({"CommandLine": "git diff HEAD~1"}),
     );
     assert_eq!(gate.evaluate(&diff_req), PolicyDecision::Allow);
+}
+
+#[test]
+fn test_preserves_quoted_hashes_and_strips_unquoted_comments() {
+    let toml = r##"
+        [permissions]
+        deny_commands = [
+            "echo #danger", # inline comment after double-quoted hash
+            'printf #literal', # inline comment after single-quoted hash
+            "echo \"#escaped\"",
+            "echo \\" # escaped backslash before closing quote
+        ]
+    "##;
+
+    let policy =
+        SecurityPolicy::from_toml_configs(Some(toml), None).expect("quoted hashes must parse");
+    assert_eq!(
+        policy.deny_commands(),
+        &[
+            "echo #danger",
+            "printf #literal",
+            r##"echo \"#escaped\""##,
+            r"echo \\",
+        ]
+    );
+
+    let gate = PolicyGate::new(policy);
+    assert_eq!(
+        gate.evaluate(&run_command("echo #danger")),
+        PolicyDecision::Deny
+    );
+    assert_eq!(
+        gate.evaluate(&run_command("printf #literal")),
+        PolicyDecision::Deny
+    );
+}
+
+#[test]
+fn test_rejects_unclosed_multiline_array_at_eof() {
+    let toml = "deny_commands = [\n  \"rm -rf /\"\n";
+    let err = SecurityPolicy::from_toml_configs(Some(toml), None)
+        .expect_err("unclosed multiline array must fail");
+    assert!(matches!(err, PolicyError::ParseError(_)));
 }

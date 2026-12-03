@@ -189,6 +189,37 @@ fn store_array(policy: &mut SecurityPolicy, key: &str, items: Vec<String>) {
     }
 }
 
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+        } else {
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                '#' => return &line[..idx],
+                _ => {}
+            }
+        }
+    }
+
+    line
+}
+
 fn parse_toml_policy(content: &str) -> Result<SecurityPolicy, PolicyError> {
     let mut policy = SecurityPolicy::default();
 
@@ -196,7 +227,7 @@ fn parse_toml_policy(content: &str) -> Result<SecurityPolicy, PolicyError> {
     let mut array_buffer = String::new();
 
     for raw_line in content.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
+        let line = strip_toml_comment(raw_line).trim();
         if line.is_empty() {
             continue;
         }
@@ -249,6 +280,10 @@ fn parse_toml_policy(content: &str) -> Result<SecurityPolicy, PolicyError> {
                 _ => {}
             }
         }
+    }
+
+    if let Some(key) = inside_array {
+        return Err(PolicyError::ParseError(format!("Unclosed array for {key}")));
     }
 
     Ok(policy)
