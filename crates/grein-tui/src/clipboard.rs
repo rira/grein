@@ -5,6 +5,15 @@ use std::sync::{Arc, Mutex};
 use crate::terminal::providers::default_adapter;
 use crate::terminal::{TerminalAdapter, TerminalEnv};
 
+#[path = "clipboard_image.rs"]
+mod clipboard_image;
+pub use clipboard_image::{
+    detect_image_mime_type, encode_image_attachment, native_image_readers,
+    read_image_with_backends, ClipboardImageReaderBackend, CommandOutput, CommandRunner,
+    MacOsOsascriptBackend, MacOsPngpasteBackend, SystemCommandRunner, WaylandImageReaderBackend,
+    X11ImageReaderBackend, MAX_CLIPBOARD_IMAGE_BYTES,
+};
+
 const BASE64_TABLE: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -54,6 +63,9 @@ pub trait ClipboardPort: Send + Sync {
     fn copy(&self, text: &str) -> Result<String, String>;
     fn read_clipboard(&self) -> Result<String, String>;
     fn read_primary(&self) -> Result<String, String>;
+    fn read_image(&self) -> Result<Option<grein_core::ImageAttachment>, String> {
+        Ok(None)
+    }
 }
 
 impl<T: ClipboardPort + ?Sized> ClipboardPort for Arc<T> {
@@ -68,6 +80,10 @@ impl<T: ClipboardPort + ?Sized> ClipboardPort for Arc<T> {
     fn read_primary(&self) -> Result<String, String> {
         (**self).read_primary()
     }
+
+    fn read_image(&self) -> Result<Option<grein_core::ImageAttachment>, String> {
+        (**self).read_image()
+    }
 }
 
 impl<T: ClipboardPort + ?Sized> ClipboardPort for Box<T> {
@@ -81,6 +97,10 @@ impl<T: ClipboardPort + ?Sized> ClipboardPort for Box<T> {
 
     fn read_primary(&self) -> Result<String, String> {
         (**self).read_primary()
+    }
+
+    fn read_image(&self) -> Result<Option<grein_core::ImageAttachment>, String> {
+        (**self).read_image()
     }
 }
 
@@ -221,6 +241,7 @@ pub struct ChainedClipboardDriver {
     writers: Vec<Arc<dyn ClipboardWriterBackend>>,
     clipboard_readers: Vec<Arc<dyn ClipboardReaderBackend>>,
     primary_readers: Vec<Arc<dyn ClipboardReaderBackend>>,
+    image_readers: Vec<Arc<dyn ClipboardImageReaderBackend>>,
 }
 
 impl ChainedClipboardDriver {
@@ -233,7 +254,16 @@ impl ChainedClipboardDriver {
             writers,
             clipboard_readers,
             primary_readers,
+            image_readers: Vec::new(),
         }
+    }
+
+    pub fn with_image_readers(
+        mut self,
+        image_readers: Vec<Arc<dyn ClipboardImageReaderBackend>>,
+    ) -> Self {
+        self.image_readers = image_readers;
+        self
     }
 
     pub fn from_slices(
@@ -274,7 +304,9 @@ impl ChainedClipboardDriver {
             })
             .collect::<Vec<_>>();
 
-        Self::new(writers, clipboard_readers, primary_readers)
+        let image_readers = native_image_readers(is_macos, has_wayland);
+
+        Self::new(writers, clipboard_readers, primary_readers).with_image_readers(image_readers)
     }
 
     pub fn writer_names(&self) -> Vec<&str> {
@@ -287,6 +319,10 @@ impl ChainedClipboardDriver {
 
     pub fn primary_reader_names(&self) -> Vec<&str> {
         self.primary_readers.iter().map(|r| r.name()).collect()
+    }
+
+    pub fn image_reader_names(&self) -> Vec<&str> {
+        self.image_readers.iter().map(|r| r.name()).collect()
     }
 }
 
@@ -340,6 +376,10 @@ impl ClipboardPort for ChainedClipboardDriver {
 
     fn read_primary(&self) -> Result<String, String> {
         read_with_backends(&self.primary_readers)
+    }
+
+    fn read_image(&self) -> Result<Option<grein_core::ImageAttachment>, String> {
+        read_image_with_backends(&self.image_readers)
     }
 }
 
@@ -471,6 +511,10 @@ pub fn read_from_clipboard() -> Result<String, String> {
 
 pub fn read_primary_selection() -> Result<String, String> {
     ChainedClipboardDriver::default().read_primary()
+}
+
+pub fn read_image_from_clipboard() -> Result<Option<grein_core::ImageAttachment>, String> {
+    ChainedClipboardDriver::default().read_image()
 }
 
 #[cfg(test)]
