@@ -479,6 +479,7 @@ where
     S: std::future::Future<Output = ()>,
 {
     let (socket_path, db_path) = resolve_daemon_paths(socket, config);
+    crate::daemon::prepare_daemon_socket(&socket_path)?;
     let engine = Arc::new(build_engine_for_db_with_prefs(
         &db_path,
         config,

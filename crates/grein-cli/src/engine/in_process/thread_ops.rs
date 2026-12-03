@@ -64,24 +64,25 @@ impl InProcessEngine {
         self.runtime.clear_thread_from_all_observers(thread_id);
 
         let all_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        let parent_is_internal = self
+        let is_first_thread = all_threads.first().is_some_and(|first| first.id == tid);
+        let parent_node = self
             .runtime
             .storage
             .get_node(&thread.parent_node_id)
-            .map_err(storage_err)?
-            .is_some_and(|n| is_internal_root_node(&n));
+            .map_err(storage_err)?;
+        let parent_is_internal = parent_node.as_ref().is_some_and(is_internal_root_node);
+        let should_replace_root = !parent_is_internal
+            && thread.parent_thread_id.is_none()
+            && (is_first_thread
+                || parent_node.as_ref().is_some_and(|n| n.parent_id.is_none()));
 
-        let reset_leaf_id = if all_threads.len() == 1 && !parent_is_internal {
+        let reset_leaf_id = if should_replace_root {
             let root_node = ConversationNode::new(
                 NodeId::new(),
                 None::<NodeId>,
                 AuthorRole::System,
                 INTERNAL_ROOT_CONTENT.to_string(),
             );
-            self.runtime
-                .storage
-                .insert_node(&root_node)
-                .map_err(storage_err)?;
             let mut replacement = thread.clone();
             replacement.parent_node_id = root_node.id;
             replacement.head_node_id = root_node.id;
@@ -92,11 +93,7 @@ impl InProcessEngine {
             replacement.state = ThreadStatus::Idle;
             self.runtime
                 .storage
-                .delete_thread(&tid)
-                .map_err(storage_err)?;
-            self.runtime
-                .storage
-                .insert_thread(&replacement)
+                .replace_thread_root(&tid, &root_node, &replacement)
                 .map_err(storage_err)?;
             root_node.id
         } else {

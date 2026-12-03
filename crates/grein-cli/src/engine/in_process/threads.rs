@@ -32,7 +32,13 @@ impl EngineRuntime {
         let is_first_thread = threads.first().is_some_and(|first| first.id == thread.id);
 
         let skip_count = match path.iter().position(|n| n.id == thread.parent_node_id) {
-            Some(0) if is_first_thread && !is_internal_root_node(&path[0]) => 0,
+            Some(0)
+                if is_first_thread
+                    && thread.parent_thread_id.is_none()
+                    && !is_internal_root_node(&path[0]) =>
+            {
+                0
+            }
             Some(idx) => idx + 1,
             None => 0,
         };

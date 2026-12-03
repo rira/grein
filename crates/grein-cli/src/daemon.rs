@@ -102,11 +102,37 @@ pub async fn run_daemon_with_socket_and_db(
     socket_path: PathBuf,
     db_path: PathBuf,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    prepare_daemon_socket(&socket_path)?;
     let engine = Arc::new(InProcessEngine::open(&db_path)?);
     let dyn_engine: Arc<dyn GreinEngine> = Arc::clone(&engine) as Arc<dyn GreinEngine>;
     let res = run_daemon_with_engine(socket_path, dyn_engine).await;
     engine.shutdown().await;
     res
+}
+
+pub(crate) fn prepare_daemon_socket(socket_path: &Path) -> std::io::Result<()> {
+    if socket_path.exists() {
+        match std::os::unix::net::UnixStream::connect(socket_path) {
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AddrInUse,
+                    format!("daemon is already running at {}", socket_path.display()),
+                ));
+            }
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+                ) =>
+            {
+                let _ = std::fs::remove_file(socket_path);
+            }
+            Err(err) => {
+                return Err(err);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn pid_path_for_socket(socket_path: &Path) -> PathBuf {
@@ -157,13 +183,12 @@ async fn run_daemon_accept_loop<S>(
     socket_path: &Path,
     engine: Arc<dyn GreinEngine>,
     shutdown_signal: S,
+    bound: &mut bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
 where
     S: std::future::Future<Output = ()>,
 {
-    if socket_path.exists() {
-        let _ = std::fs::remove_file(socket_path);
-    }
+    prepare_daemon_socket(socket_path)?;
     if let Some(parent) = socket_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
@@ -171,6 +196,7 @@ where
     }
 
     let listener = UnixListener::bind(socket_path)?;
+    *bound = true;
     let pid_path = pid_path_for_socket(socket_path);
     let _ = std::fs::write(&pid_path, format!("{}\n", std::process::id()));
     tokio::pin!(shutdown_signal);
@@ -285,14 +311,17 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    let res = run_daemon_accept_loop(&socket_path, engine, shutdown_signal).await;
+    let mut bound = false;
+    let res = run_daemon_accept_loop(&socket_path, engine, shutdown_signal, &mut bound).await;
 
-    if socket_path.exists() {
-        let _ = std::fs::remove_file(&socket_path);
-    }
-    let pid_path = pid_path_for_socket(&socket_path);
-    if crate::daemon_ctl::read_pid_file(&pid_path) == Some(std::process::id()) {
-        let _ = std::fs::remove_file(&pid_path);
+    if bound {
+        if socket_path.exists() {
+            let _ = std::fs::remove_file(&socket_path);
+        }
+        let pid_path = pid_path_for_socket(&socket_path);
+        if crate::daemon_ctl::read_pid_file(&pid_path) == Some(std::process::id()) {
+            let _ = std::fs::remove_file(&pid_path);
+        }
     }
     on_shutdown().await;
 

@@ -48,16 +48,10 @@ pub struct SandboxPreferenceRepository {
 
 impl SandboxPreferenceRepository {
     pub fn from_path(path: Option<&Path>) -> CoreResult<Self> {
-        let overlay = UserPrefsStore::in_memory()?;
-        if let Some(prefs_path) = path.filter(|p| p.exists()) {
-            let source = UserPrefsStore::open(prefs_path)?;
-            let snapshot = source.export_snapshot(None)?;
-            for (namespace, entries) in snapshot.preferences {
-                for (key, value) in entries {
-                    overlay.set(&namespace, &key, &value)?;
-                }
-            }
-        }
+        let overlay = match path.filter(|p| p.exists()) {
+            Some(prefs_path) => UserPrefsStore::open_read_only_snapshot(prefs_path)?,
+            None => UserPrefsStore::in_memory()?,
+        };
         Ok(Self { overlay })
     }
 

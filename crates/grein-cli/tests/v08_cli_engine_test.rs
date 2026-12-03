@@ -1067,3 +1067,355 @@ fn test_sandbox_mode_overlay_and_ephemeral_cleanup() {
     assert_eq!(verify_real_after.theme().unwrap().as_deref(), Some("nord"));
     assert_eq!(verify_real_after.get("ui", "compact").unwrap().as_deref(), Some("true"));
 }
+
+#[test]
+fn test_sandbox_prefs_loads_from_read_only_dir_without_sidecars() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestorePermsGuard {
+        dir: PathBuf,
+        file: PathBuf,
+    }
+    impl Drop for RestorePermsGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::set_permissions(&self.file, std::fs::Permissions::from_mode(0o644));
+        }
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ro_dir = temp.path().join("ro_prefs");
+    std::fs::create_dir_all(&ro_dir).expect("mkdir ro_prefs");
+    let prefs_db = ro_dir.join("grein.db");
+
+    let store = UserPrefsStore::open(&prefs_db).expect("seed prefs");
+    store.set_theme("tokyo-night").expect("set theme");
+    store.set_ui_pref("dense", "true").expect("set ui");
+    drop(store);
+
+    for sidecar in ["grein.db-wal", "grein.db-shm"] {
+        let p = ro_dir.join(sidecar);
+        if p.exists() {
+            std::fs::remove_file(p).expect("remove sidecar before chmod");
+        }
+    }
+
+    std::fs::set_permissions(&prefs_db, std::fs::Permissions::from_mode(0o444))
+        .expect("chmod 0444 prefs_db");
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555))
+        .expect("chmod 0555 ro_dir");
+    let _guard = RestorePermsGuard {
+        dir: ro_dir.clone(),
+        file: prefs_db.clone(),
+    };
+
+    let overlay = SandboxPreferenceRepository::from_path(Some(&prefs_db))
+        .expect("loading sandbox prefs from 0555 directory must succeed");
+    assert_eq!(overlay.theme().unwrap().as_deref(), Some("tokyo-night"));
+    assert_eq!(overlay.get("ui", "dense").unwrap().as_deref(), Some("true"));
+
+    overlay.set_theme("catppuccin").expect("in-memory write succeeds");
+    assert_eq!(overlay.theme().unwrap().as_deref(), Some("catppuccin"));
+
+    assert!(!ro_dir.join("grein.db-wal").exists(), "must leave zero -wal sidecars");
+    assert!(!ro_dir.join("grein.db-shm").exists(), "must leave zero -shm sidecars");
+
+    let ws = temp.path().join("ws");
+    std::fs::create_dir_all(&ws).expect("mkdir ws");
+    let mut export_cmd = grein_bin();
+    configure_isolated_env(&mut export_cmd, temp.path(), &prefs_db);
+    let exp_out = export_cmd
+        .args(["--sandbox", "settings", "export", "--format", "json"])
+        .current_dir(&ws)
+        .output()
+        .expect("sandbox settings export on 0555 dir");
+    assert!(
+        exp_out.status.success(),
+        "sandbox export failed on 0555 dir: {}",
+        String::from_utf8_lossy(&exp_out.stderr)
+    );
+    let exp_json: Value = serde_json::from_slice(&exp_out.stdout).expect("valid json");
+    assert_eq!(exp_json["preferences"]["theme"]["name"], "tokyo-night");
+    assert!(!ro_dir.join("grein.db-wal").exists());
+    assert!(!ro_dir.join("grein.db-shm").exists());
+}
+
+#[tokio::test]
+async fn test_daemon_start_rejects_live_socket_without_clobbering_pid_or_socket() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let prefs_db = temp.path().join("prefs.db");
+    let sock = temp.path().join("live.sock");
+    let pid_file = pid_path_for_socket(&sock);
+
+    let mut start_cmd = grein_bin();
+    configure_isolated_env(&mut start_cmd, temp.path(), &prefs_db);
+    let child1 = start_cmd
+        .args(["daemon", "start", "--socket"])
+        .arg(&sock)
+        .current_dir(temp.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn first daemon");
+    let mut guard1 = ChildGuard(Some(child1));
+    wait_for_socket(&sock);
+
+    let original_pid = std::fs::read_to_string(&pid_file).expect("read original pid file");
+    assert!(!original_pid.trim().is_empty());
+
+    // Starting a second daemon CLI against the active socket must fail and preserve socket & .pid
+    let mut dup_cmd = grein_bin();
+    configure_isolated_env(&mut dup_cmd, temp.path(), &prefs_db);
+    let dup_child = dup_cmd
+        .args(["daemon", "start", "--socket"])
+        .arg(&sock)
+        .current_dir(temp.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn duplicate daemon start");
+    let mut dup_guard = ChildGuard(Some(dup_child));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let dup_status = loop {
+        if let Some(status) = dup_guard
+            .0
+            .as_mut()
+            .unwrap()
+            .try_wait()
+            .expect("poll dup daemon")
+        {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "duplicate daemon start hung instead of exiting with error"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let dup_out = dup_guard
+        .0
+        .take()
+        .unwrap()
+        .wait_with_output()
+        .expect("collect dup daemon output");
+    assert!(
+        !dup_status.success(),
+        "second daemon start against active socket must fail"
+    );
+    let stderr = String::from_utf8_lossy(&dup_out.stderr);
+    assert!(
+        stderr.contains("already running"),
+        "expected 'already running' error, got: {stderr}"
+    );
+
+    // Original socket & pid file must remain intact and responsive
+    assert!(sock.exists(), "original socket must remain intact");
+    assert_eq!(
+        std::fs::read_to_string(&pid_file).expect("pid file after duplicate start"),
+        original_pid,
+        "original .pid file must not be overwritten or deleted"
+    );
+    let mut stream = UnixStream::connect(&sock).expect("original daemon must still answer");
+    stream
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session.ping\",\"params\":{}}\n")
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    assert!(line.contains("pong"));
+
+    // In-process run_daemon_with_engine against active socket must also return Err and preserve socket & .pid
+    let eng2: Arc<dyn grein_cli::engine::GreinEngine> =
+        Arc::new(InProcessEngine::in_memory().expect("in-memory engine"));
+    let in_proc_err = run_daemon_with_engine(sock.clone(), eng2)
+        .await
+        .expect_err("in-process daemon start on active socket must fail");
+    assert!(
+        in_proc_err.to_string().contains("already running"),
+        "unexpected error: {in_proc_err}"
+    );
+    assert!(sock.exists(), "socket must remain intact after in-process conflict");
+    assert_eq!(
+        std::fs::read_to_string(&pid_file).expect("pid file after in-process conflict"),
+        original_pid
+    );
+
+    // Stop original daemon cleanly
+    let mut stop_cmd = grein_bin();
+    configure_isolated_env(&mut stop_cmd, temp.path(), &prefs_db);
+    let stop_out = stop_cmd
+        .args(["daemon", "stop", "--socket"])
+        .arg(&sock)
+        .output()
+        .expect("stop original daemon");
+    assert!(stop_out.status.success());
+    let _ = guard1.0.take().unwrap().wait();
+
+    // Stale unconnectable Unix socket left behind on disk must still be cleaned up on daemon start
+    let stale_listener = std::os::unix::net::UnixListener::bind(&sock).expect("bind stale socket");
+    drop(stale_listener);
+    assert!(sock.exists(), "stale socket file remains on disk");
+    let mut restart_stale = grein_bin();
+    configure_isolated_env(&mut restart_stale, temp.path(), &prefs_db);
+    let child3 = restart_stale
+        .args(["daemon", "start", "--socket"])
+        .arg(&sock)
+        .current_dir(temp.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn daemon over stale socket");
+    let mut guard3 = ChildGuard(Some(child3));
+    wait_for_socket(&sock);
+    let mut stop3 = grein_bin();
+    configure_isolated_env(&mut stop3, temp.path(), &prefs_db);
+    assert!(stop3
+        .args(["daemon", "stop", "--socket"])
+        .arg(&sock)
+        .output()
+        .expect("stop daemon3")
+        .status
+        .success());
+    let _ = guard3.0.take().unwrap().wait();
+}
+
+#[tokio::test]
+async fn test_reset_thread_session_legacy_root_with_sibling_and_fork_resets_to_zero() {
+    use grein_core::model::{AuthorRole, ConversationNode, NodeId};
+    use grein_core::port::outbound::SessionRepository;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let storage = Arc::new(SqliteStorage::open(temp.path().join("legacy.db")).expect("sqlite"));
+
+    // Seed legacy offline turns BEFORE ensure_main_thread (parent_node_id is a User node, not internal root)
+    let first_user = ConversationNode::new(
+        NodeId::new(),
+        None::<NodeId>,
+        AuthorRole::User,
+        "legacy first user prompt".to_string(),
+    );
+    let first_agent = ConversationNode::new(
+        NodeId::new(),
+        Some(first_user.id),
+        AuthorRole::Assistant,
+        "legacy first agent reply".to_string(),
+    );
+    storage.insert_node(&first_user).expect("insert first_user");
+    storage.insert_node(&first_agent).expect("insert first_agent");
+
+    let rec = Arc::new(Mutex::new(RecordedPrompts::default()));
+    let driver = Arc::new(V08Driver::new(false, Arc::clone(&rec)));
+    let repo: Arc<dyn SessionRepository> = Arc::clone(&storage) as Arc<dyn SessionRepository>;
+    let mut deps = EngineDependencies::for_storage(repo, temp.path().to_path_buf(), None);
+    deps.providers = vec![make_provider("alpha", Arc::clone(&driver))];
+
+    let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    assert_eq!(
+        engine
+            .get_thread_transcript(&main.thread_id)
+            .await
+            .expect("initial transcript")
+            .len(),
+        2
+    );
+
+    // Create a sibling shell/terminal thread so all_threads.len() == 2
+    let shell = engine
+        .create_terminal(Some(&main.thread_id), Some("Sibling Shell"), None, 24, 80)
+        .await
+        .expect("create sibling terminal");
+    assert_eq!(engine.list_threads().await.expect("list_threads").len(), 2);
+
+    // Resetting legacy main thread with sibling thread present must NOT leak the first turn!
+    engine
+        .reset_thread_session(&main.thread_id)
+        .await
+        .expect("reset legacy main thread");
+
+    let after_reset = engine
+        .get_thread_transcript(&main.thread_id)
+        .await
+        .expect("transcript after reset");
+    assert!(
+        after_reset.is_empty(),
+        "reset must clear all turns including legacy first turn, got: {after_reset:?}"
+    );
+    let metas = engine.thread_metadata().await.expect("metadata after reset");
+    assert_eq!(metas.len(), 2);
+    assert!(metas
+        .iter()
+        .any(|m| m.thread_id == shell.thread_id && m.parent_thread_id.as_deref() == Some(&main.thread_id)));
+
+    // Also verify legacy root thread + forked agent branch (FKs & branch turns preserved!)
+    let temp2 = tempfile::tempdir().expect("tempdir2");
+    let storage2 = Arc::new(SqliteStorage::open(temp2.path().join("legacy_fork.db")).expect("sqlite2"));
+    let u2 = ConversationNode::new(
+        NodeId::new(),
+        None::<NodeId>,
+        AuthorRole::User,
+        "legacy root user".to_string(),
+    );
+    let a2 = ConversationNode::new(
+        NodeId::new(),
+        Some(u2.id),
+        AuthorRole::Assistant,
+        "legacy root agent".to_string(),
+    );
+    storage2.insert_node(&u2).expect("insert u2");
+    storage2.insert_node(&a2).expect("insert a2");
+
+    let rec2 = Arc::new(Mutex::new(RecordedPrompts::default()));
+    let driver2 = Arc::new(V08Driver::new(false, Arc::clone(&rec2)));
+    let repo2: Arc<dyn SessionRepository> = Arc::clone(&storage2) as Arc<dyn SessionRepository>;
+    let mut deps2 = EngineDependencies::for_storage(repo2, temp2.path().to_path_buf(), None);
+    deps2.providers = vec![make_provider("alpha", Arc::clone(&driver2))];
+    let engine2 = Arc::new(InProcessEngine::with_dependencies(deps2).expect("engine2"));
+    let main2 = engine2.ensure_main_thread().await.expect("main2");
+    let branch2 = engine2
+        .fork_thread_with_title(Some(&main2.thread_id), Some("Legacy Fork"))
+        .await
+        .expect("fork2");
+    engine2
+        .send_turn_for_thread(&branch2.thread_id, "branch turn")
+        .await
+        .expect("branch turn");
+
+    engine2
+        .reset_thread_session(&main2.thread_id)
+        .await
+        .expect("reset legacy main2 with fork");
+    assert!(
+        engine2
+            .get_thread_transcript(&main2.thread_id)
+            .await
+            .expect("main2 transcript")
+            .is_empty(),
+        "main2 must reset to 0 turns with forked branch present"
+    );
+    let branch2_turns = engine2
+        .get_thread_transcript(&branch2.thread_id)
+        .await
+        .expect("branch2 transcript");
+    assert_eq!(branch2_turns.len(), 2, "forked branch turns must remain intact");
+    let metas2 = engine2.thread_metadata().await.expect("metas2");
+    assert!(metas2
+        .iter()
+        .any(|m| m.thread_id == branch2.thread_id && m.parent_thread_id.as_deref() == Some(&main2.thread_id)));
+
+    // Resetting the forked branch itself must preserve its parent_thread_id and clear only branch-local turns
+    engine2
+        .reset_thread_session(&branch2.thread_id)
+        .await
+        .expect("reset branch2");
+    assert!(
+        engine2
+            .get_thread_transcript(&branch2.thread_id)
+            .await
+            .expect("branch2 after reset")
+            .is_empty()
+    );
+    let metas2_after_branch_reset = engine2.thread_metadata().await.expect("metas2 after branch reset");
+    assert!(metas2_after_branch_reset
+        .iter()
+        .any(|m| m.thread_id == branch2.thread_id && m.parent_thread_id.as_deref() == Some(&main2.thread_id)));
+}
