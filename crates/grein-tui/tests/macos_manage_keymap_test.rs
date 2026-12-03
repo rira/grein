@@ -443,7 +443,8 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     });
     assert_eq!(app.keymap.preset, KeymapPreset::MacOs);
 
-    // Chrome status bar in MacOs preset: WRITE · AGENT idle, WRITE · AGENT busy, WRITE · SHELL live
+    // Chrome status bar in MacOs preset (detailed hints): WRITE · AGENT idle, WRITE · AGENT busy, WRITE · SHELL live
+    app.chrome_visibility.compact_hints = false;
     app.set_focus(FocusedPane::Composer);
     app.status_notice = None;
     let mut terminal = Terminal::new(TestBackend::new(140, 26)).unwrap();
@@ -540,6 +541,7 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
 
     // 2. Unbinding ToggleZoom/ScrollUp/ScrollDown/PrevSibling/NextSibling omits dead segments cleanly
     app.show_help_modal = false;
+    app.chrome_visibility.compact_hints = false;
     app.keymap.preset = KeymapPreset::Standard;
     for action in [
         BindableAction::ToggleZoom,

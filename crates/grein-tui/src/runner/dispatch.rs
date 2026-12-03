@@ -115,6 +115,7 @@ async fn poll_metadata_to_local(
 fn dispatch_action(
     engine: Arc<dyn TuiEnginePort>,
     preferences: Arc<dyn PreferencesPort>,
+    preference_repo: Option<Arc<dyn grein_core::port::outbound::PreferenceRepository>>,
     action: AppAction,
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
@@ -791,6 +792,54 @@ fn dispatch_action(
                 }
             });
         }
+        AppAction::SaveChromeVisibility { prefs } => {
+            tokio::spawn(async move {
+                if let Some(repo) = preference_repo {
+                    if let Err(err) = repo.set_chrome_visibility(&prefs) {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Save chrome visibility failed: {err}"
+                        )));
+                    }
+                }
+            });
+        }
+        AppAction::SaveKeymapProfile { profile } => {
+            tokio::spawn(async move {
+                if let Some(repo) = preference_repo {
+                    let arg = profile.as_deref().or(Some("auto"));
+                    if let Err(err) = repo.set_keymap_profile(arg) {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Save keymap profile failed: {err}"
+                        )));
+                    }
+                } else {
+                    let val = profile.as_deref().unwrap_or("auto");
+                    if let Err(err) = preferences.save_ui_pref("keymap_profile", val).await {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Save keymap profile failed: {err}"
+                        )));
+                    }
+                }
+            });
+        }
+        AppAction::SaveBangInteractiveShell { interactive } => {
+            tokio::spawn(async move {
+                if let Some(repo) = preference_repo {
+                    if let Err(err) = repo.set_bang_interactive_shell(interactive) {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Save shell preference failed: {err}"
+                        )));
+                    }
+                } else {
+                    let val = if interactive { "true" } else { "false" };
+                    if let Err(err) = preferences.save_ui_pref("bang_interactive_shell", val).await {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Save shell preference failed: {err}"
+                        )));
+                    }
+                }
+            });
+        }
         AppAction::FetchAutocompleteContext { cwd } => {
             tokio::spawn(async move {
                 let (prompts_res, files_res) = tokio::join!(
@@ -869,6 +918,7 @@ pub(super) fn drain_pending_actions(
     pty_write_tx: &mpsc::UnboundedSender<(String, Vec<u8>)>,
     pending_local_merges: &mut HashMap<String, usize>,
 ) {
+    let preference_repo = app.services.preference_repo.clone();
     while let Some(action) = app.pending_actions.pop_front() {
         if let AppAction::MergeBranch {
             ref source_thread_id,
@@ -882,6 +932,7 @@ pub(super) fn drain_pending_actions(
         dispatch_action(
             Arc::clone(engine),
             Arc::clone(preferences),
+            preference_repo.clone(),
             action,
             local_ev_tx.clone(),
             err_tx.clone(),

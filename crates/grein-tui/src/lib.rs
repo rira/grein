@@ -62,7 +62,8 @@ pub async fn run_with_engine_and_services(
     let initial_bytes = host.take_pending_input_bytes();
     let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
     let mut terminal = ratatui::Terminal::new(backend)?;
-    let app = app::App::with_services(services);
+    let mut app = app::App::with_services(services);
+    app.sandbox_mode = app.services.sandbox_mode;
     let res =
         runner::run_with_engine_with_initial_bytes(&mut terminal, app, engine, initial_bytes).await;
     drop(host);

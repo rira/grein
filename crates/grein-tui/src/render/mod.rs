@@ -530,8 +530,13 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         } else {
             16u16
         };
+        let sandbox_w = if state.sandbox_mode || state.services.sandbox_mode {
+            10u16
+        } else {
+            0u16
+        };
         let cursor_x = layout.status_bar_area.x
-            + (pill_w + 1 + query_w).min(layout.status_bar_area.width.saturating_sub(1));
+            + (pill_w + sandbox_w + 1 + query_w).min(layout.status_bar_area.width.saturating_sub(1));
         f.set_cursor_position(Position::new(cursor_x, layout.status_bar_area.y));
     } else if let Some(filter_pos) = tree_result.cursor_pos {
         if !state.has_active_modal() {

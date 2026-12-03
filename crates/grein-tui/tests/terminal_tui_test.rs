@@ -1636,7 +1636,7 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let exited_screen = render_screen(&terminal);
     assert!(
-        exited_screen.contains("exited · Enter restart · Esc/Ctrl+G manage"),
+        exited_screen.contains("exited · Enter restart · Ctrl+G manage"),
         "Exited terminal status bar must guide user back to MANAGE:\n{exited_screen}"
     );
 
@@ -1845,7 +1845,7 @@ fn test_composer_status_bar_and_help_modal_document_terminal_shortcuts() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let idle_screen = render_screen(&terminal);
     assert!(
-        idle_screen.contains("WRITE · AGENT") && idle_screen.contains("Ctrl+G manage · Alt+Z sidebar"),
+        idle_screen.contains("WRITE · AGENT") && idle_screen.contains("Ctrl+G manage · /:help"),
         "Idle Composer status bar missing expected hint:\n{idle_screen}"
     );
 
@@ -1854,7 +1854,7 @@ fn test_composer_status_bar_and_help_modal_document_terminal_shortcuts() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let busy_screen = render_screen(&terminal);
     assert!(
-        busy_screen.contains("Esc cancel · Ctrl+G manage · Alt+Z sidebar"),
+        busy_screen.contains("Esc cancel · Ctrl+G manage"),
         "Busy Composer status bar missing expected hint:\n{busy_screen}"
     );
 

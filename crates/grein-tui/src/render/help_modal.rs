@@ -360,9 +360,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: "Ctrl+A/E/B/F/W/U/K/Y".to_string(),
-            description: "Readline editing; ↑/↓ navigate lines".to_string(),
-            keywords: "readline cursor kill yank move line",
+            keys: "Ctrl+A/E/B/F/W/U/K/Y, Ctrl+V".to_string(),
+            description: "Readline edit; ↑/↓ lines; paste text/image".to_string(),
+            keywords: "readline cursor kill yank move line paste image ctrl+v",
         },
         HelpEntry {
             section: WRITE_SEC,
@@ -445,8 +445,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/theme, /sidebar, /bind".to_string(),
-            description: "Theme, sidebar, /keymap, /bind, /unbind".to_string(),
-            keywords: "theme color colors settings palette dark light swatch sidebar width dynamic fixed overflow keymap preset macos standard bind unbind keybind",
+            description: "Theme, Footer/Header boxes, /keymap, /bind".to_string(),
+            keywords: "theme color colors settings footer header checkbox checkboxes palette dark light swatch sidebar width dynamic fixed overflow keymap preset macos standard bind unbind keybind",
         },
         HelpEntry {
             section: CMD_SEC,
@@ -457,14 +457,14 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/root /fork /group /join".to_string(),
-            description: "/term --root, !cmd, /wt, /prune".to_string(),
-            keywords: "root fork group structural join merge term --root shell worktree prune",
+            description: "/term --root, !cmd, /:cd, /wt, /prune".to_string(),
+            keywords: "root fork group structural join merge term --root shell cd /:cd worktree prune",
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/copy [code|all], /quit".to_string(),
-            description: "/usage, /autocomplete, /commands, /zoom".to_string(),
-            keywords: "copy clipboard usage context autocomplete ghost commands zoom hide show quit exit",
+            keys: "/:<cmd>, /clear, /copy".to_string(),
+            description: "/usage, /commands, /zoom, /quit, --sandbox".to_string(),
+            keywords: "clear reset composer /:cd command copy clipboard usage context autocomplete ghost commands zoom hide show quit exit sandbox",
         },
     ]
 }

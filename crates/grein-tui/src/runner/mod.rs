@@ -222,6 +222,7 @@ pub async fn run_with_engine_events<B: Backend>(
     engine: Arc<dyn TuiEnginePort>,
     mut key_rx: mpsc::UnboundedReceiver<Event>,
 ) -> io::Result<()> {
+    app.sandbox_mode = app.services.sandbox_mode;
     let mut engine_events = engine.subscribe_events().await?;
     let session = engine.hydrate_session().await?;
     apply_hydrated_session(&mut app, &session);
@@ -230,6 +231,7 @@ pub async fn run_with_engine_events<B: Backend>(
     } else {
         Arc::new(EnginePreferencesBridge(Arc::clone(&engine)))
     };
+    let mut loaded_prefs = None;
     match engine.load_preferences().await {
         Ok(mut prefs) => {
             if app.services.has_custom_preferences() {
@@ -243,9 +245,34 @@ pub async fn run_with_engine_events<B: Backend>(
                 }
             }
             app.apply_preferences(&prefs);
+            loaded_prefs = Some(prefs);
         }
         Err(err) => {
             app.status_notice = Some(format!("Preferences load failed: {err}"));
+        }
+    }
+    if let Some(ref repo) = app.services.preference_repo {
+        if let Ok(vis) = repo.chrome_visibility() {
+            app.chrome_visibility = vis;
+        }
+        if let Ok(profile) = repo.keymap_profile() {
+            app.keymap_profile = profile;
+            if app.keymap_profile.is_some() {
+                let mut km = crate::keymap::Keymap::from_provider(
+                    &*crate::keymap::resolve_provider(app.keymap_profile.as_deref()),
+                );
+                if let Some(ref prefs) = loaded_prefs {
+                    for (action_name, spec) in &prefs.keybindings {
+                        if let Some(action) = crate::keymap::BindableAction::from_str(action_name) {
+                            let _ = km.bind(action, spec);
+                        }
+                    }
+                }
+                app.keymap = km;
+            }
+        }
+        if let Ok(interactive) = repo.bang_interactive_shell() {
+            app.bang_interactive_shell = interactive;
         }
     }
     match engine.thread_metadata().await {

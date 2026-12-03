@@ -379,20 +379,37 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
         })
     );
 
-    // 3: Keymap preset (Standard -> MacOs)
+    // 3: Keymap profile (Auto -> macOS -> Linux -> Auto)
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(app.keymap.preset, KeymapPreset::MacOs);
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::SaveKeybindingPreference {
-            action: PRESET_PREF_KEY.to_string(),
-            binding: "macos".to_string(),
+        Some(AppAction::SaveKeymapProfile {
+            profile: Some("macos".to_string()),
         })
     );
 
-    // 4: Default agent provider (alpha -> beta)
+    // 4: Interactive zsh for ! commands (false -> true)
     app.handle_key_event(key(KeyCode::Down));
+    app.handle_key_event(key(KeyCode::Char(' ')));
+    assert!(app.bang_interactive_shell);
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveBangInteractiveShell { interactive: true })
+    );
+
+    // 5: Footer Compact hints checkbox (true -> false)
+    app.handle_key_event(key(KeyCode::Down));
+    app.handle_key_event(key(KeyCode::Char(' ')));
+    assert!(!app.chrome_visibility.compact_hints);
+    assert!(matches!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveChromeVisibility { prefs }) if !prefs.compact_hints
+    ));
+
+    // Jump to last row (Default agent provider: alpha -> beta)
+    app.handle_key_event(key(KeyCode::End));
     app.handle_key_event(key(KeyCode::Char(' ')));
     assert_eq!(app.default_agent_provider.as_deref(), Some("beta"));
     assert_eq!(
@@ -402,16 +419,18 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
         })
     );
 
-    // When <= 1 agent provider, Default agent provider row is hidden (4 items only)
+    // When <= 1 agent provider, Default agent provider row is hidden (17 items)
     let mut single_agent_app = App::new();
     single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Settings);
     let screen = render_screen(&mut single_agent_app, 90, 24);
     assert!(screen.contains("Composer autocomplete"), "{screen}");
     assert!(screen.contains("Sidebar width mode"), "{screen}");
     assert!(screen.contains("Sidebar overflow marquee"), "{screen}");
-    assert!(screen.contains("Keymap preset"), "{screen}");
+    assert!(screen.contains("Keymap profile"), "{screen}");
+    assert!(screen.contains("Interactive zsh for ! commands"), "{screen}");
+    assert!(screen.contains("[x] Compact hints"), "{screen}");
     assert!(!screen.contains("Default agent provider"), "{screen}");
-    assert_eq!(single_agent_app.settings_modal_hit_map.unwrap().item_count, 4);
+    assert_eq!(single_agent_app.settings_modal_hit_map.unwrap().item_count, 17);
 
     // Colors tab renders top 3 tokens visibly
     single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Colors);

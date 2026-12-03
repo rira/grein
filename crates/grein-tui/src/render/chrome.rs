@@ -150,6 +150,18 @@ fn format_write_status_hints(
         .first()
         .map(KeyChord::display_label)
         .unwrap_or_else(|| "Ctrl+G".to_string());
+    if state.chrome_visibility.compact_hints {
+        if active_is_terminal {
+            if terminal_exited {
+                return format!("exited · Enter restart · {manage_key} manage");
+            }
+            return format!("{manage_key} manage");
+        }
+        if is_busy {
+            return format!("Esc cancel · {manage_key} manage");
+        }
+        return format!("{manage_key} manage · /:help");
+    }
     let first_chord = |action: BindableAction| -> Option<String> {
         km.chords_for(action).first().map(KeyChord::display_label)
     };
@@ -293,13 +305,19 @@ pub(super) fn render_status_bar(
         format!("{subagent_count} subagents")
     };
 
-    let git_meta = state.thread_meta.get(active_id).and_then(|m| {
-        m.git_branch
-            .as_deref()
-            .map(str::trim)
-            .filter(|b| !b.is_empty())
-            .map(|b| (b, m.git_dirty))
-    });
+    let vis = &state.chrome_visibility;
+    let git_meta = vis
+        .show_git_branch
+        .then(|| {
+            state.thread_meta.get(active_id).and_then(|m| {
+                m.git_branch
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|b| !b.is_empty())
+                    .map(|b| (b, m.git_dirty))
+            })
+        })
+        .flatten();
     let git_badge = git_meta.map(|(branch, dirty)| {
         let formatted = format_status_git_branch(branch);
         let raw = if dirty > 0 {
@@ -311,7 +329,7 @@ pub(super) fn render_status_bar(
         let color = if dirty > 0 { theme.dirty } else { theme.accent };
         (capped, color)
     });
-    let provider_badge = (!active_is_terminal && !active_is_group)
+    let provider_badge = (vis.show_provider && !active_is_terminal && !active_is_group)
         .then(|| {
             state
                 .thread_meta
@@ -350,22 +368,37 @@ pub(super) fn render_status_bar(
             None => {}
         }
     } else {
-        let (model_opt, mode_opt) = state
+        let (model_opt, mode_opt, effort_opt) = state
             .thread_agent_meta
             .get(active_id)
-            .map(|(m, md)| (m.as_deref(), md.as_deref()))
-            .unwrap_or((None, None));
-        if let Some(mode) = mode_opt
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("agent"))
-        {
-            right_segments.push((mode.to_string(), muted_style));
+            .map(|(m, md, ef)| (m.as_deref(), md.as_deref(), ef.as_deref()))
+            .unwrap_or((None, None, None));
+        if vis.show_mode {
+            if let Some(mode) = mode_opt
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("agent"))
+            {
+                right_segments.push((
+                    mode.to_string(),
+                    Style::default().fg(theme.warning).bg(bar_bg),
+                ));
+            }
         }
-        if let Some(model) = model_opt
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
-        {
-            right_segments.push((model.to_string(), muted_style));
+        if vis.show_model {
+            if let Some(model) = model_opt
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+            {
+                right_segments.push((
+                    model.to_string(),
+                    Style::default().fg(theme.text).bg(bar_bg),
+                ));
+            }
+        }
+        if vis.show_effort {
+            if let Some(effort) = effort_opt.map(str::trim).filter(|s| !s.is_empty()) {
+                right_segments.push((effort.to_string(), muted_style));
+            }
         }
 
         let spin = SPINNER_FRAMES[(state.tick_count as usize) % SPINNER_FRAMES.len()];
@@ -386,30 +419,35 @@ pub(super) fn render_status_bar(
         };
         right_segments.push((live_status, Style::default().fg(status_color).bg(bar_bg)));
 
-        if let Some(usage) = state
-            .thread_context_usage
-            .get(active_id)
-            .copied()
-            .filter(|u| u.window_tokens > 0)
-        {
-            let pct = usage.percent();
-            let used_fmt = crate::transcript::format_compact_tokens(usage.used_tokens);
-            let win_fmt = crate::transcript::format_compact_tokens(usage.window_tokens);
-            let ctx_style = if pct >= 90 {
-                Style::default()
-                    .fg(theme.error)
-                    .bg(bar_bg)
-                    .add_modifier(Modifier::BOLD)
-            } else if pct >= 70 {
-                Style::default().fg(theme.warning).bg(bar_bg)
-            } else {
-                muted_style
-            };
-            right_segments.push((format!("ctx {used_fmt}/{win_fmt} ({pct}%)"), ctx_style));
+        if vis.show_context_usage {
+            if let Some(usage) = state
+                .thread_context_usage
+                .get(active_id)
+                .copied()
+                .filter(|u| u.window_tokens > 0)
+            {
+                let pct = usage.percent();
+                let used_fmt = crate::transcript::format_compact_tokens(usage.used_tokens);
+                let win_fmt = crate::transcript::format_compact_tokens(usage.window_tokens);
+                let ctx_style = if pct >= 90 {
+                    Style::default()
+                        .fg(theme.error)
+                        .bg(bar_bg)
+                        .add_modifier(Modifier::BOLD)
+                } else if pct >= 70 {
+                    Style::default().fg(theme.warning).bg(bar_bg)
+                } else {
+                    muted_style
+                };
+                right_segments.push((format!("ctx {used_fmt}/{win_fmt} ({pct}%)"), ctx_style));
+            }
         }
     }
 
-    if !active_is_group {
+    let show_subagents = !active_is_group
+        && vis.show_subagents
+        && !(vis.hide_zero_subagents && subagent_count == 0);
+    if show_subagents {
         right_segments.push((sa_label.clone(), muted_style));
     }
 
@@ -441,10 +479,21 @@ pub(super) fn render_status_bar(
         Span::styled(" ", Style::default().bg(bar_bg)),
     ];
     let mut left_len = pill_text.chars().count() + 1;
+    if state.sandbox_mode || state.services.sandbox_mode {
+        spans.push(Span::styled(
+            " SANDBOX ",
+            Style::default()
+                .fg(theme.warning)
+                .bg(theme.selection_bg)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
+        left_len += " SANDBOX ".chars().count() + 1;
+    }
 
     let width = area.width as usize;
     let scrollback_len = scrollback_badge.chars().count();
-    let tail_subagent = (!active_is_group && subagent_count > 0 && right_segments.len() > 1)
+    let tail_subagent = (show_subagents && subagent_count > 0 && right_segments.len() > 1)
         .then(|| format!(" · {sa_label}"));
     let min_right_reserve = tail_subagent
         .as_ref()

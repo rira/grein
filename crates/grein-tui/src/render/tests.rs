@@ -95,7 +95,7 @@ fn test_render_writes_max_scroll_renders_popup_and_tree_status() {
     assert!(screen.contains("●"));
     assert!(screen.contains("⚠"));
     assert!(screen.contains("WRITE · AGENT"));
-    assert!(screen.contains("Esc cancel · Ctrl+G manage · Alt+Z sidebar"));
+    assert!(screen.contains("Esc cancel · Ctrl+G manage"));
     assert!(!screen.contains("Enter: Send"));
 }
 

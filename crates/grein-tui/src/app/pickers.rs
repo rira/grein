@@ -1,7 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::engine_port::{AgentConfigChoice, AgentConfigOption, UserPreferencesSnapshot};
-use crate::keymap::{Keymap, KeymapPreset};
+use crate::keymap::{resolve_provider, Keymap};
 use crate::theme::{SettingsModalTab, ThemePalette, ThemePreset};
 
 use super::editing::{clamp_char_boundary, is_altgr_char, prev_word_boundary};
@@ -161,6 +161,11 @@ impl App {
                 entry.1 = Some(mode_opt.current_value.clone());
             }
         }
+        if let Some(effort_opt) = find_config_option(options, "thought_level") {
+            if !effort_opt.current_value.trim().is_empty() {
+                entry.2 = Some(effort_opt.current_value.clone());
+            }
+        }
     }
 
     pub fn open_config_picker_from_options(&mut self, thread_id: &str, config_id: &str) -> bool {
@@ -286,8 +291,25 @@ impl App {
         self.theme_overrides = prefs.theme_overrides.clone();
         self.theme_palette =
             ThemePalette::from_prefs(prefs.theme.as_deref(), &prefs.theme_overrides);
-        self.keymap =
-            Keymap::from_prefs_with_default(&prefs.keybindings, KeymapPreset::platform_default());
+        if let Some(raw_profile) = prefs.ui.get("keymap_profile") {
+            let trimmed = raw_profile.trim();
+            self.keymap_profile = if trimmed.eq_ignore_ascii_case("macos") {
+                Some("macos".to_string())
+            } else if trimmed.eq_ignore_ascii_case("linux") {
+                Some("linux".to_string())
+            } else {
+                None
+            };
+        }
+        let default_preset = resolve_provider(self.keymap_profile.as_deref()).preset_kind();
+        self.keymap = Keymap::from_prefs_with_default(&prefs.keybindings, default_preset);
+        if let Some(val) = prefs.ui.get("bang_interactive_shell") {
+            match val.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" => self.bang_interactive_shell = true,
+                "false" | "0" | "no" | "off" => self.bang_interactive_shell = false,
+                _ => {}
+            }
+        }
         self.sidebar_layout.apply_ui_prefs(&prefs.ui);
         if let Some(val) = prefs.ui.get("composer_autocomplete") {
             match val.trim().to_ascii_lowercase().as_str() {

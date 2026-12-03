@@ -53,6 +53,8 @@ pub struct TuiServices {
     pub pager: Arc<dyn PagerRunner>,
     pub preferences: Arc<dyn PreferencesPort>,
     pub terminal: Arc<dyn TerminalAdapter>,
+    pub sandbox_mode: bool,
+    pub preference_repo: Option<Arc<dyn grein_core::port::outbound::PreferenceRepository>>,
     has_custom_preferences: bool,
 }
 
@@ -63,6 +65,8 @@ impl TuiServices {
             pager,
             preferences: Arc::new(NoopPreferencesPort),
             terminal: crate::terminal::providers::default_adapter(&TerminalEnv::from_env()),
+            sandbox_mode: false,
+            preference_repo: None,
             has_custom_preferences: false,
         }
     }
@@ -88,6 +92,19 @@ impl TuiServices {
         self
     }
 
+    pub fn with_sandbox_mode(mut self, sandbox_mode: bool) -> Self {
+        self.sandbox_mode = sandbox_mode;
+        self
+    }
+
+    pub fn with_preference_repo(
+        mut self,
+        repo: Arc<dyn grein_core::port::outbound::PreferenceRepository>,
+    ) -> Self {
+        self.preference_repo = Some(repo);
+        self
+    }
+
     pub(crate) fn has_custom_preferences(&self) -> bool {
         self.has_custom_preferences
     }
@@ -100,6 +117,8 @@ impl Default for TuiServices {
             pager: Arc::new(DefaultPagerRunner::new()),
             preferences: Arc::new(NoopPreferencesPort),
             terminal: crate::terminal::providers::default_adapter(&TerminalEnv::from_env()),
+            sandbox_mode: false,
+            preference_repo: None,
             has_custom_preferences: false,
         }
     }
@@ -112,6 +131,11 @@ impl std::fmt::Debug for TuiServices {
             .field("pager", &"<dyn PagerRunner>")
             .field("preferences", &"<dyn PreferencesPort>")
             .field("terminal", &"<dyn TerminalAdapter>")
+            .field("sandbox_mode", &self.sandbox_mode)
+            .field(
+                "preference_repo",
+                &self.preference_repo.as_ref().map(|_| "<dyn PreferenceRepository>"),
+            )
             .finish()
     }
 }
@@ -466,6 +490,15 @@ pub enum AppAction {
         key: String,
         value: String,
     },
+    SaveChromeVisibility {
+        prefs: grein_core::ChromeVisibilityPrefs,
+    },
+    SaveKeymapProfile {
+        profile: Option<String>,
+    },
+    SaveBangInteractiveShell {
+        interactive: bool,
+    },
     FetchAutocompleteContext {
         cwd: Option<String>,
     },
@@ -596,6 +629,8 @@ pub enum AppEvent {
     FocusChanged(FocusedPane),
 }
 
+pub type ThreadAgentMetaTuple = (Option<String>, Option<String>, Option<String>);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
     pub focused_pane: FocusedPane,
@@ -625,7 +660,7 @@ pub struct App {
     pub services: TuiServices,
     pub thread_meta: HashMap<String, ThreadMeta>,
     pub thread_subagents: HashMap<String, Vec<SubagentSnapshot>>,
-    pub thread_agent_meta: HashMap<String, (Option<String>, Option<String>)>,
+    pub thread_agent_meta: HashMap<String, ThreadAgentMetaTuple>,
     pub thread_context_usage: HashMap<String, grein_core::port::dto::ContextUsage>,
     pub thread_config_options: HashMap<String, Vec<AgentConfigOption>>,
     pub thread_commands: HashMap<String, Vec<AgentSlashCommand>>,
@@ -680,6 +715,10 @@ pub struct App {
     pub agent_picker: Option<AgentPickerModal>,
     pub default_agent_provider: Option<String>,
     pub keymap: Keymap,
+    pub chrome_visibility: grein_core::ChromeVisibilityPrefs,
+    pub keymap_profile: Option<String>,
+    pub bang_interactive_shell: bool,
+    pub sandbox_mode: bool,
     pub sidebar_layout: SidebarLayoutConfig,
     pub palette_active: bool,
     pub palette_input: String,
@@ -796,6 +835,10 @@ impl Default for App {
             agent_picker: None,
             default_agent_provider: None,
             keymap: Keymap::default(),
+            chrome_visibility: grein_core::ChromeVisibilityPrefs::default(),
+            keymap_profile: None,
+            bang_interactive_shell: false,
+            sandbox_mode: false,
             sidebar_layout: SidebarLayoutConfig::default(),
             palette_active: false,
             palette_input: String::new(),

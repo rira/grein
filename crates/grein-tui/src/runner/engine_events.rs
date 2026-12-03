@@ -627,20 +627,38 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             model,
             mode,
-            ..
+            effort,
         } => {
-            let entry = app.thread_agent_meta.entry(thread_id).or_default();
-            if model.is_some() {
-                entry.0 = model;
-            }
-            if mode.is_some() {
-                entry.1 = mode;
+            if model.is_none() && mode.is_none() && effort.is_none() {
+                app.thread_agent_meta.remove(&thread_id);
+            } else {
+                let entry = app.thread_agent_meta.entry(thread_id).or_default();
+                if model.is_some() {
+                    entry.0 = model;
+                }
+                if mode.is_some() {
+                    entry.1 = mode;
+                }
+                if effort.is_some() {
+                    entry.2 = effort;
+                }
             }
         }
         TuiEngineEvent::AgentConfigUpdated {
             thread_id,
             config_options,
         } => {
+            if config_options.is_empty() {
+                app.thread_config_options.remove(&thread_id);
+                if app
+                    .config_picker
+                    .as_ref()
+                    .is_some_and(|p| p.thread_id == thread_id)
+                {
+                    app.config_picker = None;
+                }
+                return;
+            }
             app.sync_agent_meta_from_config_options(&thread_id, &config_options);
             if let Some(ref mut picker) = app.config_picker {
                 if picker.thread_id == thread_id {
@@ -660,7 +678,15 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             commands,
         } => {
-            app.thread_commands.insert(thread_id, commands);
+            let is_active = thread_id == app.active_thread_id;
+            if commands.is_empty() {
+                app.thread_commands.remove(&thread_id);
+            } else {
+                app.thread_commands.insert(thread_id, commands);
+            }
+            if is_active {
+                app.sync_composer_completion();
+            }
         }
         TuiEngineEvent::ContextUsageUpdated { thread_id, usage } => {
             if usage.window_tokens > 0 {

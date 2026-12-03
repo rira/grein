@@ -291,6 +291,74 @@ fn build_settings_lines(
 
     for (idx, (label, value)) in rows.into_iter().enumerate() {
         let is_selected = idx == selected;
+        if let Some((checked, tag)) = value
+            .strip_prefix("[x]")
+            .map(|rest| (true, rest.trim_start_matches(':')))
+            .or_else(|| {
+                value
+                    .strip_prefix("[ ]")
+                    .map(|rest| (false, rest.trim_start_matches(':')))
+            })
+        {
+            let box_str = if checked { "[x] " } else { "[ ] " };
+            let box_color = if checked { theme.success } else { theme.muted };
+            let left_w = 2 + box_str.chars().count() + label.chars().count();
+            let right_w = if tag.is_empty() {
+                0
+            } else {
+                tag.chars().count() + 1
+            };
+            let gap = width.saturating_sub(left_w + right_w).max(1);
+            if is_selected {
+                let bg = theme.selection_bg;
+                let mut spans = vec![
+                    Span::styled("▌ ", Style::default().fg(theme.selection_bar).bg(bg)),
+                    Span::styled(
+                        box_str,
+                        Style::default()
+                            .fg(box_color)
+                            .bg(bg)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        label.to_string(),
+                        Style::default()
+                            .fg(theme.selection_fg)
+                            .bg(bg)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(" ".repeat(gap), Style::default().bg(bg)),
+                ];
+                if !tag.is_empty() {
+                    spans.push(Span::styled(
+                        format!("{tag} "),
+                        Style::default().fg(theme.muted).bg(bg),
+                    ));
+                }
+                lines.push(Line::from(spans));
+            } else {
+                let mut spans = vec![
+                    Span::raw("  "),
+                    Span::styled(
+                        box_str,
+                        Style::default()
+                            .fg(box_color)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(label.to_string(), Style::default().fg(theme.text)),
+                    Span::raw(" ".repeat(gap)),
+                ];
+                if !tag.is_empty() {
+                    spans.push(Span::styled(
+                        format!("{tag} "),
+                        Style::default().fg(theme.muted),
+                    ));
+                }
+                lines.push(Line::from(spans));
+            }
+            continue;
+        }
+
         let pill = format!("[ {value} ]");
         let left_w = 2 + label.chars().count();
         let right_w = pill.chars().count() + 1;

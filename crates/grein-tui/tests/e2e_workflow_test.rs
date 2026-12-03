@@ -1639,7 +1639,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
     draw_frame_mut(&mut stepped_terminal, &mut app).unwrap();
     let thought_screen = render_to_string(&stepped_terminal);
     assert!(thought_screen.contains("thinking: inspecting logs"));
-    assert!(thought_screen.contains("Esc cancel · Ctrl+G manage · Alt+Z sidebar"));
+    assert!(thought_screen.contains("Esc cancel · Ctrl+G manage"));
 
     apply_engine_event(
         &mut app,
@@ -1675,7 +1675,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
     draw_frame_mut(&mut stepped_terminal, &mut app).unwrap();
     let cleared_screen = render_to_string(&stepped_terminal);
     assert!(!cleared_screen.contains("Subagents"));
-    assert!(cleared_screen.contains("Ctrl+G manage · Alt+Z sidebar"));
+    assert!(cleared_screen.contains("Ctrl+G manage · /:help"));
     assert!(cleared_screen.contains("0 subagents"));
 }
 

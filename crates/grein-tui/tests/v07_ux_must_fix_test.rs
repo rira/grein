@@ -237,6 +237,7 @@ fn mf2_chrome_narrow_terminal_preserves_subagent_count_with_and_without_notice()
         (
             Some("claude-sonnet-4".to_string()),
             Some("plan".to_string()),
+            None,
         ),
     );
     app.thread_subagents.insert(

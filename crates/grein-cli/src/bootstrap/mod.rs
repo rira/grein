@@ -508,12 +508,14 @@ async fn dispatch_cli(
     match command {
         None | Some(Command::Standalone {}) => {
             if std::io::stdout().is_terminal() {
+                let tui_prefs = Arc::clone(&prefs);
                 run_standalone_tui_session_with_prefs(config, registry, prefs, |port| async move {
-                    let services = grein_tui::TuiServices::default().with_terminal(
-                        grein_tui::terminal::providers::default_adapter(
+                    let services = grein_tui::TuiServices::default()
+                        .with_terminal(grein_tui::terminal::providers::default_adapter(
                             &grein_tui::terminal::TerminalEnv::from_env(),
-                        ),
-                    );
+                        ))
+                        .with_sandbox_mode(sandbox)
+                        .with_preference_repo(tui_prefs);
                     grein_tui::run_with_engine_and_services(port, services).await?;
                     Ok(())
                 })
@@ -563,16 +565,18 @@ async fn dispatch_cli(
             let socket_path = socket.unwrap_or_else(|| config.default_socket_path.clone());
             let transport = Arc::new(UnixSocketEngineClient::connect(&socket_path).await?);
             if std::io::stdout().is_terminal() {
+                let tui_prefs = Arc::clone(&prefs);
                 let port = Arc::new(EngineClientPort::new_with_mode_and_prefs(
                     transport,
                     config.initial_mode,
                     prefs,
                 ));
-                let services = grein_tui::TuiServices::default().with_terminal(
-                    grein_tui::terminal::providers::default_adapter(
+                let services = grein_tui::TuiServices::default()
+                    .with_terminal(grein_tui::terminal::providers::default_adapter(
                         &grein_tui::terminal::TerminalEnv::from_env(),
-                    ),
-                );
+                    ))
+                    .with_sandbox_mode(sandbox)
+                    .with_preference_repo(tui_prefs);
                 grein_tui::run_with_engine_and_services(port, services).await?;
             }
         }

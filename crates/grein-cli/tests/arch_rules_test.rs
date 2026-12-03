@@ -781,6 +781,49 @@ fn rule_6_ttc_003_terminal_tier1_hosts_no_concrete_providers() {
 }
 
 #[test]
+fn rule_7_ttc_005_keymap_tier1_no_target_os() {
+    let root = workspace_root();
+    let keymap_dir = root.join("crates/grein-tui/src/keymap");
+    let mut targets = vec![
+        keymap_dir.join("mod.rs"),
+        keymap_dir.join("spi.rs"),
+        keymap_dir.join("presets.rs"),
+    ];
+    for p in &targets {
+        assert!(p.is_file(), "missing {}", p.display());
+    }
+    collect_rs_files(&root.join("crates/grein-tui/src/app"), &mut targets);
+    collect_rs_files(&root.join("crates/grein-tui/src/render"), &mut targets);
+
+    let provider_mod = keymap_dir.join("provider/mod.rs");
+    assert!(provider_mod.is_file(), "missing {}", provider_mod.display());
+
+    let mut violations = Vec::new();
+    for path in targets {
+        if is_dedicated_test_submodule(&path) {
+            verify_dedicated_test_file_is_cfg_test_gated(&path);
+            continue;
+        }
+        let src =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let tokens = production_tokens(&src);
+        for (line, ident) in find_forbidden_idents(&tokens, &["target_os"]) {
+            violations.push(format!(
+                "{}:{}: forbidden `{ident}` conditional compilation outside keymap/provider/mod.rs",
+                path.display(),
+                line
+            ));
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Rule 7 (TTC-005 Keymap Tier 1 No target_os) violated:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
 fn scanner_self_check_distinguishes_production_vs_cfg_test_and_comments() {
     let sample = r#"
         use std::sync::Arc;

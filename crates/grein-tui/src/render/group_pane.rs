@@ -12,6 +12,7 @@ pub(super) fn format_agent_pane_title(
     display_thread_id: &str,
     is_preview: bool,
 ) -> String {
+    let vis = &state.chrome_visibility;
     let raw_title = state
         .threads
         .iter()
@@ -20,42 +21,80 @@ pub(super) fn format_agent_pane_title(
         .unwrap_or("Agent");
     let parts = state.display_parts_for_elided(display_thread_id, raw_title, false);
     let meta = state.thread_meta.get(display_thread_id);
-    let remote = meta
-        .and_then(|m| m.git_remote.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let resolved_cwd = meta
-        .and_then(|m| m.cwd.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(shorten_terminal_cwd)
-        .or_else(|| {
-            let is_root = meta.is_none_or(|m| m.parent_thread_id.is_none());
-            if !is_preview && is_root {
-                std::env::current_dir()
-                    .ok()
-                    .map(|p| shorten_terminal_cwd(&p.to_string_lossy()))
-            } else {
-                None
-            }
-        });
-    let location = remote.or(resolved_cwd);
 
-    let label = match (parts.custom_name.as_deref(), location.as_deref()) {
-        (Some(name), Some(loc)) if loc != name => format!("[{name}] · {loc}"),
-        (Some(name), Some(_)) => format!("[{name}]"),
-        (Some(name), None)
-            if !is_generic_agent_placeholder(&parts.auto_label)
-                && !parts.auto_label.is_empty()
-                && parts.auto_label != name =>
-        {
-            format!("[{name}] · {}", parts.auto_label)
+    let mut label = if vis.header_show_project {
+        let remote = meta
+            .and_then(|m| m.git_remote.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let resolved_cwd = meta
+            .and_then(|m| m.cwd.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(shorten_terminal_cwd)
+            .or_else(|| {
+                let is_root = meta.is_none_or(|m| m.parent_thread_id.is_none());
+                if !is_preview && is_root {
+                    std::env::current_dir()
+                        .ok()
+                        .map(|p| shorten_terminal_cwd(&p.to_string_lossy()))
+                } else {
+                    None
+                }
+            });
+        let location = remote.or(resolved_cwd);
+
+        match (parts.custom_name.as_deref(), location.as_deref()) {
+            (Some(name), Some(loc)) if loc != name => format!("[{name}] · {loc}"),
+            (Some(name), Some(_)) => format!("[{name}]"),
+            (Some(name), None)
+                if !is_generic_agent_placeholder(&parts.auto_label)
+                    && !parts.auto_label.is_empty()
+                    && parts.auto_label != name =>
+            {
+                format!("[{name}] · {}", parts.auto_label)
+            }
+            (Some(name), None) => format!("[{name}]"),
+            (None, Some(loc)) => loc.to_string(),
+            (None, None) => parts.auto_label,
         }
-        (Some(name), None) => format!("[{name}]"),
-        (None, Some(loc)) => loc.to_string(),
-        (None, None) => parts.auto_label,
+    } else if let Some(name) = parts.custom_name.as_deref() {
+        format!("[{name}]")
+    } else if !is_generic_agent_placeholder(&parts.auto_label) && !parts.auto_label.is_empty() {
+        parts.auto_label
+    } else {
+        "Agent".to_string()
     };
+
+    if vis.header_show_branch {
+        if let Some(branch) = meta
+            .and_then(|m| m.git_branch.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            label.push_str(&format!(" · ⎇{branch}"));
+        }
+    }
+
+    if vis.header_show_model_mode {
+        if let Some((model_opt, mode_opt, _)) = state.thread_agent_meta.get(display_thread_id) {
+            let mode = mode_opt
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("agent"));
+            let model = model_opt
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+            match (mode, model) {
+                (Some(md), Some(m)) => label.push_str(&format!(" · {md}/{m}")),
+                (Some(md), None) => label.push_str(&format!(" · {md}")),
+                (None, Some(m)) => label.push_str(&format!(" · {m}")),
+                (None, None) => {}
+            }
+        }
+    }
 
     if is_preview {
         format!(" ✦ {label} (Preview) ")

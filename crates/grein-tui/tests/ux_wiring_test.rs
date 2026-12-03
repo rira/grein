@@ -735,7 +735,8 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
         app.thread_agent_meta.get("t-1"),
         Some(&(
             Some("gemini-2.5-pro".to_string()),
-            Some("code".to_string())
+            Some("code".to_string()),
+            Some("medium".to_string()),
         ))
     );
 

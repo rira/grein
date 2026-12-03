@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::keymap::{KeymapPreset, PRESET_PREF_KEY};
+use crate::keymap::{resolve_provider, Keymap};
 use crate::theme::{
     color_swatches, ordered_color_fields, SettingsModalTab, ThemePalette, ThemePickerModal,
     ThemePreset,
@@ -8,6 +8,45 @@ use crate::theme::{
 
 use super::editing::is_altgr_char;
 use super::types::{App, AppAction, SidebarMode};
+
+type ChromeToggleRow = (
+    &'static str,
+    &'static str,
+    fn(&grein_core::ChromeVisibilityPrefs) -> bool,
+    fn(&mut grein_core::ChromeVisibilityPrefs) -> &mut bool,
+);
+
+const CHROME_TOGGLE_ROWS: &[ChromeToggleRow] = &[
+    ("Compact hints", "footer", |p| p.compact_hints, |p| &mut p.compact_hints),
+    ("Git branch", "footer", |p| p.show_git_branch, |p| &mut p.show_git_branch),
+    ("Provider", "footer", |p| p.show_provider, |p| &mut p.show_provider),
+    ("Mode", "footer", |p| p.show_mode, |p| &mut p.show_mode),
+    ("Model", "footer", |p| p.show_model, |p| &mut p.show_model),
+    ("Effort", "footer", |p| p.show_effort, |p| &mut p.show_effort),
+    ("Context usage", "footer", |p| p.show_context_usage, |p| &mut p.show_context_usage),
+    ("Subagents", "footer", |p| p.show_subagents, |p| &mut p.show_subagents),
+    ("Hide 0 subagents", "footer", |p| p.hide_zero_subagents, |p| &mut p.hide_zero_subagents),
+    ("Project / repo", "header", |p| p.header_show_project, |p| &mut p.header_show_project),
+    ("Git branch", "header", |p| p.header_show_branch, |p| &mut p.header_show_branch),
+    ("Model / mode", "header", |p| p.header_show_model_mode, |p| &mut p.header_show_model_mode),
+];
+
+fn checkbox_value(checked: bool, tag: &str) -> String {
+    let mark = if checked { "[x]" } else { "[ ]" };
+    if tag.is_empty() {
+        mark.to_string()
+    } else {
+        format!("{mark}:{tag}")
+    }
+}
+
+fn keymap_profile_label(profile: Option<&str>) -> String {
+    match profile.map(str::trim) {
+        Some(p) if p.eq_ignore_ascii_case("macos") => "macOS".to_string(),
+        Some(p) if p.eq_ignore_ascii_case("linux") => "Linux".to_string(),
+        _ => format!("Auto ({})", resolve_provider(None).display_name()),
+    }
+}
 
 pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
     let mut rows = vec![
@@ -42,8 +81,19 @@ pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
             }
             .to_string(),
         ),
-        ("Keymap preset", app.keymap.preset.as_str().to_string()),
+        (
+            "Keymap profile",
+            keymap_profile_label(app.keymap_profile.as_deref()),
+        ),
+        (
+            "Interactive zsh for ! commands",
+            checkbox_value(app.bang_interactive_shell, ""),
+        ),
     ];
+
+    for &(label, tag, getter, _) in CHROME_TOGGLE_ROWS {
+        rows.push((label, checkbox_value(getter(&app.chrome_visibility), tag)));
+    }
 
     if app.agent_providers.len() > 1 {
         let current = app
@@ -379,19 +429,49 @@ impl App {
                 self.status_notice = Some(self.sidebar_layout.summary());
             }
             3 => {
-                let next_preset = match self.keymap.preset {
-                    KeymapPreset::Standard => KeymapPreset::MacOs,
-                    KeymapPreset::MacOs => KeymapPreset::Standard,
+                let next_profile = match self.keymap_profile.as_deref() {
+                    None => Some("macos".to_string()),
+                    Some("macos") => Some("linux".to_string()),
+                    _ => None,
                 };
-                self.keymap.set_preset(next_preset);
+                self.keymap_profile = next_profile.clone();
+                let provider = resolve_provider(self.keymap_profile.as_deref());
+                self.keymap = Keymap::from_provider(&*provider);
                 self.pending_actions
-                    .push_back(AppAction::SaveKeybindingPreference {
-                        action: PRESET_PREF_KEY.to_string(),
-                        binding: next_preset.as_str().to_string(),
+                    .push_back(AppAction::SaveKeymapProfile {
+                        profile: next_profile,
                     });
-                self.status_notice = Some(next_preset.status_notice());
+                self.status_notice = Some(format!(
+                    "Keymap profile: {}",
+                    keymap_profile_label(self.keymap_profile.as_deref())
+                ));
             }
-            4 if self.agent_providers.len() > 1 => {
+            4 => {
+                self.bang_interactive_shell = !self.bang_interactive_shell;
+                self.pending_actions
+                    .push_back(AppAction::SaveBangInteractiveShell {
+                        interactive: self.bang_interactive_shell,
+                    });
+                let state_label = if self.bang_interactive_shell {
+                    "on"
+                } else {
+                    "off"
+                };
+                self.status_notice = Some(format!("Interactive zsh for ! commands: {state_label}"));
+            }
+            idx if (5..5 + CHROME_TOGGLE_ROWS.len()).contains(&idx) => {
+                let (label, tag, _, slot) = CHROME_TOGGLE_ROWS[idx - 5];
+                let field = slot(&mut self.chrome_visibility);
+                *field = !*field;
+                let enabled = *field;
+                self.pending_actions
+                    .push_back(AppAction::SaveChromeVisibility {
+                        prefs: self.chrome_visibility.clone(),
+                    });
+                let state_label = if enabled { "shown" } else { "hidden" };
+                self.status_notice = Some(format!("{tag} · {label}: {state_label}"));
+            }
+            idx if idx == 5 + CHROME_TOGGLE_ROWS.len() && self.agent_providers.len() > 1 => {
                 let available: Vec<(String, String, bool)> = self
                     .agent_providers
                     .iter()

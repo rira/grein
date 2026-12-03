@@ -146,8 +146,8 @@ fn test_dynamic_shell_label_from_env_and_status_bar() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let idle_screen = render_screen(&terminal);
     assert!(
-        idle_screen.contains("WRITE · AGENT") && idle_screen.contains("Ctrl+G manage · Alt+Z sidebar"),
-        "Idle status bar must reflect WRITE mode and zoom hint:\n{idle_screen}"
+        idle_screen.contains("WRITE · AGENT") && idle_screen.contains("Ctrl+G manage · /:help"),
+        "Idle status bar must reflect WRITE mode and compact hint:\n{idle_screen}"
     );
 
     app.thread_statuses
@@ -155,7 +155,7 @@ fn test_dynamic_shell_label_from_env_and_status_bar() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let busy_screen = render_screen(&terminal);
     assert!(
-        busy_screen.contains("Esc cancel · Ctrl+G manage · Alt+Z sidebar"),
+        busy_screen.contains("Esc cancel · Ctrl+G manage"),
         "Busy status bar must reflect Esc cancel:\n{busy_screen}"
     );
 }

@@ -706,7 +706,7 @@ fn test_bottom_status_bar_minimal_composer_and_live_activity() {
     assert!(!idle_screen.contains("Enter: Send"));
     assert!(!idle_screen.contains("!cmd: Shell"));
     assert!(idle_screen.contains("WRITE · AGENT"));
-    assert!(idle_screen.contains("Ctrl+G manage · Alt+Z sidebar"));
+    assert!(idle_screen.contains("Ctrl+G manage · /:help"));
     assert!(idle_screen.contains("code · claude-sonnet"));
     assert!(idle_screen.contains("0 subagents"));
 
@@ -784,7 +784,7 @@ fn test_bottom_status_bar_minimal_composer_and_live_activity() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let done_screen = render_screen(&terminal);
-    assert!(done_screen.contains("Ctrl+G manage · Alt+Z sidebar"));
+    assert!(done_screen.contains("Ctrl+G manage · /:help"));
     assert!(done_screen.contains("idle"));
 }
 
