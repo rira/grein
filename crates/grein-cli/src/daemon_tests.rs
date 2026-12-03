@@ -803,6 +803,7 @@ async fn test_daemon_socket_cross_thread_rpcs_do_not_block_behind_in_flight_turn
     use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().expect("tempdir");
+    let marker = temp.path().join("prompt_started");
     let script_path = temp.path().join("slow_turn_acp.sh");
     let script = r#"#!/bin/sh
 while IFS= read -r line; do
@@ -815,20 +816,19 @@ while IFS= read -r line; do
             printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"sess-slow-2"}}\n' "$id"
             ;;
         *'"method":"session/prompt"'*)
-            sleep 0.5
+            : > "__MARKER__"
+            sleep 1.2
             printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-slow-2","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}\n'
             printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
             ;;
     esac
 done
-"#;
+"#
+    .replace("__MARKER__", &marker.to_string_lossy());
     std::fs::write(&script_path, script).expect("write slow script");
-    let mut perms = std::fs::metadata(&script_path).expect("meta").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&script_path, perms).expect("chmod");
+    std::fs::set_permissions(&script_path, PermissionsExt::from_mode(0o755)).expect("chmod");
 
     let socket_path = temp.path().join("dedicated_cross_thread.sock");
-    let db_path = temp.path().join("dedicated_cross_thread.db");
     let cfg = AcpBackendConfig {
         command: script_path.to_string_lossy().into_owned(),
         args: Vec::new(),
@@ -836,49 +836,47 @@ done
         cwd: temp.path().to_path_buf(),
     };
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg)).expect("open"),
+        InProcessEngine::open_with_config(&temp.path().join("dedicated_cross_thread.db"), temp.path().to_path_buf(), Some(cfg))
+            .expect("open"),
     );
-    let sock_clone = socket_path.clone();
-    let engine_clone = Arc::clone(&engine);
+    let (sock_clone, engine_clone) = (socket_path.clone(), Arc::clone(&engine));
     let server = tokio::spawn(async move { let _ = run_daemon_with_engine(sock_clone, engine_clone).await; });
     wait_for_socket_ready(&socket_path).await;
 
     let client = Arc::new(UnixSocketEngineClient::connect(&socket_path).await.expect("connect"));
     let main = client.ensure_main_thread().await.expect("ensure main");
-    let turn_client = Arc::clone(&client);
-    let turn_tid = main.thread_id.clone();
+    let (turn_client, turn_tid) = (Arc::clone(&client), main.thread_id.clone());
     let turn_handle = tokio::spawn(async move { turn_client.send_turn_for_thread(&turn_tid, "slow prompt").await });
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    for _ in 0..500 {
+        if marker.exists() { break; }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(marker.exists(), "slow turn did not reach session/prompt");
 
-    let threads = timeout(Duration::from_millis(200), client.list_threads())
+    let rpc_timeout = Duration::from_millis(400);
+    let threads = timeout(rpc_timeout, client.list_threads())
         .await.expect("list_threads must not block").expect("list_threads");
     assert_eq!(threads.len(), 1);
 
-    let opts = timeout(Duration::from_millis(200), client.agent_options(&main.thread_id))
+    let opts = timeout(rpc_timeout, client.agent_options(&main.thread_id))
         .await.expect("agent_options must not block").expect("agent_options");
     assert_eq!(opts.thread_id, main.thread_id);
 
-    let transcript = timeout(Duration::from_millis(200), client.get_thread_transcript(&main.thread_id))
+    let transcript = timeout(rpc_timeout, client.get_thread_transcript(&main.thread_id))
         .await.expect("get_thread_transcript must not block").expect("get_thread_transcript");
     assert!(transcript.len() <= 1);
 
-    let forked = timeout(
-        Duration::from_millis(200),
-        client.fork_thread_with_provider(Some(&main.thread_id), Some("concurrent-branch"), None),
-    ).await.expect("fork must not block").expect("fork");
-
-    let merged = timeout(
-        Duration::from_millis(200),
-        client.merge_thread_with_summary(&forked.thread_id, Some(&main.thread_id), Some("summary")),
-    ).await.expect("merge must not block").expect("merge");
+    let forked = timeout(rpc_timeout, client.fork_thread_with_provider(Some(&main.thread_id), Some("concurrent-branch"), None))
+        .await.expect("fork must not block").expect("fork");
+    let merged = timeout(rpc_timeout, client.merge_thread_with_summary(&forked.thread_id, Some(&main.thread_id), Some("summary")))
+        .await.expect("merge must not block").expect("merge");
     assert!(merged.merged);
 
-    let cfg_err = timeout(
-        Duration::from_millis(200),
-        client.set_agent_config(&main.thread_id, "", "val", false),
-    ).await.expect("set_agent_config must not block");
+    let cfg_err = timeout(rpc_timeout, client.set_agent_config(&main.thread_id, "", "val", false))
+        .await.expect("set_agent_config must not block");
     assert!(cfg_err.is_err());
 
+    assert!(!turn_handle.is_finished(), "slow turn must still be in flight");
     turn_handle.await.expect("turn join").expect("slow turn completes");
     server.abort();
     let _ = server.await;

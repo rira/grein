@@ -466,7 +466,18 @@ impl InProcessEngine {
             }
         }
 
-        let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
+        let turn_mutex = {
+            let mut state = self.runtime.lock()?;
+            Arc::clone(
+                state
+                    .thread_turn_locks
+                    .entry(thread_id.to_string())
+                    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+            )
+        };
+        let Ok(_turn_guard) = turn_mutex.try_lock_owned() else {
+            return self.runtime.agent_options_snapshot(thread_id);
+        };
         let fresh_thread = self
             .runtime
             .storage
