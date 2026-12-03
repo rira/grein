@@ -103,15 +103,37 @@ pub async fn run_daemon_with_socket_and_db(
     db_path: PathBuf,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let engine = Arc::new(InProcessEngine::open(&db_path)?);
-    run_daemon_with_engine(socket_path, engine).await
+    let dyn_engine: Arc<dyn GreinEngine> = Arc::clone(&engine) as Arc<dyn GreinEngine>;
+    let res = run_daemon_with_engine(socket_path, dyn_engine).await;
+    engine.shutdown().await;
+    res
 }
 
 pub async fn run_daemon_with_engine(
     socket_path: PathBuf,
     engine: Arc<dyn GreinEngine>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    run_daemon_with_engine_until(
+        socket_path,
+        engine,
+        async {
+            let _ = tokio::signal::ctrl_c().await;
+        },
+        || async {},
+    )
+    .await
+}
+
+async fn run_daemon_accept_loop<S>(
+    socket_path: &Path,
+    engine: Arc<dyn GreinEngine>,
+    shutdown_signal: S,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    S: std::future::Future<Output = ()>,
+{
     if socket_path.exists() {
-        let _ = std::fs::remove_file(&socket_path);
+        let _ = std::fs::remove_file(socket_path);
     }
     if let Some(parent) = socket_path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -119,7 +141,8 @@ pub async fn run_daemon_with_engine(
         }
     }
 
-    let listener = UnixListener::bind(&socket_path)?;
+    let listener = UnixListener::bind(socket_path)?;
+    tokio::pin!(shutdown_signal);
 
     loop {
         tokio::select! {
@@ -185,17 +208,34 @@ pub async fn run_daemon_with_engine(
                     }
                 }
             }
-            _ = tokio::signal::ctrl_c() => {
+            _ = &mut shutdown_signal => {
                 break;
             }
         }
     }
 
+    Ok(())
+}
+
+pub(crate) async fn run_daemon_with_engine_until<S, F, Fut>(
+    socket_path: PathBuf,
+    engine: Arc<dyn GreinEngine>,
+    shutdown_signal: S,
+    on_shutdown: F,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    S: std::future::Future<Output = ()>,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let res = run_daemon_accept_loop(&socket_path, engine, shutdown_signal).await;
+
     if socket_path.exists() {
         let _ = std::fs::remove_file(&socket_path);
     }
+    on_shutdown().await;
 
-    Ok(())
+    res
 }
 
 #[cfg(test)]

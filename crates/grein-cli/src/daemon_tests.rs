@@ -921,3 +921,38 @@ done
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn test_run_daemon_with_engine_until_invokes_shutdown_hook_on_exit() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let socket_path = temp.path().join("shutdown_hook.sock");
+    let engine = Arc::new(InProcessEngine::in_memory().expect("in-memory engine"));
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let shutdown_called = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&shutdown_called);
+
+    let sock_clone = socket_path.clone();
+    let handle = tokio::spawn(async move {
+        run_daemon_with_engine_until(
+            sock_clone,
+            engine,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+            move || async move {
+                flag.store(true, Ordering::SeqCst);
+            },
+        )
+        .await
+    });
+
+    wait_for_socket_ready(&socket_path).await;
+    let _ = shutdown_tx.send(());
+    handle.await.expect("join").expect("clean daemon exit");
+    assert!(
+        shutdown_called.load(Ordering::SeqCst),
+        "daemon shutdown hook must be awaited when daemon exits"
+    );
+}

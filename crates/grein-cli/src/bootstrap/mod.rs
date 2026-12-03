@@ -13,9 +13,7 @@ use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::port::{GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner};
 
 use crate::args::{AttachArgs, Cli, Command, DaemonArgs, KeysArgs, SettingsCommand, ThemeCommand};
-use crate::daemon::{
-    resolve_db_path, resolve_socket_path, resolve_state_dir, run_daemon_with_engine,
-};
+use crate::daemon::{resolve_db_path, resolve_socket_path, resolve_state_dir};
 use crate::discovery::{discover_acp_agents, resolve_agents_configuration, AcpAgent, AcpAgentKind};
 use crate::doctor::{handle_doctor_with, DoctorDeps};
 use crate::engine::{
@@ -368,6 +366,54 @@ fn resolve_daemon_paths(socket: Option<PathBuf>, config: &BootstrapConfig) -> (P
     }
 }
 
+async fn run_standalone_tui_session<F, Fut>(
+    config: &BootstrapConfig,
+    registry: &FrozenPluginRegistry,
+    runner: F,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    F: FnOnce(Arc<EngineClientPort<Arc<InProcessEngine>>>) -> Fut,
+    Fut: std::future::Future<Output = Result<(), Box<dyn std::error::Error + Send + Sync>>>,
+{
+    let engine = Arc::new(build_engine_for_db(
+        &config.default_db_path,
+        config,
+        registry,
+    )?);
+    let prefs = build_prefs_repository(config);
+    let port = Arc::new(EngineClientPort::new_with_mode_and_prefs(
+        Arc::clone(&engine),
+        config.initial_mode,
+        prefs,
+    ));
+    let res = runner(port).await;
+    engine.shutdown().await;
+    res
+}
+
+async fn run_daemon_session<S>(
+    socket: Option<PathBuf>,
+    config: &BootstrapConfig,
+    registry: &FrozenPluginRegistry,
+    shutdown_signal: S,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    S: std::future::Future<Output = ()>,
+{
+    let (socket_path, db_path) = resolve_daemon_paths(socket, config);
+    let engine = Arc::new(build_engine_for_db(&db_path, config, registry)?);
+    let dyn_engine: Arc<dyn GreinEngine> = Arc::clone(&engine) as Arc<dyn GreinEngine>;
+    crate::daemon::run_daemon_with_engine_until(
+        socket_path,
+        dyn_engine,
+        shutdown_signal,
+        || async move {
+            engine.shutdown().await;
+        },
+    )
+    .await
+}
+
 async fn dispatch_cli(
     command: Option<Command>,
     config: &BootstrapConfig,
@@ -376,30 +422,23 @@ async fn dispatch_cli(
     match command {
         None | Some(Command::Standalone {}) => {
             if std::io::stdout().is_terminal() {
-                let engine = Arc::new(build_engine_for_db(
-                    &config.default_db_path,
-                    config,
-                    registry,
-                )?);
-                let prefs = build_prefs_repository(config);
-                let port = Arc::new(EngineClientPort::new_with_mode_and_prefs(
-                    engine,
-                    config.initial_mode,
-                    prefs,
-                ));
-                let services = grein_tui::TuiServices::default().with_terminal(
-                    grein_tui::terminal::providers::default_adapter(
-                        &grein_tui::terminal::TerminalEnv::from_env(),
-                    ),
-                );
-                grein_tui::run_with_engine_and_services(port, services).await?;
+                run_standalone_tui_session(config, registry, |port| async move {
+                    let services = grein_tui::TuiServices::default().with_terminal(
+                        grein_tui::terminal::providers::default_adapter(
+                            &grein_tui::terminal::TerminalEnv::from_env(),
+                        ),
+                    );
+                    grein_tui::run_with_engine_and_services(port, services).await?;
+                    Ok(())
+                })
+                .await?;
             }
         }
         Some(Command::Daemon(DaemonArgs { socket })) => {
-            let (socket_path, db_path) = resolve_daemon_paths(socket, config);
-            let engine: Arc<dyn GreinEngine> =
-                Arc::new(build_engine_for_db(&db_path, config, registry)?);
-            run_daemon_with_engine(socket_path, engine).await?;
+            run_daemon_session(socket, config, registry, async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await?;
         }
         Some(Command::Attach(AttachArgs { socket })) => {
             let socket_path = socket.unwrap_or_else(|| config.default_socket_path.clone());
@@ -608,5 +647,135 @@ mod tests {
             resolve_daemon_paths(Some(explicit_sock.clone()), &config),
             (explicit_sock, temp.path().join("custom/session.db"))
         );
+    }
+
+    #[tokio::test]
+    async fn standalone_and_daemon_sessions_await_engine_shutdown_on_exit() {
+        use grein_tui::engine_port::TuiEnginePort;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let marker_standalone = temp.path().join("acp_stopped_standalone.txt");
+        let marker_daemon = temp.path().join("acp_stopped_daemon.txt");
+
+        let write_acp_script = |script_path: &Path, marker: &Path| {
+            let script = format!(
+                r#"#!/bin/sh
+while IFS= read -r line; do
+    rest=${{line#*\"id\":}}; id=${{rest%%,*}}; id=${{id%%\}}*}}
+    case "$line" in
+        *'"method":"initialize"'*)
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1,"agentInfo":{{"name":"spy","version":"1.0"}},"authMethods":[],"agentCapabilities":{{}}}}}}\n' "$id"
+            ;;
+        *'"method":"session/new"'*)
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sess-spy"}}}}\n' "$id"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"sess-spy","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"ok"}}}}}}}}\n'
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id"
+            ;;
+    esac
+done
+printf "EOF\n" > "{}"
+"#,
+                marker.display()
+            );
+            std::fs::write(script_path, script).expect("write script");
+            let mut perms = std::fs::metadata(script_path).expect("meta").permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(script_path, perms).expect("chmod");
+        };
+
+        let script_standalone = temp.path().join("acp_standalone.sh");
+        let script_daemon = temp.path().join("acp_daemon.sh");
+        write_acp_script(&script_standalone, &marker_standalone);
+        write_acp_script(&script_daemon, &marker_daemon);
+
+        let config_standalone = BootstrapConfig {
+            cwd: temp.path().to_path_buf(),
+            search_path: None,
+            acp_config_path: None,
+            agent_bin_env: Some(script_standalone.to_string_lossy().into_owned()),
+            agent_args_env: None,
+            agent_auth_env: None,
+            prefs_db_path: None,
+            state_dir: temp.path().join("state_s"),
+            default_db_path: temp.path().join("standalone.db"),
+            default_socket_path: temp.path().join("standalone.sock"),
+            initial_mode: InitialSessionMode::Agent,
+        };
+        let registry_s = build_registry(&config_standalone).expect("registry standalone");
+        registry_s.start_all().await.expect("start_all");
+
+        let retained = Arc::new(std::sync::Mutex::new(None));
+        let retained_clone = Arc::clone(&retained);
+        let run_res = run_standalone_tui_session(&config_standalone, &registry_s, |port| async move {
+            let session = port.hydrate_session().await?;
+            port.send_turn(&session.active_thread_id, "hello").await?;
+            *retained_clone.lock().unwrap() = Some(port);
+            Err(std::io::Error::other("simulated tui exit").into())
+        })
+        .await;
+        assert!(run_res.is_err());
+        assert!(
+            marker_standalone.exists(),
+            "standalone exit must await engine.shutdown() even when Arc<EngineClientPort> is retained or runner errors"
+        );
+        drop(retained);
+        registry_s.shutdown_all().await.expect("shutdown_all");
+
+        let sock_path = temp.path().join("daemon_shutdown.sock");
+        let config_daemon = BootstrapConfig {
+            cwd: temp.path().to_path_buf(),
+            search_path: None,
+            acp_config_path: None,
+            agent_bin_env: Some(script_daemon.to_string_lossy().into_owned()),
+            agent_args_env: None,
+            agent_auth_env: None,
+            prefs_db_path: None,
+            state_dir: temp.path().join("state_d"),
+            default_db_path: temp.path().join("daemon.db"),
+            default_socket_path: sock_path.clone(),
+            initial_mode: InitialSessionMode::Agent,
+        };
+        let registry_d = Arc::new(build_registry(&config_daemon).expect("registry daemon"));
+        registry_d.start_all().await.expect("start_all");
+
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let sock_for_task = sock_path.clone();
+        let cfg_for_task = config_daemon.clone();
+        let reg_for_task = Arc::clone(&registry_d);
+        let daemon_handle = tokio::spawn(async move {
+            run_daemon_session(Some(sock_for_task), &cfg_for_task, &reg_for_task, async move {
+                let _ = shutdown_rx.await;
+            })
+            .await
+        });
+
+        for _ in 0..50 {
+            if sock_path.exists() && tokio::net::UnixStream::connect(&sock_path).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let client = UnixSocketEngineClient::connect(&sock_path)
+            .await
+            .expect("connect");
+        let main = client.ensure_main_thread().await.expect("ensure main");
+        client
+            .send_turn_for_thread(&main.thread_id, "hello daemon")
+            .await
+            .expect("send turn");
+
+        let _ = shutdown_tx.send(());
+        daemon_handle
+            .await
+            .expect("join")
+            .expect("daemon exit");
+        assert!(
+            marker_daemon.exists(),
+            "daemon exit must await engine.shutdown() before returning"
+        );
+        registry_d.shutdown_all().await.expect("shutdown_all");
     }
 }
