@@ -4,18 +4,20 @@ use std::time::Duration;
 
 use grein_acp::{
     AcpPermissionOption, AcpSpawnConfig, AgentDriver, AgentDriverFactory, DriverEvent,
-    StdioAgentDriverFactory,
+    StdioAgentDriverFactory, ToolInvocationRequest,
 };
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadStatus};
 use grein_core::port::dto::TuiEngineEvent;
+use grein_core::storage::sqlite::SqliteStorage;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 
-use super::super::types::parse_typed_id;
+use super::super::types::{parse_typed_id, RegisteredAgentProvider};
 use super::listener::{is_thread_in_isolated_worktree, spawn_session_listener};
 use super::pty::is_isolated_worktree_path_with_bases;
-use super::{InProcessEngine, SessionListenerCmd};
+use super::{EngineDependencies, InProcessEngine, PendingPermissionRecord, SessionListenerCmd};
+use crate::subagent_watch::SubagentWatcher;
 
 async fn dummy_driver() -> Arc<dyn AgentDriver> {
     let factory = StdioAgentDriverFactory::new();
@@ -572,6 +574,159 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
             .is_empty(),
         "whitespace-only unsolicited chunks must not persist an assistant node"
     );
+
+    let _ = driver.shutdown().await;
+}
+
+fn make_pending_permission(
+    driver: &Arc<dyn AgentDriver>,
+    session_id: &str,
+    thread_id: &str,
+) -> PendingPermissionRecord {
+    PendingPermissionRecord {
+        driver: Arc::clone(driver),
+        json_rpc_id: json!(1),
+        options: vec![AcpPermissionOption {
+            option_id: "allow".into(),
+            name: "Allow".into(),
+            kind: "allow_once".into(),
+        }],
+        session_id: session_id.to_string(),
+        thread_id: thread_id.to_string(),
+        request: ToolInvocationRequest::new("run_cmd", json!({})),
+    }
+}
+
+#[tokio::test]
+async fn test_delete_thread_prunes_pending_permissions() {
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let other = engine
+        .create_root_thread(Some("Other"))
+        .await
+        .expect("other");
+    let driver = dummy_driver().await;
+
+    {
+        let mut state = engine.runtime.lock().unwrap();
+        state.pending_permissions.insert(
+            "sess-other:1".into(),
+            make_pending_permission(&driver, "sess-other", &other.thread_id),
+        );
+        state.pending_permissions.insert(
+            "sess-main:1".into(),
+            make_pending_permission(&driver, "sess-main", &main.thread_id),
+        );
+    }
+
+    engine
+        .delete_thread(&other.thread_id)
+        .await
+        .expect("delete other");
+
+    {
+        let state = engine.runtime.lock().unwrap();
+        assert!(
+            !state.pending_permissions.contains_key("sess-other:1"),
+            "pending permission for deleted thread must be pruned"
+        );
+        assert!(
+            state.pending_permissions.contains_key("sess-main:1"),
+            "pending permission for unrelated thread must remain"
+        );
+    }
+    let _ = driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_reset_thread_acp_session_and_switch_provider_prune_pending_permissions() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
+    let brain_root = temp.path().join("brain");
+    let observer: Arc<dyn crate::subagent_watch::SubagentObserverPort> =
+        SubagentWatcher::unattached(brain_root);
+    let factory: Arc<dyn AgentDriverFactory> = Arc::new(StdioAgentDriverFactory::new());
+    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+    deps.providers = vec![
+        RegisteredAgentProvider {
+            id: "provider-a".into(),
+            plugin_id: "p-a".into(),
+            display_name: "Provider A".into(),
+            kind: "acp".into(),
+            available: true,
+            executable: Some("sh".into()),
+            args: vec!["-c".into(), "cat".into()],
+            auth_method: None,
+            install_hint: None,
+            driver_factory: Arc::clone(&factory),
+            subagent_observer: Arc::clone(&observer),
+        },
+        RegisteredAgentProvider {
+            id: "provider-b".into(),
+            plugin_id: "p-b".into(),
+            display_name: "Provider B".into(),
+            kind: "acp".into(),
+            available: true,
+            executable: Some("sh".into()),
+            args: vec!["-c".into(), "cat".into()],
+            auth_method: None,
+            install_hint: None,
+            driver_factory: Arc::clone(&factory),
+            subagent_observer: Arc::clone(&observer),
+        },
+    ];
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    let t1 = engine.ensure_main_thread().await.expect("main");
+    let t2 = engine.create_root_thread(Some("T2")).await.expect("t2");
+    let t1_tid: ThreadId = parse_typed_id(&t1.thread_id).expect("t1_tid");
+    let driver = dummy_driver().await;
+
+    // 1. Direct reset_thread_acp_session prunes pending permissions for that thread/session
+    {
+        let mut state = engine.runtime.lock().unwrap();
+        state.pending_permissions.insert(
+            "sess-reset:1".into(),
+            make_pending_permission(&driver, "sess-reset", &t1.thread_id),
+        );
+        state.pending_permissions.insert(
+            "sess-keep:1".into(),
+            make_pending_permission(&driver, "sess-keep", &t2.thread_id),
+        );
+    }
+    engine
+        .runtime
+        .reset_thread_acp_session(t1_tid, &t1.thread_id)
+        .await
+        .expect("reset_thread_acp_session");
+    {
+        let state = engine.runtime.lock().unwrap();
+        assert!(
+            !state.pending_permissions.contains_key("sess-reset:1"),
+            "reset_thread_acp_session must prune pending permissions for reset thread"
+        );
+        assert!(state.pending_permissions.contains_key("sess-keep:1"));
+    }
+
+    // 2. switch_thread_provider triggers reset and prunes pending permissions
+    {
+        let mut state = engine.runtime.lock().unwrap();
+        state.pending_permissions.insert(
+            "sess-switch:1".into(),
+            make_pending_permission(&driver, "sess-switch", &t1.thread_id),
+        );
+    }
+    engine
+        .switch_thread_provider(&t1.thread_id, "provider-b")
+        .await
+        .expect("switch_thread_provider");
+    {
+        let state = engine.runtime.lock().unwrap();
+        assert!(
+            !state.pending_permissions.contains_key("sess-switch:1"),
+            "switch_thread_provider must prune stale pending permissions"
+        );
+        assert!(state.pending_permissions.contains_key("sess-keep:1"));
+    }
 
     let _ = driver.shutdown().await;
 }

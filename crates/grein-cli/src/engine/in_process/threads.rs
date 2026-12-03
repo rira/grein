@@ -821,10 +821,17 @@ impl InProcessEngine {
         let removed_session = {
             let mut state = self.runtime.lock()?;
             state.pending_thread_config.remove(thread_id);
-            state
+            let removed = state
                 .active_acp_sessions
                 .remove(thread_id)
-                .map(|s| (s.session_id.clone(), s.driver_gen, s.provider_id.clone()))
+                .map(|s| (s.session_id.clone(), s.driver_gen, s.provider_id.clone()));
+            let removed_sid = removed.as_ref().map(|(sid, _, _)| sid.as_str());
+            EngineRuntime::prune_pending_permissions_locked(
+                &mut state,
+                Some(thread_id),
+                removed_sid,
+            );
+            removed
         };
         self.runtime.clear_thread_from_all_observers(thread_id);
 

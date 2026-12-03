@@ -364,6 +364,17 @@ impl EngineRuntime {
         })
     }
 
+    pub(super) fn prune_pending_permissions_locked(
+        state: &mut super::EngineState,
+        thread_id: Option<&str>,
+        session_id: Option<&str>,
+    ) {
+        state.pending_permissions.retain(|_, rec| {
+            thread_id != Some(rec.thread_id.as_str())
+                && session_id != Some(rec.session_id.as_str())
+        });
+    }
+
     pub(super) async fn reset_thread_acp_session(
         &self,
         tid: ThreadId,
@@ -374,10 +385,13 @@ impl EngineRuntime {
             .map_err(storage_err)?;
         let old_session = {
             let mut state = self.lock()?;
-            state
+            let removed = state
                 .active_acp_sessions
                 .remove(thread_id)
-                .map(|s| (s.session_id.clone(), s.driver_gen, s.provider_id.clone()))
+                .map(|s| (s.session_id.clone(), s.driver_gen, s.provider_id.clone()));
+            let removed_sid = removed.as_ref().map(|(sid, _, _)| sid.as_str());
+            Self::prune_pending_permissions_locked(&mut state, Some(thread_id), removed_sid);
+            removed
         };
         if let Some((session_id, driver_gen, provider_id)) = old_session {
             if let Some(provider) = self.providers.get(&provider_id) {

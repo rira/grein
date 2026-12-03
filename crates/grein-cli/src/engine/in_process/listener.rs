@@ -228,6 +228,13 @@ pub(super) fn spawn_session_listener_with_observer(
                 }
                 ev_opt = events.recv() => {
                     let Some(ev) = ev_opt else {
+                        if let Ok(mut state) = runtime.lock() {
+                            EngineRuntime::prune_pending_permissions_locked(
+                                &mut state,
+                                None,
+                                Some(&session_id),
+                            );
+                        }
                         if solicited_in_flight {
                             let msg = "ACP stream closed before PromptCompleted".to_string();
                             runtime.mark_thread_error(tid, &thread_id, &msg);
