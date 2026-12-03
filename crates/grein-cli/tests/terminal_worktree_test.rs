@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,6 +14,44 @@ use grein_tui::engine_port::{PtyScreenSnapshot, TuiEngineEvent};
 use serde_json::Value;
 use tokio::net::UnixStream;
 use tokio::time::timeout;
+
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct XdgEnvGuard {
+    saved: Vec<(&'static str, Option<OsString>)>,
+    _lock: tokio::sync::MutexGuard<'static, ()>,
+}
+
+impl XdgEnvGuard {
+    async fn isolate(base: &Path) -> Self {
+        let lock = ENV_LOCK.lock().await;
+        let vars = [
+            ("GREIN_DATA_DIR", base.join("xdg-data")),
+            ("GREIN_STATE_DIR", base.join("xdg-state")),
+            ("GREIN_CACHE_DIR", base.join("xdg-cache")),
+            ("GREIN_RUNTIME_DIR", base.join("xdg-runtime")),
+        ];
+        let mut saved = Vec::with_capacity(vars.len());
+        for (key, dir) in vars {
+            std::fs::create_dir_all(&dir).expect("create xdg test dir");
+            let canon = std::fs::canonicalize(&dir).unwrap_or(dir);
+            saved.push((key, std::env::var_os(key)));
+            std::env::set_var(key, &canon);
+        }
+        Self { saved, _lock: lock }
+    }
+}
+
+impl Drop for XdgEnvGuard {
+    fn drop(&mut self) {
+        for (key, prev) in self.saved.drain(..) {
+            match prev {
+                Some(val) => std::env::set_var(key, val),
+                None => std::env::remove_var(key),
+            }
+        }
+    }
+}
 
 fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
@@ -80,6 +119,7 @@ async fn wait_for_pty_snapshot(
 #[tokio::test]
 async fn test_ensure_thread_worktree_updates_cwd_restarts_acp_and_inherits_into_children() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let repo_root = temp.path().join("repo");
     std::fs::create_dir_all(&repo_root).expect("mkdir repo");
     init_test_git_repo(&repo_root);
@@ -147,14 +187,12 @@ done
         .expect("ensure_thread_worktree");
 
     let expected_wt = std::fs::canonicalize(
-        canonical_repo
-            .join(".grein")
-            .join("worktrees")
-            .join(&branch.thread_id),
+        grein_core::paths::worktrees_dir_for_repo(&canonical_repo).join(&branch.thread_id),
     )
     .expect("canonical worktree");
     assert_eq!(wt_path, expected_wt.to_string_lossy());
     assert!(expected_wt.join(".git").exists());
+    assert!(!canonical_repo.join(".grein").exists());
 
     // Idempotent second call returns identical path.
     let wt_path_again = engine
@@ -277,19 +315,18 @@ done
         .await
         .expect("ensure_thread_worktree on main terminal must succeed");
     let expected_main_term_wt = std::fs::canonicalize(
-        canonical_repo
-            .join(".grein")
-            .join("worktrees")
-            .join(&main_term.thread_id),
+        grein_core::paths::worktrees_dir_for_repo(&canonical_repo).join(&main_term.thread_id),
     )
     .expect("canonical main terminal worktree");
     assert_eq!(main_term_wt_path, expected_main_term_wt.to_string_lossy());
     assert!(expected_main_term_wt.join(".git").exists());
+    assert!(!canonical_repo.join(".grein").exists());
 }
 
 #[tokio::test]
 async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_and_is_idempotent() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let repo_root = temp.path().join("repo");
     std::fs::create_dir_all(&repo_root).expect("mkdir repo");
     init_test_git_repo(&repo_root);
@@ -339,14 +376,12 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
             .expect("ensure_thread_worktree on terminal");
 
         let expected_wt = std::fs::canonicalize(
-            canonical_repo
-                .join(".grein")
-                .join("worktrees")
-                .join(&term.thread_id),
+            grein_core::paths::worktrees_dir_for_repo(&canonical_repo).join(&term.thread_id),
         )
         .expect("canonical worktree");
         assert_eq!(wt_path, expected_wt.to_string_lossy());
         assert!(expected_wt.join(".git").exists());
+        assert!(!canonical_repo.join(".grein").exists());
 
         let expected_branch = format!("worktree-{}", term.thread_id);
         let mut saw_idle = false;
@@ -528,11 +563,12 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
         )
         .await
         .expect("pty_write reopened");
-    let expected_sub = canonical_repo
-        .join(".grein")
-        .join("worktrees")
-        .join(&term_id)
-        .join("sub_wt");
+    let expected_sub = std::fs::canonicalize(
+        grein_core::paths::worktrees_dir_for_repo(&canonical_repo)
+            .join(&term_id)
+            .join("sub_wt"),
+    )
+    .expect("canonical sub_wt");
     let expected_cold = format!("COLD_SUB_PWD={}", expected_sub.to_string_lossy());
     wait_for_pty_snapshot(&reopened, &term_id, 24, 240, Duration::from_secs(5), |s| {
         s.plain_text().lines().any(|l| l.trim() == expected_cold)
@@ -543,6 +579,7 @@ async fn test_ensure_thread_worktree_on_terminal_creates_worktree_respawns_pty_a
 #[tokio::test]
 async fn test_ensure_thread_worktree_on_cold_terminal_updates_cwd_before_lazy_spawn() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let repo_root = temp.path().join("repo");
     std::fs::create_dir_all(&repo_root).expect("mkdir repo");
     init_test_git_repo(&repo_root);
@@ -566,13 +603,11 @@ async fn test_ensure_thread_worktree_on_cold_terminal_updates_cwd_before_lazy_sp
         .await
         .expect("ensure_thread_worktree on cold terminal");
     let expected_wt = std::fs::canonicalize(
-        canonical_repo
-            .join(".grein")
-            .join("worktrees")
-            .join(&term_id),
+        grein_core::paths::worktrees_dir_for_repo(&canonical_repo).join(&term_id),
     )
     .expect("canonical worktree");
     assert_eq!(wt_path, expected_wt.to_string_lossy());
+    assert!(!canonical_repo.join(".grein").exists());
 
     let _ = reopened
         .pty_snapshot(&term_id, 24, 240)
@@ -595,6 +630,7 @@ async fn test_ensure_thread_worktree_on_cold_terminal_updates_cwd_before_lazy_sp
 #[tokio::test]
 async fn test_create_terminal_coalesced_events_exit_and_guardrails_without_acp() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let sub_dir = temp.path().join("sub");
     std::fs::create_dir_all(&sub_dir).expect("mkdir sub");
     let canonical_sub = std::fs::canonicalize(&sub_dir).expect("canonical sub");
@@ -789,6 +825,7 @@ async fn test_create_terminal_coalesced_events_exit_and_guardrails_without_acp()
 #[tokio::test]
 async fn test_cold_reopen_lazy_respawn_and_delete_kills_pty_child() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let work_dir = temp.path().join("workspace");
     std::fs::create_dir_all(&work_dir).expect("mkdir work_dir");
     let canonical_work = std::fs::canonicalize(&work_dir).expect("canonical work_dir");
@@ -882,6 +919,7 @@ async fn test_cold_reopen_lazy_respawn_and_delete_kills_pty_child() {
 #[tokio::test]
 async fn test_daemon_socket_pty_rpcs_do_not_stall_behind_in_flight_send_turn() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let db_path = temp.path().join("daemon.db");
     let socket_path = temp.path().join("daemon.sock");
 
@@ -1001,6 +1039,7 @@ done
 #[tokio::test]
 async fn test_cold_reopen_pending_pty_resize_before_pty_snapshot() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let work_dir = temp.path().join("workspace");
     std::fs::create_dir_all(&work_dir).expect("mkdir");
     let canonical_work = std::fs::canonicalize(&work_dir).expect("canonical");
@@ -1052,6 +1091,7 @@ async fn test_daemon_socket_attach_rpcs_unblocked_during_streaming_turn() {
     use grein_cli::engine::PermissionDecisionPayload;
 
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let repo_root = temp.path().join("repo");
     std::fs::create_dir_all(&repo_root).expect("mkdir repo");
     init_test_git_repo(&repo_root);
@@ -1103,7 +1143,7 @@ done
         cwd: canonical_repo.clone(),
     };
     let engine = Arc::new(
-        InProcessEngine::open_with_config(&db_path, canonical_repo, Some(cfg)).expect("open"),
+        InProcessEngine::open_with_config(&db_path, canonical_repo.clone(), Some(cfg)).expect("open"),
     );
 
     let sock_clone = socket_path.clone();
@@ -1169,6 +1209,7 @@ done
     .expect("ensure_thread_worktree must not block behind send_turn")
     .expect("ensure_thread_worktree ok");
     assert!(Path::new(&wt_path).join(".git").exists());
+    assert!(!canonical_repo.join(".grein").exists());
 
     let next_active = timeout(
         Duration::from_millis(500),
@@ -1236,6 +1277,7 @@ done
 #[tokio::test]
 async fn test_pty_scroll_scrollback_navigation_and_events() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let work_dir = temp.path().join("scroll_ws");
     std::fs::create_dir_all(&work_dir).expect("mkdir");
     let canonical_work = std::fs::canonicalize(&work_dir).expect("canonical");
@@ -1340,6 +1382,7 @@ async fn test_pty_scroll_scrollback_navigation_and_events() {
 #[tokio::test]
 async fn test_pty_restart_replaces_exited_pty_in_persisted_cwd_and_resets_state() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let workspace_dir = temp.path().join("workspace");
     let term_dir = temp.path().join("term_cwd");
     std::fs::create_dir_all(&workspace_dir).expect("mkdir ws");
@@ -1446,6 +1489,7 @@ async fn test_pty_restart_replaces_exited_pty_in_persisted_cwd_and_resets_state(
 #[tokio::test]
 async fn test_osc7_live_cwd_persistence_cold_reopen_and_ignores_nonexistent() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let initial_dir = temp.path().join("initial");
     let sub_dir = initial_dir.join("sub_osc7");
     std::fs::create_dir_all(&sub_dir).expect("mkdir sub_dir");
@@ -1583,6 +1627,7 @@ async fn test_osc7_live_cwd_persistence_cold_reopen_and_ignores_nonexistent() {
 #[tokio::test]
 async fn test_worktree_git_status_metadata_clean_and_dirty() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let repo_root = temp.path().join("repo");
     std::fs::create_dir_all(&repo_root).expect("mkdir repo");
     init_test_git_repo(&repo_root);
@@ -1600,6 +1645,7 @@ async fn test_worktree_git_status_metadata_clean_and_dirty() {
         .ensure_thread_worktree(&branch.thread_id)
         .await
         .expect("ensure_thread_worktree");
+    assert!(!canonical_repo.join(".grein").exists());
     let wt_term = engine
         .create_terminal(Some(&branch.thread_id), Some("WT Term"), None, 24, 80)
         .await
@@ -1676,8 +1722,9 @@ fn git_in_dir(dir: &Path, args: &[&str]) -> String {
 #[tokio::test]
 async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallback() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
 
-    // 1. Custom branch feat/auth -> .grein/worktrees/feat-auth & feat/auth-wt, collision -> -2
+    // 1. Custom branch feat/auth -> XDG worktrees/<repo-key>/feat-auth & feat/auth-wt, collision -> -2
     let feat_repo = temp.path().join("feat_repo");
     std::fs::create_dir_all(&feat_repo).expect("mkdir feat_repo");
     init_test_git_repo(&feat_repo);
@@ -1699,9 +1746,11 @@ async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallb
         .ensure_thread_worktree(&b1.thread_id)
         .await
         .expect("wt1");
-    let expected_wt1 = std::fs::canonicalize(canonical_feat.join(".grein/worktrees/feat-auth"))
-        .expect("canonical wt1");
+    let feat_wt_base = grein_core::paths::worktrees_dir_for_repo(&canonical_feat);
+    let expected_wt1 =
+        std::fs::canonicalize(feat_wt_base.join("feat-auth")).expect("canonical wt1");
     assert_eq!(wt1, expected_wt1.to_string_lossy());
+    assert!(!canonical_feat.join(".grein").exists());
     assert_eq!(
         git_in_dir(&expected_wt1, &["rev-parse", "--abbrev-ref", "HEAD"]),
         "feat/auth-wt"
@@ -1734,9 +1783,10 @@ async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallb
         .ensure_thread_worktree(&b2.thread_id)
         .await
         .expect("wt2");
-    let expected_wt2 = std::fs::canonicalize(canonical_feat.join(".grein/worktrees/feat-auth-2"))
-        .expect("canonical wt2");
+    let expected_wt2 =
+        std::fs::canonicalize(feat_wt_base.join("feat-auth-2")).expect("canonical wt2");
     assert_eq!(wt2, expected_wt2.to_string_lossy());
+    assert!(!canonical_feat.join(".grein").exists());
     assert_eq!(
         git_in_dir(&expected_wt2, &["rev-parse", "--abbrev-ref", "HEAD"]),
         "feat/auth-wt-2"
@@ -1763,13 +1813,11 @@ async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallb
         .ensure_thread_worktree(&on_default.thread_id)
         .await
         .expect("wt_def");
-    let expected_def = std::fs::canonicalize(
-        canonical_default
-            .join(".grein/worktrees")
-            .join(&on_default.thread_id),
-    )
-    .expect("canonical wt_def");
+    let default_wt_base = grein_core::paths::worktrees_dir_for_repo(&canonical_default);
+    let expected_def = std::fs::canonicalize(default_wt_base.join(&on_default.thread_id))
+        .expect("canonical wt_def");
     assert_eq!(wt_def, expected_def.to_string_lossy());
+    assert!(!canonical_default.join(".grein").exists());
     assert_eq!(
         git_in_dir(&expected_def, &["rev-parse", "--abbrev-ref", "HEAD"]),
         format!("worktree-{}", on_default.thread_id)
@@ -1784,13 +1832,10 @@ async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallb
         .ensure_thread_worktree(&detached.thread_id)
         .await
         .expect("wt_det");
-    let expected_det = std::fs::canonicalize(
-        canonical_default
-            .join(".grein/worktrees")
-            .join(&detached.thread_id),
-    )
-    .expect("canonical wt_det");
+    let expected_det = std::fs::canonicalize(default_wt_base.join(&detached.thread_id))
+        .expect("canonical wt_det");
     assert_eq!(wt_det, expected_det.to_string_lossy());
+    assert!(!canonical_default.join(".grein").exists());
     assert_eq!(
         git_in_dir(&expected_det, &["rev-parse", "--abbrev-ref", "HEAD"]),
         format!("worktree-{}", detached.thread_id)
@@ -1800,6 +1845,7 @@ async fn test_option1_branch_named_worktree_collision_idempotency_and_main_fallb
 #[tokio::test]
 async fn test_list_worktrees_across_repos_and_longest_prefix_attachment() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let repo_a = temp.path().join("repo_a");
     let repo_b = temp.path().join("repo_b");
     std::fs::create_dir_all(&repo_a).expect("mkdir repo_a");
@@ -1856,9 +1902,11 @@ async fn test_list_worktrees_across_repos_and_longest_prefix_attachment() {
     assert!(entry_prim_a.attached_thread_ids.contains(&main_a.thread_id));
     assert!(
         !entry_prim_a.attached_thread_ids.contains(&branch_a.thread_id),
-        "thread inside .grein/worktrees/... must NOT attach to primary: {:?}",
+        "thread inside XDG worktrees dir must NOT attach to primary: {:?}",
         entry_prim_a.attached_thread_ids
     );
+    assert!(!canon_a.join(".grein").exists());
+    assert!(!canon_b.join(".grein").exists());
 
     assert!(!entry_wt_a.is_primary);
     assert!(entry_wt_a.is_grein_managed);
@@ -1871,6 +1919,7 @@ async fn test_list_worktrees_across_repos_and_longest_prefix_attachment() {
 #[tokio::test]
 async fn test_switch_thread_worktree_terminal_agent_noop_and_validation() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let repo_root = temp.path().join("repo");
     let outside_dir = temp.path().join("outside");
     std::fs::create_dir_all(&repo_root).expect("mkdir repo");
@@ -1931,6 +1980,7 @@ done
         .ensure_thread_worktree(&agent_branch.thread_id)
         .await
         .expect("ensure_thread_worktree");
+    assert!(!canonical_repo.join(".grein").exists());
 
     engine
         .send_turn_for_thread(&agent_branch.thread_id, "turn in worktree")
@@ -2028,6 +2078,7 @@ done
 #[tokio::test]
 async fn test_switch_thread_worktree_agent_none_cwd_to_primary_preserves_acp_session() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let repo_root = temp.path().join("repo");
     std::fs::create_dir_all(&repo_root).expect("mkdir repo");
     init_test_git_repo(&repo_root);
@@ -2219,6 +2270,7 @@ async fn sub_term_pid_check(engine: &InProcessEngine, thread_id: &str, wt_path: 
 #[tokio::test]
 async fn test_remove_worktree_guards_cleanup_respawn_diff_and_prune() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let repo_root = temp.path().join("repo");
     std::fs::create_dir_all(&repo_root).expect("mkdir repo");
     init_test_git_repo(&repo_root);
@@ -2277,6 +2329,7 @@ done
         .ensure_thread_worktree(&branch.thread_id)
         .await
         .expect("ensure_thread_worktree");
+    assert!(!canonical_repo.join(".grein").exists());
 
     engine
         .send_turn_for_thread(&branch.thread_id, "turn before remove")
@@ -2405,6 +2458,7 @@ async fn term_write_and_wait_pid(engine: &InProcessEngine, thread_id: &str) {
 #[tokio::test]
 async fn test_pty_env_vars_and_poll_os_cwd_fallback_on_plain_cd() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = XdgEnvGuard::isolate(temp.path()).await;
     let repo_root = temp.path().join("repo");
     let sub_dir = repo_root.join("plain_cd_sub");
     std::fs::create_dir_all(&sub_dir).expect("mkdir sub_dir");
@@ -2494,6 +2548,7 @@ async fn test_pty_env_vars_and_poll_os_cwd_fallback_on_plain_cd() {
         .ensure_thread_worktree(&branch.thread_id)
         .await
         .expect("ensure_thread_worktree");
+    assert!(!canonical_repo.join(".grein").exists());
     let wt_term = engine
         .create_terminal(Some(&branch.thread_id), Some("WT Env Term"), None, 24, 240)
         .await
