@@ -365,3 +365,37 @@ fn test_rejects_unclosed_multiline_array_at_eof() {
         .expect_err("unclosed multiline array must fail");
     assert!(matches!(err, PolicyError::ParseError(_)));
 }
+
+#[test]
+fn test_parses_quoted_closing_brackets_in_multiline_arrays() {
+    let toml = r#"
+        [permissions]
+        deny_commands = [
+            "test [ -f foo ]",
+            'echo [bar]',
+            "rm -rf /"
+        ]
+    "#;
+
+    let policy =
+        SecurityPolicy::from_toml_configs(Some(toml), None).expect("quoted brackets must parse");
+    assert_eq!(
+        policy.deny_commands(),
+        &["test [ -f foo ]", "echo [bar]", "rm -rf /"]
+    );
+}
+
+#[test]
+fn test_parses_quoted_commas_in_string_arrays() {
+    let toml = r#"
+        [permissions]
+        deny_commands = ["awk -F, '{print $1}'", 'cut -d, -f1']
+    "#;
+
+    let policy =
+        SecurityPolicy::from_toml_configs(Some(toml), None).expect("quoted commas must parse");
+    assert_eq!(
+        policy.deny_commands(),
+        &["awk -F, '{print $1}'", "cut -d, -f1"]
+    );
+}

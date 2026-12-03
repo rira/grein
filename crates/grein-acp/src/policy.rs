@@ -189,35 +189,73 @@ fn store_array(policy: &mut SecurityPolicy, key: &str, items: Vec<String>) {
     }
 }
 
-fn strip_toml_comment(line: &str) -> &str {
-    let mut in_double = false;
-    let mut in_single = false;
-    let mut escaped = false;
+#[derive(Default)]
+struct TomlQuoteState {
+    in_double: bool,
+    in_single: bool,
+    escaped: bool,
+}
 
-    for (idx, ch) in line.char_indices() {
-        if in_double {
-            if escaped {
-                escaped = false;
+impl TomlQuoteState {
+    fn step_is_unquoted(&mut self, ch: char) -> bool {
+        if self.in_double {
+            if self.escaped {
+                self.escaped = false;
             } else if ch == '\\' {
-                escaped = true;
+                self.escaped = true;
             } else if ch == '"' {
-                in_double = false;
+                self.in_double = false;
             }
-        } else if in_single {
+            false
+        } else if self.in_single {
             if ch == '\'' {
-                in_single = false;
+                self.in_single = false;
             }
+            false
         } else {
             match ch {
-                '"' => in_double = true,
-                '\'' => in_single = true,
-                '#' => return &line[..idx],
-                _ => {}
+                '"' => {
+                    self.in_double = true;
+                    false
+                }
+                '\'' => {
+                    self.in_single = true;
+                    false
+                }
+                _ => true,
             }
         }
     }
+}
 
+fn strip_toml_comment(line: &str) -> &str {
+    let mut state = TomlQuoteState::default();
+    for (idx, ch) in line.char_indices() {
+        if state.step_is_unquoted(ch) && ch == '#' {
+            return &line[..idx];
+        }
+    }
     line
+}
+
+fn contains_unquoted_closing_bracket(line: &str) -> bool {
+    let mut state = TomlQuoteState::default();
+    line.chars()
+        .any(|ch| state.step_is_unquoted(ch) && ch == ']')
+}
+
+fn split_toml_array_elements(content: &str) -> Vec<&str> {
+    let mut state = TomlQuoteState::default();
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    for (idx, ch) in content.char_indices() {
+        if state.step_is_unquoted(ch) && ch == ',' {
+            pieces.push(&content[start..idx]);
+            start = idx + 1;
+        }
+    }
+    pieces.push(&content[start..]);
+    pieces
 }
 
 fn parse_toml_policy(content: &str) -> Result<SecurityPolicy, PolicyError> {
@@ -235,7 +273,7 @@ fn parse_toml_policy(content: &str) -> Result<SecurityPolicy, PolicyError> {
         if let Some(key) = &inside_array {
             array_buffer.push(' ');
             array_buffer.push_str(line);
-            if line.contains(']') {
+            if contains_unquoted_closing_bracket(line) {
                 let items = parse_string_array(&array_buffer)?;
                 store_array(&mut policy, key, items);
                 inside_array = None;
@@ -297,7 +335,7 @@ fn parse_string_array(raw: &str) -> Result<Vec<String>, PolicyError> {
         .ok_or_else(|| PolicyError::ParseError(format!("Malformed array: {raw}")))?;
 
     let mut items = Vec::new();
-    for piece in content.split(',') {
+    for piece in split_toml_array_elements(content) {
         let piece = piece.trim();
         if piece.is_empty() {
             continue;
