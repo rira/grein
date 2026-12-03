@@ -174,3 +174,43 @@ fn all_modals_render_without_panic_on_zero_sized_terminal() {
         }
     }
 }
+
+#[test]
+fn composer_cursor_is_not_placed_out_of_bounds_on_tiny_rects() {
+    for (w, h) in [(2, 10), (1, 10), (80, 2), (80, 3)] {
+        let mut app = App::new();
+        app.set_focus(FocusedPane::Composer);
+        app.input_buffer = "hello world".to_string();
+        app.cursor_position = app.input_buffer.len();
+
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
+
+        assert!(
+            app.pane_rects.composer_inner.is_none(),
+            "expected no composer_inner on ({w}, {h}), got {:?}",
+            app.pane_rects.composer_inner
+        );
+        let pos = terminal.get_cursor_position().unwrap();
+        assert!(
+            pos.x < w && pos.y < h && pos == ratatui::layout::Position::new(0, 0),
+            "cursor should not be placed on border or out of bounds for ({w}, {h}), got {pos:?}"
+        );
+    }
+
+    let mut app = App::new();
+    app.set_focus(FocusedPane::Composer);
+    app.input_buffer = "hello".to_string();
+    app.cursor_position = 5;
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
+    let inner = app
+        .pane_rects
+        .composer_inner
+        .expect("80x24 should have composer_inner");
+    let pos = terminal.get_cursor_position().unwrap();
+    assert!(
+        inner.contains(pos),
+        "cursor {pos:?} must stay strictly within composer_inner {inner:?}"
+    );
+}

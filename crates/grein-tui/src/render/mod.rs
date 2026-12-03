@@ -429,32 +429,29 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         f.render_widget(composer_widget, layout.composer_area);
 
         if composer_focused && !state.has_active_modal() && !state.transcript_search.editing {
-            let visible_row = composer_layout.cursor_row.saturating_sub(composer_scroll_y);
-            if let Some(ghost) = active_ghost {
-                if composer_layout.cursor_row >= composer_scroll_y && visible_row < inner_height {
-                    render_composer_ghost_suffix(
-                        f,
-                        Rect::new(
-                            layout.composer_area.x + 1,
-                            layout.composer_area.y + 1,
-                            composer_inner_width,
-                            inner_height,
-                        ),
-                        composer_layout.cursor_col,
-                        visible_row,
-                        ghost,
-                        theme,
-                    );
+            if let Some(c_inner) = composer_inner {
+                let visible_row = composer_layout.cursor_row.saturating_sub(composer_scroll_y);
+                if let Some(ghost) = active_ghost {
+                    if composer_layout.cursor_row >= composer_scroll_y
+                        && visible_row < c_inner.height
+                    {
+                        render_composer_ghost_suffix(
+                            f,
+                            c_inner,
+                            composer_layout.cursor_col,
+                            visible_row,
+                            ghost,
+                            theme,
+                        );
+                    }
                 }
+                let cursor_x = c_inner.x
+                    + composer_layout
+                        .cursor_col
+                        .min(c_inner.width.saturating_sub(1));
+                let cursor_y = c_inner.y + visible_row.min(c_inner.height.saturating_sub(1));
+                f.set_cursor_position(Position::new(cursor_x, cursor_y));
             }
-            let cursor_x = layout.composer_area.x
-                + 1
-                + composer_layout
-                    .cursor_col
-                    .min(composer_inner_width.saturating_sub(1));
-            let cursor_y =
-                layout.composer_area.y + 1 + visible_row.min(inner_height.saturating_sub(1));
-            f.set_cursor_position(Position::new(cursor_x, cursor_y));
         }
 
         if composer_focused && state.worktree_autocomplete_open && !state.has_active_modal() {
