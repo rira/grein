@@ -145,6 +145,7 @@ impl EngineRuntime {
                 kind: thread.kind,
                 cwd: thread.cwd.clone(),
                 git_branch,
+                git_remote: None,
                 git_dirty,
                 custom_name: normalize_custom_name(thread.custom_name.as_deref()),
                 agent_provider: thread.agent_provider.clone(),

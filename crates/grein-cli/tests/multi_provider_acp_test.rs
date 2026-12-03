@@ -209,6 +209,10 @@ impl AgentDriver for StubProviderDriver {
                 title: format!("{} worker", self.provider_label),
                 args: json!({"Role": "Worker", "TypeName": "research"}),
                 status: "pending".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
+                parent_tool_use_id: None,
             },
         );
         self.emit(
@@ -220,6 +224,10 @@ impl AgentDriver for StubProviderDriver {
                 title: None,
                 status: "completed".into(),
                 output: "done".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
+                parent_tool_use_id: None,
             },
         );
         self.emit(

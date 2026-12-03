@@ -214,6 +214,10 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
             title: "".into(),
             args: json!({}),
             status: "pending".into(),
+            kind: None,
+            claude_tool_name: None,
+            raw_input: None,
+            parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -224,6 +228,10 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
             title: None,
             status: "failed".into(),
             output: "".into(),
+            kind: None,
+            claude_tool_name: None,
+            raw_input: None,
+            parent_tool_use_id: None,
         })
         .unwrap();
     // ToolCallUpdate for unknown tool_call_id with empty name -> "tool"
@@ -235,6 +243,10 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
             title: None,
             status: "completed".into(),
             output: "".into(),
+            kind: None,
+            claude_tool_name: None,
+            raw_input: None,
+            parent_tool_use_id: None,
         })
         .unwrap();
     // Solicited DriverEvent::Error -> sets solicited_error_emitted and fails done_rx

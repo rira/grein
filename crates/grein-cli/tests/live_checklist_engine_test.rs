@@ -141,6 +141,10 @@ impl AgentDriver for ChecklistDriver {
                     title: "Run cargo test".into(),
                     args: json!({"command": "cargo test"}),
                     status: "pending".into(),
+                    kind: None,
+                    claude_tool_name: None,
+                    raw_input: None,
+                    parent_tool_use_id: None,
                 },
             );
             self.emit(
@@ -152,6 +156,10 @@ impl AgentDriver for ChecklistDriver {
                     title: "Read Cargo.toml".into(),
                     args: json!({"path": "Cargo.toml"}),
                     status: "pending".into(),
+                    kind: None,
+                    claude_tool_name: None,
+                    raw_input: None,
+                    parent_tool_use_id: None,
                 },
             );
 
@@ -185,6 +193,10 @@ impl AgentDriver for ChecklistDriver {
                     title: Some("Running cargo test (3/10)".into()),
                     status: "in_progress".into(),
                     output: "test a ... ok\ntest b ... ok".into(),
+                    kind: None,
+                    claude_tool_name: None,
+                    raw_input: None,
+                    parent_tool_use_id: None,
                 },
             );
 
@@ -198,6 +210,10 @@ impl AgentDriver for ChecklistDriver {
                     title: None,
                     status: "completed".into(),
                     output: "10 passed".into(),
+                    kind: None,
+                    claude_tool_name: None,
+                    raw_input: None,
+                    parent_tool_use_id: None,
                 },
             );
 
@@ -231,6 +247,10 @@ impl AgentDriver for ChecklistDriver {
                     title: None,
                     status: "done".into(),
                     output: "[workspace]".into(),
+                    kind: None,
+                    claude_tool_name: None,
+                    raw_input: None,
+                    parent_tool_use_id: None,
                 },
             );
 

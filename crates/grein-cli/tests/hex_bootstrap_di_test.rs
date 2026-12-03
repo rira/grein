@@ -996,6 +996,10 @@ impl AgentDriver for StubAgentDriver {
                 title: "Stub Subagent".into(),
                 args: json!({"Role": "DI Verifier", "TypeName": "research"}),
                 status: "pending".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
+                parent_tool_use_id: None,
             },
         );
         self.emit(
@@ -1007,6 +1011,10 @@ impl AgentDriver for StubAgentDriver {
                 title: None,
                 status: "completed".into(),
                 output: "finished".into(),
+                kind: None,
+                claude_tool_name: None,
+                raw_input: None,
+                parent_tool_use_id: None,
             },
         );
         self.emit(

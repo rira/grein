@@ -417,6 +417,7 @@ impl InProcessEngine {
                 config_options: s.config_options.clone(),
                 available_commands: s.available_commands.clone(),
                 plan_entries: s.plan_entries.clone(),
+                context_usage: None,
             })
             .collect())
     }
