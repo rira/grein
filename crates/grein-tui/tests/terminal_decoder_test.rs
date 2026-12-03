@@ -491,3 +491,23 @@ fn unix_reader_reads_pipe_flushes_lone_esc_and_probes_kitty_without_losing_keys(
         libc::close(read_fd);
     }
 }
+
+#[test]
+fn decodes_raw_lf_0x0a_as_ctrl_j_and_cr_0x0d_as_enter() {
+    assert_eq!(
+        decode_one_key(&[0x0a]),
+        KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)
+    );
+    assert_eq!(
+        decode_one_key(&[0x0d]),
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+    );
+    assert_eq!(
+        decode_one_key(&[0x1b, 0x0a]),
+        KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL | KeyModifiers::ALT)
+    );
+    assert_eq!(
+        decode_one_key(&[0x1b, 0x0d]),
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)
+    );
+}

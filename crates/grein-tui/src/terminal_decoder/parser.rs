@@ -349,7 +349,7 @@ fn decode_single_ascii(b: u8, base_mods: KeyModifiers) -> Option<KeyEvent> {
     let (code, extra) = match b {
         0x00 => (KeyCode::Char(' '), KeyModifiers::CONTROL),
         0x09 => (KeyCode::Tab, KeyModifiers::NONE),
-        0x0a | 0x0d => (KeyCode::Enter, KeyModifiers::NONE),
+        0x0d => (KeyCode::Enter, KeyModifiers::NONE),
         0x7f => (KeyCode::Backspace, KeyModifiers::NONE),
         0x08 if base_mods.contains(KeyModifiers::ALT) => (KeyCode::Backspace, KeyModifiers::NONE),
         0x01..=0x1a => (KeyCode::Char((b - 1 + b'a') as char), KeyModifiers::CONTROL),
