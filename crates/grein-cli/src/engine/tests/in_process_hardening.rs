@@ -6,11 +6,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc as std_mpsc, Arc, Mutex};
 use std::time::Duration;
 
+use grein_core::model::ThreadId;
 use grein_core::port::dto::{PtyScreenSnapshot, ShellCommandResult, TuiEngineEvent};
 use grein_core::storage::sqlite::SqliteStorage;
-use grein_workspace::port::{PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle};
+use grein_workspace::port::{
+    PtySpawnerPort, ShadowCopyIsolator, ShellExecutorPort, TerminalPtyHandle,
+};
 use tokio::time::timeout;
 
+use super::super::types::parse_typed_id;
 use super::super::{AcpBackendConfig, EngineDependencies, EngineError, InProcessEngine};
 use super::write_executable_script;
 
@@ -909,5 +913,81 @@ async fn test_delete_thread_serializes_with_ensure_pty_session_no_pty_leak() {
             .lock()
             .unwrap()
             .contains_key(&term_b.thread_id)
+    );
+}
+
+#[tokio::test]
+async fn test_switch_thread_worktree_noop_in_nongit_shadow_workspace() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
+
+    let non_git_dir = temp.path().join("plain_ws");
+    std::fs::create_dir_all(&non_git_dir).expect("mkdir plain_ws");
+    std::fs::write(non_git_dir.join("note.txt"), "hello\n").expect("write file");
+
+    let spawn_count = Arc::new(AtomicUsize::new(0));
+    let dropped_count = Arc::new(AtomicUsize::new(0));
+    let spawner = Arc::new(GatedPtySpawner {
+        spawn_count: Arc::clone(&spawn_count),
+        dropped_count,
+        spawn_gate: Mutex::new(None),
+        drop_gate: Mutex::new(None),
+    });
+
+    let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
+    let mut deps = EngineDependencies::for_storage(storage, non_git_dir.clone(), None);
+    deps.workspace = Arc::new(ShadowCopyIsolator::new());
+    deps.pty_spawner = spawner;
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+
+    let main = engine.ensure_main_thread().await.expect("main");
+    let main_tid: ThreadId = parse_typed_id(&main.thread_id).expect("main_tid");
+    let agent_shadow = engine
+        .ensure_thread_worktree(&main.thread_id)
+        .await
+        .expect("agent shadow");
+    engine
+        .runtime
+        .storage
+        .update_thread_acp_session_id(&main_tid, Some("sess-keep"))
+        .expect("set acp_session_id");
+
+    let term = engine
+        .create_terminal(None, Some("Shadow Term"), None, 24, 80)
+        .await
+        .expect("create_terminal");
+    let term_shadow = engine
+        .ensure_thread_worktree(&term.thread_id)
+        .await
+        .expect("term shadow");
+    let spawns_before = spawn_count.load(Ordering::SeqCst);
+
+    let switched_term = engine
+        .switch_thread_worktree(&term.thread_id, &term_shadow)
+        .await
+        .expect("noop terminal switch");
+    assert_eq!(switched_term, term_shadow);
+    assert_eq!(
+        spawn_count.load(Ordering::SeqCst),
+        spawns_before,
+        "no-op switch on same non-git shadow dir must not respawn PTY"
+    );
+
+    let switched_agent = engine
+        .switch_thread_worktree(&main.thread_id, &agent_shadow)
+        .await
+        .expect("noop agent switch");
+    assert_eq!(switched_agent, agent_shadow);
+    assert_eq!(
+        engine
+            .runtime
+            .storage
+            .get_thread(&main_tid)
+            .expect("get_thread")
+            .expect("thread")
+            .acp_session_id
+            .as_deref(),
+        Some("sess-keep"),
+        "no-op switch on same non-git shadow dir must not reset ACP session"
     );
 }

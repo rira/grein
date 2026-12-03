@@ -284,7 +284,10 @@ impl InProcessEngine {
             }
 
             let cur_toplevel = git_inspector.resolve_worktree_toplevel(&cur_cwd);
-            let changed = cur_toplevel.as_ref() != Some(&canonical_target);
+            let changed = match cur_toplevel {
+                Some(top) => top != canonical_target,
+                None => std::fs::canonicalize(&cur_cwd).unwrap_or(cur_cwd) != canonical_target,
+            };
             Ok((canonical_target, changed))
         })
         .await
