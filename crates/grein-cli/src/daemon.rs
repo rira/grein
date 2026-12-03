@@ -422,6 +422,7 @@ mod tests {
         assert_eq!(wt_missing_rpc["error"]["code"], -32602);
 
         server.abort();
+        let _ = server.await;
     }
 
     #[tokio::test]
@@ -564,6 +565,7 @@ mod tests {
         assert!(saw_pwd, "restarted daemon PTY must execute commands in persisted cwd");
 
         server.abort();
+        let _ = server.await;
     }
 
     #[tokio::test]
@@ -571,6 +573,8 @@ mod tests {
         use crate::engine::InProcessEngine;
 
         let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
+        let canon_temp = std::fs::canonicalize(temp.path()).expect("canon temp");
         let repo_dir = temp.path().join("repo");
         std::fs::create_dir_all(&repo_dir).expect("mkdir repo");
         for args in [
@@ -637,6 +641,11 @@ mod tests {
             .ensure_thread_worktree(&branch.thread_id)
             .await
             .expect("ensure_thread_worktree");
+        assert!(
+            std::path::Path::new(&wt_path).starts_with(&canon_temp),
+            "worktree {wt_path} must stay isolated inside {}",
+            canon_temp.display()
+        );
         assert!(std::path::Path::new(&wt_path).join(".git").exists());
 
         let worktrees = client.list_worktrees().await.expect("list_worktrees");
@@ -728,6 +737,7 @@ mod tests {
         let _ = client.prune_worktrees().await.expect("prune_worktrees");
 
         server.abort();
+        let _ = server.await;
     }
 
     #[tokio::test]
@@ -848,11 +858,13 @@ done
         )));
 
         server.abort();
+        let _ = server.await;
     }
 
     #[test]
     fn test_resolve_workspace_anchor_and_xdg_paths_match_across_root_subdir_and_worktree() {
         let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
         let plain = temp.path().join("plain");
         std::fs::create_dir_all(&plain).expect("mkdir plain");
         assert_eq!(
@@ -928,6 +940,7 @@ done
     #[test]
     fn test_resolve_socket_path_stays_under_104_bytes_for_deep_repo() {
         let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
         let deep = temp
             .path()
             .join("very-long-segment-alpha-0123456789")

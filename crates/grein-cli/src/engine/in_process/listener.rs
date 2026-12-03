@@ -56,21 +56,6 @@ fn finalize_eligible_subagents(
     }
 }
 
-fn is_isolated_worktree_path_with_bases(
-    raw: &str,
-    worktrees_base: &Path,
-    shadow_base: &Path,
-) -> bool {
-    let path = Path::new(raw);
-    path.starts_with(worktrees_base)
-        || path.starts_with(shadow_base)
-        || grein_core::paths::extract_worktree_slug_and_subpath_with_base(
-            raw,
-            Some(worktrees_base),
-        )
-        .is_some()
-}
-
 fn is_thread_in_isolated_worktree(runtime: &EngineRuntime, tid: ThreadId) -> bool {
     let Ok(Some(thread)) = runtime.storage.get_thread(&tid) else {
         return false;
@@ -84,9 +69,7 @@ fn is_thread_in_isolated_worktree(runtime: &EngineRuntime, tid: ThreadId) -> boo
             return true;
         }
     }
-    let worktrees_base = grein_core::paths::worktrees_base_dir();
-    let shadow_base = grein_core::paths::shadow_base_dir();
-    is_isolated_worktree_path_with_bases(raw, &worktrees_base, &shadow_base)
+    super::pty::is_isolated_worktree_path(path)
 }
 
 #[cfg(test)]
@@ -787,7 +770,12 @@ pub(super) fn spawn_session_listener_with_observer(
 
 #[cfg(test)]
 mod tests {
-    use super::is_isolated_worktree_path_with_bases;
+    use std::path::Path;
+
+    use super::super::pty::is_isolated_worktree_path_with_bases;
+    use super::super::InProcessEngine;
+    use super::is_thread_in_isolated_worktree;
+    use crate::engine::types::parse_typed_id;
 
     #[test]
     fn test_is_isolated_worktree_path_uses_xdg_bases_without_legacy_dot_grein() {
@@ -797,38 +785,111 @@ mod tests {
 
         let xdg_wt = worktrees_base.join("repo-0123456789abcdef/feat");
         assert!(is_isolated_worktree_path_with_bases(
-            &xdg_wt.to_string_lossy(),
+            &xdg_wt,
             &worktrees_base,
             &shadow_base,
         ));
 
         let xdg_shadow = shadow_base.join("ws-0123456789abcdef");
         assert!(is_isolated_worktree_path_with_bases(
-            &xdg_shadow.to_string_lossy(),
+            &xdg_shadow,
             &worktrees_base,
             &shadow_base,
         ));
 
         assert!(is_isolated_worktree_path_with_bases(
-            "/custom/grein/worktrees/repo-0123456789abcdef/feat/src",
+            Path::new("/custom/grein/worktrees/repo-0123456789abcdef/feat/src"),
             &worktrees_base,
             &shadow_base,
         ));
 
         assert!(!is_isolated_worktree_path_with_bases(
-            "/tmp/plain-workspace",
+            Path::new("/tmp/plain-workspace"),
             &worktrees_base,
             &shadow_base,
         ));
         assert!(!is_isolated_worktree_path_with_bases(
-            "/tmp/repo/.grein/worktrees/feat",
+            Path::new("/tmp/repo/.grein/worktrees/feat"),
             &worktrees_base,
             &shadow_base,
         ));
         assert!(!is_isolated_worktree_path_with_bases(
-            "/tmp/repo/.grein/shadow/ws",
+            Path::new("/tmp/repo/.grein/shadow/ws"),
             &worktrees_base,
             &shadow_base,
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_is_isolated_worktree_path_detects_canonical_cwd_behind_symlinked_xdg_bases() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let real_root = temp.path().join("real");
+        let real_shadow_ws = real_root.join("cache/grein/shadow/ws-0123456789abcdef");
+        let real_wt_ws = real_root.join("custom-data/worktrees/repo-0123456789abcdef/feat");
+        std::fs::create_dir_all(&real_shadow_ws).expect("mkdir real shadow ws");
+        std::fs::create_dir_all(&real_wt_ws).expect("mkdir real wt ws");
+
+        let link_root = temp.path().join("link");
+        std::os::unix::fs::symlink(&real_root, &link_root).expect("symlink root");
+
+        let symlinked_worktrees_base = link_root.join("custom-data/worktrees");
+        let symlinked_shadow_base = link_root.join("cache/grein/shadow");
+
+        let canon_shadow_ws = std::fs::canonicalize(&real_shadow_ws).expect("canon shadow ws");
+        assert!(
+            is_isolated_worktree_path_with_bases(
+                &canon_shadow_ws,
+                &symlinked_worktrees_base,
+                &symlinked_shadow_base,
+            ),
+            "canonicalized shadow cwd {} must match symlinked shadow base {}",
+            canon_shadow_ws.display(),
+            symlinked_shadow_base.display()
+        );
+
+        let canon_wt_ws = std::fs::canonicalize(&real_wt_ws).expect("canon wt ws");
+        assert!(
+            is_isolated_worktree_path_with_bases(
+                &canon_wt_ws,
+                &symlinked_worktrees_base,
+                &symlinked_shadow_base,
+            ),
+            "canonicalized worktree cwd {} must match symlinked worktrees base {}",
+            canon_wt_ws.display(),
+            symlinked_worktrees_base.display()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_is_thread_in_isolated_worktree_detects_symlinked_cache_shadow() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
+
+        let real_cache = temp.path().join("real-cache");
+        let real_shadow_ws = real_cache.join("shadow/ws-0123456789abcdef");
+        std::fs::create_dir_all(&real_shadow_ws).expect("mkdir real shadow ws");
+
+        let link_cache = temp.path().join("link-cache");
+        std::os::unix::fs::symlink(&real_cache, &link_cache).expect("symlink cache");
+        std::env::set_var("GREIN_CACHE_DIR", &link_cache);
+
+        let canon_shadow_ws = std::fs::canonicalize(&real_shadow_ws).expect("canon shadow ws");
+        let engine = InProcessEngine::in_memory().expect("in_memory");
+        let scoped = engine
+            .create_root_thread_in_cwd(
+                Some("Shadow Thread"),
+                Some(&canon_shadow_ws.to_string_lossy()),
+            )
+            .await
+            .expect("create_root_thread_in_cwd");
+        let tid = parse_typed_id(&scoped.thread_id).expect("tid");
+        assert!(
+            is_thread_in_isolated_worktree(&engine.runtime, tid),
+            "thread in canonicalized shadow dir {} must be isolated behind symlinked GREIN_CACHE_DIR {}",
+            canon_shadow_ws.display(),
+            link_cache.display()
+        );
     }
 }

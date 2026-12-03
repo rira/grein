@@ -114,6 +114,8 @@ async fn test_rpc_negative_and_edge_matrix() {
 #[tokio::test]
 async fn test_rpc_unprefixed_aliases_and_optional_null_defaults() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
+    let canon_temp = std::fs::canonicalize(temp.path()).expect("canon temp");
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(&repo).expect("mkdir");
     for args in [
@@ -300,6 +302,11 @@ async fn test_rpc_unprefixed_aliases_and_optional_null_defaults() {
     )
     .unwrap();
     let wt_path = wt_res["result"]["cwd"].as_str().unwrap().to_string();
+    assert!(
+        std::path::Path::new(&wt_path).starts_with(&canon_temp),
+        "worktree {wt_path} must stay isolated inside {}",
+        canon_temp.display()
+    );
 
     let wt_list: Value = serde_json::from_str(
         &dispatch_json_rpc(
@@ -445,6 +452,12 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
         .ensure_thread_worktree(&root3.thread_id)
         .await
         .expect("ensure_thread_worktree");
+    let expected_wt_base = grein_core::paths::worktrees_base_dir();
+    assert!(
+        std::path::Path::new(&wt_cwd).starts_with(&expected_wt_base),
+        "worktree {wt_cwd} must stay inside isolated base {}",
+        expected_wt_base.display()
+    );
     assert!(client.list_worktrees().await.expect("list_worktrees").len() >= 2);
     let _diff = client
         .worktree_diff_preview(&wt_cwd)
@@ -476,6 +489,7 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
 #[tokio::test]
 async fn test_engine_client_both_in_process_and_socket_variants() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(&repo).expect("mkdir");
     for args in [
@@ -572,6 +586,7 @@ done
     );
     exercise_engine_client_methods(&sock_client, &repo_str).await;
     server.abort();
+    let _ = server.await;
 }
 
 #[tokio::test]

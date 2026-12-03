@@ -343,6 +343,8 @@ done
 #[tokio::test]
 async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
+    let canon_temp = std::fs::canonicalize(temp.path()).expect("canon temp");
 
     // 1. Non-git workspace error on ensure_thread_worktree
     let non_git = temp.path().join("plain_dir");
@@ -389,6 +391,12 @@ async fn test_worktree_guards_non_git_legacy_reuse_and_subdir_cleanup() {
         }
     }
     let repo_worktrees_dir = grein_core::paths::worktrees_dir_for_repo(&canonical_repo);
+    assert!(
+        repo_worktrees_dir.starts_with(&canon_temp),
+        "repo_worktrees_dir {} must stay isolated inside {}",
+        repo_worktrees_dir.display(),
+        canon_temp.display()
+    );
     let _wt_cleanup_guard = RemoveDirGuard(repo_worktrees_dir.clone());
     let xdg_wt_dir = repo_worktrees_dir.join(&branch.thread_id);
     std::fs::create_dir_all(&repo_worktrees_dir).expect("mkdir worktrees");

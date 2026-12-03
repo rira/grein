@@ -12,19 +12,58 @@ use super::super::types::{
 };
 use super::{EngineRuntime, InProcessEngine};
 
-fn is_worktree_cwd_with_bases(cwd: &Path, worktrees_base: &Path, shadow_base: &Path) -> bool {
-    if let Some(git_root) = cwd.ancestors().find(|dir| dir.join(".git").exists()) {
-        if git_root.join(".git").is_file() {
-            return true;
+pub(super) fn is_isolated_worktree_path_with_bases(
+    path: &Path,
+    worktrees_base: &Path,
+    shadow_base: &Path,
+) -> bool {
+    let canon_path = std::fs::canonicalize(path).ok();
+    let canon_worktrees = std::fs::canonicalize(worktrees_base).ok();
+    let canon_shadow = std::fs::canonicalize(shadow_base).ok();
+
+    let path_variants = std::iter::once(path).chain(canon_path.as_deref());
+    let worktree_variants = std::iter::once(worktrees_base).chain(canon_worktrees.as_deref());
+    let shadow_variants = std::iter::once(shadow_base).chain(canon_shadow.as_deref());
+
+    for candidate in path_variants {
+        for base in worktree_variants.clone() {
+            if candidate.starts_with(base)
+                || grein_core::paths::extract_worktree_slug_and_subpath_with_base(
+                    &candidate.to_string_lossy(),
+                    Some(base),
+                )
+                .is_some()
+            {
+                return true;
+            }
+        }
+        for base in shadow_variants.clone() {
+            if candidate.starts_with(base) {
+                return true;
+            }
         }
     }
-    cwd.starts_with(worktrees_base)
-        || cwd.starts_with(shadow_base)
-        || grein_core::paths::extract_worktree_slug_and_subpath_with_base(
-            &cwd.to_string_lossy(),
-            Some(worktrees_base),
-        )
-        .is_some()
+    false
+}
+
+pub(super) fn is_isolated_worktree_path(path: &Path) -> bool {
+    is_isolated_worktree_path_with_bases(
+        path,
+        &grein_core::paths::worktrees_base_dir(),
+        &grein_core::paths::shadow_base_dir(),
+    )
+}
+
+fn is_worktree_cwd_with_bases(cwd: &Path, worktrees_base: &Path, shadow_base: &Path) -> bool {
+    let canon_cwd = std::fs::canonicalize(cwd).ok();
+    for candidate in std::iter::once(cwd).chain(canon_cwd.as_deref()) {
+        if let Some(git_root) = candidate.ancestors().find(|dir| dir.join(".git").exists()) {
+            if git_root.join(".git").is_file() {
+                return true;
+            }
+        }
+    }
+    is_isolated_worktree_path_with_bases(cwd, worktrees_base, shadow_base)
 }
 
 fn is_worktree_cwd(cwd: &Path) -> bool {
@@ -683,5 +722,46 @@ mod tests {
 
         let generic_wt = std::path::Path::new("/custom/grein/worktrees/repo-0123456789abcdef/feat-a");
         assert!(is_worktree_cwd_with_bases(generic_wt, &worktrees_base, &shadow_base));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_is_worktree_cwd_detects_canonical_cwd_behind_symlinked_xdg_bases() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let real_root = temp.path().join("real");
+        let real_shadow_ws = real_root.join("cache/grein/shadow/plain-0123456789abcdef");
+        let real_wt_ws = real_root.join("custom-data/worktrees/repo-0123456789abcdef/feat");
+        std::fs::create_dir_all(&real_shadow_ws).expect("mkdir real shadow ws");
+        std::fs::create_dir_all(&real_wt_ws).expect("mkdir real wt ws");
+
+        let link_root = temp.path().join("link");
+        std::os::unix::fs::symlink(&real_root, &link_root).expect("symlink root");
+
+        let symlinked_worktrees_base = link_root.join("custom-data/worktrees");
+        let symlinked_shadow_base = link_root.join("cache/grein/shadow");
+
+        let canon_shadow_ws = std::fs::canonicalize(&real_shadow_ws).expect("canon shadow ws");
+        assert!(
+            is_worktree_cwd_with_bases(
+                &canon_shadow_ws,
+                &symlinked_worktrees_base,
+                &symlinked_shadow_base,
+            ),
+            "canonicalized shadow cwd {} must match symlinked shadow base {}",
+            canon_shadow_ws.display(),
+            symlinked_shadow_base.display()
+        );
+
+        let canon_wt_ws = std::fs::canonicalize(&real_wt_ws).expect("canon wt ws");
+        assert!(
+            is_worktree_cwd_with_bases(
+                &canon_wt_ws,
+                &symlinked_worktrees_base,
+                &symlinked_shadow_base,
+            ),
+            "canonicalized worktree cwd {} must match symlinked worktrees base {}",
+            canon_wt_ws.display(),
+            symlinked_worktrees_base.display()
+        );
     }
 }

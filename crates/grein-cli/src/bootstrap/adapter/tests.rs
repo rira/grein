@@ -601,6 +601,8 @@ async fn test_engine_client_port_hydrates_cached_options_commands_and_config_rpc
 #[tokio::test]
 async fn test_engine_client_port_terminal_and_worktree_methods() {
     let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
+    let canon_temp = std::fs::canonicalize(temp.path()).expect("canon temp");
     let repo_root = temp.path().join("repo");
     std::fs::create_dir_all(&repo_root).expect("mkdir repo");
     let run_git = |args: &[&str]| {
@@ -636,6 +638,11 @@ async fn test_engine_client_port_terminal_and_worktree_methods() {
         .ensure_thread_worktree(&branch.id)
         .await
         .expect("ensure_thread_worktree");
+    assert!(
+        std::path::Path::new(&wt_path).starts_with(&canon_temp),
+        "worktree {wt_path} must stay isolated inside {}",
+        canon_temp.display()
+    );
     assert!(std::path::Path::new(&wt_path).join(".git").exists());
 
     let term = port
