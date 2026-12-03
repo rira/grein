@@ -1201,3 +1201,79 @@ fn test_imports_and_patch_parsers_strip_leading_utf8_bom() {
         Some("tokyo-night".to_string())
     );
 }
+
+#[test]
+fn test_set_theme_color_override_set_overwrite_reset_and_validation() {
+    let store = UserPrefsStore::in_memory().expect("in_memory store");
+    store.set_theme("nord").expect("set initial theme");
+    store
+        .set_theme_color_override("  accent  ", Some("  #88c0d0  "))
+        .expect("set accent override");
+    store
+        .set_theme_color_override("bg", Some("#2e3440"))
+        .expect("set sibling override");
+
+    assert_eq!(store.theme().expect("read theme"), Some("nord".to_string()));
+    assert_eq!(
+        store.theme_prefs().expect("read theme_prefs"),
+        BTreeMap::from([
+            ("accent".to_string(), "#88c0d0".to_string()),
+            ("bg".to_string(), "#2e3440".to_string()),
+            ("name".to_string(), "nord".to_string()),
+        ])
+    );
+
+    store
+        .set_theme_color_override("accent", Some("#5e81ac"))
+        .expect("overwrite accent override");
+    assert_eq!(
+        store.theme_prefs().expect("read theme_prefs after overwrite"),
+        BTreeMap::from([
+            ("accent".to_string(), "#5e81ac".to_string()),
+            ("bg".to_string(), "#2e3440".to_string()),
+            ("name".to_string(), "nord".to_string()),
+        ])
+    );
+
+    store
+        .set_theme_color_override(" accent ", None)
+        .expect("reset accent override");
+    assert_eq!(
+        store.theme_prefs().expect("read theme_prefs after reset"),
+        BTreeMap::from([
+            ("bg".to_string(), "#2e3440".to_string()),
+            ("name".to_string(), "nord".to_string()),
+        ])
+    );
+
+    store
+        .set_theme_color_override("missing_token", None)
+        .expect("resetting missing token is idempotent");
+
+    for invalid_token in ["", "   ", "name", "NAME", " name "] {
+        let err_set = store
+            .set_theme_color_override(invalid_token, Some("#ffffff"))
+            .expect_err("invalid token on set must fail");
+        assert!(matches!(err_set, CoreError::SyncError(_)));
+
+        let err_reset = store
+            .set_theme_color_override(invalid_token, None)
+            .expect_err("invalid token on reset must fail");
+        assert!(matches!(err_reset, CoreError::SyncError(_)));
+    }
+
+    for empty_val in ["", "   "] {
+        let err = store
+            .set_theme_color_override("accent", Some(empty_val))
+            .expect_err("empty override value must fail");
+        assert!(matches!(err, CoreError::SyncError(_)));
+    }
+
+    assert_eq!(
+        store.theme_prefs().expect("theme_prefs unchanged after errors"),
+        BTreeMap::from([
+            ("bg".to_string(), "#2e3440".to_string()),
+            ("name".to_string(), "nord".to_string()),
+        ])
+    );
+}

@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use grein_core::error::Result as CoreResult;
 use grein_core::port::outbound::PreferenceRepository;
 use grein_core::prefs::{
-    default_prefs_db_path, ImportReport, SettingsFormat, SettingsPatch, SettingsSnapshot,
-    UserPrefsStore,
+    default_prefs_db_path, validate_theme_color_override, ImportReport, SettingsFormat,
+    SettingsPatch, SettingsSnapshot, UserPrefsStore,
 };
 
 pub use tui_to_engine::{EngineClientPort, InitialSessionMode};
@@ -166,6 +166,23 @@ impl PreferenceRepository for LazyPrefsRepository {
     fn set_theme_pref(&self, key: &str, value: &str) -> CoreResult<()> {
         if let Some(store) = self.store_for_write()? {
             store.set_theme_pref(key, value)?;
+        }
+        Ok(())
+    }
+
+    fn set_theme_color_override(&self, token: &str, value: Option<&str>) -> CoreResult<()> {
+        let (normalized_token, normalized_value) = validate_theme_color_override(token, value)?;
+        match normalized_value {
+            Some(trimmed) => {
+                if let Some(store) = self.store_for_write()? {
+                    store.set_theme_color_override(normalized_token, Some(trimmed))?;
+                }
+            }
+            None => {
+                if let Some(store) = self.store_if_exists()? {
+                    store.set_theme_color_override(normalized_token, None)?;
+                }
+            }
         }
         Ok(())
     }

@@ -714,6 +714,13 @@ where
         Ok(())
     }
 
+    async fn save_theme_color_override(&self, token: &str, value: Option<&str>) -> io::Result<()> {
+        self.prefs
+            .set_theme_color_override(token, value)
+            .map_err(to_io)?;
+        Ok(())
+    }
+
     async fn save_keybinding_preference(&self, action: &str, binding: &str) -> io::Result<()> {
         self.prefs.set_keybinding(action, binding).map_err(to_io)?;
         Ok(())

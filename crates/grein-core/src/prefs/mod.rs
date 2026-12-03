@@ -9,7 +9,10 @@ use crate::error::{CoreError, Result};
 use crate::port::outbound::SettingsCodec;
 
 pub use json::JsonSettingsCodec;
-pub use store::{default_prefs_db_path, resolve_prefs_db_path_from_env, UserPrefsStore};
+pub use store::{
+    default_prefs_db_path, resolve_prefs_db_path_from_env, validate_theme_color_override,
+    UserPrefsStore,
+};
 pub use toml::TomlSettingsCodec;
 
 pub(super) const THEME_NAMESPACE: &str = "theme";

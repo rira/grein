@@ -934,3 +934,53 @@ async fn test_engine_client_port_send_turn_cancellation_decrements_in_flight_and
         TuiEngineEvent::Error { ref message } if message == "after cancel"
     ));
 }
+
+#[tokio::test]
+async fn test_engine_client_port_save_theme_color_override_persists_and_resets() {
+    use super::{InitialSessionMode, LazyPrefsRepository};
+    use grein_core::port::outbound::PreferenceRepository;
+    use grein_core::UserPrefsStore;
+    use std::collections::BTreeMap;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let db = temp.path().join("session.db");
+    let engine = InProcessEngine::open_with_config(&db, temp.path().to_path_buf(), None).expect("open");
+    let prefs = Arc::new(UserPrefsStore::in_memory().expect("in_memory prefs"));
+    let port = EngineClientPort::new_with_mode_and_prefs(
+        engine,
+        InitialSessionMode::Agent,
+        Arc::clone(&prefs) as Arc<dyn PreferenceRepository>,
+    );
+
+    port.save_theme_preference("nord").await.expect("save theme");
+    port.save_theme_color_override("accent", Some("#88c0d0")).await.expect("save accent");
+    port.save_theme_color_override("bg", Some("#2e3440")).await.expect("save bg");
+
+    let snap = port.load_preferences().await.expect("load_preferences");
+    assert_eq!(snap.theme.as_deref(), Some("nord"));
+    assert_eq!(
+        snap.theme_overrides,
+        BTreeMap::from([
+            ("accent".into(), "#88c0d0".into()),
+            ("bg".into(), "#2e3440".into()),
+            ("name".into(), "nord".into()),
+        ])
+    );
+
+    port.save_theme_color_override("accent", Some("#5e81ac")).await.expect("overwrite accent");
+    port.save_theme_color_override("bg", None).await.expect("reset bg");
+    assert_eq!(
+        prefs.theme_prefs().expect("prefs theme_prefs"),
+        BTreeMap::from([("accent".into(), "#5e81ac".into()), ("name".into(), "nord".into())])
+    );
+    assert!(port.save_theme_color_override("name", Some("#ffffff")).await.is_err());
+
+    let none_engine = InProcessEngine::open_with_config(&db, temp.path().to_path_buf(), None).expect("open 2");
+    let none_port = EngineClientPort::new_with_mode_and_prefs(
+        none_engine,
+        InitialSessionMode::Agent,
+        Arc::new(LazyPrefsRepository::for_path(None)),
+    );
+    none_port.save_theme_color_override("accent", Some("#88c0d0")).await.expect("None path set");
+    none_port.save_theme_color_override("accent", None).await.expect("None path reset");
+}

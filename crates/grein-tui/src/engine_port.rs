@@ -15,6 +15,13 @@ pub use grein_core::port::dto::{
 pub trait PreferencesPort: Send + Sync {
     async fn load_preferences(&self) -> io::Result<UserPreferencesSnapshot>;
     async fn save_theme_preference(&self, theme: &str) -> io::Result<()>;
+    async fn save_theme_color_override(
+        &self,
+        _token: &str,
+        _value: Option<&str>,
+    ) -> io::Result<()> {
+        Ok(())
+    }
     async fn save_keybinding_preference(&self, action: &str, binding: &str) -> io::Result<()>;
     async fn remove_keybinding_preference(&self, action: &str) -> io::Result<()>;
     async fn save_ui_pref(&self, key: &str, value: &str) -> io::Result<()>;
@@ -214,6 +221,14 @@ pub trait TuiEnginePort: Send + Sync {
         Ok(())
     }
 
+    async fn save_theme_color_override(
+        &self,
+        _token: &str,
+        _value: Option<&str>,
+    ) -> io::Result<()> {
+        Ok(())
+    }
+
     async fn save_keybinding_preference(&self, _action: &str, _binding: &str) -> io::Result<()> {
         Ok(())
     }
@@ -337,6 +352,12 @@ mod tests {
             UserPreferencesSnapshot::default()
         );
         port.save_theme_preference("nord").await.unwrap();
+        port.save_theme_color_override("accent", Some("#88c0d0"))
+            .await
+            .unwrap();
+        port.save_theme_color_override("accent", None)
+            .await
+            .unwrap();
         port.save_keybinding_preference("quit", "q").await.unwrap();
         port.remove_keybinding_preference("quit").await.unwrap();
         port.save_ui_pref("sidebar_mode", "fixed").await.unwrap();

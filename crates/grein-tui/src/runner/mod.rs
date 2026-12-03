@@ -50,6 +50,14 @@ impl PreferencesPort for EnginePreferencesBridge {
         self.0.save_theme_preference(theme).await
     }
 
+    async fn save_theme_color_override(
+        &self,
+        token: &str,
+        value: Option<&str>,
+    ) -> io::Result<()> {
+        self.0.save_theme_color_override(token, value).await
+    }
+
     async fn save_keybinding_preference(&self, action: &str, binding: &str) -> io::Result<()> {
         self.0.save_keybinding_preference(action, binding).await
     }

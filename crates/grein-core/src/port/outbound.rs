@@ -92,6 +92,7 @@ pub trait PreferenceRepository: Send + Sync {
     fn set_theme(&self, name: &str) -> Result<()>;
     fn theme_prefs(&self) -> Result<BTreeMap<String, String>>;
     fn set_theme_pref(&self, key: &str, value: &str) -> Result<()>;
+    fn set_theme_color_override(&self, token: &str, value: Option<&str>) -> Result<()>;
     fn clear_theme_prefs(&self) -> Result<usize>;
 
     fn ui_prefs(&self) -> Result<BTreeMap<String, String>>;

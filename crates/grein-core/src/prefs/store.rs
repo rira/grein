@@ -47,6 +47,36 @@ pub fn default_prefs_db_path() -> Option<PathBuf> {
     )
 }
 
+pub fn validate_theme_color_override<'a>(
+    token: &'a str,
+    value: Option<&'a str>,
+) -> Result<(&'a str, Option<&'a str>)> {
+    let normalized_token = token.trim();
+    if normalized_token.is_empty() {
+        return Err(CoreError::SyncError(
+            "theme color override token cannot be empty".to_string(),
+        ));
+    }
+    if normalized_token.eq_ignore_ascii_case(THEME_NAME_KEY) {
+        return Err(CoreError::SyncError(
+            "theme color override token cannot be 'name'".to_string(),
+        ));
+    }
+    let normalized_value = match value {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(CoreError::SyncError(format!(
+                    "theme color override value for '{normalized_token}' cannot be empty"
+                )));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+    Ok((normalized_token, normalized_value))
+}
+
 #[derive(Debug)]
 pub struct UserPrefsStore {
     conn: Mutex<rusqlite::Connection>,
@@ -186,6 +216,17 @@ impl UserPrefsStore {
 
     pub fn set_theme_pref(&self, key: &str, value: &str) -> Result<()> {
         self.set(THEME_NAMESPACE, key, value)
+    }
+
+    pub fn set_theme_color_override(&self, token: &str, value: Option<&str>) -> Result<()> {
+        let (normalized_token, normalized_value) = validate_theme_color_override(token, value)?;
+        match normalized_value {
+            Some(trimmed_value) => self.set(THEME_NAMESPACE, normalized_token, trimmed_value),
+            None => {
+                let _ = self.delete(THEME_NAMESPACE, normalized_token)?;
+                Ok(())
+            }
+        }
     }
 
     pub fn clear_theme_prefs(&self) -> Result<usize> {
@@ -403,6 +444,10 @@ impl PreferenceRepository for UserPrefsStore {
 
     fn set_theme_pref(&self, key: &str, value: &str) -> Result<()> {
         UserPrefsStore::set_theme_pref(self, key, value)
+    }
+
+    fn set_theme_color_override(&self, token: &str, value: Option<&str>) -> Result<()> {
+        UserPrefsStore::set_theme_color_override(self, token, value)
     }
 
     fn clear_theme_prefs(&self) -> Result<usize> {
