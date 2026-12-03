@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use grein_core::port::dto::PtyScreenSnapshot;
@@ -10,7 +10,38 @@ use grein_workspace::port::{
     ShadowCopyIsolator, ShellExecutorPort, TerminalPtyHandle, UnixPtySpawner,
     WorkspaceIsolationPort,
 };
+use grein_workspace::shadow::SHADOW_META_FILE;
 use tempfile::{tempdir, TempDir};
+
+static ENV_MUTEX: Mutex<()> = Mutex::new(());
+
+struct EnvVarGuard {
+    key: &'static str,
+    prev: Option<std::ffi::OsString>,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl EnvVarGuard {
+    fn set(key: &'static str, val: &std::path::Path) -> Self {
+        let lock = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os(key);
+        std::env::set_var(key, val);
+        Self {
+            key,
+            prev,
+            _lock: lock,
+        }
+    }
+}
+
+impl Drop for EnvVarGuard {
+    fn drop(&mut self) {
+        match self.prev.take() {
+            Some(v) => std::env::set_var(self.key, v),
+            None => std::env::remove_var(self.key),
+        }
+    }
+}
 
 fn init_git_repo() -> TempDir {
     let temp = TempDir::new().expect("tempdir");
@@ -58,12 +89,18 @@ fn git_worktree_driver_and_inspector_ports_operate_via_trait_objects() {
     assert!(files.contains(&"README.md".to_string()));
     assert!(files.contains(&"untracked.txt".to_string()));
 
+    let xdg_data = tempdir().expect("xdg data tempdir");
+    let _env_guard = EnvVarGuard::set("GREIN_DATA_DIR", xdg_data.path());
+
     let isolation: Arc<dyn WorkspaceIsolationPort> = Arc::new(GitWorktreeDriver::new());
     let wt_path = isolation
         .open_thread_worktree(repo.path(), "thread-port-1", None)
         .expect("open thread worktree");
     assert!(wt_path.is_dir());
-    assert!(wt_path.starts_with(repo_canon.join(".grein").join("worktrees")));
+    let expected_wt_base = grein_core::paths::worktrees_dir_for_repo(&repo_canon);
+    let expected_wt_base = fs::canonicalize(&expected_wt_base).unwrap_or(expected_wt_base);
+    assert!(wt_path.starts_with(&expected_wt_base));
+    assert!(!repo_canon.join(".grein").exists());
     assert_eq!(
         inspector.resolve_primary_repo_root(&wt_path),
         Some(repo_canon.clone())
@@ -109,6 +146,9 @@ fn git_worktree_driver_and_inspector_ports_operate_via_trait_objects() {
 
 #[test]
 fn shadow_copy_isolator_implements_workspace_isolation_port_for_non_git_dirs() {
+    let xdg_cache = tempdir().expect("xdg cache tempdir");
+    let _env_guard = EnvVarGuard::set("GREIN_CACHE_DIR", xdg_cache.path());
+
     let dir = tempdir().expect("tempdir");
     let root = fs::canonicalize(dir.path()).expect("canon root");
     fs::write(root.join("notes.txt"), "v1\n").expect("write notes");
@@ -118,6 +158,12 @@ fn shadow_copy_isolator_implements_workspace_isolation_port_for_non_git_dirs() {
         .open_thread_worktree(&root, "thread-shadow-1", None)
         .expect("open shadow");
     assert!(shadow_dir.is_dir());
+    let expected_shadow_base = grein_core::paths::shadow_dir_for_workspace(&root);
+    let expected_shadow_base_canon =
+        fs::canonicalize(&expected_shadow_base).unwrap_or(expected_shadow_base.clone());
+    assert!(shadow_dir.starts_with(&expected_shadow_base_canon));
+    assert!(expected_shadow_base.join(SHADOW_META_FILE).is_file());
+    assert!(!root.join(".grein").exists());
     assert_eq!(
         fs::read_to_string(shadow_dir.join("notes.txt")).expect("read shadow notes"),
         "v1\n"
@@ -156,6 +202,7 @@ fn shadow_copy_isolator_implements_workspace_isolation_port_for_non_git_dirs() {
 
     let pruned = isolator.prune_worktrees(&root).expect("prune shadow");
     assert!(pruned.contains("clean"));
+    assert!(!expected_shadow_base.exists());
 }
 
 #[test]

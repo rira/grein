@@ -1,7 +1,38 @@
 use grein_workspace::diff::compute_directory_diff;
-use grein_workspace::shadow::{detect_git_environment, ShadowSnapshot};
+use grein_workspace::shadow::{detect_git_environment, ShadowSnapshot, SHADOW_META_FILE};
 use std::fs;
+use std::sync::{Mutex, MutexGuard};
 use tempfile::tempdir;
+
+static ENV_MUTEX: Mutex<()> = Mutex::new(());
+
+struct EnvVarGuard {
+    key: &'static str,
+    prev: Option<std::ffi::OsString>,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl EnvVarGuard {
+    fn set(key: &'static str, val: &std::path::Path) -> Self {
+        let lock = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os(key);
+        std::env::set_var(key, val);
+        Self {
+            key,
+            prev,
+            _lock: lock,
+        }
+    }
+}
+
+impl Drop for EnvVarGuard {
+    fn drop(&mut self) {
+        match self.prev.take() {
+            Some(v) => std::env::set_var(self.key, v),
+            None => std::env::remove_var(self.key),
+        }
+    }
+}
 
 #[test]
 fn test_fallback_detection_in_non_git_directory() {
@@ -24,13 +55,22 @@ fn test_shadow_snapshot_lifecycle_and_creation() {
     let file_a = primary_dir.join("file_a.txt");
     fs::write(&file_a, "initial content\n").expect("failed to write file_a");
 
+    let shadow_base = temp.path().join("shadow_base");
     let thread_id = "thread-12345";
-    let shadow =
-        ShadowSnapshot::create(&primary_dir, thread_id).expect("failed to create shadow snapshot");
+    let shadow = ShadowSnapshot::create_in_base(&primary_dir, &shadow_base, thread_id)
+        .expect("failed to create shadow snapshot");
 
-    let expected_shadow_path = primary_dir.join(".grein/shadow").join(thread_id);
+    let expected_shadow_path = shadow_base.join(thread_id);
     assert_eq!(shadow.shadow_path(), expected_shadow_path.as_path());
     assert!(shadow.shadow_path().exists(), "shadow path must exist");
+    assert!(
+        shadow_base.join(SHADOW_META_FILE).is_file(),
+        "shadow metadata file must exist"
+    );
+    assert!(
+        !primary_dir.join(".grein").exists(),
+        "primary dir must not contain .grein"
+    );
 
     let shadow_file_a = shadow.shadow_path().join("file_a.txt");
     assert!(shadow_file_a.exists(), "shadow file_a must exist");
@@ -55,9 +95,10 @@ fn test_diff_generation_against_primary() {
     let file_a = primary_dir.join("hello.rs");
     fs::write(&file_a, "fn main() {\n    println!(\"hello\");\n}\n").expect("failed to write file");
 
+    let shadow_base = temp.path().join("shadow_base");
     let thread_id = "thread-diff-test";
-    let shadow =
-        ShadowSnapshot::create(&primary_dir, thread_id).expect("failed to create shadow snapshot");
+    let shadow = ShadowSnapshot::create_in_base(&primary_dir, &shadow_base, thread_id)
+        .expect("failed to create shadow snapshot");
 
     let shadow_file_a = shadow.shadow_path().join("hello.rs");
     fs::write(
@@ -94,9 +135,10 @@ fn test_merge_back_to_primary() {
     let file_to_update = primary_dir.join("config.toml");
     fs::write(&file_to_update, "version = 1\n").expect("failed to write config");
 
+    let shadow_base = temp.path().join("shadow_base");
     let thread_id = "thread-merge-test";
-    let shadow =
-        ShadowSnapshot::create(&primary_dir, thread_id).expect("failed to create shadow snapshot");
+    let shadow = ShadowSnapshot::create_in_base(&primary_dir, &shadow_base, thread_id)
+        .expect("failed to create shadow snapshot");
 
     let shadow_file_update = shadow.shadow_path().join("config.toml");
     fs::write(&shadow_file_update, "version = 2\nenabled = true\n")
@@ -128,10 +170,13 @@ fn test_merge_back_to_primary() {
 }
 
 #[test]
-fn test_merge_back_removes_deleted_files_and_preserves_grein() {
+fn test_merge_back_removes_deleted_files_and_preserves_metadata_and_git() {
     let temp = tempdir().expect("failed to create temp dir");
     let primary_dir = temp.path().join("primary");
+    let shadow_base = temp.path().join("shadow_base");
     fs::create_dir_all(primary_dir.join("nested/deep")).expect("failed to create nested dirs");
+    fs::create_dir_all(primary_dir.join(".git")).expect("failed to create .git dir");
+    fs::write(primary_dir.join(".git/HEAD"), "ref: refs/heads/main\n").expect("write .git/HEAD");
 
     let keep_file = primary_dir.join("keep.txt");
     let doomed_file = primary_dir.join("doomed.txt");
@@ -140,8 +185,13 @@ fn test_merge_back_removes_deleted_files_and_preserves_grein() {
     fs::write(&doomed_file, "doomed\n").expect("failed to write doomed");
     fs::write(&nested_file, "nested\n").expect("failed to write nested");
 
-    let shadow = ShadowSnapshot::create(&primary_dir, "thread-delete-test")
+    let shadow = ShadowSnapshot::create_in_base(&primary_dir, &shadow_base, "thread-delete-test")
         .expect("failed to create shadow snapshot");
+
+    assert!(
+        !shadow.shadow_path().join(".git").exists(),
+        ".git must not be copied to shadow"
+    );
 
     fs::remove_file(shadow.shadow_path().join("doomed.txt")).expect("failed to delete shadow file");
     fs::remove_file(shadow.shadow_path().join("nested/deep/gone.txt"))
@@ -159,8 +209,16 @@ fn test_merge_back_removes_deleted_files_and_preserves_grein() {
     );
     assert!(keep_file.exists(), "untouched file must remain");
     assert!(
-        primary_dir.join(".grein").exists(),
-        ".grein must be preserved"
+        primary_dir.join(".git/HEAD").exists(),
+        ".git must be preserved"
+    );
+    assert!(
+        shadow_base.join(SHADOW_META_FILE).is_file(),
+        "shadow metadata file must be preserved"
+    );
+    assert!(
+        !primary_dir.join(".grein").exists(),
+        "primary dir must not contain .grein"
     );
 
     shadow.cleanup().expect("failed to cleanup shadow snapshot");
@@ -175,8 +233,10 @@ fn test_shadow_edit_does_not_mutate_primary_before_merge_back() {
     let primary_file = primary_dir.join("data.txt");
     fs::write(&primary_file, "original\n").expect("failed to write primary file");
 
-    let shadow = ShadowSnapshot::create(&primary_dir, "thread-isolation-test")
-        .expect("failed to create shadow snapshot");
+    let shadow_base = temp.path().join("shadow_base");
+    let shadow =
+        ShadowSnapshot::create_in_base(&primary_dir, &shadow_base, "thread-isolation-test")
+            .expect("failed to create shadow snapshot");
 
     fs::write(shadow.shadow_path().join("data.txt"), "edited\n")
         .expect("failed to edit shadow file");
@@ -201,7 +261,8 @@ fn test_compute_directory_diff_handles_binary_files() {
     fs::write(primary_dir.join("same.bin"), [0xc3_u8, 0x28, 0x00])
         .expect("failed to write primary same binary");
 
-    let shadow = ShadowSnapshot::create(&primary_dir, "thread-binary-test")
+    let shadow_base = temp.path().join("shadow_base");
+    let shadow = ShadowSnapshot::create_in_base(&primary_dir, &shadow_base, "thread-binary-test")
         .expect("failed to create shadow snapshot");
 
     fs::write(
@@ -223,4 +284,86 @@ fn test_compute_directory_diff_handles_binary_files() {
     );
 
     shadow.cleanup().expect("failed to cleanup shadow snapshot");
+}
+
+#[test]
+fn test_shadow_create_in_base_nested_inside_primary_terminates_without_recursion() {
+    let temp = tempdir().expect("failed to create temp dir");
+    let primary_dir = temp.path().join("home-sim");
+    fs::create_dir_all(primary_dir.join("docs")).expect("create primary");
+    fs::write(primary_dir.join("root.txt"), "root\n").expect("write root");
+    fs::write(primary_dir.join("docs/guide.md"), "guide\n").expect("write guide");
+
+    let shadow_base = primary_dir.join(".cache/grein/shadow/home-sim-key");
+    let shadow = ShadowSnapshot::create_in_base(&primary_dir, &shadow_base, "thread-home")
+        .expect("nested shadow creation must terminate without infinite recursion");
+
+    assert_eq!(
+        fs::read_to_string(shadow.shadow_path().join("root.txt")).expect("read root"),
+        "root\n"
+    );
+    assert_eq!(
+        fs::read_to_string(shadow.shadow_path().join("docs/guide.md")).expect("read guide"),
+        "guide\n"
+    );
+    assert!(
+        !shadow
+            .shadow_path()
+            .join(".cache/grein/shadow/home-sim-key")
+            .exists(),
+        "shadow must not recurse into shadow_base"
+    );
+
+    let meta_raw =
+        fs::read_to_string(shadow_base.join(SHADOW_META_FILE)).expect("read shadow metadata");
+    let meta_json: serde_json::Value =
+        serde_json::from_str(&meta_raw).expect("parse shadow metadata json");
+    let expected_primary = fs::canonicalize(&primary_dir).expect("canon primary");
+    assert_eq!(
+        meta_json.get("primary_root").and_then(|v| v.as_str()),
+        Some(expected_primary.to_string_lossy().as_ref())
+    );
+
+    fs::write(shadow.shadow_path().join("root.txt"), "edited\n").expect("edit shadow");
+    shadow.merge_back().expect("merge back");
+    assert_eq!(
+        fs::read_to_string(primary_dir.join("root.txt")).expect("read primary"),
+        "edited\n"
+    );
+    assert!(
+        shadow_base.join(SHADOW_META_FILE).is_file(),
+        "merge_back must preserve shadow_base metadata"
+    );
+
+    shadow.cleanup().expect("cleanup shadow");
+}
+
+#[test]
+fn test_shadow_create_via_xdg_cache_inside_primary_skips_cache_base_dir() {
+    let temp = tempdir().expect("failed to create temp dir");
+    let primary_dir = temp.path().join("home-xdg");
+    fs::create_dir_all(primary_dir.join("notes")).expect("create primary");
+    fs::write(primary_dir.join("notes/todo.txt"), "todo\n").expect("write todo");
+
+    let xdg_cache = primary_dir.join(".cache/grein");
+    let _env_guard = EnvVarGuard::set("GREIN_CACHE_DIR", &xdg_cache);
+
+    let shadow = ShadowSnapshot::create(&primary_dir, "thread-xdg-home")
+        .expect("create via XDG cache dir inside primary");
+
+    let primary_canon = fs::canonicalize(&primary_dir).expect("canon primary");
+    let expected_shadow_base = grein_core::paths::shadow_dir_for_workspace(&primary_canon);
+    assert_eq!(shadow.shadow_path(), expected_shadow_base.join("thread-xdg-home").as_path());
+    assert!(
+        !shadow.shadow_path().join(".cache/grein").exists(),
+        "cache_base_dir must be excluded from shadow copy"
+    );
+    assert_eq!(
+        fs::read_to_string(shadow.shadow_path().join("notes/todo.txt")).expect("read shadow todo"),
+        "todo\n"
+    );
+
+    shadow.merge_back().expect("merge_back preserves xdg cache");
+    assert!(expected_shadow_base.join(SHADOW_META_FILE).is_file());
+    shadow.cleanup().expect("cleanup shadow");
 }

@@ -48,8 +48,9 @@ fn allocator_teardown_keep_discard_dirty_autoprune_and_exclude_newline() {
     let exclude_path = repo_dir.path().join(".git").join("info").join("exclude");
     fs::write(&exclude_path, "*.log").expect("write exclude without trailing newline");
 
+    let wt_base = tempdir().expect("wt_base");
     let repo = GitRepository::discover(repo_dir.path().join(".")).expect("discover");
-    let allocator = WorktreeAllocator::new(repo);
+    let allocator = WorktreeAllocator::with_worktrees_base(repo, wt_base.path().to_path_buf());
 
     let tid_shared = ThreadId::new("shared-prune");
     assert_eq!(tid_shared.as_str(), "shared-prune");
@@ -58,9 +59,10 @@ fn allocator_teardown_keep_discard_dirty_autoprune_and_exclude_newline() {
         .open_session(tid_shared)
         .expect("open shared");
     assert_eq!(shared_session.branch_name(), "worktree-shared-prune");
-    assert!(shared_session
-        .worktree_dir()
-        .ends_with(".grein/worktrees/shared-prune"));
+    assert_eq!(
+        shared_session.worktree_dir(),
+        wt_base.path().join("shared-prune").as_path()
+    );
     assert_eq!(
         shared_session
             .close(TeardownAction::AutoPruneClean)
@@ -86,7 +88,8 @@ fn allocator_teardown_keep_discard_dirty_autoprune_and_exclude_newline() {
     assert_eq!(dirty_session.mode(), WorktreeMode::IsolatedWorktree);
 
     let exclude_after = fs::read_to_string(&exclude_path).expect("read exclude");
-    assert_eq!(exclude_after, "*.log\n.grein/\n");
+    assert_eq!(exclude_after, "*.log");
+    assert!(!repo_dir.path().join(".grein").exists());
 
     let empty_commit_err = dirty_session
         .commit("nothing to commit")
@@ -174,13 +177,16 @@ fn diff_added_deleted_non_nul_invalid_utf8_and_shadow_recreate() {
             .expect("missing dirs yield empty diff");
     assert!(missing_diff.is_empty());
 
-    let s1 = ShadowSnapshot::create(&primary, "recreate-tid").expect("create shadow 1");
+    let shadow_base = temp.path().join("shadow_base");
+    let s1 = ShadowSnapshot::create_in_base(&primary, &shadow_base, "recreate-tid")
+        .expect("create shadow 1");
     assert_eq!(s1.primary_path(), primary.as_path());
     let stale_file = s1.shadow_path().join("stale.txt");
     fs::write(&stale_file, "stale").expect("write stale");
     assert!(stale_file.exists());
 
-    let s2 = ShadowSnapshot::create(&primary, "recreate-tid").expect("recreate shadow 2");
+    let s2 = ShadowSnapshot::create_in_base(&primary, &shadow_base, "recreate-tid")
+        .expect("recreate shadow 2");
     assert!(!stale_file.exists());
     assert!(s2.shadow_path().join("deleted.txt").exists());
     s2.cleanup().expect("cleanup 1");

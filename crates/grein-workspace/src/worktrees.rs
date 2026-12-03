@@ -102,6 +102,13 @@ pub fn sanitize_worktree_dir_slug(branch: &str) -> String {
 }
 
 pub fn list_repo_worktrees(repo_hint: &Path) -> Vec<DiscoveredWorktree> {
+    list_repo_worktrees_with_base(repo_hint, None)
+}
+
+pub fn list_repo_worktrees_with_base(
+    repo_hint: &Path,
+    worktrees_dir_override: Option<&Path>,
+) -> Vec<DiscoveredWorktree> {
     let Some(stdout) = run_git_readonly(repo_hint, &["worktree", "list", "--porcelain"]) else {
         return Vec::new();
     };
@@ -114,7 +121,11 @@ pub fn list_repo_worktrees(repo_hint: &Path) -> Vec<DiscoveredWorktree> {
         return Vec::new();
     };
     let repo_name = path_basename(&repo_root);
-    let grein_worktrees_dir = repo_root.join(".grein").join("worktrees");
+    let raw_grein_worktrees_dir = worktrees_dir_override
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| grein_core::paths::worktrees_dir_for_repo(&repo_root));
+    let grein_worktrees_dir =
+        fs::canonicalize(&raw_grein_worktrees_dir).unwrap_or(raw_grein_worktrees_dir);
 
     let mut worktrees = Vec::with_capacity(blocks.len());
     for (idx, block) in blocks.into_iter().enumerate() {

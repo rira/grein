@@ -62,12 +62,15 @@ fn test_nested_subdirectory_detected_as_git_repository() {
 }
 
 #[test]
-fn test_grein_directory_excluded_from_commits() {
+fn test_worktrees_allocated_out_of_tree_without_mutating_exclude() {
     let temp_repo = init_test_git_repo();
     let repo_root = temp_repo.path();
+    let wt_base = TempDir::new().expect("failed to create wt base");
+    let exclude_path = repo_root.join(".git").join("info").join("exclude");
+    let exclude_before = fs::read_to_string(&exclude_path).unwrap_or_default();
 
     let git_repo = GitRepository::discover(repo_root).expect("should discover git root");
-    let allocator = WorktreeAllocator::new(git_repo);
+    let allocator = WorktreeAllocator::with_worktrees_base(git_repo, wt_base.path().to_path_buf());
     let mut session = allocator
         .open_session(ThreadId::from("exclude-thread-1"))
         .expect("should open session");
@@ -76,8 +79,11 @@ fn test_grein_directory_excluded_from_commits() {
         .expect("should allocate worktree");
 
     let worktree_dir = session.working_directory().to_path_buf();
-    fs::create_dir_all(worktree_dir.join(".grein")).expect("create .grein in worktree");
-    fs::write(worktree_dir.join(".grein").join("state.json"), "{}\n").expect("write .grein file");
+    assert!(
+        worktree_dir.starts_with(wt_base.path()),
+        "worktree must live under custom base: {}",
+        worktree_dir.display()
+    );
     fs::write(worktree_dir.join("new_file.rs"), "// new\n").expect("write new file");
 
     session
@@ -87,16 +93,19 @@ fn test_grein_directory_excluded_from_commits() {
     let files = git_output(&worktree_dir, &["show", "--name-only", "--format=", "HEAD"]);
     assert!(files.contains("new_file.rs"), "files: {files}");
     assert!(
-        !files.contains(".grein"),
-        ".grein must not be committed, got: {files}"
+        !repo_root.join(".grein").exists(),
+        "repo root must not contain .grein"
+    );
+    assert!(
+        !worktree_dir.join(".grein").exists(),
+        "worktree must not contain .grein"
     );
 
-    let exclude = fs::read_to_string(repo_root.join(".git").join("info").join("exclude"))
-        .expect("read exclude file");
-    assert_eq!(
-        exclude.lines().filter(|l| l.trim() == ".grein/").count(),
-        1,
-        "exclude must contain .grein/ exactly once"
+    let exclude_after = fs::read_to_string(&exclude_path).unwrap_or_default();
+    assert_eq!(exclude_after, exclude_before);
+    assert!(
+        !exclude_after.contains(".grein"),
+        "exclude must not be mutated with .grein/"
     );
 }
 
@@ -105,8 +114,9 @@ fn test_close_merge_propagates_conflict() {
     let temp_repo = init_test_git_repo();
     let repo_root = temp_repo.path();
 
+    let wt_base = TempDir::new().expect("failed to create wt base");
     let git_repo = GitRepository::discover(repo_root).expect("should discover git root");
-    let allocator = WorktreeAllocator::new(git_repo);
+    let allocator = WorktreeAllocator::with_worktrees_base(git_repo, wt_base.path().to_path_buf());
     let mut session = allocator
         .open_session(ThreadId::from("merge-conflict-close"))
         .expect("should open session");
@@ -151,8 +161,9 @@ fn test_close_merge_success_cleans_up_worktree() {
     let temp_repo = init_test_git_repo();
     let repo_root = temp_repo.path();
 
+    let wt_base = TempDir::new().expect("failed to create wt base");
     let git_repo = GitRepository::discover(repo_root).expect("should discover git root");
-    let allocator = WorktreeAllocator::new(git_repo);
+    let allocator = WorktreeAllocator::with_worktrees_base(git_repo, wt_base.path().to_path_buf());
     let mut session = allocator
         .open_session(ThreadId::from("merge-success-close"))
         .expect("should open session");
@@ -186,8 +197,9 @@ fn test_shared_read_transition_to_lazy_allocation() {
     let temp_repo = init_test_git_repo();
     let repo_root = temp_repo.path();
 
+    let wt_base = TempDir::new().expect("failed to create wt base");
     let git_repo = GitRepository::discover(repo_root).expect("should discover git root");
-    let allocator = WorktreeAllocator::new(git_repo);
+    let allocator = WorktreeAllocator::with_worktrees_base(git_repo, wt_base.path().to_path_buf());
 
     let thread_id = ThreadId::from("thread-42");
     let mut session = allocator
@@ -195,7 +207,7 @@ fn test_shared_read_transition_to_lazy_allocation() {
         .expect("should create initial session");
 
     assert_eq!(session.mode(), WorktreeMode::SharedRead);
-    let worktree_dir = repo_root.join(".grein").join("worktrees").join("thread-42");
+    let worktree_dir = wt_base.path().join("thread-42");
     assert!(
         !worktree_dir.exists(),
         "worktree directory should not exist in shared read mode"
@@ -228,8 +240,9 @@ fn test_clean_teardown_pruning() {
     let temp_repo = init_test_git_repo();
     let repo_root = temp_repo.path();
 
+    let wt_base = TempDir::new().expect("failed to create wt base");
     let git_repo = GitRepository::discover(repo_root).expect("should discover git root");
-    let allocator = WorktreeAllocator::new(git_repo);
+    let allocator = WorktreeAllocator::with_worktrees_base(git_repo, wt_base.path().to_path_buf());
 
     let thread_id = ThreadId::from("clean-thread-101");
     let mut session = allocator
@@ -240,10 +253,7 @@ fn test_clean_teardown_pruning() {
         .transition_to_isolated_worktree()
         .expect("should allocate worktree");
 
-    let worktree_dir = repo_root
-        .join(".grein")
-        .join("worktrees")
-        .join("clean-thread-101");
+    let worktree_dir = wt_base.path().join("clean-thread-101");
     assert!(
         worktree_dir.exists(),
         "worktree directory must exist prior to teardown"
@@ -265,8 +275,9 @@ fn test_merge_conflict_detection() {
     let temp_repo = init_test_git_repo();
     let repo_root = temp_repo.path();
 
+    let wt_base = TempDir::new().expect("failed to create wt base");
     let git_repo = GitRepository::discover(repo_root).expect("should discover git root");
-    let allocator = WorktreeAllocator::new(git_repo.clone());
+    let allocator = WorktreeAllocator::with_worktrees_base(git_repo.clone(), wt_base.path().to_path_buf());
 
     let thread_id = ThreadId::from("conflict-branch-505");
     let mut session = allocator
@@ -277,10 +288,7 @@ fn test_merge_conflict_detection() {
         .transition_to_isolated_worktree()
         .expect("should allocate worktree");
 
-    let worktree_dir = repo_root
-        .join(".grein")
-        .join("worktrees")
-        .join("conflict-branch-505");
+    let worktree_dir = wt_base.path().join("conflict-branch-505");
 
     fs::write(
         worktree_dir.join("main.rs"),

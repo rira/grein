@@ -2,14 +2,11 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::git::{GitRepository, MergeResult};
 use crate::teardown::{TeardownAction, TeardownOutcome};
-
-const GREIN_EXCLUDE_LINE: &str = ".grein/";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ThreadId(String);
@@ -45,19 +42,36 @@ pub enum WorktreeMode {
 #[derive(Debug, Clone)]
 pub struct WorktreeAllocator {
     repo: GitRepository,
+    worktrees_base: Option<PathBuf>,
 }
 
 impl WorktreeAllocator {
     pub fn new(repo: GitRepository) -> Self {
-        Self { repo }
+        Self {
+            repo,
+            worktrees_base: None,
+        }
+    }
+
+    pub fn with_worktrees_base(repo: GitRepository, base: PathBuf) -> Self {
+        Self {
+            repo,
+            worktrees_base: Some(base),
+        }
+    }
+
+    fn resolve_worktrees_base(&self, primary_root: &Path) -> PathBuf {
+        match &self.worktrees_base {
+            Some(base) => base.clone(),
+            None => grein_core::paths::worktrees_dir_for_repo(primary_root),
+        }
     }
 
     pub fn open_session(&self, thread_id: ThreadId) -> Result<WorktreeSession, WorkspaceError> {
+        let primary_root = crate::worktrees::resolve_primary_repo_root(self.repo.root())
+            .unwrap_or_else(|| self.repo.root().to_path_buf());
         let worktree_dir = self
-            .repo
-            .root()
-            .join(".grein")
-            .join("worktrees")
+            .resolve_worktrees_base(&primary_root)
             .join(thread_id.as_str());
         let branch_name = format!("worktree-{}", thread_id.as_str());
 
@@ -73,6 +87,7 @@ impl WorktreeAllocator {
     pub fn open_session_auto_named(&self, thread_id: ThreadId) -> WorktreeSession {
         let primary_root = crate::worktrees::resolve_primary_repo_root(self.repo.root())
             .unwrap_or_else(|| self.repo.root().to_path_buf());
+        let worktrees_base = self.resolve_worktrees_base(&primary_root);
 
         let (worktree_dir, branch_name) =
             match crate::worktrees::current_branch_name(self.repo.root()) {
@@ -97,8 +112,7 @@ impl WorktreeAllocator {
                         } else {
                             format!("{base_branch}-{n}")
                         };
-                        let candidate_path =
-                            primary_root.join(".grein").join("worktrees").join(&dir_name);
+                        let candidate_path = worktrees_base.join(&dir_name);
 
                         let is_registered = registered_paths.contains(&candidate_path)
                             || fs::canonicalize(&candidate_path)
@@ -115,10 +129,7 @@ impl WorktreeAllocator {
                     }
                 }
                 _ => (
-                    primary_root
-                        .join(".grein")
-                        .join("worktrees")
-                        .join(thread_id.as_str()),
+                    worktrees_base.join(thread_id.as_str()),
                     format!("worktree-{}", thread_id.as_str()),
                 ),
             };
@@ -179,62 +190,7 @@ impl WorktreeSession {
         &self.worktree_dir
     }
 
-    /// Resolves the git info exclude file, preferring `git rev-parse --git-path`.
-    fn exclude_file_path(&self) -> PathBuf {
-        let root = self.repo.root();
-        let resolved = Command::new("git")
-            .current_dir(root)
-            .args(["rev-parse", "--git-path", "info/exclude"])
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .filter(|s| !s.is_empty());
-
-        match resolved {
-            Some(p) => {
-                let path = PathBuf::from(p);
-                if path.is_absolute() {
-                    path
-                } else {
-                    root.join(path)
-                }
-            }
-            None => root.join(".git").join("info").join("exclude"),
-        }
-    }
-
-    /// Ensures a `.grein/` line exists in the git info exclude file (idempotent).
-    fn ensure_grein_excluded(&self) -> Result<(), WorkspaceError> {
-        let exclude_path = self.exclude_file_path();
-        let existing = fs::read_to_string(&exclude_path).unwrap_or_default();
-
-        if existing.lines().any(|l| l.trim() == GREIN_EXCLUDE_LINE) {
-            return Ok(());
-        }
-
-        if let Some(parent) = exclude_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&exclude_path)?;
-        if !existing.is_empty() && !existing.ends_with('\n') {
-            file.write_all(b"\n")?;
-        }
-        file.write_all(GREIN_EXCLUDE_LINE.as_bytes())?;
-        file.write_all(b"\n")?;
-        Ok(())
-    }
-
     fn stage_all(&self, dir: &Path) -> Result<(), WorkspaceError> {
-        self.ensure_grein_excluded()?;
-
         let add_output = Command::new("git")
             .current_dir(dir)
             .args(["add", "-A"])
@@ -244,12 +200,6 @@ impl WorktreeSession {
             let stderr = String::from_utf8_lossy(&add_output.stderr).to_string();
             return Err(WorkspaceError::GitError(stderr));
         }
-
-        // Best-effort: unstage anything under .grein; non-zero exit is ignored.
-        let _ = Command::new("git")
-            .current_dir(dir)
-            .args(["reset", "-q", "--", ".grein"])
-            .output();
 
         Ok(())
     }
@@ -280,8 +230,6 @@ impl WorktreeSession {
         if self.mode == WorktreeMode::IsolatedWorktree {
             return Ok(());
         }
-
-        self.ensure_grein_excluded()?;
 
         if let Some(parent) = self.worktree_dir.parent() {
             fs::create_dir_all(parent)?;

@@ -60,7 +60,7 @@ fn collect_all_relative_files(dir: &Path) -> io::Result<BTreeSet<PathBuf>> {
             let entry = entry?;
             let path = entry.path();
             if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
-                if name == ".grein" || name == ".git" {
+                if name == ".git" || name == crate::shadow::SHADOW_META_FILE {
                     continue;
                 }
             }

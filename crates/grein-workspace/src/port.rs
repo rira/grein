@@ -82,7 +82,7 @@ impl WorkspaceIsolationPort for GitWorktreeDriver {
             }
         };
 
-        let worktrees_base = primary_root.join(".grein").join("worktrees");
+        let worktrees_base = grein_core::paths::worktrees_dir_for_repo(&primary_root);
         let canonical_wt_base =
             fs::canonicalize(&worktrees_base).unwrap_or_else(|_| worktrees_base.clone());
 
@@ -99,7 +99,8 @@ impl WorkspaceIsolationPort for GitWorktreeDriver {
             return Ok(fs::canonicalize(&legacy_dir).unwrap_or(legacy_dir));
         }
 
-        let allocator = WorktreeAllocator::new(GitRepository::new(primary_root));
+        let allocator =
+            WorktreeAllocator::with_worktrees_base(GitRepository::new(primary_root), worktrees_base);
         let mut session = allocator.open_session_auto_named(ThreadId::from(thread_id));
         session.transition_to_isolated_worktree()?;
         let dir = session.working_directory().to_path_buf();
@@ -159,11 +160,10 @@ impl ShadowCopyIsolator {
         let mut cur: Option<&Path> = Some(canon.as_path());
         while let Some(node) = cur {
             let parent = node.parent()?;
-            if parent.file_name().and_then(|n| n.to_str()) == Some("shadow") {
-                let grein_dir = parent.parent()?;
-                if grein_dir.file_name().and_then(|n| n.to_str()) == Some(".grein") {
-                    let primary = grein_dir.parent()?;
-                    return Some((primary.to_path_buf(), node.to_path_buf()));
+            if node.is_dir() {
+                if let Some(primary) = crate::shadow::read_shadow_primary_root(parent) {
+                    let primary_canon = fs::canonicalize(&primary).unwrap_or(primary);
+                    return Some((primary_canon, node.to_path_buf()));
                 }
             }
             cur = Some(parent);
@@ -215,7 +215,7 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
         let tid = Self::validate_thread_id(thread_id)?;
         let primary_root = Self::resolve_primary_dir(workspace_root)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "workspace root not found"))?;
-        let shadow_base = primary_root.join(".grein").join("shadow");
+        let shadow_base = grein_core::paths::shadow_dir_for_workspace(&primary_root);
         let canonical_shadow_base =
             fs::canonicalize(&shadow_base).unwrap_or_else(|_| shadow_base.clone());
 
@@ -232,7 +232,7 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
             return Ok(fs::canonicalize(&existing).unwrap_or(existing));
         }
 
-        let snapshot = ShadowSnapshot::create(&primary_root, tid)?;
+        let snapshot = ShadowSnapshot::create_in_base(&primary_root, &shadow_base, tid)?;
         Ok(fs::canonicalize(snapshot.shadow_path())
             .unwrap_or_else(|_| snapshot.shadow_path().to_path_buf()))
     }
@@ -266,7 +266,7 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
                 dirty_count: 0,
             });
 
-            let shadow_base = repo_root.join(".grein").join("shadow");
+            let shadow_base = grein_core::paths::shadow_dir_for_workspace(&repo_root);
             if let Ok(read_dir) = fs::read_dir(&shadow_base) {
                 for entry in read_dir.flatten() {
                     let path = entry.path();
@@ -350,8 +350,8 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
                 "Cannot remove the primary worktree".to_string(),
             ));
         }
-        let shadow_base = fs::canonicalize(primary_root.join(".grein").join("shadow"))
-            .unwrap_or_else(|_| primary_root.join(".grein").join("shadow"));
+        let raw_shadow_base = grein_core::paths::shadow_dir_for_workspace(&primary_root);
+        let shadow_base = fs::canonicalize(&raw_shadow_base).unwrap_or(raw_shadow_base);
         if canonical_target.parent() != Some(shadow_base.as_path()) || !canonical_target.is_dir() {
             return Err(WorkspaceError::GitError(format!(
                 "Path is not a managed shadow workspace of {}: {}",
@@ -376,9 +376,14 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
         let primary_root = Self::resolve_primary_dir(repo_hint).ok_or_else(|| {
             WorkspaceError::GitError(format!("Not a workspace directory: {}", repo_hint.display()))
         })?;
-        let shadow_base = primary_root.join(".grein").join("shadow");
-        if shadow_base.is_dir() && fs::read_dir(&shadow_base)?.next().is_none() {
-            let _ = fs::remove_dir(&shadow_base);
+        let shadow_base = grein_core::paths::shadow_dir_for_workspace(&primary_root);
+        if shadow_base.is_dir() {
+            let has_shadows = fs::read_dir(&shadow_base)?
+                .filter_map(Result::ok)
+                .any(|entry| entry.file_name() != crate::shadow::SHADOW_META_FILE);
+            if !has_shadows {
+                let _ = fs::remove_dir_all(&shadow_base);
+            }
         }
         Ok("Shadow workspaces clean (nothing to prune)".to_string())
     }

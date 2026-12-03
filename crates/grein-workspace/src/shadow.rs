@@ -2,6 +2,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub const SHADOW_META_FILE: &str = ".grein-workspace.json";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct ShadowWorkspaceMeta {
+    primary_root: PathBuf,
+}
+
+pub(crate) fn read_shadow_primary_root(shadow_base: &Path) -> Option<PathBuf> {
+    let meta_path = shadow_base.join(SHADOW_META_FILE);
+    let bytes = fs::read(meta_path).ok()?;
+    let meta: ShadowWorkspaceMeta = serde_json::from_slice(&bytes).ok()?;
+    if meta.primary_root.as_os_str().is_empty() {
+        None
+    } else {
+        Some(meta.primary_root)
+    }
+}
+
 /// Detects if running inside an active Git repository with git available in PATH.
 pub fn detect_git_environment(path: impl AsRef<Path>) -> bool {
     let p = path.as_ref();
@@ -31,17 +49,41 @@ pub struct ShadowSnapshot {
 }
 
 impl ShadowSnapshot {
-    /// Creates an ephemeral shadow directory at `<primary_dir>/.grein/shadow/<thread_id>`.
+    /// Creates an ephemeral shadow directory under the XDG cache shadow dir for `primary_dir`.
     pub fn create(primary_dir: impl AsRef<Path>, thread_id: &str) -> std::io::Result<Self> {
+        let primary_ref = primary_dir.as_ref();
+        let primary_canon =
+            fs::canonicalize(primary_ref).unwrap_or_else(|_| primary_ref.to_path_buf());
+        let shadow_base = grein_core::paths::shadow_dir_for_workspace(&primary_canon);
+        Self::create_in_base(primary_ref, shadow_base, thread_id)
+    }
+
+    /// Creates an ephemeral shadow directory at `<shadow_base>/<thread_id>` and records metadata.
+    pub fn create_in_base(
+        primary_dir: impl AsRef<Path>,
+        shadow_base: impl AsRef<Path>,
+        thread_id: &str,
+    ) -> std::io::Result<Self> {
         let primary_path = primary_dir.as_ref().to_path_buf();
-        let shadow_path = primary_path.join(".grein/shadow").join(thread_id);
+        let primary_canon =
+            fs::canonicalize(&primary_path).unwrap_or_else(|_| primary_path.clone());
+        let shadow_base = shadow_base.as_ref().to_path_buf();
+        let shadow_path = shadow_base.join(thread_id);
 
         if shadow_path.exists() {
             fs::remove_dir_all(&shadow_path)?;
         }
         fs::create_dir_all(&shadow_path)?;
 
-        copy_directory_recursive(&primary_path, &shadow_path)?;
+        let meta = ShadowWorkspaceMeta {
+            primary_root: primary_canon.clone(),
+        };
+        let meta_bytes = serde_json::to_vec_pretty(&meta).map_err(std::io::Error::other)?;
+        fs::write(shadow_base.join(SHADOW_META_FILE), meta_bytes)?;
+
+        let exclude_paths = build_copy_exclude_paths(&primary_canon, &shadow_base, &shadow_path);
+        let same_fs = is_same_filesystem(&primary_canon, &shadow_base);
+        copy_directory_recursive(&primary_canon, &shadow_path, &exclude_paths, same_fs)?;
 
         Ok(Self {
             primary_path,
@@ -62,8 +104,26 @@ impl ShadowSnapshot {
     /// Merges verified changes (additions, modifications and deletions) from the
     /// shadow directory back to the primary directory.
     pub fn merge_back(&self) -> std::io::Result<()> {
-        copy_directory_recursive(&self.shadow_path, &self.primary_path)?;
-        remove_deleted_entries(&self.primary_path, &self.shadow_path, &self.primary_path)?;
+        let primary_canon =
+            fs::canonicalize(&self.primary_path).unwrap_or_else(|_| self.primary_path.clone());
+        let shadow_canon =
+            fs::canonicalize(&self.shadow_path).unwrap_or_else(|_| self.shadow_path.clone());
+        let same_fs = is_same_filesystem(&shadow_canon, &primary_canon);
+        copy_directory_recursive(&shadow_canon, &primary_canon, &[], same_fs)?;
+
+        let mut delete_excludes = Vec::new();
+        if let Some(shadow_base) = shadow_canon.parent() {
+            delete_excludes =
+                build_copy_exclude_paths(&primary_canon, shadow_base, &shadow_canon);
+        } else {
+            push_exclude_path(&mut delete_excludes, &shadow_canon);
+        }
+        remove_deleted_entries(
+            &primary_canon,
+            &shadow_canon,
+            &primary_canon,
+            &delete_excludes,
+        )?;
         Ok(())
     }
 
@@ -77,7 +137,63 @@ impl ShadowSnapshot {
 }
 
 fn is_protected_name(name: &std::ffi::OsStr) -> bool {
-    name == ".grein" || name == ".git"
+    name == ".git" || name == SHADOW_META_FILE
+}
+
+fn push_exclude_path(excludes: &mut Vec<PathBuf>, path: &Path) {
+    excludes.push(path.to_path_buf());
+    if let Ok(canon) = fs::canonicalize(path) {
+        if canon != path {
+            excludes.push(canon);
+        }
+    }
+}
+
+fn build_copy_exclude_paths(
+    primary_canon: &Path,
+    shadow_base: &Path,
+    shadow_path: &Path,
+) -> Vec<PathBuf> {
+    let mut excludes = Vec::with_capacity(6);
+    push_exclude_path(&mut excludes, shadow_path);
+    push_exclude_path(&mut excludes, shadow_base);
+    let cache_base = grein_core::paths::cache_base_dir();
+    let cache_canon = fs::canonicalize(&cache_base).unwrap_or_else(|_| cache_base.clone());
+    if !primary_canon.starts_with(&cache_canon) {
+        push_exclude_path(&mut excludes, &cache_base);
+    }
+    excludes
+}
+
+fn is_excluded(path: &Path, exclude_paths: &[PathBuf]) -> bool {
+    if exclude_paths
+        .iter()
+        .any(|ex| path == ex || path.starts_with(ex))
+    {
+        return true;
+    }
+    if let Ok(canon) = fs::canonicalize(path) {
+        return exclude_paths
+            .iter()
+            .any(|ex| canon == *ex || canon.starts_with(ex));
+    }
+    false
+}
+
+fn is_same_filesystem(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (fs::metadata(a), fs::metadata(b)) {
+            (Ok(ma), Ok(mb)) => ma.dev() == mb.dev(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        false
+    }
 }
 
 /// Removes files in `cur` (under `primary_root`) that no longer exist in the shadow
@@ -87,6 +203,7 @@ fn remove_deleted_entries(
     primary_root: &Path,
     shadow_root: &Path,
     cur: &Path,
+    exclude_paths: &[PathBuf],
 ) -> std::io::Result<bool> {
     let mut removed_any = false;
 
@@ -96,10 +213,13 @@ fn remove_deleted_entries(
             continue;
         }
         let path = entry.path();
+        if is_excluded(&path, exclude_paths) {
+            continue;
+        }
         let file_type = entry.file_type()?;
 
         if file_type.is_dir() {
-            let removed = remove_deleted_entries(primary_root, shadow_root, &path)?;
+            let removed = remove_deleted_entries(primary_root, shadow_root, &path, exclude_paths)?;
             if removed {
                 removed_any = true;
                 if fs::read_dir(&path)?.next().is_none() {
@@ -121,15 +241,15 @@ fn remove_deleted_entries(
     Ok(removed_any)
 }
 
-/// Copies a single file, attempting a copy-on-write reflink clone on Linux and
-/// falling back to a plain `fs::copy`. Never creates hard links.
-fn copy_file_cow(src: &Path, dst: &Path) -> std::io::Result<()> {
+/// Copies a single file, attempting a copy-on-write reflink clone on Linux when
+/// `same_fs` is true and falling back to a plain `fs::copy`. Never creates hard links.
+fn copy_file_cow(src: &Path, dst: &Path, same_fs: bool) -> std::io::Result<()> {
     if fs::symlink_metadata(dst).is_ok() {
         // Remove first so existing links/targets are never written through.
         fs::remove_file(dst)?;
     }
 
-    if cfg!(target_os = "linux") {
+    if cfg!(target_os = "linux") && same_fs {
         let cloned = Command::new("cp")
             .args(["--reflink=auto", "--preserve=mode", "--"])
             .arg(src)
@@ -151,7 +271,12 @@ fn copy_file_cow(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::copy(src, dst).map(|_| ())
 }
 
-fn copy_directory_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+fn copy_directory_recursive(
+    src: &Path,
+    dst: &Path,
+    exclude_paths: &[PathBuf],
+    same_fs: bool,
+) -> std::io::Result<()> {
     if !src.exists() {
         return Ok(());
     }
@@ -163,18 +288,22 @@ fn copy_directory_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
         let entry = entry?;
         let name = entry.file_name();
 
-        if name == ".grein" {
+        if is_protected_name(&name) {
             continue;
         }
 
         let src_path = entry.path();
+        if is_excluded(&src_path, exclude_paths) {
+            continue;
+        }
+
         let dst_path = dst.join(&name);
         let file_type = entry.file_type()?;
 
         if file_type.is_dir() {
-            copy_directory_recursive(&src_path, &dst_path)?;
+            copy_directory_recursive(&src_path, &dst_path, exclude_paths, same_fs)?;
         } else if file_type.is_file() {
-            copy_file_cow(&src_path, &dst_path)?;
+            copy_file_cow(&src_path, &dst_path, same_fs)?;
         }
     }
 

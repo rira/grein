@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
 
 use grein_workspace::allocator::{ThreadId, WorkspaceError, WorktreeAllocator, WorktreeMode};
 use grein_workspace::git::GitRepository;
@@ -12,6 +13,36 @@ use grein_workspace::worktrees::{
     sanitize_worktree_dir_slug, worktree_diff_preview, DiscoveredWorktree,
 };
 use tempfile::TempDir;
+
+static ENV_MUTEX: Mutex<()> = Mutex::new(());
+
+struct EnvVarGuard {
+    key: &'static str,
+    prev: Option<std::ffi::OsString>,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl EnvVarGuard {
+    fn set(key: &'static str, val: &Path) -> Self {
+        let lock = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os(key);
+        std::env::set_var(key, val);
+        Self {
+            key,
+            prev,
+            _lock: lock,
+        }
+    }
+}
+
+impl Drop for EnvVarGuard {
+    fn drop(&mut self) {
+        match self.prev.take() {
+            Some(v) => std::env::set_var(self.key, v),
+            None => std::env::remove_var(self.key),
+        }
+    }
+}
 
 fn run_git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -151,20 +182,22 @@ fn root_and_branch_resolution_handles_primary_linked_detached_and_invalid_paths(
 fn open_session_auto_named_creates_branch_based_worktree_and_disambiguates() {
     let repo = init_repo_with_branch("feat/auth");
     let canonical_primary = fs::canonicalize(repo.path()).expect("canonicalize primary");
+    let wt_base = TempDir::new().expect("create wt base");
 
-    let allocator = WorktreeAllocator::new(GitRepository::new(repo.path()));
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::new(repo.path()),
+        wt_base.path().to_path_buf(),
+    );
 
     let mut s1 = allocator.open_session_auto_named(ThreadId::from("thread-1"));
     assert_eq!(s1.mode(), WorktreeMode::SharedRead);
     s1.transition_to_isolated_worktree()
         .expect("transition s1 to isolated worktree");
 
-    let expected_dir_1 = canonical_primary
-        .join(".grein")
-        .join("worktrees")
-        .join("feat-auth");
+    let expected_dir_1 = wt_base.path().join("feat-auth");
     assert_eq!(s1.working_directory(), expected_dir_1.as_path());
     assert!(expected_dir_1.is_dir());
+    assert!(!canonical_primary.join(".grein").exists());
     assert_eq!(
         current_branch_name(&expected_dir_1).as_deref(),
         Some("feat/auth-wt")
@@ -174,10 +207,7 @@ fn open_session_auto_named_creates_branch_based_worktree_and_disambiguates() {
     s2.transition_to_isolated_worktree()
         .expect("transition s2 to isolated worktree");
 
-    let expected_dir_2 = canonical_primary
-        .join(".grein")
-        .join("worktrees")
-        .join("feat-auth-2");
+    let expected_dir_2 = wt_base.path().join("feat-auth-2");
     assert_eq!(s2.working_directory(), expected_dir_2.as_path());
     assert!(expected_dir_2.is_dir());
     assert_eq!(
@@ -189,20 +219,20 @@ fn open_session_auto_named_creates_branch_based_worktree_and_disambiguates() {
 #[test]
 fn open_session_auto_named_skips_when_existing_branch_ref_blocks_name() {
     let repo = init_repo_with_branch("feat/auth");
-    let canonical_primary = fs::canonicalize(repo.path()).expect("canonicalize primary");
+    let wt_base = TempDir::new().expect("create wt base");
 
     run_git(repo.path(), &["branch", "feat/auth-wt"]);
 
-    let allocator = WorktreeAllocator::new(GitRepository::new(repo.path()));
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::new(repo.path()),
+        wt_base.path().to_path_buf(),
+    );
     let mut session = allocator.open_session_auto_named(ThreadId::from("thread-ref-block"));
     session
         .transition_to_isolated_worktree()
         .expect("transition should disambiguate past existing branch ref");
 
-    let expected_dir = canonical_primary
-        .join(".grein")
-        .join("worktrees")
-        .join("feat-auth-2");
+    let expected_dir = wt_base.path().join("feat-auth-2");
     assert_eq!(session.working_directory(), expected_dir.as_path());
     assert_eq!(
         current_branch_name(&expected_dir).as_deref(),
@@ -221,18 +251,18 @@ fn open_session_auto_named_preserves_thread_id_on_main_master_and_detached() {
         if branch_opt.is_none() {
             run_git(repo.path(), &["checkout", "--detach", "HEAD"]);
         }
-        let canonical_primary = fs::canonicalize(repo.path()).expect("canonicalize primary");
+        let wt_base = TempDir::new().expect("create wt base");
 
-        let allocator = WorktreeAllocator::new(GitRepository::new(repo.path()));
+        let allocator = WorktreeAllocator::with_worktrees_base(
+            GitRepository::new(repo.path()),
+            wt_base.path().to_path_buf(),
+        );
         let mut session = allocator.open_session_auto_named(ThreadId::from(thread_id));
         session
             .transition_to_isolated_worktree()
             .expect("transition should succeed");
 
-        let expected_dir = canonical_primary
-            .join(".grein")
-            .join("worktrees")
-            .join(thread_id);
+        let expected_dir = wt_base.path().join(thread_id);
         let expected_branch = format!("worktree-{thread_id}");
         assert_eq!(session.working_directory(), expected_dir.as_path());
         assert_eq!(
@@ -246,9 +276,9 @@ fn open_session_auto_named_preserves_thread_id_on_main_master_and_detached() {
 fn open_session_auto_named_from_linked_worktree_targets_primary_root() {
     let repo = init_repo_with_branch("main");
     let canonical_primary = fs::canonicalize(repo.path()).expect("canonicalize primary");
+    let wt_base = TempDir::new().expect("create wt base");
 
-    let linked_dir = canonical_primary.join(".grein").join("worktrees").join("seed");
-    fs::create_dir_all(linked_dir.parent().expect("parent")).expect("create parent");
+    let linked_dir = wt_base.path().join("seed");
     run_git(
         repo.path(),
         &[
@@ -260,18 +290,19 @@ fn open_session_auto_named_from_linked_worktree_targets_primary_root() {
         ],
     );
 
-    let allocator = WorktreeAllocator::new(GitRepository::new(&linked_dir));
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::new(&linked_dir),
+        wt_base.path().to_path_buf(),
+    );
     let mut session = allocator.open_session_auto_named(ThreadId::from("ignored-tid"));
     session
         .transition_to_isolated_worktree()
-        .expect("transition from linked worktree should place worktree under primary root");
+        .expect("transition from linked worktree should place worktree under worktrees base");
 
-    let expected_dir = canonical_primary
-        .join(".grein")
-        .join("worktrees")
-        .join("topic-from-linked");
+    let expected_dir = wt_base.path().join("topic-from-linked");
     assert_eq!(session.working_directory(), expected_dir.as_path());
     assert!(expected_dir.is_dir());
+    assert!(!canonical_primary.join(".grein").exists());
     assert!(!linked_dir.join(".grein").exists());
     assert_eq!(
         current_branch_name(&expected_dir).as_deref(),
@@ -296,14 +327,15 @@ fn list_worktrees_across_paths_deduplicates_sorts_and_inspects_metadata() {
         run_git(p, &["commit", "-m", "Init"]);
     }
 
+    let xdg_data = TempDir::new().expect("create xdg data dir");
+    let _env_guard = EnvVarGuard::set("GREIN_DATA_DIR", xdg_data.path());
+
     let zeta_canon = fs::canonicalize(&zeta_path).expect("canonical zeta");
     let zeta_head = run_git(&zeta_canon, &["rev-parse", "HEAD"]);
     let zeta_head_short: String = zeta_head.chars().take(7).collect();
-    fs::write(zeta_canon.join(".git").join("info").join("exclude"), ".grein/\n")
-        .expect("exclude .grein in zeta");
 
-    let zeta_grein_wt = zeta_canon.join(".grein").join("worktrees").join("feat-alpha");
-    fs::create_dir_all(zeta_grein_wt.parent().expect("parent")).expect("create .grein/worktrees");
+    let zeta_grein_wt = grein_core::paths::worktrees_dir_for_repo(&zeta_canon).join("feat-alpha");
+    fs::create_dir_all(zeta_grein_wt.parent().expect("parent")).expect("create xdg worktrees dir");
     run_git(
         &zeta_canon,
         &[
@@ -314,6 +346,7 @@ fn list_worktrees_across_paths_deduplicates_sorts_and_inspects_metadata() {
             zeta_grein_wt.to_str().expect("utf8"),
         ],
     );
+    assert!(!zeta_canon.join(".grein").exists());
     fs::write(zeta_grein_wt.join("dirty1.txt"), "1\n").expect("write dirty1");
     fs::write(zeta_grein_wt.join("dirty2.txt"), "2\n").expect("write dirty2");
 
@@ -431,7 +464,11 @@ fn remove_worktree_enforces_safety_force_and_branch_deletion_rules() {
     assert!(matches!(err_unknown, WorkspaceError::GitError(_)));
 
     // Create two grein-managed worktrees via allocator
-    let allocator = WorktreeAllocator::new(GitRepository::new(repo.path()));
+    let wt_base = TempDir::new().expect("wt base");
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::new(repo.path()),
+        wt_base.path().to_path_buf(),
+    );
     let mut s1 = allocator.open_session_auto_named(ThreadId::from("t1"));
     s1.transition_to_isolated_worktree().expect("create s1");
     let wt1 = s1.working_directory().to_path_buf();
@@ -498,6 +535,9 @@ fn remove_worktree_enforces_safety_force_and_branch_deletion_rules() {
 
 #[test]
 fn open_session_auto_named_skips_when_dir_exists_and_primary_wt_branch_not_grein_managed() {
+    let xdg_data = TempDir::new().expect("create xdg data dir");
+    let _env_guard = EnvVarGuard::set("GREIN_DATA_DIR", xdg_data.path());
+
     let repo = init_repo_with_branch("feat/custom-wt");
     let canonical_primary = fs::canonicalize(repo.path()).expect("canonicalize primary");
 
@@ -506,10 +546,8 @@ fn open_session_auto_named_skips_when_dir_exists_and_primary_wt_branch_not_grein
     assert!(primary_listed[0].is_primary);
     assert!(!primary_listed[0].is_grein_managed);
 
-    let blocking_dir = canonical_primary
-        .join(".grein")
-        .join("worktrees")
-        .join("feat-custom-wt");
+    let xdg_wt_base = grein_core::paths::worktrees_dir_for_repo(&canonical_primary);
+    let blocking_dir = xdg_wt_base.join("feat-custom-wt");
     fs::create_dir_all(&blocking_dir).expect("create blocking dir");
 
     let allocator = WorktreeAllocator::new(GitRepository::new(repo.path()));
@@ -518,21 +556,16 @@ fn open_session_auto_named_skips_when_dir_exists_and_primary_wt_branch_not_grein
         .transition_to_isolated_worktree()
         .expect("transition should skip existing dir");
 
-    let expected_dir = canonical_primary
-        .join(".grein")
-        .join("worktrees")
-        .join("feat-custom-wt-2");
+    let expected_dir = xdg_wt_base.join("feat-custom-wt-2");
     assert_eq!(session.working_directory(), expected_dir.as_path());
+    assert!(!canonical_primary.join(".grein").exists());
     assert_eq!(
         current_branch_name(&expected_dir).as_deref(),
         Some("feat/custom-wt-wt-2")
     );
 
     // Detached grein-managed worktree removes cleanly with delete_branch = true and returns None
-    let detached_grein = canonical_primary
-        .join(".grein")
-        .join("worktrees")
-        .join("detached-grein");
+    let detached_grein = xdg_wt_base.join("detached-grein");
     run_git(
         repo.path(),
         &[
@@ -542,10 +575,11 @@ fn open_session_auto_named_skips_when_dir_exists_and_primary_wt_branch_not_grein
             detached_grein.to_str().expect("utf8"),
         ],
     );
+    let detached_canon = fs::canonicalize(&detached_grein).expect("canon detached");
     let listed = list_repo_worktrees(repo.path());
     let detached_entry = listed
         .iter()
-        .find(|w| w.path == detached_grein)
+        .find(|w| w.path == detached_canon)
         .expect("detached grein entry found");
     assert!(detached_entry.is_detached);
     assert!(detached_entry.is_grein_managed);
