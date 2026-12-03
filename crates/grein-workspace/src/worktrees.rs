@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::allocator::WorkspaceError;
+use crate::git::run_git_readonly;
 use crate::git_status::inspect_git_status;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,16 +303,7 @@ pub fn worktree_diff_preview(path: &Path, max_lines: usize) -> String {
         }
     }
 
-    let limit = max_lines.max(1);
-    let lines: Vec<&str> = preview.lines().collect();
-    if lines.len() > limit {
-        let remaining = lines.len() - limit;
-        let mut truncated = lines[..limit].join("\n");
-        truncated.push_str(&format!("\n... ({remaining} more lines truncated)\n"));
-        return truncated;
-    }
-
-    preview
+    truncate_diff_preview(preview, max_lines)
 }
 
 pub fn prune_worktrees(repo_hint: &Path) -> Result<String, WorkspaceError> {
@@ -396,32 +388,23 @@ fn worktree_sort_key<'a>(
     )
 }
 
-fn path_basename(path: &Path) -> String {
+pub(crate) fn truncate_diff_preview(preview: String, max_lines: usize) -> String {
+    let limit = max_lines.max(1);
+    let lines: Vec<&str> = preview.lines().collect();
+    if lines.len() > limit {
+        let remaining = lines.len() - limit;
+        let mut truncated = lines[..limit].join("\n");
+        truncated.push_str(&format!("\n... ({remaining} more lines truncated)\n"));
+        return truncated;
+    }
+
+    preview
+}
+
+pub(crate) fn path_basename(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
-}
-
-fn run_git_readonly(path: &Path, args: &[&str]) -> Option<String> {
-    if !path.is_dir() {
-        return None;
-    }
-
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-
-    if !output.status.success() {
-        return None;
-    }
-
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn run_git_mutating(repo_root: &Path, args: &[&OsStr]) -> Result<(), WorkspaceError> {

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::git::{GitRepository, MergeResult};
+use crate::git::{run_git_readonly, GitRepository, MergeResult};
 use crate::teardown::{TeardownAction, TeardownOutcome};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -77,7 +77,6 @@ impl WorktreeAllocator {
 
         Ok(WorktreeSession {
             repo: self.repo.clone(),
-            thread_id,
             worktree_dir,
             branch_name,
             mode: WorktreeMode::SharedRead,
@@ -136,7 +135,6 @@ impl WorktreeAllocator {
 
         WorktreeSession {
             repo: GitRepository::new(primary_root),
-            thread_id,
             worktree_dir,
             branch_name,
             mode: WorktreeMode::SharedRead,
@@ -146,23 +144,12 @@ impl WorktreeAllocator {
 
 fn branch_ref_exists(repo_root: &Path, branch_name: &str) -> bool {
     let ref_name = format!("refs/heads/{branch_name}");
-    Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["show-ref", "--verify", "--quiet", &ref_name])
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+    run_git_readonly(repo_root, &["show-ref", "--verify", "--quiet", &ref_name]).is_some()
 }
 
 #[derive(Debug)]
 pub struct WorktreeSession {
     repo: GitRepository,
-    #[allow(dead_code)]
-    thread_id: ThreadId,
     worktree_dir: PathBuf,
     branch_name: String,
     mode: WorktreeMode,

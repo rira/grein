@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitRepository {
@@ -49,3 +50,25 @@ impl std::fmt::Display for GitError {
 }
 
 impl std::error::Error for GitError {}
+
+pub(crate) fn run_git_readonly(path: &Path, args: &[&str]) -> Option<String> {
+    if !path.is_dir() {
+        return None;
+    }
+
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}

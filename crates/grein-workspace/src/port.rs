@@ -18,9 +18,9 @@ use crate::pty_session::InteractivePtySession;
 use crate::shadow::{build_diff_exclude_paths, ShadowSnapshot};
 use crate::shell::run_shell_command_with_pty_blocking;
 use crate::worktrees::{
-    list_worktrees_across_paths, prune_worktrees as git_prune_worktrees,
+    list_worktrees_across_paths, path_basename, prune_worktrees as git_prune_worktrees,
     remove_worktree as git_remove_worktree, resolve_primary_repo_root, resolve_worktree_toplevel,
-    worktree_diff_preview, DiscoveredWorktree,
+    truncate_diff_preview, worktree_diff_preview, DiscoveredWorktree,
 };
 
 /// Outbound port for managing isolated per-thread workspace directories (git worktrees or shadow copies).
@@ -182,18 +182,6 @@ impl ShadowCopyIsolator {
         }
     }
 
-    fn truncate_preview(preview: String, max_lines: usize) -> String {
-        let limit = max_lines.max(1);
-        let lines: Vec<&str> = preview.lines().collect();
-        if lines.len() > limit {
-            let remaining = lines.len() - limit;
-            let mut truncated = lines[..limit].join("\n");
-            truncated.push_str(&format!("\n... ({remaining} more lines truncated)\n"));
-            return truncated;
-        }
-        preview
-    }
-
     fn count_diff_files(primary: &Path, shadow: &Path) -> usize {
         let excludes = build_diff_exclude_paths(primary, shadow);
         compute_directory_diff_with_excludes(primary, shadow, &excludes)
@@ -326,7 +314,7 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
             Ok(diff) if diff.trim().is_empty() => {
                 "Clean working tree (no uncommitted changes)\n".to_string()
             }
-            Ok(diff) => Self::truncate_preview(diff, max_lines),
+            Ok(diff) => truncate_diff_preview(diff, max_lines),
             Err(err) => format!("Failed to compute shadow diff: {err}\n"),
         }
     }
@@ -391,12 +379,6 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
         }
         Ok("Shadow workspaces clean (nothing to prune)".to_string())
     }
-}
-
-fn path_basename(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
 /// Outbound port for read-only git repository inspection and tracked/untracked file discovery.

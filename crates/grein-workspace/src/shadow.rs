@@ -2,6 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::git::run_git_readonly;
+
 pub const SHADOW_META_FILE: &str = ".grein-workspace.json";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -22,24 +24,8 @@ pub(crate) fn read_shadow_primary_root(shadow_base: &Path) -> Option<PathBuf> {
 
 /// Detects if running inside an active Git repository with git available in PATH.
 pub fn detect_git_environment(path: impl AsRef<Path>) -> bool {
-    let p = path.as_ref();
-    let git_available = std::process::Command::new("git")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-
-    if !git_available {
-        return false;
-    }
-
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(p)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output()
-        .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "true")
-        .unwrap_or(false)
+    run_git_readonly(path.as_ref(), &["rev-parse", "--is-inside-work-tree"])
+        .is_some_and(|out| out.trim() == "true")
 }
 
 /// Manages an ephemeral snapshot directory in non-git environments.
