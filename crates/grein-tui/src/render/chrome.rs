@@ -226,6 +226,10 @@ pub(super) fn render_status_bar(
     let bar_bg = theme.status_bar_bg;
     let active_id = state.active_thread_id();
     let active_is_terminal = state.is_terminal_thread(active_id);
+    let active_is_group = state
+        .thread_meta
+        .get(active_id)
+        .is_some_and(|m| m.kind == grein_core::ThreadKind::Group);
     let tree_focused = state.active_focus == crate::app::PaneFocus::Tree
         || state.focused_pane == crate::app::PaneFocus::Tree
         || state.focus == crate::app::PaneFocus::Tree;
@@ -247,69 +251,40 @@ pub(super) fn render_status_bar(
         .filter(|t| !t.trim().is_empty());
 
     let is_busy = !active_is_terminal
+        && !active_is_group
         && (matches!(status, "streaming" | "executing" | "thinking")
             || active_tool.is_some()
             || thought.is_some());
 
     let (pill_text, pill_bg, pill_fg) = if tree_focused {
         match state.sidebar_view {
-            SidebarView::Grein => (
-                " MANAGE · GREIN ",
-                theme.pill_manage_bg,
-                theme.pill_manage_fg,
-            ),
+            SidebarView::Grein => {
+                if active_is_group {
+                    (
+                        " MANAGE · GROUP ",
+                        theme.pill_manage_bg,
+                        theme.pill_manage_fg,
+                    )
+                } else {
+                    (
+                        " MANAGE · GREIN ",
+                        theme.pill_manage_bg,
+                        theme.pill_manage_fg,
+                    )
+                }
+            }
             SidebarView::Worktrees => (
                 " MANAGE · WORKTREES ",
                 theme.pill_manage_bg,
                 theme.pill_manage_fg,
             ),
         }
+    } else if active_is_group {
+        (" GROUP ", theme.pill_manage_bg, theme.pill_manage_fg)
     } else if active_is_terminal {
         (" WRITE · SHELL ", theme.pill_write_bg, theme.pill_write_fg)
     } else {
         (" WRITE · AGENT ", theme.pill_write_bg, theme.pill_write_fg)
-    };
-
-    let (mode, model, live_status, status_color) = if active_is_terminal {
-        let (st, col) = match state.terminal_exit_code(active_id) {
-            Some(Some(0)) => ("✓ exit 0".to_string(), theme.muted),
-            Some(Some(code)) => (format!("✗ exit {code}"), theme.error),
-            Some(None) => ("✓ exited".to_string(), theme.muted),
-            None => ("● live".to_string(), theme.success),
-        };
-        ("shell".to_string(), active_shell_label(), st, col)
-    } else {
-        let (model_opt, mode_opt) = state
-            .thread_agent_meta
-            .get(active_id)
-            .map(|(m, md)| (m.as_deref(), md.as_deref()))
-            .unwrap_or((None, None));
-        let mode = mode_opt
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("agent")
-            .to_string();
-        let model = model_opt
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("default")
-            .to_string();
-
-        let spin = SPINNER_FRAMES[(state.tick_count as usize) % SPINNER_FRAMES.len()];
-        let (live_status, status_color) = if let Some(tool) = active_tool {
-            (format!("{spin} tool: {tool}"), theme.warning)
-        } else if let Some(th) = thought {
-            let preview = truncate_single_line(th, 24);
-            (format!("{spin} thinking: {preview}"), theme.warning)
-        } else {
-            match status {
-                "thinking" => (format!("{spin} thinking"), theme.warning),
-                "executing" => (format!("{spin} executing"), theme.warning),
-                "streaming" => (format!("{spin} streaming"), theme.warning),
-                "error" => ("⚠ error".to_string(), theme.error),
-                "permission" | "permission_required" => ("⚠ permission".to_string(), theme.error),
-                _ => ("✓ idle".to_string(), theme.success),
-            }
-        };
-        (mode, model, live_status, status_color)
     };
 
     let sa_label = if subagent_count == 1 {
@@ -336,7 +311,7 @@ pub(super) fn render_status_bar(
         let color = if dirty > 0 { theme.dirty } else { theme.accent };
         (capped, color)
     });
-    let provider_badge = (!active_is_terminal)
+    let provider_badge = (!active_is_terminal && !active_is_group)
         .then(|| {
             state
                 .thread_meta
@@ -348,19 +323,101 @@ pub(super) fn render_status_bar(
         })
         .flatten();
 
-    let right_prefix = format!("{mode} · {model} · ");
-    let right_suffix = format!(" · {sa_label}");
-    let git_prefix_chars = git_badge
-        .as_ref()
-        .map_or(0, |(badge, _)| badge.chars().count() + 3);
-    let provider_prefix_chars = provider_badge
-        .as_ref()
-        .map_or(0, |p| p.chars().count() + 3);
-    let total_right_chars = git_prefix_chars
-        + provider_prefix_chars
-        + right_prefix.chars().count()
-        + live_status.chars().count()
-        + right_suffix.chars().count();
+    let muted_style = Style::default().fg(theme.muted).bg(bar_bg);
+    let mut right_segments: Vec<(String, Style)> = Vec::new();
+    if let Some((badge, badge_color)) = git_badge {
+        right_segments.push((badge, Style::default().fg(badge_color).bg(bar_bg)));
+    }
+    if let Some(provider) = provider_badge {
+        right_segments.push((provider, Style::default().fg(theme.accent).bg(bar_bg)));
+    }
+
+    if active_is_group {
+        right_segments.push(("group".to_string(), muted_style));
+    } else if active_is_terminal {
+        right_segments.push(("shell".to_string(), muted_style));
+        let shell_label = active_shell_label();
+        if !shell_label.trim().is_empty() {
+            right_segments.push((shell_label, muted_style));
+        }
+        match state.terminal_exit_code(active_id) {
+            Some(Some(0)) => right_segments.push(("✓ exit 0".to_string(), muted_style)),
+            Some(Some(code)) => right_segments.push((
+                format!("✗ exit {code}"),
+                Style::default().fg(theme.error).bg(bar_bg),
+            )),
+            Some(None) => right_segments.push(("✓ exited".to_string(), muted_style)),
+            None => {}
+        }
+    } else {
+        let (model_opt, mode_opt) = state
+            .thread_agent_meta
+            .get(active_id)
+            .map(|(m, md)| (m.as_deref(), md.as_deref()))
+            .unwrap_or((None, None));
+        if let Some(mode) = mode_opt
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("agent"))
+        {
+            right_segments.push((mode.to_string(), muted_style));
+        }
+        if let Some(model) = model_opt
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+        {
+            right_segments.push((model.to_string(), muted_style));
+        }
+
+        let spin = SPINNER_FRAMES[(state.tick_count as usize) % SPINNER_FRAMES.len()];
+        let (live_status, status_color) = if let Some(tool) = active_tool {
+            (format!("{spin} tool: {tool}"), theme.warning)
+        } else if let Some(th) = thought {
+            let preview = truncate_single_line(th, 24);
+            (format!("{spin} thinking: {preview}"), theme.warning)
+        } else {
+            match status {
+                "thinking" => (format!("{spin} thinking"), theme.warning),
+                "executing" => (format!("{spin} executing"), theme.warning),
+                "streaming" => (format!("{spin} streaming"), theme.warning),
+                "error" => ("⚠ error".to_string(), theme.error),
+                "permission" | "permission_required" => ("⚠ permission".to_string(), theme.error),
+                _ => ("✓ idle".to_string(), theme.success),
+            }
+        };
+        right_segments.push((live_status, Style::default().fg(status_color).bg(bar_bg)));
+
+        if let Some(usage) = state
+            .thread_context_usage
+            .get(active_id)
+            .copied()
+            .filter(|u| u.window_tokens > 0)
+        {
+            let pct = usage.percent();
+            let used_fmt = crate::transcript::format_compact_tokens(usage.used_tokens);
+            let win_fmt = crate::transcript::format_compact_tokens(usage.window_tokens);
+            let ctx_style = if pct >= 90 {
+                Style::default()
+                    .fg(theme.error)
+                    .bg(bar_bg)
+                    .add_modifier(Modifier::BOLD)
+            } else if pct >= 70 {
+                Style::default().fg(theme.warning).bg(bar_bg)
+            } else {
+                muted_style
+            };
+            right_segments.push((format!("ctx {used_fmt}/{win_fmt} ({pct}%)"), ctx_style));
+        }
+    }
+
+    if !active_is_group {
+        right_segments.push((sa_label.clone(), muted_style));
+    }
+
+    let total_right_chars: usize = right_segments
+        .iter()
+        .map(|(s, _)| s.chars().count())
+        .sum::<usize>()
+        + right_segments.len().saturating_sub(1) * 3;
 
     let scrollback_badge = if active_is_terminal {
         state
@@ -499,61 +556,54 @@ pub(super) fn render_status_bar(
     if left_len + 1 + total_right_chars <= width {
         let gap = width - left_len - total_right_chars;
         spans.push(Span::styled(" ".repeat(gap), Style::default().bg(bar_bg)));
-        if let Some((badge, badge_color)) = git_badge {
-            spans.push(Span::styled(
-                badge,
-                Style::default().fg(badge_color).bg(bar_bg),
-            ));
-            spans.push(Span::styled(
-                " · ",
-                Style::default().fg(theme.muted).bg(bar_bg),
-            ));
+        for (idx, (text, style)) in right_segments.into_iter().enumerate() {
+            if idx > 0 {
+                spans.push(Span::styled(" · ", muted_style));
+            }
+            spans.push(Span::styled(text, style));
         }
-        if let Some(ref provider) = provider_badge {
-            spans.push(Span::styled(
-                provider.clone(),
-                Style::default().fg(theme.accent).bg(bar_bg),
-            ));
-            spans.push(Span::styled(
-                " · ",
-                Style::default().fg(theme.muted).bg(bar_bg),
-            ));
-        }
-        spans.push(Span::styled(
-            right_prefix,
-            Style::default().fg(theme.muted).bg(bar_bg),
-        ));
-        spans.push(Span::styled(
-            live_status,
-            Style::default().fg(status_color).bg(bar_bg),
-        ));
-        spans.push(Span::styled(
-            right_suffix,
-            Style::default().fg(theme.muted).bg(bar_bg),
-        ));
     } else if left_len < width {
         let remaining = width - left_len;
         if remaining >= 2 {
             spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
-            let compact_git = git_badge
-                .as_ref()
-                .map(|(badge, _)| format!("{badge} · "))
-                .unwrap_or_default();
-            let compact_provider = provider_badge
-                .as_ref()
-                .map(|p| format!("{p} · "))
-                .unwrap_or_default();
-            let compact_right = truncate_single_line(
-                &format!("{compact_git}{compact_provider}{right_prefix}{live_status}{right_suffix}"),
-                remaining - 1,
-            );
-            let pad = remaining.saturating_sub(1 + compact_right.chars().count());
-            spans.push(Span::styled(
-                compact_right,
-                Style::default().fg(theme.muted).bg(bar_bg),
-            ));
-            if pad > 0 {
-                spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
+            let avail = remaining - 1;
+            if !active_is_group && subagent_count > 0 && right_segments.len() > 1 {
+                let tail = format!(" · {sa_label}");
+                let tail_chars = tail.chars().count();
+                if avail > tail_chars + 4 {
+                    let head_joined = right_segments[..right_segments.len() - 1]
+                        .iter()
+                        .map(|(s, _)| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    let head_trunc = truncate_single_line(&head_joined, avail - tail_chars);
+                    let used = head_trunc.chars().count() + tail_chars;
+                    spans.push(Span::styled(head_trunc, muted_style));
+                    spans.push(Span::styled(tail, muted_style));
+                    let pad = avail.saturating_sub(used);
+                    if pad > 0 {
+                        spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
+                    }
+                } else {
+                    let tail_trunc = truncate_single_line(&sa_label, avail);
+                    let pad = avail.saturating_sub(tail_trunc.chars().count());
+                    spans.push(Span::styled(tail_trunc, muted_style));
+                    if pad > 0 {
+                        spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
+                    }
+                }
+            } else {
+                let full_right = right_segments
+                    .iter()
+                    .map(|(s, _)| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let compact_right = truncate_single_line(&full_right, avail);
+                let pad = avail.saturating_sub(compact_right.chars().count());
+                spans.push(Span::styled(compact_right, muted_style));
+                if pad > 0 {
+                    spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
+                }
             }
         }
     }

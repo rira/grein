@@ -2,14 +2,14 @@ mod pane;
 mod render;
 
 pub use pane::{MessageRole, TranscriptMessage, TranscriptPane};
-pub(crate) use render::extract_last_fenced_code_block;
+pub(crate) use render::{extract_last_fenced_code_block, format_compact_tokens};
 
 use crate::theme::{ThemePalette, ThemePreset};
 use ratatui::text::Line;
 
 use render::{
-    clean_summary, render_block_with_theme, shell_output_line_count, starts_with_code_fence,
-    strip_ansi_sequences, trim_trailing_newlines, trimmed_line_count,
+    clean_summary, render_block_with_theme, render_tool_call_group, shell_output_line_count,
+    starts_with_code_fence, strip_ansi_sequences, trim_trailing_newlines, trimmed_line_count,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,9 +155,43 @@ impl ThreadTranscript {
         summary: Option<String>,
         started_at_ms: Option<u64>,
     ) {
+        let tool_name = tool_name.into();
+        if let Some(ref target_id) = id {
+            if let Some(TranscriptBlock::ToolCall {
+                tool_name: existing_name,
+                summary: existing_summary,
+                started_at_ms: existing_started,
+                ..
+            }) = self
+                .blocks
+                .iter_mut()
+                .rev()
+                .take_while(|b| !matches!(b, TranscriptBlock::UserTurn { .. }))
+                .find(|block| {
+                    matches!(
+                        block,
+                        TranscriptBlock::ToolCall {
+                            id: Some(existing_id),
+                            ..
+                        } if existing_id == target_id
+                    )
+                })
+            {
+                if !tool_name.trim().is_empty() {
+                    *existing_name = tool_name;
+                }
+                if let Some(sum) = summary.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                    *existing_summary = Some(sum);
+                }
+                if started_at_ms.is_some() && existing_started.is_none() {
+                    *existing_started = started_at_ms;
+                }
+                return;
+            }
+        }
         self.blocks.push(TranscriptBlock::ToolCall {
             id,
-            tool_name: tool_name.into(),
+            tool_name,
             summary,
             output: String::new(),
             completed: false,
@@ -220,7 +254,7 @@ impl ThreadTranscript {
         completed_at_ms: Option<u64>,
     ) {
         let output = output.into();
-        let collapsed = output.lines().count() > 4 || output.len() > 320;
+        let collapsed = !is_error;
         let matched = self.blocks.iter_mut().rev().find(|block| match block {
             TranscriptBlock::ToolCall {
                 id: block_id,
@@ -327,22 +361,44 @@ impl ThreadTranscript {
     }
 
     pub fn toggle_all_collapsible(&mut self) -> bool {
-        let any_collapsed = self.blocks.iter().any(|block| match block {
-            TranscriptBlock::ToolCall {
-                completed,
-                output,
-                collapsed,
-                ..
-            } => *collapsed && *completed && !trim_trailing_newlines(output).is_empty(),
-            TranscriptBlock::ShellExecution {
-                stdout,
-                stderr,
-                exit_code,
-                collapsed,
-                ..
-            } => *collapsed && exit_code.is_some() && shell_output_line_count(stdout, stderr) > 0,
-            _ => false,
+        let has_grouped_collapsed_tools = self.blocks.windows(2).any(|w| {
+            matches!(
+                w,
+                [
+                    TranscriptBlock::ToolCall {
+                        completed: true,
+                        collapsed: true,
+                        ..
+                    },
+                    TranscriptBlock::ToolCall {
+                        completed: true,
+                        collapsed: true,
+                        ..
+                    }
+                ]
+            )
         });
+        let any_collapsed = has_grouped_collapsed_tools
+            || self.blocks.iter().any(|block| match block {
+                TranscriptBlock::ToolCall {
+                    completed,
+                    output,
+                    collapsed,
+                    ..
+                } => *collapsed && *completed && !trim_trailing_newlines(output).is_empty(),
+                TranscriptBlock::ShellExecution {
+                    stdout,
+                    stderr,
+                    exit_code,
+                    collapsed,
+                    ..
+                } => {
+                    *collapsed
+                        && exit_code.is_some()
+                        && shell_output_line_count(stdout, stderr) > 0
+                }
+                _ => false,
+            });
 
         if any_collapsed {
             for block in &mut self.blocks {
@@ -360,12 +416,13 @@ impl ThreadTranscript {
                 match block {
                     TranscriptBlock::ToolCall {
                         completed,
+                        is_error,
                         output,
                         collapsed,
                         ..
                     } if *completed => {
                         let line_count = trimmed_line_count(output);
-                        if line_count > 1 || output.len() > 320 {
+                        if !*is_error || line_count > 1 || output.len() > 320 {
                             *collapsed = true;
                         }
                     }
@@ -501,7 +558,8 @@ impl ThreadTranscript {
         theme: &ThemePalette,
     ) -> Vec<Line<'static>> {
         let mut out = Vec::new();
-        for (idx, block) in self.blocks.iter().enumerate() {
+        let mut idx = 0usize;
+        while idx < self.blocks.len() {
             if idx > 0 {
                 let prev_compact_tool = matches!(
                     self.blocks[idx - 1],
@@ -511,12 +569,42 @@ impl ThreadTranscript {
                         ..
                     } if !completed || collapsed
                 );
-                let cur_is_tool = matches!(block, TranscriptBlock::ToolCall { .. });
+                let cur_is_tool = matches!(self.blocks[idx], TranscriptBlock::ToolCall { .. });
                 if !(prev_compact_tool && cur_is_tool) {
                     out.push(Line::raw(""));
                 }
             }
-            render_block_with_theme(block, width, theme, &mut out);
+
+            if matches!(
+                self.blocks[idx],
+                TranscriptBlock::ToolCall {
+                    completed: true,
+                    collapsed: true,
+                    ..
+                }
+            ) {
+                let mut end = idx + 1;
+                while end < self.blocks.len()
+                    && matches!(
+                        self.blocks[end],
+                        TranscriptBlock::ToolCall {
+                            completed: true,
+                            collapsed: true,
+                            ..
+                        }
+                    )
+                {
+                    end += 1;
+                }
+                if end - idx >= 2 {
+                    render_tool_call_group(&self.blocks[idx..end], width, theme, &mut out);
+                    idx = end;
+                    continue;
+                }
+            }
+
+            render_block_with_theme(&self.blocks[idx], width, theme, &mut out);
+            idx += 1;
         }
         out
     }

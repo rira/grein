@@ -550,7 +550,7 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
         .unwrap();
     let screen = render_screen(&terminal);
     assert!(screen.contains("RESTARTED_SHELL"), "{screen}");
-    assert!(screen.contains("● live"), "{screen}");
+    assert!(!screen.contains("● live"), "{screen}");
 
     let g = engine.state.lock().unwrap();
     assert_eq!(g.scrolls, vec![("t-term".to_string(), 5)]);

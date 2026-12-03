@@ -30,6 +30,101 @@ pub(super) fn clean_summary(summary: Option<&str>) -> Option<&str> {
     summary.map(str::trim).filter(|s| !s.is_empty())
 }
 
+pub(crate) fn format_compact_tokens(tokens: u64) -> String {
+    if tokens < 1_000 {
+        format!("{tokens}")
+    } else if tokens < 1_000_000 {
+        let k = tokens / 1_000;
+        let rem = (tokens % 1_000) / 100;
+        if tokens < 10_000 && rem > 0 {
+            format!("{k}.{rem}k")
+        } else {
+            format!("{k}k")
+        }
+    } else {
+        let m = tokens / 1_000_000;
+        let rem = (tokens % 1_000_000) / 100_000;
+        if rem > 0 {
+            format!("{m}.{rem}M")
+        } else {
+            format!("{m}M")
+        }
+    }
+}
+
+fn display_width(text: &str) -> usize {
+    text.chars().map(crate::markdown::char_display_width).sum()
+}
+
+fn normalize_single_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_to_display_width(text: &str, max_width: usize) -> String {
+    let clean = normalize_single_line(text);
+    if max_width == 0 {
+        return String::new();
+    }
+    if display_width(&clean) <= max_width {
+        return clean;
+    }
+    if max_width == 1 {
+        return "…".to_string();
+    }
+    let target = max_width - 1;
+    let mut out = String::new();
+    let mut cur = 0usize;
+    for ch in clean.chars() {
+        let cw = crate::markdown::char_display_width(ch);
+        if cur + cw > target {
+            break;
+        }
+        out.push(ch);
+        cur += cw;
+    }
+    out.push('…');
+    out
+}
+
+fn truncate_spans_to_width(spans: Vec<Span<'static>>, max_width: usize) -> Line<'static> {
+    if max_width == 0 {
+        return Line::from(spans);
+    }
+    let total: usize = spans.iter().map(|s| display_width(s.content.as_ref())).sum();
+    if total <= max_width {
+        return Line::from(spans);
+    }
+    if max_width == 1 {
+        let style = spans.first().map_or_else(Style::default, |s| s.style);
+        return Line::from(Span::styled("…", style));
+    }
+    let target = max_width - 1;
+    let mut out = Vec::new();
+    let mut cur = 0usize;
+    let mut last_style = Style::default();
+    for sp in spans {
+        last_style = sp.style;
+        let mut buf = String::new();
+        for ch in sp.content.chars() {
+            let cw = crate::markdown::char_display_width(ch);
+            if cur + cw > target {
+                if !buf.is_empty() {
+                    out.push(Span::styled(buf, sp.style));
+                }
+                out.push(Span::styled("…", last_style));
+                return Line::from(out);
+            }
+            buf.push(ch);
+            cur += cw;
+        }
+        if !buf.is_empty() {
+            out.push(Span::styled(buf, sp.style));
+        }
+    }
+    out.push(Span::styled("…", last_style));
+    Line::from(out)
+}
+
 fn format_line_count_label(count: usize) -> String {
     if count == 1 {
         "1 line".to_string()
@@ -148,6 +243,7 @@ pub(super) fn render_block_with_theme(
                 completed_at_ms: *completed_at_ms,
                 live_status: live_status.as_deref(),
             },
+            width,
             theme,
             out,
         ),
@@ -197,7 +293,104 @@ struct ToolCallView<'a> {
     live_status: Option<&'a str>,
 }
 
-fn render_tool_call(view: ToolCallView<'_>, theme: &ThemePalette, out: &mut Vec<Line<'static>>) {
+pub(super) fn render_tool_call_group(
+    blocks: &[TranscriptBlock],
+    width: usize,
+    theme: &ThemePalette,
+    out: &mut Vec<Line<'static>>,
+) {
+    let count = blocks.len();
+    let any_error = blocks
+        .iter()
+        .any(|b| matches!(b, TranscriptBlock::ToolCall { is_error: true, .. }));
+    let (status_glyph, status_color) = if any_error {
+        ("✖", theme.error)
+    } else {
+        ("✓", theme.success)
+    };
+    let labels: Vec<String> = blocks
+        .iter()
+        .filter_map(|b| match b {
+            TranscriptBlock::ToolCall {
+                tool_name, summary, ..
+            } => {
+                let raw = clean_summary(summary.as_deref()).unwrap_or(tool_name.as_str());
+                let norm = normalize_single_line(raw);
+                (!norm.is_empty()).then_some(norm)
+            }
+            _ => None,
+        })
+        .collect();
+    let details = labels.join(", ");
+
+    let min_start = blocks
+        .iter()
+        .filter_map(|b| match b {
+            TranscriptBlock::ToolCall { started_at_ms, .. } => *started_at_ms,
+            _ => None,
+        })
+        .min();
+    let max_end = blocks
+        .iter()
+        .filter_map(|b| match b {
+            TranscriptBlock::ToolCall {
+                completed_at_ms, ..
+            } => *completed_at_ms,
+            _ => None,
+        })
+        .max();
+    let elapsed_label = match (min_start, max_end) {
+        (Some(start), Some(end)) if end >= start => {
+            Some(crate::render::format_elapsed_ms(start, end))
+        }
+        _ => None,
+    };
+
+    let count_label = format!("{count} tool calls");
+    let suffix = match elapsed_label {
+        Some(ref elapsed) => format!(" · {elapsed}  [Ctrl+O]"),
+        None => "  [Ctrl+O]".to_string(),
+    };
+
+    let mut spans = vec![
+        Span::styled("▶ ", Style::default().fg(theme.muted)),
+        Span::styled(status_glyph, Style::default().fg(status_color)),
+        Span::raw(" "),
+        Span::styled(
+            count_label.clone(),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+    ];
+
+    if !details.is_empty() {
+        let fixed_w = 2 + display_width(status_glyph) + 1 + display_width(&count_label) + display_width(&suffix);
+        if width == 0 {
+            spans.push(Span::styled(
+                format!(" ({details})"),
+                Style::default().fg(theme.muted),
+            ));
+        } else {
+            let detail_budget = width.saturating_sub(fixed_w + 3);
+            if detail_budget >= 3 {
+                let clipped = truncate_to_display_width(&details, detail_budget);
+                spans.push(Span::styled(
+                    format!(" ({clipped})"),
+                    Style::default().fg(theme.muted),
+                ));
+            }
+        }
+    }
+
+    spans.push(Span::styled(suffix, Style::default().fg(theme.muted)));
+    out.push(truncate_spans_to_width(spans, width));
+}
+
+fn render_tool_call(
+    view: ToolCallView<'_>,
+    width: usize,
+    theme: &ThemePalette,
+    out: &mut Vec<Line<'static>>,
+) {
     let ToolCallView {
         tool_name,
         summary,
@@ -211,30 +404,38 @@ fn render_tool_call(view: ToolCallView<'_>, theme: &ThemePalette, out: &mut Vec<
     } = view;
     let summary = clean_summary(summary);
     if !completed {
-        let mut spans = vec![Span::styled(
-            format!("⚙ {tool_name}"),
-            Style::default().fg(theme.warning),
-        )];
-        if let Some(sum) = summary {
-            spans.push(Span::styled(
-                format!(" ({sum})"),
-                Style::default().fg(theme.muted),
-            ));
-        }
+        let mut suffix = String::new();
         if let Some(st) = clean_summary(live_status) {
-            spans.push(Span::styled(
-                format!(" · {st}"),
-                Style::default().fg(theme.muted),
-            ));
+            suffix.push_str(&format!(" · {st}"));
         }
         if let Some(start) = started_at_ms {
             let elapsed = crate::render::format_elapsed_ms(start, crate::runner::now_epoch_ms());
-            spans.push(Span::styled(
-                format!(" · {elapsed}"),
-                Style::default().fg(theme.muted),
-            ));
+            suffix.push_str(&format!(" · {elapsed}"));
         }
-        out.push(Line::from(spans));
+        let head = format!("⚙ {tool_name}");
+        let mut spans = vec![Span::styled(head.clone(), Style::default().fg(theme.warning))];
+        if let Some(sum) = summary {
+            if width == 0 {
+                spans.push(Span::styled(
+                    format!(" ({sum})"),
+                    Style::default().fg(theme.muted),
+                ));
+            } else {
+                let fixed_w = display_width(&head) + display_width(&suffix);
+                let budget = width.saturating_sub(fixed_w + 3);
+                if budget >= 3 {
+                    let clipped = truncate_to_display_width(sum, budget);
+                    spans.push(Span::styled(
+                        format!(" ({clipped})"),
+                        Style::default().fg(theme.muted),
+                    ));
+                }
+            }
+        }
+        if !suffix.is_empty() {
+            spans.push(Span::styled(suffix, Style::default().fg(theme.muted)));
+        }
+        out.push(truncate_spans_to_width(spans, width));
         return;
     }
 
@@ -250,6 +451,21 @@ fn render_tool_call(view: ToolCallView<'_>, theme: &ThemePalette, out: &mut Vec<
     };
 
     if collapsed {
+        let suffix = if line_count > 0 {
+            match elapsed_label {
+                Some(ref elapsed) => format!(
+                    " · {} · {}  [Ctrl+O]",
+                    format_line_count_label(line_count),
+                    elapsed
+                ),
+                None => format!(" · {}  [Ctrl+O]", format_line_count_label(line_count)),
+            }
+        } else if let Some(ref elapsed) = elapsed_label {
+            format!(" · {elapsed}")
+        } else {
+            String::new()
+        };
+
         let mut spans = vec![
             Span::styled("▶ ", Style::default().fg(theme.muted)),
             Span::styled(status_glyph, Style::default().fg(status_color)),
@@ -260,28 +476,31 @@ fn render_tool_call(view: ToolCallView<'_>, theme: &ThemePalette, out: &mut Vec<
             ),
         ];
         if let Some(sum) = summary {
-            spans.push(Span::styled(
-                format!(" ({sum})"),
-                Style::default().fg(theme.muted),
-            ));
+            if width == 0 {
+                spans.push(Span::styled(
+                    format!(" ({sum})"),
+                    Style::default().fg(theme.muted),
+                ));
+            } else {
+                let fixed_w = 2
+                    + display_width(status_glyph)
+                    + 1
+                    + display_width(tool_name)
+                    + display_width(&suffix);
+                let budget = width.saturating_sub(fixed_w + 3);
+                if budget >= 3 {
+                    let clipped = truncate_to_display_width(sum, budget);
+                    spans.push(Span::styled(
+                        format!(" ({clipped})"),
+                        Style::default().fg(theme.muted),
+                    ));
+                }
+            }
         }
-        if line_count > 0 {
-            let suffix = match elapsed_label {
-                Some(ref elapsed) => format!(
-                    " · {} · {}  [Ctrl+O]",
-                    format_line_count_label(line_count),
-                    elapsed
-                ),
-                None => format!(" · {}  [Ctrl+O]", format_line_count_label(line_count)),
-            };
+        if !suffix.is_empty() {
             spans.push(Span::styled(suffix, Style::default().fg(theme.muted)));
-        } else if let Some(ref elapsed) = elapsed_label {
-            spans.push(Span::styled(
-                format!(" · {elapsed}"),
-                Style::default().fg(theme.muted),
-            ));
         }
-        out.push(Line::from(spans));
+        out.push(truncate_spans_to_width(spans, width));
         return;
     }
 

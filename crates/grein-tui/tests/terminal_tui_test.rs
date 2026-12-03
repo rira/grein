@@ -512,7 +512,7 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let preview_screen = render_screen(&terminal);
     assert!(preview_screen.contains(">_ /tmp (Preview)"), "{preview_screen}");
-    assert!(preview_screen.contains("● live"), "{preview_screen}");
+    assert!(!preview_screen.contains("● live"), "{preview_screen}");
     assert!(preview_screen.contains("LIVE_PTY_PREVIEW"), "{preview_screen}");
 
     // 'l' and Right on leaf Terminal stay in MANAGE Tree; Enter enters FocusedPane::Terminal
@@ -1571,7 +1571,7 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let preview_screen = render_screen(&terminal);
     assert!(
-        preview_screen.contains(">_ /tmp (Preview)") && preview_screen.contains("● live"),
+        preview_screen.contains(">_ /tmp (Preview)") && !preview_screen.contains("● live"),
         "{preview_screen}"
     );
     assert!(

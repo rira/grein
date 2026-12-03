@@ -765,7 +765,8 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
         screen.contains("Beta Sibling [alpha]"),
         "expected created sibling with switched [alpha] badge in sidebar:\n{screen}"
     );
-    assert!(screen.contains("alpha · agent · default"), "{screen}");
+    assert!(screen.contains("alpha · ✓ idle · 0 subagents"), "{screen}");
+    assert!(!screen.contains("agent · default"), "{screen}");
     assert_eq!(
         prefs.saved_ui.lock().unwrap().as_slice(),
         &[(

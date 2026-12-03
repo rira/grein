@@ -80,7 +80,7 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
     t.start_tool_call(Some("call-2".into()), "read_file", Some("b.rs".into()), None);
     t.start_tool_call(None, "grep", Some("TODO".into()), None);
 
-    // Complete call-1 (short output <= 4 lines & <= 320 bytes -> expanded)
+    // Complete call-1 (completed non-error tool calls default to collapsed: true)
     t.complete_tool_call(
         Some("call-1"),
         "read_file",
@@ -101,12 +101,12 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
             assert_eq!(summary.as_deref(), Some("a.rs"));
             assert!(*completed);
             assert!(!*is_error);
-            assert!(!*collapsed);
+            assert!(*collapsed);
         }
         other => panic!("expected ToolCall, got {other:?}"),
     }
 
-    // Complete call-2 (> 4 lines -> collapsed)
+    // Complete call-2 (is_error: true stays visible -> collapsed: false)
     t.complete_tool_call(Some("call-2"), "read_file", "1\n2\n3\n4\n5", true, None);
     match &t.blocks[3] {
         TranscriptBlock::ToolCall {
@@ -117,7 +117,7 @@ fn test_thread_transcript_lifecycle_matching_and_auto_collapse() {
         } => {
             assert!(*completed);
             assert!(*is_error);
-            assert!(*collapsed);
+            assert!(!*collapsed);
         }
         other => panic!("expected ToolCall, got {other:?}"),
     }
@@ -215,11 +215,11 @@ fn test_toggle_all_collapsible_behavior() {
         }
     }
 
-    // Now none with non-empty output is collapsed -> collapses multi-line ones & returns false
+    // Now none with non-empty output is collapsed -> collapses completed tool calls & multi-line shell & returns false
     assert!(!t.toggle_all_collapsible());
     match &t.blocks[0] {
         TranscriptBlock::ToolCall { collapsed, .. } => {
-            assert!(!*collapsed, "single-line short tool output stays expanded");
+            assert!(*collapsed, "completed non-error tool call re-collapses");
         }
         _ => unreachable!(),
     }
@@ -412,13 +412,18 @@ fn test_render_lines_expanded_tool_diff_and_backtick_safety_and_shell_cards() {
     let mut t = ThreadTranscript::new();
 
     // Expanded tool call with backticks in output (must not be wrapped in 3-backtick markdown fences)
-    t.complete_tool_call(
-        None,
-        "read_file",
-        "```rust\nlet x = 1;\n```",
-        false,
-        None,
-    );
+    t.blocks.push(TranscriptBlock::ToolCall {
+        id: None,
+        tool_name: "read_file".into(),
+        summary: None,
+        output: "```rust\nlet x = 1;\n```".into(),
+        completed: true,
+        is_error: false,
+        collapsed: false,
+        started_at_ms: None,
+        completed_at_ms: None,
+        live_status: None,
+    });
 
     // Expanded tool call with unified diff output
     t.blocks.push(TranscriptBlock::ToolCall {

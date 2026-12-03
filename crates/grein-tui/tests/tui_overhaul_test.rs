@@ -503,7 +503,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
         .unwrap();
     let term_screen = render_screen(&terminal);
     assert!(term_screen.contains(">_ ⎇ feat-x"), "{term_screen}");
-    assert!(term_screen.contains("● live"), "{term_screen}");
+    assert!(!term_screen.contains("● live"), "{term_screen}");
     assert!(term_screen.contains("WRITE · SHELL"), "{term_screen}");
 }
 

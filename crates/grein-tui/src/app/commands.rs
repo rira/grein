@@ -45,6 +45,24 @@ pub(crate) fn parse_term_cwd(rest: &str) -> Option<String> {
     (!unquoted.is_empty()).then(|| unquoted.to_string())
 }
 
+pub(crate) fn parse_term_args(rest: &str) -> (bool, Option<String>) {
+    let trimmed = rest.trim();
+    if trimmed == "--root" {
+        return (true, None);
+    }
+    if let Some(after) = trimmed.strip_prefix("--root") {
+        if after.starts_with(char::is_whitespace) {
+            return (true, parse_term_cwd(after));
+        }
+    }
+    if let Some(before) = trimmed.strip_suffix("--root") {
+        if before.ends_with(char::is_whitespace) {
+            return (true, parse_term_cwd(before));
+        }
+    }
+    (false, parse_term_cwd(trimmed))
+}
+
 impl App {
 
     pub(crate) fn execute_bindable_action(&mut self, action: BindableAction) {
@@ -337,13 +355,19 @@ impl App {
                 true
             }
             "/term" | "/terminal" | "/zsh" | "/sh" | "/shell" | "/bash" => {
-                let cwd = parse_term_cwd(rest);
-                let parent_id = if from_palette {
-                    self.selected_or_active_thread_id()
+                let (is_root, cwd) = parse_term_args(rest);
+                let parent_id = if is_root {
+                    None
+                } else if from_palette {
+                    Some(self.selected_or_active_thread_id())
                 } else {
-                    self.active_thread_id.clone()
+                    Some(self.active_thread_id.clone())
                 };
-                self.dispatch_create_terminal(Some(parent_id), cwd);
+                self.dispatch_create_terminal(parent_id, cwd);
+                true
+            }
+            "/usage" | "/context" => {
+                self.execute_usage_command(from_palette);
                 true
             }
             "/worktrees" => {
@@ -394,11 +418,11 @@ impl App {
                 self.apply_theme_by_name(rest);
                 true
             }
-            "/colors" => {
+            "/colors" | "/color" => {
                 self.open_theme_picker_on_tab(SettingsModalTab::Colors);
                 true
             }
-            "/settings" => {
+            "/settings" | "/setting" => {
                 self.open_theme_picker_on_tab(SettingsModalTab::Settings);
                 true
             }
@@ -428,6 +452,63 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    fn execute_usage_command(&mut self, from_palette: bool) {
+        let target_id = if from_palette {
+            self.selected_or_active_thread_id()
+        } else {
+            self.active_thread_id.clone()
+        };
+        let msg = match self
+            .thread_context_usage
+            .get(&target_id)
+            .copied()
+            .filter(|u| u.window_tokens > 0)
+        {
+            Some(usage) => {
+                let pct = usage.percent();
+                let used_fmt = crate::transcript::format_compact_tokens(usage.used_tokens);
+                let win_fmt = crate::transcript::format_compact_tokens(usage.window_tokens);
+                format!(
+                    "Context usage: {used_fmt}/{win_fmt} ({pct}% — {} / {} tokens)",
+                    usage.used_tokens, usage.window_tokens
+                )
+            }
+            None => "No context usage reported yet".to_string(),
+        };
+        self.status_notice = Some(msg.clone());
+
+        let md_note = format!("> ↳ {msg}\n\n");
+        if target_id == self.active_thread_id {
+            if !self.active_transcript_md.is_empty() {
+                if !self.active_transcript_md.ends_with('\n') {
+                    self.active_transcript_md.push('\n');
+                }
+                if !self.active_transcript_md.ends_with("\n\n") {
+                    self.active_transcript_md.push('\n');
+                }
+            }
+            self.active_transcript_md.push_str(&md_note);
+            self.thread_transcripts
+                .insert(target_id.clone(), self.active_transcript_md.clone());
+        } else {
+            let buf = self.thread_transcripts.entry(target_id.clone()).or_default();
+            if !buf.is_empty() {
+                if !buf.ends_with('\n') {
+                    buf.push('\n');
+                }
+                if !buf.ends_with("\n\n") {
+                    buf.push('\n');
+                }
+            }
+            buf.push_str(&md_note);
+        }
+        self.thread_blocks
+            .entry(target_id.clone())
+            .or_default()
+            .push_join_note(msg);
+        crate::runner::sync_thread_blocks_md(self, &target_id);
     }
 
     fn execute_sidebar_layout_command(&mut self, rest: &str) {

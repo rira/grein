@@ -40,6 +40,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_meta.clear();
     app.thread_subagents.clear();
     app.thread_agent_meta.clear();
+    app.thread_context_usage.clear();
     app.thread_config_options.clear();
     app.thread_commands.clear();
     app.thread_active_tool.clear();
@@ -223,17 +224,6 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 .insert(thread_id.clone(), Some(tool_name.clone()));
             app.thread_statuses
                 .insert(thread_id.clone(), "executing".to_string());
-            let is_first = app.streaming_assistant_threads.insert(thread_id.clone());
-            with_thread_transcript_mut(app, &thread_id, |buf| {
-                if is_first {
-                    ensure_paragraph_break(buf);
-                    buf.push_str(ASSISTANT_HEADER);
-                    buf.push('\n');
-                } else if !buf.is_empty() && !buf.ends_with('\n') {
-                    buf.push('\n');
-                }
-                buf.push_str(&format!("> ⚙ tool: `{tool_name}`\n"));
-            });
             app.thread_blocks
                 .entry(thread_id.clone())
                 .or_default()
@@ -326,18 +316,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 app.thread_statuses
                     .insert(thread_id.clone(), "streaming".to_string());
             }
-            let is_first = app.streaming_assistant_threads.insert(thread_id.clone());
-            let formatted = format_tool_result(&tool_name, &output);
-            with_thread_transcript_mut(app, &thread_id, |buf| {
-                if is_first {
-                    ensure_paragraph_break(buf);
-                    buf.push_str(ASSISTANT_HEADER);
-                    buf.push('\n');
-                } else if !buf.is_empty() && !buf.ends_with('\n') {
-                    buf.push('\n');
-                }
-                buf.push_str(&formatted);
-            });
+            let _ = format_tool_result(&tool_name, "");
             app.thread_blocks
                 .entry(thread_id.clone())
                 .or_default()
@@ -579,6 +558,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_meta.remove(&thread_id);
             app.thread_subagents.remove(&thread_id);
             app.thread_agent_meta.remove(&thread_id);
+            app.thread_context_usage.remove(&thread_id);
             app.thread_config_options.remove(&thread_id);
             app.thread_commands.remove(&thread_id);
             app.thread_active_tool.remove(&thread_id);
@@ -681,7 +661,22 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         } => {
             app.thread_commands.insert(thread_id, commands);
         }
-        TuiEngineEvent::ContextUsageUpdated { .. } => {}
+        TuiEngineEvent::ContextUsageUpdated { thread_id, usage } => {
+            if usage.window_tokens > 0 {
+                app.thread_context_usage.insert(thread_id, usage);
+            } else if usage.used_tokens > 0 {
+                let window_tokens = app
+                    .thread_context_usage
+                    .get(&thread_id)
+                    .map_or(0, |prev| prev.window_tokens);
+                if window_tokens > 0 {
+                    app.thread_context_usage.insert(
+                        thread_id,
+                        grein_core::port::dto::ContextUsage::new(usage.used_tokens, window_tokens),
+                    );
+                }
+            }
+        }
         TuiEngineEvent::SubagentUpdated {
             thread_id,
             subagent,

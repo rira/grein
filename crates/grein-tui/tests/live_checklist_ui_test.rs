@@ -255,7 +255,7 @@ fn live_plan_and_tool_activity_render_progress_spinner_elapsed_and_step_rows() {
     assert!(screen1.contains("1/4 steps · Implement renderer"));
     assert!(screen1.contains("✓ Inspect codebase"));
     assert!(screen1.contains("└ ● Implement renderer"));
-    assert!(screen1.contains("▼ ✓ read_file (scanning layout.rs) · 3s"));
+    assert!(screen1.contains("▶ ✓ read_file (scanning layout.rs) · 1 line · 3s  [Ctrl+O]"));
 
     // Progress to 4/4 steps.
     apply_engine_event(

@@ -556,8 +556,10 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
     app.switch_thread("t-1");
     assert!(app.active_transcript_md.contains("\n\n## Assistant\nHello!"));
     assert_eq!(app.active_transcript_md.matches("## Assistant").count(), 1);
-    assert!(app.active_transcript_md.contains("read"));
-    assert!(app.active_transcript_md.contains("42 lines"));
+    assert!(!app.active_transcript_md.contains("42 lines"));
+    let blocks_plain = app.thread_blocks["t-1"].full_plain_text();
+    assert!(blocks_plain.contains("read"));
+    assert!(blocks_plain.contains("42 lines"));
 
     apply_engine_event(
         &mut app,

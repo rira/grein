@@ -95,27 +95,29 @@ pub(super) fn render_terminal_pane(
         Some(_) => format!(" >_ {label} (Preview) "),
         None => format!(" >_ {label} "),
     };
-    let (status_pill, status_color) = match state.terminal_exit_code(display_thread_id) {
-        Some(Some(0)) => (" ✓ exit 0 ".to_string(), theme.success),
-        Some(Some(c)) => (format!(" ✗ exit {c} "), theme.error),
-        Some(None) => (" ✓ exited ".to_string(), theme.muted),
-        None => (" ● live ".to_string(), theme.success),
+    let status_pill = match state.terminal_exit_code(display_thread_id) {
+        Some(Some(0)) => Some((" ✓ exit 0 ".to_string(), theme.success)),
+        Some(Some(c)) => Some((format!(" ✗ exit {c} "), theme.error)),
+        Some(None) => Some((" ✓ exited ".to_string(), theme.muted)),
+        None => None,
     };
 
     let mut block = Block::default()
         .title(left_title)
-        .title_top(
+        .borders(borders)
+        .border_type(BorderType::Rounded)
+        .border_style(themed_border_style(theme, terminal_focused));
+    if let Some((pill, status_color)) = status_pill {
+        block = block.title_top(
             Line::from(Span::styled(
-                status_pill,
+                pill,
                 Style::default()
                     .fg(status_color)
                     .add_modifier(Modifier::BOLD),
             ))
             .right_aligned(),
-        )
-        .borders(borders)
-        .border_type(BorderType::Rounded)
-        .border_style(themed_border_style(theme, terminal_focused));
+        );
+    }
     if theme.panel_bg != Color::Reset {
         block = block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
     }
@@ -140,7 +142,12 @@ pub(super) fn render_terminal_pane(
                 break;
             };
             let y = inner.y + r;
+            let mut skip_cols = 0usize;
             for c in 0..inner.width {
+                if skip_cols > 0 {
+                    skip_cols -= 1;
+                    continue;
+                }
                 let Some(cell) = row.get(c as usize) else {
                     break;
                 };
@@ -149,17 +156,67 @@ pub(super) fn render_terminal_pane(
                 }
                 let x = inner.x + c;
                 let style = pty_cell_style(cell);
-                let sym = if cell.contents.is_empty() {
+                let raw_sym = if cell.contents.is_empty() {
                     " "
                 } else {
                     cell.contents.as_str()
                 };
-                let w = Span::raw(sym).width();
-                let remaining = (inner.width - c) as usize;
-                if w == 0 || w > remaining {
-                    buf[(x, y)].set_symbol(" ").set_style(style);
+                let vt_width: usize = if row
+                    .get(c as usize + 1)
+                    .is_some_and(|n| n.is_wide_continuation)
+                {
+                    2
                 } else {
-                    buf.set_stringn(x, y, sym, remaining, style);
+                    1
+                };
+                let remaining = (inner.width - c) as usize;
+                if vt_width == 2 {
+                    if c as usize + 1 >= inner.width as usize || remaining < 2 {
+                        buf[(x, y)].set_symbol(" ").set_style(style).set_skip(false);
+                    } else {
+                        let w = Span::raw(raw_sym).width();
+                        if w == 2 {
+                            buf[(x, y)]
+                                .set_symbol(raw_sym)
+                                .set_style(style)
+                                .set_skip(false);
+                            buf[(x + 1, y)]
+                                .set_symbol(" ")
+                                .set_style(style)
+                                .set_skip(true);
+                        } else if w == 1 {
+                            buf[(x, y)]
+                                .set_symbol(raw_sym)
+                                .set_style(style)
+                                .set_skip(false);
+                            buf[(x + 1, y)]
+                                .set_symbol(" ")
+                                .set_style(style)
+                                .set_skip(false);
+                        } else {
+                            buf[(x, y)].set_symbol(" ").set_style(style).set_skip(false);
+                            buf[(x + 1, y)]
+                                .set_symbol(" ")
+                                .set_style(style)
+                                .set_skip(false);
+                        }
+                        skip_cols = 1;
+                    }
+                } else {
+                    let mut stripped_owned: Option<String> = None;
+                    let mut w = Span::raw(raw_sym).width();
+                    if w > 1 && raw_sym.contains('\u{fe0f}') {
+                        let cleaned: String =
+                            raw_sym.chars().filter(|&ch| ch != '\u{fe0f}').collect();
+                        w = Span::raw(cleaned.as_str()).width();
+                        stripped_owned = Some(cleaned);
+                    }
+                    let sym = stripped_owned.as_deref().unwrap_or(raw_sym);
+                    if w == 0 || w > vt_width || w > remaining {
+                        buf[(x, y)].set_symbol(" ").set_style(style).set_skip(false);
+                    } else {
+                        buf[(x, y)].set_symbol(sym).set_style(style).set_skip(false);
+                    }
                 }
             }
         }
@@ -412,31 +469,39 @@ pub fn build_transcript_wrapped_lines_with_meta(
 
     let mut transcript_lines = Vec::new();
     if let Some(meta) = state.thread_meta.get(display_thread_id) {
-        if let Some(ref parent_id) = meta.parent_thread_id {
-            let parent_title = state
-                .threads
-                .iter()
-                .find(|t| t.id == *parent_id)
-                .map(|t| t.title.as_str())
-                .unwrap_or(parent_id.as_str());
-            let banner = format!(
-                "> ↳ Forked from {parent_title} ({} ancestor turns in LLM context)",
-                meta.inherited_turn_count
-            );
-            transcript_lines.push(Line::from(Span::styled(
-                banner,
-                Style::default().fg(state.theme_palette.muted),
-            )));
-            let has_body = if use_blocks {
-                state
-                    .thread_blocks
-                    .get(display_thread_id)
-                    .is_some_and(|b| !b.is_empty())
-            } else {
-                !display_md.trim().is_empty()
-            };
-            if has_body {
-                transcript_lines.push(Line::raw(""));
+        if meta.kind != grein_core::ThreadKind::Group {
+            if let Some(ref parent_id) = meta.parent_thread_id {
+                let parent_is_group = state
+                    .thread_meta
+                    .get(parent_id)
+                    .is_some_and(|pm| pm.kind == grein_core::ThreadKind::Group);
+                if !parent_is_group {
+                    let parent_title = state
+                        .threads
+                        .iter()
+                        .find(|t| t.id == *parent_id)
+                        .map(|t| t.title.as_str())
+                        .unwrap_or(parent_id.as_str());
+                    let banner = format!(
+                        "> ↳ Forked from {parent_title} ({} ancestor turns in LLM context)",
+                        meta.inherited_turn_count
+                    );
+                    transcript_lines.push(Line::from(Span::styled(
+                        banner,
+                        Style::default().fg(state.theme_palette.muted),
+                    )));
+                    let has_body = if use_blocks {
+                        state
+                            .thread_blocks
+                            .get(display_thread_id)
+                            .is_some_and(|b| !b.is_empty())
+                    } else {
+                        !display_md.trim().is_empty()
+                    };
+                    if has_body {
+                        transcript_lines.push(Line::raw(""));
+                    }
+                }
             }
         }
     }
