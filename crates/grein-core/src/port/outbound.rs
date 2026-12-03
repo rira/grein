@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::blackboard::BlackboardEntry;
 use crate::dag::DagStorage;
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::model::{
     Anchor, AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus,
 };
@@ -69,6 +69,19 @@ pub trait SessionRepository: DagStorage + Send + Sync {
         provider: Option<&str>,
     ) -> Result<()>;
     fn delete_thread(&self, thread_id: &ThreadId) -> Result<bool>;
+    fn replace_thread_root(
+        &self,
+        old_thread_id: &ThreadId,
+        new_root: &ConversationNode,
+        replacement_thread: &Thread,
+    ) -> Result<()> {
+        if self.get_thread(&old_thread_id.0)?.is_none() {
+            return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
+        }
+        self.insert_node(new_root)?;
+        self.delete_thread(old_thread_id)?;
+        self.insert_thread(replacement_thread)
+    }
     fn get_thread_leaf(&self, thread_id: &ThreadId) -> Result<NodeId>;
     fn get_thread_state(&self, thread_id: &ThreadId) -> Result<ThreadStatus>;
 

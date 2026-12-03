@@ -1,7 +1,7 @@
 use std::borrow::Borrow;
 use std::collections::HashSet;
 
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use uuid::Uuid;
 
 use crate::blackboard::{BlackboardEntry, BlackboardEntryKind};
@@ -60,6 +60,36 @@ fn query_node_with_stmt(
         Some(row) => Ok(Some(node_from_row(row)?)),
         None => Ok(None),
     }
+}
+
+pub(super) fn insert_node_with_conn(conn: &Connection, node: &ConversationNode) -> Result<()> {
+    if let Some(parent_id) = node.parent_id {
+        if *parent_id == *node.id {
+            return Err(CoreError::CycleDetected(format!(
+                "node {} cannot be its own parent",
+                node.id
+            )));
+        }
+        ensure_node_exists(conn, &parent_id.0)?;
+    }
+
+    let role_str = serde_json::to_string(&node.role)?;
+    let role_trimmed = role_str.trim_matches('"');
+    let parent_str = node.parent_id.map(|p| p.to_string());
+    let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+
+    conn.execute(
+        "INSERT INTO nodes (id, parent_id, role, content, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            node.id.to_string(),
+            parent_str,
+            role_trimmed,
+            node.content,
+            now,
+        ],
+    )?;
+    Ok(())
 }
 
 impl SqliteStorage {
@@ -141,35 +171,8 @@ impl SqliteStorage {
 
     pub fn insert_node(&self, node: &ConversationNode) -> Result<()> {
         let mut conn = self.lock()?;
-
-        if let Some(parent_id) = node.parent_id {
-            if *parent_id == *node.id {
-                return Err(CoreError::CycleDetected(format!(
-                    "node {} cannot be its own parent",
-                    node.id
-                )));
-            }
-            ensure_node_exists(&conn, &parent_id.0)?;
-        }
-
-        let role_str = serde_json::to_string(&node.role)?;
-        let role_trimmed = role_str.trim_matches('"');
-        let parent_str = node.parent_id.map(|p| p.to_string());
-        let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
-
         let tx = conn.transaction()?;
-        tx.execute(
-            "INSERT INTO nodes (id, parent_id, role, content, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                node.id.to_string(),
-                parent_str,
-                role_trimmed,
-                node.content,
-                now,
-            ],
-        )?;
-
+        insert_node_with_conn(&tx, node)?;
         tx.commit()?;
         Ok(())
     }

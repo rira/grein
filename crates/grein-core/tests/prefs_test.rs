@@ -1528,3 +1528,144 @@ bang_shell_rc = "~/.bashrc"
     );
     assert_eq!(partial_store.bang_shell_rc().expect("reset bang rc"), None);
 }
+
+#[test]
+fn test_open_read_only_snapshot_missing_db_and_missing_table_return_defaults() {
+    let temp = TempDirGuard::new();
+    let missing_path = temp
+        .path()
+        .join("nonexistent-dir")
+        .join("nested")
+        .join("grein.db");
+
+    let missing_store =
+        UserPrefsStore::open_read_only_snapshot(&missing_path).expect("missing path -> defaults");
+    assert_eq!(missing_store.theme().expect("theme"), None);
+    assert!(missing_store.keybindings().expect("keybindings").is_empty());
+    assert!(!missing_path.exists());
+    assert!(!temp.path().join("nonexistent-dir").exists());
+
+    let no_table_path = temp.path().join("no_table.db");
+    {
+        let raw = Connection::open(&no_table_path).expect("create raw sqlite db");
+        raw.execute_batch("CREATE TABLE unrelated (id INTEGER PRIMARY KEY);")
+            .expect("create unrelated table");
+    }
+    let no_table_store =
+        UserPrefsStore::open_read_only_snapshot(&no_table_path).expect("missing table -> defaults");
+    assert_eq!(no_table_store.theme().expect("theme"), None);
+    assert!(no_table_store
+        .keybindings()
+        .expect("keybindings")
+        .is_empty());
+}
+
+#[test]
+fn test_open_read_only_snapshot_reads_populated_db_without_sidecars_or_writes() {
+    let temp = TempDirGuard::new();
+    let ro_dir = temp.path().join("readonly-dir");
+    std::fs::create_dir_all(&ro_dir).expect("create dir");
+    let db_path = ro_dir.join("grein.db");
+
+    {
+        let host = UserPrefsStore::open(&db_path).expect("open host db");
+        host.set_theme("nord").expect("set theme");
+        host.set_keybinding("quit", "q").expect("set keybinding");
+        host.set_ui_pref("density", "compact").expect("set ui pref");
+        host.set_keymap_profile(Some("linux"))
+            .expect("set keymap profile");
+    }
+
+    let wal_path = ro_dir.join("grein.db-wal");
+    let shm_path = ro_dir.join("grein.db-shm");
+    assert!(!wal_path.exists(), "cleanly closed host db should have no -wal");
+    assert!(!shm_path.exists(), "cleanly closed host db should have no -shm");
+
+    let meta_before = std::fs::metadata(&db_path).expect("metadata before");
+    let mtime_before = meta_before.modified().expect("mtime before");
+    let len_before = meta_before.len();
+
+    #[cfg(unix)]
+    struct DirPermReset {
+        dir: PathBuf,
+        mode: u32,
+    }
+    #[cfg(unix)]
+    impl Drop for DirPermReset {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(self.mode));
+        }
+    }
+
+    #[cfg(unix)]
+    let _perm_guard = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555))
+            .expect("chmod 0555 readonly dir");
+        DirPermReset {
+            dir: ro_dir.clone(),
+            mode: 0o755,
+        }
+    };
+
+    let snap = UserPrefsStore::open_read_only_snapshot(&db_path)
+        .expect("open_read_only_snapshot on 0555 dir must succeed");
+    assert_eq!(snap.theme().expect("read theme"), Some("nord".to_string()));
+    assert_eq!(
+        snap.keybindings().expect("read keybindings"),
+        BTreeMap::from([("quit".to_string(), "q".to_string())])
+    );
+    assert_eq!(
+        snap.get("ui", "density").expect("read ui pref"),
+        Some("compact".to_string())
+    );
+    assert_eq!(
+        snap.keymap_profile().expect("read keymap"),
+        Some("linux".to_string())
+    );
+
+    // Mutating the snapshot stays strictly in memory and never touches disk.
+    snap.set_theme("dracula").expect("mutate in-memory snapshot");
+    assert_eq!(
+        snap.theme().expect("read mutated snapshot theme"),
+        Some("dracula".to_string())
+    );
+
+    assert!(!wal_path.exists(), "must not create -wal sidecar");
+    assert!(!shm_path.exists(), "must not create -shm sidecar");
+
+    let meta_after = std::fs::metadata(&db_path).expect("metadata after");
+    assert_eq!(meta_after.modified().expect("mtime after"), mtime_before);
+    assert_eq!(meta_after.len(), len_before);
+
+    // Also verify zero sidecars in a writable directory when host DB is cleanly closed.
+    drop(_perm_guard);
+    let writable_snap = UserPrefsStore::open_read_only_snapshot(&db_path)
+        .expect("open_read_only_snapshot on writable dir");
+    assert_eq!(
+        writable_snap.theme().expect("read writable theme"),
+        Some("nord".to_string())
+    );
+    assert!(!wal_path.exists(), "writable dir must not get -wal sidecar");
+    assert!(!shm_path.exists(), "writable dir must not get -shm sidecar");
+    let meta_after_writable = std::fs::metadata(&db_path).expect("metadata after writable");
+    assert_eq!(
+        meta_after_writable.modified().expect("mtime after writable"),
+        mtime_before
+    );
+
+    // Also verify reading while another host connection is actively open in WAL mode.
+    let active_db = temp.path().join("active.db");
+    let active_host = UserPrefsStore::open(&active_db).expect("open active host");
+    active_host
+        .set_theme("gruvbox")
+        .expect("set theme on active host");
+
+    let active_snap = UserPrefsStore::open_read_only(&active_db)
+        .expect("open_read_only alias while active host is open");
+    assert_eq!(
+        active_snap.theme().expect("read active host theme"),
+        Some("gruvbox".to_string())
+    );
+}

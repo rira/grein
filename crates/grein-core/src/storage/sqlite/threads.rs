@@ -1,11 +1,12 @@
 use std::borrow::Borrow;
 
-use rusqlite::params;
+use rusqlite::{params, Connection, TransactionBehavior};
 use uuid::Uuid;
 
 use crate::error::{CoreError, Result};
-use crate::model::{AnchorId, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus};
+use crate::model::{AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus};
 
+use super::nodes::insert_node_with_conn;
 use super::{ensure_node_exists, parse_uuid, SqliteStorage};
 
 fn thread_from_row(row: &rusqlite::Row<'_>) -> Result<Thread> {
@@ -54,40 +55,66 @@ fn thread_from_row(row: &rusqlite::Row<'_>) -> Result<Thread> {
     })
 }
 
+pub(super) fn insert_thread_with_conn(conn: &Connection, thread: &Thread) -> Result<()> {
+    ensure_node_exists(conn, &thread.parent_node_id.0)?;
+    if thread.active_leaf_id != thread.parent_node_id {
+        ensure_node_exists(conn, &thread.active_leaf_id.0)?;
+    }
+
+    let status_str = serde_json::to_string(&thread.status)?;
+    let status_trimmed = status_str.trim_matches('"');
+    let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let parent_thread_str = thread.parent_thread_id.map(|id| id.0.to_string());
+
+    conn.execute(
+        "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            thread.id.to_string(),
+            thread.parent_node_id.to_string(),
+            thread.anchor_id.to_string(),
+            thread.active_leaf_id.to_string(),
+            status_trimmed,
+            now,
+            thread.title,
+            thread.acp_session_id,
+            i64::from(thread.merged),
+            parent_thread_str,
+            thread.kind.as_str(),
+            thread.cwd,
+            thread.custom_name,
+            thread.agent_provider,
+        ],
+    )?;
+    Ok(())
+}
+
 impl SqliteStorage {
     pub fn insert_thread(&self, thread: &Thread) -> Result<()> {
         let mut conn = self.lock()?;
-        ensure_node_exists(&conn, &thread.parent_node_id.0)?;
-        if thread.active_leaf_id != thread.parent_node_id {
-            ensure_node_exists(&conn, &thread.active_leaf_id.0)?;
-        }
-
-        let status_str = serde_json::to_string(&thread.status)?;
-        let status_trimmed = status_str.trim_matches('"');
-        let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
-        let parent_thread_str = thread.parent_thread_id.map(|id| id.0.to_string());
-
         let tx = conn.transaction()?;
-        tx.execute(
-            "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            params![
-                thread.id.to_string(),
-                thread.parent_node_id.to_string(),
-                thread.anchor_id.to_string(),
-                thread.active_leaf_id.to_string(),
-                status_trimmed,
-                now,
-                thread.title,
-                thread.acp_session_id,
-                i64::from(thread.merged),
-                parent_thread_str,
-                thread.kind.as_str(),
-                thread.cwd,
-                thread.custom_name,
-                thread.agent_provider,
-            ],
+        insert_thread_with_conn(&tx, thread)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn replace_thread_root(
+        &self,
+        old_thread_id: &ThreadId,
+        new_root: &ConversationNode,
+        replacement_thread: &Thread,
+    ) -> Result<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        insert_node_with_conn(&tx, new_root)?;
+        let deleted = tx.execute(
+            "DELETE FROM threads WHERE id = ?1",
+            params![old_thread_id.0.to_string()],
         )?;
+        if deleted == 0 {
+            return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
+        }
+        insert_thread_with_conn(&tx, replacement_thread)?;
         tx.commit()?;
         Ok(())
     }

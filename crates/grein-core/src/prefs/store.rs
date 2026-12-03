@@ -5,7 +5,7 @@ use super::{
 use crate::error::{CoreError, Result};
 use crate::paths::non_empty_trimmed;
 use crate::port::outbound::PreferenceRepository;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -138,6 +138,45 @@ impl UserPrefsStore {
     pub fn in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         Self::init_connection(conn, false)
+    }
+
+    pub fn open_read_only_snapshot(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Self::in_memory();
+        }
+
+        let ro_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let has_nonempty_wal = wal_sidecar_path(path)
+            .metadata()
+            .map(|m| m.len() > 0)
+            .unwrap_or(false);
+
+        let entries = if !has_nonempty_wal {
+            read_prefs_immutable(path, ro_flags)?
+        } else {
+            match read_prefs_from_path(path, ro_flags) {
+                Ok(entries) => entries,
+                Err(err) if is_readonly_or_cantopen(&err) => {
+                    read_prefs_immutable(path, ro_flags)?
+                }
+                Err(err) => return Err(err.into()),
+            }
+        };
+
+        let snapshot = Self::in_memory()?;
+        if !entries.is_empty() {
+            let mut mem_conn = snapshot.lock()?;
+            let tx = mem_conn.transaction()?;
+            for (namespace, key, value) in entries {
+                upsert_preference(&tx, &namespace, &key, &value)?;
+            }
+            tx.commit()?;
+        }
+        Ok(snapshot)
+    }
+
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        Self::open_read_only_snapshot(path)
     }
 
     pub fn get(&self, namespace: &str, key: &str) -> Result<Option<String>> {
@@ -607,6 +646,73 @@ impl PreferenceRepository for UserPrefsStore {
     ) -> Result<ImportReport> {
         UserPrefsStore::import_theme_str(self, raw, format, replace_theme)
     }
+}
+
+fn wal_sidecar_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push("-wal");
+    PathBuf::from(os)
+}
+
+fn encode_sqlite_uri_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut encoded = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            '?' => encoded.push_str("%3F"),
+            '#' => encoded.push_str("%23"),
+            _ => encoded.push(ch),
+        }
+    }
+    encoded
+}
+
+fn is_readonly_or_cantopen(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(ffi_err, _)
+            if matches!(ffi_err.code, ErrorCode::ReadOnly | ErrorCode::CannotOpen)
+    )
+}
+
+fn read_prefs_immutable(
+    path: &Path,
+    base_flags: OpenFlags,
+) -> rusqlite::Result<Vec<(String, String, String)>> {
+    let uri = format!("file:{}?immutable=1", encode_sqlite_uri_path(path));
+    read_prefs_from_path(&uri, base_flags | OpenFlags::SQLITE_OPEN_URI)
+}
+
+fn read_prefs_from_path<P: AsRef<Path>>(
+    path: P,
+    flags: OpenFlags,
+) -> rusqlite::Result<Vec<(String, String, String)>> {
+    let ro_conn = Connection::open_with_flags(path, flags)?;
+    ro_conn.execute_batch("PRAGMA busy_timeout=5000;")?;
+    let table_exists: i64 = ro_conn.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='preferences'",
+        [],
+        |row| row.get(0),
+    )?;
+    if table_exists == 0 {
+        return Ok(Vec::new());
+    }
+    let mut stmt = ro_conn.prepare(
+        "SELECT namespace, key, value FROM preferences ORDER BY namespace ASC, key ASC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut collected = Vec::new();
+    for row in rows {
+        collected.push(row?);
+    }
+    Ok(collected)
 }
 
 fn detect_format(raw: &str, format: Option<SettingsFormat>) -> SettingsFormat {

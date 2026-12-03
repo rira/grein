@@ -1286,3 +1286,119 @@ fn test_group_thread_kind_sqlite_and_serde_roundtrip() -> Result<(), Box<dyn std
 
     Ok(())
 }
+
+#[test]
+fn test_replace_thread_root_atomic_swap_and_rollback() -> Result<(), Box<dyn std::error::Error>> {
+    use grein_core::port::outbound::SessionRepository;
+    use grein_core::storage::SqliteStorage;
+
+    let storage = SqliteStorage::in_memory()?;
+    let repo: &dyn SessionRepository = &storage;
+
+    let old_root = ConversationNode::new_root(AuthorRole::System, "old root");
+    let user_msg = ConversationNode::new(
+        NodeId::new_v7(),
+        Some(old_root.id),
+        AuthorRole::User,
+        "hello".to_string(),
+    );
+    repo.insert_node(&old_root)?;
+    repo.insert_node(&user_msg)?;
+
+    let anchor_id = AnchorId::new_v7();
+    let tid = ThreadId::new_v7();
+    let mut original_thread = Thread::new(
+        tid,
+        old_root.id,
+        anchor_id,
+        user_msg.id,
+        ThreadLifecycleState::AwaitingInput,
+    )
+    .with_title("Primary")
+    .with_agent_provider("claude");
+    original_thread.acp_session_id = Some("acp-old".to_string());
+    repo.insert_thread(&original_thread)?;
+
+    let other_tid = repo.create_thread_with_title(old_root.id, anchor_id, "Other")?;
+
+    // 1. Failure during replacement insert (nonexistent active_leaf_id) rolls back atomically.
+    let bad_new_root = ConversationNode::new_root(AuthorRole::System, "bad root");
+    let mut bad_replacement = original_thread.clone();
+    bad_replacement.parent_node_id = bad_new_root.id;
+    bad_replacement.head_node_id = bad_new_root.id;
+    bad_replacement.active_leaf_id = NodeId::new_v7();
+    bad_replacement.leaf_node_id = bad_replacement.active_leaf_id;
+
+    let err = repo
+        .replace_thread_root(&tid, &bad_new_root, &bad_replacement)
+        .expect_err("replacement with missing leaf node must fail");
+    assert!(matches!(err, CoreError::NodeNotFound(_)));
+    assert_eq!(
+        repo.get_thread(&tid.0)?,
+        Some(original_thread.clone()),
+        "original thread must remain intact after rollback"
+    );
+    assert_eq!(
+        repo.get_node(&bad_new_root.id.0)?,
+        None,
+        "new root node must be rolled back on failure"
+    );
+
+    // 2. Failure on colliding replacement thread ID rolls back atomically.
+    let collide_root = ConversationNode::new_root(AuthorRole::System, "collide root");
+    let mut collide_replacement = original_thread.clone();
+    collide_replacement.id = other_tid;
+    collide_replacement.parent_node_id = collide_root.id;
+    collide_replacement.head_node_id = collide_root.id;
+    collide_replacement.active_leaf_id = collide_root.id;
+    collide_replacement.leaf_node_id = collide_root.id;
+
+    assert!(repo
+        .replace_thread_root(&tid, &collide_root, &collide_replacement)
+        .is_err());
+    assert_eq!(
+        repo.get_thread(&tid.0)?,
+        Some(original_thread.clone()),
+        "original thread must remain intact on UNIQUE collision rollback"
+    );
+    assert_eq!(repo.get_node(&collide_root.id.0)?, None);
+
+    // 3. Missing old_thread_id fails with ThreadNotFound and rolls back new_root.
+    let missing_tid = ThreadId::new_v7();
+    let orphan_root = ConversationNode::new_root(AuthorRole::System, "orphan root");
+    let mut orphan_replacement = original_thread.clone();
+    orphan_replacement.id = missing_tid;
+    orphan_replacement.parent_node_id = orphan_root.id;
+    orphan_replacement.active_leaf_id = orphan_root.id;
+    let err = repo
+        .replace_thread_root(&missing_tid, &orphan_root, &orphan_replacement)
+        .expect_err("missing old_thread_id must fail");
+    assert!(matches!(err, CoreError::ThreadNotFound(_)));
+    assert_eq!(repo.get_node(&orphan_root.id.0)?, None);
+
+    // 4. Valid atomic swap succeeds and replaces the thread root cleanly.
+    let clean_root = ConversationNode::new_root(AuthorRole::System, "");
+    let mut clean_replacement = original_thread.clone();
+    clean_replacement.parent_node_id = clean_root.id;
+    clean_replacement.head_node_id = clean_root.id;
+    clean_replacement.active_leaf_id = clean_root.id;
+    clean_replacement.leaf_node_id = clean_root.id;
+    clean_replacement.acp_session_id = None;
+    clean_replacement.status = ThreadLifecycleState::Idle;
+    clean_replacement.state = ThreadLifecycleState::Idle;
+
+    repo.replace_thread_root(&tid, &clean_root, &clean_replacement)?;
+
+    assert_eq!(repo.get_node(&clean_root.id.0)?, Some(clean_root.clone()));
+    let loaded = repo
+        .get_thread(&tid.0)?
+        .expect("replaced thread must exist");
+    assert_eq!(loaded.parent_node_id, clean_root.id);
+    assert_eq!(loaded.active_leaf_id, clean_root.id);
+    assert_eq!(loaded.acp_session_id, None);
+    assert_eq!(loaded.status, ThreadLifecycleState::Idle);
+    assert_eq!(loaded.title, "Primary");
+    assert_eq!(loaded.agent_provider.as_deref(), Some("claude"));
+
+    Ok(())
+}

@@ -349,6 +349,15 @@ impl SessionRepository for SqliteStorage {
         SqliteStorage::delete_thread(self, *thread_id)
     }
 
+    fn replace_thread_root(
+        &self,
+        old_thread_id: &ThreadId,
+        new_root: &ConversationNode,
+        replacement_thread: &Thread,
+    ) -> Result<()> {
+        SqliteStorage::replace_thread_root(self, old_thread_id, new_root, replacement_thread)
+    }
+
     fn get_thread_leaf(&self, thread_id: &ThreadId) -> Result<NodeId> {
         SqliteStorage::get_thread_leaf(self, *thread_id)
     }
