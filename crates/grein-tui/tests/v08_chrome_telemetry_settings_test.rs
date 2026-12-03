@@ -160,19 +160,24 @@ fn compact_default_footer_hints_and_detailed_toggle() {
         "{exited_shell}"
     );
 
-    // Disabling compact_hints restores detailed hints
+    // Disabling compact_hints restores detailed hints with /:help in both presets
     app.switch_thread("t-agent");
     app.set_focus(FocusedPane::Composer);
     app.chrome_visibility.compact_hints = false;
-    let detailed = render_screen(&mut app, 130, 24);
+    let detailed = render_screen(&mut app, 160, 24);
+    let detailed_line = detailed.lines().last().unwrap();
     assert!(
-        detailed
-            .lines()
-            .last()
-            .unwrap()
-            .contains("Ctrl+G manage · Alt+Z sidebar"),
-        "{detailed}"
+        detailed_line.contains("Ctrl+G manage · Alt+Z sidebar"),
+        "{detailed_line}"
     );
+    assert!(detailed_line.contains("/:help"), "{detailed_line}");
+    assert!(!detailed_line.contains(" /help"), "{detailed_line}");
+
+    app.keymap.apply_keymap_command("macos").unwrap();
+    let detailed_mac = render_screen(&mut app, 160, 24);
+    let detailed_mac_line = detailed_mac.lines().last().unwrap();
+    assert!(detailed_mac_line.contains("/:help"), "{detailed_mac_line}");
+    assert!(!detailed_mac_line.contains(" /help"), "{detailed_mac_line}");
 }
 
 #[test]
@@ -578,6 +583,41 @@ fn agent_commands_updated_syncs_composer_completion_immediately() {
 }
 
 #[test]
+fn settings_keymap_profile_switch_preserves_custom_bind_overrides() {
+    let mut app = App::new();
+    app.submit_composer_prompt("/:bind help f5");
+    app.submit_composer_prompt("/:bind toggle_zoom none");
+    app.submit_composer_prompt("/:bind enter_manage_mode ctrl+space");
+    assert_eq!(app.keymap.display_for(BindableAction::Help), "F5");
+    assert!(app.keymap.chords_for(BindableAction::ToggleZoom).is_empty());
+    assert_eq!(
+        app.keymap.display_for(BindableAction::EnterManageMode),
+        "Ctrl+Space"
+    );
+
+    app.open_theme_picker_on_tab(SettingsModalTab::Settings);
+    for _ in 0..3 {
+        app.handle_key_event(key(KeyCode::Down));
+    }
+
+    // Cycle Auto -> macOS -> Linux -> Auto
+    for expected_preset in [
+        KeymapPreset::MacOs,
+        KeymapPreset::Standard,
+        resolve_provider(None).preset_kind(),
+    ] {
+        app.handle_key_event(key(KeyCode::Char(' ')));
+        assert_eq!(app.keymap.preset, expected_preset);
+        assert_eq!(app.keymap.display_for(BindableAction::Help), "F5");
+        assert!(app.keymap.chords_for(BindableAction::ToggleZoom).is_empty());
+        assert_eq!(
+            app.keymap.display_for(BindableAction::EnterManageMode),
+            "Ctrl+Space"
+        );
+    }
+}
+
+#[test]
 fn help_modal_notes_v08_features_and_fits_110x30() {
     let mut app = App::new();
     app.show_help_modal = true;
@@ -585,8 +625,29 @@ fn help_modal_notes_v08_features_and_fits_110x30() {
     assert_eq!(app.help_max_scroll, 0, "help modal must fit 110x30:\n{screen}");
     for expected in [
         "/:<cmd>",
-        "/clear",
+        "/:theme",
+        "/:sidebar",
+        "/:bind",
+        "/:keymap",
+        "/:agent",
+        "/:model",
+        "/:mode",
+        "/:effort",
+        "/:root",
+        "/:fork",
+        "/:group",
+        "/:join",
+        "/:term --root",
         "/:cd",
+        "/:wt",
+        "/:prune",
+        "/:clear",
+        "/clear",
+        "/:copy",
+        "/:usage",
+        "/:commands",
+        "/:zoom",
+        "/:quit",
         "Ctrl+V",
         "Footer/Header",
         "--sandbox",

@@ -451,7 +451,7 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let agent_idle = render_status_row(&terminal, 26, 140);
     assert!(
-        agent_idle.contains("Ctrl+G manage · Ctrl+G z sidebar · PgUp/PgDn scroll · Ctrl+G 1..9 root · /help"),
+        agent_idle.contains("Ctrl+G manage · Ctrl+G z sidebar · PgUp/PgDn scroll · Ctrl+G 1..9 root · /:help"),
         "Unexpected MacOs WRITE·AGENT idle hints:\n{agent_idle}"
     );
     assert!(!agent_idle.contains("Alt+"), "{agent_idle}");
@@ -484,7 +484,7 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let custom_macos = render_status_row(&terminal, 26, 140);
     assert!(
-        custom_macos.contains("F6 manage · F9 sidebar · PgUp/PgDn scroll · F6 1..9 root · /help"),
+        custom_macos.contains("F6 manage · F9 sidebar · PgUp/PgDn scroll · F6 1..9 root · /:help"),
         "Custom EnterManageMode/ToggleZoom must adjust MacOs chrome hints:\n{custom_macos}"
     );
     app.keymap.unbind(BindableAction::EnterManageMode);
@@ -506,7 +506,7 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let std_idle = render_status_row(&terminal, 26, 140);
     assert!(
-        std_idle.contains("Ctrl+G manage · Alt+Z sidebar · Alt+K/Alt+J scroll · Alt+H/Alt+L sibling · /help"),
+        std_idle.contains("Ctrl+G manage · Alt+Z sidebar · Alt+K/Alt+J scroll · Alt+H/Alt+L sibling · /:help"),
         "Unexpected Standard WRITE·AGENT idle hints:\n{std_idle}"
     );
 }
@@ -556,7 +556,7 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
     app.set_focus(FocusedPane::Composer);
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let unbound_status = render_status_row(&terminal, 30, 110);
-    assert!(unbound_status.contains("Ctrl+G manage · /help"), "{unbound_status}");
+    assert!(unbound_status.contains("Ctrl+G manage · /:help"), "{unbound_status}");
     for dead in ["Alt+Z", "Alt+K", "Alt+J", "Alt+H", "Alt+L", "·  ·"] {
         assert!(!unbound_status.contains(dead), "Dead segment {dead} in:\n{unbound_status}");
     }

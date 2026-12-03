@@ -401,9 +401,9 @@ fn help_modal_documents_v07_shortcuts_and_fits_110x30_in_both_keymaps() {
             "Ctrl+O",
             "group",
             "s / S",
-            "/usage",
-            "/group",
-            "/term --root",
+            "/:usage",
+            "/:group",
+            "/:term --root",
             "Esc, q, ?, or Enter to close",
         ] {
             assert!(

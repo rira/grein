@@ -810,10 +810,10 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     let modal_screen = render_screen(&terminal);
     assert!(modal_screen.contains("WRITE Mode"));
     assert!(modal_screen.contains("MANAGE Mode"));
-    assert!(modal_screen.contains("/fork"));
-    assert!(modal_screen.contains("/join"));
-    assert!(modal_screen.contains("/theme"));
-    assert!(modal_screen.contains("/bind"));
+    assert!(modal_screen.contains("/:fork"));
+    assert!(modal_screen.contains("/:join"));
+    assert!(modal_screen.contains("/:theme"));
+    assert!(modal_screen.contains("/:bind"));
     assert!(modal_screen.contains("!cmd"));
     assert!(modal_screen.contains("Tab"));
     assert!(modal_screen.contains("Ctrl+C"));
@@ -1417,12 +1417,12 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
     let help_screen = render_screen(&terminal);
     assert!(help_screen.contains("WRITE Mode"), "{help_screen}");
     assert!(help_screen.contains("MANAGE Mode"), "{help_screen}");
-    assert!(help_screen.contains("/root"), "{help_screen}");
-    assert!(help_screen.contains("/fork"), "{help_screen}");
-    assert!(help_screen.contains("/join"), "{help_screen}");
-    assert!(help_screen.contains("/term"), "{help_screen}");
-    assert!(help_screen.contains("/theme"), "{help_screen}");
-    assert!(help_screen.contains("/bind"), "{help_screen}");
+    assert!(help_screen.contains("/:root"), "{help_screen}");
+    assert!(help_screen.contains("/:fork"), "{help_screen}");
+    assert!(help_screen.contains("/:join"), "{help_screen}");
+    assert!(help_screen.contains("/:term"), "{help_screen}");
+    assert!(help_screen.contains("/:theme"), "{help_screen}");
+    assert!(help_screen.contains("/:bind"), "{help_screen}");
     assert!(help_screen.contains("Esc, q, ?, or Enter to close"), "{help_screen}");
 
     // Also fits cleanly on a standard 80x24 terminal with pinned footer

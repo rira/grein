@@ -73,11 +73,11 @@ fn is_worktree_command_args(before_cursor: &str) -> bool {
     }
     let trimmed = before_cursor.trim_start();
     trimmed
-        .get(..4)
-        .is_some_and(|p| p.eq_ignore_ascii_case("/wt "))
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("/:wt "))
         || trimmed
-            .get(..10)
-            .is_some_and(|p| p.eq_ignore_ascii_case("/worktree "))
+            .get(..11)
+            .is_some_and(|p| p.eq_ignore_ascii_case("/:worktree "))
 }
 
 fn strip_prefix_ci<'a>(candidate: &'a str, prefix: &str) -> Option<&'a str> {

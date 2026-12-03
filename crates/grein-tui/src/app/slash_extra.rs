@@ -35,9 +35,11 @@ impl App {
         }
 
         if target_id == self.active_thread_id {
+            self.clear_pane_selection();
             self.active_transcript_md.clear();
             self.pending_attachments.clear();
         }
+        self.thread_pending_attachments.remove(&target_id);
         self.thread_transcripts.remove(&target_id);
         self.thread_blocks.remove(&target_id);
         self.thread_blocks_synced_md.remove(&target_id);

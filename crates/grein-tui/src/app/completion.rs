@@ -19,18 +19,26 @@ const STATIC_GREIN_COMMANDS: &[&str] = &[
     "bind",
     "unbind",
     "keybinds",
+    "binds",
     "zoom",
     "help",
     "quit",
+    "q",
+    "exit",
     "root",
     "new",
     "group",
     "folder",
     "fork",
+    "branch",
+    "grein",
     "rename",
     "join",
+    "merge",
     "delete",
+    "close",
     "term",
+    "terminal",
     "usage",
     "context",
     "worktree",
@@ -41,6 +49,7 @@ const STATIC_GREIN_COMMANDS: &[&str] = &[
     "model",
     "mode",
     "thinking",
+    "effort",
     "commands",
     "copy",
 ];
@@ -180,7 +189,7 @@ impl App {
             "on" | "true" | "1" | "yes" => Some(true),
             "off" | "false" | "0" | "no" => Some(false),
             _ => {
-                self.status_notice = Some("Usage: /autocomplete [on|off|status]".to_string());
+                self.status_notice = Some("Usage: /:autocomplete [on|off|status]".to_string());
                 None
             }
         };

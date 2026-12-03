@@ -83,6 +83,8 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.help_filter_query.clear();
     app.composer_completion = None;
     app.composer_completion_dismissed = false;
+    app.pending_attachments.clear();
+    app.thread_pending_attachments.clear();
     app.status_notice = None;
     app.transcript_search.clear();
     app.pending_g_prefix = false;
@@ -555,6 +557,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_thoughts.remove(&thread_id);
             app.thread_viewports.remove(&thread_id);
             app.thread_drafts.remove(&thread_id);
+            app.thread_pending_attachments.remove(&thread_id);
             app.thread_meta.remove(&thread_id);
             app.thread_subagents.remove(&thread_id);
             app.thread_agent_meta.remove(&thread_id);
@@ -603,6 +606,10 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     .cloned()
                     .unwrap_or_default();
                 app.cursor_position = app.input_buffer.len();
+                app.pending_attachments = app
+                    .thread_pending_attachments
+                    .remove(&app.active_thread_id)
+                    .unwrap_or_default();
                 app.active_transcript_md = app
                     .thread_transcripts
                     .get(&app.active_thread_id)

@@ -517,8 +517,8 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
     for expected in [
         "Alt+H / Alt+L",
         "Toggle sidebar zoom",
-        "/model",
-        "/agent",
+        "/:model",
+        "/:agent",
         "n / f / r / d",
         "A, :, /, ?, z, q",
         "Esc, q, ?, or Enter to close",

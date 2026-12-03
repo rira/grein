@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::keymap::{resolve_provider, Keymap};
+use crate::keymap::resolve_provider;
 use crate::theme::{
     color_swatches, ordered_color_fields, SettingsModalTab, ThemePalette, ThemePickerModal,
     ThemePreset,
@@ -436,7 +436,7 @@ impl App {
                 };
                 self.keymap_profile = next_profile.clone();
                 let provider = resolve_provider(self.keymap_profile.as_deref());
-                self.keymap = Keymap::from_provider(&*provider);
+                self.keymap = self.keymap.with_provider_preserving_custom(&*provider);
                 self.pending_actions
                     .push_back(AppAction::SaveKeymapProfile {
                         profile: next_profile,

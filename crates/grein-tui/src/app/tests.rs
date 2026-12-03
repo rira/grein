@@ -362,7 +362,7 @@ fn test_ctrl_q_and_ctrl_c_safe_in_composer_and_q_quits_in_manage() {
     assert!(!app1.should_quit());
     assert_eq!(
         app1.status_notice.as_deref(),
-        Some("Use Ctrl+G then q (or /quit) to exit")
+        Some("Use Ctrl+G then q (or /:quit) to exit")
     );
 
     app1.handle_key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));

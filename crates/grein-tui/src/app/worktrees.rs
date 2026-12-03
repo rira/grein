@@ -37,14 +37,18 @@ pub(crate) fn parse_worktree_autocomplete_query(input: &str) -> Option<&str> {
     if input.contains('\n') || input.contains('\r') {
         return None;
     }
-    if input.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("/wt ")) {
-        return Some(&input[4..]);
-    }
-    if input
-        .get(..10)
-        .is_some_and(|p| p.eq_ignore_ascii_case("/worktree "))
+    let trimmed = input.trim_start();
+    if trimmed
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("/:wt "))
     {
-        return Some(&input[10..]);
+        return Some(&trimmed[5..]);
+    }
+    if trimmed
+        .get(..11)
+        .is_some_and(|p| p.eq_ignore_ascii_case("/:worktree "))
+    {
+        return Some(&trimmed[11..]);
     }
     None
 }
@@ -434,10 +438,10 @@ impl App {
             KeyCode::Tab if !ctrl && !alt && !shift => {
                 match &candidates[idx] {
                     WorktreeAutocompleteItem::CreateNew => {
-                        self.input_buffer = "/worktree".to_string();
+                        self.input_buffer = "/:worktree".to_string();
                     }
                     WorktreeAutocompleteItem::Existing(entry) => {
-                        self.input_buffer = format!("/worktree {}", entry.path);
+                        self.input_buffer = format!("/:worktree {}", entry.path);
                     }
                 }
                 self.cursor_position = self.input_buffer.len();

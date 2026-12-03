@@ -211,14 +211,14 @@ fn format_write_status_hints(
             zoom_segment,
             Some("PgUp/PgDn scroll".to_string()),
             Some(format!("{manage_key} 1..9 root")),
-            Some("/help".to_string()),
+            Some("/:help".to_string()),
         ]),
         KeymapPreset::Standard => join_hint_segments(vec![
             Some(format!("{manage_key} manage")),
             zoom_segment,
             pair_hint_segment(scroll_up_key, scroll_down_key, "scroll"),
             pair_hint_segment(prev_sib_key, next_sib_key, "sibling"),
-            Some("/help".to_string()),
+            Some("/:help".to_string()),
         ]),
     }
 }

@@ -70,7 +70,7 @@ async fn test_runner_event_loop_ctrl_c_in_composer_does_not_quit() {
     );
     assert_eq!(
         app_state.status_notice.as_deref(),
-        Some("Use Ctrl+G then q (or /quit) to exit")
+        Some("Use Ctrl+G then q (or /:quit) to exit")
     );
 }
 

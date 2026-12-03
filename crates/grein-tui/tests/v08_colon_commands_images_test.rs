@@ -477,7 +477,7 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     assert!(matches.contains(&"/:theme".to_string()), "{matches:?}");
     assert!(!matches.contains(&"/compact".to_string()), "{matches:?}");
 
-    // Typing /:cl suggests /:clear
+    // Typing /:cl suggests /:clear and /:close; /:cle narrows to /:clear
     app.input_buffer.clear();
     app.cursor_position = 0;
     type_str(&mut app, "/:cl");
@@ -486,7 +486,17 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
-    assert_eq!(cl_matches, vec!["/:clear".to_string()]);
+    assert_eq!(
+        cl_matches,
+        vec!["/:clear".to_string(), "/:close".to_string()]
+    );
+    type_str(&mut app, "e");
+    let cle_matches: Vec<String> = app
+        .composer_completion
+        .as_ref()
+        .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
+        .unwrap_or_default();
+    assert_eq!(cle_matches, vec!["/:clear".to_string()]);
 
     // Typing /:cd? -> /:c suggests /:cd, /:clear, /:colors, etc.
     app.input_buffer.clear();
@@ -539,6 +549,39 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
     assert_eq!(slash_r_matches, vec!["/review".to_string()]);
+
+    // All newly added static aliases complete under /:
+    for (prefix, expected) in [
+        ("/:eff", "/:effort"),
+        ("/:clo", "/:close"),
+        ("/:br", "/:branch"),
+        ("/:term", "/:terminal"),
+        ("/:ex", "/:exit"),
+        ("/:q", "/:quit"),
+        ("/:bi", "/:binds"),
+        ("/:gr", "/:grein"),
+        ("/:me", "/:merge"),
+    ] {
+        app.input_buffer.clear();
+        app.cursor_position = 0;
+        type_str(&mut app, prefix);
+        let got: Vec<String> = app
+            .composer_completion
+            .as_ref()
+            .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
+            .unwrap_or_default();
+        assert!(
+            got.contains(&expected.to_string()),
+            "prefix {prefix:?} missing {expected:?}: {got:?}"
+        );
+    }
+
+    // Invalid /:autocomplete arg shows /:autocomplete usage notice
+    app.submit_composer_prompt("/:autocomplete bogus");
+    assert_eq!(
+        app.status_notice.as_deref(),
+        Some("Usage: /:autocomplete [on|off|status]")
+    );
 }
 
 #[test]
@@ -753,4 +796,124 @@ fn render_app_displays_composer_attachment_chips_above_prompt_and_offsets_cursor
     let tiny_inner = app.pane_rects.composer_inner.expect("tiny composer_inner");
     let tiny_cursor = tiny_term.get_cursor_position().unwrap();
     assert!(tiny_inner.contains(tiny_cursor));
+}
+
+#[test]
+fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrate() {
+    let png_att = ImageAttachment {
+        mime_type: "image/png".to_string(),
+        data_base64: "AAAA".to_string(),
+        label: Some("one.png".to_string()),
+    };
+    let jpg_att = ImageAttachment {
+        mime_type: "image/jpeg".to_string(),
+        data_base64: "BBBB".to_string(),
+        label: Some("two.jpg".to_string()),
+    };
+    let webp_att = ImageAttachment {
+        mime_type: "image/webp".to_string(),
+        data_base64: "CCCC".to_string(),
+        label: Some("three.webp".to_string()),
+    };
+
+    let mut app = App::new();
+    grein_tui::runner::apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "t-1".to_string(),
+            threads: vec![
+                HydratedThread {
+                    id: "t-1".to_string(),
+                    title: "One".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "t-2".to_string(),
+                    title: "Two".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "t-3".to_string(),
+                    title: "Three".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+            ],
+        },
+    );
+
+    // Attach png on t-1, switch to t-2 -> empty
+    app.pending_attachments.push(png_att.clone());
+    app.switch_thread("t-2");
+    assert!(app.pending_attachments.is_empty());
+
+    // Attach jpg on t-2, switch back to t-1 -> png restored
+    app.pending_attachments.push(jpg_att.clone());
+    app.switch_thread("t-1");
+    assert_eq!(app.pending_attachments, vec![png_att.clone()]);
+
+    // Switch back to t-2 -> jpg restored
+    app.switch_thread("t-2");
+    assert_eq!(app.pending_attachments, vec![jpg_att.clone()]);
+
+    // /clear clears both attachments and pane_selection
+    app.pane_selection = Some(grein_tui::selection::PaneSelection {
+        pane: grein_tui::selection::SelectionPane::Transcript,
+        anchor: (0, 0),
+        focus: (0, 5),
+        dragging: false,
+    });
+    app.submit_composer_prompt("/clear");
+    assert!(app.pending_attachments.is_empty());
+    assert!(app.pane_selection.is_none());
+
+    // Re-attach on t-2 and t-3, switch to t-1, then delete t-2 -> t-2 attachments cleaned up
+    app.pending_attachments.push(jpg_att);
+    app.switch_thread("t-3");
+    app.pending_attachments.push(webp_att.clone());
+    app.switch_thread("t-1");
+    grein_tui::runner::apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadDeleted {
+            thread_id: "t-2".to_string(),
+            next_active_thread_id: "t-1".to_string(),
+        },
+    );
+    assert!(!app.thread_pending_attachments.contains_key("t-2"));
+    assert_eq!(app.pending_attachments, vec![png_att]);
+
+    // Delete active t-1 with next_active = t-3 -> restores t-3's webp_att
+    grein_tui::runner::apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadDeleted {
+            thread_id: "t-1".to_string(),
+            next_active_thread_id: "t-3".to_string(),
+        },
+    );
+    assert_eq!(app.active_thread_id(), "t-3");
+    assert_eq!(app.pending_attachments, vec![webp_att]);
+    assert!(!app.thread_pending_attachments.contains_key("t-1"));
+
+    // apply_hydrated_session clears both pending_attachments and thread_pending_attachments
+    app.switch_thread("t-3");
+    grein_tui::runner::apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "t-1".to_string(),
+            threads: vec![HydratedThread {
+                id: "t-1".to_string(),
+                title: "Fresh".to_string(),
+                custom_name: None,
+                agent_provider: None,
+                turns: Vec::new(),
+            }],
+        },
+    );
+    assert!(app.pending_attachments.is_empty());
+    assert!(app.thread_pending_attachments.is_empty());
 }

@@ -403,8 +403,8 @@ fn test_composer_popups_single_line_and_unbound_shift_arrow_guards() {
     assert!(!app.handle_key_event(key(KeyCode::Up)));
     assert!(!app.handle_key_event(key(KeyCode::Down)));
 
-    // Active /wt popup does NOT block Shift+Down tree navigation
-    app.input_buffer = "/wt ".to_string();
+    // Active /:wt popup does NOT block Shift+Down tree navigation
+    app.input_buffer = "/:wt ".to_string();
     app.cursor_position = app.input_buffer.len();
     app.sync_worktree_autocomplete(true);
     assert!(app.worktree_autocomplete_open);
@@ -454,9 +454,9 @@ fn test_composer_popups_single_line_and_unbound_shift_arrow_guards() {
         assert_eq!(app.cursor_position, 8);
     }
 
-    // /wt popup: unbound Shift+Up/Down never cycle popup
-    app.input_buffer = "/wt ".to_string();
-    app.cursor_position = 4;
+    // /:wt popup: unbound Shift+Up/Down never cycle popup
+    app.input_buffer = "/:wt ".to_string();
+    app.cursor_position = 5;
     app.sync_worktree_autocomplete(true);
     assert!(app.worktree_autocomplete_open);
     assert_eq!(app.worktree_autocomplete_idx, 0);

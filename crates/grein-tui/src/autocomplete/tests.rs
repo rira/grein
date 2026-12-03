@@ -9,6 +9,13 @@ use super::{
 fn default_ctx() -> AutocompleteContext {
     AutocompleteContext {
         slash_commands: vec![
+            "/:help".into(),
+            "/:theme".into(),
+            "/:worktree".into(),
+            "/:worktrees".into(),
+            "/:new".into(),
+            "/:fork".into(),
+            "/:exit".into(),
             "/help".into(),
             "theme".into(),
             "/worktree".into(),
@@ -158,15 +165,16 @@ fn enforces_tier_thresholds() {
 #[test]
 fn suppresses_worktree_command_arguments() {
     let ctx = default_ctx();
-    let cmd_match = compute_completions("/wor", 4, &ctx).expect("slash command /worktree");
+    let cmd_match = compute_completions("/:wor", 5, &ctx).expect("slash command /:worktree");
     assert_eq!(
         cmd_match.active().map(|s| s.full_text.as_str()),
-        Some("/worktree")
+        Some("/:worktree")
     );
 
-    assert_eq!(compute_completions("/worktree ", 10, &ctx), None);
-    assert_eq!(compute_completions("/worktree fe", 12, &ctx), None);
-    assert_eq!(compute_completions("/wt fe", 6, &ctx), None);
+    assert_eq!(compute_completions("/:worktree ", 11, &ctx), None);
+    assert_eq!(compute_completions("/:worktree fe", 13, &ctx), None);
+    assert_eq!(compute_completions("/:wt fe", 7, &ctx), None);
+    assert!(compute_completions("/wt fe", 6, &ctx).is_some());
 }
 
 #[test]

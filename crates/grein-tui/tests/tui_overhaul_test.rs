@@ -158,7 +158,7 @@ fn test_unified_write_mode_zero_collision_altgr_and_safe_ctrl_c() {
     assert!(!app.should_quit());
     assert_eq!(
         app.status_notice.as_deref(),
-        Some("Use Ctrl+G then q (or /quit) to exit")
+        Some("Use Ctrl+G then q (or /:quit) to exit")
     );
 
     // Switching status_notice clears automatically on next keypress

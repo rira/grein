@@ -563,6 +563,17 @@ impl Keymap {
         }
     }
 
+    pub fn with_provider_preserving_custom(&self, provider: &dyn KeymapProfileProvider) -> Self {
+        let mut next = Self::from_provider(provider);
+        for &action in BindableAction::all() {
+            if self.chords_for(action) != self.default_chords_for(action) {
+                let spec = self.canonical_for(action);
+                let _ = next.bind(action, &spec);
+            }
+        }
+        next
+    }
+
     pub fn with_preset(preset: KeymapPreset) -> Self {
         match preset {
             KeymapPreset::Standard => Self::from_provider(&provider::LinuxKeymapProvider),

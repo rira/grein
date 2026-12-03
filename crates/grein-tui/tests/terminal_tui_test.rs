@@ -811,7 +811,7 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
     let mut terminal = Terminal::new(TestBackend::new(110, 32)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let help = render_screen(&terminal);
-    for expected in ["WRITE Mode", "MANAGE Mode", "s / S", "Ctrl+G", "Tab", "Alt+Z", "/term", "/wt"] {
+    for expected in ["WRITE Mode", "MANAGE Mode", "s / S", "Ctrl+G", "Tab", "Alt+Z", "/:term", "/:wt"] {
         assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");
     }
 }
@@ -1867,7 +1867,7 @@ fn test_composer_status_bar_and_help_modal_document_terminal_shortcuts() {
         "Alt+H / Alt+L",
         "Ctrl+G",
         "s / S",
-        "/term",
+        "/:term",
         "→/l, ↵",
         "Ctrl+F/B, Ctrl+U/D",
         "Esc, q, ?, or Enter to close",

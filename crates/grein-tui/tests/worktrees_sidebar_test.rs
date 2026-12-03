@@ -598,9 +598,19 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     app.set_focus(FocusedPane::Composer);
     app.pending_actions.clear();
 
-    // Typing '/worktree ' opens autocomplete and queues ListWorktrees ONCE
-    app.worktree_list_in_flight = false;
+    // Plain '/worktree ' and '/wt ' forward to ACP and do NOT open Grein worktree autocomplete
     type_str(&mut app, "/worktree ");
+    assert!(!app.worktree_autocomplete_open);
+    app.input_buffer.clear();
+    app.cursor_position = 0;
+    type_str(&mut app, "/wt ");
+    assert!(!app.worktree_autocomplete_open);
+    app.input_buffer.clear();
+    app.cursor_position = 0;
+
+    // Typing '/:worktree ' opens autocomplete and queues ListWorktrees ONCE
+    app.worktree_list_in_flight = false;
+    type_str(&mut app, "/:worktree ");
     assert!(app.worktree_autocomplete_open);
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -656,14 +666,14 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     assert_eq!(app.active_thread_id(), "t-auth");
     assert_eq!(
         app.composer_input(),
-        "/worktree /home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
+        "/:worktree /home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
     );
     assert!(!app.worktree_autocomplete_open);
 
     // Esc closes popup without leaving Composer
     app.input_buffer.clear();
     app.cursor_position = 0;
-    type_str(&mut app, "/wt ");
+    type_str(&mut app, "/:wt ");
     assert!(app.worktree_autocomplete_open);
     app.handle_key_event(key(KeyCode::Esc));
     assert!(!app.worktree_autocomplete_open);
@@ -677,7 +687,7 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     app.input_buffer.clear();
     app.cursor_position = 0;
     app.worktree_list_in_flight = true;
-    type_str(&mut app, "/wt ");
+    type_str(&mut app, "/:wt ");
     app.handle_key_event(key(KeyCode::Down)); // select first existing (main)
     app.pending_actions.clear();
     app.handle_key_event(key(KeyCode::Enter));
@@ -692,7 +702,7 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     );
 
     // Enter on '+ New isolated worktree' dispatches EnsureThreadWorktree and clears Composer
-    type_str(&mut app, "/worktree ");
+    type_str(&mut app, "/:worktree ");
     app.pending_actions.clear();
     app.handle_key_event(key(KeyCode::Enter));
     assert!(app.composer_input().is_empty());
@@ -704,7 +714,7 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     );
 
     // Multi-line input does not open autocomplete
-    app.input_buffer = "/worktree \nsecond line".to_string();
+    app.input_buffer = "/:worktree \nsecond line".to_string();
     app.cursor_position = app.input_buffer.len();
     app.handle_key_event(key(KeyCode::Char('x')));
     assert!(!app.worktree_autocomplete_open);

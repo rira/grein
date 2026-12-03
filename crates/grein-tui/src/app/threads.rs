@@ -427,6 +427,14 @@ impl App {
         }
         self.thread_drafts
             .insert(self.active_thread_id.clone(), self.input_buffer.clone());
+        let current_attachments = std::mem::take(&mut self.pending_attachments);
+        if current_attachments.is_empty() {
+            self.thread_pending_attachments
+                .remove(&self.active_thread_id);
+        } else {
+            self.thread_pending_attachments
+                .insert(self.active_thread_id.clone(), current_attachments);
+        }
         self.thread_transcripts.insert(
             self.active_thread_id.clone(),
             self.active_transcript_md.clone(),
@@ -439,6 +447,10 @@ impl App {
             .unwrap_or_default();
         self.input_buffer = restored;
         self.cursor_position = self.input_buffer.len();
+        self.pending_attachments = self
+            .thread_pending_attachments
+            .remove(&self.active_thread_id)
+            .unwrap_or_default();
         self.active_transcript_md = self
             .thread_transcripts
             .get(&self.active_thread_id)

@@ -444,27 +444,27 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/theme, /sidebar, /bind".to_string(),
-            description: "Theme, Footer/Header boxes, /keymap, /bind".to_string(),
-            keywords: "theme color colors settings footer header checkbox checkboxes palette dark light swatch sidebar width dynamic fixed overflow keymap preset macos standard bind unbind keybind",
+            keys: "/:theme /:sidebar /:bind /:keymap".to_string(),
+            description: "Theme, Footer/Header boxes, --sandbox".to_string(),
+            keywords: "theme color colors settings footer header checkbox checkboxes palette dark light swatch sidebar width dynamic fixed overflow keymap preset macos standard bind unbind keybind sandbox",
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/agent /model /mode /effort".to_string(),
+            keys: "/:agent /:model /:mode /:effort".to_string(),
             description: "Switch/spawn agent, model, mode, effort".to_string(),
             keywords: "agent provider model mode thinking effort reasoning config",
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/root /fork /group /join".to_string(),
-            description: "/term --root, !cmd, /:cd, /wt, /prune".to_string(),
+            keys: "/:root /:fork /:group /:join".to_string(),
+            description: "/:term --root, !cmd, /:cd, /:wt, /:prune".to_string(),
             keywords: "root fork group structural join merge term --root shell cd /:cd worktree prune",
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:<cmd>, /clear, /copy".to_string(),
-            description: "/usage, /commands, /zoom, /quit, --sandbox".to_string(),
-            keywords: "clear reset composer /:cd command copy clipboard usage context autocomplete ghost commands zoom hide show quit exit sandbox",
+            keys: "/:<cmd>, /:clear (/clear), /:copy".to_string(),
+            description: "/:usage, /:commands, /:zoom, /:quit".to_string(),
+            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands zoom hide show quit exit",
         },
     ]
 }

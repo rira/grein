@@ -1088,7 +1088,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
     assert!(!safe_ctrl_c.should_quit());
     assert_eq!(
         safe_ctrl_c.status_notice.as_deref(),
-        Some("Use Ctrl+G then q (or /quit) to exit")
+        Some("Use Ctrl+G then q (or /:quit) to exit")
     );
     safe_ctrl_c.handle_key_event(ctrl('g'));
     safe_ctrl_c.handle_key_event(ctrl('C'));
@@ -1218,12 +1218,12 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
         "Ctrl+J",
         "Tab",
         "Alt+Z",
-        "/theme",
-        "/bind",
-        "/sidebar",
-        "/model",
-        "/copy",
-        "/quit",
+        "/:theme",
+        "/:bind",
+        "/:sidebar",
+        "/:model",
+        "/:copy",
+        "/:quit",
         "Esc, q, ?, or Enter to close",
     ] {
         assert!(
@@ -1247,7 +1247,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
     draw_frame_mut(&mut tiny_term, &mut tree_app).unwrap();
     let tiny_scrolled = render_screen(&tiny_term);
     assert!(
-        tiny_scrolled.contains("/model") || tiny_scrolled.contains("/copy"),
+        tiny_scrolled.contains("/:model") || tiny_scrolled.contains("/:copy"),
         "Scrolling down in help modal on tiny terminal must reveal slash commands:\n{tiny_scrolled}"
     );
     assert!(tiny_scrolled.contains("Esc/q/? Close"));

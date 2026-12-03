@@ -135,7 +135,7 @@ fn test_composer_multiline_up_down_preserves_desired_column_and_respects_autocom
         attached_thread_ids: Vec::new(),
     }];
     assert!(!ac_app.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
-    for ch in "/worktree ".chars() {
+    for ch in "/:worktree ".chars() {
         ac_app.handle_key_event(key(KeyCode::Char(ch)));
     }
     assert!(ac_app.worktree_autocomplete_open);

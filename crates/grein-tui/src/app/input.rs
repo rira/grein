@@ -401,7 +401,7 @@ impl App {
                 } else {
                     let manage_hint = self.keymap.display_for(BindableAction::EnterManageMode);
                     self.status_notice =
-                        Some(format!("Use {manage_hint} then q (or /quit) to exit"));
+                        Some(format!("Use {manage_hint} then q (or /:quit) to exit"));
                 }
                 self.sync_focus_out();
                 return true;
