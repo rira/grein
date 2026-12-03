@@ -353,9 +353,11 @@ Inline ```ticks``` not fence.";
 
     assert_eq!(texts[0], "╭─ markdown ─");
     assert_eq!(lines[0].spans[0].style.fg, Some(Color::DarkGray));
-    assert_eq!(texts[1], "```rust");
-    assert_eq!(texts[2], "let inside = 1;");
-    assert_eq!(texts[3], "```");
+    assert_eq!(texts[1], "│ ```rust");
+    assert_eq!(lines[1].spans[0].style.fg, Some(Color::DarkGray));
+    assert_eq!(lines[1].spans[1].style.fg, Some(Color::Yellow));
+    assert_eq!(texts[2], "│ let inside = 1;");
+    assert_eq!(texts[3], "│ ```");
     assert_eq!(texts[4], "╰───");
     assert_eq!(lines[4].spans[0].style.fg, Some(Color::DarkGray));
 
@@ -368,8 +370,11 @@ Inline ```ticks``` not fence.";
 
     assert_eq!(texts[12], "╭───");
     assert_eq!(lines[12].spans[0].style.fg, Some(Color::DarkGray));
-    assert_eq!(texts[13], "plain block");
-    assert_eq!(lines[13].spans[0].style.fg, Some(Color::Reset));
+    assert_eq!(texts[13], "│ plain block");
+    assert_eq!(lines[13].spans[0].content, "│ ");
+    assert_eq!(lines[13].spans[0].style.fg, Some(Color::DarkGray));
+    assert_eq!(lines[13].spans[1].content, "plain block");
+    assert_eq!(lines[13].spans[1].style.fg, Some(Color::Yellow));
     assert_eq!(texts[14], "╰───");
 
     let last = lines.last().unwrap();
@@ -485,7 +490,12 @@ fn test_assistant_accent_wrapping_and_fenced_headers() {
     let fenced = "````markdown\n## Assistant\n## Agent (agy)\n````";
     assert_eq!(
         lines_text(&render_markdown_lines(fenced)),
-        vec!["╭─ markdown ─", "## Assistant", "## Agent (agy)", "╰───"]
+        vec![
+            "╭─ markdown ─",
+            "│ ## Assistant",
+            "│ ## Agent (agy)",
+            "╰───"
+        ]
     );
 }
 

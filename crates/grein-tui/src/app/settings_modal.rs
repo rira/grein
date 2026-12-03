@@ -109,12 +109,16 @@ impl App {
                 .copied()
                 .unwrap_or(ThemePreset::TokyoNight);
             self.theme_preset = preset;
-            self.theme_overrides.clear();
-            self.theme_palette = ThemePalette::from_preset(preset);
-            self.pending_actions
-                .push_back(AppAction::SaveThemePreference {
-                    theme: preset.as_str().to_string(),
-                });
+            if preset == picker.original_preset {
+                self.recompute_theme_palette();
+            } else {
+                self.theme_overrides.clear();
+                self.theme_palette = ThemePalette::from_preset(preset);
+                self.pending_actions
+                    .push_back(AppAction::SaveThemePreference {
+                        theme: preset.as_str().to_string(),
+                    });
+            }
             self.status_notice = Some(format!("Theme: {}", preset.display_name()));
         }
     }
@@ -451,6 +455,9 @@ impl App {
                         }
                         picker.color_error = None;
                     }
+                }
+                (KeyCode::Char('v' | 'V'), true, false) => {
+                    self.paste_from_clipboard();
                 }
                 (KeyCode::Char(ch), _, _) if is_altgr_char(ch, ctrl, alt) => {
                     if let Some(ref mut picker) = self.theme_picker {

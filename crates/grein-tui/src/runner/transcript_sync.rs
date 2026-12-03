@@ -9,20 +9,70 @@ use crate::transcript::{ThreadTranscript, TranscriptBlock};
 use super::tree_order::rebuild_tree_nodes;
 
 pub(super) const USER_PREFIX: &str = "# User: ";
+pub(super) const USER_EMPTY_MARKER: &str = "# User:";
 pub(super) const AGENT_HEADER: &str = "## Agent (agy)";
 pub(super) const ASSISTANT_HEADER: &str = "## Assistant";
+
+fn strip_user_marker(line: &str) -> Option<&str> {
+    line.strip_prefix(USER_PREFIX)
+        .or_else(|| (line.trim() == USER_EMPTY_MARKER).then_some(""))
+}
+
+fn has_open_agent_turn(transcript: &str) -> bool {
+    let mut active_fence: Option<(char, usize)> = None;
+    let mut last_is_agent = false;
+
+    for line in transcript.lines() {
+        if let Some((fc, fl)) = active_fence {
+            if crate::markdown::is_closing_fence_for(line.trim(), fc, fl) {
+                active_fence = None;
+            }
+            continue;
+        }
+        if strip_user_marker(line).is_some() {
+            last_is_agent = false;
+            if let Some(rest) = strip_user_marker(line) {
+                if let Some((fc, fl, _)) = crate::markdown::parse_opening_fence(rest) {
+                    active_fence = Some((fc, fl));
+                }
+            }
+        } else if line == AGENT_HEADER {
+            last_is_agent = true;
+        } else if let Some((fc, fl, _)) = crate::markdown::parse_opening_fence(line) {
+            active_fence = Some((fc, fl));
+        }
+    }
+    last_is_agent
+}
 
 /// Structured view of the transcript: ordered (role, content) turns.
 pub fn collect_turns(transcript: &str) -> Vec<(AuthorRole, String)> {
     let mut turns: Vec<(AuthorRole, String)> = Vec::new();
     let mut current: Option<(AuthorRole, String)> = None;
+    let mut active_fence: Option<(char, usize)> = None;
 
     for line in transcript.lines() {
-        if let Some(rest) = line.strip_prefix(USER_PREFIX) {
+        if let Some((fc, fl)) = active_fence {
+            if let Some((_, content)) = current.as_mut() {
+                if !content.is_empty() {
+                    content.push('\n');
+                }
+                content.push_str(line);
+            }
+            if crate::markdown::is_closing_fence_for(line.trim(), fc, fl) {
+                active_fence = None;
+            }
+            continue;
+        }
+
+        if let Some(rest) = strip_user_marker(line) {
             if let Some((role, content)) = current.take() {
                 turns.push((role, content.trim().to_string()));
             }
             current = Some((AuthorRole::User, rest.to_string()));
+            if let Some((fc, fl, _)) = crate::markdown::parse_opening_fence(rest) {
+                active_fence = Some((fc, fl));
+            }
         } else if line == AGENT_HEADER || line == ASSISTANT_HEADER {
             if let Some((role, content)) = current.take() {
                 turns.push((role, content.trim().to_string()));
@@ -33,6 +83,9 @@ pub fn collect_turns(transcript: &str) -> Vec<(AuthorRole, String)> {
                 content.push('\n');
             }
             content.push_str(line);
+            if let Some((fc, fl, _)) = crate::markdown::parse_opening_fence(line) {
+                active_fence = Some((fc, fl));
+            }
         }
     }
     if let Some((role, content)) = current.take() {
@@ -43,7 +96,14 @@ pub fn collect_turns(transcript: &str) -> Vec<(AuthorRole, String)> {
 
 pub fn render_node(role: &AuthorRole, content: &str) -> String {
     match role {
-        AuthorRole::User => format!("{USER_PREFIX}{content}\n\n"),
+        AuthorRole::User => {
+            let trimmed = content.trim_start();
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                format!("{USER_EMPTY_MARKER}\n{content}\n\n")
+            } else {
+                format!("{USER_PREFIX}{content}\n\n")
+            }
+        }
         _ => format!("{AGENT_HEADER}\n{content}\n\n"),
     }
 }
@@ -85,7 +145,10 @@ pub(super) fn parse_anchors_for_transcript(transcript: &str) -> Vec<AnchorItem> 
                 .get(a.byte_range.clone())
                 .map(str::trim)
                 .unwrap_or("");
-            !raw.starts_with(USER_PREFIX) && raw != AGENT_HEADER && raw != ASSISTANT_HEADER
+            !raw.starts_with(USER_PREFIX)
+                && raw != USER_EMPTY_MARKER
+                && raw != AGENT_HEADER
+                && raw != ASSISTANT_HEADER
         })
         .map(|a| AnchorItem {
             id: a.slug,
@@ -241,8 +304,11 @@ impl App {
             return;
         }
 
-        if trimmed.starts_with('/') && self.execute_slash_command(trimmed, false) {
-            return;
+        if trimmed.starts_with('/') {
+            let cmd = App::normalize_slash_alias(trimmed);
+            if self.execute_slash_command(cmd.as_ref(), false) {
+                return;
+            }
         }
 
         ensure_paragraph_break(&mut self.active_transcript_md);
@@ -277,14 +343,7 @@ impl App {
 
     pub fn apply_agent_response(&mut self, response: &str) {
         let clean = response.trim_end_matches('\n');
-        let last_user = self.active_transcript_md.rfind(USER_PREFIX);
-        let agent_marker = format!("{AGENT_HEADER}\n");
-        let last_agent = self.active_transcript_md.rfind(agent_marker.as_str());
-        let has_open_agent_turn = match (last_user, last_agent) {
-            (Some(u), Some(a)) => a > u,
-            (None, Some(_)) => true,
-            _ => false,
-        };
+        let has_open_agent_turn = has_open_agent_turn(&self.active_transcript_md);
         if has_open_agent_turn {
             let trimmed_len = self.active_transcript_md.trim_end_matches('\n').len();
             self.active_transcript_md.truncate(trimmed_len);

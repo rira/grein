@@ -10,7 +10,9 @@ pub fn palette_command_specs() -> &'static [(&'static str, &'static str)] {
         ("agent", "Open agent picker or spawn sibling thread"),
         ("theme", "Open theme picker or set theme"),
         ("colors", "Customize theme color overrides"),
+        ("color", "Customize theme color overrides"),
         ("settings", "Open global settings modal"),
+        ("setting", "Open global settings modal"),
         ("keymap", "Switch keymap preset (standard|macos)"),
         ("bind", "Bind WRITE key: :bind <action> <chord>"),
         ("unbind", "Reset/unbind action: :unbind <action>"),
@@ -76,13 +78,30 @@ impl App {
         prefix_matches
     }
 
+    pub(crate) fn normalize_slash_alias(trimmed: &str) -> std::borrow::Cow<'_, str> {
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let head = parts.next().unwrap_or("");
+        let rest = parts.next().unwrap_or("").trim();
+        let canonical = match head.to_ascii_lowercase().as_str() {
+            "/color" => "/colors",
+            "/setting" => "/settings",
+            _ => return std::borrow::Cow::Borrowed(trimmed),
+        };
+        if rest.is_empty() {
+            std::borrow::Cow::Borrowed(canonical)
+        } else {
+            std::borrow::Cow::Owned(format!("{canonical} {rest}"))
+        }
+    }
+
     pub fn execute_sidebar_command(&mut self, raw: &str) {
         let trimmed = raw.trim().trim_start_matches([':', '/']).trim();
         if trimmed.is_empty() {
             return;
         }
-        let normalized = format!("/{trimmed}");
-        if !self.execute_slash_command(&normalized, true)
+        let raw_slash = format!("/{trimmed}");
+        let normalized = Self::normalize_slash_alias(&raw_slash);
+        if !self.execute_slash_command(normalized.as_ref(), true)
             && !self.try_execute_provider_palette_command(trimmed)
         {
             let cmd_name = trimmed.split_whitespace().next().unwrap_or(trimmed);

@@ -13,6 +13,16 @@ fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
+fn sanitize_color_paste(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
 pub fn line_start(buf: &str, pos: usize) -> usize {
     let pos = clamp_char_boundary(buf, pos);
     match buf[..pos].rfind('\n') {
@@ -80,6 +90,20 @@ impl App {
 
     pub fn handle_paste_event(&mut self, text: &str) -> bool {
         self.sync_focus_in();
+        if let Some(ref mut picker) = self.theme_picker {
+            if picker.active_tab == crate::theme::SettingsModalTab::Colors {
+                if let Some(ref mut buf) = picker.color_input {
+                    let clean = sanitize_color_paste(text);
+                    if clean.is_empty() {
+                        return false;
+                    }
+                    buf.push_str(&clean);
+                    picker.color_error = None;
+                    self.sync_focus_out();
+                    return true;
+                }
+            }
+        }
         if self.has_active_modal() {
             return false;
         }

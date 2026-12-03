@@ -8,7 +8,9 @@ use super::types::{App, AppAction, FocusedPane};
 const STATIC_SLASH_COMMANDS: &[&str] = &[
     "/theme",
     "/colors",
+    "/color",
     "/settings",
+    "/setting",
     "/agent",
     "/sidebar",
     "/keymap",

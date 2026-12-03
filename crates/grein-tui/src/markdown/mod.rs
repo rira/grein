@@ -59,6 +59,26 @@ pub(crate) fn render_user_markdown_lines_with_width_and_theme(
     )
 }
 
+fn open_fence_header(lang: &str, theme: &ThemePalette) -> Line<'static> {
+    let header = if lang.is_empty() {
+        "╭───".to_string()
+    } else {
+        format!("╭─ {lang} ─")
+    };
+    Line::from(Span::styled(header, Style::default().fg(theme.muted)))
+}
+
+fn render_plain_fence_line(line: &str, theme: &ThemePalette) -> Line<'static> {
+    let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
+    if !line.is_empty() {
+        spans.push(Span::styled(
+            line.to_string(),
+            Style::default().fg(theme.inline_code),
+        ));
+    }
+    Line::from(spans)
+}
+
 #[derive(Debug, Clone)]
 struct ActiveFence {
     fence_char: char,
@@ -126,38 +146,34 @@ fn render_markdown_internal(
             } else if fence.lang.eq_ignore_ascii_case("ansi") {
                 out.push(render_ansi_line(line, &mut fence.ansi_style));
             } else {
-                let mut code_line = crate::syntax::highlight_code_line_with_comment_color(
-                    crate::syntax::Lang::from_fence_tag(&fence.lang),
-                    line,
-                    &mut fence.in_block_comment,
-                    theme.code_comment,
-                );
-                if let Some(base_fg) = base_style.fg {
-                    for span in &mut code_line.spans {
-                        if span.style.fg == Some(Color::Reset) {
-                            span.style.fg = Some(base_fg);
+                let lang = crate::syntax::Lang::from_fence_tag(&fence.lang);
+                if lang == crate::syntax::Lang::Plain {
+                    out.push(render_plain_fence_line(line, theme));
+                } else {
+                    let mut code_line = crate::syntax::highlight_code_line_with_comment_color(
+                        lang,
+                        line,
+                        &mut fence.in_block_comment,
+                        theme.code_comment,
+                    );
+                    if let Some(base_fg) = base_style.fg {
+                        for span in &mut code_line.spans {
+                            if span.style.fg == Some(Color::Reset) {
+                                span.style.fg = Some(base_fg);
+                            }
                         }
                     }
+                    out.push(code_line);
                 }
-                out.push(code_line);
             }
             idx += 1;
             continue;
         }
 
         if let Some((fence_char, fence_len, lang)) = parse_opening_fence(line) {
-            in_user_block = false;
             flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
             if !lang.eq_ignore_ascii_case("ansi") {
-                let header = if lang.is_empty() {
-                    "╭───".to_string()
-                } else {
-                    format!("╭─ {lang} ─")
-                };
-                out.push(Line::from(Span::styled(
-                    header,
-                    Style::default().fg(theme.muted),
-                )));
+                out.push(open_fence_header(&lang, theme));
             }
             active_fence = Some(ActiveFence {
                 fence_char,
@@ -181,15 +197,36 @@ fn render_markdown_internal(
                 let user_accent_style = Style::default()
                     .fg(theme.user_accent)
                     .add_modifier(Modifier::BOLD);
-                let mut spans = vec![Span::styled("❯ ", user_accent_style)];
-                if !user_prompt.is_empty() {
-                    spans.extend(parse_inline_spans_with_theme(
-                        user_prompt,
-                        user_text_style,
-                        theme.inline_code,
-                    ));
+                if let Some((fence_char, fence_len, lang)) = parse_opening_fence(user_prompt) {
+                    out.push(Line::from(Span::styled("❯", user_accent_style)));
+                    if !lang.eq_ignore_ascii_case("ansi") {
+                        out.push(open_fence_header(&lang, theme));
+                    }
+                    active_fence = Some(ActiveFence {
+                        fence_char,
+                        fence_len,
+                        lang,
+                        in_block_comment: false,
+                        ansi_style: Style::default(),
+                    });
+                } else if user_prompt.is_empty()
+                    && raw_lines
+                        .get(idx + 1)
+                        .and_then(|next| parse_opening_fence(next))
+                        .is_some()
+                {
+                    out.push(Line::from(Span::styled("❯", user_accent_style)));
+                } else {
+                    let mut spans = vec![Span::styled("❯ ", user_accent_style)];
+                    if !user_prompt.is_empty() {
+                        spans.extend(parse_inline_spans_with_theme(
+                            user_prompt,
+                            user_text_style,
+                            theme.inline_code,
+                        ));
+                    }
+                    out.push(Line::from(spans));
                 }
-                out.push(Line::from(spans));
                 idx += 1;
                 continue;
             }
@@ -354,7 +391,7 @@ pub(crate) fn parse_opening_fence(line: &str) -> Option<(char, usize, String)> {
     Some((first, fence_len, lang))
 }
 
-fn is_closing_fence_for(trimmed: &str, fence_char: char, min_len: usize) -> bool {
+pub(crate) fn is_closing_fence_for(trimmed: &str, fence_char: char, min_len: usize) -> bool {
     let count = trimmed.bytes().take_while(|&b| b == fence_char as u8).count();
     count >= min_len && trimmed[count..].trim().is_empty()
 }

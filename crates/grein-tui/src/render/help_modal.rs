@@ -307,6 +307,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             }
         }
     };
+    let toggle_cards_key = km.display_for(BindableAction::ToggleCards);
     let ac_label = format_completion_keys(km);
     let manage_scroll_desc = if is_macos && scroll_is_default {
         "Full/half-page preview scroll".to_string()
@@ -365,6 +366,12 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
+            keys: toggle_cards_key,
+            description: "Expand/collapse tool calls & cards".to_string(),
+            keywords: "ctrl+o toggle cards tool call shell expand collapse",
+        },
+        HelpEntry {
+            section: WRITE_SEC,
             keys: ac_label,
             description: "Autocomplete accept / cycle / dismiss".to_string(),
             keywords: "autocomplete ghost tab shift+tab ctrl+y ctrl+n ctrl+p ctrl+e completion word vim",
@@ -413,15 +420,15 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: MANAGE_SEC,
-            keys: "A, :, /, ?, z, q".to_string(),
-            description: "Agents, palette, search, help, zoom, quit".to_string(),
-            keywords: "agent provider palette command search filter help zoom hide show sidebar quit",
+            keys: "c, A, :, /, ?, z, q".to_string(),
+            description: "Group, agents, cmd, search, help, zoom, quit".to_string(),
+            keywords: "group structural create agent provider palette command search filter help zoom hide show sidebar quit",
         },
         HelpEntry {
             section: WT_SEC,
-            keys: "Enter, n, s, w".to_string(),
-            description: "Attach / new agent / shell / allocate".to_string(),
-            keywords: "worktree attach new agent shell allocate branch cwd",
+            keys: "Enter, n, s / S, w".to_string(),
+            description: "Attach / agent / shell (S:root) / allocate".to_string(),
+            keywords: "worktree attach new agent shell root S allocate branch cwd",
         },
         HelpEntry {
             section: WT_SEC,
@@ -437,15 +444,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/theme, /bind, /unbind".to_string(),
-            description: "Theme, /keymap preset, /bind keys".to_string(),
-            keywords: "theme color palette dark light swatch keymap preset macos standard bind unbind keybind",
-        },
-        HelpEntry {
-            section: CMD_SEC,
-            keys: "/sidebar [dynamic|fixed]".to_string(),
-            description: "Configure sidebar sizing & overflow".to_string(),
-            keywords: "sidebar width dynamic fixed overflow hide show",
+            keys: "/theme, /sidebar, /bind".to_string(),
+            description: "Theme, sidebar, /keymap, /bind, /unbind".to_string(),
+            keywords: "theme color colors settings palette dark light swatch sidebar width dynamic fixed overflow keymap preset macos standard bind unbind keybind",
         },
         HelpEntry {
             section: CMD_SEC,
@@ -455,15 +456,15 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/root /fork /join /term".to_string(),
-            description: "Context & shell (!cmd, /wt, /prune)".to_string(),
-            keywords: "root fork join merge term shell worktree prune",
+            keys: "/root /fork /group /join".to_string(),
+            description: "/term --root, !cmd, /wt, /prune".to_string(),
+            keywords: "root fork group structural join merge term --root shell worktree prune",
         },
         HelpEntry {
             section: CMD_SEC,
             keys: "/copy [code|all], /quit".to_string(),
-            description: "Clipboard, /autocomplete, /commands, /zoom".to_string(),
-            keywords: "copy clipboard autocomplete ghost commands zoom hide show quit exit",
+            description: "/usage, /autocomplete, /commands, /zoom".to_string(),
+            keywords: "copy clipboard usage context autocomplete ghost commands zoom hide show quit exit",
         },
     ]
 }

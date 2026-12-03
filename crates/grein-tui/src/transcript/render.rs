@@ -55,6 +55,21 @@ pub(super) fn render_block_with_theme(
                 out.push(Line::from(Span::styled("❯ ", prompt_style)));
                 return;
             }
+            if starts_with_code_fence(clean) {
+                let md_lines = crate::markdown::render_user_markdown_lines_with_width_and_theme(
+                    clean,
+                    (width > 0).then_some(width),
+                    theme,
+                );
+                let body = if width > 0 {
+                    crate::markdown::wrap_styled_lines(md_lines, width)
+                } else {
+                    md_lines
+                };
+                out.push(Line::from(Span::styled("❯", prompt_style)));
+                out.extend(body);
+                return;
+            }
             let inner_width = (width > 0).then(|| width.saturating_sub(2).max(1));
             let md_lines = crate::markdown::render_user_markdown_lines_with_width_and_theme(
                 clean,

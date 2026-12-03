@@ -366,11 +366,11 @@ fn test_nested_lists_blockquotes_and_fenced_code_blocks_with_pipes() {
         .any(|s| s.content == "inline_fn" && s.style.fg == Some(Color::Yellow)));
 
     assert_eq!(texts[4], "╭─ markdown ─");
-    assert_eq!(texts[5], "| a | b |");
-    assert_eq!(texts[6], "| --- | --- |");
-    assert_eq!(texts[7], "| 1 | 2 |");
-    assert_eq!(texts[8], "# not a heading");
-    assert_eq!(texts[9], "---");
+    assert_eq!(texts[5], "│ | a | b |");
+    assert_eq!(texts[6], "│ | --- | --- |");
+    assert_eq!(texts[7], "│ | 1 | 2 |");
+    assert_eq!(texts[8], "│ # not a heading");
+    assert_eq!(texts[9], "│ ---");
     assert_eq!(texts[10], "╰───");
 
     assert!(lines[4]
@@ -378,10 +378,9 @@ fn test_nested_lists_blockquotes_and_fenced_code_blocks_with_pipes() {
         .iter()
         .all(|s| s.style.fg == Some(Color::DarkGray)));
     for line in &lines[5..=9] {
-        assert!(line
-            .spans
-            .iter()
-            .all(|s| s.style.fg == Some(Color::Reset)));
+        assert_eq!(line.spans[0].content, "│ ");
+        assert_eq!(line.spans[0].style.fg, Some(Color::DarkGray));
+        assert_eq!(line.spans[1].style.fg, Some(Color::Yellow));
     }
     assert!(lines[10]
         .spans
@@ -594,7 +593,12 @@ fn test_assistant_accent_code_fence_table_and_literal_markdown_fence() {
     let literal_in_fence = "```markdown\n## Assistant\n## Agent (agy)\n```";
     assert_eq!(
         lines_text(&render_markdown_lines(literal_in_fence)),
-        vec!["╭─ markdown ─", "## Assistant", "## Agent (agy)", "╰───"]
+        vec![
+            "╭─ markdown ─",
+            "│ ## Assistant",
+            "│ ## Agent (agy)",
+            "╰───"
+        ]
     );
 }
 
