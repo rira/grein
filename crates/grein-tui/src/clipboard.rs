@@ -1,6 +1,6 @@
-use std::io::{IsTerminal, Write};
-use std::process::{Command, Stdio};
+use std::io::{self, IsTerminal, Write};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::terminal::providers::default_adapter;
 use crate::terminal::{TerminalAdapter, TerminalEnv};
@@ -8,10 +8,11 @@ use crate::terminal::{TerminalAdapter, TerminalEnv};
 #[path = "clipboard_image.rs"]
 mod clipboard_image;
 pub use clipboard_image::{
-    detect_image_mime_type, encode_image_attachment, native_image_readers,
+    detect_image_mime_type, encode_image_attachment, is_wsl_env, is_wsl_from_env,
+    native_image_readers, native_image_readers_for_env, normalize_image_mime_type,
     read_image_with_backends, ClipboardImageReaderBackend, CommandOutput, CommandRunner,
     MacOsOsascriptBackend, MacOsPngpasteBackend, SystemCommandRunner, WaylandImageReaderBackend,
-    X11ImageReaderBackend, MAX_CLIPBOARD_IMAGE_BYTES,
+    WslPowershellImageReaderBackend, X11ImageReaderBackend, MAX_CLIPBOARD_IMAGE_BYTES,
 };
 
 const BASE64_TABLE: &[u8; 64] =
@@ -196,10 +197,17 @@ impl ClipboardWriterBackend for Osc52Backend {
     }
 }
 
+const WSL_CLIP_FALLBACK: &str = "/mnt/c/Windows/System32/clip.exe";
+const WSL_POWERSHELL_FALLBACK: &str =
+    "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+const TEXT_CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(3);
+const WSL_TEXT_CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(6);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandClipboardBackend {
     program: String,
     args: Vec<String>,
+    fallback_program: Option<String>,
 }
 
 impl CommandClipboardBackend {
@@ -210,7 +218,13 @@ impl CommandClipboardBackend {
         Self {
             program: program.into(),
             args: args.into_iter().map(Into::into).collect(),
+            fallback_program: None,
         }
+    }
+
+    pub fn with_fallback_program(mut self, fallback: impl Into<String>) -> Self {
+        self.fallback_program = Some(fallback.into());
+        self
     }
 }
 
@@ -221,7 +235,12 @@ impl ClipboardWriterBackend for CommandClipboardBackend {
 
     fn write(&self, text: &str) -> Result<(), String> {
         let arg_refs: Vec<&str> = self.args.iter().map(String::as_str).collect();
-        try_clipboard_command(&self.program, &arg_refs, text)
+        try_clipboard_command_with_fallback(
+            &self.program,
+            self.fallback_program.as_deref(),
+            &arg_refs,
+            text,
+        )
     }
 }
 
@@ -232,7 +251,11 @@ impl ClipboardReaderBackend for CommandClipboardBackend {
 
     fn read(&self) -> Result<String, String> {
         let arg_refs: Vec<&str> = self.args.iter().map(String::as_str).collect();
-        try_clipboard_read_command(&self.program, &arg_refs)
+        try_clipboard_read_command_with_fallback(
+            &self.program,
+            self.fallback_program.as_deref(),
+            &arg_refs,
+        )
     }
 }
 
@@ -279,6 +302,10 @@ impl ChainedClipboardDriver {
     }
 
     pub fn for_platform(is_macos: bool, has_wayland: bool) -> Self {
+        Self::for_platform_with_wsl(is_macos, has_wayland, false)
+    }
+
+    pub fn for_platform_with_wsl(is_macos: bool, has_wayland: bool, is_wsl: bool) -> Self {
         let mut writers: Vec<Arc<dyn ClipboardWriterBackend>> =
             vec![Arc::new(Osc52Backend::from_env())];
         for &(program, args) in native_clipboard_candidates(is_macos, has_wayland) {
@@ -287,14 +314,29 @@ impl ChainedClipboardDriver {
                 args.iter().copied(),
             )));
         }
+        if !is_macos && is_wsl {
+            writers.push(Arc::new(
+                CommandClipboardBackend::new("clip.exe", std::iter::empty::<&str>())
+                    .with_fallback_program(WSL_CLIP_FALLBACK),
+            ));
+        }
 
-        let clipboard_readers = native_clipboard_read_candidates(is_macos, has_wayland)
+        let mut clipboard_readers = native_clipboard_read_candidates(is_macos, has_wayland)
             .iter()
             .map(|&(program, args)| {
                 Arc::new(CommandClipboardBackend::new(program, args.iter().copied()))
                     as Arc<dyn ClipboardReaderBackend>
             })
             .collect::<Vec<_>>();
+        if !is_macos && is_wsl {
+            clipboard_readers.push(Arc::new(
+                CommandClipboardBackend::new(
+                    "powershell.exe",
+                    ["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"],
+                )
+                .with_fallback_program(WSL_POWERSHELL_FALLBACK),
+            ));
+        }
 
         let primary_readers = native_primary_read_candidates(is_macos, has_wayland)
             .iter()
@@ -304,7 +346,7 @@ impl ChainedClipboardDriver {
             })
             .collect::<Vec<_>>();
 
-        let image_readers = native_image_readers(is_macos, has_wayland);
+        let image_readers = native_image_readers_for_env(is_macos, has_wayland, is_wsl);
 
         Self::new(writers, clipboard_readers, primary_readers).with_image_readers(image_readers)
     }
@@ -328,7 +370,11 @@ impl ChainedClipboardDriver {
 
 impl Default for ChainedClipboardDriver {
     fn default() -> Self {
-        Self::for_platform(cfg!(target_os = "macos"), has_wayland_display())
+        Self::for_platform_with_wsl(
+            cfg!(target_os = "macos"),
+            has_wayland_display(),
+            is_wsl_env(),
+        )
     }
 }
 
@@ -431,7 +477,7 @@ fn native_clipboard_read_candidates(
         &[("pbpaste", &[])]
     } else if has_wayland {
         &[
-            ("wl-paste", &["--no-newline"]),
+            ("wl-paste", &["--no-newline", "--type", "text/plain"]),
             ("xclip", &["-o", "-selection", "clipboard"]),
             ("xsel", &["--clipboard", "--output"]),
         ]
@@ -451,7 +497,10 @@ fn native_primary_read_candidates(
         &[("pbpaste", &[])]
     } else if has_wayland {
         &[
-            ("wl-paste", &["--primary", "--no-newline"]),
+            (
+                "wl-paste",
+                &["--primary", "--no-newline", "--type", "text/plain"],
+            ),
             ("xclip", &["-o", "-selection", "primary"]),
             ("xsel", &["--primary", "--output"]),
         ]
@@ -463,41 +512,85 @@ fn native_primary_read_candidates(
     }
 }
 
-fn try_clipboard_command(program: &str, args: &[&str], text: &str) -> Result<(), String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err| format!("{program}: {err}"))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(text.as_bytes())
-            .map_err(|err| format!("{program} stdin: {err}"))?;
-    }
-
-    let status = child.wait().map_err(|err| format!("{program} wait: {err}"))?;
-    if status.success() {
-        Ok(())
+fn text_command_timeout(program: &str) -> Duration {
+    let lower = program.to_ascii_lowercase();
+    if lower.ends_with("powershell.exe") || lower.ends_with("clip.exe") {
+        WSL_TEXT_CLIPBOARD_TIMEOUT
     } else {
-        Err(format!("{program} exited with {status}"))
+        TEXT_CLIPBOARD_TIMEOUT
     }
 }
 
-fn try_clipboard_read_command(program: &str, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|err| format!("{program}: {err}"))?;
+fn run_text_command_with_fallback(
+    program: &str,
+    fallback_program: Option<&str>,
+    args: &[&str],
+    stdin_bytes: Option<&[u8]>,
+) -> Result<CommandOutput, String> {
+    let timeout = text_command_timeout(program);
+    match clipboard_image::run_command_with_timeout(program, args, stdin_bytes, timeout) {
+        Ok(out) => Ok(out),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            if let Some(fallback) = fallback_program {
+                clipboard_image::run_command_with_timeout(
+                    fallback,
+                    args,
+                    stdin_bytes,
+                    text_command_timeout(fallback),
+                )
+                .map_err(|fb_err| format!("{program}: {fb_err}"))
+            } else {
+                Err(format!("{program}: {err}"))
+            }
+        }
+        Err(err) => Err(format!("{program}: {err}")),
+    }
+}
 
-    if output.status.success() {
+fn format_text_command_exit_error(program: &str, output: &CommandOutput) -> String {
+    let status = output
+        .exit_code
+        .map_or_else(|| "signal".to_string(), |code| format!("exit status: {code}"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let snippet: String = stderr
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(200)
+        .collect();
+    if snippet.is_empty() {
+        format!("{program} exited with {status}")
+    } else {
+        format!("{program} exited with {status}: {snippet}")
+    }
+}
+
+fn try_clipboard_command_with_fallback(
+    program: &str,
+    fallback_program: Option<&str>,
+    args: &[&str],
+    text: &str,
+) -> Result<(), String> {
+    let output =
+        run_text_command_with_fallback(program, fallback_program, args, Some(text.as_bytes()))?;
+    if output.status_success {
+        Ok(())
+    } else {
+        Err(format_text_command_exit_error(program, &output))
+    }
+}
+
+fn try_clipboard_read_command_with_fallback(
+    program: &str,
+    fallback_program: Option<&str>,
+    args: &[&str],
+) -> Result<String, String> {
+    let output = run_text_command_with_fallback(program, fallback_program, args, None)?;
+    if output.status_success {
         String::from_utf8(output.stdout).map_err(|err| format!("{program} utf8: {err}"))
     } else {
-        Err(format!("{program} exited with {}", output.status))
+        Err(format_text_command_exit_error(program, &output))
     }
 }
 

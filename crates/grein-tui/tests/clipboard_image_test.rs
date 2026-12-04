@@ -229,7 +229,7 @@ fn test_wayland_backend_selects_preferred_image_type_and_handles_text_or_empty()
         },
         ScriptedCall {
             expected_program: "wl-paste",
-            expected_args: vec!["--type", "image/png"],
+            expected_args: vec!["--no-newline", "--type", "image/png"],
             response: ok_output(png_bytes.clone()),
         },
     ]);
@@ -248,7 +248,7 @@ fn test_wayland_backend_selects_preferred_image_type_and_handles_text_or_empty()
         },
         ScriptedCall {
             expected_program: "wl-paste",
-            expected_args: vec!["--type", "image/webp"],
+            expected_args: vec!["--no-newline", "--type", "image/webp"],
             response: ok_output(webp_bytes.clone()),
         },
     ]);

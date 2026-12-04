@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::transcript_ops::TranscriptScroll;
@@ -94,6 +96,161 @@ fn attachment_size_kb(att: &grein_core::ImageAttachment) -> usize {
     }
 }
 
+fn is_fatal_image_paste_error(err: &str) -> bool {
+    err.starts_with("clipboard image exceeds 10 MiB limit")
+        || err == "unsupported or invalid clipboard image bytes"
+        || err.starts_with("invalid clipboard base64")
+}
+
+fn decode_percent_encoded_path(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
+fn decode_file_uri(uri: &str) -> Option<String> {
+    let rest = uri.get(7..)?;
+    let path_part = if rest.len() >= 10 && rest[..10].eq_ignore_ascii_case("localhost/") {
+        &rest[9..]
+    } else if rest.starts_with('/') {
+        rest
+    } else {
+        return None;
+    };
+    decode_percent_encoded_path(path_part)
+}
+
+fn unescape_double_quoted(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(next) = chars.next() {
+                if matches!(next, '"' | '\\' | '$' | '`') {
+                    out.push(next);
+                } else {
+                    out.push('\\');
+                    out.push(next);
+                }
+            } else {
+                out.push('\\');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn unescape_shell_path(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            } else {
+                out.push('\\');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn expand_home_prefix(candidate: &str) -> Option<PathBuf> {
+    if candidate == "~" {
+        return std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+    }
+    if let Some(rest) = candidate.strip_prefix("~/") {
+        let home = std::env::var_os("HOME").filter(|v| !v.is_empty())?;
+        return Some(PathBuf::from(home).join(rest));
+    }
+    Some(PathBuf::from(candidate))
+}
+
+fn has_supported_image_extension(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff"
+    )
+}
+
+fn parse_local_image_path_candidate(text: &str) -> Option<PathBuf> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
+        return None;
+    }
+    let decoded = if trimmed.len() >= 2 && trimmed.starts_with('\'') && trimmed.ends_with('\'') {
+        trimmed[1..trimmed.len() - 1].replace("'\\''", "'")
+    } else if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        unescape_double_quoted(&trimmed[1..trimmed.len() - 1])
+    } else if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("file://") {
+        decode_file_uri(trimmed)?
+    } else {
+        unescape_shell_path(trimmed)
+    };
+    expand_home_prefix(&decoded)
+}
+
+fn try_attach_image_from_pasted_path(
+    text: &str,
+) -> Result<Option<grein_core::ImageAttachment>, String> {
+    let Some(path) = parse_local_image_path_candidate(text) else {
+        return Ok(None);
+    };
+    if !has_supported_image_extension(&path) {
+        return Ok(None);
+    }
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return Ok(None);
+    };
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    if meta.len() > crate::clipboard::MAX_CLIPBOARD_IMAGE_BYTES as u64 {
+        return Err(format!(
+            "clipboard image exceeds 10 MiB limit ({} bytes)",
+            meta.len()
+        ));
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Ok(None);
+    };
+    if crate::clipboard::detect_image_mime_type(&bytes).is_none() {
+        return Ok(None);
+    }
+    let mut attachment = match crate::clipboard::encode_image_attachment(&bytes)? {
+        Some(att) => att,
+        None => return Ok(None),
+    };
+    attachment.label = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_string);
+    Ok(Some(attachment))
+}
+
 impl App {
     fn can_attach_image_in_composer(&self) -> bool {
         !self.has_active_modal()
@@ -103,14 +260,18 @@ impl App {
             && !self.active_is_terminal()
     }
 
+    fn push_attached_image(&mut self, att: grein_core::ImageAttachment) {
+        let kb = attachment_size_kb(&att);
+        let mime = att.mime_type.clone();
+        self.pending_attachments.push(att);
+        self.status_notice = Some(format!("Attached {mime} ({kb} KB)"));
+        self.sync_focus_out();
+    }
+
     fn try_paste_clipboard_image(&mut self) -> Option<Result<(), String>> {
         match self.services.clipboard.read_image() {
             Ok(Some(att)) => {
-                let kb = attachment_size_kb(&att);
-                let mime = att.mime_type.clone();
-                self.pending_attachments.push(att);
-                self.status_notice = Some(format!("Attached {mime} ({kb} KB)"));
-                self.sync_focus_out();
+                self.push_attached_image(att);
                 Some(Ok(()))
             }
             Ok(None) => None,
@@ -119,33 +280,32 @@ impl App {
     }
 
     pub(super) fn paste_from_clipboard(&mut self) -> bool {
+        if self.can_attach_image_in_composer() {
+            match self.try_paste_clipboard_image() {
+                Some(Ok(())) => return true,
+                Some(Err(img_err)) => {
+                    if is_fatal_image_paste_error(&img_err) {
+                        self.status_notice = Some(format!("Paste failed: {img_err}"));
+                        return false;
+                    }
+                    return match self.services.clipboard.read_clipboard() {
+                        Ok(text) if !text.is_empty() => self.handle_paste_event(&text),
+                        Ok(_) | Err(_) => {
+                            self.status_notice = Some(format!("Paste failed: {img_err}"));
+                            false
+                        }
+                    };
+                }
+                None => {}
+            }
+        }
         match self.services.clipboard.read_clipboard() {
             Ok(text) if !text.is_empty() => self.handle_paste_event(&text),
             Ok(_) => {
-                if self.can_attach_image_in_composer() {
-                    match self.try_paste_clipboard_image() {
-                        Some(Ok(())) => true,
-                        Some(Err(err)) => {
-                            self.status_notice = Some(format!("Paste failed: {err}"));
-                            false
-                        }
-                        None => false,
-                    }
-                } else {
-                    false
-                }
+                self.status_notice = Some("Clipboard is empty".to_string());
+                false
             }
             Err(err) => {
-                if self.can_attach_image_in_composer() {
-                    match self.try_paste_clipboard_image() {
-                        Some(Ok(())) => return true,
-                        Some(Err(img_err)) => {
-                            self.status_notice = Some(format!("Paste failed: {img_err}"));
-                            return false;
-                        }
-                        None => {}
-                    }
-                }
                 self.status_notice = Some(format!("Paste failed: {err}"));
                 false
             }
@@ -237,10 +397,26 @@ impl App {
                             self.status_notice = Some(format!("Paste failed: {err}"));
                             false
                         }
-                        None => false,
+                        None => {
+                            self.status_notice = Some("Clipboard is empty".to_string());
+                            false
+                        }
                     };
                 }
                 return false;
+            }
+            if self.can_attach_image_in_composer() {
+                match try_attach_image_from_pasted_path(text) {
+                    Ok(Some(att)) => {
+                        self.push_attached_image(att);
+                        return true;
+                    }
+                    Err(err) => {
+                        self.status_notice = Some(format!("Paste failed: {err}"));
+                        return false;
+                    }
+                    Ok(None) => {}
+                }
             }
             let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
             let pos = clamp_char_boundary(&self.input_buffer, self.cursor_position);
