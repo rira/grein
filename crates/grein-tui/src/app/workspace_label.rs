@@ -13,9 +13,13 @@ pub struct SidebarAgentRowLabels {
 }
 
 pub fn effective_thread_workspace_path(meta: Option<&ThreadMeta>) -> Option<&str> {
-    meta.and_then(|m| m.cwd.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    meta.and_then(|m| {
+        m.workspace_root
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| m.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    })
 }
 
 pub fn root_workspace_label_with_home(
@@ -115,7 +119,11 @@ pub fn compute_root_agent_sidebar_labels(
 
 impl App {
     pub fn effective_thread_cwd(&self, thread_id: &str) -> Option<String> {
-        effective_thread_workspace_path(self.thread_meta.get(thread_id))
+        let meta = self.thread_meta.get(thread_id);
+        meta.and_then(|m| m.cwd.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| effective_thread_workspace_path(meta))
             .map(str::to_string)
             .or_else(|| {
                 self.pty_screens
@@ -254,5 +262,33 @@ mod tests {
         let labels = compute_root_agent_sidebar_labels(&parts, Some(&meta), 1, Some("/home/alice"));
         assert_eq!(labels.primary, "Branch 1");
         assert_eq!(labels.workspace_suffix, None);
+    }
+
+    #[test]
+    fn workspace_root_is_preferred_over_worktree_cwd_for_sidebar_identity() {
+        let meta = ThreadMeta {
+            thread_id: "r1".to_string(),
+            kind: grein_core::ThreadKind::Agent,
+            cwd: Some("/home/alice/.local/share/grein/worktrees/grein-abc/feat".to_string()),
+            workspace_root: Some("/home/alice/projects/grein".to_string()),
+            ..ThreadMeta::default()
+        };
+        assert_eq!(
+            effective_thread_workspace_path(Some(&meta)),
+            Some("/home/alice/projects/grein")
+        );
+        let parts = ThreadDisplayParts {
+            custom_name: None,
+            auto_label: "Main".to_string(),
+        };
+        let labels = compute_root_agent_sidebar_labels(&parts, Some(&meta), 0, Some("/home/alice"));
+        assert_eq!(labels.primary, "~/projects/grein");
+
+        let mut app = App::default();
+        app.thread_meta.insert("r1".to_string(), meta);
+        assert_eq!(
+            app.effective_thread_cwd("r1").as_deref(),
+            Some("/home/alice/.local/share/grein/worktrees/grein-abc/feat")
+        );
     }
 }

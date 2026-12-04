@@ -159,6 +159,7 @@ fn dispatch_action(
                             git_dirty: 0,
                             custom_name: None,
                             agent_provider: thread.agent_provider.clone(),
+                            workspace_root: None,
                         };
                         let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
                             TuiEngineEvent::ThreadCreated { thread },
@@ -187,12 +188,13 @@ fn dispatch_action(
                                 inherited_turn_count: 0,
                                 merged: false,
                                 kind: grein_core::ThreadKind::Agent,
-                                cwd: Some(cwd_val),
+                                cwd: Some(cwd_val.clone()),
                                 git_branch: None,
                                 git_remote: None,
                                 git_dirty: 0,
                                 custom_name: thread.custom_name.clone(),
                                 agent_provider: thread.agent_provider.clone(),
+                                workspace_root: Some(cwd_val),
                             };
                             let _ = local_ev_tx
                                 .send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
@@ -241,6 +243,7 @@ fn dispatch_action(
                             git_dirty: 0,
                             custom_name: thread.custom_name.clone(),
                             agent_provider: resolved_provider,
+                            workspace_root: None,
                         };
                         let _ =
                             local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
@@ -277,6 +280,7 @@ fn dispatch_action(
                             git_dirty: 0,
                             custom_name: thread.custom_name.clone(),
                             agent_provider: None,
+                            workspace_root: None,
                         };
                         let _ =
                             local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
@@ -557,6 +561,7 @@ fn dispatch_action(
                             git_dirty: 0,
                             custom_name: None,
                             agent_provider: None,
+                            workspace_root: None,
                         };
                         let _ =
                             local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));

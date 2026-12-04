@@ -65,6 +65,7 @@ fn multi_root_app() -> App {
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
     );
     app.thread_meta.insert(
@@ -81,6 +82,7 @@ fn multi_root_app() -> App {
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
     );
     app.thread_meta.insert(
@@ -97,6 +99,7 @@ fn multi_root_app() -> App {
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
     );
     app.thread_meta.insert(
@@ -113,6 +116,7 @@ fn multi_root_app() -> App {
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
     );
     app.thread_meta.insert(
@@ -129,6 +133,7 @@ fn multi_root_app() -> App {
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
     );
     app.thread_meta.insert(
@@ -145,6 +150,7 @@ fn multi_root_app() -> App {
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
     );
     app.thread_meta.insert(
@@ -161,6 +167,7 @@ fn multi_root_app() -> App {
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
     );
     app.sync_anchors();

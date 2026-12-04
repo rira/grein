@@ -87,6 +87,7 @@ fn seed_agent_and_terminal(app: &mut App) {
                     git_dirty: 2,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "t-term".to_string(),
@@ -100,6 +101,7 @@ fn seed_agent_and_terminal(app: &mut App) {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
             ],
         },
@@ -418,6 +420,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
                     git_dirty: 2,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "t-term".to_string(),
@@ -431,6 +434,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
             ],
         },

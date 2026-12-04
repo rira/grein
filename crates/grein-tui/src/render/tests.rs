@@ -395,3 +395,47 @@ fn depth0_sidebar_renders_workspace_identity_for_roots() {
         "expected custom name + workspace suffix in:\n{screen}"
     );
 }
+
+#[test]
+fn agent_pane_title_prefers_workspace_root_over_cwd_when_remote_absent() {
+    use crate::engine_port::ThreadMeta;
+    use grein_core::ThreadKind;
+
+    let mut app = App::new();
+    app.active_thread_id = "r1".to_string();
+    app.threads = vec![ThreadItem {
+        id: "r1".to_string(),
+        title: "Main".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    }];
+    app.thread_meta.insert(
+        "r1".to_string(),
+        ThreadMeta {
+            thread_id: "r1".to_string(),
+            parent_thread_id: None,
+            kind: ThreadKind::Agent,
+            cwd: Some("/tmp/worktree-feat".to_string()),
+            workspace_root: Some("/tmp/root-repo".to_string()),
+            ..Default::default()
+        },
+    );
+    app.sync_anchors();
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
+
+    let buf = terminal.backend().buffer();
+    let mut top_row = String::new();
+    for x in 0..buf.area.width {
+        top_row.push_str(buf[(x, 0)].symbol());
+    }
+    assert!(
+        top_row.contains("✦ /tmp/root-repo"),
+        "expected workspace_root in pane title, got: {top_row}"
+    );
+    assert!(
+        !top_row.contains("/tmp/worktree-feat"),
+        "did not expect worktree cwd in pane title, got: {top_row}"
+    );
+}

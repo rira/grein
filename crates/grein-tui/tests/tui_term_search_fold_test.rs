@@ -108,6 +108,7 @@ fn meta_entry(
         git_dirty,
         custom_name: None,
         agent_provider: None,
+        workspace_root: None,
     }
 }
 

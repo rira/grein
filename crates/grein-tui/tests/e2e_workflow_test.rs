@@ -61,6 +61,7 @@ impl MockLiveEngine {
                 git_dirty: 0,
                                   custom_name: None,
                                   agent_provider: None,
+                                  workspace_root: None,
             }],
             active_thread_id: trunk_id.to_string(),
             turn_completed_notify: Arc::new(Notify::new()),
@@ -248,6 +249,7 @@ impl TuiEnginePort for MockLiveEngine {
             git_dirty: 0,
                                    custom_name: None,
                                    agent_provider: None,
+                                   workspace_root: None,
         });
         guard.active_thread_id = id.clone();
         Ok(id)
@@ -282,6 +284,7 @@ impl TuiEnginePort for MockLiveEngine {
             git_dirty: 0,
                                    custom_name: None,
                                    agent_provider: None,
+                                   workspace_root: None,
         });
         guard.active_thread_id = id;
         Ok(thread)
@@ -1028,6 +1031,7 @@ async fn test_e2e_context_only_nested_tree_and_gfm_table_transcript() {
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
         ThreadMeta {
             thread_id: "t-child".to_string(),
@@ -1041,6 +1045,7 @@ async fn test_e2e_context_only_nested_tree_and_gfm_table_transcript() {
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
         ThreadMeta {
             thread_id: "t-grand".to_string(),
@@ -1054,6 +1059,7 @@ async fn test_e2e_context_only_nested_tree_and_gfm_table_transcript() {
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
     ];
     let engine = MockLiveEngine::new_with_session("t-grand", threads, meta);
@@ -1173,6 +1179,7 @@ async fn test_e2e_tree_vertical_scrolling_short_viewport() {
                 git_dirty: 0,
                          custom_name: None,
                          agent_provider: None,
+                         workspace_root: None,
             })
             .collect();
         (threads, meta)
@@ -1884,6 +1891,7 @@ async fn test_e2e_optimistic_fork_nesting_startup_subscription_order_and_metadat
                 git_dirty: 0,
                         custom_name: None,
                         agent_provider: None,
+                        workspace_root: None,
             }])
         }
         async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> io::Result<()> {
@@ -2167,6 +2175,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
         ThreadMeta {
             thread_id: "b1".to_string(),
@@ -2180,6 +2189,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
         ThreadMeta {
             thread_id: "b2".to_string(),
@@ -2193,6 +2203,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
         ThreadMeta {
             thread_id: "r2".to_string(),
@@ -2206,6 +2217,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
         ThreadMeta {
             thread_id: "r3".to_string(),
@@ -2219,6 +2231,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
             git_dirty: 0,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         },
     ];
 

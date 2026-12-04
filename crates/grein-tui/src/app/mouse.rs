@@ -876,6 +876,7 @@ mod tests {
                 git_dirty: 0,
                 custom_name: None,
                 agent_provider: None,
+                workspace_root: None,
             },
         );
         app.thread_meta.insert(
@@ -892,6 +893,7 @@ mod tests {
                 git_dirty: 0,
                 custom_name: None,
                 agent_provider: None,
+                workspace_root: None,
             },
         );
         app.active_thread_id = "term-1".to_string();

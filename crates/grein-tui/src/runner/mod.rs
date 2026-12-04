@@ -403,6 +403,10 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                                 existing.cwd = meta.cwd;
                                 changed = true;
                             }
+                            if existing.workspace_root.is_none() && meta.workspace_root.is_some() {
+                                existing.workspace_root = meta.workspace_root;
+                                changed = true;
+                            }
                             if existing.agent_provider.is_none() && meta.agent_provider.is_some() {
                                 existing.agent_provider = meta.agent_provider;
                                 changed = true;

@@ -55,6 +55,7 @@ fn make_meta(
         git_dirty: 0,
         custom_name: custom_name.map(str::to_string),
         agent_provider: None,
+        workspace_root: None,
     }
 }
 

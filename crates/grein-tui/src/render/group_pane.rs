@@ -28,10 +28,7 @@ pub(super) fn format_agent_pane_title(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let resolved_cwd = meta
-            .and_then(|m| m.cwd.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        let resolved_cwd = crate::app::effective_thread_workspace_path(meta)
             .map(shorten_terminal_cwd)
             .or_else(|| {
                 let is_root = meta.is_none_or(|m| m.parent_thread_id.is_none());

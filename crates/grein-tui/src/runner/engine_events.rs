@@ -498,6 +498,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 });
             let source_title = app.display_title_for(&thread_id, &thread_id);
             if has_target {
@@ -843,6 +844,12 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     .insert(thread_id, !has_active_step);
             }
         }
+        TuiEngineEvent::DaemonDisconnected { reason } => {
+            crate::runner::handle_daemon_disconnected(app, reason);
+        }
+        TuiEngineEvent::DaemonReconnected => {
+            crate::runner::handle_daemon_reconnected(app);
+        }
         TuiEngineEvent::Error { message } => {
             let active = app.active_thread_id.clone();
             app.status_notice = Some(format!("Error: {message}"));
@@ -864,5 +871,38 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             sync_thread_blocks_md(app, &active);
             app.sync_anchors();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::AppAction;
+
+    #[test]
+    fn engine_events_handle_daemon_disconnected_and_reconnected() {
+        let mut app = App::default();
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::DaemonDisconnected {
+                reason: "socket closed".to_string(),
+            },
+        );
+        assert_eq!(app.daemon_disconnected.as_deref(), Some("socket closed"));
+        assert_eq!(
+            app.status_notice.as_deref(),
+            Some("Background server disconnected — reconnecting...")
+        );
+
+        apply_engine_event(&mut app, TuiEngineEvent::DaemonReconnected);
+        assert_eq!(app.daemon_disconnected, None);
+        assert_eq!(
+            app.status_notice.as_deref(),
+            Some("Reconnected to background server")
+        );
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::HydrateSession)
+        );
     }
 }

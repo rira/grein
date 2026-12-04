@@ -97,6 +97,7 @@ fn test_tree_is_context_only_nested_and_scrollable() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "t-child".to_string(),
@@ -110,6 +111,7 @@ fn test_tree_is_context_only_nested_and_scrollable() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "t-grandchild".to_string(),
@@ -123,6 +125,7 @@ fn test_tree_is_context_only_nested_and_scrollable() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "t-sibling".to_string(),
@@ -136,6 +139,7 @@ fn test_tree_is_context_only_nested_and_scrollable() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
             ],
         },
@@ -420,6 +424,7 @@ async fn test_engine_port_delete_thread_and_thread_metadata_roundtrip() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "t-2".to_string(),
@@ -433,6 +438,7 @@ async fn test_engine_port_delete_thread_and_thread_metadata_roundtrip() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
             ])
         }
@@ -533,6 +539,7 @@ fn test_fork_banner_renders_in_forked_transcript_only() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "t-child".to_string(),
@@ -546,6 +553,7 @@ fn test_fork_banner_renders_in_forked_transcript_only() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
             ],
         },
@@ -1022,6 +1030,7 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "b1".to_string(),
@@ -1035,6 +1044,7 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "b2".to_string(),
@@ -1048,6 +1058,7 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "g1".to_string(),
@@ -1061,6 +1072,7 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "gg1".to_string(),
@@ -1074,6 +1086,7 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "r2".to_string(),
@@ -1087,6 +1100,7 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "r2c".to_string(),
@@ -1100,6 +1114,7 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
             ],
         },
@@ -1317,6 +1332,7 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "t-child".to_string(),
@@ -1330,6 +1346,7 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
             ],
         },

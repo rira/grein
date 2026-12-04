@@ -86,6 +86,7 @@ fn seed_agent_and_term_app() -> App {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    workspace_root: None,
                 },
                 ThreadMeta {
                     thread_id: "t-term".to_string(),
@@ -99,6 +100,7 @@ fn seed_agent_and_term_app() -> App {
                     git_dirty: 0,
                     custom_name: None,
                     agent_provider: None,
+                    workspace_root: None,
                 },
             ],
         },
