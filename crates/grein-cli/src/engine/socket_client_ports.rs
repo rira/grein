@@ -210,6 +210,19 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
             .map(str::to_string)
             .ok_or_else(|| EngineError::Protocol("response missing cwd".into()))
     }
+
+    async fn focus_or_create_workspace_root(
+        &self,
+        cwd: &std::path::Path,
+    ) -> Result<grein_core::model::ThreadId, EngineError> {
+        self.focus_workspace(cwd).await
+    }
+
+    async fn server_info(
+        &self,
+    ) -> Result<Option<grein_core::port::dto::ServerInfo>, EngineError> {
+        self.fetch_server_info().await.map(Some)
+    }
 }
 
 #[async_trait]

@@ -589,6 +589,8 @@ async fn test_list_agent_providers_and_bootstrap_registry_injection() {
         default_db_path: temp.path().join("state/session.db"),
         default_socket_path: temp.path().join("daemon.sock"),
         initial_mode: InitialSessionMode::Agent,
+        standalone: false,
+        sandbox: false,
     };
 
     let deps = build_engine_dependencies(

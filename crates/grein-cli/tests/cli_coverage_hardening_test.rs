@@ -112,9 +112,9 @@ fn test_doctor_checks_non_json_formatting_and_error_report() {
     std::env::set_var("HOME", &home_dir);
 
     // Bind a reachable socket at XDG runtime socket path and place a corrupt dir at XDG session.db
-    let state_dir = grein_cli::daemon::resolve_state_dir(&ws_dir);
-    let db_path = grein_cli::daemon::resolve_db_path(&ws_dir);
-    let sock_path = grein_cli::daemon::resolve_socket_path(&ws_dir);
+    let state_dir = grein_cli::daemon::default_state_dir();
+    let db_path = grein_cli::daemon::default_db_path();
+    let sock_path = grein_cli::daemon::default_socket_path();
     fs::create_dir_all(&state_dir).expect("mkdir xdg state_dir");
     if let Some(parent) = sock_path.parent() {
         fs::create_dir_all(parent).expect("mkdir xdg runtime_dir");

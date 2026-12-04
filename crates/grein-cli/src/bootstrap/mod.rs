@@ -443,11 +443,25 @@ where
         registry,
         Arc::clone(&prefs),
     )?);
-    let port = Arc::new(EngineClientPort::new_with_mode_and_prefs(
-        Arc::clone(&engine),
-        config.initial_mode,
-        prefs,
-    ));
+    let focused_id = if config.initial_mode == InitialSessionMode::Agent
+        || engine
+            .list_threads()
+            .await
+            .map(|threads| !threads.is_empty())
+            .unwrap_or(false)
+    {
+        engine
+            .focus_or_create_workspace_root(&config.cwd)
+            .await
+            .ok()
+            .map(|tid| tid.0.to_string())
+    } else {
+        None
+    };
+    let port = Arc::new(
+        EngineClientPort::new_with_mode_and_prefs(Arc::clone(&engine), config.initial_mode, prefs)
+            .with_initial_active_thread_id(focused_id),
+    );
     let res = runner(port).await;
     engine.shutdown().await;
     res

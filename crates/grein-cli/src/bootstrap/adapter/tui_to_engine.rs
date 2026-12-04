@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
+use super::session_ops::InFlightTurnGuard;
 use crate::engine::{
     truncate_chars_with_ellipsis, EngineError, GreinEngine, PermissionDecisionPayload,
     ThreadSummary,
@@ -14,45 +15,6 @@ use grein_tui::engine_port::{
     WorktreeEntry,
 };
 use tokio::sync::{mpsc, Mutex};
-
-struct InFlightTurnGuard<'a> {
-    in_flight_turns: &'a AtomicUsize,
-    buffered_sync_errors: &'a StdMutex<Vec<String>>,
-    events_tx: &'a mpsc::UnboundedSender<TuiEngineEvent>,
-}
-
-impl<'a> InFlightTurnGuard<'a> {
-    fn acquire(
-        in_flight_turns: &'a AtomicUsize,
-        buffered_sync_errors: &'a StdMutex<Vec<String>>,
-        events_tx: &'a mpsc::UnboundedSender<TuiEngineEvent>,
-    ) -> Self {
-        in_flight_turns.fetch_add(1, Ordering::SeqCst);
-        Self {
-            in_flight_turns,
-            buffered_sync_errors,
-            events_tx,
-        }
-    }
-}
-
-impl Drop for InFlightTurnGuard<'_> {
-    fn drop(&mut self) {
-        let remaining = self.in_flight_turns.fetch_sub(1, Ordering::SeqCst) - 1;
-        if remaining == 0 {
-            let leftover: Vec<String> = {
-                let mut buf = self
-                    .buffered_sync_errors
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                std::mem::take(&mut *buf)
-            };
-            for msg in leftover {
-                let _ = self.events_tx.send(TuiEngineEvent::Error { message: msg });
-            }
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitialSessionMode {
@@ -71,6 +33,7 @@ pub struct EngineClientPort<E> {
     pub(super) in_flight_turns: Arc<AtomicUsize>,
     buffered_sync_errors: Arc<StdMutex<Vec<String>>>,
     pub(super) suppressed_sync_errors: Arc<StdMutex<Vec<(String, Instant)>>>,
+    pub(super) initial_active_thread_id: StdMutex<Option<String>>,
 }
 
 impl<E> EngineClientPort<E> {
@@ -103,6 +66,7 @@ impl<E> EngineClientPort<E> {
             in_flight_turns: Arc::new(AtomicUsize::new(0)),
             buffered_sync_errors: Arc::new(StdMutex::new(Vec::new())),
             suppressed_sync_errors: Arc::new(StdMutex::new(Vec::new())),
+            initial_active_thread_id: StdMutex::new(None),
         }
     }
 
@@ -295,12 +259,13 @@ where
     E: GreinEngine + Send + Sync + 'static,
 {
     async fn hydrate_session(&self) -> io::Result<HydratedSession> {
+        let preferred_thread_id = self.take_initial_active_thread_id();
         let summaries = self.client.list_threads().await.map_err(to_io)?;
         let (mut active_thread_id, threads) = if !summaries.is_empty() {
             let threads = self.hydrate_summaries(summaries).await?;
-            let active_thread_id = threads
-                .first()
-                .map(|t| t.id.clone())
+            let active_thread_id = preferred_thread_id
+                .filter(|id| threads.iter().any(|t| t.id == *id))
+                .or_else(|| threads.first().map(|t| t.id.clone()))
                 .unwrap_or_default();
             (active_thread_id, threads)
         } else {

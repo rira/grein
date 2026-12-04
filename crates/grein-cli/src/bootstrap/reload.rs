@@ -123,16 +123,30 @@ pub fn exec_reload_process(argv0: Option<&OsStr>, tail_args: &[OsString]) -> io:
 pub(crate) async fn check_server_version_mismatch(
     client: &UnixSocketEngineClient,
 ) -> Option<(String, String)> {
-    // Wired to server_info in Wave 2 integration
-    let _ = client.ping().await;
-    None
+    let client_version = env!("CARGO_PKG_VERSION").to_string();
+    match client.fetch_server_info().await {
+        Ok(info) if info.version != client_version => Some((client_version, info.version)),
+        _ => None,
+    }
 }
 
 pub(crate) async fn focus_workspace_root_if_supported(
-    _client: &UnixSocketEngineClient,
-    _cwd: &Path,
-) {
-    // Wired to focus_or_create_workspace_root in Wave 2 integration
+    client: &UnixSocketEngineClient,
+    cwd: &Path,
+) -> Option<String> {
+    let has_threads = client
+        .list_threads()
+        .await
+        .map(|threads| !threads.is_empty())
+        .unwrap_or(false);
+    if !has_threads {
+        return None;
+    }
+    client
+        .focus_workspace(cwd)
+        .await
+        .ok()
+        .map(|tid| tid.0.to_string())
 }
 
 pub(crate) async fn run_attached_tui_session(
@@ -142,14 +156,21 @@ pub(crate) async fn run_attached_tui_session(
 ) -> Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>> {
     let transport = Arc::new(UnixSocketEngineClient::connect(socket_path).await?);
     let mismatch = check_server_version_mismatch(&transport).await;
-    focus_workspace_root_if_supported(&transport, &config.cwd).await;
+    let focused_id = if config.initial_mode == InitialSessionMode::Agent {
+        transport
+            .focus_workspace(&config.cwd)
+            .await
+            .ok()
+            .map(|tid| tid.0.to_string())
+    } else {
+        focus_workspace_root_if_supported(&transport, &config.cwd).await
+    };
 
     let tui_prefs = Arc::clone(&prefs);
-    let port = Arc::new(EngineClientPort::new_with_mode_and_prefs(
-        transport,
-        config.initial_mode,
-        prefs,
-    ));
+    let port = Arc::new(
+        EngineClientPort::new_with_mode_and_prefs(transport, config.initial_mode, prefs)
+            .with_initial_active_thread_id(focused_id),
+    );
     let services = grein_tui::TuiServices::default()
         .with_terminal(grein_tui::terminal::providers::default_adapter(
             &grein_tui::terminal::TerminalEnv::from_env(),

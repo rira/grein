@@ -94,16 +94,24 @@ fn test_default_paths_use_xdg_state_and_runtime_dirs() {
     let expected_key = grein_core::paths::WorkspaceKey::from_anchor(&anchor);
 
     let db = grein_cli::default_db_path();
-    assert_eq!(db, grein_cli::daemon::resolve_db_path(&cwd));
+    assert_eq!(db, grein_core::paths::global_session_db_path());
     assert_eq!(db.file_name().and_then(|n| n.to_str()), Some("session.db"));
     assert_eq!(
-        db.parent()
+        db.parent(),
+        Some(grein_core::paths::state_base_dir().as_path())
+    );
+
+    let legacy_db = grein_cli::daemon::resolve_db_path(&cwd);
+    assert_eq!(
+        legacy_db
+            .parent()
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str()),
         Some(expected_key.dir_name().as_str())
     );
     assert_eq!(
-        db.parent()
+        legacy_db
+            .parent()
             .and_then(|p| p.parent())
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str()),
@@ -111,14 +119,17 @@ fn test_default_paths_use_xdg_state_and_runtime_dirs() {
     );
 
     let sock = grein_cli::daemon::default_socket_path();
-    assert_eq!(sock, grein_cli::daemon::resolve_socket_path(&cwd));
-    assert_eq!(
-        sock.file_name().and_then(|n| n.to_str()),
-        Some(format!("{}.sock", expected_key.hash).as_str())
-    );
+    assert_eq!(sock, grein_core::paths::global_daemon_socket_path());
+    assert_eq!(sock.file_name().and_then(|n| n.to_str()), Some("daemon.sock"));
     assert_eq!(
         sock.parent(),
         Some(grein_core::paths::runtime_base_dir().as_path())
+    );
+
+    let legacy_sock = grein_cli::daemon::resolve_socket_path(&cwd);
+    assert_eq!(
+        legacy_sock.file_name().and_then(|n| n.to_str()),
+        Some(format!("{}.sock", expected_key.hash).as_str())
     );
     assert_ne!(sock, PathBuf::from("/tmp/grein.sock"));
 }
@@ -383,9 +394,9 @@ fn test_headless_status_json_subcommand() {
         json_val.is_object(),
         "status output must be a JSON object: {stdout}"
     );
-    let expected_state = grein_core::paths::workspace_state_dir_with_base(&state_base, &ws_dir);
-    let expected_db = grein_core::paths::workspace_db_path_with_base(&state_base, &ws_dir);
-    let expected_sock = grein_core::paths::workspace_socket_path_with_base(&runtime_base, &ws_dir);
+    let expected_state = state_base.clone();
+    let expected_db = state_base.join("session.db");
+    let expected_sock = grein_core::paths::global_daemon_socket_path_with_base(&runtime_base);
     assert_eq!(
         json_val["state_dir"].as_str(),
         Some(expected_state.to_string_lossy().as_ref())
@@ -481,9 +492,9 @@ fn test_doctor_json_subcommand() {
         .find(|c| c["name"] == "workspace_state")
         .expect("workspace_state check");
     let ws_detail = ws_check["detail"].as_str().expect("detail");
-    let expected_state = grein_core::paths::workspace_state_dir_with_base(&state_base, &ws_dir);
-    let expected_db = grein_core::paths::workspace_db_path_with_base(&state_base, &ws_dir);
-    let expected_sock = grein_core::paths::workspace_socket_path_with_base(&runtime_base, &ws_dir);
+    let expected_state = state_base.clone();
+    let expected_db = state_base.join("session.db");
+    let expected_sock = grein_core::paths::global_daemon_socket_path_with_base(&runtime_base);
     assert!(ws_detail.contains(&expected_state.display().to_string()), "{ws_detail}");
     assert!(ws_detail.contains(&expected_db.display().to_string()), "{ws_detail}");
     assert!(ws_detail.contains(&expected_sock.display().to_string()), "{ws_detail}");

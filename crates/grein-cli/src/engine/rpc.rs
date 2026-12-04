@@ -2,7 +2,6 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use grein_core::model::ThreadKind;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -58,28 +57,8 @@ async fn focus_workspace_route(
             path.display()
         )));
     }
-    let anchor = crate::daemon::resolve_workspace_anchor(path);
-    let anchor_str = anchor.to_string_lossy().into_owned();
-
-    let metas = engine.thread_metadata().await?;
-    if let Some(existing) = metas.iter().find(|meta| {
-        meta.parent_thread_id.is_none()
-            && meta.kind == ThreadKind::Agent
-            && meta
-                .workspace_root
-                .as_deref()
-                .or(meta.cwd.as_deref())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .is_some_and(|dir| crate::daemon::resolve_workspace_anchor(Path::new(dir)) == anchor)
-    }) {
-        return Ok(json!({ "thread_id": existing.thread_id }));
-    }
-
-    let created = engine
-        .create_root_thread_in_cwd(None, Some(&anchor_str))
-        .await?;
-    Ok(json!({ "thread_id": created.thread_id }))
+    let tid = engine.focus_or_create_workspace_root(path).await?;
+    Ok(json!({ "thread_id": tid }))
 }
 
 pub(super) fn to_json<T: Serialize>(value: &T) -> Result<Value, EngineError> {
