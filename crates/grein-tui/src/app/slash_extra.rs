@@ -21,6 +21,7 @@ fn expand_tilde_path(raw: &str) -> String {
 fn is_path_like_arg(arg: &str) -> bool {
     arg == "~"
         || arg == "."
+        || arg == ".."
         || arg.starts_with("~/")
         || arg.starts_with('/')
         || arg.starts_with("./")
@@ -250,6 +251,15 @@ mod tests {
             Some(AppAction::CreateRoot {
                 title: Some("My Title".to_string()),
                 cwd: Some("/tmp/repo".to_string()),
+            })
+        );
+
+        app.execute_slash_command("/new ..", false);
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::CreateRoot {
+                title: None,
+                cwd: Some("..".to_string()),
             })
         );
 

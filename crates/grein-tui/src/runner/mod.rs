@@ -338,12 +338,16 @@ pub async fn run_with_engine_events_exit<B: Backend>(
     while let Ok(event) = engine_events.try_recv() {
         handle_streamed_engine_event(&mut app, event, &mut pending_local_merges);
     }
-    let initial_cwd = app
-        .thread_meta
-        .get(&app.active_thread_id)
-        .and_then(|m| m.cwd.clone());
-    app.pending_actions
-        .push_back(AppAction::FetchAutocompleteContext { cwd: initial_cwd });
+    let initial_cwd = app.effective_thread_cwd(&app.active_thread_id);
+    app.last_autocomplete_cwd = initial_cwd.clone();
+    if !app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::FetchAutocompleteContext { .. }))
+    {
+        app.pending_actions
+            .push_back(AppAction::FetchAutocompleteContext { cwd: initial_cwd });
+    }
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     drain_pending_actions(
         &mut app,
@@ -478,6 +482,9 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                         if let Some(meta) = app.thread_meta.get_mut(&thread_id) {
                             meta.cwd = Some(path.clone());
                         }
+                        if thread_id == app.active_thread_id {
+                            app.last_autocomplete_cwd = Some(path.clone());
+                        }
                         app.status_notice = Some(format!("Switched worktree: {path}"));
                         app.pending_actions
                             .push_back(AppAction::FetchAutocompleteContext { cwd: Some(path) });
@@ -520,10 +527,17 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                         };
                         app.status_notice = Some(msg);
                     }
-                    RunnerLocalEvent::AutocompleteContextLoaded { prompts, files } => {
-                        app.autocomplete_recent_prompts = prompts;
-                        app.autocomplete_workspace_files = files;
-                        app.sync_composer_completion();
+                    RunnerLocalEvent::AutocompleteContextLoaded {
+                        cwd,
+                        prompts,
+                        files,
+                    } => {
+                        reconnect::apply_autocomplete_context_loaded(
+                            &mut app,
+                            cwd,
+                            prompts,
+                            files,
+                        );
                     }
                     RunnerLocalEvent::SessionHydrated { session, meta } => {
                         reconnect::apply_reconnected_session(&mut app, &session, meta);

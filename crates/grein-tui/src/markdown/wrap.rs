@@ -8,6 +8,12 @@ pub struct LineMeta {
     pub hanging_indent_cols: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrappableLine {
+    pub line: Line<'static>,
+    pub is_list_item: bool,
+}
+
 #[derive(Debug, Clone)]
 enum CellSegment {
     Word(Vec<Span<'static>>, usize),
@@ -18,10 +24,6 @@ struct MetaTracker<'a> {
     out_meta: &'a mut Vec<LineMeta>,
     next_meta: LineMeta,
     hanging_indent_cols: usize,
-}
-
-pub(crate) fn is_list_item_line(line: &Line<'_>) -> bool {
-    detect_list_hanging_indent(line).is_some()
 }
 
 fn detect_list_hanging_indent(line: &Line<'_>) -> Option<usize> {
@@ -329,17 +331,18 @@ pub(super) fn wrap_spans_to_width(
     lines
 }
 
-pub fn wrap_styled_lines_with_meta(
-    lines: Vec<Line<'static>>,
+pub fn wrap_tagged_lines_with_meta(
+    lines: Vec<WrappableLine>,
     max_width: usize,
 ) -> (Vec<Line<'static>>, Vec<LineMeta>) {
     let mut wrapped_lines = Vec::new();
     let mut wrapped_meta = Vec::new();
     let mut prev_list_item_rows: Option<usize> = None;
 
-    for line in lines {
-        let is_list_item = detect_list_hanging_indent(&line).is_some();
-        let (fragments, meta) = wrap_styled_line_with_meta(line, max_width);
+    for item in lines {
+        let is_list_item = item.is_list_item && detect_list_hanging_indent(&item.line).is_some();
+        let (fragments, meta) =
+            wrap_styled_line_with_meta_opt(item.line, max_width, is_list_item);
         let cur_rows = fragments.len();
 
         if is_list_item {
@@ -361,6 +364,38 @@ pub fn wrap_styled_lines_with_meta(
     (wrapped_lines, wrapped_meta)
 }
 
+pub fn wrap_styled_lines_plain_with_meta(
+    lines: Vec<Line<'static>>,
+    max_width: usize,
+) -> (Vec<Line<'static>>, Vec<LineMeta>) {
+    wrap_tagged_lines_with_meta(
+        lines
+            .into_iter()
+            .map(|line| WrappableLine {
+                line,
+                is_list_item: false,
+            })
+            .collect(),
+        max_width,
+    )
+}
+
+pub fn wrap_styled_lines_with_meta(
+    lines: Vec<Line<'static>>,
+    max_width: usize,
+) -> (Vec<Line<'static>>, Vec<LineMeta>) {
+    wrap_tagged_lines_with_meta(
+        lines
+            .into_iter()
+            .map(|line| WrappableLine {
+                line,
+                is_list_item: true,
+            })
+            .collect(),
+        max_width,
+    )
+}
+
 pub fn wrap_styled_lines(lines: Vec<Line<'static>>, max_width: usize) -> Vec<Line<'static>> {
     wrap_styled_lines_with_meta(lines, max_width).0
 }
@@ -373,11 +408,23 @@ pub fn wrap_styled_line_with_meta(
     line: Line<'static>,
     max_width: usize,
 ) -> (Vec<Line<'static>>, Vec<LineMeta>) {
+    wrap_styled_line_with_meta_opt(line, max_width, true)
+}
+
+fn wrap_styled_line_with_meta_opt(
+    line: Line<'static>,
+    max_width: usize,
+    allow_list_format: bool,
+) -> (Vec<Line<'static>>, Vec<LineMeta>) {
     if max_width == 0 {
         return (vec![line], vec![LineMeta::default()]);
     }
 
-    let raw_indent = detect_list_hanging_indent(&line).unwrap_or(0);
+    let raw_indent = if allow_list_format {
+        detect_list_hanging_indent(&line).unwrap_or(0)
+    } else {
+        0
+    };
     let hanging_indent_cols = if raw_indent > 0 && max_width > raw_indent + 8 {
         raw_indent
     } else {

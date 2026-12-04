@@ -4,11 +4,12 @@ mod render;
 pub use pane::{MessageRole, TranscriptMessage, TranscriptPane};
 pub(crate) use render::{extract_last_fenced_code_block, format_compact_tokens};
 
+use crate::markdown::WrappableLine;
 use crate::theme::{ThemePalette, ThemePreset};
 use ratatui::text::Line;
 
 use render::{
-    clean_summary, render_block_with_theme, render_tool_call_group, shell_output_line_count,
+    clean_summary, render_block_with_theme_tagged, render_tool_call_group, shell_output_line_count,
     starts_with_code_fence, strip_ansi_sequences, trim_trailing_newlines, trimmed_line_count,
 };
 
@@ -557,6 +558,17 @@ impl ThreadTranscript {
         width: usize,
         theme: &ThemePalette,
     ) -> Vec<Line<'static>> {
+        self.render_tagged_lines_with_theme(width, theme)
+            .into_iter()
+            .map(|w| w.line)
+            .collect()
+    }
+
+    pub(crate) fn render_tagged_lines_with_theme(
+        &self,
+        width: usize,
+        theme: &ThemePalette,
+    ) -> Vec<WrappableLine> {
         let mut out = Vec::new();
         let mut idx = 0usize;
         while idx < self.blocks.len() {
@@ -571,7 +583,10 @@ impl ThreadTranscript {
                 );
                 let cur_is_tool = matches!(self.blocks[idx], TranscriptBlock::ToolCall { .. });
                 if !(prev_compact_tool && cur_is_tool) {
-                    out.push(Line::raw(""));
+                    out.push(WrappableLine {
+                        line: Line::raw(""),
+                        is_list_item: false,
+                    });
                 }
             }
 
@@ -597,13 +612,18 @@ impl ThreadTranscript {
                     end += 1;
                 }
                 if end - idx >= 2 {
-                    render_tool_call_group(&self.blocks[idx..end], width, theme, &mut out);
+                    let mut group_lines = Vec::new();
+                    render_tool_call_group(&self.blocks[idx..end], width, theme, &mut group_lines);
+                    out.extend(group_lines.into_iter().map(|line| WrappableLine {
+                        line,
+                        is_list_item: false,
+                    }));
                     idx = end;
                     continue;
                 }
             }
 
-            render_block_with_theme(&self.blocks[idx], width, theme, &mut out);
+            render_block_with_theme_tagged(&self.blocks[idx], width, theme, &mut out);
             idx += 1;
         }
         out

@@ -161,6 +161,7 @@ fn setup_tree_app() -> App {
         },
     );
     app.set_agent_providers(sample_providers());
+    app.pending_actions.clear();
     app
 }
 

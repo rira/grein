@@ -5,10 +5,11 @@ mod wrap;
 
 pub use ansi::render_ansi_text;
 pub use inline::parse_inline_spans;
-pub(crate) use wrap::{char_display_width, is_list_item_line};
+pub(crate) use wrap::char_display_width;
 pub use wrap::{
-    wrap_styled_line, wrap_styled_line_with_meta, wrap_styled_lines, wrap_styled_lines_with_meta,
-    LineMeta,
+    wrap_styled_line, wrap_styled_line_with_meta, wrap_styled_lines,
+    wrap_styled_lines_plain_with_meta, wrap_styled_lines_with_meta, wrap_tagged_lines_with_meta,
+    LineMeta, WrappableLine,
 };
 
 use ratatui::style::{Color, Modifier, Style};
@@ -25,6 +26,9 @@ use table::{render_table, try_parse_table};
 pub fn render_markdown_lines(markdown: &str) -> Vec<Line<'static>> {
     let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
     render_markdown_internal(markdown, None, &ansi, Style::default(), true)
+        .into_iter()
+        .map(|w| w.line)
+        .collect()
 }
 
 pub fn render_markdown_lines_with_width(markdown: &str, max_width: usize) -> Vec<Line<'static>> {
@@ -37,6 +41,17 @@ pub fn render_markdown_lines_with_width_and_theme(
     max_width: usize,
     theme: &ThemePalette,
 ) -> Vec<Line<'static>> {
+    render_markdown_tagged_with_width_and_theme(markdown, max_width, theme)
+        .into_iter()
+        .map(|w| w.line)
+        .collect()
+}
+
+pub(crate) fn render_markdown_tagged_with_width_and_theme(
+    markdown: &str,
+    max_width: usize,
+    theme: &ThemePalette,
+) -> Vec<WrappableLine> {
     let text_base = if theme.text == Color::Reset {
         Style::default()
     } else {
@@ -57,6 +72,9 @@ pub(crate) fn render_user_markdown_lines_with_width_and_theme(
         Style::default().fg(theme.user_text),
         false,
     )
+    .into_iter()
+    .map(|w| w.line)
+    .collect()
 }
 
 fn open_fence_header(lang: &str, theme: &ThemePalette) -> Line<'static> {
@@ -88,19 +106,27 @@ struct ActiveFence {
     ansi_style: Style,
 }
 
+fn push_plain(out: &mut Vec<WrappableLine>, line: Line<'static>) {
+    out.push(WrappableLine {
+        line,
+        is_list_item: false,
+    });
+}
+
 fn flush_pending_accent(
-    out: &mut Vec<Line<'static>>,
+    out: &mut Vec<WrappableLine>,
     pending_assistant_accent: &mut bool,
     accent_style: Style,
 ) {
     if std::mem::take(pending_assistant_accent) {
-        out.push(Line::from(Span::styled("✦", accent_style)));
+        push_plain(out, Line::from(Span::styled("✦", accent_style)));
     }
 }
 
 fn push_with_pending_accent(
-    out: &mut Vec<Line<'static>>,
+    out: &mut Vec<WrappableLine>,
     mut line: Line<'static>,
+    is_list_item: bool,
     pending_assistant_accent: &mut bool,
     accent_style: Style,
 ) {
@@ -110,7 +136,7 @@ fn push_with_pending_accent(
         spans.extend(line.spans);
         line.spans = spans;
     }
-    out.push(line);
+    out.push(WrappableLine { line, is_list_item });
 }
 
 fn render_markdown_internal(
@@ -119,7 +145,7 @@ fn render_markdown_internal(
     theme: &ThemePalette,
     base_style: Style,
     allow_role_markers: bool,
-) -> Vec<Line<'static>> {
+) -> Vec<WrappableLine> {
     let raw_lines: Vec<&str> = markdown.lines().collect();
     let mut out = Vec::new();
     let mut active_fence: Option<ActiveFence> = None;
@@ -138,18 +164,21 @@ fn render_markdown_internal(
         if let Some(ref mut fence) = active_fence {
             if is_closing_fence_for(trimmed, fence.fence_char, fence.fence_len) {
                 if !fence.lang.eq_ignore_ascii_case("ansi") {
-                    out.push(Line::from(Span::styled(
-                        "╰───".to_string(),
-                        Style::default().fg(theme.muted),
-                    )));
+                    push_plain(
+                        &mut out,
+                        Line::from(Span::styled(
+                            "╰───".to_string(),
+                            Style::default().fg(theme.muted),
+                        )),
+                    );
                 }
                 active_fence = None;
             } else if fence.lang.eq_ignore_ascii_case("ansi") {
-                out.push(render_ansi_line(line, &mut fence.ansi_style));
+                push_plain(&mut out, render_ansi_line(line, &mut fence.ansi_style));
             } else {
                 let lang = crate::syntax::Lang::from_fence_tag(&fence.lang);
                 if lang == crate::syntax::Lang::Plain {
-                    out.push(render_plain_fence_line(line, theme));
+                    push_plain(&mut out, render_plain_fence_line(line, theme));
                 } else {
                     let mut code_line = crate::syntax::highlight_code_line_with_comment_color(
                         lang,
@@ -164,7 +193,7 @@ fn render_markdown_internal(
                             }
                         }
                     }
-                    out.push(code_line);
+                    push_plain(&mut out, code_line);
                 }
             }
             idx += 1;
@@ -174,7 +203,7 @@ fn render_markdown_internal(
         if let Some((fence_char, fence_len, lang)) = parse_opening_fence(line) {
             flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
             if !lang.eq_ignore_ascii_case("ansi") {
-                out.push(open_fence_header(&lang, theme));
+                push_plain(&mut out, open_fence_header(&lang, theme));
             }
             active_fence = Some(ActiveFence {
                 fence_char,
@@ -199,9 +228,9 @@ fn render_markdown_internal(
                     .fg(theme.user_accent)
                     .add_modifier(Modifier::BOLD);
                 if let Some((fence_char, fence_len, lang)) = parse_opening_fence(user_prompt) {
-                    out.push(Line::from(Span::styled("❯", user_accent_style)));
+                    push_plain(&mut out, Line::from(Span::styled("❯", user_accent_style)));
                     if !lang.eq_ignore_ascii_case("ansi") {
-                        out.push(open_fence_header(&lang, theme));
+                        push_plain(&mut out, open_fence_header(&lang, theme));
                     }
                     active_fence = Some(ActiveFence {
                         fence_char,
@@ -216,7 +245,7 @@ fn render_markdown_internal(
                         .and_then(|next| parse_opening_fence(next))
                         .is_some()
                 {
-                    out.push(Line::from(Span::styled("❯", user_accent_style)));
+                    push_plain(&mut out, Line::from(Span::styled("❯", user_accent_style)));
                 } else {
                     let mut spans = vec![Span::styled("❯ ", user_accent_style)];
                     if !user_prompt.is_empty() {
@@ -227,7 +256,7 @@ fn render_markdown_internal(
                             arrow_color,
                         ));
                     }
-                    out.push(Line::from(spans));
+                    push_plain(&mut out, Line::from(spans));
                 }
                 idx += 1;
                 continue;
@@ -253,7 +282,7 @@ fn render_markdown_internal(
                         theme.inline_code,
                         arrow_color,
                     ));
-                    out.push(Line::from(spans));
+                    push_plain(&mut out, Line::from(spans));
                     idx += 1;
                     continue;
                 }
@@ -268,7 +297,9 @@ fn render_markdown_internal(
         if idx + 1 < raw_lines.len() {
             if let Some((table, next_idx)) = try_parse_table(&raw_lines, idx) {
                 flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-                out.extend(render_table(&table, max_width, theme, base_style));
+                for table_line in render_table(&table, max_width, theme, base_style) {
+                    push_plain(&mut out, table_line);
+                }
                 idx = next_idx;
                 continue;
             }
@@ -293,6 +324,7 @@ fn render_markdown_internal(
             push_with_pending_accent(
                 &mut out,
                 rendered_line,
+                false,
                 &mut pending_assistant_accent,
                 accent_style,
             );
@@ -314,6 +346,7 @@ fn render_markdown_internal(
             push_with_pending_accent(
                 &mut out,
                 rendered_line,
+                false,
                 &mut pending_assistant_accent,
                 accent_style,
             );
@@ -323,10 +356,13 @@ fn render_markdown_internal(
                 Some(w) => w.clamp(3, 60),
                 None => 32,
             };
-            out.push(Line::from(Span::styled(
-                "─".repeat(rule_len),
-                Style::default().fg(theme.table_border),
-            )));
+            push_plain(
+                &mut out,
+                Line::from(Span::styled(
+                    "─".repeat(rule_len),
+                    Style::default().fg(theme.table_border),
+                )),
+            );
         } else if let Some(quote) = strip_blockquote_prefix(trimmed) {
             let quote_base = Style::default()
                 .fg(theme.muted)
@@ -341,6 +377,7 @@ fn render_markdown_internal(
             push_with_pending_accent(
                 &mut out,
                 Line::from(spans),
+                false,
                 &mut pending_assistant_accent,
                 accent_style,
             );
@@ -358,11 +395,12 @@ fn render_markdown_internal(
             push_with_pending_accent(
                 &mut out,
                 Line::from(spans),
+                true,
                 &mut pending_assistant_accent,
                 accent_style,
             );
         } else if trimmed.is_empty() {
-            out.push(Line::raw(""));
+            push_plain(&mut out, Line::raw(""));
         } else {
             push_with_pending_accent(
                 &mut out,
@@ -372,6 +410,7 @@ fn render_markdown_internal(
                     theme.inline_code,
                     arrow_color,
                 )),
+                false,
                 &mut pending_assistant_accent,
                 accent_style,
             );
@@ -383,7 +422,10 @@ fn render_markdown_internal(
     flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
 
     if out.is_empty() && !markdown.is_empty() {
-        out.push(Line::from(Span::styled(markdown.to_string(), base_style)));
+        push_plain(
+            &mut out,
+            Line::from(Span::styled(markdown.to_string(), base_style)),
+        );
     }
     out
 }
@@ -457,7 +499,7 @@ fn split_list_prefix(line: &str) -> Option<(String, &str, &str)> {
     None
 }
 
-pub(super) fn is_horizontal_rule(trimmed: &str) -> bool {
+pub(crate) fn is_horizontal_rule(trimmed: &str) -> bool {
     let mut marker: Option<char> = None;
     let mut count = 0usize;
     for ch in trimmed.chars() {

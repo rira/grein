@@ -651,3 +651,60 @@ fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
     let any_accent = (0..80).any(|x| buf4[(x, 0)].fg == theme.accent);
     assert!(!any_accent, "finished summary must not shimmer with accent");
 }
+
+#[test]
+fn worktree_diff_pane_disables_list_hanging_indent_and_spacing() {
+    let mut app = App::default();
+    app.set_focus(crate::app::FocusedPane::Tree);
+    app.sidebar_view = crate::app::SidebarView::Worktrees;
+    app.worktrees = vec![crate::engine_port::WorktreeEntry {
+        repo_name: "grein".to_string(),
+        repo_root: "/tmp/grein".to_string(),
+        path: "/tmp/grein-wt".to_string(),
+        branch: Some("feat/test".to_string()),
+        head_short: None,
+        is_primary: false,
+        is_detached: false,
+        is_grein_managed: true,
+        dirty_count: 1,
+        attached_thread_ids: Vec::new(),
+    }];
+    app.worktree_selected_idx = 1;
+    app.clamp_worktree_selection();
+    app.worktree_diff_path = Some("/tmp/grein-wt".to_string());
+    app.worktree_diff_preview =
+        " 1. context numbered line wraps across width\n 2. second numbered line wraps across width"
+            .to_string();
+
+    let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+    terminal.draw(|f| super::render_mut(f, &mut app)).unwrap();
+
+    assert!(
+        !app.last_rendered_lines.is_empty(),
+        "expected worktree diff lines to be captured"
+    );
+    assert!(
+        app.last_rendered_meta
+            .iter()
+            .all(|m| m.hanging_indent_cols == 0),
+        "worktree diff lines must never trigger hanging indent: {:?}",
+        app.last_rendered_meta
+    );
+    let plain: Vec<String> = app
+        .last_rendered_lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    let first_idx = plain
+        .iter()
+        .position(|l| l.contains("1. context"))
+        .expect("diff line 1");
+    let second_idx = plain
+        .iter()
+        .position(|l| l.contains("2. second"))
+        .expect("diff line 2");
+    assert!(
+        !plain[first_idx..second_idx].iter().any(|l| l.is_empty()),
+        "worktree diff must not insert Option 1 blank lines: {plain:?}"
+    );
+}

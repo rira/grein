@@ -135,17 +135,6 @@ pub fn extract_lines_selection(
         .skip(first_row)
     {
         let row_meta = meta.get(row).copied().unwrap_or_default();
-        if row > first_row {
-            if row_meta.soft_wrapped {
-                if row_meta.joined_by_space && logical_line_has_content {
-                    out.push(' ');
-                }
-            } else {
-                out.push('\n');
-                logical_line_has_content = false;
-            }
-        }
-
         let base_start = if row == first_row { start.1 } else { 0 };
         let row_start_col = if row_meta.soft_wrapped {
             base_start.max(row_meta.hanging_indent_cols)
@@ -157,6 +146,16 @@ pub fn extract_lines_selection(
         let char_limit = is_hard_ended.then(|| line_non_trailing_space_limit(line));
 
         let slice = extract_single_line_cols(line, row_start_col, row_end_col, char_limit);
+        if row > first_row {
+            if row_meta.soft_wrapped {
+                if row_meta.joined_by_space && logical_line_has_content && !slice.is_empty() {
+                    out.push(' ');
+                }
+            } else {
+                out.push('\n');
+                logical_line_has_content = false;
+            }
+        }
         if !slice.is_empty() {
             out.push_str(&slice);
             logical_line_has_content = true;
@@ -396,6 +395,10 @@ mod tests {
         assert_eq!(
             extract_lines_selection(&wrapped, &meta, (1, 0), (1, 1)),
             ""
+        );
+        assert_eq!(
+            extract_lines_selection(&wrapped, &meta, (0, 0), (1, 1)),
+            "• alpha beta"
         );
     }
 }

@@ -72,6 +72,7 @@ pub(super) enum RunnerLocalEvent {
     },
     WorktreesPruned(String),
     AutocompleteContextLoaded {
+        cwd: Option<String>,
         prompts: Vec<String>,
         files: Vec<String>,
     },
@@ -96,7 +97,7 @@ async fn refresh_worktrees_and_metadata(
     poll_metadata_to_local(engine, local_ev_tx).await;
 }
 
-async fn poll_metadata_to_local(
+pub(super) async fn poll_metadata_to_local(
     engine: &dyn TuiEnginePort,
     local_ev_tx: &mpsc::UnboundedSender<RunnerLocalEvent>,
 ) {
@@ -140,40 +141,7 @@ fn dispatch_action(
                 }
             });
         }
-        AppAction::ForkBranch {
-            source_thread_id,
-            title,
-        } => {
-            tokio::spawn(async move {
-                match engine.fork_branch(&source_thread_id, title.as_deref()).await {
-                    Ok(thread) => {
-                        let optimistic = ThreadMeta {
-                            thread_id: thread.id.clone(),
-                            parent_thread_id: Some(source_thread_id),
-                            inherited_turn_count: 0,
-                            merged: false,
-                            kind: grein_core::ThreadKind::Agent,
-                            cwd: None,
-                            git_branch: None,
-                            git_remote: None,
-                            git_dirty: 0,
-                            custom_name: None,
-                            agent_provider: thread.agent_provider.clone(),
-                            workspace_root: None,
-                        };
-                        let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
-                            TuiEngineEvent::ThreadCreated { thread },
-                        ));
-                        let _ =
-                            local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
-                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
-                    }
-                    Err(err) => {
-                        let _ = err_tx.send((Some(source_thread_id), err.to_string()));
-                    }
-                }
-            });
-        }
+        AppAction::ForkBranch { .. } => {}
         AppAction::CreateRoot { title, cwd } => {
             tokio::spawn(async move {
                 match engine
@@ -850,16 +818,7 @@ fn dispatch_action(
             });
         }
         AppAction::FetchAutocompleteContext { cwd } => {
-            tokio::spawn(async move {
-                let (prompts_res, files_res) = tokio::join!(
-                    engine.list_recent_user_prompts(200),
-                    engine.list_workspace_files(cwd.as_deref()),
-                );
-                let _ = local_ev_tx.send(RunnerLocalEvent::AutocompleteContextLoaded {
-                    prompts: prompts_res.unwrap_or_default(),
-                    files: files_res.unwrap_or_default(),
-                });
-            });
+            super::reconnect::dispatch_fetch_autocomplete_context(engine, cwd, local_ev_tx);
         }
         AppAction::SendPromptWithAttachments {
             thread_id,
@@ -890,29 +849,7 @@ fn dispatch_action(
             });
         }
         AppAction::SetThreadCwd { thread_id, path } => {
-            tokio::spawn(async move {
-                match engine.set_thread_cwd(&thread_id, &path).await {
-                    Ok(resolved) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Working directory: {resolved}"
-                        )));
-                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
-                        let (prompts_res, files_res) = tokio::join!(
-                            engine.list_recent_user_prompts(200),
-                            engine.list_workspace_files(Some(&resolved)),
-                        );
-                        let _ = local_ev_tx.send(RunnerLocalEvent::AutocompleteContextLoaded {
-                            prompts: prompts_res.unwrap_or_default(),
-                            files: files_res.unwrap_or_default(),
-                        });
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "cd failed: {err}"
-                        )));
-                    }
-                }
-            });
+            super::reconnect::dispatch_set_thread_cwd(engine, thread_id, path, local_ev_tx);
         }
         AppAction::HydrateSession => {
             super::reconnect::dispatch_hydrate_session(engine, local_ev_tx);
@@ -932,6 +869,28 @@ pub(super) fn drain_pending_actions(
 ) {
     let preference_repo = app.services.preference_repo.clone();
     while let Some(action) = app.pending_actions.pop_front() {
+        if let AppAction::ForkBranch {
+            source_thread_id,
+            title,
+        } = action
+        {
+            let parent_cwd = app.effective_thread_cwd(&source_thread_id);
+            let parent_workspace_root = app
+                .thread_meta
+                .get(&source_thread_id)
+                .and_then(|m| m.workspace_root.clone())
+                .or_else(|| parent_cwd.clone());
+            super::reconnect::dispatch_fork_branch(
+                Arc::clone(engine),
+                source_thread_id,
+                title,
+                parent_cwd,
+                parent_workspace_root,
+                local_ev_tx.clone(),
+                err_tx.clone(),
+            );
+            continue;
+        }
         if let AppAction::MergeBranch {
             ref source_thread_id,
             ..

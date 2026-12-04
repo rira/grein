@@ -1,6 +1,6 @@
 use crate::app::{shorten_terminal_cwd, worktree_display_label, AppState};
 use crate::engine_port::{PtyCell, PtyColor};
-use crate::markdown::LineMeta;
+use crate::markdown::{LineMeta, WrappableLine};
 use crate::search::{SearchDirection, TranscriptSearchState};
 use crate::selection::{apply_selection_highlight, SelectionPane};
 use ratatui::layout::{Position, Rect};
@@ -404,7 +404,7 @@ pub(super) fn render_worktree_diff_pane(
         };
     }
 
-    let (wrapped, meta) = crate::markdown::wrap_styled_lines_with_meta(
+    let (wrapped, meta) = crate::markdown::wrap_styled_lines_plain_with_meta(
         std::mem::take(&mut raw_lines),
         inner.width as usize,
     );
@@ -468,7 +468,7 @@ pub fn build_transcript_wrapped_lines_with_meta(
     };
     let use_blocks = state.has_synchronized_blocks(display_thread_id, display_md);
 
-    let mut transcript_lines = Vec::new();
+    let mut transcript_lines: Vec<WrappableLine> = Vec::new();
     if let Some(meta) = state.thread_meta.get(display_thread_id) {
         if meta.kind != grein_core::ThreadKind::Group {
             if let Some(ref parent_id) = meta.parent_thread_id {
@@ -487,10 +487,13 @@ pub fn build_transcript_wrapped_lines_with_meta(
                         "> ↳ Forked from {parent_title} ({} ancestor turns in LLM context)",
                         meta.inherited_turn_count
                     );
-                    transcript_lines.push(Line::from(Span::styled(
-                        banner,
-                        Style::default().fg(state.theme_palette.muted),
-                    )));
+                    transcript_lines.push(WrappableLine {
+                        line: Line::from(Span::styled(
+                            banner,
+                            Style::default().fg(state.theme_palette.muted),
+                        )),
+                        is_list_item: false,
+                    });
                     let has_body = if use_blocks {
                         state
                             .thread_blocks
@@ -500,7 +503,10 @@ pub fn build_transcript_wrapped_lines_with_meta(
                         !display_md.trim().is_empty()
                     };
                     if has_body {
-                        transcript_lines.push(Line::raw(""));
+                        transcript_lines.push(WrappableLine {
+                            line: Line::raw(""),
+                            is_list_item: false,
+                        });
                     }
                 }
             }
@@ -509,12 +515,13 @@ pub fn build_transcript_wrapped_lines_with_meta(
 
     if use_blocks {
         if let Some(blocks) = state.thread_blocks.get(display_thread_id) {
-            transcript_lines
-                .extend(blocks.render_lines_with_theme(inner_width, &state.theme_palette));
+            transcript_lines.extend(
+                blocks.render_tagged_lines_with_theme(inner_width, &state.theme_palette),
+            );
         }
     } else {
         transcript_lines.extend(
-            crate::markdown::render_markdown_lines_with_width_and_theme(
+            crate::markdown::render_markdown_tagged_with_width_and_theme(
                 display_md,
                 inner_width,
                 &state.theme_palette,
@@ -522,7 +529,7 @@ pub fn build_transcript_wrapped_lines_with_meta(
         );
     }
 
-    crate::markdown::wrap_styled_lines_with_meta(transcript_lines, inner_width)
+    crate::markdown::wrap_tagged_lines_with_meta(transcript_lines, inner_width)
 }
 
 pub(super) fn recompute_search_for_render(

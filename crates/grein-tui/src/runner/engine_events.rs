@@ -1,7 +1,7 @@
 use grein_core::model::AuthorRole;
 
 use crate::app::{
-    find_config_option, normalize_custom_name, ActiveToolActivity, App, FocusedPane,
+    find_config_option, normalize_custom_name, ActiveToolActivity, App, AppAction, FocusedPane,
     PendingPermission, SidebarView, ThreadItem,
 };
 use crate::engine_port::{
@@ -544,6 +544,16 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.sync_focus_for_active_thread();
             app.maybe_request_pty_snapshot(&active);
             app.maybe_queue_terminal_resize();
+            let active_is_agent =
+                !app.is_terminal_thread(&active) && !app.is_group_thread(&active);
+            if active_is_agent {
+                let new_cwd = app.effective_thread_cwd(&active);
+                if new_cwd != app.last_autocomplete_cwd {
+                    app.last_autocomplete_cwd = new_cwd.clone();
+                    app.pending_actions
+                        .push_back(AppAction::FetchAutocompleteContext { cwd: new_cwd });
+                }
+            }
         }
         TuiEngineEvent::ThreadDeleted {
             thread_id,
@@ -904,5 +914,43 @@ mod tests {
             app.pending_actions.pop_front(),
             Some(AppAction::HydrateSession)
         );
+    }
+
+    #[test]
+    fn thread_metadata_updated_refreshes_autocomplete_when_active_agent_cwd_changes() {
+        let mut app = App::default();
+        app.active_thread_id = "r1".to_string();
+        app.last_autocomplete_cwd = Some("/tmp/old".to_string());
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::ThreadMetadataUpdated {
+                meta: vec![ThreadMeta {
+                    thread_id: "r1".to_string(),
+                    kind: grein_core::ThreadKind::Agent,
+                    cwd: Some("/tmp/new".to_string()),
+                    ..ThreadMeta::default()
+                }],
+            },
+        );
+        assert_eq!(app.last_autocomplete_cwd.as_deref(), Some("/tmp/new"));
+        assert_eq!(
+            app.pending_actions.pop_back(),
+            Some(AppAction::FetchAutocompleteContext {
+                cwd: Some("/tmp/new".to_string()),
+            })
+        );
+
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::ThreadMetadataUpdated {
+                meta: vec![ThreadMeta {
+                    thread_id: "r1".to_string(),
+                    kind: grein_core::ThreadKind::Agent,
+                    cwd: Some("/tmp/new".to_string()),
+                    ..ThreadMeta::default()
+                }],
+            },
+        );
+        assert!(app.pending_actions.is_empty());
     }
 }

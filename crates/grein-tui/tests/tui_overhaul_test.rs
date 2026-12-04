@@ -106,6 +106,7 @@ fn seed_agent_and_terminal(app: &mut App) {
             ],
         },
     );
+    app.pending_actions.clear();
 }
 
 #[test]

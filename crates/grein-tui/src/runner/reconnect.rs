@@ -5,8 +5,9 @@ use tokio::sync::mpsc;
 use crate::app::{App, AppAction};
 use crate::engine_port::{HydratedSession, ThreadMeta, TuiEngineEvent, TuiEnginePort};
 
-use super::dispatch::RunnerLocalEvent;
+use super::dispatch::{poll_metadata_to_local, RunnerLocalEvent};
 use super::engine_events::{apply_engine_event, apply_hydrated_session};
+use super::tree_order::rebuild_tree_nodes;
 
 pub fn handle_daemon_disconnected(app: &mut App, reason: String) {
     app.daemon_disconnected = Some(reason);
@@ -38,28 +39,235 @@ pub(super) fn dispatch_hydrate_session(
     });
 }
 
+pub(super) fn dispatch_fork_branch(
+    engine: Arc<dyn TuiEnginePort>,
+    source_thread_id: String,
+    title: Option<String>,
+    parent_cwd: Option<String>,
+    parent_workspace_root: Option<String>,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+    err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
+) {
+    tokio::spawn(async move {
+        match engine.fork_branch(&source_thread_id, title.as_deref()).await {
+            Ok(thread) => {
+                let optimistic = ThreadMeta {
+                    thread_id: thread.id.clone(),
+                    parent_thread_id: Some(source_thread_id),
+                    inherited_turn_count: 0,
+                    merged: false,
+                    kind: grein_core::ThreadKind::Agent,
+                    cwd: parent_cwd,
+                    git_branch: None,
+                    git_remote: None,
+                    git_dirty: 0,
+                    custom_name: thread.custom_name.clone(),
+                    agent_provider: thread.agent_provider.clone(),
+                    workspace_root: parent_workspace_root,
+                };
+                let _ = local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
+                let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
+                    TuiEngineEvent::ThreadCreated { thread },
+                ));
+                poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+            }
+            Err(err) => {
+                let _ = err_tx.send((Some(source_thread_id), err.to_string()));
+            }
+        }
+    });
+}
+
+pub(super) fn dispatch_fetch_autocomplete_context(
+    engine: Arc<dyn TuiEnginePort>,
+    cwd: Option<String>,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+) {
+    tokio::spawn(async move {
+        let (prompts_res, files_res) = tokio::join!(
+            engine.list_recent_user_prompts(200),
+            engine.list_workspace_files(cwd.as_deref()),
+        );
+        let _ = local_ev_tx.send(RunnerLocalEvent::AutocompleteContextLoaded {
+            cwd,
+            prompts: prompts_res.unwrap_or_default(),
+            files: files_res.unwrap_or_default(),
+        });
+    });
+}
+
+pub(super) fn dispatch_set_thread_cwd(
+    engine: Arc<dyn TuiEnginePort>,
+    thread_id: String,
+    path: String,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+) {
+    tokio::spawn(async move {
+        match engine.set_thread_cwd(&thread_id, &path).await {
+            Ok(resolved) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                    "Working directory: {resolved}"
+                )));
+                poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                let (prompts_res, files_res) = tokio::join!(
+                    engine.list_recent_user_prompts(200),
+                    engine.list_workspace_files(Some(&resolved)),
+                );
+                let _ = local_ev_tx.send(RunnerLocalEvent::AutocompleteContextLoaded {
+                    cwd: Some(resolved),
+                    prompts: prompts_res.unwrap_or_default(),
+                    files: files_res.unwrap_or_default(),
+                });
+            }
+            Err(err) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                    "cd failed: {err}"
+                )));
+            }
+        }
+    });
+}
+
+pub(super) fn apply_autocomplete_context_loaded(
+    app: &mut App,
+    cwd: Option<String>,
+    prompts: Vec<String>,
+    files: Vec<String>,
+) {
+    if cwd != app.effective_thread_cwd(&app.active_thread_id) {
+        return;
+    }
+    app.last_autocomplete_cwd = cwd;
+    app.autocomplete_recent_prompts = prompts;
+    app.autocomplete_workspace_files = files;
+    app.sync_composer_completion();
+}
+
 pub(super) fn apply_reconnected_session(
     app: &mut App,
     session: &HydratedSession,
     meta: Vec<ThreadMeta>,
 ) {
+    let prev_active_id = app.active_thread_id.clone();
+    let prev_input = app.input_buffer.clone();
+    let prev_cursor = app.cursor_position;
+    let prev_focused_pane = app.focused_pane;
+    let prev_focus = app.focus;
+    let prev_active_focus = app.active_focus;
+    let prev_sidebar_view = app.sidebar_view;
+    let prev_collapsed_threads = app.collapsed_threads.clone();
+    let prev_last_visited_child = app.last_visited_child.clone();
+    let prev_pending_attachments = app.pending_attachments.clone();
+    let prev_thread_pending_attachments = app.thread_pending_attachments.clone();
+
     apply_hydrated_session(app, session);
     if !meta.is_empty() {
         apply_engine_event(app, TuiEngineEvent::ThreadMetadataUpdated { meta });
     }
+
+    app.sidebar_view = prev_sidebar_view;
+    app.collapsed_threads = prev_collapsed_threads
+        .into_iter()
+        .filter(|id| app.threads.iter().any(|t| &t.id == id))
+        .collect();
+    app.last_visited_child = prev_last_visited_child
+        .into_iter()
+        .filter(|(k, v)| {
+            app.threads.iter().any(|t| &t.id == k) && app.threads.iter().any(|t| &t.id == v)
+        })
+        .collect();
+    app.thread_pending_attachments = prev_thread_pending_attachments
+        .into_iter()
+        .filter(|(id, _)| app.threads.iter().any(|t| &t.id == id))
+        .collect();
+
+    if !prev_active_id.is_empty() && app.threads.iter().any(|t| t.id == prev_active_id) {
+        if prev_active_id == app.active_thread_id {
+            app.input_buffer = prev_input;
+            app.cursor_position = prev_cursor.min(app.input_buffer.len());
+            app.pending_attachments = prev_pending_attachments;
+        } else {
+            let hydrated_active = app.active_thread_id.clone();
+            app.input_buffer = app
+                .thread_drafts
+                .get(&hydrated_active)
+                .cloned()
+                .unwrap_or_default();
+            app.pending_attachments = app
+                .thread_pending_attachments
+                .remove(&hydrated_active)
+                .unwrap_or_default();
+            app.thread_drafts.insert(prev_active_id.clone(), prev_input);
+            if prev_pending_attachments.is_empty() {
+                app.thread_pending_attachments.remove(&prev_active_id);
+            } else {
+                app.thread_pending_attachments
+                    .insert(prev_active_id.clone(), prev_pending_attachments);
+            }
+            app.switch_thread(&prev_active_id);
+            app.cursor_position = prev_cursor.min(app.input_buffer.len());
+        }
+        app.focused_pane = prev_focused_pane;
+        app.focus = prev_focus;
+        app.active_focus = prev_active_focus;
+        app.sync_focus_for_active_thread();
+        rebuild_tree_nodes(app);
+        app.select_active_thread_in_tree();
+    } else {
+        let hydrated_active = app.active_thread_id.clone();
+        app.input_buffer = app
+            .thread_drafts
+            .get(&hydrated_active)
+            .cloned()
+            .unwrap_or_default();
+        app.cursor_position = app.input_buffer.len();
+        app.pending_attachments = app
+            .thread_pending_attachments
+            .remove(&hydrated_active)
+            .unwrap_or_default();
+        rebuild_tree_nodes(app);
+        app.select_active_thread_in_tree();
+    }
+
     if app.daemon_disconnected.is_none() {
         app.status_notice = Some("Reconnected to background server".to_string());
     }
     let active = app.active_thread_id.clone();
     app.maybe_request_pty_snapshot(&active);
+    let terminal_ids: Vec<String> = app
+        .threads
+        .iter()
+        .filter(|t| app.is_terminal_thread(&t.id))
+        .map(|t| t.id.clone())
+        .collect();
+    for tid in terminal_ids {
+        app.maybe_request_pty_snapshot(&tid);
+    }
     let cwd = app.effective_thread_cwd(&active);
-    app.pending_actions
-        .push_back(AppAction::FetchAutocompleteContext { cwd });
+    app.last_autocomplete_cwd = cwd.clone();
+    let already_queued = app.pending_actions.iter().any(|a| {
+        matches!(a, AppAction::FetchAutocompleteContext { cwd: q } if q == &cwd)
+    });
+    if !already_queued {
+        app.pending_actions
+            .push_back(AppAction::FetchAutocompleteContext { cwd });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{FocusedPane, SidebarView};
+    use crate::engine_port::{HydratedThread, HydratedTurn};
+    use grein_core::{ImageAttachment, ThreadKind};
+
+    fn img(label: &str) -> ImageAttachment {
+        ImageAttachment {
+            mime_type: "image/png".to_string(),
+            data_base64: "AAAA".to_string(),
+            label: Some(label.to_string()),
+        }
+    }
 
     #[test]
     fn daemon_disconnected_sets_state_and_notice_and_reconnected_clears_and_queues_hydrate() {
@@ -78,5 +286,260 @@ mod tests {
             Some("Reconnected to background server")
         );
         assert_eq!(app.pending_actions.pop_front(), Some(AppAction::HydrateSession));
+    }
+
+    #[test]
+    fn reconnect_preserves_active_thread_draft_attachments_focus_and_sidebar_view() {
+        let mut app = App::default();
+        app.active_thread_id = "thread-b".to_string();
+        app.input_buffer = "draft on B".to_string();
+        app.cursor_position = 5;
+        app.focused_pane = FocusedPane::Transcript;
+        app.focus = FocusedPane::Transcript;
+        app.active_focus = FocusedPane::Transcript;
+        app.sidebar_view = SidebarView::Worktrees;
+        app.collapsed_threads.insert("thread-c".to_string());
+        app.last_visited_child
+            .insert("thread-a".to_string(), "thread-b".to_string());
+        app.pending_attachments = vec![img("b.png")];
+        app.thread_pending_attachments
+            .insert("thread-a".to_string(), vec![img("a.png")]);
+        app.thread_drafts
+            .insert("thread-a".to_string(), "draft on A".to_string());
+
+        let session = HydratedSession {
+            active_thread_id: "thread-a".to_string(),
+            threads: vec![
+                HydratedThread {
+                    id: "thread-a".to_string(),
+                    title: "Thread A".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: vec![HydratedTurn {
+                        id: "turn-a".to_string(),
+                        role: "user".to_string(),
+                        content: "msg on A".to_string(),
+                    }],
+                },
+                HydratedThread {
+                    id: "thread-b".to_string(),
+                    title: "Thread B".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: vec![HydratedTurn {
+                        id: "turn-b".to_string(),
+                        role: "user".to_string(),
+                        content: "msg on B".to_string(),
+                    }],
+                },
+                HydratedThread {
+                    id: "thread-c".to_string(),
+                    title: "Thread C".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "term-1".to_string(),
+                    title: "Terminal 1".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "term-2".to_string(),
+                    title: "Terminal 2".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+            ],
+        };
+        let meta = vec![
+            ThreadMeta {
+                thread_id: "thread-a".to_string(),
+                kind: ThreadKind::Agent,
+                cwd: Some("/repo-a".to_string()),
+                ..ThreadMeta::default()
+            },
+            ThreadMeta {
+                thread_id: "thread-b".to_string(),
+                parent_thread_id: Some("thread-a".to_string()),
+                kind: ThreadKind::Agent,
+                cwd: Some("/repo-b".to_string()),
+                ..ThreadMeta::default()
+            },
+            ThreadMeta {
+                thread_id: "term-1".to_string(),
+                kind: ThreadKind::Terminal,
+                cwd: Some("/repo-a".to_string()),
+                ..ThreadMeta::default()
+            },
+            ThreadMeta {
+                thread_id: "term-2".to_string(),
+                kind: ThreadKind::Terminal,
+                cwd: Some("/repo-b".to_string()),
+                ..ThreadMeta::default()
+            },
+        ];
+
+        apply_reconnected_session(&mut app, &session, meta);
+
+        assert_eq!(app.active_thread_id, "thread-b");
+        assert!(app.active_transcript_md.contains("msg on B"));
+        assert!(!app.active_transcript_md.contains("msg on A"));
+        assert_eq!(app.input_buffer, "draft on B");
+        assert_eq!(app.cursor_position, 5);
+        assert_eq!(app.pending_attachments, vec![img("b.png")]);
+        assert_eq!(
+            app.thread_pending_attachments.get("thread-a"),
+            Some(&vec![img("a.png")])
+        );
+        assert_eq!(
+            app.thread_drafts.get("thread-a").map(String::as_str),
+            Some("draft on A")
+        );
+        assert_eq!(app.focused_pane, FocusedPane::Transcript);
+        assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+        assert!(app.collapsed_threads.contains("thread-c"));
+        assert_eq!(
+            app.last_visited_child.get("thread-a").map(String::as_str),
+            Some("thread-b")
+        );
+        assert!(app
+            .pending_actions
+            .iter()
+            .any(|a| matches!(a, AppAction::PtySnapshot { thread_id, .. } if thread_id == "term-1")));
+        assert!(app
+            .pending_actions
+            .iter()
+            .any(|a| matches!(a, AppAction::PtySnapshot { thread_id, .. } if thread_id == "term-2")));
+        assert!(app.pending_actions.iter().any(|a| matches!(
+            a,
+            AppAction::FetchAutocompleteContext { cwd: Some(c) } if c == "/repo-b"
+        )));
+    }
+
+    #[test]
+    fn reconnect_clears_stale_draft_when_prev_active_thread_no_longer_exists() {
+        let mut app = App::default();
+        app.active_thread_id = "deleted-thread".to_string();
+        app.input_buffer = "stale draft".to_string();
+        app.pending_attachments = vec![img("stale.png")];
+        app.thread_drafts
+            .insert("thread-a".to_string(), "draft on A".to_string());
+
+        let session = HydratedSession {
+            active_thread_id: "thread-a".to_string(),
+            threads: vec![HydratedThread {
+                id: "thread-a".to_string(),
+                title: "Thread A".to_string(),
+                custom_name: None,
+                agent_provider: None,
+                turns: Vec::new(),
+            }],
+        };
+
+        apply_reconnected_session(&mut app, &session, Vec::new());
+
+        assert_eq!(app.active_thread_id, "thread-a");
+        assert_eq!(app.input_buffer, "draft on A");
+        assert!(app.pending_attachments.is_empty());
+    }
+
+    #[test]
+    fn autocomplete_context_loaded_discards_stale_cwd_responses() {
+        let mut app = App::default();
+        app.active_thread_id = "thread-b".to_string();
+        app.thread_meta.insert(
+            "thread-b".to_string(),
+            ThreadMeta {
+                thread_id: "thread-b".to_string(),
+                kind: ThreadKind::Agent,
+                cwd: Some("/repo-b".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+        app.autocomplete_workspace_files = vec!["b.rs".to_string()];
+
+        apply_autocomplete_context_loaded(
+            &mut app,
+            Some("/repo-a".to_string()),
+            vec!["old prompt".to_string()],
+            vec!["a.rs".to_string()],
+        );
+        assert_eq!(app.autocomplete_workspace_files, vec!["b.rs"]);
+
+        apply_autocomplete_context_loaded(
+            &mut app,
+            Some("/repo-b".to_string()),
+            vec!["new prompt".to_string()],
+            vec!["b2.rs".to_string()],
+        );
+        assert_eq!(app.autocomplete_workspace_files, vec!["b2.rs"]);
+        assert_eq!(app.autocomplete_recent_prompts, vec!["new prompt"]);
+        assert_eq!(app.last_autocomplete_cwd.as_deref(), Some("/repo-b"));
+    }
+
+    struct ForkMockEngine;
+
+    #[async_trait::async_trait]
+    impl TuiEnginePort for ForkMockEngine {
+        async fn hydrate_session(&self) -> std::io::Result<HydratedSession> {
+            unreachable!()
+        }
+        async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn fork_thread(&self, _thread_id: &str, _anchor_id: &str) -> std::io::Result<String> {
+            Ok("fork-1".to_string())
+        }
+        async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn subscribe_events(
+            &self,
+        ) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            Ok(rx)
+        }
+        async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, String> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_fork_branch_emits_optimistic_cwd_before_thread_created() {
+        let engine: Arc<dyn TuiEnginePort> = Arc::new(ForkMockEngine);
+        let (local_tx, mut local_rx) = mpsc::unbounded_channel();
+        let (err_tx, _err_rx) = mpsc::unbounded_channel();
+        dispatch_fork_branch(
+            engine,
+            "root-1".to_string(),
+            Some("Fork".to_string()),
+            Some("/repo-parent".to_string()),
+            Some("/repo-parent".to_string()),
+            local_tx,
+            err_tx,
+        );
+        let first = local_rx.recv().await.expect("first local event");
+        let second = local_rx.recv().await.expect("second local event");
+        match first {
+            RunnerLocalEvent::OptimisticThreadMeta(meta) => {
+                assert_eq!(meta.thread_id, "fork-1");
+                assert_eq!(meta.cwd.as_deref(), Some("/repo-parent"));
+                assert_eq!(meta.workspace_root.as_deref(), Some("/repo-parent"));
+            }
+            _ => panic!("expected OptimisticThreadMeta before ThreadCreated"),
+        }
+        match second {
+            RunnerLocalEvent::Engine(TuiEngineEvent::ThreadCreated { thread }) => {
+                assert_eq!(thread.id, "fork-1");
+            }
+            _ => panic!("expected ThreadCreated second"),
+        }
     }
 }

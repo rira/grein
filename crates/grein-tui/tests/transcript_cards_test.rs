@@ -561,10 +561,10 @@ fn test_assistant_markdown_inline_accent_and_exact_width_wrapping() {
         .add_modifier
         .contains(Modifier::BOLD));
 
-    // 19-char prose overflows width 20 once "✦ " is prepended; wraps without clipping last 2 chars
+    // 19-char prose overflows width 20 once "✦ " is prepended; authoritative wrap in wrap_styled_lines wraps without clipping
     let mut wraps = ThreadTranscript::new();
     wraps.append_assistant_chunk("Alpha beta gamma123\nSecond line");
-    let wrapped_lines = wraps.render_lines(20);
+    let wrapped_lines = grein_tui::markdown::wrap_styled_lines(wraps.render_lines(20), 20);
     let wrapped_texts = lines_text(&wrapped_lines);
     assert_eq!(
         wrapped_texts,
@@ -587,7 +587,7 @@ fn test_assistant_markdown_inline_accent_and_exact_width_wrapping() {
     // Single 19-char token wraps cleanly without clipping trailing characters
     let mut long_word = ThreadTranscript::new();
     long_word.append_assistant_chunk("1234567890123456789");
-    let long_word_lines = long_word.render_lines(20);
+    let long_word_lines = grein_tui::markdown::wrap_styled_lines(long_word.render_lines(20), 20);
     assert_eq!(
         lines_text(&long_word_lines),
         vec!["✦", "1234567890123456789"]
@@ -783,4 +783,133 @@ fn test_user_turn_renders_full_markdown_and_fences_with_theme() {
         })
     });
     assert!(has_comment, "expected themed code comment in UserTurn fence");
+}
+
+#[test]
+fn test_assistant_markdown_leading_table_and_hr_emit_standalone_accent() {
+    let palette = ThemePalette::default();
+
+    for table_md in [
+        "| A | B |\n| --- | --- |\n| 1 | 2 |",
+        "A | B\n--- | ---\n1 | 2",
+    ] {
+        let mut tr = ThreadTranscript::new();
+        tr.append_assistant_chunk(table_md);
+        let lines = tr.render_lines_with_theme(40, &palette);
+        let texts = lines_text(&lines);
+        assert_eq!(texts[0], "✦", "for table {table_md:?}: {texts:?}");
+        assert!(
+            texts[1].starts_with('┌'),
+            "expected table top border on line 1 for {table_md:?}: {texts:?}"
+        );
+    }
+
+    for hr_md in ["---\nNext", "***"] {
+        let mut tr = ThreadTranscript::new();
+        tr.append_assistant_chunk(hr_md);
+        let lines = tr.render_lines_with_theme(24, &palette);
+        let texts = lines_text(&lines);
+        assert_eq!(texts[0], "✦", "for hr {hr_md:?}: {texts:?}");
+        assert!(
+            texts[1].starts_with("───"),
+            "expected HR rule on line 1 for {hr_md:?}: {texts:?}"
+        );
+    }
+
+    let mut quote_tr = ThreadTranscript::new();
+    quote_tr.append_assistant_chunk("> quoted line");
+    let quote_texts = lines_text(&quote_tr.render_lines_with_theme(40, &palette));
+    assert_eq!(quote_texts, vec!["✦ │ quoted line"]);
+}
+
+#[test]
+fn test_assistant_markdown_line_zero_prose_preserves_soft_wrap_meta_and_selection() {
+    let mut app = grein_tui::app::App::default();
+    app.active_thread_id = "t1".to_string();
+    let mut tr = ThreadTranscript::new();
+    tr.append_assistant_chunk("Alpha beta gamma delta epsilon");
+    app.thread_blocks.insert("t1".to_string(), tr);
+    grein_tui::runner::sync_thread_blocks_md(&mut app, "t1");
+
+    let (wrapped, meta) = grein_tui::render::build_transcript_wrapped_lines_with_meta(&app, "t1", 18);
+    assert_eq!(
+        lines_text(&wrapped),
+        vec!["✦ Alpha beta gamma", "delta epsilon"]
+    );
+    assert_eq!(
+        meta,
+        vec![
+            grein_tui::markdown::LineMeta {
+                soft_wrapped: false,
+                joined_by_space: false,
+                hanging_indent_cols: 0,
+            },
+            grein_tui::markdown::LineMeta {
+                soft_wrapped: true,
+                joined_by_space: true,
+                hanging_indent_cols: 0,
+            },
+        ]
+    );
+    assert_eq!(
+        grein_tui::selection::extract_lines_selection(&wrapped, &meta, (0, 0), (1, 18)),
+        "✦ Alpha beta gamma delta epsilon"
+    );
+}
+
+#[test]
+fn test_code_fence_ansi_fence_and_shell_execution_never_trigger_list_hanging_indent() {
+    let mut app = grein_tui::app::App::default();
+    app.active_thread_id = "t1".to_string();
+    let mut tr = ThreadTranscript::new();
+    tr.append_assistant_chunk(
+        "- real bullet item wraps cleanly\n\n```rust\n1. code item wraps cleanly here\n• code bullet wraps cleanly here\n```\n\n```ansi\n1. ansi line wraps cleanly here\n2. ansi second wraps cleanly here\n```",
+    );
+    tr.complete_shell(
+        "cat list.txt",
+        "1. shell line wraps cleanly here\n2. second shell line wraps cleanly\n• bullet shell line wraps cleanly\n".to_string(),
+        String::new(),
+        0,
+    );
+    app.thread_blocks.insert("t1".to_string(), tr);
+    grein_tui::runner::sync_thread_blocks_md(&mut app, "t1");
+
+    let (wrapped, meta) = grein_tui::render::build_transcript_wrapped_lines_with_meta(&app, "t1", 20);
+    let texts = lines_text(&wrapped);
+
+    for (idx, text) in texts.iter().enumerate() {
+        if text.contains("code item")
+            || text.contains("code bullet")
+            || text.contains("ansi line")
+            || text.contains("ansi second")
+            || text.contains("shell line")
+            || text.contains("bullet shell")
+        {
+            assert_eq!(
+                meta[idx].hanging_indent_cols, 0,
+                "unexpected hanging indent on non-list row {idx} ({text:?})"
+            );
+            if idx + 1 < meta.len() && meta[idx + 1].soft_wrapped {
+                assert_eq!(
+                    meta[idx + 1].hanging_indent_cols, 0,
+                    "unexpected hanging indent on continuation of row {idx} ({:?})",
+                    texts[idx + 1]
+                );
+            }
+        }
+    }
+    assert!(
+        meta.iter().any(|m| m.hanging_indent_cols == 4),
+        "expected real markdown bullet to retain hanging indent: {meta:?}"
+    );
+    assert!(
+        !texts.windows(2).any(|w| w[0].contains("ansi") && w[1].is_empty()),
+        "unexpected Option 1 blank line inside ansi fence: {texts:?}"
+    );
+    assert!(
+        !texts
+            .windows(2)
+            .any(|w| w[0].contains("shell") && w[1].is_empty()),
+        "unexpected Option 1 blank line inside shell output: {texts:?}"
+    );
 }

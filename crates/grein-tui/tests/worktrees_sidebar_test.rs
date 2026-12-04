@@ -176,6 +176,7 @@ fn setup_multi_repo_app() -> App {
         },
     );
     app.worktrees = sample_worktrees();
+    app.pending_actions.clear();
     app
 }
 
