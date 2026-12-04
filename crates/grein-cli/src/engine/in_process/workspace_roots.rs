@@ -316,8 +316,14 @@ pub(super) fn is_noop_prune_message(msg: &str) -> bool {
 }
 
 impl InProcessEngine {
-    fn try_migrate_legacy_for_anchor(&self, _anchor: &Path) {
-        // Integration hook for SessionRepository::migrate_legacy_workspace_for_cwd(anchor).
+    fn try_migrate_legacy_for_anchor(&self, anchor: &Path) {
+        if self
+            .runtime
+            .allow_legacy_migration
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            let _ = self.runtime.storage.migrate_legacy_workspace_for_cwd(anchor);
+        }
     }
 
     pub(super) async fn focus_or_create_workspace_root_impl(

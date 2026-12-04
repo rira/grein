@@ -3,6 +3,7 @@ use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use grein_core::model::ThreadKind;
 use grein_core::port::outbound::PreferenceRepository;
 use grein_tui::TuiExitReason;
 
@@ -139,6 +140,7 @@ pub(crate) async fn check_server_version_mismatch(
 pub(crate) async fn focus_workspace_root_if_supported(
     client: &UnixSocketEngineClient,
     cwd: &Path,
+    kind: ThreadKind,
 ) -> Option<String> {
     let has_threads = client
         .list_threads()
@@ -149,7 +151,7 @@ pub(crate) async fn focus_workspace_root_if_supported(
         return None;
     }
     client
-        .focus_workspace(cwd)
+        .focus_workspace_for_mode(cwd, kind)
         .await
         .ok()
         .map(|tid| tid.0.to_string())
@@ -162,20 +164,25 @@ pub(crate) async fn run_attached_tui_session(
 ) -> Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>> {
     let transport = Arc::new(UnixSocketEngineClient::connect(socket_path).await?);
     let mismatch = check_server_version_mismatch(&transport).await;
+    let target_kind = match config.initial_mode {
+        InitialSessionMode::Agent => ThreadKind::Agent,
+        InitialSessionMode::Terminal => ThreadKind::Terminal,
+    };
     let focused_id = if config.initial_mode == InitialSessionMode::Agent {
         transport
-            .focus_workspace(&config.cwd)
+            .focus_workspace_for_mode(&config.cwd, target_kind)
             .await
             .ok()
             .map(|tid| tid.0.to_string())
     } else {
-        focus_workspace_root_if_supported(&transport, &config.cwd).await
+        focus_workspace_root_if_supported(&transport, &config.cwd, target_kind).await
     };
 
     let tui_prefs = Arc::clone(&prefs);
     let port = Arc::new(
         EngineClientPort::new_with_mode_and_prefs(transport, config.initial_mode, prefs)
-            .with_initial_active_thread_id(focused_id),
+            .with_initial_active_thread_id(focused_id)
+            .with_initial_cwd(Some(config.cwd.to_string_lossy().into_owned())),
     );
     let services = grein_tui::TuiServices::default()
         .with_terminal(grein_tui::terminal::providers::default_adapter(

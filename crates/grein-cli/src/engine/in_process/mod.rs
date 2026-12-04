@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -203,6 +203,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) cwd: PathBuf,
     pub(super) started_at: String,
     pub(super) state_dir: Mutex<PathBuf>,
+    pub(super) allow_legacy_migration: AtomicBool,
     pub(in crate::engine::in_process) providers: HashMap<String, Arc<AcpProviderRuntime>>,
     pub(super) provider_order: Vec<String>,
     pub(super) default_provider_id: Option<String>,
@@ -390,6 +391,7 @@ impl InProcessEngine {
                 default_provider_id,
                 prefs: deps.prefs,
                 driver_gen_seq: AtomicU64::new(1),
+                allow_legacy_migration: AtomicBool::new(false),
                 state: Mutex::new(EngineState {
                     last_node,
                     ..Default::default()
@@ -437,6 +439,12 @@ impl InProcessEngine {
         if let Ok(mut guard) = self.runtime.state_dir.lock() {
             *guard = state_dir;
         }
+    }
+
+    pub fn set_allow_legacy_migration(&self, allow: bool) {
+        self.runtime
+            .allow_legacy_migration
+            .store(allow, Ordering::Relaxed);
     }
 
     pub fn in_memory() -> Result<Self, EngineError> {

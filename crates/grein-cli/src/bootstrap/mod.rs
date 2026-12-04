@@ -285,6 +285,9 @@ pub(super) fn build_engine_for_db_with_options(
         prefs,
     ))?;
     engine.set_state_dir(config.state_dir.clone());
+    if !config.sandbox && !explicit_db && db_path == grein_core::paths::global_session_db_path() {
+        engine.set_allow_legacy_migration(true);
+    }
     Ok(engine)
 }
 
@@ -443,6 +446,10 @@ where
         registry,
         Arc::clone(&prefs),
     )?);
+    let target_kind = match config.initial_mode {
+        InitialSessionMode::Agent => grein_core::model::ThreadKind::Agent,
+        InitialSessionMode::Terminal => grein_core::model::ThreadKind::Terminal,
+    };
     let focused_id = if config.initial_mode == InitialSessionMode::Agent
         || engine
             .list_threads()
@@ -450,8 +457,7 @@ where
             .map(|threads| !threads.is_empty())
             .unwrap_or(false)
     {
-        engine
-            .focus_or_create_workspace_root(&config.cwd)
+        ThreadUseCasePort::focus_or_create_workspace_for_mode(&*engine, &config.cwd, target_kind)
             .await
             .ok()
             .map(|tid| tid.0.to_string())
@@ -460,7 +466,8 @@ where
     };
     let port = Arc::new(
         EngineClientPort::new_with_mode_and_prefs(Arc::clone(&engine), config.initial_mode, prefs)
-            .with_initial_active_thread_id(focused_id),
+            .with_initial_active_thread_id(focused_id)
+            .with_initial_cwd(Some(config.cwd.to_string_lossy().into_owned())),
     );
     let res = runner(port).await;
     engine.shutdown().await;
