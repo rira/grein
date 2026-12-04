@@ -5,7 +5,6 @@ use std::sync::Arc;
 use grein_core::error::CoreError;
 use grein_core::model::{
     Anchor, AnchorId, AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind,
-    ThreadStatus,
 };
 use grein_core::port::dto::{EngineStreamEvent, HydratedThread, HydratedTurn, ThreadMeta};
 use grein_core::sync::synthesize_thread_merge;
@@ -14,8 +13,8 @@ use tokio::sync::oneshot;
 
 use super::super::types::{
     is_internal_root_node, node_to_transcript_entry, normalize_custom_name, path_from_node_map,
-    parse_typed_id, slugify_anchor, storage_err, thread_to_summary, truncate_chars_with_ellipsis,
-    EngineError, ThreadSummary, TranscriptEntry, INTERNAL_ROOT_CONTENT,
+    parse_typed_id, storage_err, thread_to_summary, truncate_chars_with_ellipsis, EngineError,
+    ThreadSummary, TranscriptEntry, INTERNAL_ROOT_CONTENT,
 };
 use super::{EngineRuntime, InProcessEngine, SessionListenerCmd};
 
@@ -137,6 +136,13 @@ impl EngineRuntime {
                     .as_deref()
                     .map(str::trim)
                     .filter(|c| !c.is_empty())
+                    .or_else(|| {
+                        thread
+                            .workspace_root
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|c| !c.is_empty())
+                    })
                     .map(PathBuf::from)
                     .unwrap_or_else(|| self.cwd.clone());
                 let git_remote = self.cached_git_remote(&target_path);
@@ -203,51 +209,6 @@ impl EngineRuntime {
         }
         computed
     }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn insert_new_thread_with_anchor(
-        &self,
-        parent_node_id: NodeId,
-        default_title: String,
-        custom_name: Option<String>,
-        parent_thread_id: Option<ThreadId>,
-        kind: ThreadKind,
-        cwd: Option<String>,
-        agent_provider: Option<String>,
-    ) -> Result<Thread, EngineError> {
-        let anchor_title = custom_name.as_deref().unwrap_or(&default_title);
-        let anchor_id = AnchorId::new();
-        let anchor = Anchor {
-            level: 1,
-            title: anchor_title.to_string(),
-            slug: slugify_anchor(anchor_title),
-            line_number: 1,
-        };
-        self.storage
-            .insert_anchor(&anchor_id.0, &anchor)
-            .map_err(storage_err)?;
-
-        let mut thread = Thread::new(
-            ThreadId::new_v7(),
-            parent_node_id,
-            anchor_id,
-            parent_node_id,
-            ThreadStatus::Idle,
-        )
-        .with_kind(kind)
-        .with_title(default_title)
-        .with_custom_name(custom_name);
-        thread.parent_thread_id = parent_thread_id;
-        thread.agent_provider = agent_provider;
-        if let Some(dir) = cwd {
-            thread = thread.with_cwd(dir);
-        }
-        self.storage.insert_thread(&thread).map_err(storage_err)?;
-        self.storage
-            .get_thread(&thread.id)
-            .map_err(storage_err)?
-            .ok_or_else(|| EngineError::Storage("created thread missing".to_string()))
-    }
 }
 
 impl InProcessEngine {
@@ -304,6 +265,8 @@ impl InProcessEngine {
                 .update_thread_agent_provider(&tid, Some(&default_provider))
                 .map_err(storage_err)?;
         }
+        self.runtime
+            .persist_root_workspace_root(tid, &self.runtime.cwd)?;
         state.last_node = Some(leaf_id);
         let created = self
             .runtime
@@ -330,7 +293,7 @@ impl InProcessEngine {
         agent_provider: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        let (parent_node_id, parent_thread_id, parent_cwd, parent_provider) =
+        let (parent_node_id, parent_thread_id, parent_cwd, parent_provider, source_thread) =
             match source_thread_or_node.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(raw) => {
                     if let Some(tid) = parse_typed_id::<ThreadId>(raw) {
@@ -346,8 +309,9 @@ impl InProcessEngine {
                             (
                                 thread.active_leaf_id,
                                 Some(thread.id),
-                                thread.cwd,
-                                thread.agent_provider,
+                                thread.cwd.clone(),
+                                thread.agent_provider.clone(),
+                                Some(thread),
                             )
                         } else if let Some(node) = self
                             .runtime
@@ -355,7 +319,7 @@ impl InProcessEngine {
                             .get_node(&NodeId(tid.0))
                             .map_err(storage_err)?
                         {
-                            (node.id, None, None, None)
+                            (node.id, None, None, None, None)
                         } else {
                             return Err(EngineError::NotFound(format!("thread or node {raw}")));
                         }
@@ -376,9 +340,10 @@ impl InProcessEngine {
                             Some(first.id),
                             first.cwd.clone(),
                             first.agent_provider.clone(),
+                            Some(first.clone()),
                         )
                     } else if let Some(last_node) = self.runtime.lock()?.last_node {
-                        (last_node, None, None, None)
+                        (last_node, None, None, None, None)
                     } else {
                         return Err(EngineError::NotFound("no turns recorded".to_string()));
                     }
@@ -396,6 +361,9 @@ impl InProcessEngine {
         } else {
             format!("Branch {}", existing_threads.len() + 1)
         };
+        let workspace_root = self
+            .runtime
+            .resolve_fork_workspace_root(source_thread.as_ref(), parent_cwd.as_deref());
 
         let created = self.runtime.insert_new_thread_with_anchor(
             parent_node_id,
@@ -405,6 +373,7 @@ impl InProcessEngine {
             ThreadKind::Agent,
             parent_cwd,
             resolved_provider,
+            workspace_root,
         )?;
 
         let turns: Vec<HydratedTurn> = self
@@ -462,6 +431,7 @@ impl InProcessEngine {
             None => self.runtime.effective_available_default_provider_id(),
         };
 
+        let cwd_was_explicit = cwd.map(str::trim).is_some_and(|s| !s.is_empty());
         let resolved_cwd = match cwd.map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
                 let path = PathBuf::from(raw);
@@ -484,6 +454,11 @@ impl InProcessEngine {
             }
             None => parent_thread.as_ref().and_then(|p| p.cwd.clone()),
         };
+        let workspace_root = self.runtime.resolve_agent_thread_workspace_root(
+            resolved_cwd.as_deref(),
+            cwd_was_explicit,
+            parent_thread.as_ref(),
+        );
 
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let explicit_custom = normalize_custom_name(title);
@@ -530,6 +505,7 @@ impl InProcessEngine {
             ThreadKind::Agent,
             resolved_cwd,
             resolved_provider,
+            workspace_root,
         )?;
         {
             let mut state = self.runtime.lock()?;
@@ -582,6 +558,7 @@ impl InProcessEngine {
             .storage
             .insert_node(&root_node)
             .map_err(storage_err)?;
+        let workspace_root = self.runtime.resolve_group_workspace_root(parent_id);
         let created = self.runtime.insert_new_thread_with_anchor(
             root_node.id,
             format!("Group {n}"),
@@ -590,6 +567,7 @@ impl InProcessEngine {
             ThreadKind::Group,
             None,
             None,
+            workspace_root,
         )?;
         self.runtime
             .emit_thread_created_with_turns(&created, false, Vec::new())

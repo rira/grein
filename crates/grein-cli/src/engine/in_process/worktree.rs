@@ -8,6 +8,7 @@ use grein_workspace::allocator::WorkspaceError;
 use grein_workspace::worktrees::DiscoveredWorktree;
 
 use super::super::types::{parse_typed_id, storage_err, EngineError};
+use super::workspace_roots::{is_non_git_prune_error, is_noop_prune_message};
 use super::{EngineRuntime, InProcessEngine};
 
 impl EngineRuntime {
@@ -21,6 +22,14 @@ impl EngineRuntime {
         };
         push_unique(self.cwd.clone());
         for thread in threads {
+            if let Some(ws) = thread
+                .workspace_root
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                push_unique(PathBuf::from(ws));
+            }
             if let Some(cwd) = thread.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 push_unique(PathBuf::from(cwd));
             }
@@ -50,6 +59,13 @@ impl EngineRuntime {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
+            .or_else(|| {
+                thread
+                    .workspace_root
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
             .map(PathBuf::from)
             .unwrap_or_else(|| self.cwd.clone());
         std::fs::canonicalize(&raw).unwrap_or(raw)
@@ -102,7 +118,7 @@ impl InProcessEngine {
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
 
         let cur_cwd_opt = thread.cwd.clone();
-        let runtime_cwd = self.runtime.cwd.clone();
+        let workspace_root = self.runtime.resolve_thread_workspace_root(&thread);
         let tid_owned = thread_id.to_string();
         let workspace = Arc::clone(&self.runtime.workspace);
         let worktree_path = tokio::task::spawn_blocking(move || -> Result<PathBuf, EngineError> {
@@ -112,7 +128,7 @@ impl InProcessEngine {
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from);
             workspace
-                .open_thread_worktree(&runtime_cwd, &tid_owned, cur_path_opt.as_deref())
+                .open_thread_worktree(&workspace_root, &tid_owned, cur_path_opt.as_deref())
                 .map_err(|err| match err {
                     WorkspaceError::GitError(msg)
                         if msg.contains("not inside a git repository") =>
@@ -512,11 +528,46 @@ impl InProcessEngine {
     }
 
     pub(super) async fn prune_worktrees_impl(&self) -> Result<String, EngineError> {
-        let repo_hint = self.runtime.cwd.clone();
+        let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
+        let roots = self.runtime.collect_unique_workspace_roots(&threads);
         let workspace = Arc::clone(&self.runtime.workspace);
-        tokio::task::spawn_blocking(move || workspace.prune_worktrees(&repo_hint))
-            .await
-            .map_err(|e| EngineError::Transport(format!("prune_worktrees task panicked: {e}")))?
-            .map_err(|e| EngineError::InvalidParams(format!("failed to prune worktrees: {e}")))
+        tokio::task::spawn_blocking(move || -> Result<String, EngineError> {
+            let mut pruned_outputs = Vec::new();
+            let mut clean_fallback: Option<String> = None;
+            for root in roots {
+                match workspace.prune_worktrees(&root) {
+                    Ok(msg) => {
+                        let trimmed = msg.trim();
+                        if is_noop_prune_message(trimmed) {
+                            if clean_fallback.is_none()
+                                || trimmed == "Worktrees clean (nothing to prune)"
+                            {
+                                clean_fallback = Some(trimmed.to_string());
+                            }
+                        } else {
+                            let owned = trimmed.to_string();
+                            if !pruned_outputs.contains(&owned) {
+                                pruned_outputs.push(owned);
+                            }
+                        }
+                    }
+                    Err(WorkspaceError::GitError(msg)) if is_non_git_prune_error(&msg) => continue,
+                    Err(err) => {
+                        return Err(EngineError::InvalidParams(format!(
+                            "failed to prune worktrees: {err}"
+                        )));
+                    }
+                }
+            }
+            if !pruned_outputs.is_empty() {
+                Ok(pruned_outputs.join("\n"))
+            } else {
+                Ok(clean_fallback
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Worktrees clean (nothing to prune)".to_string()))
+            }
+        })
+        .await
+        .map_err(|e| EngineError::Transport(format!("prune_worktrees task panicked: {e}")))?
     }
 }

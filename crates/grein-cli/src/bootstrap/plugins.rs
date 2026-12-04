@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use grein_acp::{AgentDriverFactory, StdioAgentDriverFactory};
 use grein_workspace::environment::{EnvironmentDetector, WorkspaceEnvironment};
 use grein_workspace::port::{
-    GitCliInspector, GitInspectorPort, GitWorktreeDriver, ShadowCopyIsolator,
-    WorkspaceIsolationPort,
+    GitCliInspector, GitInspectorPort, WorkspaceIsolationPort,
 };
+use grein_workspace::RoutingWorkspaceIsolator;
 
 use super::registry::{AgentPlugin, LifecyclePlugin, RegistryError, WorkspacePlugin};
 use crate::discovery::{
@@ -361,7 +361,7 @@ impl AgentPlugin for CustomAcpAgentPlugin {
 
 pub struct GitWorktreePlugin {
     id: String,
-    isolator: Arc<GitWorktreeDriver>,
+    isolator: Arc<RoutingWorkspaceIsolator>,
     inspector: Arc<GitCliInspector>,
 }
 
@@ -375,7 +375,7 @@ impl GitWorktreePlugin {
     pub fn new() -> Self {
         Self {
             id: "workspace.git_worktree".to_string(),
-            isolator: Arc::new(GitWorktreeDriver::new()),
+            isolator: Arc::new(RoutingWorkspaceIsolator::new()),
             inspector: Arc::new(GitCliInspector::new()),
         }
     }
@@ -408,7 +408,7 @@ impl WorkspacePlugin for GitWorktreePlugin {
 
 pub struct ShadowCopyPlugin {
     id: String,
-    isolator: Arc<ShadowCopyIsolator>,
+    isolator: Arc<RoutingWorkspaceIsolator>,
     inspector: Arc<GitCliInspector>,
 }
 
@@ -422,7 +422,7 @@ impl ShadowCopyPlugin {
     pub fn new() -> Self {
         Self {
             id: "workspace.shadow_copy".to_string(),
-            isolator: Arc::new(ShadowCopyIsolator::new()),
+            isolator: Arc::new(RoutingWorkspaceIsolator::new()),
             inspector: Arc::new(GitCliInspector::new()),
         }
     }
@@ -530,6 +530,50 @@ mod tests {
         assert!(!wt.supports_cwd(&non_git));
         assert!(shadow.supports_cwd(&non_git));
         assert!(!shadow.supports_cwd(&git_repo));
+    }
+
+    #[test]
+    fn workspace_plugins_route_git_and_non_git_simultaneously() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let non_git = temp.path().join("plain");
+        let git_repo = temp.path().join("repo");
+        fs::create_dir_all(&non_git).unwrap();
+        fs::create_dir_all(&git_repo).unwrap();
+        let run = |args: &[&str]| {
+            assert!(Command::new("git")
+                .args(args)
+                .current_dir(&git_repo)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .expect("git")
+                .success());
+        };
+        run(&["init"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "user.email", "test@example.com"]);
+        fs::write(git_repo.join("README.md"), "# Repo\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "init"]);
+
+        let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
+
+        let isolator = GitWorktreePlugin::new().workspace_isolator();
+        let git_wt = isolator
+            .open_thread_worktree(&git_repo, "thread-git-plugin", None)
+            .expect("git repo must open git worktree");
+        assert!(git_wt.join(".git").exists());
+        let shadow_ws = isolator
+            .open_thread_worktree(&non_git, "thread-shadow-plugin", None)
+            .expect("non-git dir must open shadow copy via hybrid router");
+        assert!(shadow_ws.is_dir());
+        assert!(!shadow_ws.join(".git").exists());
+
+        let shadow_isolator = ShadowCopyPlugin::new().workspace_isolator();
+        let git_wt2 = shadow_isolator
+            .open_thread_worktree(&git_repo, "thread-git-plugin-2", None)
+            .expect("git repo via shadow plugin must also route to git worktree");
+        assert!(git_wt2.join(".git").exists());
     }
 
     #[test]

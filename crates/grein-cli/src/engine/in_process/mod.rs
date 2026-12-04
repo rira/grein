@@ -46,6 +46,7 @@ mod task_tracker;
 mod tests_listener;
 mod thread_ops;
 mod threads;
+mod workspace_roots;
 mod worktree;
 
 use providers::{build_provider_registry, AcpProviderRuntime};
@@ -200,6 +201,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) shell: Arc<dyn ShellExecutorPort>,
     pub(super) subagent_observer: Arc<dyn SubagentObserverPort>,
     pub(super) cwd: PathBuf,
+    pub(super) started_at: String,
     pub(super) state_dir: Mutex<PathBuf>,
     pub(in crate::engine::in_process) providers: HashMap<String, Arc<AcpProviderRuntime>>,
     pub(super) provider_order: Vec<String>,
@@ -368,6 +370,7 @@ impl InProcessEngine {
         }
 
         let default_state_dir = crate::daemon::resolve_state_dir(&deps.cwd);
+        let started_at = workspace_roots::format_utc_timestamp_now();
         let (pty_notify_tx, pty_notify_rx) = mpsc::unbounded_channel();
 
         Ok(Self {
@@ -380,6 +383,7 @@ impl InProcessEngine {
                 shell: deps.shell,
                 subagent_observer: deps.subagent_observer,
                 cwd: deps.cwd,
+                started_at,
                 state_dir: Mutex::new(default_state_dir),
                 providers,
                 provider_order,
@@ -659,6 +663,16 @@ impl InProcessEngine {
 
     pub async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
         ThreadUseCasePort::set_thread_cwd(self, thread_id, cwd).await
+    }
+
+    pub async fn focus_or_create_workspace_root(&self, cwd: &Path) -> Result<ThreadId, EngineError> {
+        ThreadUseCasePort::focus_or_create_workspace_root(self, cwd).await
+    }
+
+    pub async fn server_info(
+        &self,
+    ) -> Result<Option<grein_core::port::ServerInfo>, EngineError> {
+        ThreadUseCasePort::server_info(self).await
     }
 
     pub async fn agent_metadata(&self) -> Result<Vec<AgentMetaEntry>, EngineError> {

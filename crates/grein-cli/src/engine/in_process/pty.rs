@@ -222,6 +222,15 @@ impl EngineRuntime {
             .filter(|c| !c.is_empty())
             .map(PathBuf::from)
             .filter(|p| p.is_dir())
+            .or_else(|| {
+                thread
+                    .workspace_root
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_dir())
+            })
             .unwrap_or_else(|| self.cwd.clone())
     }
 
@@ -507,6 +516,11 @@ impl InProcessEngine {
         let resolved_cwd = self
             .runtime
             .resolve_terminal_cwd(cwd, parent_thread.as_ref())?;
+        let workspace_root = self.runtime.resolve_terminal_workspace_root(
+            cwd,
+            &resolved_cwd,
+            parent_thread.as_ref(),
+        );
         let explicit_custom = normalize_custom_name(title);
 
         let (parent_node_id, parent_tid_opt) = match parent_thread.as_ref() {
@@ -531,6 +545,7 @@ impl InProcessEngine {
             ThreadKind::Terminal,
             Some(resolved_cwd.clone()),
             None,
+            workspace_root,
         )?;
         let tid = created.id;
         let tid_str = tid.0.to_string();

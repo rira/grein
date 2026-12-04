@@ -1,8 +1,10 @@
 use async_trait::async_trait;
+use grein_core::model::ThreadId;
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ThreadMeta,
-    WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ServerInfo,
+    ThreadMeta, WorktreeEntry,
 };
+use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
@@ -96,6 +98,14 @@ pub trait ThreadUseCasePort: Send + Sync {
         Err(EngineError::Protocol(
             "set_thread_cwd not supported".to_string(),
         ))
+    }
+    async fn focus_or_create_workspace_root(&self, _cwd: &Path) -> Result<ThreadId, EngineError> {
+        Err(EngineError::Protocol(
+            "focus_or_create_workspace_root not supported".to_string(),
+        ))
+    }
+    async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
+        Ok(None)
     }
 }
 
@@ -385,6 +395,12 @@ impl<T: ThreadUseCasePort + ?Sized> ThreadUseCasePort for Arc<T> {
     }
     async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
         (**self).set_thread_cwd(thread_id, cwd).await
+    }
+    async fn focus_or_create_workspace_root(&self, cwd: &Path) -> Result<ThreadId, EngineError> {
+        (**self).focus_or_create_workspace_root(cwd).await
+    }
+    async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
+        (**self).server_info().await
     }
 }
 

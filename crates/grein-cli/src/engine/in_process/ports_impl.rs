@@ -1,7 +1,10 @@
+use std::path::Path;
+
 use async_trait::async_trait;
+use grein_core::model::ThreadId;
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ThreadMeta,
-    WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ServerInfo,
+    ThreadMeta, WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
@@ -140,6 +143,14 @@ impl ThreadUseCasePort for InProcessEngine {
 
     async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
         self.set_thread_cwd_impl(thread_id, cwd).await
+    }
+
+    async fn focus_or_create_workspace_root(&self, cwd: &Path) -> Result<ThreadId, EngineError> {
+        self.focus_or_create_workspace_root_impl(cwd).await
+    }
+
+    async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
+        self.server_info_impl().await
     }
 }
 
