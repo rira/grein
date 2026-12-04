@@ -707,11 +707,13 @@ async fn test_unix_socket_client_error_eof_and_malformed_responses() {
         .expect("recv timeout")
         .expect("event");
     assert!(matches!(ev, TuiEngineEvent::TurnCompleted { thread_id } if thread_id == "t-ev"));
-    // Next recv sees channel closed after server EOF
-    assert!(timeout(Duration::from_millis(300), sub_rx.recv())
+    // Next recv sees DaemonDisconnected after server EOF (auto-reconnect active)
+    let disconnected = timeout(Duration::from_millis(300), sub_rx.recv())
         .await
-        .expect("eof timeout")
-        .is_none());
+        .expect("disconnect timeout")
+        .expect("disconnect event");
+    assert!(matches!(disconnected, TuiEngineEvent::DaemonDisconnected { .. }));
+    drop(sub_rx);
 
     // Shared socket EOF
     assert!(matches!(

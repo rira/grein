@@ -4,14 +4,13 @@ use grein_core::port::dto::{
     WorktreeEntry,
 };
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
 use super::ports::{
     AgentTurnPort, AutocompleteContextPort, EngineEventPort, ShellUseCasePort,
     TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
 };
+use super::reconnect;
 use super::rpc::to_json;
 use super::socket_client::UnixSocketEngineClient;
 use super::types::{
@@ -506,57 +505,14 @@ impl EngineEventPort for UnixSocketEngineClient {
     async fn subscribe_events(
         &self,
     ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
-        let stream = UnixStream::connect(&self.socket_path)
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
-        let (read, mut writer) = stream.into_split();
-        let req = json!({"jsonrpc": "2.0", "id": 1, "method": "session.subscribe_events", "params": {}});
-        writer
-            .write_all(format!("{req}\n").as_bytes())
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
-        writer
-            .flush()
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
-
-        let mut reader = BufReader::new(read);
-        let mut ack = String::new();
-        let n = reader
-            .read_line(&mut ack)
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
-        if n == 0 {
+        let Some((reader, writer)) = reconnect::connect_event_stream(&self.socket_path).await?
+        else {
             return Ok(None);
-        }
-        let ack_val: Value =
-            serde_json::from_str(ack.trim()).map_err(|e| EngineError::Protocol(e.to_string()))?;
-        if ack_val.get("error").is_some() {
-            return Ok(None);
-        }
-
-        let (tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            let _keep_writer = writer;
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        let trimmed = line.trim();
-                        if trimmed.is_empty() {
-                            continue;
-                        }
-                        if let Ok(event) = serde_json::from_str::<EngineStreamEvent>(trimmed) {
-                            if tx.send(event).is_err() {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        });
-        Ok(Some(rx))
+        };
+        Ok(Some(reconnect::spawn_event_stream_with_reconnect(
+            self.socket_path.clone(),
+            reader,
+            writer,
+        )))
     }
 }

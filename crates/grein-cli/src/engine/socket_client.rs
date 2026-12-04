@@ -1,10 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use grein_core::model::ThreadId;
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ThreadMeta,
     WorktreeEntry,
 };
+use grein_core::port::ServerInfo;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -16,9 +18,11 @@ use super::ports::{
     AgentTurnPort, AutocompleteContextPort, EngineEventPort, ShellUseCasePort,
     TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
 };
+use super::reconnect;
 use super::types::{
-    AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
-    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    parse_typed_id, AgentMetaEntry, EngineError, EngineEvent, ImageAttachment,
+    PermissionDecisionPayload, SessionSnapshot, ShellCommandResult, ThreadSummary,
+    TranscriptEntry, TurnDispatchResult,
 };
 
 struct SocketIo {
@@ -26,26 +30,42 @@ struct SocketIo {
     writer: OwnedWriteHalf,
 }
 
+impl SocketIo {
+    async fn connect(socket_path: &Path) -> Result<Self, EngineError> {
+        let stream = UnixStream::connect(socket_path)
+            .await
+            .map_err(|e| EngineError::Transport(e.to_string()))?;
+        let (read, writer) = stream.into_split();
+        Ok(Self {
+            reader: BufReader::new(read),
+            writer,
+        })
+    }
+
+    async fn write_request(&mut self, payload: &[u8]) -> std::io::Result<()> {
+        self.writer.write_all(payload).await?;
+        self.writer.flush().await
+    }
+
+    async fn read_line(&mut self, line: &mut String) -> std::io::Result<usize> {
+        self.reader.read_line(line).await
+    }
+}
+
 /// Remote engine speaking newline-delimited JSON-RPC 2.0 over a Unix socket.
 pub struct UnixSocketEngineClient {
     pub(super) socket_path: PathBuf,
-    io: AsyncMutex<SocketIo>,
+    io: AsyncMutex<Option<SocketIo>>,
     next_id: AtomicU64,
 }
 
 impl UnixSocketEngineClient {
     pub async fn connect<P: AsRef<Path>>(socket_path: P) -> Result<Self, EngineError> {
         let socket_path_buf = socket_path.as_ref().to_path_buf();
-        let stream = UnixStream::connect(&socket_path_buf)
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
-        let (read, writer) = stream.into_split();
+        let io = SocketIo::connect(&socket_path_buf).await?;
         Ok(Self {
             socket_path: socket_path_buf,
-            io: AsyncMutex::new(SocketIo {
-                reader: BufReader::new(read),
-                writer,
-            }),
+            io: AsyncMutex::new(Some(io)),
             next_id: AtomicU64::new(1),
         })
     }
@@ -117,27 +137,78 @@ impl UnixSocketEngineClient {
             .ok_or_else(|| EngineError::Protocol("response missing result".into()))
     }
 
+    async fn send_on_locked_io(
+        &self,
+        io_guard: &mut Option<SocketIo>,
+        payload: &[u8],
+    ) -> Result<(), EngineError> {
+        if io_guard.is_none() {
+            *io_guard = Some(SocketIo::connect(&self.socket_path).await?);
+        }
+        let write_err = match io_guard.as_mut().expect("io initialized").write_request(payload).await {
+            Ok(()) => return Ok(()),
+            Err(err) => err,
+        };
+        *io_guard = None;
+        if !reconnect::is_stale_socket_io_error(&write_err) {
+            return Err(EngineError::Transport(write_err.to_string()));
+        }
+        let mut fresh = SocketIo::connect(&self.socket_path).await?;
+        fresh
+            .write_request(payload)
+            .await
+            .map_err(|e| EngineError::Transport(e.to_string()))?;
+        *io_guard = Some(fresh);
+        Ok(())
+    }
+
     pub(super) async fn call(&self, method: &str, params: Value) -> Result<Value, EngineError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        let mut io = self.io.lock().await;
-        io.writer
-            .write_all(format!("{request}\n").as_bytes())
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
-        io.writer
-            .flush()
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
+        let payload = format!("{request}\n");
+        let mut io_guard = self.io.lock().await;
+
+        self.send_on_locked_io(&mut io_guard, payload.as_bytes())
+            .await?;
+
         let mut line = String::new();
-        let read = io
-            .reader
+        let read_res = io_guard
+            .as_mut()
+            .expect("io initialized")
             .read_line(&mut line)
+            .await;
+        match read_res {
+            Ok(0) => {
+                *io_guard = None;
+                if !reconnect::is_idempotent_rpc(method) {
+                    return Err(EngineError::Transport("daemon closed connection".into()));
+                }
+            }
+            Err(err) => {
+                *io_guard = None;
+                if !reconnect::is_idempotent_rpc(method)
+                    || !reconnect::is_stale_socket_io_error(&err)
+                {
+                    return Err(EngineError::Transport(err.to_string()));
+                }
+            }
+            Ok(_) => return Self::parse_rpc_response(method, &line),
+        }
+
+        // Single retry for idempotent RPCs when an idle shared connection closed or reset.
+        let mut fresh = SocketIo::connect(&self.socket_path).await?;
+        fresh
+            .write_request(payload.as_bytes())
             .await
             .map_err(|e| EngineError::Transport(e.to_string()))?;
-        if read == 0 {
-            return Err(EngineError::Transport("daemon closed connection".into()));
-        }
+        line.clear();
+        let retry_bytes = match fresh.read_line(&mut line).await {
+            Ok(0) => return Err(EngineError::Transport("daemon closed connection".into())),
+            Err(err) => return Err(EngineError::Transport(err.to_string())),
+            Ok(n) => n,
+        };
+        let _ = retry_bytes;
+        *io_guard = Some(fresh);
         Self::parse_rpc_response(method, &line)
     }
 
@@ -148,9 +219,7 @@ impl UnixSocketEngineClient {
     ) -> Result<Value, EngineError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        let stream = UnixStream::connect(&self.socket_path)
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
+        let stream = reconnect::connect_dedicated_with_retry(&self.socket_path).await?;
         let (read, mut writer) = stream.into_split();
         writer
             .write_all(format!("{request}\n").as_bytes())
@@ -192,6 +261,25 @@ impl UnixSocketEngineClient {
 
     pub async fn ping(&self) -> Result<(), EngineError> {
         EngineEventPort::ping(self).await
+    }
+
+    pub async fn fetch_server_info(&self) -> Result<ServerInfo, EngineError> {
+        self.call_typed("session.ping", json!({})).await
+    }
+
+    pub async fn focus_workspace(&self, cwd: &Path) -> Result<ThreadId, EngineError> {
+        let value = self
+            .call_dedicated(
+                "session.focus_workspace",
+                json!({ "cwd": cwd.to_string_lossy() }),
+            )
+            .await?;
+        let raw = value
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| EngineError::Protocol("response missing thread_id".into()))?;
+        parse_typed_id(raw)
+            .ok_or_else(|| EngineError::Protocol(format!("invalid thread_id `{raw}`")))
     }
 
     pub async fn subscribe_events(

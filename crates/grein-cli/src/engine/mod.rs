@@ -1,6 +1,7 @@
 mod client;
 mod in_process;
 mod ports;
+mod reconnect;
 mod rpc;
 mod socket_client;
 mod socket_client_ports;
