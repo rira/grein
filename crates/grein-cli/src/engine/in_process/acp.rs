@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use grein_acp::AgentDriver;
@@ -194,9 +193,7 @@ impl EngineRuntime {
             .storage
             .get_thread(&tid)
             .map_err(storage_err)?
-            .and_then(|t| t.cwd)
-            .filter(|c| !c.trim().is_empty())
-            .map(PathBuf::from)
+            .map(|t| self.resolve_thread_cwd(&t))
             .filter(|p| p.is_dir())
             .unwrap_or_else(|| cfg.cwd.clone());
 

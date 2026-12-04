@@ -11,7 +11,8 @@ use grein_core::model::{AuthorRole, ConversationNode, NodeId, Thread, ThreadKind
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentProviderInfo,
     EngineControlEvent as EngineEvent, ImageAttachment, PermissionDecisionPayload,
-    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    PermissionDecisionScope, SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry,
+    TurnDispatchResult,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -262,16 +263,78 @@ pub(super) fn node_to_transcript_entry(node: &ConversationNode) -> TranscriptEnt
 }
 
 pub(super) fn select_permission_option(options: &[AcpPermissionOption], approved: bool) -> String {
-    if approved {
-        options
-            .iter()
-            .find(|o| o.kind.starts_with("allow") || o.option_id == "allow")
+    select_permission_option_for_payload(options, &PermissionDecisionPayload::simple("", approved))
+}
+
+pub(super) fn select_permission_option_for_payload(
+    options: &[AcpPermissionOption],
+    payload: &PermissionDecisionPayload,
+) -> String {
+    if let Some(explicit) = payload
+        .option_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if options.iter().any(|o| o.option_id == explicit) {
+            return explicit.to_string();
+        }
+    }
+
+    let scoped_persistent = matches!(
+        payload.scope,
+        Some(
+            PermissionDecisionScope::Always
+                | PermissionDecisionScope::Session
+                | PermissionDecisionScope::Thread
+                | PermissionDecisionScope::Deny
+        )
+    );
+
+    if payload.allow {
+        let preferred = if scoped_persistent {
+            options
+                .iter()
+                .find(|o| o.kind == "allow_always" || o.option_id == "allow_always")
+                .or_else(|| {
+                    options
+                        .iter()
+                        .find(|o| o.kind == "allow_once" || o.option_id == "allow_once")
+                })
+        } else {
+            options
+                .iter()
+                .find(|o| o.kind == "allow_once" || o.option_id == "allow_once")
+        };
+        preferred
+            .or_else(|| {
+                options
+                    .iter()
+                    .find(|o| o.kind.starts_with("allow") || o.option_id == "allow")
+            })
             .map(|o| o.option_id.clone())
             .unwrap_or_else(|| "allow".to_string())
     } else {
-        options
-            .iter()
-            .find(|o| o.kind.starts_with("reject") || o.option_id == "deny")
+        let preferred = if scoped_persistent {
+            options
+                .iter()
+                .find(|o| o.kind == "reject_always" || o.option_id == "reject_always")
+                .or_else(|| {
+                    options
+                        .iter()
+                        .find(|o| o.kind == "reject_once" || o.option_id == "reject_once")
+                })
+        } else {
+            options
+                .iter()
+                .find(|o| o.kind == "reject_once" || o.option_id == "reject_once")
+        };
+        preferred
+            .or_else(|| {
+                options
+                    .iter()
+                    .find(|o| o.kind.starts_with("reject") || o.option_id == "deny")
+            })
             .map(|o| o.option_id.clone())
             .unwrap_or_else(|| "deny".to_string())
     }

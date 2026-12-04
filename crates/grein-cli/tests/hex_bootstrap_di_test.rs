@@ -1519,7 +1519,12 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
 
     let resolved = AgentTurnPort::resolve_permission(
         engine.as_ref(),
-        PermissionDecisionPayload::simple(req_id, true),
+        PermissionDecisionPayload::with_option(
+            req_id,
+            true,
+            None,
+            Some(grein_core::port::dto::PermissionDecisionScope::Thread),
+        ),
     )
     .await
     .expect("resolve_permission");
@@ -1530,7 +1535,7 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
     perm_turn_task.await.unwrap().expect("perm turn completes");
     assert_eq!(
         *policy.recorded.lock().unwrap(),
-        vec![("run_command".to_string(), PermissionDecision::AllowOnce)]
+        vec![("run_command".to_string(), PermissionDecision::AlwaysThread)]
     );
 
     AgentTurnPort::cancel_turn(engine.as_ref(), &main.thread_id)

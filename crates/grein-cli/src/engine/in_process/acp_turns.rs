@@ -5,17 +5,52 @@ use grein_acp::{
     AcpImageAttachment, PermissionDecision, SessionId as AcpSessionId, ThreadId as AcpThreadId,
 };
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind, ThreadStatus};
-use grein_core::port::dto::{EngineStreamEvent, ImageAttachment, PlanEntryStatus};
+use grein_core::port::dto::{
+    EngineStreamEvent, ImageAttachment, PermissionDecisionScope, PlanEntryStatus,
+};
 use grein_workspace::port::ShellExecOptions;
 use tokio::sync::oneshot;
 
 use super::super::ports::{AgentTurnPort, ThreadUseCasePort};
 use super::super::types::{
-    decode_base64, image_extension_for_mime, parse_typed_id, select_permission_option, storage_err,
-    strip_base64_data_prefix, EngineError, EngineEvent, PermissionDecisionPayload,
-    ShellCommandResult, TurnDispatchResult, SHELL_COMMAND_TIMEOUT, SHELL_MAX_OUTPUT_BYTES,
+    decode_base64, image_extension_for_mime, parse_typed_id,
+    select_permission_option_for_payload, storage_err, strip_base64_data_prefix, EngineError,
+    EngineEvent, PermissionDecisionPayload, ShellCommandResult, TurnDispatchResult,
+    SHELL_COMMAND_TIMEOUT, SHELL_MAX_OUTPUT_BYTES,
 };
 use super::{ActiveSessionHandle, InProcessEngine, SessionListenerCmd};
+
+fn is_llm_inline_image_mime(mime_type: &str) -> bool {
+    let base = mime_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    )
+}
+
+fn policy_decision_to_record(decision: &PermissionDecisionPayload) -> Option<PermissionDecision> {
+    match (decision.allow, decision.scope) {
+        (true, Some(PermissionDecisionScope::Thread)) => Some(PermissionDecision::AlwaysThread),
+        (true, Some(PermissionDecisionScope::Always | PermissionDecisionScope::Session)) => {
+            Some(PermissionDecision::AlwaysSession)
+        }
+        (
+            false,
+            Some(
+                PermissionDecisionScope::Always
+                | PermissionDecisionScope::Session
+                | PermissionDecisionScope::Thread
+                | PermissionDecisionScope::Deny,
+            ),
+        ) => Some(PermissionDecision::Deny),
+        _ => None,
+    }
+}
 
 fn save_attachments_to_state_dir(
     state_dir: &Path,
@@ -301,8 +336,10 @@ impl InProcessEngine {
 
         let mut acp_images: Vec<AcpImageAttachment> = Vec::new();
         if !attachments.is_empty() {
-            if session_handle.supports_image_prompts {
-                for att in attachments {
+            let mut disk_attachments: Vec<ImageAttachment> = Vec::new();
+            for att in attachments {
+                if session_handle.supports_image_prompts && is_llm_inline_image_mime(&att.mime_type)
+                {
                     let cleaned = strip_base64_data_prefix(&att.data_base64);
                     if cleaned.trim().is_empty() {
                         let msg = "image attachment base64 payload must not be empty".to_string();
@@ -313,17 +350,21 @@ impl InProcessEngine {
                         mime_type: att.mime_type.clone(),
                         data_base64: cleaned.to_string(),
                     });
+                } else {
+                    disk_attachments.push(att.clone());
                 }
-            } else {
+            }
+            if !disk_attachments.is_empty() {
                 let state_dir = self.runtime.state_dir();
-                let saved_paths = match save_attachments_to_state_dir(&state_dir, attachments) {
-                    Ok(paths) => paths,
-                    Err(err) => {
-                        self.runtime
-                            .mark_thread_error(tid, thread_id, &err.to_string());
-                        return Err(err);
-                    }
-                };
+                let saved_paths =
+                    match save_attachments_to_state_dir(&state_dir, &disk_attachments) {
+                        Ok(paths) => paths,
+                        Err(err) => {
+                            self.runtime
+                                .mark_thread_error(tid, thread_id, &err.to_string());
+                            return Err(err);
+                        }
+                    };
                 let mut prefix = String::new();
                 for path in saved_paths {
                     prefix.push_str(&format!("[Attached image: {}]\n", path.display()));
@@ -438,19 +479,16 @@ impl InProcessEngine {
         };
         if let Some(record) = pending {
             if let Some(policy) = self.runtime.policy.as_ref() {
-                let recorded = if decision.allow {
-                    PermissionDecision::AllowOnce
-                } else {
-                    PermissionDecision::Deny
-                };
-                policy.record_decision(
-                    &AcpSessionId::new(&record.session_id),
-                    &AcpThreadId::new(&record.thread_id),
-                    &record.request,
-                    recorded,
-                );
+                if let Some(recorded) = policy_decision_to_record(&decision) {
+                    policy.record_decision(
+                        &AcpSessionId::new(&record.session_id),
+                        &AcpThreadId::new(&record.thread_id),
+                        &record.request,
+                        recorded,
+                    );
+                }
             }
-            let option_id = select_permission_option(&record.options, decision.allow);
+            let option_id = select_permission_option_for_payload(&record.options, &decision);
             record
                 .driver
                 .respond_permission(record.json_rpc_id, Some(&option_id))

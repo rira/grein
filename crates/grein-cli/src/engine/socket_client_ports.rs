@@ -102,12 +102,24 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         title: Option<&str>,
         parent_thread_id: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
+        ThreadUseCasePort::create_group_in_cwd(self, title, parent_thread_id, None).await
+    }
+
+    async fn create_group_in_cwd(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
         let mut params = serde_json::Map::new();
         if let Some(title) = title {
             params.insert("title".to_string(), json!(title));
         }
         if let Some(pid) = parent_thread_id {
             params.insert("parent_thread_id".to_string(), json!(pid));
+        }
+        if let Some(cwd) = cwd {
+            params.insert("cwd".to_string(), json!(cwd));
         }
         self.call_dedicated_typed("session.create_group", Value::Object(params))
             .await
@@ -535,5 +547,11 @@ impl EngineEventPort for UnixSocketEngineClient {
             reader,
             writer,
         )))
+    }
+
+    async fn set_tool_approval_policy(&self, mode: &str) -> Result<(), EngineError> {
+        self.call_dedicated("policy.set_approval_mode", json!({"mode": mode}))
+            .await
+            .map(|_| ())
     }
 }

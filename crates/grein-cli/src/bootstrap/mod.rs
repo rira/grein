@@ -1,5 +1,6 @@
 pub mod adapter;
 pub mod plugins;
+pub mod policy;
 pub mod registry;
 pub mod reload;
 
@@ -7,7 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grein_acp::StdioAgentDriverFactory;
+use grein_acp::{PermissionPolicyPort, PolicyGate, StdioAgentDriverFactory};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::prefs::{default_prefs_db_path, JsonSettingsCodec, TomlSettingsCodec, UserPrefsStore};
 use grein_core::storage::sqlite::SqliteStorage;
@@ -228,10 +229,16 @@ pub fn build_engine_dependencies_with_prefs(
         })
         .collect();
 
+    let policy_mode = prefs
+        .tool_approval_policy()
+        .unwrap_or_else(|_| "safe".to_string());
+    let runtime_policy = policy::build_runtime_policy(&policy_mode, &config.cwd);
+    let policy_gate: Arc<dyn PermissionPolicyPort> = Arc::new(PolicyGate::new(runtime_policy));
+
     EngineDependencies {
         storage,
         agent_factory,
-        policy: None,
+        policy: Some(policy_gate),
         pty_spawner: Arc::new(UnixPtySpawner::new()),
         workspace,
         git_inspector,
@@ -354,10 +361,12 @@ pub fn build_headless_deps(
         open_thread_engine: Arc::new(move |db_path, cwd| {
             let storage = SqliteStorage::open(db_path)
                 .map_err(|e| EngineError::Storage(e.to_string()))?;
+            let policy_gate: Arc<dyn PermissionPolicyPort> =
+                Arc::new(PolicyGate::new(policy::build_runtime_policy("safe", cwd)));
             let deps = EngineDependencies {
                 storage: Arc::new(storage),
                 agent_factory: Arc::new(StdioAgentDriverFactory::new()),
-                policy: None,
+                policy: Some(policy_gate),
                 pty_spawner: Arc::new(UnixPtySpawner::new()),
                 workspace: Arc::clone(&workspace),
                 git_inspector: Arc::clone(&git_inspector),

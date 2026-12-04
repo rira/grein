@@ -8,8 +8,8 @@ use grein_acp::{
 };
 use grein_core::model::{NodeId, ThreadId, ThreadStatus};
 use grein_core::port::dto::{
-    AgentConfigOption, AgentSlashCommand, ContextUsage, EngineStreamEvent, PlanEntry,
-    PlanEntryStatus,
+    AgentConfigOption, AgentSlashCommand, ContextUsage, EngineStreamEvent, PermissionOption,
+    PlanEntry, PlanEntryStatus,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -400,14 +400,26 @@ pub(super) fn spawn_session_listener_with_observer(
                             tool_name,
                             title,
                             args,
+                            kind,
+                            claude_tool_name,
                             options,
                             ..
                         } => {
                             if !solicited_in_flight {
                                 quiet_deadline = None;
                             }
-                            let tool_request = ToolInvocationRequest::new(&tool_name, args.clone())
-                                .with_isolated_worktree(is_thread_in_isolated_worktree(&runtime, tid));
+                            let mut tool_request =
+                                ToolInvocationRequest::new(&tool_name, args.clone())
+                                    .with_isolated_worktree(is_thread_in_isolated_worktree(
+                                        &runtime, tid,
+                                    ))
+                                    .with_title(&title);
+                            if let Some(ref k) = kind {
+                                tool_request = tool_request.with_kind(k);
+                            }
+                            if let Some(ref cn) = claude_tool_name {
+                                tool_request = tool_request.with_claude_tool_name(cn);
+                            }
                             if let Some(policy) = runtime.policy.as_ref() {
                                 match policy.evaluate_scoped(
                                     &AcpSessionId::new(&session_id),
@@ -433,7 +445,32 @@ pub(super) fn spawn_session_listener_with_observer(
                             }
                             let seq = runtime.next_perm_seq.fetch_add(1, Ordering::Relaxed);
                             let request_key = format!("{session_id}:{seq}");
-                            let description = format_permission_description(&tool_name, &title, &args);
+                            let display_tool_name = claude_tool_name
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| {
+                                    let trimmed = tool_name.trim();
+                                    (!trimmed.is_empty()).then_some(trimmed)
+                                })
+                                .or_else(|| {
+                                    let trimmed = title.trim();
+                                    (!trimmed.is_empty()).then_some(trimmed)
+                                })
+                                .map(str::to_string);
+                            let description = format_permission_description(
+                                display_tool_name.as_deref().unwrap_or(&tool_name),
+                                &title,
+                                &args,
+                            );
+                            let mapped_options: Vec<PermissionOption> = options
+                                .iter()
+                                .map(|o| PermissionOption {
+                                    option_id: o.option_id.clone(),
+                                    name: o.name.clone(),
+                                    kind: o.kind.clone(),
+                                })
+                                .collect();
                             if let Ok(mut state) = runtime.lock() {
                                 state.pending_permissions.insert(
                                     request_key.clone(),
@@ -457,9 +494,9 @@ pub(super) fn spawn_session_listener_with_observer(
                             runtime.emit_tui(EngineStreamEvent::PermissionRequested {
                                 request_id: request_key,
                                 description,
-                                thread_id: None,
-                                tool_name: None,
-                                options: Vec::new(),
+                                thread_id: Some(thread_id.clone()),
+                                tool_name: display_tool_name,
+                                options: mapped_options,
                             });
                         }
                         DriverEvent::PromptCompleted { usage, .. } => {

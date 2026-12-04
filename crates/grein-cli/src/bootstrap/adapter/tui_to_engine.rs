@@ -25,7 +25,7 @@ pub enum InitialSessionMode {
 /// Adapts an engine client (any [`GreinEngine`]) to [`TuiEnginePort`].
 pub struct EngineClientPort<E> {
     pub(super) client: E,
-    prefs: Arc<dyn PreferenceRepository>,
+    pub(super) prefs: Arc<dyn PreferenceRepository>,
     initial_mode: InitialSessionMode,
     events_tx: mpsc::UnboundedSender<TuiEngineEvent>,
     pub(super) events_rx: Mutex<Option<mpsc::UnboundedReceiver<TuiEngineEvent>>>,
@@ -94,7 +94,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
             .collect())
     }
 
-    async fn hydrate_summaries(
+    pub(super) async fn hydrate_summaries(
         &self,
         summaries: Vec<ThreadSummary>,
     ) -> io::Result<Vec<HydratedThread>> {
@@ -134,11 +134,24 @@ impl<E: GreinEngine> EngineClientPort<E> {
         title: Option<&str>,
         parent_thread_id: Option<&str>,
     ) -> io::Result<HydratedThread> {
-        let created = self
+        let cwd = if parent_thread_id.map(str::trim).is_none_or(str::is_empty) {
+            self.get_initial_cwd()
+        } else {
+            None
+        };
+        let created = match self
             .client
-            .create_group(title, parent_thread_id)
+            .create_group_in_cwd(title, parent_thread_id, cwd.as_deref())
             .await
-            .map_err(to_io)?;
+        {
+            Ok(created) => created,
+            Err(err) if is_unsupported_engine_error(&err) => self
+                .client
+                .create_group(title, parent_thread_id)
+                .await
+                .map_err(to_io)?,
+            Err(err) => return Err(to_io(err)),
+        };
         Ok(self.finish_created_root(created).await)
     }
 
@@ -288,26 +301,7 @@ where
                     };
                     (term.thread_id, vec![hydrated])
                 }
-                InitialSessionMode::Agent => {
-                    let main = self.client.ensure_main_thread().await.map_err(to_io)?;
-                    let summaries = self.client.list_threads().await.map_err(to_io)?;
-                    let mut threads = self.hydrate_summaries(summaries).await?;
-                    if threads.is_empty() {
-                        let turns = self.load_hydrated_turns(&main.thread_id).await?;
-                        threads.push(HydratedThread {
-                            id: main.thread_id.clone(),
-                            title: main.title,
-                            custom_name: main.custom_name,
-                            agent_provider: main.agent_provider,
-                            turns,
-                        });
-                    }
-                    let active_thread_id = threads
-                        .first()
-                        .map(|t| t.id.clone())
-                        .unwrap_or(main.thread_id);
-                    (active_thread_id, threads)
-                }
+                InitialSessionMode::Agent => self.hydrate_empty_agent_mode().await?,
             }
         };
         if let Some(meta) = self.fetch_and_emit_thread_metadata().await {
@@ -434,8 +428,7 @@ where
     }
 
     async fn create_root(&self, title: Option<&str>) -> io::Result<HydratedThread> {
-        let created = self.client.create_root_thread(title).await.map_err(to_io)?;
-        Ok(self.finish_created_root(created).await)
+        self.create_root_in_cwd(title, None).await
     }
 
     async fn create_root_in_cwd(
@@ -443,7 +436,12 @@ where
         title: Option<&str>,
         cwd: Option<&str>,
     ) -> io::Result<HydratedThread> {
-        let created = match self.client.create_root_thread_in_cwd(title, cwd).await {
+        let effective_cwd = self.resolve_effective_cwd(cwd);
+        let created = match self
+            .client
+            .create_root_thread_in_cwd(title, effective_cwd.as_deref())
+            .await
+        {
             Ok(created) => created,
             Err(err) if is_unsupported_engine_error(&err) => {
                 self.client.create_root_thread(title).await.map_err(to_io)?
@@ -557,12 +555,8 @@ where
     }
 
     async fn resolve_permission(&self, request_id: &str, approved: bool) -> io::Result<()> {
-        let payload = PermissionDecisionPayload::simple(request_id, approved);
-        self.client
-            .resolve_permission(payload)
+        self.resolve_permission_payload(PermissionDecisionPayload::simple(request_id, approved))
             .await
-            .map_err(to_io)?;
-        Ok(())
     }
 
     async fn cancel_turn(&self, thread_id: &str) -> io::Result<()> {
@@ -637,9 +631,20 @@ where
         rows: u16,
         cols: u16,
     ) -> io::Result<HydratedThread> {
+        let effective_cwd = if parent_thread_id.map(str::trim).is_none_or(str::is_empty) {
+            self.resolve_effective_cwd(cwd)
+        } else {
+            cwd.map(str::to_string)
+        };
         let created = self
             .client
-            .create_terminal(parent_thread_id, title, cwd, rows, cols)
+            .create_terminal(
+                parent_thread_id,
+                title,
+                effective_cwd.as_deref(),
+                rows,
+                cols,
+            )
             .await
             .map_err(to_io)?;
         let hydrated = HydratedThread {
@@ -770,8 +775,7 @@ where
     }
 
     async fn save_ui_preference(&self, key: &str, value: &str) -> io::Result<()> {
-        self.prefs.set_ui_pref(key, value).map_err(to_io)?;
-        Ok(())
+        self.save_ui_preference_impl(key, value).await
     }
 
     async fn list_recent_user_prompts(&self, limit: usize) -> io::Result<Vec<String>> {
@@ -783,7 +787,12 @@ where
     }
 
     async fn list_workspace_files(&self, root: Option<&str>) -> io::Result<Vec<String>> {
-        match self.client.list_workspace_files(root).await {
+        let effective_root = self.resolve_effective_cwd(root);
+        match self
+            .client
+            .list_workspace_files(effective_root.as_deref())
+            .await
+        {
             Ok(files) => Ok(files),
             Err(err) if is_unsupported_engine_error(&err) => Ok(Vec::new()),
             Err(err) => Err(to_io(err)),

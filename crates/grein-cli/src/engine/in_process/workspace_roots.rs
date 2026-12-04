@@ -220,7 +220,11 @@ impl EngineRuntime {
     pub(super) fn resolve_group_workspace_root(
         &self,
         parent_thread_id: Option<ThreadId>,
+        explicit_cwd: Option<&str>,
     ) -> Option<String> {
+        if let Some(dir) = non_empty_trimmed(explicit_cwd) {
+            return Some(self.resolve_canonical_workspace_root_str(Path::new(dir)));
+        }
         if let Some(pid) = parent_thread_id {
             if let Ok(Some(parent)) = self.storage.get_thread(&pid) {
                 return Some(self.resolve_thread_workspace_root_str(&parent));

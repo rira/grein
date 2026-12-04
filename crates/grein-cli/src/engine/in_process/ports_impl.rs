@@ -78,7 +78,16 @@ impl ThreadUseCasePort for InProcessEngine {
         title: Option<&str>,
         parent_thread_id: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
-        self.create_group_impl(title, parent_thread_id).await
+        self.create_group_impl(title, parent_thread_id, None).await
+    }
+
+    async fn create_group_in_cwd(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.create_group_impl(title, parent_thread_id, cwd).await
     }
 
     async fn rename_thread(
@@ -342,5 +351,10 @@ impl EngineEventPort for InProcessEngine {
         &self,
     ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
         Ok(Some(InProcessEngine::subscribe_tui_events(self)))
+    }
+
+    async fn set_tool_approval_policy(&self, mode: &str) -> Result<(), EngineError> {
+        InProcessEngine::set_tool_approval_policy(self, mode);
+        Ok(())
     }
 }

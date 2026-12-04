@@ -452,7 +452,20 @@ impl InProcessEngine {
                 })?;
                 Some(dir_str)
             }
-            None => parent_thread.as_ref().and_then(|p| p.cwd.clone()),
+            None => parent_thread.as_ref().and_then(|p| {
+                p.cwd
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        p.workspace_root
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    })
+            }),
         };
         let workspace_root = self.runtime.resolve_agent_thread_workspace_root(
             resolved_cwd.as_deref(),
@@ -520,6 +533,7 @@ impl InProcessEngine {
         &self,
         title: Option<&str>,
         parent_thread_id: Option<&str>,
+        cwd: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
         let parent_id = match parent_thread_id.map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
@@ -558,7 +572,35 @@ impl InProcessEngine {
             .storage
             .insert_node(&root_node)
             .map_err(storage_err)?;
-        let workspace_root = self.runtime.resolve_group_workspace_root(parent_id);
+        let resolved_cwd = match cwd.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => {
+                let path = PathBuf::from(raw);
+                if !path.is_dir() {
+                    return Err(EngineError::InvalidParams(format!(
+                        "group cwd does not exist or is not a directory: {}",
+                        path.display()
+                    )));
+                }
+                let canonical = std::fs::canonicalize(&path).map_err(|e| {
+                    EngineError::InvalidParams(format!(
+                        "failed to resolve group cwd {}: {e}",
+                        path.display()
+                    ))
+                })?;
+                Some(
+                    canonical
+                        .to_str()
+                        .map(ToOwned::to_owned)
+                        .ok_or_else(|| {
+                            EngineError::InvalidParams("group cwd is not valid UTF-8".to_string())
+                        })?,
+                )
+            }
+            None => None,
+        };
+        let workspace_root = self
+            .runtime
+            .resolve_group_workspace_root(parent_id, resolved_cwd.as_deref());
         let created = self.runtime.insert_new_thread_with_anchor(
             root_node.id,
             format!("Group {n}"),

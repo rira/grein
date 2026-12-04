@@ -43,9 +43,19 @@ impl<E: GreinEngine> EngineClientPort<E> {
         parent_thread_id: Option<&str>,
         agent_provider: Option<&str>,
     ) -> io::Result<HydratedThread> {
+        let effective_cwd = if parent_thread_id.map(str::trim).is_none_or(str::is_empty) {
+            self.resolve_effective_cwd(cwd)
+        } else {
+            cwd.map(str::to_string)
+        };
         let created = match self
             .client
-            .create_agent_thread(title, cwd, parent_thread_id, agent_provider)
+            .create_agent_thread(
+                title,
+                effective_cwd.as_deref(),
+                parent_thread_id,
+                agent_provider,
+            )
             .await
         {
             Ok(created) => created,
@@ -54,7 +64,11 @@ impl<E: GreinEngine> EngineClientPort<E> {
                     && parent_thread_id.is_none()
                     && agent_provider.is_none() =>
             {
-                match self.client.create_root_thread_in_cwd(title, cwd).await {
+                match self
+                    .client
+                    .create_root_thread_in_cwd(title, effective_cwd.as_deref())
+                    .await
+                {
                     Ok(created) => created,
                     Err(e2) if is_unsupported_engine_error(&e2) => {
                         self.client.create_root_thread(title).await.map_err(to_io)?

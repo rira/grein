@@ -447,6 +447,13 @@ impl InProcessEngine {
             .store(allow, Ordering::Relaxed);
     }
 
+    pub fn set_tool_approval_policy(&self, mode: &str) {
+        if let Some(policy_gate) = self.runtime.policy.as_ref() {
+            let next = crate::bootstrap::policy::build_runtime_policy(mode, &self.runtime.cwd);
+            policy_gate.set_policy(next);
+        }
+    }
+
     pub fn in_memory() -> Result<Self, EngineError> {
         let storage = SqliteStorage::in_memory().map_err(storage_err)?;
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -596,6 +603,15 @@ impl InProcessEngine {
         parent_thread_id: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
         ThreadUseCasePort::create_group(self, title, parent_thread_id).await
+    }
+
+    pub async fn create_group_in_cwd(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        ThreadUseCasePort::create_group_in_cwd(self, title, parent_thread_id, cwd).await
     }
 
     pub async fn rename_thread(

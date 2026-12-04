@@ -1,13 +1,41 @@
 use std::io;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex as StdMutex;
 
 use grein_core::port::dto::ContextUsage;
-use grein_tui::engine_port::TuiEngineEvent;
+use grein_tui::engine_port::{HydratedThread, TuiEngineEvent};
 use tokio::sync::mpsc;
 
 use super::tui_to_engine::{is_unsupported_engine_error, to_io, EngineClientPort};
-use crate::engine::{GreinEngine, ImageAttachment};
+use crate::engine::{GreinEngine, ImageAttachment, PermissionDecisionPayload};
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(
+                    out.components().next_back(),
+                    None | Some(Component::RootDir | Component::Prefix(_))
+                ) {
+                    if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                        out.pop();
+                    } else {
+                        out.push(comp);
+                    }
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        out
+    }
+}
 
 pub(super) struct InFlightTurnGuard<'a> {
     in_flight_turns: &'a AtomicUsize,
@@ -75,6 +103,23 @@ impl<E> EngineClientPort<E> {
     pub(super) fn get_initial_cwd(&self) -> Option<String> {
         self.initial_cwd.lock().ok().and_then(|g| g.clone())
     }
+
+    pub(super) fn resolve_effective_cwd(&self, explicit_cwd: Option<&str>) -> Option<String> {
+        let Some(raw) = explicit_cwd.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.get_initial_cwd();
+        };
+        if raw == "~" || raw.starts_with("~/") {
+            return Some(raw.to_string());
+        }
+        let path = Path::new(raw);
+        if path.is_relative() {
+            if let Some(base) = self.get_initial_cwd() {
+                let joined = PathBuf::from(base).join(path);
+                return Some(normalize_lexical_path(&joined).to_string_lossy().into_owned());
+            }
+        }
+        Some(raw.to_string())
+    }
 }
 
 impl<E: GreinEngine> EngineClientPort<E> {
@@ -137,6 +182,69 @@ impl<E: GreinEngine> EngineClientPort<E> {
             let _ = self.fetch_and_emit_thread_metadata().await;
         }
         Ok(resolved)
+    }
+
+    pub async fn resolve_permission_payload(
+        &self,
+        payload: PermissionDecisionPayload,
+    ) -> io::Result<()> {
+        self.client
+            .resolve_permission(payload)
+            .await
+            .map_err(to_io)?;
+        Ok(())
+    }
+
+    pub(super) async fn hydrate_empty_agent_mode(&self) -> io::Result<(String, Vec<HydratedThread>)> {
+        let preferred = match self.get_initial_cwd() {
+            Some(cwd) => self
+                .client
+                .focus_or_create_workspace_for_mode(
+                    Path::new(&cwd),
+                    grein_core::model::ThreadKind::Agent,
+                )
+                .await
+                .ok()
+                .map(|tid| tid.0.to_string()),
+            None => None,
+        };
+        let fallback_main = if preferred.is_none() {
+            Some(self.client.ensure_main_thread().await.map_err(to_io)?)
+        } else {
+            None
+        };
+        let summaries = self.client.list_threads().await.map_err(to_io)?;
+        let mut threads = self.hydrate_summaries(summaries).await?;
+        if threads.is_empty() {
+            if let Some(main) = fallback_main.as_ref() {
+                let turns = self.load_hydrated_turns(&main.thread_id).await?;
+                threads.push(HydratedThread {
+                    id: main.thread_id.clone(),
+                    title: main.title.clone(),
+                    custom_name: main.custom_name.clone(),
+                    agent_provider: main.agent_provider.clone(),
+                    turns,
+                });
+            }
+        }
+        let active_thread_id = preferred
+            .filter(|id| threads.iter().any(|t| t.id == *id))
+            .or_else(|| threads.first().map(|t| t.id.clone()))
+            .or_else(|| fallback_main.map(|m| m.thread_id))
+            .unwrap_or_default();
+        Ok((active_thread_id, threads))
+    }
+
+    pub(super) async fn save_ui_preference_impl(&self, key: &str, value: &str) -> io::Result<()> {
+        self.prefs.set_ui_pref(key, value).map_err(to_io)?;
+        if key.trim() == "tool_approval_policy" {
+            match self.client.set_tool_approval_policy(value).await {
+                Ok(()) => {}
+                Err(err) if is_unsupported_engine_error(&err) => {}
+                Err(err) => return Err(to_io(err)),
+            }
+        }
+        Ok(())
     }
 
     pub async fn send_turn_with_attachments(

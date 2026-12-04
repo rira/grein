@@ -194,7 +194,12 @@ async fn route(
         "session.create_group" | "create_group" => {
             let title = optional_str(params, "title")?;
             let parent_thread_id = optional_str(params, "parent_thread_id")?;
-            to_json(&engine.create_group(title, parent_thread_id).await?)?
+            let cwd = optional_str(params, "cwd")?;
+            if cwd.is_some() {
+                to_json(&engine.create_group_in_cwd(title, parent_thread_id, cwd).await?)?
+            } else {
+                to_json(&engine.create_group(title, parent_thread_id).await?)?
+            }
         }
         "session.rename_thread" => {
             let thread_id = required_str(params, "thread_id")?;
@@ -268,9 +273,15 @@ async fn route(
             json!({"provider": resolved})
         }
         "permissions.resolve" => {
-            let decision: PermissionDecisionPayload = serde_json::from_value(params.clone())
-                .map_err(|e| EngineError::InvalidParams(e.to_string()))?;
+            let decision = parse_permission_decision(params)?;
             to_json(&engine.resolve_permission(decision).await?)?
+        }
+        "policy.set_approval_mode" | "session.set_approval_policy" => {
+            let mode = optional_str_alias(params, "mode", "policy")?.ok_or_else(|| {
+                EngineError::InvalidParams("missing string param `mode`".to_string())
+            })?;
+            engine.set_tool_approval_policy(mode).await?;
+            json!({"ok": true})
         }
         "session.cancel" => {
             let thread_id = required_str(params, "thread_id")?;
@@ -374,6 +385,20 @@ async fn route(
         _ => return Ok(None),
     };
     Ok(Some(value))
+}
+
+fn parse_permission_decision(params: &Value) -> Result<PermissionDecisionPayload, EngineError> {
+    if params.get("allow").is_none() {
+        if let Some(decision_bool) = params.get("decision").and_then(Value::as_bool) {
+            let mut patched = params.clone();
+            if let Some(obj) = patched.as_object_mut() {
+                obj.insert("allow".to_string(), Value::Bool(decision_bool));
+            }
+            return serde_json::from_value(patched)
+                .map_err(|e| EngineError::InvalidParams(e.to_string()));
+        }
+    }
+    serde_json::from_value(params.clone()).map_err(|e| EngineError::InvalidParams(e.to_string()))
 }
 
 fn parse_opt_usize(params: &Value, key: &str, default: usize) -> Result<usize, EngineError> {

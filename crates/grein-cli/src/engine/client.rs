@@ -119,6 +119,16 @@ impl ThreadUseCasePort for EngineClient {
     ) -> Result<ThreadSummary, EngineError> {
         self.inner.create_group(title, parent_thread_id).await
     }
+    async fn create_group_in_cwd(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.inner
+            .create_group_in_cwd(title, parent_thread_id, cwd)
+            .await
+    }
     async fn rename_thread(
         &self,
         thread_id: &str,
@@ -331,5 +341,8 @@ impl EngineEventPort for EngineClient {
         &self,
     ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
         self.inner.subscribe_events().await
+    }
+    async fn set_tool_approval_policy(&self, mode: &str) -> Result<(), EngineError> {
+        self.inner.set_tool_approval_policy(mode).await
     }
 }

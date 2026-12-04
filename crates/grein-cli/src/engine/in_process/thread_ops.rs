@@ -189,14 +189,7 @@ impl InProcessEngine {
             ));
         }
 
-        let base_dir = thread
-            .cwd
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .filter(|p| p.is_dir())
-            .unwrap_or_else(|| self.runtime.cwd.clone());
+        let base_dir = self.runtime.resolve_thread_cwd(&thread);
 
         let expanded = expand_tilde_against_home(trimmed)?;
         let candidate = if expanded.is_relative() {

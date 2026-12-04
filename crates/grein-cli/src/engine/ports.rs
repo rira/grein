@@ -58,6 +58,14 @@ pub trait ThreadUseCasePort: Send + Sync {
             "create_group not supported".to_string(),
         ))
     }
+    async fn create_group_in_cwd(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+        _cwd: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.create_group(title, parent_thread_id).await
+    }
     async fn rename_thread(
         &self,
         thread_id: &str,
@@ -296,6 +304,9 @@ pub trait EngineEventPort: Send + Sync {
     ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
         Ok(None)
     }
+    async fn set_tool_approval_policy(&self, _mode: &str) -> Result<(), EngineError> {
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -355,6 +366,16 @@ impl<T: ThreadUseCasePort + ?Sized> ThreadUseCasePort for Arc<T> {
         parent_thread_id: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
         (**self).create_group(title, parent_thread_id).await
+    }
+    async fn create_group_in_cwd(
+        &self,
+        title: Option<&str>,
+        parent_thread_id: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        (**self)
+            .create_group_in_cwd(title, parent_thread_id, cwd)
+            .await
     }
     async fn rename_thread(
         &self,
@@ -581,6 +602,9 @@ impl<T: EngineEventPort + ?Sized> EngineEventPort for Arc<T> {
         &self,
     ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
         (**self).subscribe_events().await
+    }
+    async fn set_tool_approval_policy(&self, mode: &str) -> Result<(), EngineError> {
+        (**self).set_tool_approval_policy(mode).await
     }
 }
 
