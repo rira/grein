@@ -14,7 +14,7 @@
 | **`WRITE`** | `WRITE · SHELL` or `WRITE · AGENT` | Embedded `>_` Terminal PTY or Agent `Composer` | Primary workspace input (`Ctrl+G manage · /:help` compact footer by default) |
 | **`MANAGE`** | `MANAGE · GREIN`, `MANAGE · GROUP`, or `MANAGE · WORKTREES` | `ᛇ Grein` context tree (with `Group Overview` when a `Group` is active, showing `GROUP` pill if unfocused) or `⎇ Worktrees` list | Sidebar tree navigation & actions |
 
-> Running with `grein --sandbox` also adds a bold **`SANDBOX`** badge pill right after the mode pill.
+> Running with `grein --sandbox` also adds a bold **`SANDBOX`** badge pill right after the mode pill; when attached to the global background server and the event stream drops, a **`disconnected · reconnecting`** (or **`reconnecting`** on narrow panes) badge appears while auto-reconnecting.
 
 On startup, `TerminalGuard` / `TerminalSessionHost` resolves a `TerminalAdapter` via `TerminalRegistry` (from `$TERM_PROGRAM`, `$TERM`, multiplexer variables, or `$GREIN_TERMINAL`), enables raw mode, alternate screen, bracketed paste, mouse capture, and focus change, and runs a bounded Kitty Keyboard Protocol probe (`\x1b[?u\x1b[c`) so `Shift+Enter` and modified navigation chords are distinguished cleanly across terminals while Unix stdin runs through the pure-byte `TerminalInputDecoder`.
 
@@ -131,7 +131,7 @@ Embedded terminal sessions spawn `$SHELL` (falling back to `/bin/sh`) with `GREI
 While the PTY child process is running:
 
 - **Intercept Allowlist:** Only active `write` keymap chords (defaults: `Ctrl+G`, `Alt+Z`, `Alt+K/J`, `Alt+H/L`, `Shift+↑/↓/←/→`, minus `Ctrl+O` and the `alternate_screen` passthrough set when applicable) and `Alt+1..9` are intercepted by Grein.
-- **Native Shell Passthrough:** `Tab`, `Shift+Tab`, `PageUp`, `PageDown`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Y`, `Ctrl+N`, `Ctrl+P`, `Ctrl+E`, `Ctrl+T`, `Ctrl+Q`, `Ctrl+F`, `Ctrl+C`, `Esc`, `?`, and all `F1..F12`/navigation keys pass straight to `vt_input::encode_key_event` (respecting `application_cursor` `CSI`/`SS3` mode, sending `\x1b[5~` / `\x1b[6~` for `PageUp` / `PageDown`).
+- **Native Shell Passthrough:** `Tab`, `Shift+Tab`, `PageUp`, `PageDown`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Y`, `Ctrl+N`, `Ctrl+P`, `Ctrl+E`, `Ctrl+T`, `Ctrl+Q`, `Ctrl+F`, `Ctrl+C`, `Esc`, `?`, and all `F1..F12`/navigation keys pass straight to `vt_input::encode_key_event` (respecting `application_cursor` `CSI`/`SS3` mode, sending `\x1b[5~` / `\x1b[6~` for `PageUp` / `PageDown`). Embedded PTYs scrub `COLUMNS`/`LINES` and multiplexer env vars and emulate `CSI F/E/s/u/?1047/?1048`, `CSI 3 J`, `CSI ?2026` synchronized output, and `\r` overwrites cleanly.
 - **Swedish & International `AltGr`:** Printable non-control, non-ASCII-alphabetic characters arriving with `CONTROL | ALT` (such as `@`, `£`, `$`, `{`, `}`, `[`, `]`, `\`, `|`, `~`, `€`, `µ`) encode directly as raw UTF-8 bytes instead of being mangled into `Esc+Ctrl` sequences.
 - **`Ctrl+V` Raw `\x16` Preservation:** `FocusedPane::Terminal` does **not** intercept `Ctrl+V` as a clipboard paste shortcut; it forwards raw `0x16` (`\x16`) to the PTY so shell `quoted-insert` and Vim visual-block mode work natively. Paste into a live PTY using terminal bracketed paste (`\x1b[200~...\x1b[201~`) or middle-click.
 
@@ -165,7 +165,7 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 | `Alt+K` / `Alt+J` | Scroll right-pane preview (`10` lines transcript / `⎇ Diff`, or `±5` PTY scrollback rows) |
 | `:` | Open Sidebar Command Palette (`:`) |
 | `?` | Open Help modal |
-| `q` / `Ctrl+C` | Quit Grein (opens confirmation modal if live terminals or busy agent turns are active) |
+| `q` / `Ctrl+C` | Quit TUI (`q` cleanly detaches without killing running sessions when attached to the background server; in `--standalone`/`--sandbox`, opens confirmation modal if live terminals or busy agent turns are active) |
 
 ### `ᛇ Grein` Sidebar Keys
 
@@ -257,7 +257,7 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
 | `/:model` | `:model` | Open Model picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
 | `/:mode` | `:mode` | Open Mode picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
 | `/:thinking` | `/:effort`, `:thinking` | Open Thinking/Reasoning level picker modal, or pass `<query>` (`[--default\|default] <query>`) |
-| `/:root` | `/:new`, `:new` | Create a new root Agent thread with optional `[title]` |
+| `/:root` | `/:new [path] [title]`, `/:new --cwd <path> [title]`, `:new` | Create a new depth-0 workspace root Agent thread with optional path (`~`/`/`/`./`/`../` or `--cwd <path>`) and optional `[title]` |
 | `/:group` | `/:folder`, `:group` | Create a structural `Group` folder with optional `[title]` (nests inside the active/selected `Group` when targeted) |
 | `/:fork` | `/:branch`, `/:grein`, `:fork` | Fork the active/selected thread with optional `[title]` |
 | `/:rename` | `:rename` | Set custom name (`/:rename <title>`); in `:rename` with no args starts inline `Rename:` prompt |
@@ -279,7 +279,8 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
 | `/:bind` | `:bind` | Bind a `WRITE` action: `/:bind <action> <chords>` / `:bind <action> <chords>` (persists to `grein.db`) |
 | `/:unbind` | `:unbind` | Reset an action back to its built-in default: `/:unbind <action>` (removes `grein.db` override) |
 | `/:keybinds` | `/:binds`, `:keybinds` | Display current bindings (pass `custom` to show only overridden actions) |
-| `/:quit` | `/:q`, `/:exit`, `:quit`, `:q`, `:exit` | Quit Grein immediately |
+| `/:reload` | `/:reload --server`, `:reload` | Hot-swap an upgraded TUI binary via `exec()` without dropping background sessions (`--server` restarts the background daemon first; requires the background server) |
+| `/:quit` | `/:q`, `/:exit`, `:quit`, `:q`, `:exit` | Quit Grein (cleanly detaches from the background server when attached, or exits standalone mode) |
 
 ### Inline Prompts & Modals
 
@@ -290,7 +291,7 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
   - Press `/` to open Smith-Waterman fuzzy filtering across keys, descriptions, section titles, and semantic keywords (e.g. `hide` matches `Alt+Z`/`z`).
   - While filtering: type to match, `Backspace`/`Ctrl+U`/`Ctrl+W` edit, `Enter` locks the filter, `↑`/`Ctrl+P`/`↓`/`Ctrl+N`/`PgUp`/`PgDn`/`Home`/`End` scroll, `Esc`/`Ctrl+C` clears filter.
   - When locked/unfiltered: `j`/`↓`/`k`/`↑`, `Ctrl+D`/`PgDn` (`+10`), `Ctrl+U`/`PgUp` (`-10`), `Ctrl+F` (`+20`), `Ctrl+B` (`-20`), `g`/`Home`, `G`/`End`, mouse wheel (`±3`); `Esc` clears non-empty filter or closes; `q`/`?`/`Enter`/`Ctrl+C` closes.
-- **Confirmation Modals (Permission, Delete Thread, Delete Worktree, Quit Confirm):**
+- **Confirmation Modals (Permission, Delete Thread, Delete Worktree, Standalone Quit Confirm):**
   - `y` / `Y`: Approve / Confirm.
   - `n` / `N` / `Esc` / `Ctrl+C`: Deny / Cancel.
 - **Tabbed `Themes | Colors | Settings` Modal (`:theme`, `:colors`, `:settings` / `/:theme`, `/:colors`, `/:settings`):**
