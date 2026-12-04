@@ -290,18 +290,20 @@ mod tests {
 
     #[test]
     fn reconnect_preserves_active_thread_draft_attachments_focus_and_sidebar_view() {
-        let mut app = App::default();
-        app.active_thread_id = "thread-b".to_string();
-        app.input_buffer = "draft on B".to_string();
-        app.cursor_position = 5;
-        app.focused_pane = FocusedPane::Transcript;
-        app.focus = FocusedPane::Transcript;
-        app.active_focus = FocusedPane::Transcript;
-        app.sidebar_view = SidebarView::Worktrees;
+        let mut app = App {
+            active_thread_id: "thread-b".to_string(),
+            input_buffer: "draft on B".to_string(),
+            cursor_position: 5,
+            focused_pane: FocusedPane::Transcript,
+            focus: FocusedPane::Transcript,
+            active_focus: FocusedPane::Transcript,
+            sidebar_view: SidebarView::Worktrees,
+            pending_attachments: vec![img("b.png")],
+            ..Default::default()
+        };
         app.collapsed_threads.insert("thread-c".to_string());
         app.last_visited_child
             .insert("thread-a".to_string(), "thread-b".to_string());
-        app.pending_attachments = vec![img("b.png")];
         app.thread_pending_attachments
             .insert("thread-a".to_string(), vec![img("a.png")]);
         app.thread_drafts
@@ -422,10 +424,12 @@ mod tests {
 
     #[test]
     fn reconnect_clears_stale_draft_when_prev_active_thread_no_longer_exists() {
-        let mut app = App::default();
-        app.active_thread_id = "deleted-thread".to_string();
-        app.input_buffer = "stale draft".to_string();
-        app.pending_attachments = vec![img("stale.png")];
+        let mut app = App {
+            active_thread_id: "deleted-thread".to_string(),
+            input_buffer: "stale draft".to_string(),
+            pending_attachments: vec![img("stale.png")],
+            ..Default::default()
+        };
         app.thread_drafts
             .insert("thread-a".to_string(), "draft on A".to_string());
 
@@ -449,8 +453,11 @@ mod tests {
 
     #[test]
     fn autocomplete_context_loaded_discards_stale_cwd_responses() {
-        let mut app = App::default();
-        app.active_thread_id = "thread-b".to_string();
+        let mut app = App {
+            active_thread_id: "thread-b".to_string(),
+            autocomplete_workspace_files: vec!["b.rs".to_string()],
+            ..Default::default()
+        };
         app.thread_meta.insert(
             "thread-b".to_string(),
             ThreadMeta {
@@ -460,7 +467,6 @@ mod tests {
                 ..ThreadMeta::default()
             },
         );
-        app.autocomplete_workspace_files = vec!["b.rs".to_string()];
 
         apply_autocomplete_context_loaded(
             &mut app,

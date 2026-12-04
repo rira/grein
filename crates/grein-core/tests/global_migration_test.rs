@@ -138,7 +138,7 @@ fn legacy_workspace_migration_merges_backfills_and_is_idempotent(
         line_number: 1,
     };
     legacy.insert_anchor(&anchor_id.0, &anchor)?;
-    legacy.link_node_anchor(&child_node.id.0, &anchor_id.0)?;
+    legacy.link_node_anchor(child_node.id.0, anchor_id.0)?;
 
     let bb = BlackboardEntry::new("arch_key", "arch_val", BlackboardEntryKind::Decision);
     legacy.insert_blackboard_entry(&bb)?;
@@ -218,7 +218,7 @@ fn legacy_workspace_migration_merges_backfills_and_is_idempotent(
     assert_eq!(imported_child.parent_thread_id, Some(root_main_tid));
 
     assert_eq!(global.list_nodes()?.len(), 2);
-    assert_eq!(global.list_anchors_for_node(&child_node.id.0)?.len(), 1);
+    assert_eq!(global.list_anchors_for_node(child_node.id.0)?.len(), 1);
     assert_eq!(
         global.get_blackboard_entry("arch_key")?.map(|e| e.value),
         Some("arch_val".to_string())
@@ -320,7 +320,7 @@ fn legacy_migration_handles_out_of_order_nodes_ancient_schema_and_blackboard_key
     assert_eq!(thread.cwd(), Some("/work/ancient-repo"));
     assert_eq!(thread.workspace_root(), Some("/work/ancient-repo"));
     assert_eq!(
-        global.get_trunk_path(&child_id.0)?.len(),
+        global.get_trunk_path(child_id.0)?.len(),
         2,
         "parent/child DAG must resolve after deferred FK commit"
     );

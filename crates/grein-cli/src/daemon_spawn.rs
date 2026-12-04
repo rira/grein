@@ -553,8 +553,8 @@ mod tests {
             .expect("valid child pid");
         let recorded_args = lines.next().expect("recorded args line");
         assert!(recorded_args.contains("daemon start --socket"));
-        assert!(recorded_args.contains(&socket_path.to_string_lossy().as_ref()));
-        assert!(recorded_args.contains(&db_path.to_string_lossy().as_ref()));
+        assert!(recorded_args.contains(socket_path.to_string_lossy().as_ref()));
+        assert!(recorded_args.contains(db_path.to_string_lossy().as_ref()));
         assert!(recorded_args.contains("--agent"));
         let probe = open_spawn_lock_file(&spawn_lock_path_for_socket(&socket_path))
             .expect("reopen persistent lock");

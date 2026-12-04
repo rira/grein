@@ -134,7 +134,7 @@ impl OutputCapture {
 enum CaptureSink {
     Raw(OutputCapture),
     #[cfg(unix)]
-    PtyVt(shell_vt::ShellVtCapture),
+    PtyVt(Box<shell_vt::ShellVtCapture>),
 }
 
 impl CaptureSink {
@@ -220,9 +220,9 @@ impl PipeReader {
         wake_write: OwnedFd,
         limit: usize,
     ) -> Self {
-        let capture = Arc::new(Mutex::new(CaptureSink::PtyVt(
+        let capture = Arc::new(Mutex::new(CaptureSink::PtyVt(Box::new(
             shell_vt::ShellVtCapture::new(limit),
-        )));
+        ))));
         let (done_tx, done_rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let capture_ref = Arc::clone(&capture);

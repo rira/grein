@@ -918,9 +918,11 @@ mod tests {
 
     #[test]
     fn thread_metadata_updated_refreshes_autocomplete_when_active_agent_cwd_changes() {
-        let mut app = App::default();
-        app.active_thread_id = "r1".to_string();
-        app.last_autocomplete_cwd = Some("/tmp/old".to_string());
+        let mut app = App {
+            active_thread_id: "r1".to_string(),
+            last_autocomplete_cwd: Some("/tmp/old".to_string()),
+            ..Default::default()
+        };
         apply_engine_event(
             &mut app,
             TuiEngineEvent::ThreadMetadataUpdated {

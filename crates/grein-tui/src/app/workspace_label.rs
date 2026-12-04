@@ -36,7 +36,7 @@ pub fn root_workspace_label_with_home(
         })
 }
 
-fn workspace_folder_basename<'a>(meta: Option<&'a ThreadMeta>) -> Option<&'a str> {
+fn workspace_folder_basename(meta: Option<&ThreadMeta>) -> Option<&str> {
     effective_thread_workspace_path(meta)
         .and_then(|p| Path::new(p).file_name().and_then(|n| n.to_str()))
         .map(str::trim)
