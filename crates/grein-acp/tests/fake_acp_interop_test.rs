@@ -432,8 +432,12 @@ async fn test_fake_acp_permission_request_allow_deny_and_cancel() {
             tool_name,
             title,
             args,
+            kind,
+            claude_tool_name,
             options,
         } => {
+            assert_eq!(kind, None);
+            assert_eq!(claude_tool_name, None);
             assert!(
                 request_id.is_string(),
                 "request_id must be a string, got {request_id:?}"

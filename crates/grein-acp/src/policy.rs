@@ -1,7 +1,7 @@
 use crate::permissions::{PermissionDecision, ToolInvocationRequest};
 use crate::session::{SessionId, ThreadId};
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 
 /// Outbound policy port for evaluating and recording tool permission decisions.
 pub trait PermissionPolicyPort: Send + Sync {
@@ -21,6 +21,8 @@ pub trait PermissionPolicyPort: Send + Sync {
         request: &ToolInvocationRequest,
         decision: PermissionDecision,
     );
+
+    fn set_policy(&self, _policy: SecurityPolicy) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,18 +47,72 @@ impl std::fmt::Display for PolicyError {
 
 impl std::error::Error for PolicyError {}
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SecurityPolicy {
     allow_read_tools: bool,
     allowed_command_prefixes: Vec<String>,
     allow_commands: Vec<String>,
     deny_commands: Vec<String>,
     auto_allow_writes_in_worktrees: bool,
+    #[serde(default)]
+    pub allow_all: bool,
 }
+
+const DEFAULT_SAFE_COMMAND_PREFIXES: &[&str] = &[
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "sed -n",
+    "rg",
+    "grep",
+    "find",
+    "wc",
+    "pwd",
+    "which",
+    "echo",
+    "git status",
+    "git diff",
+    "git log",
+    "git show",
+    "git branch",
+    "git rev-parse",
+    "cargo check",
+    "cargo test",
+    "nix flake check",
+];
 
 impl SecurityPolicy {
     pub fn builder() -> SecurityPolicyBuilder {
         SecurityPolicyBuilder::default()
+    }
+
+    pub fn ask_all() -> Self {
+        Self::default()
+    }
+
+    pub fn allow_all() -> Self {
+        Self {
+            allow_read_tools: true,
+            auto_allow_writes_in_worktrees: true,
+            allow_all: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn default_safe() -> Self {
+        Self {
+            allow_read_tools: true,
+            auto_allow_writes_in_worktrees: true,
+            allow_all: false,
+            allowed_command_prefixes: DEFAULT_SAFE_COMMAND_PREFIXES
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            allow_commands: Vec::new(),
+            deny_commands: Vec::new(),
+        }
     }
 
     pub fn allow_read_tools(&self) -> bool {
@@ -105,6 +161,9 @@ impl SecurityPolicy {
         if other.auto_allow_writes_in_worktrees {
             self.auto_allow_writes_in_worktrees = true;
         }
+        if other.allow_all {
+            self.allow_all = true;
+        }
         merge_unique(
             &mut self.allowed_command_prefixes,
             other.allowed_command_prefixes,
@@ -129,6 +188,7 @@ pub struct SecurityPolicyBuilder {
     allow_commands: Vec<String>,
     deny_commands: Vec<String>,
     auto_allow_writes_in_worktrees: bool,
+    allow_all: bool,
 }
 
 impl SecurityPolicyBuilder {
@@ -157,6 +217,11 @@ impl SecurityPolicyBuilder {
         self
     }
 
+    pub fn allow_all(mut self, allow: bool) -> Self {
+        self.allow_all = allow;
+        self
+    }
+
     pub fn build(self) -> SecurityPolicy {
         SecurityPolicy {
             allow_read_tools: self.allow_read_tools,
@@ -164,6 +229,7 @@ impl SecurityPolicyBuilder {
             allow_commands: self.allow_commands,
             deny_commands: self.deny_commands,
             auto_allow_writes_in_worktrees: self.auto_allow_writes_in_worktrees,
+            allow_all: self.allow_all,
         }
     }
 }
@@ -302,6 +368,11 @@ fn parse_toml_policy(content: &str) -> Result<SecurityPolicy, PolicyError> {
                         policy.auto_allow_writes_in_worktrees = true;
                     }
                 }
+                "allow_all" => {
+                    if parse_bool(key, val)? {
+                        policy.allow_all = true;
+                    }
+                }
                 k if is_array_key(k) => {
                     if val.starts_with('[') && val.ends_with(']') {
                         let items = parse_string_array(val)?;
@@ -359,63 +430,26 @@ struct ScopedDecisions {
 
 #[derive(Debug)]
 pub struct PolicyGate {
-    policy: SecurityPolicy,
+    policy: RwLock<SecurityPolicy>,
     scoped: Mutex<ScopedDecisions>,
 }
 
 impl PolicyGate {
     pub fn new(policy: SecurityPolicy) -> Self {
         Self {
-            policy,
+            policy: RwLock::new(policy),
             scoped: Mutex::new(ScopedDecisions::default()),
         }
     }
 
+    pub fn set_policy(&self, policy: SecurityPolicy) {
+        let mut guard = self.policy.write().unwrap_or_else(|p| p.into_inner());
+        *guard = policy;
+    }
+
     pub fn evaluate(&self, request: &ToolInvocationRequest) -> PolicyDecision {
-        let command = if request.tool_name() == "run_command" {
-            request.command_line().map(str::trim)
-        } else {
-            None
-        };
-
-        if let Some(cmd) = command {
-            if self
-                .policy
-                .deny_commands()
-                .iter()
-                .any(|pattern| command_matches(pattern, cmd))
-            {
-                return PolicyDecision::Deny;
-            }
-        }
-
-        if self.policy.allow_read_tools() && is_read_tool(request.tool_name()) {
-            return PolicyDecision::Allow;
-        }
-
-        if self.policy.auto_allow_writes_in_worktrees()
-            && request.is_write_tool()
-            && request.is_in_isolated_worktree()
-        {
-            return PolicyDecision::Allow;
-        }
-
-        if let Some(cmd) = command {
-            if contains_shell_metacharacter(cmd) {
-                return PolicyDecision::PromptUser;
-            }
-            let allowed = self
-                .policy
-                .allow_commands()
-                .iter()
-                .chain(self.policy.allowed_command_prefixes().iter())
-                .any(|pattern| command_matches(pattern, cmd));
-            if allowed {
-                return PolicyDecision::Allow;
-            }
-        }
-
-        PolicyDecision::PromptUser
+        let policy = self.policy.read().unwrap_or_else(|p| p.into_inner());
+        evaluate_with_policy(&policy, request)
     }
 
     pub fn evaluate_scoped(
@@ -443,6 +477,15 @@ impl PolicyGate {
         thread_id: &ThreadId,
         request: &ToolInvocationRequest,
     ) -> PolicyDecision {
+        if request.is_command_tool() {
+            if let Some(cmd) = request.command_line().map(str::trim) {
+                let policy = self.policy.read().unwrap_or_else(|p| p.into_inner());
+                if is_command_denied(policy.deny_commands(), cmd) {
+                    return PolicyDecision::Deny;
+                }
+            }
+        }
+
         let req_key = request_key(request);
         {
             let mut guard = self.scoped.lock().unwrap_or_else(|p| p.into_inner());
@@ -532,21 +575,266 @@ impl PermissionPolicyPort for PolicyGate {
     ) {
         self.record_decision_shared(session_id, thread_id, request, decision);
     }
+
+    fn set_policy(&self, policy: SecurityPolicy) {
+        PolicyGate::set_policy(self, policy);
+    }
+}
+
+fn evaluate_with_policy(
+    policy: &SecurityPolicy,
+    request: &ToolInvocationRequest,
+) -> PolicyDecision {
+    let command = if request.is_command_tool() {
+        request.command_line().map(str::trim)
+    } else {
+        None
+    };
+
+    if let Some(cmd) = command {
+        if is_command_denied(policy.deny_commands(), cmd) {
+            return PolicyDecision::Deny;
+        }
+    }
+
+    if policy.allow_all {
+        return PolicyDecision::Allow;
+    }
+
+    if policy.allow_read_tools() && request.is_read_tool() {
+        return PolicyDecision::Allow;
+    }
+
+    if policy.auto_allow_writes_in_worktrees()
+        && request.is_write_tool()
+        && request.is_in_isolated_worktree()
+    {
+        return PolicyDecision::Allow;
+    }
+
+    if let Some(cmd) = command {
+        if is_command_allowed(policy, cmd) {
+            return PolicyDecision::Allow;
+        }
+    }
+
+    PolicyDecision::PromptUser
+}
+
+fn normalized_tool_name(request: &ToolInvocationRequest) -> String {
+    let raw = if !request.tool_name().trim().is_empty() {
+        request.tool_name()
+    } else if let Some(claude) = request.claude_tool_name() {
+        claude
+    } else {
+        request.kind().unwrap_or("unknown")
+    };
+    raw.trim().to_ascii_lowercase()
+}
+
+fn extract_base_command(cmd: &str) -> String {
+    let mut parts = cmd.split_whitespace();
+    let Some(first) = parts.next() else {
+        return String::new();
+    };
+    let first_lower = first.to_ascii_lowercase();
+    const SUBCOMMAND_TOOLS: &[&str] = &[
+        "git",
+        "cargo",
+        "nix",
+        "docker",
+        "kubectl",
+        "npm",
+        "pnpm",
+        "yarn",
+        "gh",
+        "rustup",
+        "systemctl",
+    ];
+    if SUBCOMMAND_TOOLS.contains(&first_lower.as_str()) {
+        if let Some(second) = parts.next() {
+            if !second.starts_with('-') {
+                return format!("{first_lower} {}", second.to_ascii_lowercase());
+            }
+        }
+    }
+    first_lower
 }
 
 fn request_key(request: &ToolInvocationRequest) -> String {
-    format!("{}:{}", request.tool_name(), request.parameters())
+    let tool = normalized_tool_name(request);
+    if !request.is_command_tool() {
+        return tool;
+    }
+    let Some(cmd) = request
+        .command_line()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return tool;
+    };
+    if has_forbidden_shell_operator(cmd)
+        || split_top_level_pipes(cmd).is_none_or(|segments| segments.len() != 1)
+    {
+        return format!("{tool}:{cmd}");
+    }
+    format!("{tool}:{}", extract_base_command(cmd))
 }
 
-fn is_read_tool(tool_name: &str) -> bool {
-    matches!(
-        tool_name,
-        "read_file" | "read" | "list_files" | "list_dir" | "search"
-    )
+fn has_forbidden_shell_operator(cmd: &str) -> bool {
+    cmd.contains("&&")
+        || cmd.contains("||")
+        || cmd.contains([';', '&', '>', '<', '`', '\n', '\r'])
+        || cmd.contains("$(")
 }
 
-fn contains_shell_metacharacter(cmd: &str) -> bool {
-    cmd.contains([';', '|', '`', '>', '<', '&', '\n', '\r']) || cmd.contains("$(")
+fn split_top_level_pipes(cmd: &str) -> Option<Vec<&str>> {
+    let mut state = TomlQuoteState::default();
+    let mut segments = Vec::new();
+    let mut start = 0;
+
+    for (idx, ch) in cmd.char_indices() {
+        if state.step_is_unquoted(ch) && ch == '|' {
+            let seg = cmd[start..idx].trim();
+            if seg.is_empty() {
+                return None;
+            }
+            segments.push(seg);
+            start = idx + 1;
+        }
+    }
+
+    if state.in_single || state.in_double {
+        return None;
+    }
+
+    let tail = cmd[start..].trim();
+    if tail.is_empty() {
+        return None;
+    }
+    segments.push(tail);
+    Some(segments)
+}
+
+fn is_command_denied(deny_patterns: &[String], cmd: &str) -> bool {
+    if deny_patterns
+        .iter()
+        .any(|pattern| command_matches(pattern, cmd))
+    {
+        return true;
+    }
+    if !has_forbidden_shell_operator(cmd) {
+        if let Some(segments) = split_top_level_pipes(cmd) {
+            if segments.len() > 1
+                && segments.iter().any(|seg| {
+                    deny_patterns
+                        .iter()
+                        .any(|pattern| command_matches(pattern, seg))
+                })
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_command_allowed(policy: &SecurityPolicy, cmd: &str) -> bool {
+    if has_forbidden_shell_operator(cmd) {
+        return false;
+    }
+    let Some(segments) = split_top_level_pipes(cmd) else {
+        return false;
+    };
+    segments
+        .into_iter()
+        .all(|seg| segment_is_allowed(policy, seg))
+}
+
+fn segment_is_allowed(policy: &SecurityPolicy, seg: &str) -> bool {
+    policy
+        .allow_commands()
+        .iter()
+        .chain(policy.allowed_command_prefixes().iter())
+        .any(|pattern| command_matches(pattern, seg) && !is_unsafe_find_for_pattern(pattern, seg))
+}
+
+fn is_unsafe_find_for_pattern(pattern: &str, seg: &str) -> bool {
+    if !command_matches("find", seg) || pattern.contains("-exec") || pattern.contains("-delete") {
+        return false;
+    }
+    shell_words_unquoted(seg).into_iter().any(|tok| {
+        matches!(
+            tok.as_str(),
+            "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete"
+        )
+    })
+}
+
+fn shell_words_unquoted(input: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut in_word = false;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+
+    for ch in input.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            in_word = true;
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                current.push(ch);
+            }
+            in_word = true;
+            continue;
+        }
+        if in_double {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            } else {
+                current.push(ch);
+            }
+            in_word = true;
+            continue;
+        }
+        match ch {
+            '\\' => {
+                escaped = true;
+                in_word = true;
+            }
+            '\'' => {
+                in_single = true;
+                in_word = true;
+            }
+            '"' => {
+                in_double = true;
+                in_word = true;
+            }
+            c if c.is_whitespace() => {
+                if in_word {
+                    words.push(std::mem::take(&mut current));
+                    in_word = false;
+                }
+            }
+            c => {
+                current.push(c);
+                in_word = true;
+            }
+        }
+    }
+    if in_word {
+        words.push(current);
+    }
+    words
 }
 
 /// Matches a command against a pattern. A trailing `*` is a plain prefix glob;

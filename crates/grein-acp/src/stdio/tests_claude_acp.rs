@@ -1,6 +1,8 @@
 use serde_json::json;
 
-use super::parser::{build_prompt_completed, parse_plan_entries, translate_session_update};
+use super::parser::{
+    build_prompt_completed, parse_permission_request, parse_plan_entries, translate_session_update,
+};
 use super::*;
 
 fn make_update_notif(update: serde_json::Value) -> JsonRpcNotification {
@@ -457,5 +459,84 @@ fn tool_call_and_update_extract_parent_tool_use_id_precedence_and_normalization(
             assert_eq!(parent_tool_use_id, None);
         }
         other => panic!("expected ToolCallUpdate, got {other:?}"),
+    }
+}
+
+#[test]
+fn permission_request_extracts_kind_and_claude_tool_name() {
+    let nested = JsonRpcRequest {
+        jsonrpc: "2.0".into(),
+        id: json!("perm-nested"),
+        method: "session/request_permission".into(),
+        params: Some(json!({
+            "sessionId": "s-claude",
+            "toolCall": {
+                "toolCallId": "tc-perm-1",
+                "name": "Bash",
+                "title": "sed -n '1,80p' src/main.rs",
+                "kind": "execute",
+                "rawInput": { "command": "sed -n '1,80p' src/main.rs" },
+                "_meta": { "claudeCode": { "toolName": "Bash" } }
+            },
+            "options": [
+                { "optionId": "allow_once", "name": "Allow", "kind": "allow_once" }
+            ]
+        })),
+    };
+
+    assert_eq!(
+        parse_permission_request(&nested),
+        Some((
+            "s-claude".into(),
+            DriverEvent::PermissionRequested {
+                request_id: json!("perm-nested"),
+                session_id: "s-claude".into(),
+                tool_call_id: "tc-perm-1".into(),
+                tool_name: "Bash".into(),
+                title: "sed -n '1,80p' src/main.rs".into(),
+                args: json!({ "command": "sed -n '1,80p' src/main.rs" }),
+                kind: Some("execute".into()),
+                claude_tool_name: Some("Bash".into()),
+                options: vec![AcpPermissionOption {
+                    option_id: "allow_once".into(),
+                    name: "Allow".into(),
+                    kind: "allow_once".into(),
+                }],
+            }
+        ))
+    );
+
+    let top_level = JsonRpcRequest {
+        jsonrpc: "2.0".into(),
+        id: json!(42),
+        method: "session/request_permission".into(),
+        params: Some(json!({
+            "sessionId": "s-claude",
+            "kind": "read",
+            "_meta": { "claudeCode": { "toolName": "Read" } },
+            "toolCall": {
+                "toolCallId": "tc-perm-2",
+                "name": "",
+                "title": "Read file",
+                "rawInput": { "file_path": "Cargo.toml" }
+            },
+            "options": []
+        })),
+    };
+
+    match parse_permission_request(&top_level) {
+        Some((
+            sid,
+            DriverEvent::PermissionRequested {
+                kind,
+                claude_tool_name,
+                ..
+            },
+        )) => {
+            assert_eq!(sid, "s-claude");
+            assert_eq!(kind.as_deref(), Some("read"));
+            assert_eq!(claude_tool_name.as_deref(), Some("Read"));
+        }
+        other => panic!("expected PermissionRequested, got {other:?}"),
     }
 }

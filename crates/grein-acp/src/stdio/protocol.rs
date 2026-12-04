@@ -369,6 +369,8 @@ pub enum DriverEvent {
         tool_name: String,
         title: String,
         args: serde_json::Value,
+        kind: Option<String>,
+        claude_tool_name: Option<String>,
         options: Vec<AcpPermissionOption>,
     },
     PromptCompleted {

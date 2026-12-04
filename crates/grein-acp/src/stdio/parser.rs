@@ -432,6 +432,11 @@ pub(super) fn parse_permission_request(req: &JsonRpcRequest) -> Option<(String, 
         .and_then(|tc| tc.get("args").or_else(|| tc.get("rawInput")))
         .cloned()
         .unwrap_or(serde_json::Value::Null);
+    let kind = tool_call
+        .and_then(|tc| non_empty_str(tc.get("kind")))
+        .or_else(|| non_empty_str(params.get("kind")));
+    let claude_tool_name =
+        extract_claude_tool_name(params, tool_call.unwrap_or(&serde_json::Value::Null));
     let options = params
         .get("options")
         .and_then(|v| serde_json::from_value::<Vec<AcpPermissionOption>>(v.clone()).ok())
@@ -446,6 +451,8 @@ pub(super) fn parse_permission_request(req: &JsonRpcRequest) -> Option<(String, 
             tool_name,
             title,
             args,
+            kind,
+            claude_tool_name,
             options,
         },
     ))

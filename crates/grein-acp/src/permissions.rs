@@ -13,6 +13,45 @@ pub struct ToolInvocationRequest {
     tool_name: String,
     parameters: Value,
     in_isolated_worktree: bool,
+    pub kind: Option<String>,
+    pub claude_tool_name: Option<String>,
+    pub title: Option<String>,
+}
+
+const READ_KINDS: &[&str] = &["read", "search"];
+const READ_TOOL_ALIASES: &[&str] = &[
+    "read_file",
+    "read",
+    "list_files",
+    "list_dir",
+    "search",
+    "view_file",
+    "grep_search",
+    "find_by_name",
+    "glob",
+    "grep",
+    "ls",
+];
+
+const WRITE_KINDS: &[&str] = &["edit", "write"];
+const WRITE_TOOL_ALIASES: &[&str] = &[
+    "write_file",
+    "edit_file",
+    "delete_file",
+    "create_file",
+    "write",
+    "edit",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+];
+
+const COMMAND_KINDS: &[&str] = &["execute"];
+const COMMAND_TOOL_ALIASES: &[&str] = &["run_command", "bash", "execute", "shell", "terminal"];
+
+fn matches_any_ci(value: &str, candidates: &[&str]) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty() && candidates.iter().any(|c| trimmed.eq_ignore_ascii_case(c))
 }
 
 impl ToolInvocationRequest {
@@ -21,6 +60,9 @@ impl ToolInvocationRequest {
             tool_name: tool_name.into(),
             parameters,
             in_isolated_worktree: false,
+            kind: None,
+            claude_tool_name: None,
+            title: None,
         }
     }
 
@@ -29,15 +71,61 @@ impl ToolInvocationRequest {
         self
     }
 
+    pub fn with_kind(mut self, kind: impl Into<String>) -> Self {
+        let kind = kind.into();
+        self.kind = (!kind.trim().is_empty()).then_some(kind);
+        self
+    }
+
+    pub fn with_claude_tool_name(mut self, claude_tool_name: impl Into<String>) -> Self {
+        let name = claude_tool_name.into();
+        self.claude_tool_name = (!name.trim().is_empty()).then_some(name);
+        self
+    }
+
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        let title = title.into();
+        self.title = (!title.trim().is_empty()).then_some(title);
+        self
+    }
+
     pub fn is_in_isolated_worktree(&self) -> bool {
         self.in_isolated_worktree
     }
 
+    pub fn kind(&self) -> Option<&str> {
+        self.kind.as_deref()
+    }
+
+    pub fn claude_tool_name(&self) -> Option<&str> {
+        self.claude_tool_name.as_deref()
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    fn matches_classification(&self, kinds: &[&str], aliases: &[&str]) -> bool {
+        self.kind
+            .as_deref()
+            .is_some_and(|k| matches_any_ci(k, kinds))
+            || matches_any_ci(&self.tool_name, aliases)
+            || self
+                .claude_tool_name
+                .as_deref()
+                .is_some_and(|n| matches_any_ci(n, aliases))
+    }
+
+    pub fn is_read_tool(&self) -> bool {
+        self.matches_classification(READ_KINDS, READ_TOOL_ALIASES)
+    }
+
     pub fn is_write_tool(&self) -> bool {
-        matches!(
-            self.tool_name.as_str(),
-            "write_file" | "edit_file" | "delete_file" | "create_file" | "write"
-        )
+        self.matches_classification(WRITE_KINDS, WRITE_TOOL_ALIASES)
+    }
+
+    pub fn is_command_tool(&self) -> bool {
+        self.matches_classification(COMMAND_KINDS, COMMAND_TOOL_ALIASES)
     }
 
     pub fn tool_name(&self) -> &str {
@@ -49,11 +137,24 @@ impl ToolInvocationRequest {
     }
 
     pub fn command_line(&self) -> Option<&str> {
-        self.parameters
+        let from_args = self
+            .parameters
             .get("CommandLine")
             .or_else(|| self.parameters.get("command"))
             .or_else(|| self.parameters.get("cmd"))
             .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty());
+        if from_args.is_some() {
+            return from_args;
+        }
+        if self.is_command_tool() {
+            return self
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+        }
+        None
     }
 
     pub fn path(&self) -> Option<&str> {

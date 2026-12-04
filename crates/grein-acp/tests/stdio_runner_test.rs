@@ -573,8 +573,12 @@ sleep 1
             tool_name,
             title,
             args,
+            kind,
+            claude_tool_name,
             options,
         } => {
+            assert_eq!(kind, None);
+            assert_eq!(claude_tool_name, None);
             assert_eq!(request_id, serde_json::json!("1"));
             assert_eq!(session_id, "sess-perm");
             assert_eq!(tool_call_id, "tc-p1");
@@ -939,6 +943,8 @@ sleep 1
                 tool_name: "write_file".into(),
                 title: "Write log".into(),
                 args: serde_json::json!({"Path": "bg.log"}),
+                kind: None,
+                claude_tool_name: None,
                 options: vec![AcpPermissionOption {
                     option_id: "allow_once".into(),
                     name: "Allow Once".into(),

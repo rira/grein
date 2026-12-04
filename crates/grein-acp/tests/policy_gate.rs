@@ -399,3 +399,276 @@ fn test_parses_quoted_commas_in_string_arrays() {
         &["awk -F, '{print $1}'", "cut -d, -f1"]
     );
 }
+
+#[test]
+fn test_tool_invocation_request_builders_and_title_command_fallback() {
+    let base = ToolInvocationRequest::new("read_file", serde_json::json!({ "Path": "a.rs" }))
+        .with_title("echo should_not_be_used");
+    assert_eq!(base.kind(), None);
+    assert_eq!(base.claude_tool_name(), None);
+    assert_eq!(base.title(), Some("echo should_not_be_used"));
+    assert_eq!(base.command_line(), None);
+
+    let enriched = ToolInvocationRequest::new("Bash", serde_json::json!({}))
+        .with_kind("execute")
+        .with_claude_tool_name("Bash")
+        .with_title("sed -n '1,80p' src/lib.rs");
+    assert_eq!(enriched.kind(), Some("execute"));
+    assert_eq!(enriched.claude_tool_name(), Some("Bash"));
+    assert_eq!(enriched.kind.as_deref(), Some("execute"));
+    assert_eq!(enriched.claude_tool_name.as_deref(), Some("Bash"));
+    assert_eq!(enriched.command_line(), Some("sed -n '1,80p' src/lib.rs"));
+
+    let with_args = ToolInvocationRequest::new(
+        "shell",
+        serde_json::json!({ "cmd": "git status -s" }),
+    )
+    .with_title("Check git status");
+    assert_eq!(with_args.command_line(), Some("git status -s"));
+}
+
+#[test]
+fn test_default_safe_preset_broad_matching_pipelines_and_find_guards() {
+    let gate = PolicyGate::new(SecurityPolicy::default_safe());
+
+    for req in [
+        ToolInvocationRequest::new("read_file", serde_json::json!({})),
+        ToolInvocationRequest::new("view_file", serde_json::json!({})),
+        ToolInvocationRequest::new("Read", serde_json::json!({})),
+        ToolInvocationRequest::new("grep_search", serde_json::json!({})),
+        ToolInvocationRequest::new("find_by_name", serde_json::json!({})),
+        ToolInvocationRequest::new("unknown_tool", serde_json::json!({})).with_kind("read"),
+        ToolInvocationRequest::new("unknown_tool", serde_json::json!({})).with_kind("search"),
+        ToolInvocationRequest::new("acp_tool", serde_json::json!({}))
+            .with_claude_tool_name("Glob"),
+    ] {
+        assert_eq!(
+            gate.evaluate(&req),
+            PolicyDecision::Allow,
+            "expected Allow for read-like request {req:?}"
+        );
+    }
+
+    let edit_non_wt = ToolInvocationRequest::new("edit_file", serde_json::json!({}));
+    assert_eq!(gate.evaluate(&edit_non_wt), PolicyDecision::PromptUser);
+
+    for write_req in [
+        ToolInvocationRequest::new("edit_file", serde_json::json!({})).with_isolated_worktree(true),
+        ToolInvocationRequest::new("replace_file_content", serde_json::json!({}))
+            .with_isolated_worktree(true),
+        ToolInvocationRequest::new("multi_replace_file_content", serde_json::json!({}))
+            .with_isolated_worktree(true),
+        ToolInvocationRequest::new("write_to_file", serde_json::json!({}))
+            .with_isolated_worktree(true),
+        ToolInvocationRequest::new("acp_write", serde_json::json!({}))
+            .with_kind("edit")
+            .with_isolated_worktree(true),
+        ToolInvocationRequest::new("acp_write", serde_json::json!({}))
+            .with_claude_tool_name("Edit")
+            .with_isolated_worktree(true),
+    ] {
+        assert_eq!(
+            gate.evaluate(&write_req),
+            PolicyDecision::Allow,
+            "expected Allow for isolated worktree write {write_req:?}"
+        );
+    }
+
+    for safe_cmd in [
+        ToolInvocationRequest::new(
+            "Bash",
+            serde_json::json!({ "command": "sed -n '1,80p' foo" }),
+        )
+        .with_kind("execute"),
+        ToolInvocationRequest::new(
+            "run_command",
+            serde_json::json!({ "CommandLine": "sed -n '1,80p' foo | head -n 20" }),
+        ),
+        ToolInvocationRequest::new(
+            "terminal",
+            serde_json::json!({ "cmd": "rg 'foo|bar' crates/" }),
+        ),
+        ToolInvocationRequest::new(
+            "shell",
+            serde_json::json!({ "command": "find . -name '*.rs' | wc -l" }),
+        ),
+        ToolInvocationRequest::new("Bash", serde_json::json!({}))
+            .with_kind("execute")
+            .with_title("git status -s"),
+        ToolInvocationRequest::new(
+            "run_command",
+            serde_json::json!({ "CommandLine": "nix flake check" }),
+        ),
+    ] {
+        assert_eq!(
+            gate.evaluate(&safe_cmd),
+            PolicyDecision::Allow,
+            "expected Allow for safe command {safe_cmd:?}"
+        );
+    }
+
+    for unsafe_cmd in [
+        "sed -n '1,80p' foo && rm -f foo",
+        "sed -n '1,80p' foo; rm -f foo",
+        "sed -n '1,80p' foo | rm -f foo",
+        "find . -delete",
+        "find . -exec rm {} +",
+        "find . -execdir cat {} +",
+        "ls |",
+        "rm -rf /tmp/test",
+    ] {
+        let req = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": unsafe_cmd }))
+            .with_kind("execute");
+        assert_eq!(
+            gate.evaluate(&req),
+            PolicyDecision::PromptUser,
+            "expected PromptUser for unsafe command {unsafe_cmd:?}"
+        );
+    }
+}
+
+#[test]
+fn test_allow_all_preset_allows_non_denied_and_respects_deny_commands() {
+    assert_eq!(SecurityPolicy::ask_all(), SecurityPolicy::default());
+
+    let parsed_default: SecurityPolicy =
+        serde_json::from_str("{}").expect("serde default SecurityPolicy");
+    assert!(!parsed_default.allow_all);
+
+    let mut policy = SecurityPolicy::allow_all();
+    policy.merge(
+        SecurityPolicy::builder()
+            .deny_commands(vec!["rm -rf*".into(), "git push --force*".into()])
+            .build(),
+    );
+    let gate = PolicyGate::new(policy);
+
+    let arbitrary_tool = ToolInvocationRequest::new("custom_mcp_tool", serde_json::json!({}));
+    assert_eq!(gate.evaluate(&arbitrary_tool), PolicyDecision::Allow);
+
+    let arbitrary_cmd = ToolInvocationRequest::new(
+        "Bash",
+        serde_json::json!({ "command": "python3 -c 'print(1)' && echo done" }),
+    )
+    .with_kind("execute");
+    assert_eq!(gate.evaluate(&arbitrary_cmd), PolicyDecision::Allow);
+
+    let denied_bash = ToolInvocationRequest::new(
+        "Bash",
+        serde_json::json!({ "command": "rm -rf /tmp/danger" }),
+    )
+    .with_kind("execute");
+    assert_eq!(gate.evaluate(&denied_bash), PolicyDecision::Deny);
+
+    let denied_push = ToolInvocationRequest::new("execute", serde_json::json!({}))
+        .with_kind("execute")
+        .with_title("git push --force origin main");
+    assert_eq!(gate.evaluate(&denied_push), PolicyDecision::Deny);
+}
+
+#[test]
+fn test_scoped_always_thread_and_session_key_granularity() {
+    let mut gate = PolicyGate::new(SecurityPolicy::ask_all());
+    let s1 = SessionId::new("s1");
+    let t1 = ThreadId::new("t1");
+    let t2 = ThreadId::new("t2");
+
+    let sed_1 = ToolInvocationRequest::new(
+        "Bash",
+        serde_json::json!({ "command": "sed -n '1,80p' src/a.rs" }),
+    )
+    .with_kind("execute");
+    let sed_2 = ToolInvocationRequest::new(
+        "Bash",
+        serde_json::json!({ "command": "sed -n '81,160p' src/b.rs" }),
+    )
+    .with_kind("execute");
+    let sed_compound = ToolInvocationRequest::new(
+        "Bash",
+        serde_json::json!({ "command": "sed -n '1,80p' src/a.rs && rm -f src/a.rs" }),
+    )
+    .with_kind("execute");
+
+    gate.record_decision(&s1, &t1, &sed_1, PermissionDecision::AlwaysThread);
+    assert_eq!(gate.evaluate_scoped(&s1, &t1, &sed_2), PolicyDecision::Allow);
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t2, &sed_2),
+        PolicyDecision::PromptUser
+    );
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &sed_compound),
+        PolicyDecision::PromptUser
+    );
+
+    let git_status_1 = ToolInvocationRequest::new(
+        "run_command",
+        serde_json::json!({ "CommandLine": "git status -s" }),
+    );
+    let git_status_2 = ToolInvocationRequest::new(
+        "run_command",
+        serde_json::json!({ "CommandLine": "git status --porcelain" }),
+    );
+    let git_push = ToolInvocationRequest::new(
+        "run_command",
+        serde_json::json!({ "CommandLine": "git push origin main" }),
+    );
+
+    gate.record_decision(&s1, &t1, &git_status_1, PermissionDecision::AlwaysSession);
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t2, &git_status_2),
+        PolicyDecision::Allow
+    );
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t2, &git_push),
+        PolicyDecision::PromptUser
+    );
+}
+
+#[test]
+fn test_live_policy_reload_updates_gate_immediately() {
+    use grein_acp::policy::PermissionPolicyPort;
+    use std::sync::Arc;
+
+    let gate = Arc::new(PolicyGate::new(SecurityPolicy::ask_all()));
+    let port: Arc<dyn PermissionPolicyPort> = gate.clone();
+
+    let s1 = SessionId::new("s1");
+    let t1 = ThreadId::new("t1");
+    let write_req = ToolInvocationRequest::new("write_file", serde_json::json!({ "Path": "a.rs" }));
+    let custom_cmd = ToolInvocationRequest::new(
+        "Bash",
+        serde_json::json!({ "command": "python3 -c 'print(1)'" }),
+    );
+
+    assert_eq!(port.evaluate(&write_req), PolicyDecision::PromptUser);
+    assert_eq!(port.evaluate(&custom_cmd), PolicyDecision::PromptUser);
+
+    port.set_policy(SecurityPolicy::allow_all());
+    assert_eq!(port.evaluate(&write_req), PolicyDecision::Allow);
+    assert_eq!(
+        port.evaluate_scoped(&s1, &t1, &custom_cmd),
+        PolicyDecision::Allow
+    );
+
+    gate.set_policy(SecurityPolicy::default_safe());
+    assert_eq!(port.evaluate(&custom_cmd), PolicyDecision::PromptUser);
+    let read_req = ToolInvocationRequest::new("Read", serde_json::json!({}));
+    assert_eq!(port.evaluate(&read_req), PolicyDecision::Allow);
+
+    let toml_auto = SecurityPolicy::from_toml_configs(
+        Some(
+            r#"
+            [permissions]
+            allow_all = true
+            deny_commands = ["rm -rf*"]
+        "#,
+        ),
+        None,
+    )
+    .expect("toml allow_all");
+    assert!(toml_auto.allow_all);
+    gate.set_policy(toml_auto);
+    assert_eq!(port.evaluate(&custom_cmd), PolicyDecision::Allow);
+    let denied_cmd = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "rm -rf /" }));
+    assert_eq!(port.evaluate(&denied_cmd), PolicyDecision::Deny);
+}

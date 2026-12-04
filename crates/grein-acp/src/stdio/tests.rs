@@ -540,6 +540,8 @@ fn parses_permission_request_preserving_exact_id_value() {
                 tool_name: "write_file".into(),
                 title: "Write".into(),
                 args: json!({ "Path": "foo.rs" }),
+                kind: None,
+                claude_tool_name: None,
                 options: vec![AcpPermissionOption {
                     option_id: "allow_once".into(),
                     name: "Allow".into(),
