@@ -80,7 +80,8 @@ When an Agent thread is active and focused, keystrokes first pass through active
 | `Ctrl+U` | Clear pending image attachments if input buffer is empty; otherwise kill from cursor to start of line (or join with previous line if already at line start) |
 | `Ctrl+K` | Kill from cursor to end of line (or join with next line if already at line end) |
 | `Ctrl+Y` | Accept ghost-text completion if visible; otherwise yank `kill_ring` at cursor |
-| `Ctrl+V` / `Cmd+V` (`SUPER+V`) / Empty bracketed paste | Paste text from system clipboard (`\r\n` and `\r` normalized to `\n`), or attach a clipboard image (`[img N · PNG · XKB]` via `pngpaste`/`osascript` on macOS, `wl-paste` on Wayland, `xclip` on X11) when text clipboard is empty or unavailable |
+| `Ctrl+V` / `Cmd+V` (`SUPER+V`) / Bracketed paste | Attach a clipboard image **first** (or paste local image file path drops `'...'` / `file://` / `~/...`) as `[img N · PNG · XKB]`, falling back to text paste (`\r\n`/`\r` -> `\n`) via `pbpaste`, `wl-paste --type text/plain`, `xclip`/`xsel`, or WSL `powershell.exe` |
+| `Shift+Tab` (`BackTab`) | Cycle next inline completion when ghost text is visible; otherwise cycle the active agent's ACP `mode` config option |
 | `AltGr` (`Ctrl+Alt+char`) | Inserts non-control UTF-8 characters directly (for example Swedish `@ £ $ { } [ ] \ \| ~ € µ`) |
 
 ### `!command` Inline Shell Prefix
@@ -114,7 +115,7 @@ When `composer_autocomplete` is enabled (default `on`), **grein** computes up to
 | Default Key | Action Name (`:bind`) | Behavior |
 | :--- | :--- | :--- |
 | `Tab` / `Ctrl+Y` | `accept_completion` | Insert active ghost-text suffix at cursor |
-| `Shift+Tab` / `Ctrl+N` | `next_completion` | Cycle to next completion match |
+| `Shift+Tab` / `Ctrl+N` | `next_completion` | Cycle to next completion match when popup is visible (otherwise `Shift+Tab` cycles agent ACP `mode`) |
 | `Ctrl+P` | `prev_completion` | Cycle to previous completion match |
 | `Ctrl+E` | `dismiss_completion` | Dismiss ghost text until next edit |
 
@@ -236,7 +237,7 @@ Mouse events are handled when no modal is open (`ShowHelp` intercepts wheel scro
 
 ### Clipboard & Copy Commands
 
-- **Text & Image Backends (`ChainedClipboardDriver` & `clipboard_image.rs`):** Text copy tries `pbcopy` (macOS), `wl-copy` → `xclip` → `xsel` (Wayland), or `xclip` → `xsel` (X11) with automatic `OSC 52` fallback (`\x1bPtmux;...\x1b\\` under `tmux`). Image paste (`Ctrl+V` / `Cmd+V` / empty bracketed paste in Composer) reads `pngpaste` → `osascript` (macOS), `wl-paste` → `xclip` (Wayland), or `xclip` (X11) for `image/png`, `image/jpeg`, `image/webp`, and `image/gif` up to **10 MiB**.
+- **Text & Image Backends (`ChainedClipboardDriver` & `clipboard_image.rs`):** Text copy tries `pbcopy` (macOS), `wl-copy` → `xclip` → `xsel` (Wayland), or `xclip` → `xsel` (X11), plus WSL `clip.exe` / `powershell.exe` fallback, with automatic `OSC 52` fallback (`\x1bPtmux;...\x1b\\` under `tmux`). Image paste (`Ctrl+V` / `Cmd+V`, empty bracketed paste, or dragged local image path in Composer) checks images before text via `pngpaste` → `osascript` (macOS), `wl-paste --no-newline` (Wayland, falling back to `xclip` / WSL `powershell.exe` on connection error), or `xclip` (X11) for `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/bmp`, and `image/tiff` up to **10 MiB** (non-LLM formats fall back to staged disk attachments).
 - **Keyboard Copy:** `y` (`MANAGE · GREIN`) or `/:copy` (`:copy`) copies the latest assistant reply or PTY screen; `/:copy code` copies the last fenced code block; `/:copy all` copies the full transcript; `Alt+Z` / `Ctrl+G z` / `:zoom` (`/:zoom`) hides the sidebar (`copy zoom`) for distraction-free copying.
 
 ---
@@ -245,7 +246,7 @@ Mouse events are handled when no modal is open (`ShowHelp` intercepts wheel scro
 
 ### Composer `/:<cmd>`, `/clear` & `:` Sidebar Palette
 
-In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus **`/clear`** as a shortcut for `/:clear`), while plain **`/<cmd>`** (`/help`, `/compact`, `/review`, `/cost`, etc.) passes cleanly straight to the ACP agent. In **`MANAGE`**, the Sidebar Command Palette uses **`:<cmd>`** (with a scrollable 5-row dropdown including built-in commands plus dynamic `:<provider>` sibling-spawn entries; `Tab` completes, `↑`/`Ctrl+P` and `↓`/`Ctrl+N` cycle, `Ctrl+U`/`Ctrl+W`/`Ctrl+A`/`Ctrl+E`/`Ctrl+V` edit, and `Esc`/`Ctrl+C` or `Backspace` on empty closes).
+In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus **`/clear`** as a shortcut for `/:clear`), while plain **`/<cmd>`** (`/help`, `/compact`, `/review`, `/cost`, etc.) passes cleanly straight to the ACP agent. In **`MANAGE`**, the Sidebar Command Palette uses **`:<cmd>`** (with a scrollable 5-row dropdown including built-in commands—such as `:mode`, `:model`, `:effort`—plus dynamic `:<provider>` sibling-spawn entries; `Tab` completes, `↑`/`Ctrl+P` and `↓`/`Ctrl+N` cycle, `Ctrl+U`/`Ctrl+W`/`Ctrl+A`/`Ctrl+E`/`Ctrl+V` edit, and `Esc`/`Ctrl+C` or `Backspace` on empty closes).
 
 | Composer (`/:<cmd>`) | `MANAGE` Palette & Aliases | Arguments & Effect |
 | :--- | :--- | :--- |
@@ -291,7 +292,13 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
   - Press `/` to open Smith-Waterman fuzzy filtering across keys, descriptions, section titles, and semantic keywords (e.g. `hide` matches `Alt+Z`/`z`).
   - While filtering: type to match, `Backspace`/`Ctrl+U`/`Ctrl+W` edit, `Enter` locks the filter, `↑`/`Ctrl+P`/`↓`/`Ctrl+N`/`PgUp`/`PgDn`/`Home`/`End` scroll, `Esc`/`Ctrl+C` clears filter.
   - When locked/unfiltered: `j`/`↓`/`k`/`↑`, `Ctrl+D`/`PgDn` (`+10`), `Ctrl+U`/`PgUp` (`-10`), `Ctrl+F` (`+20`), `Ctrl+B` (`-20`), `g`/`Home`, `G`/`End`, mouse wheel (`±3`); `Esc` clears non-empty filter or closes; `q`/`?`/`Enter`/`Ctrl+C` closes.
-- **Confirmation Modals (Permission, Delete Thread, Delete Worktree, Standalone Quit Confirm):**
+- **Permission Approval Modal (with `(1/N)` queue badge & `PolicyGate`):**
+  - `y`: Allow once (`allow_once`).
+  - `a`: Allow always / session (`allow_always`).
+  - `t`: Allow for this thread (`always_thread`).
+  - `n` / `Esc` / `Ctrl+C`: Deny (`reject_once`).
+  - `↑`/`k` and `↓`/`j` + `Enter` (or `1`–`9`): Highlight and submit an explicit ACP permission option.
+- **Other Confirmation Modals (Delete Thread, Delete Worktree, Standalone Quit Confirm):**
   - `y` / `Y`: Approve / Confirm.
   - `n` / `N` / `Esc` / `Ctrl+C`: Deny / Cancel.
 - **Tabbed `Themes | Colors | Settings` Modal (`:theme`, `:colors`, `:settings` / `/:theme`, `/:colors`, `/:settings`):**
@@ -299,7 +306,7 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
   - **`Themes` Tab:** `↑`/`k`, `↓`/`j`, `Home`, `End` live-preview each of the 16 presets with 5-dot swatches and tone tags (`dark` / `light` / `term`); `Enter` saves preset and clears per-slot overrides (confirming the already-saved preset preserves existing overrides); `Esc` / `q` / `Ctrl+C` reverts to previous preset and overrides.
   - **`Colors` Tab:** `↑`/`k`, `↓`/`j` navigate all 31 `THEME_COLOR_FIELDS` tokens (including `table_border`, `table_header`, `heading`, `user_text`, `inline_code`, `code_comment`); `Space` / `c` cycles quick color swatches; `Enter` opens inline color editing (`#rrggbb`, `#rgb`, named ANSI, or `indexed(n)`) with `Ctrl+V` and bracketed paste support, `Enter` to save via `PreferencesPort::save_theme_color_override`, and `Esc` to cancel; `r` / `Backspace` resets the selected token override to its preset default.
   - **`Settings` Tab:** `↑`/`k`, `↓`/`j` select settings (`Home`/`End` jump top/bottom); `Enter` / `Space` (or mouse click) toggles or cycles and persists immediately in `grein.db`:
-    - General & Keymap: `Composer autocomplete`, `Sidebar width mode`, `Sidebar overflow marquee`, **`Keymap profile`** (`Auto (<OS>)` / `macOS` / `Linux`), **`[ ] Interactive zsh for ! commands`**, and `Default agent provider` (when >1 provider is available).
+    - General & Keymap: `Composer autocomplete`, `Sidebar width mode`, `Sidebar overflow marquee`, **`Keymap profile`** (`Auto (<OS>)` / `macOS` / `Linux`), **`Tool approvals`** (`Safe defaults` / `Ask always` / `Auto-approve all`, overlaid with optional `~/.config/grein/policy.toml` & `.grein/policy.toml`), **`[ ] Interactive zsh for ! commands`**, and `Default agent provider` (when >1 provider is available).
     - **Footer (`9` `[x]` checkboxes):** `Compact hints` (`[x]`), `Git branch` (`[x]`), `Provider` (`[x]`), `Mode` (`[x]`), `Model` (`[x]`), `Effort` (`[x]`), `Context usage` (`[x]`), `Subagents` (`[x]`), `Hide 0 subagents` (`[ ]`).
     - **Transcript Header (`3` `[x]` checkboxes):** `Project / repo` (`[x]`), `Git branch` (`[ ]`), `Model / mode` (`[ ]`).
     - `Esc` / `q` / `Ctrl+C` closes the modal.
