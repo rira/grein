@@ -204,7 +204,9 @@ for raw in sys.stdin:
 "#,
         capture = serde_json::to_string(&capture_path.to_string_lossy().into_owned()).unwrap()
     );
-    write_executable_script(dir, "policy_mock_acp.py", &script)
+    let py_path = write_executable_script(dir, "policy_mock_acp.py", &script);
+    let wrapper = format!("#!/bin/sh\nexec python3 '{}' \"$@\"\n", py_path.display());
+    write_executable_script(dir, "policy_mock_acp.sh", &wrapper)
 }
 
 #[tokio::test]
