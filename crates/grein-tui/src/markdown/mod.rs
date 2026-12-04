@@ -253,6 +253,7 @@ fn render_markdown_internal(
                             user_prompt,
                             user_text_style,
                             theme.inline_code,
+                            theme.accent,
                             arrow_color,
                         ));
                     }
@@ -280,6 +281,7 @@ fn render_markdown_internal(
                         line,
                         user_text_style,
                         theme.inline_code,
+                        theme.accent,
                         arrow_color,
                     ));
                     push_plain(&mut out, Line::from(spans));
@@ -336,6 +338,7 @@ fn render_markdown_internal(
                 heading_text,
                 heading_style,
                 theme.inline_code,
+                theme.accent,
                 arrow_color,
             );
             let rendered_line = Line::from(if spans.is_empty() {
@@ -372,6 +375,7 @@ fn render_markdown_internal(
                 quote,
                 quote_base,
                 theme.inline_code,
+                theme.accent,
                 arrow_color,
             ));
             push_with_pending_accent(
@@ -390,6 +394,7 @@ fn render_markdown_internal(
                 item,
                 base_style,
                 theme.inline_code,
+                theme.accent,
                 arrow_color,
             ));
             push_with_pending_accent(
@@ -408,6 +413,7 @@ fn render_markdown_internal(
                     line,
                     base_style,
                     theme.inline_code,
+                    theme.accent,
                     arrow_color,
                 )),
                 false,
@@ -519,4 +525,36 @@ pub(crate) fn is_horizontal_rule(trimmed: &str) -> bool {
         }
     }
     count >= 3
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_render_markdown_renders_links_with_theme_accent_and_underline() {
+        let palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
+        let md = "- Check [README.md](file:///home/richard/projects/grein/README.md)\n- Keep `[a](b)` and [array]";
+        let lines = render_markdown_lines_with_width_and_theme(md, 80, &palette);
+        let first_text: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        let second_text: String = lines[1].spans.iter().map(|s| s.content.as_ref()).collect();
+
+        assert_eq!(first_text, "• Check README.md");
+        assert!(!first_text.contains("file://"));
+        let link_span = lines[0]
+            .spans
+            .iter()
+            .find(|s| s.content == "README.md")
+            .expect("themed link span missing");
+        assert_eq!(link_span.style.fg, Some(palette.accent));
+        assert!(link_span.style.add_modifier.contains(Modifier::UNDERLINED));
+
+        assert_eq!(second_text, "• Keep [a](b) and [array]");
+        let code_span = lines[1]
+            .spans
+            .iter()
+            .find(|s| s.content == "[a](b)")
+            .expect("backtick link literal span missing");
+        assert_eq!(code_span.style.fg, Some(palette.inline_code));
+    }
 }

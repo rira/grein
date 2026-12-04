@@ -913,3 +913,27 @@ fn test_code_fence_ansi_fence_and_shell_execution_never_trigger_list_hanging_ind
         "unexpected Option 1 blank line inside shell output: {texts:?}"
     );
 }
+
+#[test]
+fn test_assistant_markdown_leading_blank_lines_do_not_orphan_star() {
+    let mut tr = ThreadTranscript::new();
+    tr.append_assistant_chunk("\n\nLocal inspection finished:");
+    let rendered = tr.render_lines(80);
+    let texts = lines_text(&rendered);
+    assert_eq!(texts, vec!["✦ Local inspection finished:"]);
+    assert_eq!(rendered[0].spans[0].content, "✦ ");
+    assert_eq!(rendered[0].spans[0].style.fg, Some(Color::Cyan));
+    assert!(rendered[0].spans[0]
+        .style
+        .add_modifier
+        .contains(Modifier::BOLD));
+
+    let mut ws_bullets = ThreadTranscript::new();
+    ws_bullets.append_assistant_chunk("  \n\n- first bullet\n- second bullet");
+    let bullet_texts = lines_text(&ws_bullets.render_lines(80));
+    assert_eq!(bullet_texts, vec!["✦ • first bullet", "• second bullet"]);
+
+    let mut only_ws = ThreadTranscript::new();
+    only_ws.append_assistant_chunk("\n\n   \n");
+    assert_eq!(lines_text(&only_ws.render_lines(80)), vec!["✦"]);
+}

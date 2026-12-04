@@ -347,7 +347,7 @@ pub fn wrap_tagged_lines_with_meta(
 
         if is_list_item {
             if let Some(prev_rows) = prev_list_item_rows {
-                if prev_rows > 1 || cur_rows > 1 {
+                if prev_rows >= 3 || cur_rows >= 3 {
                     wrapped_lines.push(Line::raw(""));
                     wrapped_meta.push(LineMeta::default());
                 }
@@ -772,7 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn test_wrap_bullet_adaptive_spacing_option_1() {
+    fn test_wrap_bullet_adaptive_spacing_option_1a() {
         let short = vec![
             Line::raw("• one"),
             Line::raw("• two"),
@@ -781,53 +781,95 @@ mod tests {
         let (short_lines, _) = wrap_styled_lines_with_meta(short, 20);
         assert_eq!(plain(&short_lines), vec!["• one", "• two", "1. three"]);
 
-        let multi_then_short = vec![
+        // 2-line wrapped bullets retain hanging indent and stay tight together (0 blank rows)
+        let two_line_bullets = vec![
             Line::raw("• first item wraps here"),
+            Line::raw("• second item wraps too"),
+            Line::raw("• third"),
+        ];
+        let (two_lines, two_meta) = wrap_styled_lines_with_meta(two_line_bullets, 16);
+        assert_eq!(
+            plain(&two_lines),
+            vec![
+                "• first item",
+                "  wraps here",
+                "• second item",
+                "  wraps too",
+                "• third",
+            ]
+        );
+        assert_eq!(two_meta[1].hanging_indent_cols, 2);
+        assert_eq!(two_meta[3].hanging_indent_cols, 2);
+
+        // 3+ line prose bullets get a single blank row of breathing room
+        let three_then_short = vec![
+            Line::raw("• first item wraps into three rows"),
             Line::raw("• second"),
             Line::raw("• third"),
         ];
-        let (mts_lines, mts_meta) = wrap_styled_lines_with_meta(multi_then_short, 16);
+        let (tts_lines, tts_meta) = wrap_styled_lines_with_meta(three_then_short, 16);
         assert_eq!(
-            plain(&mts_lines),
-            vec!["• first item", "  wraps here", "", "• second", "• third"]
+            plain(&tts_lines),
+            vec![
+                "• first item",
+                "  wraps into",
+                "  three rows",
+                "",
+                "• second",
+                "• third",
+            ]
         );
-        assert_eq!(mts_meta[2], LineMeta::default());
+        assert_eq!(tts_meta[2].hanging_indent_cols, 2);
+        assert_eq!(tts_meta[3], LineMeta::default());
 
-        let short_then_multi = vec![
+        let short_then_three = vec![
             Line::raw("• first"),
-            Line::raw("• second item wraps here"),
+            Line::raw("• second item wraps into three rows"),
         ];
-        let (stm_lines, _) = wrap_styled_lines_with_meta(short_then_multi, 16);
+        let (stt_lines, _) = wrap_styled_lines_with_meta(short_then_three, 16);
         assert_eq!(
-            plain(&stm_lines),
-            vec!["• first", "", "• second item", "  wraps here"]
+            plain(&stt_lines),
+            vec![
+                "• first",
+                "",
+                "• second item",
+                "  wraps into",
+                "  three rows",
+            ]
         );
 
         let already_spaced = vec![
-            Line::raw("• first item wraps here"),
+            Line::raw("• first item wraps into three rows"),
             Line::raw(""),
-            Line::raw("• second item wraps here"),
+            Line::raw("• second item wraps into three rows"),
         ];
         let (spaced_lines, _) = wrap_styled_lines_with_meta(already_spaced, 16);
         assert_eq!(
             plain(&spaced_lines),
             vec![
                 "• first item",
-                "  wraps here",
+                "  wraps into",
+                "  three rows",
                 "",
                 "• second item",
-                "  wraps here",
+                "  wraps into",
+                "  three rows",
             ]
         );
 
         let bullet_then_prose = vec![
-            Line::raw("• first item wraps here"),
+            Line::raw("• first item wraps into three rows"),
             Line::raw("Plain paragraph"),
         ];
         let (btp_lines, _) = wrap_styled_lines_with_meta(bullet_then_prose, 16);
         assert_eq!(
             plain(&btp_lines),
-            vec!["• first item", "  wraps here", "Plain paragraph"]
+            vec![
+                "• first item",
+                "  wraps into",
+                "  three rows",
+                "Plain paragraph",
+            ]
         );
     }
 

@@ -161,6 +161,10 @@ fn starts_with_standalone_block(content: &str, body: &[WrappableLine]) -> bool {
     starts_with_code_fence(content) || starts_with_table_or_hr(content, body)
 }
 
+fn is_blank_wrappable_line(w: &WrappableLine) -> bool {
+    w.line.spans.iter().all(|s| s.content.trim().is_empty())
+}
+
 fn push_plain_lines(out: &mut Vec<WrappableLine>, lines: Vec<Line<'static>>) {
     out.extend(lines.into_iter().map(|line| WrappableLine {
         line,
@@ -234,9 +238,13 @@ pub(super) fn render_block_with_theme_tagged(
             let accent_style = Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD);
-            let body = crate::markdown::render_markdown_tagged_with_width_and_theme(
-                content, width, theme,
-            );
+            let body: Vec<WrappableLine> =
+                crate::markdown::render_markdown_tagged_with_width_and_theme(
+                    content, width, theme,
+                )
+                .into_iter()
+                .skip_while(is_blank_wrappable_line)
+                .collect();
             if content.trim().is_empty() || body.is_empty() {
                 out.push(WrappableLine {
                     line: Line::from(Span::styled("✦", accent_style)),
@@ -864,12 +872,7 @@ mod tests {
 
         assert_eq!(
             plain(&wrapped),
-            vec![
-                "✦ • alpha beta",
-                "    gamma delta",
-                "",
-                "• second item",
-            ]
+            vec!["✦ • alpha beta", "    gamma delta", "• second item"]
         );
         assert_eq!(
             meta,
@@ -884,7 +887,6 @@ mod tests {
                     joined_by_space: true,
                     hanging_indent_cols: 4,
                 },
-                LineMeta::default(),
                 LineMeta {
                     soft_wrapped: false,
                     joined_by_space: false,
@@ -896,5 +898,21 @@ mod tests {
             extract_lines_selection(&wrapped, &meta, (0, 0), (1, 18)),
             "✦ • alpha beta gamma delta"
         );
+
+        let mut tr3 = ThreadTranscript::new();
+        tr3.append_assistant_chunk("- alpha beta gamma delta epsilon zeta\n- second item");
+        let raw3 = tr3.render_tagged_lines_with_theme(18, &palette);
+        let (wrapped3, meta3) = wrap_tagged_lines_with_meta(raw3, 18);
+        assert_eq!(
+            plain(&wrapped3),
+            vec![
+                "✦ • alpha beta",
+                "    gamma delta",
+                "    epsilon zeta",
+                "",
+                "• second item",
+            ]
+        );
+        assert_eq!(meta3[3], LineMeta::default());
     }
 }

@@ -4,17 +4,31 @@ use ratatui::text::Span;
 use super::wrap::{push_merged_char, push_merged_span};
 
 pub fn parse_inline_spans(text: &str) -> Vec<Span<'static>> {
-    parse_inline_spans_with_theme_and_arrow(text, Style::default(), Color::Yellow, None)
+    parse_inline_spans_with_theme_and_arrow(
+        text,
+        Style::default(),
+        Color::Yellow,
+        Color::Cyan,
+        None,
+    )
 }
 
 pub(crate) fn parse_inline_spans_with_theme_and_arrow(
     text: &str,
     base: Style,
     inline_code_color: Color,
+    link_color: Color,
     arrow_color: Option<Color>,
 ) -> Vec<Span<'static>> {
     let mut out = Vec::new();
-    parse_inline_into(text, base, inline_code_color, arrow_color, &mut out);
+    parse_inline_into(
+        text,
+        base,
+        inline_code_color,
+        link_color,
+        arrow_color,
+        &mut out,
+    );
     out
 }
 
@@ -44,6 +58,7 @@ fn parse_inline_into(
     text: &str,
     base: Style,
     inline_code_color: Color,
+    link_color: Color,
     arrow_color: Option<Color>,
     out: &mut Vec<Span<'static>>,
 ) {
@@ -57,7 +72,7 @@ fn parse_inline_into(
         match ch {
             '\\' => {
                 if let Some(escaped) = text[next_i..].chars().next() {
-                    if matches!(escaped, '*' | '_' | '`' | '\\' | '|' | '~') {
+                    if matches!(escaped, '*' | '_' | '`' | '\\' | '|' | '~' | '[' | ']') {
                         push_merged_span(out, &text[plain_start..i], base);
                         push_merged_char(out, escaped, base);
                         i = next_i + escaped.len_utf8();
@@ -92,6 +107,41 @@ fn parse_inline_into(
                 let run = text[i..].bytes().take_while(|&b| b == b'`').count();
                 i += run;
             }
+            '!' => {
+                if text[next_i..].starts_with('[') {
+                    if let Some((label_end, next_pos)) = parse_markdown_link(text, next_i, true) {
+                        push_merged_span(out, &text[plain_start..i], base);
+                        let alt = text[next_i + 1..label_end].trim();
+                        if alt.is_empty() {
+                            push_merged_span(out, "[img]", base);
+                        } else {
+                            push_merged_span(out, &format!("[img: {alt}]"), base);
+                        }
+                        i = next_pos;
+                        plain_start = i;
+                        continue;
+                    }
+                }
+                i = next_i;
+            }
+            '[' => {
+                if let Some((label_end, next_pos)) = parse_markdown_link(text, i, false) {
+                    push_merged_span(out, &text[plain_start..i], base);
+                    let link_style = base.fg(link_color).add_modifier(Modifier::UNDERLINED);
+                    parse_inline_into(
+                        &text[i + 1..label_end],
+                        link_style,
+                        inline_code_color,
+                        link_color,
+                        arrow_color,
+                        out,
+                    );
+                    i = next_pos;
+                    plain_start = i;
+                    continue;
+                }
+                i = next_i;
+            }
             '*' => {
                 if text[i..].starts_with("***") {
                     let rest = &text[i + 3..];
@@ -102,6 +152,7 @@ fn parse_inline_into(
                                 &rest[..rel_end],
                                 base.add_modifier(Modifier::BOLD | Modifier::ITALIC),
                                 inline_code_color,
+                                link_color,
                                 arrow_color,
                                 out,
                             );
@@ -121,6 +172,7 @@ fn parse_inline_into(
                                 &rest[..rel_end],
                                 base.add_modifier(Modifier::BOLD),
                                 inline_code_color,
+                                link_color,
                                 arrow_color,
                                 out,
                             );
@@ -142,6 +194,7 @@ fn parse_inline_into(
                             &rest[..rel_end],
                             base.add_modifier(Modifier::ITALIC),
                             inline_code_color,
+                            link_color,
                             arrow_color,
                             out,
                         );
@@ -166,6 +219,7 @@ fn parse_inline_into(
                             &rest[..rel_end],
                             base.add_modifier(Modifier::ITALIC),
                             inline_code_color,
+                            link_color,
                             arrow_color,
                             out,
                         );
@@ -186,6 +240,7 @@ fn parse_inline_into(
                                 &rest[..rel_end],
                                 base.add_modifier(Modifier::CROSSED_OUT),
                                 inline_code_color,
+                                link_color,
                                 arrow_color,
                                 out,
                             );
@@ -243,12 +298,110 @@ fn skip_backtick_span(text: &str, tick_pos: usize) -> Option<usize> {
     find_closing_backtick_run(text, tick_pos).map(|(_, _, next_pos)| next_pos)
 }
 
+fn parse_markdown_link(
+    text: &str,
+    open_bracket: usize,
+    allow_empty_label: bool,
+) -> Option<(usize, usize)> {
+    if !text[open_bracket..].starts_with('[') {
+        return None;
+    }
+    let label_start = open_bracket + 1;
+    let mut j = label_start;
+    let mut bracket_depth = 0usize;
+    let mut label_end = None;
+
+    while j < text.len() {
+        let ch = text[j..].chars().next().unwrap();
+        match ch {
+            '\n' | '\r' => return None,
+            '\\' => {
+                let next_j = j + 1;
+                if let Some(escaped) = text[next_j..].chars().next() {
+                    if matches!(escaped, '*' | '_' | '`' | '\\' | '|' | '~' | '[' | ']') {
+                        j = next_j + escaped.len_utf8();
+                        continue;
+                    }
+                }
+                j = next_j;
+            }
+            '`' => {
+                let run = text[j..].bytes().take_while(|&b| b == b'`').count();
+                j = skip_backtick_span(text, j).unwrap_or(j + run);
+            }
+            '[' => {
+                bracket_depth += 1;
+                j += 1;
+            }
+            ']' => {
+                if bracket_depth == 0 {
+                    label_end = Some(j);
+                    break;
+                }
+                bracket_depth -= 1;
+                j += 1;
+            }
+            _ => {
+                j += ch.len_utf8();
+            }
+        }
+    }
+
+    let label_end = label_end?;
+    if !allow_empty_label && label_end == label_start {
+        return None;
+    }
+    if !text[label_end + 1..].starts_with('(') {
+        return None;
+    }
+
+    let url_start = label_end + 2;
+    let mut k = url_start;
+    let mut paren_depth = 0usize;
+    while k < text.len() {
+        let ch = text[k..].chars().next().unwrap();
+        if ch.is_whitespace() {
+            return None;
+        }
+        match ch {
+            '\\' => {
+                let next_k = k + 1;
+                if let Some(escaped) = text[next_k..].chars().next() {
+                    if matches!(escaped, '(' | ')' | '\\') {
+                        k = next_k + escaped.len_utf8();
+                        continue;
+                    }
+                }
+                k = next_k;
+            }
+            '(' => {
+                paren_depth += 1;
+                k += 1;
+            }
+            ')' => {
+                if paren_depth == 0 {
+                    if k == url_start {
+                        return None;
+                    }
+                    return Some((label_end, k + 1));
+                }
+                paren_depth -= 1;
+                k += 1;
+            }
+            _ => {
+                k += ch.len_utf8();
+            }
+        }
+    }
+    None
+}
+
 fn skip_escaped_or_backtick(text: &str, i: usize, ch: char) -> Option<usize> {
     match ch {
         '\\' => {
             let next_i = i + 1;
             if let Some(escaped) = text[next_i..].chars().next() {
-                if matches!(escaped, '*' | '_' | '`' | '\\' | '|' | '~') {
+                if matches!(escaped, '*' | '_' | '`' | '\\' | '|' | '~' | '[' | ']') {
                     return Some(next_i + escaped.len_utf8());
                 }
             }
@@ -258,6 +411,10 @@ fn skip_escaped_or_backtick(text: &str, i: usize, ch: char) -> Option<usize> {
             let run = text[i..].bytes().take_while(|&b| b == b'`').count();
             Some(skip_backtick_span(text, i).unwrap_or(i + run))
         }
+        '!' if text[i + 1..].starts_with('[') => {
+            parse_markdown_link(text, i + 1, true).map(|(_, next_pos)| next_pos)
+        }
+        '[' => parse_markdown_link(text, i, false).map(|(_, next_pos)| next_pos),
         _ => None,
     }
 }
@@ -368,4 +525,78 @@ pub(crate) fn find_closing_tilde_run(rest: &str) -> Option<usize> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn joined(spans: &[Span<'_>]) -> String {
+        spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn test_markdown_inline_links_and_image_rendering() {
+        let spans = parse_inline_spans(
+            "See [README.md](file:///home/richard/projects/grein/README.md) for details.",
+        );
+        assert_eq!(joined(&spans), "See README.md for details.");
+        let link_span = spans
+            .iter()
+            .find(|s| s.content == "README.md")
+            .expect("link label span missing");
+        assert_eq!(link_span.style.fg, Some(Color::Cyan));
+        assert!(link_span.style.add_modifier.contains(Modifier::UNDERLINED));
+
+        let parens = parse_inline_spans("[Rust](https://en.wikipedia.org/wiki/Rust_(lang))");
+        assert_eq!(joined(&parens), "Rust");
+        assert!(parens[0].style.add_modifier.contains(Modifier::UNDERLINED));
+
+        let nested = parse_inline_spans(
+            "_wrap [**bold** `code` café 🚀](https://example.com/a_b_)_",
+        );
+        assert_eq!(joined(&nested), "wrap bold code café 🚀");
+        assert!(nested.iter().any(|s| {
+            s.content == "bold"
+                && s.style.fg == Some(Color::Cyan)
+                && s.style.add_modifier.contains(Modifier::BOLD)
+                && s.style.add_modifier.contains(Modifier::ITALIC)
+                && s.style.add_modifier.contains(Modifier::UNDERLINED)
+        }));
+        assert!(nested.iter().any(|s| {
+            s.content == "code"
+                && s.style.fg == Some(Color::Yellow)
+                && s.style.add_modifier.contains(Modifier::UNDERLINED)
+        }));
+
+        let img = parse_inline_spans("Pic: ![arch diagram](https://example.com/a.png) ![](x.png)");
+        assert_eq!(joined(&img), "Pic: [img: arch diagram] [img]");
+    }
+
+    #[test]
+    fn test_markdown_inline_links_preserve_backticks_arrays_and_malformed_text() {
+        let code = parse_inline_spans("Keep `[a](b)` literal and plain [array] too.");
+        assert_eq!(joined(&code), "Keep [a](b) literal and plain [array] too.");
+        assert!(code
+            .iter()
+            .any(|s| s.content == "[a](b)" && s.style.fg == Some(Color::Yellow)));
+
+        for raw in [
+            "[empty]()",
+            "[](https://example.com)",
+            "[space](https://example.com/a b)",
+            "[newline](https://example.com/a\nb)",
+            "[unclosed](https://example.com/a",
+            "[sep] (https://example.com)",
+        ] {
+            let spans = parse_inline_spans(raw);
+            assert_eq!(joined(&spans), raw, "expected literal fallback for {raw:?}");
+            assert!(
+                spans
+                    .iter()
+                    .all(|s| !s.style.add_modifier.contains(Modifier::UNDERLINED)),
+                "malformed link must not be underlined: {raw:?}"
+            );
+        }
+    }
 }
