@@ -163,6 +163,7 @@ impl EngineRuntime {
                 git_dirty,
                 custom_name: normalize_custom_name(thread.custom_name.as_deref()),
                 agent_provider: thread.agent_provider.clone(),
+                workspace_root: thread.workspace_root.clone(),
             });
         }
 

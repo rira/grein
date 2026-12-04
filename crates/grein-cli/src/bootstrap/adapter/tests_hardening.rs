@@ -316,6 +316,7 @@ async fn test_fork_thread_uuid_vs_title_heuristic_and_non_live_events() {
         git_dirty: 0,
         custom_name: None,
         agent_provider: None,
+        workspace_root: None,
     }];
     let port = EngineClientPort::new(engine);
 
@@ -485,6 +486,7 @@ async fn test_non_live_fallbacks_and_merge_truncation_and_target_resolution() {
         git_dirty: 0,
         custom_name: None,
         agent_provider: None,
+        workspace_root: None,
     }];
     let port = EngineClientPort::new(engine);
 
