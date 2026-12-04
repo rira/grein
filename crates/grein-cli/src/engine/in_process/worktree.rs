@@ -8,7 +8,9 @@ use grein_workspace::allocator::WorkspaceError;
 use grein_workspace::worktrees::DiscoveredWorktree;
 
 use super::super::types::{parse_typed_id, storage_err, EngineError};
-use super::workspace_roots::{is_non_git_prune_error, is_noop_prune_message};
+use super::workspace_roots::{
+    is_non_git_prune_error, is_noop_prune_message, read_shadow_primary_root_from_ancestors,
+};
 use super::{EngineRuntime, InProcessEngine};
 
 impl EngineRuntime {
@@ -76,17 +78,16 @@ impl EngineRuntime {
         toplevel: Option<&Path>,
         discovered: &[DiscoveredWorktree],
     ) -> Option<usize> {
-        if let Some(top) = toplevel {
-            if let Some(idx) = discovered.iter().position(|wt| wt.path == top) {
-                return Some(idx);
-            }
-        }
-        discovered
+        if let Some(idx) = discovered
             .iter()
             .enumerate()
             .filter(|(_, wt)| thread_dir.starts_with(&wt.path))
             .max_by_key(|(_, wt)| (wt.path.components().count(), wt.path.as_os_str().len()))
             .map(|(idx, _)| idx)
+        {
+            return Some(idx);
+        }
+        toplevel.and_then(|top| discovered.iter().position(|wt| wt.path == top))
     }
 }
 
@@ -211,7 +212,13 @@ impl InProcessEngine {
             for (tid_str, t_dir) in thread_dirs {
                 let toplevel = toplevel_cache
                     .entry(t_dir.clone())
-                    .or_insert_with(|| git_inspector.resolve_worktree_toplevel(&t_dir))
+                    .or_insert_with(|| {
+                        if read_shadow_primary_root_from_ancestors(&t_dir).is_some() {
+                            None
+                        } else {
+                            git_inspector.resolve_worktree_toplevel(&t_dir)
+                        }
+                    })
                     .as_deref();
                 if let Some(idx) =
                     EngineRuntime::longest_matching_worktree_index(&t_dir, toplevel, &discovered)
@@ -310,10 +317,15 @@ impl InProcessEngine {
                 )));
             }
 
-            let cur_toplevel = git_inspector.resolve_worktree_toplevel(&cur_cwd);
+            let cur_canon = std::fs::canonicalize(&cur_cwd).unwrap_or(cur_cwd);
+            let cur_toplevel = if read_shadow_primary_root_from_ancestors(&cur_canon).is_some() {
+                None
+            } else {
+                git_inspector.resolve_worktree_toplevel(&cur_canon)
+            };
             let changed = match cur_toplevel {
                 Some(top) => top != canonical_target,
-                None => std::fs::canonicalize(&cur_cwd).unwrap_or(cur_cwd) != canonical_target,
+                None => cur_canon != canonical_target,
             };
             Ok((canonical_target, changed))
         })
@@ -406,15 +418,26 @@ impl InProcessEngine {
                         "cannot remove primary repository worktree".to_string(),
                     ));
                 }
-                if !force
-                    && git_inspector
-                        .inspect_git_status(&canonical_target)
-                        .is_some_and(|st| st.dirty_count > 0)
-                {
-                    return Err(EngineError::InvalidParams(format!(
-                        "worktree {} has uncommitted changes; pass force=true to remove",
-                        canonical_target.display()
-                    )));
+                if !force {
+                    let is_shadow =
+                        read_shadow_primary_root_from_ancestors(&canonical_target).is_some();
+                    let dirty = if is_shadow {
+                        entry.dirty_count > 0 || {
+                            let preview = workspace_for_inspect.diff_preview(&canonical_target, 1);
+                            !preview.trim().is_empty() && !preview.contains("Clean working tree")
+                        }
+                    } else {
+                        entry.dirty_count > 0
+                            || git_inspector
+                                .inspect_git_status(&canonical_target)
+                                .is_some_and(|st| st.dirty_count > 0)
+                    };
+                    if dirty {
+                        return Err(EngineError::InvalidParams(format!(
+                            "worktree {} has uncommitted changes; pass force=true to remove",
+                            canonical_target.display()
+                        )));
+                    }
                 }
 
                 let mut attached = Vec::new();
@@ -432,7 +455,12 @@ impl InProcessEngine {
                     };
                     let raw_path = PathBuf::from(raw_cwd);
                     let canon_cwd = std::fs::canonicalize(&raw_path).unwrap_or(raw_path);
-                    let toplevel = git_inspector.resolve_worktree_toplevel(&canon_cwd);
+                    let toplevel = if read_shadow_primary_root_from_ancestors(&canon_cwd).is_some()
+                    {
+                        None
+                    } else {
+                        git_inspector.resolve_worktree_toplevel(&canon_cwd)
+                    };
                     let matched_idx = EngineRuntime::longest_matching_worktree_index(
                         &canon_cwd,
                         toplevel.as_deref(),
@@ -569,5 +597,209 @@ impl InProcessEngine {
         })
         .await
         .map_err(|e| EngineError::Transport(format!("prune_worktrees task panicked: {e}")))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::Arc;
+
+    use grein_core::storage::sqlite::SqliteStorage;
+    use grein_workspace::worktrees::DiscoveredWorktree;
+    use grein_workspace::RoutingWorkspaceIsolator;
+
+    use super::super::super::EngineError;
+    use super::super::{EngineDependencies, EngineRuntime, InProcessEngine};
+
+    fn init_git_repo(dir: &Path) -> PathBuf {
+        std::fs::create_dir_all(dir).expect("mkdir repo");
+        for args in [
+            vec!["init"],
+            vec!["config", "user.name", "Grein Test"],
+            vec!["config", "user.email", "test@grein.dev"],
+        ] {
+            assert!(Command::new("git")
+                .args(&args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .expect("git")
+                .success());
+        }
+        std::fs::write(dir.join("README.md"), "hello\n").expect("write");
+        for args in [vec!["add", "."], vec!["commit", "-m", "init"]] {
+            assert!(Command::new("git")
+                .args(&args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .expect("git")
+                .success());
+        }
+        std::fs::canonicalize(dir).expect("canon repo")
+    }
+
+    #[test]
+    fn longest_matching_worktree_index_prefers_nested_shadow_over_outer_git_toplevel() {
+        let outer = PathBuf::from("/outer");
+        let nested_shadow = PathBuf::from("/outer/cache/shadows/ws/tid-1");
+        let discovered = vec![
+            DiscoveredWorktree {
+                repo_root: outer.clone(),
+                repo_name: "outer".to_string(),
+                path: outer.clone(),
+                branch: Some("main".to_string()),
+                head_short: None,
+                is_primary: true,
+                is_detached: false,
+                is_grein_managed: false,
+                dirty_count: 0,
+            },
+            DiscoveredWorktree {
+                repo_root: PathBuf::from("/plain"),
+                repo_name: "plain".to_string(),
+                path: nested_shadow.clone(),
+                branch: Some("shadow-tid-1".to_string()),
+                head_short: None,
+                is_primary: false,
+                is_detached: false,
+                is_grein_managed: true,
+                dirty_count: 0,
+            },
+        ];
+
+        let thread_dir = nested_shadow.join("subdir");
+        let idx = EngineRuntime::longest_matching_worktree_index(
+            &thread_dir,
+            Some(outer.as_path()),
+            &discovered,
+        );
+        assert_eq!(idx, Some(1));
+    }
+
+    #[tokio::test]
+    async fn remove_worktree_rejects_dirty_shadow_without_killing_session_or_mutating_cwd() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
+
+        let plain_ws = temp.path().join("plain-ws");
+        std::fs::create_dir_all(&plain_ws).expect("mkdir plain_ws");
+        std::fs::write(plain_ws.join("notes.txt"), "initial\n").expect("write notes");
+        let canon_plain = std::fs::canonicalize(&plain_ws).expect("canon plain");
+
+        let db_path = temp.path().join("dirty_shadow.db");
+        let storage = Arc::new(SqliteStorage::open(&db_path).expect("open sqlite"));
+        let mut deps = EngineDependencies::for_storage(storage, canon_plain.clone(), None);
+        deps.workspace = Arc::new(RoutingWorkspaceIsolator::new());
+        let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+
+        let term = engine
+            .create_terminal(None, None, Some(canon_plain.to_str().unwrap()), 24, 80)
+            .await
+            .expect("create terminal");
+        let shadow_str = engine
+            .ensure_thread_worktree(&term.thread_id)
+            .await
+            .expect("create shadow");
+        let shadow_path = PathBuf::from(&shadow_str);
+
+        let pid_before = engine
+            .runtime
+            .active_pty_sessions
+            .lock()
+            .expect("lock pty")
+            .get(&term.thread_id)
+            .expect("active pty")
+            .child_pid();
+
+        // Make shadow dirty.
+        std::fs::write(shadow_path.join("notes.txt"), "modified in shadow\n").expect("dirty");
+
+        let err = engine
+            .remove_worktree(&shadow_str, false)
+            .await
+            .expect_err("dirty shadow remove without force must fail");
+        assert!(
+            matches!(err, EngineError::InvalidParams(ref msg) if msg.contains("uncommitted changes")),
+            "expected dirty worktree InvalidParams error, got: {err:?}"
+        );
+        assert!(shadow_path.is_dir(), "dirty shadow directory must remain");
+
+        let tid = super::super::super::types::parse_typed_id(&term.thread_id).unwrap();
+        let row = engine
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .unwrap()
+            .expect("thread row");
+        assert_eq!(
+            row.cwd.as_deref(),
+            Some(shadow_str.as_str()),
+            "rejected remove_worktree must not mutate attached thread cwd"
+        );
+        let pid_after = engine
+            .runtime
+            .active_pty_sessions
+            .lock()
+            .expect("lock pty")
+            .get(&term.thread_id)
+            .expect("pty session must remain alive")
+            .child_pid();
+        assert_eq!(pid_before, pid_after, "PTY session must not be killed");
+
+        engine
+            .remove_worktree(&shadow_str, true)
+            .await
+            .expect("forced remove_worktree succeeds");
+        assert!(!shadow_path.exists());
+        let row_after = engine.runtime.storage.get_thread(&tid).unwrap().unwrap();
+        assert_eq!(
+            row_after.cwd.as_deref(),
+            Some(canon_plain.to_str().unwrap())
+        );
+    }
+
+    #[tokio::test]
+    async fn remove_worktree_allows_clean_nested_shadow_inside_dirty_outer_git_repo() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let outer_git = init_git_repo(&temp.path().join("outer-git"));
+        let nested_xdg = outer_git.join(".nested-xdg");
+        std::fs::create_dir_all(&nested_xdg).expect("mkdir nested_xdg");
+        let _xdg = crate::test_env::isolate_xdg(&nested_xdg).await;
+
+        let plain_ws = temp.path().join("plain-ws");
+        std::fs::create_dir_all(&plain_ws).expect("mkdir plain_ws");
+        std::fs::write(plain_ws.join("notes.txt"), "initial\n").expect("write notes");
+        let canon_plain = std::fs::canonicalize(&plain_ws).expect("canon plain");
+
+        let db_path = temp.path().join("clean_nested_shadow.db");
+        let storage = Arc::new(SqliteStorage::open(&db_path).expect("open sqlite"));
+        let mut deps = EngineDependencies::for_storage(storage, canon_plain.clone(), None);
+        deps.workspace = Arc::new(RoutingWorkspaceIsolator::new());
+        let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+
+        let root_tid = engine
+            .focus_or_create_workspace_root(&canon_plain)
+            .await
+            .expect("root");
+        let shadow_str = engine
+            .ensure_thread_worktree(&root_tid.0.to_string())
+            .await
+            .expect("create shadow");
+        let shadow_path = PathBuf::from(&shadow_str);
+        assert!(shadow_path.starts_with(&outer_git));
+
+        // Outer git repo is dirty, but the shadow workspace itself is clean.
+        std::fs::write(outer_git.join("README.md"), "dirty outer\n").expect("dirty outer");
+
+        engine
+            .remove_worktree(&shadow_str, false)
+            .await
+            .expect("clean nested shadow must remove without force even if outer git is dirty");
+        assert!(!shadow_path.exists());
     }
 }

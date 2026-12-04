@@ -34,6 +34,7 @@ pub struct EngineClientPort<E> {
     buffered_sync_errors: Arc<StdMutex<Vec<String>>>,
     pub(super) suppressed_sync_errors: Arc<StdMutex<Vec<(String, Instant)>>>,
     pub(super) initial_active_thread_id: StdMutex<Option<String>>,
+    pub(super) initial_cwd: StdMutex<Option<String>>,
 }
 
 impl<E> EngineClientPort<E> {
@@ -67,6 +68,7 @@ impl<E> EngineClientPort<E> {
             buffered_sync_errors: Arc::new(StdMutex::new(Vec::new())),
             suppressed_sync_errors: Arc::new(StdMutex::new(Vec::new())),
             initial_active_thread_id: StdMutex::new(None),
+            initial_cwd: StdMutex::new(None),
         }
     }
 
@@ -271,9 +273,10 @@ where
         } else {
             match self.initial_mode {
                 InitialSessionMode::Terminal => {
+                    let initial_cwd = self.get_initial_cwd();
                     let term = self
                         .client
-                        .create_terminal(None, None, None, 24, 80)
+                        .create_terminal(None, None, initial_cwd.as_deref(), 24, 80)
                         .await
                         .map_err(to_io)?;
                     let hydrated = HydratedThread {

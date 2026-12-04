@@ -8,7 +8,7 @@ use grein_acp::{
     AcpPermissionOption, AgentDriver, AgentDriverFactory, PermissionPolicyPort,
     StdioAgentDriverFactory, ToolInvocationRequest,
 };
-use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId};
+use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentConfigOption, AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo, AgentSlashCommand,
     ContextUsage, EngineStreamEvent, PlanEntry, PtyScreenSnapshot, SubagentSnapshot, ThreadMeta,
@@ -667,6 +667,14 @@ impl InProcessEngine {
 
     pub async fn focus_or_create_workspace_root(&self, cwd: &Path) -> Result<ThreadId, EngineError> {
         ThreadUseCasePort::focus_or_create_workspace_root(self, cwd).await
+    }
+
+    pub async fn focus_or_create_workspace_for_mode(
+        &self,
+        cwd: &Path,
+        kind: ThreadKind,
+    ) -> Result<ThreadId, EngineError> {
+        ThreadUseCasePort::focus_or_create_workspace_for_mode(self, cwd, kind).await
     }
 
     pub async fn server_info(

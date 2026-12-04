@@ -62,6 +62,19 @@ impl<E> EngineClientPort<E> {
             .ok()
             .and_then(|mut g| g.take())
     }
+
+    pub fn with_initial_cwd(self, cwd: Option<String>) -> Self {
+        if let Ok(mut guard) = self.initial_cwd.lock() {
+            *guard = cwd
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+        }
+        self
+    }
+
+    pub(super) fn get_initial_cwd(&self) -> Option<String> {
+        self.initial_cwd.lock().ok().and_then(|g| g.clone())
+    }
 }
 
 impl<E: GreinEngine> EngineClientPort<E> {

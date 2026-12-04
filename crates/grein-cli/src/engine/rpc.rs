@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use grein_core::model::ThreadKind;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -42,8 +43,9 @@ fn process_started_at() -> &'static str {
 
 async fn focus_workspace_route(
     engine: &dyn GreinEngine,
-    raw_cwd: &str,
+    params: &Value,
 ) -> Result<Value, EngineError> {
+    let raw_cwd = required_str(params, "cwd")?;
     let trimmed = raw_cwd.trim();
     if trimmed.is_empty() {
         return Err(EngineError::InvalidParams(
@@ -57,7 +59,21 @@ async fn focus_workspace_route(
             path.display()
         )));
     }
-    let tid = engine.focus_or_create_workspace_root(path).await?;
+    let tid = match optional_str(params, "kind")? {
+        None => engine.focus_or_create_workspace_root(path).await?,
+        Some(raw_kind) => {
+            let kind = match raw_kind.trim().to_ascii_lowercase().as_str() {
+                "agent" => ThreadKind::Agent,
+                "terminal" => ThreadKind::Terminal,
+                other => {
+                    return Err(EngineError::InvalidParams(format!(
+                        "invalid workspace focus kind `{other}`; expected `agent` or `terminal`"
+                    )));
+                }
+            };
+            engine.focus_or_create_workspace_for_mode(path, kind).await?
+        }
+    };
     Ok(json!({ "thread_id": tid }))
 }
 
@@ -118,8 +134,7 @@ async fn route(
             })
         }
         "session.focus_workspace" | "focus_workspace" => {
-            let cwd = required_str(params, "cwd")?;
-            focus_workspace_route(engine, cwd).await?
+            focus_workspace_route(engine, params).await?
         }
         "session.ensure_main_thread" => to_json(&engine.ensure_main_thread().await?)?,
         "session.send_turn" => {
@@ -457,6 +472,14 @@ mod tests {
             (
                 "session.switch_thread_worktree",
                 json!({"thread_id": main.thread_id, "target_path": 123}),
+            ),
+            (
+                "session.focus_workspace",
+                json!({"cwd": temp.path().to_str().unwrap(), "kind": 123}),
+            ),
+            (
+                "session.focus_workspace",
+                json!({"cwd": temp.path().to_str().unwrap(), "kind": "invalid_kind"}),
             ),
         ];
 

@@ -218,6 +218,14 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         self.focus_workspace(cwd).await
     }
 
+    async fn focus_or_create_workspace_for_mode(
+        &self,
+        cwd: &std::path::Path,
+        kind: grein_core::model::ThreadKind,
+    ) -> Result<grein_core::model::ThreadId, EngineError> {
+        self.focus_workspace_for_mode(cwd, kind).await
+    }
+
     async fn server_info(
         &self,
     ) -> Result<Option<grein_core::port::dto::ServerInfo>, EngineError> {

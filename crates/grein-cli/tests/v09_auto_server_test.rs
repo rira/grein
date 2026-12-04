@@ -465,3 +465,86 @@ fn test_cli_standalone_and_sandbox_help_smoke() {
         .success()
         .stdout(predicate::str::contains("standalone"));
 }
+
+#[tokio::test]
+async fn test_terminal_mode_initial_cwd_and_focus_workspace_kind_over_socket() {
+    use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode};
+    use grein_cli::engine::ThreadUseCasePort;
+    use grein_core::model::ThreadKind;
+    use grein_tui::engine_port::TuiEnginePort;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo_a = temp.path().join("daemon_repo_a");
+    let repo_b = temp.path().join("client_repo_b");
+    init_git_repo(&repo_a);
+    init_git_repo(&repo_b);
+    let canon_a = std::fs::canonicalize(&repo_a).expect("canon_a");
+    let canon_b = std::fs::canonicalize(&repo_b).expect("canon_b");
+
+    let storage = Arc::new(SqliteStorage::in_memory().expect("sqlite"));
+    let deps = EngineDependencies::for_storage(storage, canon_a.clone(), None);
+    let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
+
+    let sock_path = temp.path().join("term_cwd.sock");
+    let daemon =
+        spawn_restartable_daemon(sock_path.clone(), Arc::clone(&engine) as Arc<dyn GreinEngine>)
+            .await;
+
+    let client = Arc::new(
+        UnixSocketEngineClient::connect(&sock_path)
+            .await
+            .expect("connect"),
+    );
+    let prefs = Arc::new(grein_core::UserPrefsStore::in_memory().expect("prefs"));
+    let port = EngineClientPort::new_with_mode_and_prefs(
+        Arc::clone(&client),
+        InitialSessionMode::Terminal,
+        prefs,
+    )
+    .with_initial_cwd(Some(canon_b.to_string_lossy().into_owned()));
+
+    let hydrated = port.hydrate_session().await.expect("hydrate terminal");
+    assert_eq!(hydrated.threads.len(), 1);
+    let meta = client.thread_metadata().await.expect("meta");
+    assert_eq!(meta.len(), 1);
+    assert_eq!(meta[0].kind, ThreadKind::Terminal);
+    assert_eq!(meta[0].cwd.as_deref(), canon_b.to_str());
+    assert_eq!(meta[0].workspace_root.as_deref(), canon_b.to_str());
+
+    // Default focus_workspace must return existing Terminal root without injecting an Agent root.
+    let focused_b = client
+        .focus_workspace(&canon_b)
+        .await
+        .expect("focus repo_b");
+    assert_eq!(focused_b.0.to_string(), hydrated.active_thread_id);
+    assert_eq!(client.list_threads().await.expect("threads").len(), 1);
+
+    // focus_workspace with kind=terminal on repo_a creates a Terminal root in repo_a.
+    let focused_a_term = client
+        .focus_or_create_workspace_for_mode(&canon_a, ThreadKind::Terminal)
+        .await
+        .expect("focus repo_a terminal");
+    let meta_after_a = client.thread_metadata().await.expect("meta_after_a");
+    let row_a = meta_after_a
+        .iter()
+        .find(|m| m.thread_id == focused_a_term.0.to_string())
+        .expect("row_a");
+    assert_eq!(row_a.kind, ThreadKind::Terminal);
+    assert_eq!(row_a.workspace_root.as_deref(), canon_a.to_str());
+
+    // focus_workspace with kind=agent on repo_b creates an Agent root when requested explicitly.
+    let focused_b_agent = client
+        .focus_or_create_workspace_for_mode(&canon_b, ThreadKind::Agent)
+        .await
+        .expect("focus repo_b agent");
+    assert_ne!(focused_b_agent, focused_b);
+    let meta_after_b = client.thread_metadata().await.expect("meta_after_b");
+    let row_b = meta_after_b
+        .iter()
+        .find(|m| m.thread_id == focused_b_agent.0.to_string())
+        .expect("row_b");
+    assert_eq!(row_b.kind, ThreadKind::Agent);
+    assert_eq!(row_b.workspace_root.as_deref(), canon_b.to_str());
+
+    daemon.stop().await;
+}

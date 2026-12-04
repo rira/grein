@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use grein_core::model::ThreadId;
+use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ServerInfo,
     ThreadMeta, WorktreeEntry,
@@ -103,6 +103,13 @@ pub trait ThreadUseCasePort: Send + Sync {
         Err(EngineError::Protocol(
             "focus_or_create_workspace_root not supported".to_string(),
         ))
+    }
+    async fn focus_or_create_workspace_for_mode(
+        &self,
+        cwd: &Path,
+        _kind: ThreadKind,
+    ) -> Result<ThreadId, EngineError> {
+        self.focus_or_create_workspace_root(cwd).await
     }
     async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
         Ok(None)
@@ -398,6 +405,13 @@ impl<T: ThreadUseCasePort + ?Sized> ThreadUseCasePort for Arc<T> {
     }
     async fn focus_or_create_workspace_root(&self, cwd: &Path) -> Result<ThreadId, EngineError> {
         (**self).focus_or_create_workspace_root(cwd).await
+    }
+    async fn focus_or_create_workspace_for_mode(
+        &self,
+        cwd: &Path,
+        kind: ThreadKind,
+    ) -> Result<ThreadId, EngineError> {
+        (**self).focus_or_create_workspace_for_mode(cwd, kind).await
     }
     async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
         (**self).server_info().await

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use grein_core::model::ThreadId;
+use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ThreadMeta,
     WorktreeEntry,
@@ -268,11 +268,34 @@ impl UnixSocketEngineClient {
     }
 
     pub async fn focus_workspace(&self, cwd: &Path) -> Result<ThreadId, EngineError> {
+        self.focus_workspace_with_params(json!({ "cwd": cwd.to_string_lossy() }))
+            .await
+    }
+
+    pub async fn focus_workspace_for_mode(
+        &self,
+        cwd: &Path,
+        kind: ThreadKind,
+    ) -> Result<ThreadId, EngineError> {
+        let kind_str = match kind {
+            ThreadKind::Agent => "agent",
+            ThreadKind::Terminal => "terminal",
+            ThreadKind::Group => {
+                return Err(EngineError::InvalidParams(
+                    "cannot focus workspace root as a group thread".to_string(),
+                ));
+            }
+        };
+        self.focus_workspace_with_params(json!({
+            "cwd": cwd.to_string_lossy(),
+            "kind": kind_str,
+        }))
+        .await
+    }
+
+    async fn focus_workspace_with_params(&self, params: Value) -> Result<ThreadId, EngineError> {
         let value = self
-            .call_dedicated(
-                "session.focus_workspace",
-                json!({ "cwd": cwd.to_string_lossy() }),
-            )
+            .call_dedicated("session.focus_workspace", params)
             .await?;
         let raw = value
             .get("thread_id")

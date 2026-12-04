@@ -39,7 +39,7 @@ pub(super) fn format_utc_timestamp_now() -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-fn read_shadow_primary_root_from_ancestors(path: &Path) -> Option<PathBuf> {
+pub(super) fn read_shadow_primary_root_from_ancestors(path: &Path) -> Option<PathBuf> {
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     for ancestor in canonical.ancestors() {
         let meta_path = ancestor.join(grein_workspace::shadow::SHADOW_META_FILE);
@@ -72,11 +72,11 @@ fn canonicalize_lossy(path: &Path) -> PathBuf {
 
 impl EngineRuntime {
     pub(super) fn resolve_canonical_workspace_root(&self, path: &Path) -> PathBuf {
-        if let Some(root) = self.git_inspector.resolve_primary_repo_root(path) {
-            return canonicalize_lossy(&root);
-        }
         if let Some(root) = read_shadow_primary_root_from_ancestors(path) {
             return root;
+        }
+        if let Some(root) = self.git_inspector.resolve_primary_repo_root(path) {
+            return canonicalize_lossy(&root);
         }
         canonicalize_lossy(path)
     }
@@ -316,10 +316,35 @@ pub(super) fn is_noop_prune_message(msg: &str) -> bool {
 }
 
 impl InProcessEngine {
+    fn try_migrate_legacy_for_anchor(&self, _anchor: &Path) {
+        // Integration hook for SessionRepository::migrate_legacy_workspace_for_cwd(anchor).
+    }
+
     pub(super) async fn focus_or_create_workspace_root_impl(
         &self,
         cwd: &Path,
     ) -> Result<ThreadId, EngineError> {
+        self.focus_or_create_workspace_inner(cwd, None).await
+    }
+
+    pub(super) async fn focus_or_create_workspace_for_mode_impl(
+        &self,
+        cwd: &Path,
+        kind: ThreadKind,
+    ) -> Result<ThreadId, EngineError> {
+        self.focus_or_create_workspace_inner(cwd, Some(kind)).await
+    }
+
+    async fn focus_or_create_workspace_inner(
+        &self,
+        cwd: &Path,
+        preferred_kind: Option<ThreadKind>,
+    ) -> Result<ThreadId, EngineError> {
+        if matches!(preferred_kind, Some(ThreadKind::Group)) {
+            return Err(EngineError::InvalidParams(
+                "cannot focus workspace root as a group thread".to_string(),
+            ));
+        }
         if !cwd.is_dir() {
             return Err(EngineError::InvalidParams(format!(
                 "workspace cwd does not exist or is not a directory: {}",
@@ -347,15 +372,37 @@ impl InProcessEngine {
                 EngineError::InvalidParams("workspace root is not valid UTF-8".to_string())
             })?;
 
+        self.try_migrate_legacy_for_anchor(&target_root);
+
         let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        if let Some(existing) = threads.iter().find(|t| {
-            t.parent_thread_id.is_none()
-                && t.kind == ThreadKind::Agent
-                && self
-                    .runtime
-                    .thread_matches_workspace_target(t, &canonical_cwd, &target_root)
-        }) {
-            return Ok(existing.id);
+        let find_matching_root = |kind: ThreadKind| {
+            threads.iter().find(|t| {
+                t.parent_thread_id.is_none()
+                    && t.kind == kind
+                    && self
+                        .runtime
+                        .thread_matches_workspace_target(t, &canonical_cwd, &target_root)
+            })
+        };
+        let existing = match preferred_kind {
+            None => find_matching_root(ThreadKind::Agent)
+                .or_else(|| find_matching_root(ThreadKind::Terminal)),
+            Some(ThreadKind::Agent) => find_matching_root(ThreadKind::Agent),
+            Some(ThreadKind::Terminal) => find_matching_root(ThreadKind::Terminal)
+                .or_else(|| find_matching_root(ThreadKind::Agent)),
+            Some(ThreadKind::Group) => None,
+        };
+        if let Some(found) = existing {
+            return Ok(found.id);
+        }
+
+        if preferred_kind == Some(ThreadKind::Terminal) {
+            let created = self
+                .create_terminal_impl(None, None, Some(&canonical_cwd_str), 24, 80)
+                .await?;
+            return super::super::types::parse_typed_id(&created.thread_id).ok_or_else(|| {
+                EngineError::Storage("created terminal thread id invalid".to_string())
+            });
         }
 
         let title = target_root
@@ -782,5 +829,127 @@ mod tests {
             }
         }
         assert_eq!(MinimalDefaultPort.server_info().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn nested_shadow_copy_inside_outer_git_repo_resolves_to_shadow_primary_root() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let outer_git = init_git_repo(&temp.path().join("outer-git"));
+        let nested_xdg = outer_git.join(".nested-xdg");
+        std::fs::create_dir_all(&nested_xdg).expect("mkdir nested_xdg");
+        let _xdg = crate::test_env::isolate_xdg(&nested_xdg).await;
+
+        let plain_ws = temp.path().join("plain-ws");
+        std::fs::create_dir_all(&plain_ws).expect("mkdir plain_ws");
+        std::fs::write(plain_ws.join("notes.txt"), "hello\n").expect("write notes");
+        let canon_plain = std::fs::canonicalize(&plain_ws).expect("canon plain");
+
+        let db_path = temp.path().join("nested_shadow.db");
+        let engine = hybrid_engine(&db_path, canon_plain.clone());
+        let root_tid = engine
+            .focus_or_create_workspace_root(&canon_plain)
+            .await
+            .expect("create plain root");
+        let shadow_path_str = engine
+            .ensure_thread_worktree(&root_tid.0.to_string())
+            .await
+            .expect("create nested shadow");
+        let shadow_path = PathBuf::from(&shadow_path_str);
+        assert!(
+            shadow_path.starts_with(&outer_git),
+            "test setup requires shadow {shadow_path_str} inside outer git {}",
+            outer_git.display()
+        );
+        let shadow_sub = shadow_path.join("nested-sub");
+        std::fs::create_dir_all(&shadow_sub).expect("mkdir shadow_sub");
+
+        assert_eq!(
+            engine.runtime.resolve_canonical_workspace_root(&shadow_path),
+            canon_plain
+        );
+        assert_eq!(
+            engine.runtime.resolve_canonical_workspace_root(&shadow_sub),
+            canon_plain
+        );
+        assert_eq!(
+            engine
+                .focus_or_create_workspace_root(&shadow_path)
+                .await
+                .expect("focus nested shadow"),
+            root_tid
+        );
+    }
+
+    #[tokio::test]
+    async fn focus_or_create_workspace_root_preserves_existing_terminal_root() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
+
+        let plain_a = temp.path().join("plain-a");
+        std::fs::create_dir_all(&plain_a).expect("mkdir plain_a");
+        let canon_a = std::fs::canonicalize(&plain_a).expect("canon_a");
+        let db_path = temp.path().join("term_preserve.db");
+
+        let engine = hybrid_engine(&db_path, canon_a.clone());
+        let term = engine
+            .create_terminal(None, None, Some(canon_a.to_str().unwrap()), 24, 80)
+            .await
+            .expect("create terminal");
+        let term_tid: ThreadId = parse_typed_id(&term.thread_id).unwrap();
+
+        let focused = engine
+            .focus_or_create_workspace_root(&canon_a)
+            .await
+            .expect("focus existing terminal root");
+        assert_eq!(focused, term_tid);
+        assert_eq!(
+            engine.list_threads().await.expect("list_threads").len(),
+            1,
+            "focusing a terminal-only workspace must not inject an unwanted Agent root"
+        );
+
+        let plain_b = temp.path().join("plain-b");
+        std::fs::create_dir_all(&plain_b).expect("mkdir plain_b");
+        let canon_b = std::fs::canonicalize(&plain_b).expect("canon_b");
+
+        assert_eq!(
+            engine
+                .focus_or_create_workspace_for_mode(&canon_a, grein_core::model::ThreadKind::Terminal)
+                .await
+                .expect("focus terminal mode on existing"),
+            term_tid
+        );
+
+        let term_b_tid = engine
+            .focus_or_create_workspace_for_mode(&canon_b, grein_core::model::ThreadKind::Terminal)
+            .await
+            .expect("create terminal root in plain_b");
+        assert_ne!(term_b_tid, term_tid);
+        let term_b_row = engine
+            .runtime
+            .storage
+            .get_thread(&term_b_tid)
+            .unwrap()
+            .unwrap();
+        assert_eq!(term_b_row.kind, grein_core::model::ThreadKind::Terminal);
+        assert_eq!(term_b_row.cwd.as_deref(), canon_b.to_str());
+
+        let agent_a_tid = engine
+            .focus_or_create_workspace_for_mode(&canon_a, grein_core::model::ThreadKind::Agent)
+            .await
+            .expect("explicit agent mode creates agent root");
+        assert_ne!(agent_a_tid, term_tid);
+        let agent_a_row = engine
+            .runtime
+            .storage
+            .get_thread(&agent_a_tid)
+            .unwrap()
+            .unwrap();
+        assert_eq!(agent_a_row.kind, grein_core::model::ThreadKind::Agent);
+
+        assert!(engine
+            .focus_or_create_workspace_for_mode(&canon_a, grein_core::model::ThreadKind::Group)
+            .await
+            .is_err());
     }
 }
