@@ -1,8 +1,8 @@
 class Grein < Formula
   desc "Terminal workspace for branching AI sessions, git worktrees, and shells"
   homepage "https://github.com/rira/grein"
-  url "https://github.com/rira/grein/archive/refs/tags/v0.8.0.tar.gz"
-  sha256 "8d472b679051c4d09322bab80561fbd27486f7fff133fcad09bf141a726f6b6d"
+  url "https://github.com/rira/grein/archive/refs/tags/v0.9.0.tar.gz"
+  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license "MIT"
 
   depends_on "rust" => :build
