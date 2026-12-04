@@ -7,6 +7,7 @@ mod help_modal;
 mod layout;
 mod modals;
 mod panes;
+mod permission_modal;
 mod settings_modal;
 mod sidebar;
 #[cfg(test)]
@@ -47,11 +48,11 @@ use group_pane::{format_agent_pane_title, render_group_pane};
 use help_modal::render_help_modal;
 use layout::{rounded_block, themed_border_style};
 use modals::{
-    render_config_picker_modal, render_permission_modal, render_quit_confirm_modal,
-    render_theme_picker_modal, render_thread_delete_modal, render_worktree_autocomplete_popup,
-    render_worktree_delete_modal,
+    render_config_picker_modal, render_quit_confirm_modal, render_theme_picker_modal,
+    render_thread_delete_modal, render_worktree_autocomplete_popup, render_worktree_delete_modal,
 };
 use panes::{recompute_search_for_render, render_terminal_pane, render_worktree_diff_pane};
+use permission_modal::render_permission_modal;
 use sidebar::{render_tree_view_inner, selected_tree_thread, TreeRenderResult};
 
 fn resolve_runtime_truecolor() -> bool {
@@ -568,7 +569,7 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
     let mut help_max_scroll = state.help_max_scroll;
     let mut settings_modal_hit_map = None;
     if let Some(ref perm) = state.pending_permission {
-        render_permission_modal(f, f.area(), perm, theme);
+        render_permission_modal(f, f.area(), perm, state.pending_permissions.len(), theme);
     } else if let Some(ref pending) = state.pending_worktree_delete {
         render_worktree_delete_modal(f, f.area(), pending, theme);
     } else if let Some(ref pending) = state.pending_thread_delete {

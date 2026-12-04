@@ -782,11 +782,17 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         TuiEngineEvent::PermissionRequested {
             request_id,
             description,
-            ..
+            thread_id,
+            tool_name,
+            options,
         } => {
             app.push_permission(PendingPermission {
                 request_id,
                 description,
+                thread_id,
+                tool_name,
+                options,
+                selected_idx: 0,
             });
         }
         TuiEngineEvent::ThreadStatusChanged { thread_id, status } => {

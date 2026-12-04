@@ -407,8 +407,18 @@ fn dispatch_action(
             request_id,
             approved,
         } => {
+            let payload = crate::engine_port::PermissionDecisionPayload::simple(
+                request_id, approved,
+            );
             tokio::spawn(async move {
-                if let Err(err) = engine.resolve_permission(&request_id, approved).await {
+                if let Err(err) = engine.resolve_permission_decision(payload).await {
+                    let _ = err_tx.send((None, err.to_string()));
+                }
+            });
+        }
+        AppAction::ResolvePermissionDecision(payload) => {
+            tokio::spawn(async move {
+                if let Err(err) = engine.resolve_permission_decision(payload).await {
                     let _ = err_tx.send((None, err.to_string()));
                 }
             });

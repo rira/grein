@@ -6,6 +6,7 @@ mod input;
 mod mouse;
 mod navigation;
 mod palette;
+mod permissions;
 mod pickers;
 mod settings_modal;
 #[cfg(test)]

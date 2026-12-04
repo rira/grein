@@ -8,6 +8,9 @@ use super::types::{App, FocusedPane};
 pub fn palette_command_specs() -> &'static [(&'static str, &'static str)] {
     &[
         ("agent", "Open agent picker or spawn sibling thread"),
+        ("mode", "Open mode picker or set agent mode"),
+        ("model", "Open model picker or set agent model"),
+        ("effort", "Open reasoning effort picker or set effort"),
         ("theme", "Open theme picker or set theme"),
         ("colors", "Customize theme color overrides"),
         ("color", "Customize theme color overrides"),

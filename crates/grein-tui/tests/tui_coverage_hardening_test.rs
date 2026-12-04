@@ -809,10 +809,10 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
         app.config_picker = None;
 
         // Permission
-        app.pending_permission = Some(PendingPermission {
-            request_id: "p1".to_string(),
-            description: "Run verification command?".to_string(),
-        });
+        app.pending_permission = Some(PendingPermission::simple(
+            "p1",
+            "Run verification command?",
+        ));
         let _ = render_to_string(&mut app, w, h);
         app.pending_permission = None;
 

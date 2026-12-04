@@ -1,6 +1,6 @@
 use crate::app::{
-    worktree_display_label, AppState, ConfigPickerModal, PendingPermission, PendingQuitConfirm,
-    PendingThreadDelete, PendingWorktreeDelete, WorktreeAutocompleteItem,
+    worktree_display_label, AppState, ConfigPickerModal, PendingQuitConfirm, PendingThreadDelete,
+    PendingWorktreeDelete, WorktreeAutocompleteItem,
 };
 use crate::theme::{ThemePalette, ThemePickerModal};
 use crate::ui::tree::compute_tree_scroll_offset;
@@ -187,54 +187,6 @@ pub(super) fn render_theme_picker_modal(
     state: &AppState,
 ) -> Option<SettingsModalHitMap> {
     render_settings_modal(f, area, picker, state)
-}
-
-pub(super) fn render_permission_modal(
-    f: &mut Frame,
-    area: Rect,
-    perm: &PendingPermission,
-    theme: &ThemePalette,
-) {
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    let popup_width = area.width.saturating_sub(8).clamp(20, 64).min(area.width);
-    let popup_height = 9u16.min(area.height.max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
-
-    f.render_widget(Clear, popup_area);
-    let mut popup_block = Block::default()
-        .title(" Permission Required ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(theme.warning)
-                .add_modifier(Modifier::BOLD),
-        );
-    if theme.panel_bg != Color::Reset {
-        popup_block = popup_block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
-    }
-    let popup_lines = vec![
-        Line::raw(""),
-        Line::from(Span::styled(
-            perm.description.clone(),
-            Style::default().fg(theme.text),
-        )),
-        Line::raw(""),
-        Line::from(Span::styled(
-            "[y] Allow  [n] Deny",
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        )),
-    ];
-    let popup_widget = Paragraph::new(popup_lines)
-        .block(popup_block)
-        .wrap(Wrap { trim: false });
-    f.render_widget(popup_widget, popup_area);
 }
 
 pub(super) fn render_worktree_delete_modal(

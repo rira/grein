@@ -458,6 +458,14 @@ impl App {
                     }
                 }
             }
+            if no_ctrl_alt
+                && !self.has_visible_completion()
+                && (key.code == KeyCode::BackTab || (key.code == KeyCode::Tab && shift))
+            {
+                self.cycle_active_thread_mode();
+                self.sync_focus_out();
+                return true;
+            }
             let handled = self.handle_key_composer(key);
             self.sync_focus_out();
             return handled;

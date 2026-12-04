@@ -557,17 +557,18 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     );
 
     // PendingPermission takes priority over PendingWorktreeDelete
-    app.push_permission(PendingPermission {
-        request_id: "perm-1".to_string(),
-        description: "Allow tool?".to_string(),
-    });
+    app.push_permission(PendingPermission::simple("perm-1", "Allow tool?"));
     app.handle_key_event(key(KeyCode::Char('y')));
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::ResolvePermission {
-            request_id: "perm-1".to_string(),
-            approved: true,
-        })
+        Some(AppAction::ResolvePermissionDecision(
+            grein_tui::engine_port::PermissionDecisionPayload::with_option(
+                "perm-1",
+                true,
+                None,
+                Some(grein_tui::engine_port::PermissionDecisionScope::Once),
+            )
+        ))
     );
     assert!(app.pending_worktree_delete.is_some());
 

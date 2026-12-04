@@ -7,9 +7,9 @@ use thiserror::Error;
 
 use crate::clipboard::{ChainedClipboardDriver, ClipboardPort};
 use crate::engine_port::{
-    AgentConfigChoice, AgentConfigOption, AgentProviderInfo, AgentSlashCommand, PlanEntry,
-    PreferencesPort, PtyScreenSnapshot, SubagentSnapshot, ThreadMeta, UserPreferencesSnapshot,
-    WorktreeEntry,
+    AgentConfigChoice, AgentConfigOption, AgentProviderInfo, AgentSlashCommand,
+    PermissionDecisionPayload, PlanEntry, PreferencesPort, PtyScreenSnapshot, SubagentSnapshot,
+    ThreadMeta, UserPreferencesSnapshot, WorktreeEntry,
 };
 use crate::keymap::Keymap;
 use crate::markdown::LineMeta;
@@ -209,11 +209,7 @@ pub struct ActiveToolActivity {
     pub started_at_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingPermission {
-    pub request_id: String,
-    pub description: String,
-}
+pub use super::permissions::PendingPermission;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SidebarView {
@@ -433,6 +429,7 @@ pub enum AppAction {
         request_id: String,
         approved: bool,
     },
+    ResolvePermissionDecision(PermissionDecisionPayload),
     OpenConfigPicker {
         thread_id: String,
         config_id: String,
@@ -746,6 +743,7 @@ pub struct App {
     pub default_agent_provider: Option<String>,
     pub keymap: Keymap,
     pub chrome_visibility: grein_core::ChromeVisibilityPrefs,
+    pub tool_approval_policy: String,
     pub keymap_profile: Option<String>,
     pub bang_interactive_shell: bool,
     pub sandbox_mode: bool,
@@ -871,6 +869,7 @@ impl Default for App {
             default_agent_provider: None,
             keymap: Keymap::default(),
             chrome_visibility: grein_core::ChromeVisibilityPrefs::default(),
+            tool_approval_policy: "safe".to_string(),
             keymap_profile: None,
             bang_interactive_shell: false,
             sandbox_mode: false,

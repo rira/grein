@@ -48,6 +48,14 @@ fn keymap_profile_label(profile: Option<&str>) -> String {
     }
 }
 
+fn tool_approval_policy_label(policy: &str) -> &'static str {
+    match grein_core::prefs::normalize_tool_approval_policy_lossy(policy) {
+        "ask" => "Ask always",
+        "auto" => "Auto-approve all",
+        _ => "Safe defaults",
+    }
+}
+
 pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
     let mut rows = vec![
         (
@@ -94,6 +102,11 @@ pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
     for &(label, tag, getter, _) in CHROME_TOGGLE_ROWS {
         rows.push((label, checkbox_value(getter(&app.chrome_visibility), tag)));
     }
+
+    rows.push((
+        "Tool approvals",
+        tool_approval_policy_label(&app.tool_approval_policy).to_string(),
+    ));
 
     if app.agent_providers.len() > 1 {
         let current = app
@@ -471,7 +484,23 @@ impl App {
                 let state_label = if enabled { "shown" } else { "hidden" };
                 self.status_notice = Some(format!("{tag} · {label}: {state_label}"));
             }
-            idx if idx == 5 + CHROME_TOGGLE_ROWS.len() && self.agent_providers.len() > 1 => {
+            idx if idx == 5 + CHROME_TOGGLE_ROWS.len() => {
+                let next = match grein_core::prefs::normalize_tool_approval_policy_lossy(
+                    &self.tool_approval_policy,
+                ) {
+                    "safe" => "ask",
+                    "ask" => "auto",
+                    _ => "safe",
+                };
+                self.tool_approval_policy = next.to_string();
+                self.pending_actions.push_back(AppAction::SaveUiPreference {
+                    key: "tool_approval_policy".to_string(),
+                    value: next.to_string(),
+                });
+                self.status_notice =
+                    Some(format!("Tool approvals: {}", tool_approval_policy_label(next)));
+            }
+            idx if idx == 6 + CHROME_TOGGLE_ROWS.len() && self.agent_providers.len() > 1 => {
                 let available: Vec<(String, String, bool)> = self
                     .agent_providers
                     .iter()

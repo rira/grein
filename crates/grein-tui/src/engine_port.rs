@@ -4,7 +4,8 @@ use tokio::sync::mpsc;
 
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentProviderInfo,
-    AgentSlashCommand, HydratedSession, HydratedThread, HydratedTurn, ImageAttachment, PlanEntry,
+    AgentSlashCommand, HydratedSession, HydratedThread, HydratedTurn, ImageAttachment,
+    PermissionDecisionPayload, PermissionDecisionScope, PermissionOption, PlanEntry,
     PlanEntryStatus, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
     SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadStatus, TuiEngineEvent,
     UserPreferencesSnapshot, WorktreeEntry,
@@ -35,6 +36,13 @@ pub trait TuiEnginePort: Send + Sync {
     async fn fork_thread(&self, thread_id: &str, anchor_id: &str) -> io::Result<String>;
     async fn merge_thread(&self, source_id: &str, target_id: &str) -> io::Result<()>;
     async fn resolve_permission(&self, request_id: &str, approved: bool) -> io::Result<()>;
+    async fn resolve_permission_decision(
+        &self,
+        payload: PermissionDecisionPayload,
+    ) -> io::Result<()> {
+        self.resolve_permission(&payload.request_id, payload.allow)
+            .await
+    }
     async fn subscribe_events(&self) -> io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>>;
 
     async fn fork_branch(

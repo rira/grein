@@ -75,10 +75,7 @@ fn test_render_writes_max_scroll_renders_popup_and_tree_status() {
     ));
     assert_eq!(app.active_transcript_scroll_offset(), expected_before - 1);
 
-    app.push_permission(PendingPermission {
-        request_id: "r1".to_string(),
-        description: "Allow shell execution?".to_string(),
-    });
+    app.push_permission(PendingPermission::simple("r1", "Allow shell execution?"));
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
 
     let buf = terminal.backend().buffer();
@@ -90,7 +87,7 @@ fn test_render_writes_max_scroll_renders_popup_and_tree_status() {
         screen.push('\n');
     }
     assert!(screen.contains("Permission Required"));
-    assert!(screen.contains("[y] Allow  [n] Deny"));
+    assert!(screen.contains("[y] Allow once · [a] Always · [t] Thread · [n] Deny"));
     assert!(!screen.contains("Blackboard"));
     assert!(screen.contains("●"));
     assert!(screen.contains("⚠"));
@@ -104,10 +101,10 @@ fn all_modals_render_without_panic_on_zero_sized_terminal() {
     type ModalCase = (&'static str, fn(&mut App));
     let cases: [ModalCase; 8] = [
         ("pending_permission", |app| {
-            app.pending_permission = Some(PendingPermission {
-                request_id: "req-1".to_string(),
-                description: "Allow tool execution?".to_string(),
-            });
+            app.pending_permission = Some(PendingPermission::simple(
+                "req-1",
+                "Allow tool execution?",
+            ));
         }),
         ("show_help_modal", |app| {
             app.show_help_modal = true;

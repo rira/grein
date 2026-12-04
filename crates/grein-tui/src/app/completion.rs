@@ -139,6 +139,15 @@ impl App {
         }
     }
 
+    pub(crate) fn has_visible_completion(&self) -> bool {
+        self.worktree_autocomplete_open
+            || self
+                .composer_completion
+                .as_ref()
+                .and_then(|c| c.active())
+                .is_some()
+    }
+
     pub fn sync_composer_completion(&mut self) {
         if !self.composer_autocomplete_enabled
             || self.composer_completion_dismissed

@@ -900,7 +900,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     let popup_screen = render_to_string(&terminal);
     assert!(popup_screen.contains("Permission Required"));
     assert!(popup_screen.contains("Run tool echo ok?"));
-    assert!(popup_screen.contains("[y] Allow  [n] Deny"));
+    assert!(popup_screen.contains("[y] Allow once · [a] Always · [t] Thread · [n] Deny"));
 
     handle_event(
         &mut app,
@@ -909,10 +909,14 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     .unwrap();
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::ResolvePermission {
-            request_id: "perm-a".to_string(),
-            approved: true,
-        })
+        Some(AppAction::ResolvePermissionDecision(
+            grein_tui::engine_port::PermissionDecisionPayload::with_option(
+                "perm-a",
+                true,
+                None,
+                Some(grein_tui::engine_port::PermissionDecisionScope::Once),
+            )
+        ))
     );
     assert!(app.pending_permission.is_none());
 
@@ -933,10 +937,14 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     .unwrap();
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::ResolvePermission {
-            request_id: "perm-b".to_string(),
-            approved: false,
-        })
+        Some(AppAction::ResolvePermissionDecision(
+            grein_tui::engine_port::PermissionDecisionPayload::with_option(
+                "perm-b",
+                false,
+                None,
+                Some(grein_tui::engine_port::PermissionDecisionScope::Once),
+            )
+        ))
     );
     assert!(app.pending_permission.is_none());
 

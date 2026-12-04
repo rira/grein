@@ -666,10 +666,7 @@ fn test_super_hyper_meta_modifiers_never_alias_shift_or_plain_arrows() {
     assert_eq!(app.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.worktree_selected_idx, 0);
 
-    app.push_permission(PendingPermission {
-        request_id: "perm-1".to_string(),
-        description: "Test".to_string(),
-    });
+    app.push_permission(PendingPermission::simple("perm-1", "Test"));
     assert!(!app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::SUPER)));
     assert!(app.pending_permission.is_some());
     assert!(app.pending_actions.is_empty());

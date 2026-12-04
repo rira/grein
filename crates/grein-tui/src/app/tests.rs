@@ -479,14 +479,8 @@ fn test_composer_command_parsing_and_root_join_guard() {
 #[test]
 fn test_permission_modal_intercepts_keys_and_queues_multiple() {
     let mut app = App::default();
-    app.push_permission(PendingPermission {
-        request_id: "req-1".to_string(),
-        description: "Run git status".to_string(),
-    });
-    app.push_permission(PendingPermission {
-        request_id: "req-2".to_string(),
-        description: "Write file".to_string(),
-    });
+    app.push_permission(PendingPermission::simple("req-1", "Run git status"));
+    app.push_permission(PendingPermission::simple("req-2", "Write file"));
 
     app.handle_key_event(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
     assert_eq!(app.composer_input(), "");
@@ -495,10 +489,14 @@ fn test_permission_modal_intercepts_keys_and_queues_multiple() {
     app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::ResolvePermission {
-            request_id: "req-1".to_string(),
-            approved: true,
-        })
+        Some(AppAction::ResolvePermissionDecision(
+            crate::engine_port::PermissionDecisionPayload::with_option(
+                "req-1",
+                true,
+                None,
+                Some(crate::engine_port::PermissionDecisionScope::Once),
+            )
+        ))
     );
     assert_eq!(
         app.pending_permission.as_ref().map(|p| p.request_id.as_str()),
@@ -508,10 +506,14 @@ fn test_permission_modal_intercepts_keys_and_queues_multiple() {
     app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::ResolvePermission {
-            request_id: "req-2".to_string(),
-            approved: false,
-        })
+        Some(AppAction::ResolvePermissionDecision(
+            crate::engine_port::PermissionDecisionPayload::with_option(
+                "req-2",
+                false,
+                None,
+                Some(crate::engine_port::PermissionDecisionScope::Once),
+            )
+        ))
     );
     assert!(app.pending_permission.is_none());
 }

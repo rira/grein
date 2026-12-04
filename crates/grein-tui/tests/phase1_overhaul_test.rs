@@ -120,7 +120,7 @@ fn test_composer_multiline_up_down_preserves_desired_column_and_respects_autocom
     assert!(wrapped_app.handle_key_event(key(KeyCode::Down)));
     assert!(wrapped_app.cursor_position >= before_pos.saturating_sub(5));
 
-    // 3. Shift+Tab (BackTab) is completely unbound in Composer when autocomplete closed,
+    // 3. Shift+Tab (BackTab) cycles mode in Composer when autocomplete is closed,
     //    and cycles backwards when /worktree autocomplete is open.
     let mut ac_app = App::new();
     ac_app.worktrees = vec![WorktreeEntry {
@@ -135,7 +135,11 @@ fn test_composer_multiline_up_down_preserves_desired_column_and_respects_autocom
         dirty_count: 0,
         attached_thread_ids: Vec::new(),
     }];
-    assert!(!ac_app.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
+    assert!(ac_app.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
+    assert!(ac_app
+        .status_notice
+        .as_deref()
+        .is_some_and(|n| n.contains("mode")));
     for ch in "/:worktree ".chars() {
         ac_app.handle_key_event(key(KeyCode::Char(ch)));
     }

@@ -360,6 +360,11 @@ fn build_settings_lines(
         }
 
         let pill = format!("[ {value} ]");
+        let pill_color = if value == "Auto-approve all" {
+            theme.warning
+        } else {
+            theme.accent
+        };
         let left_w = 2 + label.chars().count();
         let right_w = pill.chars().count() + 1;
         let gap = width.saturating_sub(left_w + right_w).max(1);
@@ -379,7 +384,7 @@ fn build_settings_lines(
                 Span::styled(
                     pill,
                     Style::default()
-                        .fg(theme.accent)
+                        .fg(pill_color)
                         .bg(bg)
                         .add_modifier(Modifier::BOLD),
                 ),
@@ -390,7 +395,7 @@ fn build_settings_lines(
                 Span::raw("  "),
                 Span::styled(label.to_string(), Style::default().fg(theme.text)),
                 Span::raw(" ".repeat(gap)),
-                Span::styled(pill, Style::default().fg(theme.accent)),
+                Span::styled(pill, Style::default().fg(pill_color)),
                 Span::raw(" "),
             ]));
         }

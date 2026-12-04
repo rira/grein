@@ -6,10 +6,7 @@ use crate::theme::{SettingsModalTab, ThemePalette, ThemePreset};
 
 use super::editing::{clamp_char_boundary, is_altgr_char, prev_word_boundary};
 use super::threads::normalize_custom_name;
-use super::types::{
-    App, AppAction, ConfigPickerModal, FocusedPane, PendingPermission, RenamePromptState,
-    SidebarView,
-};
+use super::types::{App, AppAction, ConfigPickerModal, FocusedPane, RenamePromptState, SidebarView};
 
 pub(crate) fn is_config_option_kind(opt: &AgentConfigOption, kind: &str) -> bool {
     let id = opt.id.to_ascii_lowercase();
@@ -111,35 +108,49 @@ pub(crate) fn match_config_choice<'a>(
 }
 
 impl App {
-    pub fn push_permission(&mut self, perm: PendingPermission) {
-        if let Some(active) = &self.pending_permission {
-            if active.request_id == perm.request_id {
-                return;
-            }
-        }
-        if self
-            .pending_permissions
-            .iter()
-            .any(|p| p.request_id == perm.request_id)
-        {
+    pub(super) fn cycle_active_thread_mode(&mut self) {
+        let active_id = self.active_thread_id.clone();
+        let Some(opts) = self.thread_config_options.get_mut(&active_id) else {
+            self.status_notice = Some("Active agent does not expose a 'mode' option".to_string());
+            return;
+        };
+        let Some(opt_idx) = opts.iter().position(|opt| is_config_option_kind(opt, "mode")) else {
+            self.status_notice = Some("Active agent does not expose a 'mode' option".to_string());
+            return;
+        };
+        if opts[opt_idx].options.is_empty() {
+            let name = if opts[opt_idx].name.trim().is_empty() {
+                opts[opt_idx].id.clone()
+            } else {
+                opts[opt_idx].name.clone()
+            };
+            self.status_notice = Some(format!("No choices available for {name}"));
             return;
         }
-        if self.pending_permission.is_none() {
-            self.pending_permission = Some(perm);
+        let current_pos = opts[opt_idx]
+            .options
+            .iter()
+            .position(|c| c.value == opts[opt_idx].current_value);
+        let next_pos = current_pos
+            .map(|i| (i + 1) % opts[opt_idx].options.len())
+            .unwrap_or(0);
+        let next_choice = opts[opt_idx].options[next_pos].clone();
+        let config_id = opts[opt_idx].id.clone();
+        opts[opt_idx].current_value = next_choice.value.clone();
+        let cloned_opts = opts.clone();
+        self.sync_agent_meta_from_config_options(&active_id, &cloned_opts);
+        let display = if next_choice.name.trim().is_empty() {
+            next_choice.value.clone()
         } else {
-            self.pending_permissions.push_back(perm);
-        }
-    }
-
-    pub fn resolve_active_permission(&mut self, approved: bool) {
-        if let Some(perm) = self.pending_permission.take() {
-            self.pending_actions
-                .push_back(AppAction::ResolvePermission {
-                    request_id: perm.request_id,
-                    approved,
-                });
-            self.pending_permission = self.pending_permissions.pop_front();
-        }
+            next_choice.name.clone()
+        };
+        self.status_notice = Some(format!("Mode: {display}"));
+        self.pending_actions.push_back(AppAction::SetAgentConfig {
+            thread_id: active_id,
+            config_id,
+            value: next_choice.value,
+            set_default: false,
+        });
     }
 
     pub(crate) fn sync_agent_meta_from_config_options(
@@ -291,6 +302,9 @@ impl App {
         self.theme_overrides = prefs.theme_overrides.clone();
         self.theme_palette =
             ThemePalette::from_prefs(prefs.theme.as_deref(), &prefs.theme_overrides);
+        self.tool_approval_policy =
+            grein_core::prefs::normalize_tool_approval_policy_lossy(&prefs.tool_approval_policy)
+                .to_string();
         if let Some(raw_profile) = prefs.ui.get("keymap_profile") {
             let trimmed = raw_profile.trim();
             self.keymap_profile = if trimmed.eq_ignore_ascii_case("macos") {
@@ -472,18 +486,7 @@ impl App {
 
         if self.pending_permission.is_some() {
             self.pending_g_prefix = false;
-            match key.code {
-                KeyCode::Char('y' | 'Y') if no_ctrl_alt => {
-                    self.resolve_active_permission(true);
-                }
-                KeyCode::Char('n' | 'N') | KeyCode::Esc if no_ctrl_alt => {
-                    self.resolve_active_permission(false);
-                }
-                KeyCode::Char('c' | 'C') if ctrl && !alt => {
-                    self.resolve_active_permission(false);
-                }
-                _ => {}
-            }
+            self.handle_key_permission_modal(key);
             self.sync_focus_out();
             return true;
         }

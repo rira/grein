@@ -112,13 +112,8 @@ impl App {
             .map(str::to_string)
     }
 
-    pub(crate) fn inherited_cwd_for(&self, thread_id: &str) -> Option<String> {
-        self.thread_meta
-            .get(thread_id)
-            .and_then(|m| m.cwd.as_deref())
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-            .map(str::to_string)
+    pub fn inherited_cwd_for(&self, thread_id: &str) -> Option<String> {
+        self.effective_thread_cwd(thread_id)
     }
 
     fn default_agent_picker_index(&self, target_thread_id: &str) -> usize {

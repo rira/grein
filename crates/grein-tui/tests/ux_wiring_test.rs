@@ -892,10 +892,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
     assert!(modal_app.config_picker.is_some());
 
     // Priority: pending_permission captures keys before config_picker; config_picker captures before help/composer
-    modal_app.push_permission(PendingPermission {
-        request_id: "p1".to_string(),
-        description: "Allow tool?".to_string(),
-    });
+    modal_app.push_permission(PendingPermission::simple("p1", "Allow tool?"));
     modal_app.handle_key_event(key(KeyCode::Char('n')));
     assert!(modal_app.pending_permission.is_none());
     assert!(modal_app.config_picker.is_some());

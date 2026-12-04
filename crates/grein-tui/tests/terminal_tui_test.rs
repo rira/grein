@@ -627,24 +627,22 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     );
 
     // Permission modal overlay remains handleable & Ctrl+G still escapes cleanly without forwarding \x07
-    app.push_permission(PendingPermission {
-        request_id: "perm-term".to_string(),
-        description: "Allow write?".to_string(),
-    });
+    app.push_permission(PendingPermission::simple("perm-term", "Allow write?"));
     app.handle_key_event(key(KeyCode::Char('y')));
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::ResolvePermission {
-            request_id: "perm-term".to_string(),
-            approved: true,
-        })
+        Some(AppAction::ResolvePermissionDecision(
+            grein_tui::engine_port::PermissionDecisionPayload::with_option(
+                "perm-term",
+                true,
+                None,
+                Some(grein_tui::engine_port::PermissionDecisionScope::Once),
+            )
+        ))
     );
     assert!(app.pending_actions.is_empty());
 
-    app.push_permission(PendingPermission {
-        request_id: "perm-term-2".to_string(),
-        description: "Allow read?".to_string(),
-    });
+    app.push_permission(PendingPermission::simple("perm-term-2", "Allow read?"));
     // Modal priority blocks Ctrl+G from jumping out while permission prompt is open (and does NOT send \x07 to PTY)
     app.handle_key_event(ctrl('g'));
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
@@ -652,10 +650,14 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     app.handle_key_event(key(KeyCode::Char('n')));
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::ResolvePermission {
-            request_id: "perm-term-2".to_string(),
-            approved: false,
-        })
+        Some(AppAction::ResolvePermissionDecision(
+            grein_tui::engine_port::PermissionDecisionPayload::with_option(
+                "perm-term-2",
+                false,
+                None,
+                Some(grein_tui::engine_port::PermissionDecisionScope::Once),
+            )
+        ))
     );
     // After resolving modal, Ctrl+G enters MANAGE Tree cleanly
     app.handle_key_event(ctrl('g'));

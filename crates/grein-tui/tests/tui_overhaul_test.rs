@@ -211,11 +211,8 @@ fn test_modal_priority_permission_no_enter_delete_and_quit_confirm() {
     let mut app = App::new();
     seed_agent_and_terminal(&mut app);
 
-    // 1. Permission modal intercepts Ctrl+G / Alt+Z / Enter (no Enter-to-allow!), Ctrl+C denies
-    app.push_permission(PendingPermission {
-        request_id: "p1".to_string(),
-        description: "Delete files?".to_string(),
-    });
+    // 1. Permission modal intercepts Ctrl+G / Alt+Z / unrecognized keys, Ctrl+C denies
+    app.push_permission(PendingPermission::simple("p1", "Delete files?"));
     assert!(app.handle_key_event(ctrl('g')));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     assert!(app.pending_permission.is_some());
@@ -224,8 +221,8 @@ fn test_modal_priority_permission_no_enter_delete_and_quit_confirm() {
     assert!(!app.sidebar_hidden);
     assert!(app.pending_permission.is_some());
 
-    assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert!(app.pending_permission.is_some(), "Enter must NOT approve permissions");
+    assert!(app.handle_key_event(key(KeyCode::Char('x'))));
+    assert!(app.pending_permission.is_some(), "Unrecognized key must keep permission modal open");
     assert!(app.pending_actions.is_empty());
 
     assert!(app.handle_key_event(ctrl('c')));
@@ -233,10 +230,14 @@ fn test_modal_priority_permission_no_enter_delete_and_quit_confirm() {
     assert!(app.pending_permission.is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::ResolvePermission {
-            request_id: "p1".to_string(),
-            approved: false,
-        })
+        Some(AppAction::ResolvePermissionDecision(
+            grein_tui::engine_port::PermissionDecisionPayload::with_option(
+                "p1",
+                false,
+                None,
+                Some(grein_tui::engine_port::PermissionDecisionScope::Once),
+            )
+        ))
     );
 
     // 2. PendingQuitConfirm triggered by 'q' in MANAGE when terminal hasn't exited or agent is busy

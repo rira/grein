@@ -428,8 +428,9 @@ fn settings_tab_checkboxes_keymap_profile_switching_and_scrolling() {
         Some(AppAction::SaveChromeVisibility { prefs }) if !prefs.compact_hints
     ));
 
-    // Scroll to bottom row (Header: Model / mode) on short 80x14 terminal and toggle it
+    // Scroll to Header: Model / mode (one row above Tool approvals) on short 80x14 terminal and toggle it
     app.handle_key_event(key(KeyCode::End));
+    app.handle_key_event(key(KeyCode::Up));
     let short_bottom = render_screen(&mut app, 80, 14);
     assert!(short_bottom.contains("[ ] Model / mode"), "{short_bottom}");
     assert!(!app.chrome_visibility.header_show_model_mode);
