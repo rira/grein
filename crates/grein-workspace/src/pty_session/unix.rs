@@ -28,6 +28,8 @@ pub(crate) const SCRUBBED_TERMINAL_ENV_VARS: &[&str] = &[
     "ZELLIJ",
     "ZELLIJ_SESSION_NAME",
     "WT_SESSION",
+    "COLUMNS",
+    "LINES",
 ];
 
 const RESET_CHILD_SIGNALS: &[libc::c_int] = &[

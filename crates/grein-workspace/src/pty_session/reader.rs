@@ -4,17 +4,18 @@ use std::io;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 #[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(unix)]
 use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(unix)]
 use std::thread::{self, JoinHandle};
-#[cfg(unix)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use super::csi_compat::apply_parser_effect;
 use super::scanner::{ScannerEvent, TerminalScanner};
 use super::state::{capture_screen_row, PtyState};
 #[cfg(unix)]
 use super::unix::{write_all_to_fd, ChildProcess, POLL_TIMEOUT_MS};
+
+const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(150);
 
 #[cfg(unix)]
 const READ_CHUNK_SIZE: usize = 4096;
@@ -24,6 +25,95 @@ pub(super) const DA1_REPLY: &[u8] = b"\x1b[?62;c";
 pub(super) const DA2_REPLY: &[u8] = b"\x1b[>0;10;1c";
 pub(super) const OSC10_FG_REPLY: &[u8] = b"\x1b]10;rgb:e5e5/e5e5/e5e5\x1b\\";
 pub(super) const OSC11_BG_REPLY: &[u8] = b"\x1b]11;rgb:0000/0000/0000\x1b\\";
+
+#[derive(Default)]
+pub(super) struct SyncOutputState {
+    active: bool,
+    started: Option<Instant>,
+    pending_update: bool,
+}
+
+impl SyncOutputState {
+    #[cfg(test)]
+    pub(super) fn is_active(&self) -> bool {
+        self.active
+    }
+
+    fn on_start(&mut self, now: Instant) {
+        if !self.active {
+            self.active = true;
+            self.started = Some(now);
+        }
+    }
+
+    fn on_end(&mut self) -> bool {
+        self.active = false;
+        self.started = None;
+        true
+    }
+
+    #[cfg(unix)]
+    fn poll_timeout_ms(&self, default_ms: i32, now: Instant) -> i32 {
+        if !self.active {
+            return default_ms;
+        }
+        let elapsed = self
+            .started
+            .map_or(SYNC_OUTPUT_TIMEOUT, |s| now.saturating_duration_since(s));
+        let remaining = SYNC_OUTPUT_TIMEOUT.saturating_sub(elapsed);
+        let ms = i32::try_from(remaining.as_millis())
+            .unwrap_or(default_ms)
+            .max(1);
+        ms.min(default_ms)
+    }
+
+    pub(super) fn flush_if_timed_out(
+        &mut self,
+        on_update: &Arc<dyn Fn() + Send + Sync>,
+        now: Instant,
+    ) -> bool {
+        if self.active
+            && self
+                .started
+                .is_some_and(|s| now.saturating_duration_since(s) >= SYNC_OUTPUT_TIMEOUT)
+        {
+            self.active = false;
+            self.started = None;
+            self.pending_update = false;
+            on_update();
+            return true;
+        }
+        false
+    }
+
+    fn finish_batch(&mut self, saw_sync_end: bool, now: Instant) -> bool {
+        let timed_out = self.active
+            && self
+                .started
+                .is_some_and(|s| now.saturating_duration_since(s) >= SYNC_OUTPUT_TIMEOUT);
+        if timed_out {
+            self.active = false;
+            self.started = None;
+        }
+        if !self.active || saw_sync_end || timed_out {
+            self.pending_update = false;
+            true
+        } else {
+            self.pending_update = true;
+            false
+        }
+    }
+
+    #[cfg(unix)]
+    fn flush_pending_on_eof(&mut self, on_update: &Arc<dyn Fn() + Send + Sync>) {
+        if self.pending_update || self.active {
+            self.active = false;
+            self.started = None;
+            self.pending_update = false;
+            on_update();
+        }
+    }
+}
 
 #[cfg(unix)]
 pub(super) fn spawn_reader_thread(
@@ -39,6 +129,7 @@ pub(super) fn spawn_reader_thread(
         .name("grein-pty-reader".to_string())
         .spawn(move || {
             let mut scanner = TerminalScanner::default();
+            let mut sync = SyncOutputState::default();
             let mut read_buf = [0u8; READ_CHUNK_SIZE];
             let mut batch = Vec::with_capacity(READ_CHUNK_SIZE);
 
@@ -60,7 +151,8 @@ pub(super) fn spawn_reader_thread(
                     },
                 ];
 
-                let prc = unsafe { libc::poll(fds.as_mut_ptr(), 2, POLL_TIMEOUT_MS) };
+                let poll_timeout = sync.poll_timeout_ms(POLL_TIMEOUT_MS, Instant::now());
+                let prc = unsafe { libc::poll(fds.as_mut_ptr(), 2, poll_timeout) };
                 if prc < 0 {
                     let err = io::Error::last_os_error();
                     if err.kind() == io::ErrorKind::Interrupted {
@@ -112,6 +204,7 @@ pub(super) fn spawn_reader_thread(
                             &batch,
                             &mut scanner,
                             &state,
+                            &mut sync,
                             master.as_raw_fd(),
                             &write_lock,
                             &shutdown,
@@ -120,6 +213,8 @@ pub(super) fn spawn_reader_thread(
                     }
                 }
 
+                sync.flush_if_timed_out(&on_update, Instant::now());
+
                 if (fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0
                     && (fds[0].revents & libc::POLLIN) == 0
                 {
@@ -127,6 +222,7 @@ pub(super) fn spawn_reader_thread(
                 }
 
                 if hit_eof {
+                    sync.flush_pending_on_eof(&on_update);
                     reap_child_on_eof(&child, &state, &shutdown, &on_update);
                     break;
                 }
@@ -144,7 +240,7 @@ pub(super) fn spawn_reader_thread(
         })
 }
 
-fn did_wrap_scroll(screen: &vt100::Screen, rows: u16, cols: u16, prev_col: u16) -> bool {
+pub(crate) fn did_wrap_scroll(screen: &vt100::Screen, rows: u16, cols: u16, prev_col: u16) -> bool {
     let (new_row, new_col) = screen.cursor_position();
     if new_row != rows - 1 {
         return false;
@@ -160,7 +256,14 @@ fn did_wrap_scroll(screen: &vt100::Screen, rows: u16, cols: u16, prev_col: u16) 
     }
 }
 
-fn apply_scanner_event(event: ScannerEvent, guard: &mut PtyState, responses: &mut Vec<Vec<u8>>) {
+fn apply_scanner_event(
+    event: ScannerEvent,
+    guard: &mut PtyState,
+    responses: &mut Vec<Vec<u8>>,
+    sync: &mut SyncOutputState,
+    saw_sync_end: &mut bool,
+    now: Instant,
+) {
     match event {
         ScannerEvent::DeviceStatus => {
             responses.push(b"\x1b[0n".to_vec());
@@ -195,15 +298,51 @@ fn apply_scanner_event(event: ScannerEvent, guard: &mut PtyState, responses: &mu
         ScannerEvent::Reset => {
             guard.reset();
         }
+        ScannerEvent::Compat(effect) => {
+            let mut on_clear_scrollback = || {
+                guard.scrollback.clear();
+                guard.scrollback_offset = 0;
+            };
+            let mut on_sync_output = |active: bool| {
+                if active {
+                    sync.on_start(now);
+                } else if sync.on_end() {
+                    *saw_sync_end = true;
+                }
+            };
+            apply_parser_effect(
+                &effect,
+                &mut guard.parser,
+                &mut on_clear_scrollback,
+                &mut on_sync_output,
+            );
+            if guard.parser.screen().alternate_screen() {
+                guard.scrollback_offset = 0;
+            }
+        }
     }
 }
 
+#[cfg(test)]
 pub(super) fn process_pty_bytes(
     data: &[u8],
     scanner: &mut TerminalScanner,
     guard: &mut PtyState,
     responses: &mut Vec<Vec<u8>>,
 ) {
+    let mut sync = SyncOutputState::default();
+    let _ = process_pty_bytes_with_sync(data, scanner, guard, responses, &mut sync, Instant::now());
+}
+
+fn process_pty_bytes_with_sync(
+    data: &[u8],
+    scanner: &mut TerminalScanner,
+    guard: &mut PtyState,
+    responses: &mut Vec<Vec<u8>>,
+    sync: &mut SyncOutputState,
+    now: Instant,
+) -> bool {
+    let mut saw_sync_end = false;
     for &byte in data {
         let (rows, cols) = guard.parser.screen().size();
         let alt = guard.parser.screen().alternate_screen();
@@ -263,31 +402,54 @@ pub(super) fn process_pty_bytes(
             }
         }
         if let Some(ev) = event {
-            apply_scanner_event(ev, guard, responses);
+            apply_scanner_event(ev, guard, responses, sync, &mut saw_sync_end, now);
         }
+    }
+    saw_sync_end
+}
+
+#[cfg(test)]
+pub(super) fn process_pty_batch_with_sync(
+    data: &[u8],
+    scanner: &mut TerminalScanner,
+    guard: &mut PtyState,
+    sync: &mut SyncOutputState,
+    responses: &mut Vec<Vec<u8>>,
+    on_update: &Arc<dyn Fn() + Send + Sync>,
+    now: Instant,
+) {
+    let saw_sync_end =
+        process_pty_bytes_with_sync(data, scanner, guard, responses, sync, now);
+    if sync.finish_batch(saw_sync_end, now) {
+        on_update();
     }
 }
 
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
 fn process_pty_chunk(
     data: &[u8],
     scanner: &mut TerminalScanner,
     state: &Mutex<PtyState>,
+    sync: &mut SyncOutputState,
     master_fd: RawFd,
     write_lock: &Mutex<()>,
     shutdown: &AtomicBool,
     on_update: &Arc<dyn Fn() + Send + Sync>,
 ) {
     let mut responses: Vec<Vec<u8>> = Vec::new();
-    {
+    let now = Instant::now();
+    let saw_sync_end = {
         let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
-        process_pty_bytes(data, scanner, &mut guard, &mut responses);
-    }
+        process_pty_bytes_with_sync(data, scanner, &mut guard, &mut responses, sync, now)
+    };
 
     for reply in responses {
         let _ = write_all_to_fd(master_fd, write_lock, shutdown, &reply);
     }
-    on_update();
+    if sync.finish_batch(saw_sync_end, now) {
+        on_update();
+    }
 }
 
 #[cfg(unix)]

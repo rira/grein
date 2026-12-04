@@ -517,3 +517,248 @@ fn test_open_pty_pair_clears_ixon_flow_control() {
         "expected IXON software flow control to be disabled on child PTY"
     );
 }
+
+#[test]
+fn test_csi_compat_homebrew_progress_overwrite_and_no_duplicate_scrollback() {
+    let mut scanner = TerminalScanner::default();
+    let mut state = PtyState::new(8, 40);
+    let mut responses = Vec::new();
+
+    // Push initial lines so cursor reaches the bottom of the screen.
+    let mut stream = b"hdr1\r\nhdr2\r\nhdr3\r\nhdr4\r\nhdr5\r\n".to_vec();
+    for tick in 1..=10 {
+        if tick > 1 {
+            stream.extend_from_slice(b"\x1b[4F\x1b[J");
+        }
+        stream.extend_from_slice(
+            format!("Downloading {tick:02}%\r\n  file-a {tick}\r\n  file-b {tick}\r\n  file-c {tick}\r\n")
+                .as_bytes(),
+        );
+    }
+
+    process_pty_bytes(&stream, &mut scanner, &mut state, &mut responses);
+
+    let contents = state.parser.screen().contents();
+    assert!(
+        contents.contains("Downloading 10%"),
+        "expected final tick on screen: {contents:?}"
+    );
+    assert!(
+        !contents.contains("Downloading 01%") && !contents.contains("Downloading 09%"),
+        "old progress frames should be overwritten in place: {contents:?}"
+    );
+    assert_eq!(
+        state.scrollback.len(),
+        2,
+        "repeated CSI 4 F redraws must not push duplicate frames to scrollback (got {})",
+        state.scrollback.len()
+    );
+    let sb_text: String = state
+        .scrollback
+        .iter()
+        .map(|(row, _)| row.iter().map(|c| c.contents.as_str()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !sb_text.contains("Downloading"),
+        "progress ticks leaked into scrollback: {sb_text:?}"
+    );
+}
+
+#[test]
+fn test_csi_compat_pending_wrap_on_cpl_and_cuu() {
+    let mut scanner = TerminalScanner::default();
+    let mut state = PtyState::new(6, 10);
+    let mut responses = Vec::new();
+
+    // Line 0, Line 1, then Line 2 fills all 10 columns (pos.col == cols == 10).
+    process_pty_bytes(
+        b"Line0\r\nLine1\r\n0123456789",
+        &mut scanner,
+        &mut state,
+        &mut responses,
+    );
+    assert_eq!(state.parser.screen().cursor_position(), (2, 10));
+
+    // CSI 2 F must clear pending-wrap via CR and move up 2 rows to (0, 0).
+    process_pty_bytes(b"\x1b[2FNEW", &mut scanner, &mut state, &mut responses);
+    let row0: String = (0..5)
+        .map(|c| state.parser.screen().cell(0, c).unwrap().contents())
+        .collect();
+    assert_eq!(row0, "NEWe0");
+    assert!(state.scrollback.is_empty());
+
+    // Fill row 2 to col == cols again and test CSI 1 A clearing pending-wrap.
+    process_pty_bytes(
+        b"\r\n\r\nabcdefghij\x1b[1AZ",
+        &mut scanner,
+        &mut state,
+        &mut responses,
+    );
+    assert_eq!(state.parser.screen().cell(1, 9).unwrap().contents(), "Z");
+}
+
+#[test]
+fn test_csi_compat_save_restore_hvp_hpa_hpr_vpr_altscreen_and_clear_scrollback() {
+    let mut scanner = TerminalScanner::default();
+    let mut state = PtyState::new(6, 20);
+    let mut responses = Vec::new();
+
+    // CSI s / CSI u
+    process_pty_bytes(
+        b"\x1b[2;3H\x1b[s\x1b[5;1HBOTTOM\x1b[uZ",
+        &mut scanner,
+        &mut state,
+        &mut responses,
+    );
+    assert_eq!(state.parser.screen().cell(1, 2).unwrap().contents(), "Z");
+
+    // CSI ?1048h / ?1048l
+    process_pty_bytes(
+        b"\x1b[3;4H\x1b[?1048h\x1b[1;1HQ\x1b[?1048lW",
+        &mut scanner,
+        &mut state,
+        &mut responses,
+    );
+    assert_eq!(state.parser.screen().cell(2, 3).unwrap().contents(), "W");
+
+    // Resize smaller after saving cursor, then CSI u / ESC 8 must clamp safely without panicking.
+    process_pty_bytes(b"\x1b[6;18H\x1b[s", &mut scanner, &mut state, &mut responses);
+    state.resize(3, 8);
+    process_pty_bytes(b"\x1b[uA\x1b8B", &mut scanner, &mut state, &mut responses);
+    let (r, c) = state.parser.screen().cursor_position();
+    assert!(r < 3 && c <= 8, "cursor out of bounds after restore: ({r}, {c})");
+
+    // Reset back to 6x20 for remaining checks
+    state.resize(6, 20);
+    process_pty_bytes(b"\x1bc", &mut scanner, &mut state, &mut responses);
+
+    // CSI f, CSI `, CSI a, CSI e, CSI E
+    process_pty_bytes(
+        b"\x1b[3;4fA\x1b[fB\x1b[7`C\x1b[2aD\x1b[2eE\x1b[1EF",
+        &mut scanner,
+        &mut state,
+        &mut responses,
+    );
+    assert_eq!(state.parser.screen().cell(2, 3).unwrap().contents(), "A");
+    assert_eq!(state.parser.screen().cell(0, 0).unwrap().contents(), "B");
+    assert_eq!(state.parser.screen().cell(0, 6).unwrap().contents(), "C");
+    assert_eq!(state.parser.screen().cell(0, 9).unwrap().contents(), "D");
+    assert_eq!(state.parser.screen().cell(2, 10).unwrap().contents(), "E");
+    assert_eq!(state.parser.screen().cell(3, 0).unwrap().contents(), "F");
+
+    // CSI E at bottom row must not push spurious scrollback
+    let sb_before_cnl = state.scrollback.len();
+    process_pty_bytes(b"\x1b[6;5H\x1b[2EG", &mut scanner, &mut state, &mut responses);
+    assert_eq!(state.scrollback.len(), sb_before_cnl);
+    assert_eq!(state.parser.screen().cell(5, 0).unwrap().contents(), "G");
+
+    // CSI ?1047h / ?1047l
+    process_pty_bytes(b"\x1b[?1047hALT", &mut scanner, &mut state, &mut responses);
+    assert!(state.parser.screen().alternate_screen());
+    assert!(state.parser.screen().contents().contains("ALT"));
+    process_pty_bytes(b"\x1b[?1047l", &mut scanner, &mut state, &mut responses);
+    assert!(!state.parser.screen().alternate_screen());
+    assert_eq!(state.parser.screen().cell(5, 0).unwrap().contents(), "G");
+
+    // Push lines into scrollback, then CSI 3 J clears scrollback & resets offset without clearing screen.
+    for i in 0..10 {
+        process_pty_bytes(
+            format!("row{i}\r\n").as_bytes(),
+            &mut scanner,
+            &mut state,
+            &mut responses,
+        );
+    }
+    assert!(!state.scrollback.is_empty());
+    state.clamp_scrollback_offset(2);
+    assert_eq!(state.scrollback_offset, 2);
+    process_pty_bytes(b"\x1b[3J", &mut scanner, &mut state, &mut responses);
+    assert!(state.scrollback.is_empty());
+    assert_eq!(state.scrollback_offset, 0);
+    assert!(state.parser.screen().contents().contains("row9"));
+}
+
+#[test]
+fn test_sync_output_2026_batches_updates_and_expires_after_timeout() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use super::reader::{process_pty_batch_with_sync, SyncOutputState};
+
+    let mut scanner = TerminalScanner::default();
+    let mut state = PtyState::new(4, 20);
+    let mut sync = SyncOutputState::default();
+    let updates = Arc::new(AtomicUsize::new(0));
+    let on_update: Arc<dyn Fn() + Send + Sync> = {
+        let updates = Arc::clone(&updates);
+        Arc::new(move || {
+            updates.fetch_add(1, Ordering::SeqCst);
+        })
+    };
+
+    let t0 = Instant::now();
+    let mut responses = Vec::new();
+
+    // Start sync output without closing: screen updates, on_update deferred.
+    process_pty_batch_with_sync(
+        b"\x1b[?2026hFrame1",
+        &mut scanner,
+        &mut state,
+        &mut sync,
+        &mut responses,
+        &on_update,
+        t0,
+    );
+    assert!(state.parser.screen().contents().contains("Frame1"));
+    assert_eq!(updates.load(Ordering::SeqCst), 0);
+
+    // End sync output: flushes on_update.
+    process_pty_batch_with_sync(
+        b"-done\x1b[?2026l",
+        &mut scanner,
+        &mut state,
+        &mut sync,
+        &mut responses,
+        &on_update,
+        t0 + Duration::from_millis(10),
+    );
+    assert!(state.parser.screen().contents().contains("Frame1-done"));
+    assert_eq!(updates.load(Ordering::SeqCst), 1);
+
+    // Both ?2026l and ?2026h in the same batch: flushes once for the completed frame,
+    // while keeping sync active for the new frame.
+    process_pty_batch_with_sync(
+        b"\x1b[?2026hA",
+        &mut scanner,
+        &mut state,
+        &mut sync,
+        &mut responses,
+        &on_update,
+        t0 + Duration::from_millis(20),
+    );
+    assert_eq!(updates.load(Ordering::SeqCst), 1);
+    process_pty_batch_with_sync(
+        b"B\x1b[?2026l\x1b[?2026hC",
+        &mut scanner,
+        &mut state,
+        &mut sync,
+        &mut responses,
+        &on_update,
+        t0 + Duration::from_millis(30),
+    );
+    assert_eq!(updates.load(Ordering::SeqCst), 2);
+    assert!(sync.is_active());
+
+    // Timeout after 150ms flushes deferred update.
+    assert!(sync.flush_if_timed_out(&on_update, t0 + Duration::from_millis(185)));
+    assert_eq!(updates.load(Ordering::SeqCst), 3);
+    assert!(!sync.is_active());
+}
+
+#[test]
+fn test_scrubbed_terminal_env_vars_includes_columns_and_lines() {
+    assert!(SCRUBBED_TERMINAL_ENV_VARS.contains(&"COLUMNS"));
+    assert!(SCRUBBED_TERMINAL_ENV_VARS.contains(&"LINES"));
+}

@@ -1,8 +1,8 @@
+pub(crate) mod csi_compat;
 #[cfg(any(unix, test))]
-mod reader;
-#[cfg(any(unix, test))]
-mod scanner;
-mod state;
+pub(crate) mod reader;
+pub(crate) mod scanner;
+pub(crate) mod state;
 #[cfg(test)]
 mod tests;
 #[cfg(unix)]

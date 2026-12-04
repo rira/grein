@@ -1,3 +1,6 @@
+#[path = "shell_vt.rs"]
+mod shell_vt;
+
 #[cfg(unix)]
 use std::fs::File;
 use std::io::{self, Read};
@@ -128,8 +131,32 @@ impl OutputCapture {
     }
 }
 
+enum CaptureSink {
+    Raw(OutputCapture),
+    #[cfg(unix)]
+    PtyVt(shell_vt::ShellVtCapture),
+}
+
+impl CaptureSink {
+    fn push(&mut self, chunk: &[u8]) {
+        match self {
+            Self::Raw(capture) => capture.push(chunk),
+            #[cfg(unix)]
+            Self::PtyVt(capture) => capture.push(chunk),
+        }
+    }
+
+    fn format_output(&mut self) -> String {
+        match self {
+            Self::Raw(capture) => capture.format_output(),
+            #[cfg(unix)]
+            Self::PtyVt(capture) => capture.format_output(TRUNCATED_SUFFIX),
+        }
+    }
+}
+
 struct PipeReader {
-    capture: Arc<Mutex<OutputCapture>>,
+    capture: Arc<Mutex<CaptureSink>>,
     done_rx: mpsc::Receiver<()>,
     handle: Option<JoinHandle<()>>,
     #[cfg(unix)]
@@ -144,7 +171,10 @@ impl PipeReader {
         limit: usize,
         normalize_crlf: bool,
     ) -> Self {
-        let capture = Arc::new(Mutex::new(OutputCapture::new(limit, normalize_crlf)));
+        let capture = Arc::new(Mutex::new(CaptureSink::Raw(OutputCapture::new(
+            limit,
+            normalize_crlf,
+        ))));
         let (done_tx, done_rx) = mpsc::channel();
         let handle = match pipe {
             Some(mut reader) => {
@@ -190,7 +220,9 @@ impl PipeReader {
         wake_write: OwnedFd,
         limit: usize,
     ) -> Self {
-        let capture = Arc::new(Mutex::new(OutputCapture::new(limit, true)));
+        let capture = Arc::new(Mutex::new(CaptureSink::PtyVt(
+            shell_vt::ShellVtCapture::new(limit),
+        )));
         let (done_tx, done_rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
         let capture_ref = Arc::clone(&capture);
@@ -726,7 +758,10 @@ pub fn run_shell_command_with_pty_and_options_blocking(
     {
         let (master_fd, slave_keepalive, wake_read, wake_write, mut child) = {
             let spawn_guard = crate::pty_session::unix::lock_pty_spawn();
-            let (master_fd, slave_fd) = match crate::pty_session::unix::open_pty_pair(40, 120) {
+            let (master_fd, slave_fd) = match crate::pty_session::unix::open_pty_pair(
+                shell_vt::BANG_PTY_ROWS,
+                shell_vt::BANG_PTY_COLS,
+            ) {
                 Ok(pair) => pair,
                 Err(_) => {
                     drop(spawn_guard);

@@ -1,4 +1,6 @@
-pub(super) const MAX_OSC_PAYLOAD_BYTES: usize = 8192;
+use super::csi_compat::{translate_csi, CsiCompatEffect};
+
+pub(crate) const MAX_OSC_PAYLOAD_BYTES: usize = 8192;
 const MAX_CSI_PARAMS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -21,7 +23,7 @@ enum ScanState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ScannerEvent {
+pub(crate) enum ScannerEvent {
     DeviceStatus,
     CursorPosition,
     DecCursorPosition,
@@ -33,10 +35,11 @@ pub(super) enum ScannerEvent {
     ScrollRegion { top: u16, bottom: u16 },
     ScrollUp(u16),
     Reset,
+    Compat(CsiCompatEffect),
 }
 
 #[derive(Default)]
-pub(super) struct TerminalScanner {
+pub(crate) struct TerminalScanner {
     state: ScanState,
     csi_prefix: Option<u8>,
     csi_params: [u16; MAX_CSI_PARAMS],
@@ -49,7 +52,7 @@ pub(super) struct TerminalScanner {
 }
 
 impl TerminalScanner {
-    pub(super) fn executes_c0(&self) -> bool {
+    pub(crate) fn executes_c0(&self) -> bool {
         matches!(
             self.state,
             ScanState::Ground
@@ -64,7 +67,7 @@ impl TerminalScanner {
         )
     }
 
-    pub(super) fn will_print_byte(&self, byte: u8) -> bool {
+    pub(crate) fn will_print_byte(&self, byte: u8) -> bool {
         match self.state {
             ScanState::Ground => (0x20..=0x7e).contains(&byte),
             ScanState::Utf8 { remaining } => remaining == 1 || !(0x80..=0xbf).contains(&byte),
@@ -117,7 +120,7 @@ impl TerminalScanner {
             (None, b'S', _) => Some(ScannerEvent::ScrollUp(
                 params.first().copied().unwrap_or(0).max(1),
             )),
-            _ => None,
+            _ => translate_csi(self.csi_prefix, final_byte, params).map(ScannerEvent::Compat),
         }
     }
 
@@ -161,6 +164,10 @@ impl TerminalScanner {
                 self.state = ScanState::EscIntermediate;
                 None
             }
+            b'8' => {
+                self.state = ScanState::Ground;
+                Some(ScannerEvent::Compat(CsiCompatEffect::ClampRestoredCursor))
+            }
             b'c' => {
                 self.state = ScanState::Ground;
                 Some(ScannerEvent::Reset)
@@ -172,7 +179,7 @@ impl TerminalScanner {
         }
     }
 
-    pub(super) fn feed_byte(&mut self, byte: u8) -> Option<ScannerEvent> {
+    pub(crate) fn feed_byte(&mut self, byte: u8) -> Option<ScannerEvent> {
         if let ScanState::Utf8 { remaining } = self.state {
             if (0x80..=0xbf).contains(&byte) && remaining > 1 {
                 self.state = ScanState::Utf8 {

@@ -149,7 +149,7 @@ fn shell_pty_output_capture_crlf_corner_cases() {
 
     assert_eq!(out.exit_code, 0);
     assert!(!out.timed_out);
-    assert_eq!(out.stdout, "a\r\r\nb\rc\r");
+    assert_eq!(out.stdout, "a\nc");
 }
 
 #[test]

@@ -151,7 +151,7 @@ impl PtyState {
     }
 }
 
-pub(super) fn capture_screen_row(screen: &vt100::Screen, row: u16, cols: u16) -> Vec<PtyCell> {
+pub(crate) fn capture_screen_row(screen: &vt100::Screen, row: u16, cols: u16) -> Vec<PtyCell> {
     let mut row_cells = Vec::with_capacity(usize::from(cols));
     for c in 0..cols {
         let cell = match screen.cell(row, c) {

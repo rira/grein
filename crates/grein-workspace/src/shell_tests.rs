@@ -876,3 +876,38 @@ fn test_pty_sh_eval_handles_leading_dash_command_without_double_dash() {
     assert_eq!(printf_out.exit_code, 0, "stderr: {}", printf_out.stderr);
     assert_eq!(printf_out.stdout.trim(), "-ok");
 }
+
+#[cfg(unix)]
+#[test]
+fn test_pty_collapses_50_ticks_of_colored_csi_cpl_progress_bars() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let script = concat!(
+        "awk 'BEGIN {",
+        "  for (i = 1; i <= 50; i++) {",
+        "    if (i > 1) printf \"\\033[3F\\033[J\";",
+        "    printf \"\\033[32mTick %d\\033[0m\\n\", i;",
+        "    printf \"\\033[33mBar  %d\\033[0m\\n\", i;",
+        "    printf \"\\033[36mDone %d\\033[0m\\n\", i;",
+        "  }",
+        "}'"
+    );
+    let out = run_shell_command_with_pty_blocking(
+        dir.path(),
+        script,
+        Duration::from_secs(5),
+        65536,
+    )
+    .expect("50-tick progress command runs");
+
+    assert_eq!(out.exit_code, 0, "stderr: {}", out.stderr);
+    assert!(!out.timed_out);
+    assert!(out.stdout.contains("Tick 50"), "stdout: {:?}", out.stdout);
+    assert!(out.stdout.contains("Bar  50"), "stdout: {:?}", out.stdout);
+    assert!(out.stdout.contains("Done 50"), "stdout: {:?}", out.stdout);
+    assert!(!out.stdout.contains("Tick 1\n"), "stale tick 1 leaked: {:?}", out.stdout);
+    assert!(!out.stdout.contains("Tick 49"), "stale tick 49 leaked: {:?}", out.stdout);
+    assert!(out.stdout.contains("\x1b["), "expected SGR color preserved: {:?}", out.stdout);
+    assert!(out.stdout.contains("\x1b[0m"), "expected SGR reset: {:?}", out.stdout);
+    assert!(out.stdout.len() < 512, "expected compact collapsed output, got {} bytes", out.stdout.len());
+    assert!(!out.stdout.contains("...[truncated]"));
+}
