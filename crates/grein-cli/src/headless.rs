@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::args::{AgentsArgs, StatusArgs, ThreadsArgs};
-use crate::daemon::{resolve_db_path, resolve_socket_path, resolve_state_dir};
+use crate::daemon::{default_db_path, default_socket_path, default_state_dir};
 use crate::discovery::{resolve_agents_configuration, AcpAgent, AcpAgentKind, DiscoveryError};
 use crate::engine::{EngineError, InProcessEngine, ThreadUseCasePort};
 
@@ -56,9 +56,9 @@ impl HeadlessDeps {
     pub fn from_env() -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self {
-            state_dir: resolve_state_dir(&cwd),
-            default_db_path: resolve_db_path(&cwd),
-            default_socket_path: resolve_socket_path(&cwd),
+            state_dir: default_state_dir(),
+            default_db_path: default_db_path(),
+            default_socket_path: default_socket_path(),
             cwd,
             open_thread_engine: Arc::new(|db_path, cwd| {
                 let engine = InProcessEngine::open_with_config(db_path, cwd.to_path_buf(), None)?;
@@ -339,5 +339,19 @@ mod tests {
         assert_eq!(status.state_dir, state_dir);
         assert_eq!(status.db_path, default_db_path);
         assert_eq!(status.socket_path, default_socket_path);
+    }
+
+    #[test]
+    fn test_headless_deps_from_env_uses_global_default_paths() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
+
+        let deps = HeadlessDeps::from_env();
+        assert_eq!(deps.state_dir, grein_core::paths::global_state_dir());
+        assert_eq!(deps.default_db_path, grein_core::paths::global_session_db_path());
+        assert_eq!(
+            deps.default_socket_path,
+            grein_core::paths::global_daemon_socket_path()
+        );
     }
 }

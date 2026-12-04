@@ -3,6 +3,7 @@ pub mod bootstrap;
 pub mod client;
 pub mod daemon;
 pub mod daemon_ctl;
+pub mod daemon_spawn;
 pub mod discovery;
 pub mod doctor;
 pub mod engine;

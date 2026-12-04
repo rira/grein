@@ -1,8 +1,9 @@
 pub mod adapter;
 pub mod plugins;
 pub mod registry;
+pub mod reload;
 
-use std::io::IsTerminal;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,28 +13,25 @@ use grein_core::prefs::{default_prefs_db_path, JsonSettingsCodec, TomlSettingsCo
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::port::{GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner};
 
-use crate::args::{
-    AttachArgs, Cli, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, KeysArgs,
-    SettingsCommand, ThemeCommand,
-};
-use crate::daemon::{resolve_db_path, resolve_socket_path, resolve_state_dir};
+use crate::args::Cli;
+use crate::daemon::{default_db_path, default_socket_path, default_state_dir};
 use crate::discovery::{discover_acp_agents, resolve_agents_configuration, AcpAgent, AcpAgentKind};
-use crate::doctor::{handle_doctor_with, DoctorDeps};
+use crate::doctor::DoctorDeps;
 use crate::engine::{
     EngineDependencies, EngineError, GreinEngine, InProcessEngine, RegisteredAgentProvider,
-    ThreadUseCasePort, UnixSocketEngineClient,
+    ThreadUseCasePort,
 };
-use crate::headless::{handle_agents_with, handle_status_with, handle_threads_with, HeadlessDeps};
+use crate::headless::HeadlessDeps;
 use crate::sandbox_prefs::{SandboxPreferenceRepository, SandboxTempDir};
-use crate::settings_cmd::{handle_settings_with, handle_theme_with, SettingsDeps};
+use crate::settings_cmd::SettingsDeps;
 use crate::subagent_watch::{NoopSubagentObserver, SubagentObserverPort};
-use crate::terminal::cmd::handle_terminal_command;
 
 use adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
 use plugins::{
     AgyAgentPlugin, ClaudeAgentPlugin, CustomAcpAgentPlugin, GitWorktreePlugin, ShadowCopyPlugin,
 };
 use registry::{FrozenPluginRegistry, PluginRegistryBuilder, RegistryError};
+use reload::{dispatch_cli, exec_reload_process, ExitDisposition};
 
 #[derive(Debug, Clone)]
 pub struct BootstrapConfig {
@@ -48,14 +46,16 @@ pub struct BootstrapConfig {
     pub default_db_path: PathBuf,
     pub default_socket_path: PathBuf,
     pub initial_mode: InitialSessionMode,
+    pub standalone: bool,
+    pub sandbox: bool,
 }
 
 impl BootstrapConfig {
     pub fn from_env(initial_mode: InitialSessionMode) -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let state_dir = resolve_state_dir(&cwd);
-        let default_db_path = resolve_db_path(&cwd);
-        let default_socket_path = resolve_socket_path(&cwd);
+        let state_dir = default_state_dir();
+        let default_db_path = default_db_path();
+        let default_socket_path = default_socket_path();
         Self {
             default_db_path,
             default_socket_path,
@@ -68,6 +68,8 @@ impl BootstrapConfig {
             prefs_db_path: default_prefs_db_path(),
             state_dir,
             initial_mode,
+            standalone: false,
+            sandbox: false,
         }
     }
 
@@ -256,6 +258,16 @@ pub fn build_engine_for_db_with_prefs(
     registry: &FrozenPluginRegistry,
     prefs: Arc<dyn PreferenceRepository>,
 ) -> Result<InProcessEngine, EngineError> {
+    build_engine_for_db_with_options(db_path, config, registry, prefs, false)
+}
+
+pub(super) fn build_engine_for_db_with_options(
+    db_path: &Path,
+    config: &BootstrapConfig,
+    registry: &FrozenPluginRegistry,
+    prefs: Arc<dyn PreferenceRepository>,
+    explicit_db: bool,
+) -> Result<InProcessEngine, EngineError> {
     if let Some(parent) = db_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| EngineError::Storage(e.to_string()))?;
@@ -263,6 +275,9 @@ pub fn build_engine_for_db_with_prefs(
     }
     let storage =
         SqliteStorage::open(db_path).map_err(|e| EngineError::Storage(e.to_string()))?;
+    if !config.sandbox && !explicit_db && db_path == grein_core::paths::global_session_db_path() {
+        crate::daemon_spawn::migrate_legacy_workspaces_into_global_db(&storage, &config.cwd);
+    }
     let engine = InProcessEngine::with_dependencies(build_engine_dependencies_with_prefs(
         Arc::new(storage),
         config,
@@ -364,7 +379,7 @@ pub fn build_settings_deps(
     build_settings_deps_with_prefs(config, read_only, None)
 }
 
-fn build_settings_deps_with_prefs(
+pub(super) fn build_settings_deps_with_prefs(
     config: &BootstrapConfig,
     read_only: bool,
     sandbox_prefs: Option<Arc<dyn PreferenceRepository>>,
@@ -398,22 +413,6 @@ fn build_settings_deps_with_prefs(
     })
 }
 
-fn resolve_daemon_paths(socket: Option<PathBuf>, config: &BootstrapConfig) -> (PathBuf, PathBuf) {
-    match socket {
-        Some(explicit_socket) => {
-            let db_path = explicit_socket
-                .parent()
-                .map(|p| p.join("session.db"))
-                .unwrap_or_else(|| config.default_db_path.clone());
-            (explicit_socket, db_path)
-        }
-        None => (
-            config.default_socket_path.clone(),
-            config.default_db_path.clone(),
-        ),
-    }
-}
-
 #[cfg(test)]
 async fn run_standalone_tui_session<F, Fut>(
     config: &BootstrapConfig,
@@ -428,7 +427,7 @@ where
     run_standalone_tui_session_with_prefs(config, registry, prefs, runner).await
 }
 
-async fn run_standalone_tui_session_with_prefs<F, Fut>(
+pub(super) async fn run_standalone_tui_session_with_prefs<F, Fut>(
     config: &BootstrapConfig,
     registry: &FrozenPluginRegistry,
     prefs: Arc<dyn PreferenceRepository>,
@@ -454,181 +453,6 @@ where
     res
 }
 
-#[cfg(test)]
-async fn run_daemon_session<S>(
-    socket: Option<PathBuf>,
-    config: &BootstrapConfig,
-    registry: &FrozenPluginRegistry,
-    shutdown_signal: S,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
-where
-    S: std::future::Future<Output = ()>,
-{
-    let prefs = build_prefs_repository(config);
-    run_daemon_session_with_prefs(socket, config, registry, prefs, shutdown_signal).await
-}
-
-async fn run_daemon_session_with_prefs<S>(
-    socket: Option<PathBuf>,
-    config: &BootstrapConfig,
-    registry: &FrozenPluginRegistry,
-    prefs: Arc<dyn PreferenceRepository>,
-    shutdown_signal: S,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
-where
-    S: std::future::Future<Output = ()>,
-{
-    let (socket_path, db_path) = resolve_daemon_paths(socket, config);
-    crate::daemon::prepare_daemon_socket(&socket_path)?;
-    let engine = Arc::new(build_engine_for_db_with_prefs(
-        &db_path,
-        config,
-        registry,
-        prefs,
-    )?);
-    let dyn_engine: Arc<dyn GreinEngine> = Arc::clone(&engine) as Arc<dyn GreinEngine>;
-    crate::daemon::run_daemon_with_engine_until(
-        socket_path,
-        dyn_engine,
-        shutdown_signal,
-        || async move {
-            engine.shutdown().await;
-        },
-    )
-    .await
-}
-
-async fn dispatch_cli(
-    command: Option<Command>,
-    config: &BootstrapConfig,
-    registry: &FrozenPluginRegistry,
-    prefs: Arc<dyn PreferenceRepository>,
-    sandbox: bool,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let sandbox_prefs = sandbox.then(|| Arc::clone(&prefs));
-    match command {
-        None | Some(Command::Standalone {}) => {
-            if std::io::stdout().is_terminal() {
-                let tui_prefs = Arc::clone(&prefs);
-                run_standalone_tui_session_with_prefs(config, registry, prefs, |port| async move {
-                    let services = grein_tui::TuiServices::default()
-                        .with_terminal(grein_tui::terminal::providers::default_adapter(
-                            &grein_tui::terminal::TerminalEnv::from_env(),
-                        ))
-                        .with_sandbox_mode(sandbox)
-                        .with_preference_repo(tui_prefs);
-                    grein_tui::run_with_engine_and_services(port, services).await?;
-                    Ok(())
-                })
-                .await?;
-            }
-        }
-        Some(Command::Daemon(DaemonArgs { socket, command })) => match command {
-            None | Some(DaemonCommand::Start) => {
-                run_daemon_session_with_prefs(
-                    socket,
-                    config,
-                    registry,
-                    prefs,
-                    crate::daemon::daemon_shutdown_signal(),
-                )
-                .await?;
-            }
-            Some(DaemonCommand::Stop) => {
-                let (socket_path, _) = resolve_daemon_paths(socket, config);
-                crate::daemon_ctl::stop_daemon(&socket_path).await?;
-            }
-            Some(DaemonCommand::Restart) => {
-                let (socket_path, _) = resolve_daemon_paths(socket.clone(), config);
-                crate::daemon_ctl::stop_daemon(&socket_path).await?;
-                run_daemon_session_with_prefs(
-                    socket,
-                    config,
-                    registry,
-                    prefs,
-                    crate::daemon::daemon_shutdown_signal(),
-                )
-                .await?;
-            }
-            Some(DaemonCommand::Status(DaemonStatusArgs { json })) => {
-                let (socket_path, _) = resolve_daemon_paths(socket, config);
-                crate::daemon_ctl::handle_daemon_status(&socket_path, json)?;
-            }
-        },
-        Some(Command::Attach(AttachArgs { socket })) => {
-            if sandbox {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "--sandbox cannot attach to a persistent daemon socket",
-                )
-                .into());
-            }
-            let socket_path = socket.unwrap_or_else(|| config.default_socket_path.clone());
-            let transport = Arc::new(UnixSocketEngineClient::connect(&socket_path).await?);
-            if std::io::stdout().is_terminal() {
-                let tui_prefs = Arc::clone(&prefs);
-                let port = Arc::new(EngineClientPort::new_with_mode_and_prefs(
-                    transport,
-                    config.initial_mode,
-                    prefs,
-                ));
-                let services = grein_tui::TuiServices::default()
-                    .with_terminal(grein_tui::terminal::providers::default_adapter(
-                        &grein_tui::terminal::TerminalEnv::from_env(),
-                    ))
-                    .with_sandbox_mode(sandbox)
-                    .with_preference_repo(tui_prefs);
-                grein_tui::run_with_engine_and_services(port, services).await?;
-            }
-        }
-        Some(Command::Threads(args)) => {
-            let mut effective_args = args;
-            if sandbox {
-                effective_args.db = None;
-            }
-            let deps = build_headless_deps(config, registry);
-            handle_threads_with(&effective_args, &deps).await?;
-        }
-        Some(Command::Status(args)) => {
-            let mut effective_args = args;
-            if sandbox {
-                effective_args.db = None;
-                effective_args.socket = None;
-            }
-            let deps = build_headless_deps(config, registry);
-            handle_status_with(&effective_args, &deps).await?;
-        }
-        Some(Command::Agents(args)) => {
-            let deps = build_headless_deps(config, registry);
-            handle_agents_with(&args, &deps).await?;
-        }
-        Some(Command::Doctor(args)) => {
-            let deps = build_doctor_deps(config, registry);
-            handle_doctor_with(&args, &deps)?;
-        }
-        Some(Command::Keys(KeysArgs { no_enhance, raw })) => {
-            grein_tui::run_key_inspector(grein_tui::KeyInspectorOptions {
-                enhance_keyboard: !no_enhance,
-                raw_bytes: raw,
-            })?;
-        }
-        Some(Command::Terminal(args)) => {
-            handle_terminal_command(&args)?;
-        }
-        Some(Command::Settings(args)) => {
-            let read_only = matches!(args.command, SettingsCommand::Export(_));
-            let deps = build_settings_deps_with_prefs(config, read_only, sandbox_prefs)?;
-            handle_settings_with(&args, &deps)?;
-        }
-        Some(Command::Theme(args)) => {
-            let read_only = matches!(args.command, ThemeCommand::Export(_));
-            let deps = build_settings_deps_with_prefs(config, read_only, sandbox_prefs)?;
-            handle_theme_with(&args, &deps)?;
-        }
-    }
-    Ok(())
-}
-
 pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let _sandbox_guard = if cli.sandbox {
         Some(SandboxTempDir::create()?)
@@ -642,6 +466,8 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
         InitialSessionMode::Terminal
     };
     let mut config = BootstrapConfig::from_env(initial_mode);
+    config.sandbox = cli.sandbox;
+    config.standalone = cli.standalone || cli.sandbox;
     let prefs: Arc<dyn PreferenceRepository> = if let Some(ref sb) = _sandbox_guard {
         config.state_dir = sb.path().join("state");
         config.default_db_path = config.state_dir.join("session.db");
@@ -656,21 +482,46 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
     let registry = build_registry(&config)?;
     registry.start_all().await?;
 
-    let run_res = dispatch_cli(cli.command, &config, &registry, prefs, cli.sandbox).await;
+    let run_res = dispatch_cli(cli.command, &config, &registry, prefs).await;
     let shutdown_res = registry.shutdown_all().await;
 
-    run_res?;
+    let disposition = run_res?;
     shutdown_res?;
-    Ok(())
+
+    match disposition {
+        ExitDisposition::Exit => Ok(()),
+        ExitDisposition::Reload => {
+            let mut args = std::env::args_os();
+            let argv0 = args.next();
+            let tail: Vec<OsString> = args.collect();
+            let err = exec_reload_process(argv0.as_deref(), &tail);
+            Err(Box::new(err))
+        }
+        ExitDisposition::ReloadServer { socket_path } => {
+            crate::daemon_ctl::stop_daemon(&socket_path).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            let mut args = std::env::args_os();
+            let argv0 = args.next();
+            let tail: Vec<OsString> = args.collect();
+            let err = exec_reload_process(argv0.as_deref(), &tail);
+            Err(Box::new(err))
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::args::{SettingsExportArgs, StatusArgs, ThreadsArgs};
+    use crate::args::{
+        AttachArgs, Command, DaemonArgs, SettingsCommand, SettingsExportArgs, StatusArgs,
+        ThreadsArgs,
+    };
     use crate::doctor::collect_doctor_report_with;
+    use crate::engine::UnixSocketEngineClient;
     use crate::headless::{collect_status_output_with, collect_threads_output_with};
+    use crate::settings_cmd::handle_settings_with;
     use crate::standalone::spawn_standalone_pair_with_engine;
+    use reload::{resolve_daemon_paths, run_daemon_session};
 
     #[tokio::test]
     async fn bootstrap_composes_registry_dependencies_and_command_adapters() {
@@ -701,6 +552,8 @@ mod tests {
             default_db_path: db_path.clone(),
             default_socket_path: temp.path().join("daemon.sock"),
             initial_mode: InitialSessionMode::Terminal,
+            standalone: false,
+            sandbox: false,
         };
 
         let registry = build_registry(&config).expect("build_registry");
@@ -770,8 +623,8 @@ mod tests {
     #[test]
     fn resolve_daemon_paths_decouples_defaults_and_preserves_explicit_socket_isolation() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let default_db = temp.path().join("xdg-state/workspaces/ws-0123/session.db");
-        let default_socket = temp.path().join("xdg-runtime/0123.sock");
+        let default_db = temp.path().join("xdg-state/session.db");
+        let default_socket = temp.path().join("xdg-runtime/daemon.sock");
         let config = BootstrapConfig {
             cwd: temp.path().to_path_buf(),
             search_path: None,
@@ -780,22 +633,89 @@ mod tests {
             agent_args_env: None,
             agent_auth_env: None,
             prefs_db_path: None,
-            state_dir: temp.path().join("xdg-state/workspaces/ws-0123"),
+            state_dir: temp.path().join("xdg-state"),
             default_db_path: default_db.clone(),
             default_socket_path: default_socket.clone(),
             initial_mode: InitialSessionMode::Terminal,
+            standalone: false,
+            sandbox: false,
         };
 
         assert_eq!(
-            resolve_daemon_paths(None, &config),
-            (default_socket, default_db)
+            resolve_daemon_paths(None, None, &config),
+            (default_socket.clone(), default_db)
         );
 
         let explicit_sock = temp.path().join("custom/daemon.sock");
         assert_eq!(
-            resolve_daemon_paths(Some(explicit_sock.clone()), &config),
-            (explicit_sock, temp.path().join("custom/session.db"))
+            resolve_daemon_paths(Some(explicit_sock.clone()), None, &config),
+            (explicit_sock.clone(), temp.path().join("custom/session.db"))
         );
+
+        let explicit_db = temp.path().join("custom/override.db");
+        assert_eq!(
+            resolve_daemon_paths(Some(explicit_sock.clone()), Some(explicit_db.clone()), &config),
+            (explicit_sock, explicit_db.clone())
+        );
+        assert_eq!(
+            resolve_daemon_paths(None, Some(explicit_db.clone()), &config),
+            (default_socket, explicit_db)
+        );
+    }
+
+    #[tokio::test]
+    async fn sandbox_rejects_daemon_and_attach_subcommands() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let mut config = BootstrapConfig::from_env(InitialSessionMode::Terminal);
+        config.cwd = temp.path().to_path_buf();
+        config.state_dir = temp.path().join("state");
+        config.default_db_path = config.state_dir.join("session.db");
+        config.default_socket_path = temp.path().join("daemon.sock");
+        config.sandbox = true;
+        config.standalone = true;
+
+        let registry = build_registry(&config).expect("registry");
+        let prefs: Arc<dyn PreferenceRepository> =
+            Arc::new(UserPrefsStore::in_memory().expect("in_memory prefs"));
+
+        let daemon_err = dispatch_cli(
+            Some(Command::Daemon(DaemonArgs::default())),
+            &config,
+            &registry,
+            Arc::clone(&prefs),
+        )
+        .await
+        .expect_err("sandbox daemon must fail");
+        assert!(daemon_err.to_string().contains("--sandbox"));
+
+        let attach_err = dispatch_cli(
+            Some(Command::Attach(AttachArgs::default())),
+            &config,
+            &registry,
+            prefs,
+        )
+        .await
+        .expect_err("sandbox attach must fail");
+        assert!(attach_err.to_string().contains("--sandbox"));
+    }
+
+    #[test]
+    fn bootstrap_config_from_env_uses_global_paths() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
+
+        let config = BootstrapConfig::from_env(InitialSessionMode::Terminal);
+        assert_eq!(config.state_dir, grein_core::paths::global_state_dir());
+        assert_eq!(
+            config.default_db_path,
+            grein_core::paths::global_session_db_path()
+        );
+        assert_eq!(
+            config.default_socket_path,
+            grein_core::paths::global_daemon_socket_path()
+        );
+        assert!(!config.standalone);
+        assert!(!config.sandbox);
     }
 
     #[tokio::test]
@@ -852,6 +772,8 @@ printf "EOF\n" > "{}"
             default_db_path: temp.path().join("standalone.db"),
             default_socket_path: temp.path().join("standalone.sock"),
             initial_mode: InitialSessionMode::Agent,
+            standalone: true,
+            sandbox: false,
         };
         let registry_s = build_registry(&config_standalone).expect("registry standalone");
         registry_s.start_all().await.expect("start_all");
@@ -886,6 +808,8 @@ printf "EOF\n" > "{}"
             default_db_path: temp.path().join("daemon.db"),
             default_socket_path: sock_path.clone(),
             initial_mode: InitialSessionMode::Agent,
+            standalone: false,
+            sandbox: false,
         };
         let registry_d = Arc::new(build_registry(&config_daemon).expect("registry daemon"));
         registry_d.start_all().await.expect("start_all");

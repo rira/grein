@@ -47,16 +47,20 @@ pub fn resolve_socket_path(cwd: &Path) -> PathBuf {
     grein_core::paths::workspace_socket_path(&resolve_workspace_anchor(cwd))
 }
 
-fn current_cwd() -> PathBuf {
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+pub fn default_state_dir() -> PathBuf {
+    grein_core::paths::global_state_dir()
 }
 
 pub fn default_db_path() -> PathBuf {
-    resolve_db_path(&current_cwd())
+    grein_core::paths::global_session_db_path()
 }
 
 pub fn default_socket_path() -> PathBuf {
-    resolve_socket_path(&current_cwd())
+    grein_core::paths::global_daemon_socket_path()
+}
+
+pub fn default_daemon_log_path() -> PathBuf {
+    grein_core::paths::global_daemon_log_path()
 }
 
 pub async fn run_daemon_with_socket(
@@ -326,6 +330,40 @@ where
     on_shutdown().await;
 
     res
+}
+
+#[cfg(test)]
+mod global_path_tests {
+    use super::*;
+
+    #[test]
+    fn default_paths_resolve_to_global_state_and_socket_locations() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
+
+        assert_eq!(default_state_dir(), grein_core::paths::global_state_dir());
+        assert_eq!(default_db_path(), grein_core::paths::global_session_db_path());
+        assert_eq!(
+            default_socket_path(),
+            grein_core::paths::global_daemon_socket_path()
+        );
+        assert_eq!(
+            default_daemon_log_path(),
+            grein_core::paths::global_daemon_log_path()
+        );
+        assert_eq!(
+            default_db_path().file_name().and_then(|n| n.to_str()),
+            Some("session.db")
+        );
+        assert_eq!(
+            default_socket_path().file_name().and_then(|n| n.to_str()),
+            Some("daemon.sock")
+        );
+        assert_eq!(
+            default_daemon_log_path().file_name().and_then(|n| n.to_str()),
+            Some("daemon.log")
+        );
+    }
 }
 
 #[cfg(test)]

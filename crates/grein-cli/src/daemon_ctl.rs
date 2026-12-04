@@ -189,3 +189,24 @@ pub async fn stop_daemon(
     println!("Stopped grein daemon (pid {pid}).");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_daemon_status_uses_global_socket_and_pid_paths() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
+
+        let socket_path = crate::daemon::default_socket_path();
+        let status = collect_daemon_status(&socket_path);
+        assert_eq!(socket_path.file_name().and_then(|n| n.to_str()), Some("daemon.sock"));
+        assert_eq!(
+            status.pid_path,
+            socket_path.with_extension("pid")
+        );
+        assert!(!status.running);
+        assert!(!status.stale);
+    }
+}

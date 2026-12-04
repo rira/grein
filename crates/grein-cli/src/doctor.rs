@@ -11,7 +11,7 @@ use grein_tui::terminal::{ColorCapability, TerminalEnv, TerminalKind};
 use serde::{Deserialize, Serialize};
 
 use crate::args::DoctorArgs;
-use crate::daemon::{resolve_db_path, resolve_socket_path, resolve_state_dir};
+use crate::daemon::{default_db_path, default_socket_path, default_state_dir};
 use crate::discovery::{resolve_agents_configuration, AcpAgent, AcpAgentKind, DiscoveryError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,9 +53,9 @@ impl DoctorDeps {
     pub fn from_env() -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self {
-            state_dir: resolve_state_dir(&cwd),
-            default_db_path: resolve_db_path(&cwd),
-            default_socket_path: resolve_socket_path(&cwd),
+            state_dir: default_state_dir(),
+            default_db_path: default_db_path(),
+            default_socket_path: default_socket_path(),
             cwd,
             prefs_db_path: default_prefs_db_path(),
             session_db_probe: Arc::new(|path| {
@@ -623,5 +623,19 @@ mod tests {
             .find(|c| c.name == "workspace_state")
             .expect("workspace_state check");
         assert_eq!(ws_err.status, CheckStatus::Error);
+    }
+
+    #[test]
+    fn test_doctor_deps_from_env_uses_global_default_paths() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
+
+        let deps = DoctorDeps::from_env();
+        assert_eq!(deps.state_dir, grein_core::paths::global_state_dir());
+        assert_eq!(deps.default_db_path, grein_core::paths::global_session_db_path());
+        assert_eq!(
+            deps.default_socket_path,
+            grein_core::paths::global_daemon_socket_path()
+        );
     }
 }

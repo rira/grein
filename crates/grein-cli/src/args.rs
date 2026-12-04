@@ -16,6 +16,12 @@ pub struct Cli {
         help = "Run in an ephemeral sandbox with read-only preferences overlay and temporary session state"
     )]
     pub sandbox: bool,
+    #[arg(
+        long,
+        global = true,
+        help = "Run in-process without connecting to or starting the background server"
+    )]
+    pub standalone: bool,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -56,6 +62,13 @@ pub struct DaemonArgs {
         help = "Unix domain socket path"
     )]
     pub socket: Option<PathBuf>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "DB",
+        help = "Session database path override"
+    )]
+    pub db: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Option<DaemonCommand>,
 }
@@ -334,5 +347,43 @@ mod tests {
         );
 
         assert!(Cli::try_parse_from(["grein", "terminal", "setup", "kitty", "--apply", "--revert"]).is_err());
+    }
+
+    #[test]
+    fn parses_standalone_global_flag_and_daemon_db_override() {
+        let default = Cli::try_parse_from(["grein"]).expect("parse default");
+        assert!(!default.standalone);
+        assert!(default.command.is_none());
+
+        let standalone_flag =
+            Cli::try_parse_from(["grein", "--standalone", "--agent"]).expect("parse --standalone");
+        assert!(standalone_flag.standalone);
+        assert!(standalone_flag.agent);
+        assert!(standalone_flag.command.is_none());
+
+        let standalone_cmd =
+            Cli::try_parse_from(["grein", "standalone"]).expect("parse standalone subcommand");
+        assert_eq!(standalone_cmd.command, Some(Command::Standalone {}));
+
+        let daemon_start = Cli::try_parse_from([
+            "grein",
+            "daemon",
+            "start",
+            "--socket",
+            "/tmp/test.sock",
+            "--db",
+            "/tmp/test.db",
+            "--agent",
+        ])
+        .expect("parse daemon start with db and agent");
+        assert!(daemon_start.agent);
+        assert_eq!(
+            daemon_start.command,
+            Some(Command::Daemon(DaemonArgs {
+                socket: Some(PathBuf::from("/tmp/test.sock")),
+                db: Some(PathBuf::from("/tmp/test.db")),
+                command: Some(DaemonCommand::Start),
+            }))
+        );
     }
 }
