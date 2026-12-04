@@ -158,7 +158,7 @@ impl ShadowCopyIsolator {
         Ok(trimmed)
     }
 
-    fn resolve_shadow_pair(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    pub(crate) fn resolve_shadow_pair(path: &Path) -> Option<(PathBuf, PathBuf)> {
         let canon = fs::canonicalize(path).ok()?;
         let mut cur: Option<&Path> = Some(canon.as_path());
         while let Some(node) = cur {
@@ -174,7 +174,7 @@ impl ShadowCopyIsolator {
         None
     }
 
-    fn resolve_primary_dir(path: &Path) -> Option<PathBuf> {
+    pub(crate) fn resolve_primary_dir(path: &Path) -> Option<PathBuf> {
         if let Some((primary, _)) = Self::resolve_shadow_pair(path) {
             return Some(primary);
         }

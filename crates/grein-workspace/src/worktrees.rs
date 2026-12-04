@@ -365,7 +365,7 @@ fn parse_porcelain_blocks(stdout: &str) -> Vec<RawWorktreeBlock> {
     blocks
 }
 
-fn worktree_sort_key<'a>(
+pub(crate) fn worktree_sort_key<'a>(
     wt: &'a DiscoveredWorktree,
     preferred_root: Option<&Path>,
 ) -> (bool, String, &'a PathBuf, bool, String, &'a PathBuf) {

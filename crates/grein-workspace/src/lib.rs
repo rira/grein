@@ -6,6 +6,7 @@ pub mod git;
 pub mod git_status;
 pub mod port;
 pub mod pty_session;
+pub mod routing;
 pub mod shadow;
 pub mod shell;
 pub mod teardown;
@@ -20,3 +21,4 @@ pub use port::{
     ShadowCopyIsolator, ShellExecOptions, ShellExecutorPort, TerminalPtyHandle, UnixPtySpawner,
     WorkspaceIsolationPort,
 };
+pub use routing::RoutingWorkspaceIsolator;
