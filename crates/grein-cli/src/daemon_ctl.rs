@@ -29,11 +29,8 @@ pub fn read_pid_file(pid_path: &Path) -> Option<u32> {
     (pid > 0).then_some(pid)
 }
 
-#[cfg(target_os = "linux")]
-fn is_linux_zombie(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
+#[cfg(any(target_os = "linux", test))]
+fn is_linux_proc_stat_zombie(stat: &str) -> bool {
     let Some(close_paren) = stat.rfind(')') else {
         return false;
     };
@@ -41,13 +38,39 @@ fn is_linux_zombie(pid: u32) -> bool {
     matches!(rest.chars().next(), Some('Z' | 'X'))
 }
 
-#[cfg(not(target_os = "linux"))]
-fn is_linux_zombie(_pid: u32) -> bool {
+#[cfg(any(all(unix, not(target_os = "linux")), test))]
+fn is_ps_stat_zombie(stat: &str) -> bool {
+    stat.trim_start().starts_with('Z')
+}
+
+#[cfg(target_os = "linux")]
+fn is_zombie_pid(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    is_linux_proc_stat_zombie(&stat)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn is_zombie_pid(pid: u32) -> bool {
+    let Ok(output) = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    output.status.success() && is_ps_stat_zombie(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(not(unix))]
+fn is_zombie_pid(_pid: u32) -> bool {
     false
 }
 
 pub fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 || is_linux_zombie(pid) {
+    if pid == 0 || is_zombie_pid(pid) {
         return false;
     }
     Command::new("kill")
@@ -73,14 +96,36 @@ fn send_sigterm(pid: u32) -> io::Result<()> {
     }
 }
 
+fn path_exists_or_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+fn is_symlink_path(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
 pub fn collect_daemon_status(socket_path: &Path) -> DaemonStatusOutput {
     let pid_path = pid_path_for_socket(socket_path);
-    let pid = read_pid_file(&pid_path);
+    let pid_meta = std::fs::symlink_metadata(&pid_path).ok();
+    let pid_exists = pid_meta.is_some();
+    let pid = if pid_meta
+        .as_ref()
+        .is_some_and(|meta| !meta.file_type().is_symlink())
+    {
+        read_pid_file(&pid_path)
+    } else {
+        None
+    };
     let pid_alive = pid.is_some_and(is_pid_alive);
-    let socket_exists = socket_path.exists();
-    let socket_reachable = socket_exists && UnixStream::connect(socket_path).is_ok();
+    let socket_meta = std::fs::symlink_metadata(socket_path).ok();
+    let socket_exists = socket_meta.is_some();
+    let socket_is_symlink = socket_meta
+        .as_ref()
+        .is_some_and(|meta| meta.file_type().is_symlink());
+    let socket_reachable =
+        socket_exists && !socket_is_symlink && UnixStream::connect(socket_path).is_ok();
     let running = socket_reachable || pid_alive;
-    let stale = !running && (socket_exists || pid_path.exists());
+    let stale = !running && (socket_exists || pid_exists);
     DaemonStatusOutput {
         running,
         pid,
@@ -121,8 +166,10 @@ pub fn handle_daemon_status(
 }
 
 fn cleanup_stale_socket(socket_path: &Path) {
-    if socket_path.exists() && UnixStream::connect(socket_path).is_err() {
-        let _ = std::fs::remove_file(socket_path);
+    if let Ok(meta) = std::fs::symlink_metadata(socket_path) {
+        if meta.file_type().is_symlink() || UnixStream::connect(socket_path).is_err() {
+            let _ = std::fs::remove_file(socket_path);
+        }
     }
 }
 
@@ -130,9 +177,9 @@ pub async fn stop_daemon(
     socket_path: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let pid_path = pid_path_for_socket(socket_path);
-    if !pid_path.exists() {
-        if socket_path.exists() {
-            if UnixStream::connect(socket_path).is_ok() {
+    if !path_exists_or_symlink(&pid_path) {
+        if let Ok(sock_meta) = std::fs::symlink_metadata(socket_path) {
+            if !sock_meta.file_type().is_symlink() && UnixStream::connect(socket_path).is_ok() {
                 return Err(io::Error::other(format!(
                     "daemon socket {} is reachable, but PID file {} is missing",
                     socket_path.display(),
@@ -148,6 +195,13 @@ pub async fn stop_daemon(
             return Ok(());
         }
         println!("Daemon is not running.");
+        return Ok(());
+    }
+
+    if is_symlink_path(&pid_path) {
+        let _ = std::fs::remove_file(&pid_path);
+        cleanup_stale_socket(socket_path);
+        println!("Removed symlink daemon PID file.");
         return Ok(());
     }
 
@@ -169,7 +223,7 @@ pub async fn stop_daemon(
     let deadline = Instant::now() + STOP_TIMEOUT;
     loop {
         let exited = !is_pid_alive(pid)
-            || (!pid_path.exists() && UnixStream::connect(socket_path).is_err());
+            || (!path_exists_or_symlink(&pid_path) && UnixStream::connect(socket_path).is_err());
         if exited {
             break;
         }
@@ -182,7 +236,7 @@ pub async fn stop_daemon(
         tokio::time::sleep(STOP_POLL_INTERVAL).await;
     }
 
-    if pid_path.exists() {
+    if path_exists_or_symlink(&pid_path) {
         let _ = std::fs::remove_file(&pid_path);
     }
     cleanup_stale_socket(socket_path);
@@ -208,5 +262,52 @@ mod tests {
         );
         assert!(!status.running);
         assert!(!status.stale);
+    }
+
+    #[test]
+    fn zombie_stat_helpers_detect_linux_and_bsd_macos_zombies() {
+        assert!(is_ps_stat_zombie("Z"));
+        assert!(is_ps_stat_zombie(" Z+ "));
+        assert!(is_ps_stat_zombie("ZN"));
+        assert!(!is_ps_stat_zombie("S+"));
+        assert!(!is_ps_stat_zombie("R"));
+        assert!(!is_ps_stat_zombie(""));
+
+        assert!(is_linux_proc_stat_zombie("42 (grein daemon) Z 1 42 42 0 -1 0"));
+        assert!(is_linux_proc_stat_zombie("42 (grein) X 1 42 42 0 -1 0"));
+        assert!(!is_linux_proc_stat_zombie("42 (grein) S 1 42 42 0 -1 0"));
+        assert!(!is_linux_proc_stat_zombie("malformed"));
+    }
+
+    #[tokio::test]
+    async fn broken_symlinks_are_detected_as_stale_and_cleaned_up_without_following() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("broken.sock");
+        let pid_path = pid_path_for_socket(&sock);
+
+        std::os::unix::fs::symlink(temp.path().join("nonexistent-sock"), &sock)
+            .expect("broken sock symlink");
+        let status = collect_daemon_status(&sock);
+        assert!(status.socket_exists);
+        assert!(!status.socket_reachable);
+        assert!(!status.running);
+        assert!(status.stale);
+
+        // Broken PID symlink + live target file: stop_daemon must unlink symlinks without touching target.
+        let secret = temp.path().join("secret.txt");
+        std::fs::write(&secret, "keep-me\n").expect("write secret");
+        std::os::unix::fs::symlink(temp.path().join("nonexistent-pid"), &pid_path)
+            .expect("broken pid symlink");
+        stop_daemon(&sock).await.expect("cleanup broken symlinks");
+        assert!(std::fs::symlink_metadata(&sock).is_err());
+        assert!(std::fs::symlink_metadata(&pid_path).is_err());
+
+        // Symlink pointing to an existing file must also be removed without modifying the target.
+        std::os::unix::fs::symlink(&secret, &pid_path).expect("pid symlink to secret");
+        std::os::unix::fs::symlink(&secret, &sock).expect("sock symlink to secret");
+        stop_daemon(&sock).await.expect("cleanup symlinks");
+        assert!(std::fs::symlink_metadata(&sock).is_err());
+        assert!(std::fs::symlink_metadata(&pid_path).is_err());
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "keep-me\n");
     }
 }

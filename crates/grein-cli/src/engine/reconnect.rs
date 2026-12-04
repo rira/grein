@@ -13,7 +13,7 @@ use super::types::EngineError;
 
 const DEFAULT_INITIAL_BACKOFF: Duration = Duration::from_millis(50);
 const DEFAULT_MAX_BACKOFF: Duration = Duration::from_millis(500);
-const DEFAULT_MAX_ELAPSED: Duration = Duration::from_secs(15);
+const DEFAULT_MAX_ELAPSED: Duration = Duration::from_secs(30);
 const DEDICATED_TRANSIENT_RETRIES: usize = 2;
 const DEDICATED_RETRY_DELAY: Duration = Duration::from_millis(50);
 
@@ -170,19 +170,36 @@ pub(super) async fn connect_event_stream(
 
 pub(super) fn spawn_event_stream_with_reconnect(
     socket_path: PathBuf,
+    reader: BufReader<OwnedReadHalf>,
+    writer: OwnedWriteHalf,
+) -> mpsc::UnboundedReceiver<EngineStreamEvent> {
+    spawn_event_stream_with_reconnect_backoff(
+        socket_path,
+        reader,
+        writer,
+        ReconnectBackoff::default_daemon(),
+    )
+}
+
+pub(super) fn spawn_event_stream_with_reconnect_backoff(
+    socket_path: PathBuf,
     mut reader: BufReader<OwnedReadHalf>,
     mut writer: OwnedWriteHalf,
+    mut backoff: ReconnectBackoff,
 ) -> mpsc::UnboundedReceiver<EngineStreamEvent> {
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        let mut backoff = ReconnectBackoff::default_daemon();
         let mut line = String::new();
 
         loop {
             let _keep_writer = &writer;
             let disconnect_reason = loop {
                 line.clear();
-                match reader.read_line(&mut line).await {
+                let read_res = tokio::select! {
+                    _ = tx.closed() => return,
+                    res = reader.read_line(&mut line) => res,
+                };
+                match read_res {
                     Ok(0) => break "daemon closed event stream".to_string(),
                     Err(err) => break format!("event stream read error: {err}"),
                     Ok(_) => {
@@ -217,6 +234,9 @@ pub(super) fn spawn_event_stream_with_reconnect(
                     return;
                 }
                 let Some(delay) = backoff.next_delay() else {
+                    let _ = tx.send(EngineStreamEvent::DaemonDisconnected {
+                        reason: "reconnect timed out — /:reload to retry".to_string(),
+                    });
                     return;
                 };
                 tokio::select! {
@@ -272,5 +292,86 @@ mod tests {
         assert!(!is_idempotent_rpc("session.create_root_thread"));
         assert!(!is_idempotent_rpc("session.fork_thread"));
         assert!(!is_idempotent_rpc("session.shell"));
+    }
+
+    #[tokio::test]
+    async fn idle_event_stream_exits_immediately_when_receiver_drops() {
+        use tokio::io::AsyncReadExt;
+        use tokio::net::UnixListener;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("idle_exit.sock");
+        let listener = UnixListener::bind(&sock).expect("bind");
+
+        let connect_fut = UnixStream::connect(&sock);
+        let accept_fut = listener.accept();
+        let (client_res, accept_res) = tokio::join!(connect_fut, accept_fut);
+        let client_stream = client_res.expect("connect");
+        let (mut server_stream, _) = accept_res.expect("accept");
+
+        let (read, write) = client_stream.into_split();
+        let rx = spawn_event_stream_with_reconnect(sock, BufReader::new(read), write);
+
+        // Give the background task a moment to enter `read_line` while server stays completely idle.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(rx);
+
+        let mut buf = [0u8; 16];
+        let eof = tokio::time::timeout(Duration::from_millis(300), server_stream.read(&mut buf))
+            .await
+            .expect("idle reader must exit promptly on tx.closed()")
+            .expect("read");
+        assert_eq!(eof, 0, "expected client socket halves to drop on tx.closed()");
+    }
+
+    #[tokio::test]
+    async fn reconnect_exhaustion_emits_timeout_notice_with_reload_hint() {
+        use tokio::net::UnixListener;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("exhaust.sock");
+        let listener = UnixListener::bind(&sock).expect("bind");
+
+        let (client_res, accept_res) = tokio::join!(UnixStream::connect(&sock), listener.accept());
+        let client_stream = client_res.expect("connect");
+        let (server_stream, _) = accept_res.expect("accept");
+        drop(server_stream);
+        drop(listener);
+        let _ = std::fs::remove_file(&sock);
+
+        let (read, write) = client_stream.into_split();
+        let short_backoff = ReconnectBackoff::new(
+            Duration::from_millis(10),
+            Duration::from_millis(20),
+            Duration::from_millis(60),
+        );
+        let mut rx = spawn_event_stream_with_reconnect_backoff(
+            sock,
+            BufReader::new(read),
+            write,
+            short_backoff,
+        );
+
+        let first = tokio::time::timeout(Duration::from_millis(300), rx.recv())
+            .await
+            .expect("initial disconnect")
+            .expect("first event");
+        assert!(matches!(first, EngineStreamEvent::DaemonDisconnected { .. }));
+
+        let second = tokio::time::timeout(Duration::from_millis(500), rx.recv())
+            .await
+            .expect("exhaustion notice")
+            .expect("second event");
+        match second {
+            EngineStreamEvent::DaemonDisconnected { reason } => {
+                assert_eq!(reason, "reconnect timed out — /:reload to retry");
+            }
+            other => panic!("expected DaemonDisconnected timeout notice, got {other:?}"),
+        }
+
+        let end = tokio::time::timeout(Duration::from_millis(200), rx.recv())
+            .await
+            .expect("channel close");
+        assert!(end.is_none());
     }
 }

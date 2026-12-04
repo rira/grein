@@ -53,6 +53,13 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
+fn path_executable_candidates(raw_path: &Path, path_env: &OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(path_env)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(raw_path))
+        .collect()
+}
+
 pub(crate) fn resolve_reload_executable_with(
     argv0: Option<&OsStr>,
     path_env: Option<&OsStr>,
@@ -65,8 +72,7 @@ pub(crate) fn resolve_reload_executable_with(
                 return raw_path.to_path_buf();
             }
         } else if let Some(paths) = path_env {
-            for dir in std::env::split_paths(paths) {
-                let candidate = dir.join(raw_path);
+            for candidate in path_executable_candidates(raw_path, paths) {
                 if is_executable_file(&candidate) {
                     return candidate;
                 }
@@ -262,6 +268,43 @@ fn exit_disposition_for(reason: TuiExitReason, socket_path: &Path) -> ExitDispos
     }
 }
 
+fn resolve_attach_reload_db_path(
+    socket_path: &Path,
+    explicit_socket: bool,
+    config: &BootstrapConfig,
+) -> PathBuf {
+    if !explicit_socket || socket_path == config.default_socket_path {
+        config.default_db_path.clone()
+    } else {
+        resolve_daemon_paths(Some(socket_path.to_path_buf()), None, config).1
+    }
+}
+
+async fn handle_attach_exit_reason_with<F>(
+    reason: TuiExitReason,
+    socket_path: &Path,
+    explicit_socket: bool,
+    config: &BootstrapConfig,
+    spawn_daemon: F,
+) -> Result<ExitDisposition, Box<dyn std::error::Error + Send + Sync>>
+where
+    F: FnOnce(&Path, &Path, Option<&str>, &Path) -> io::Result<()>,
+{
+    match reason {
+        TuiExitReason::Quit => Ok(ExitDisposition::Exit),
+        TuiExitReason::Reload => Ok(ExitDisposition::Reload),
+        TuiExitReason::ReloadServer => {
+            crate::daemon_ctl::stop_daemon(socket_path).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            let db_path = resolve_attach_reload_db_path(socket_path, explicit_socket, config);
+            let agent_arg = (config.initial_mode == InitialSessionMode::Agent).then_some("agent");
+            let log_path = default_daemon_log_path();
+            spawn_daemon(socket_path, &db_path, agent_arg, &log_path)?;
+            Ok(ExitDisposition::Reload)
+        }
+    }
+}
+
 async fn run_in_process_tui(
     config: &BootstrapConfig,
     registry: &FrozenPluginRegistry,
@@ -371,10 +414,18 @@ pub(super) async fn dispatch_cli(
                 )
                 .into());
             }
+            let explicit_socket = socket.is_some();
             let socket_path = socket.unwrap_or_else(|| config.default_socket_path.clone());
             if std::io::stdout().is_terminal() {
                 let reason = run_attached_tui_session(&socket_path, config, prefs).await?;
-                return Ok(exit_disposition_for(reason, &socket_path));
+                return handle_attach_exit_reason_with(
+                    reason,
+                    &socket_path,
+                    explicit_socket,
+                    config,
+                    crate::daemon_spawn::ensure_background_daemon_running,
+                )
+                .await;
             }
             let _transport = UnixSocketEngineClient::connect(&socket_path).await?;
         }
@@ -509,5 +560,97 @@ mod tests {
             Some(PathBuf::from("/nonexistent/grein (deleted)")),
         );
         assert_eq!(resolved, PathBuf::from("grein-missing"));
+    }
+
+    #[test]
+    fn resolve_reload_executable_skips_empty_path_segments() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir_a = temp.path().join("a");
+        let dir_b = temp.path().join("b");
+        let bin_b = dir_b.join("grein");
+        write_exec(&bin_b);
+
+        let path_with_empty = format!(":{dir_a}::{dir_b}:", dir_a = dir_a.display(), dir_b = dir_b.display());
+        let candidates = path_executable_candidates(Path::new("grein"), OsStr::new(&path_with_empty));
+        assert_eq!(candidates, vec![dir_a.join("grein"), dir_b.join("grein")]);
+        assert!(path_executable_candidates(Path::new("grein"), OsStr::new("")).is_empty());
+
+        let resolved = resolve_reload_executable_with(
+            Some(OsStr::new("grein")),
+            Some(OsStr::new(&path_with_empty)),
+            None,
+        );
+        assert_eq!(resolved, bin_b);
+    }
+
+    #[tokio::test]
+    async fn attach_reload_server_stops_and_respawns_for_default_and_explicit_socket() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let default_sock = temp.path().join("run/daemon.sock");
+        let default_db = temp.path().join("state/session.db");
+        let custom_sock = temp.path().join("custom/custom.sock");
+        let config = BootstrapConfig {
+            cwd: temp.path().to_path_buf(),
+            search_path: None,
+            acp_config_path: None,
+            agent_bin_env: None,
+            agent_args_env: None,
+            agent_auth_env: None,
+            prefs_db_path: None,
+            state_dir: temp.path().join("state"),
+            default_db_path: default_db.clone(),
+            default_socket_path: default_sock.clone(),
+            initial_mode: InitialSessionMode::Agent,
+            standalone: false,
+            sandbox: false,
+        };
+
+        std::fs::create_dir_all(default_sock.parent().unwrap()).expect("mkdir run");
+        std::fs::write(&default_sock, "stale").expect("seed stale default sock");
+        let mut captured_default = None;
+        let disp_default = handle_attach_exit_reason_with(
+            TuiExitReason::ReloadServer,
+            &default_sock,
+            false,
+            &config,
+            |sock, db, agent, _log| {
+                captured_default = Some((sock.to_path_buf(), db.to_path_buf(), agent.map(str::to_string)));
+                Ok(())
+            },
+        )
+        .await
+        .expect("default attach reload server");
+        assert_eq!(disp_default, ExitDisposition::Reload);
+        assert!(!default_sock.exists(), "stop_daemon must remove stale default socket");
+        assert_eq!(
+            captured_default,
+            Some((default_sock, default_db, Some("agent".to_string())))
+        );
+
+        std::fs::create_dir_all(custom_sock.parent().unwrap()).expect("mkdir custom");
+        std::fs::write(&custom_sock, "stale").expect("seed stale custom sock");
+        let mut captured_custom = None;
+        let disp_custom = handle_attach_exit_reason_with(
+            TuiExitReason::ReloadServer,
+            &custom_sock,
+            true,
+            &config,
+            |sock, db, agent, _log| {
+                captured_custom = Some((sock.to_path_buf(), db.to_path_buf(), agent.map(str::to_string)));
+                Ok(())
+            },
+        )
+        .await
+        .expect("custom attach reload server");
+        assert_eq!(disp_custom, ExitDisposition::Reload);
+        assert!(!custom_sock.exists(), "stop_daemon must remove stale custom socket");
+        assert_eq!(
+            captured_custom,
+            Some((
+                custom_sock,
+                temp.path().join("custom/session.db"),
+                Some("agent".to_string())
+            ))
+        );
     }
 }

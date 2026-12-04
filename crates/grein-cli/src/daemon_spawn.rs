@@ -1,9 +1,9 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use grein_core::paths::{legacy_workspaces_dir, workspace_db_path, WorkspaceKey};
 use grein_core::storage::sqlite::SqliteStorage;
@@ -11,12 +11,17 @@ use grein_core::storage::sqlite::SqliteStorage;
 const SPAWN_POLL_INTERVAL: Duration = Duration::from_millis(15);
 const SPAWN_READY_TIMEOUT: Duration = Duration::from_secs(3);
 const LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
-const STALE_LOCK_MAX_AGE: Duration = Duration::from_secs(5);
 const LOG_TAIL_MAX_BYTES: usize = 2048;
 
 #[cfg(unix)]
-extern "C" {
-    fn setsid() -> std::ffi::c_int;
+mod sys {
+    pub const LOCK_EX: std::ffi::c_int = 2;
+    pub const LOCK_NB: std::ffi::c_int = 4;
+
+    extern "C" {
+        pub fn setsid() -> std::ffi::c_int;
+        pub fn flock(fd: std::ffi::c_int, operation: std::ffi::c_int) -> std::ffi::c_int;
+    }
 }
 
 pub fn spawn_lock_path_for_socket(socket_path: &Path) -> PathBuf {
@@ -30,13 +35,7 @@ pub fn spawn_lock_path_for_socket(socket_path: &Path) -> PathBuf {
 }
 
 struct SpawnLockGuard {
-    path: PathBuf,
-}
-
-impl Drop for SpawnLockGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
+    _file: File,
 }
 
 enum LockOutcome {
@@ -44,54 +43,110 @@ enum LockOutcome {
     DaemonReady,
 }
 
-fn is_lock_stale(lock_path: &Path) -> bool {
-    if let Some(pid) = crate::daemon_ctl::read_pid_file(lock_path) {
-        if pid != std::process::id() && !crate::daemon_ctl::is_pid_alive(pid) {
-            return true;
+fn open_spawn_lock_file(lock_path: &Path) -> io::Result<File> {
+    match fs::symlink_metadata(lock_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("refusing symlink spawn lock {}", lock_path.display()),
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let expected_uid = crate::daemon::current_euid();
+                if meta.uid() != expected_uid {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!(
+                            "spawn lock {} is owned by uid {}, expected {}",
+                            lock_path.display(),
+                            meta.uid(),
+                            expected_uid
+                        ),
+                    ));
+                }
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(lock_path)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("spawn lock {} is not a regular file", lock_path.display()),
+            ));
+        }
+        let expected_uid = crate::daemon::current_euid();
+        if meta.uid() != expected_uid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "spawn lock {} is owned by uid {}, expected {}",
+                    lock_path.display(),
+                    meta.uid(),
+                    expected_uid
+                ),
+            ));
+        }
+        if (meta.permissions().mode() & 0o077) != 0 {
+            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
         }
     }
-    fs::metadata(lock_path)
-        .and_then(|m| m.modified())
-        .and_then(|mtime| SystemTime::now().duration_since(mtime).map_err(io::Error::other))
-        .is_ok_and(|age| age > STALE_LOCK_MAX_AGE)
+
+    Ok(file)
 }
 
-fn try_create_lock_atomically(lock_path: &Path) -> io::Result<bool> {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let tmp_path = lock_path.with_extension(format!("lock.{}.{}.tmp", std::process::id(), unique));
-    {
-        let mut tmp = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)?;
-        writeln!(tmp, "{}", std::process::id())?;
+#[cfg(unix)]
+fn try_flock_exclusive(file: &File) -> io::Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    loop {
+        // SAFETY: `file.as_raw_fd()` is an open descriptor owned by `file`.
+        let rc = unsafe { sys::flock(file.as_raw_fd(), sys::LOCK_EX | sys::LOCK_NB) };
+        if rc == 0 {
+            return Ok(true);
+        }
+        let err = io::Error::last_os_error();
+        match err.kind() {
+            io::ErrorKind::Interrupted => continue,
+            io::ErrorKind::WouldBlock => return Ok(false),
+            _ => return Err(err),
+        }
     }
-    let link_res = fs::hard_link(&tmp_path, lock_path);
-    let _ = fs::remove_file(&tmp_path);
-    match link_res {
-        Ok(()) => Ok(true),
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-        Err(err) => Err(err),
-    }
+}
+
+#[cfg(not(unix))]
+fn try_flock_exclusive(_file: &File) -> io::Result<bool> {
+    Ok(true)
 }
 
 fn acquire_spawn_lock(socket_path: &Path, lock_path: &Path) -> io::Result<LockOutcome> {
+    let file = open_spawn_lock_file(lock_path)?;
     let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
     loop {
         if UnixStream::connect(socket_path).is_ok() {
             return Ok(LockOutcome::DaemonReady);
         }
-        if try_create_lock_atomically(lock_path)? {
-            return Ok(LockOutcome::Acquired(SpawnLockGuard {
-                path: lock_path.to_path_buf(),
-            }));
-        }
-        if is_lock_stale(lock_path) {
-            let _ = fs::remove_file(lock_path);
-            continue;
+        if try_flock_exclusive(&file)? {
+            if UnixStream::connect(socket_path).is_ok() {
+                return Ok(LockOutcome::DaemonReady);
+            }
+            return Ok(LockOutcome::Acquired(SpawnLockGuard { _file: file }));
         }
         if Instant::now() >= deadline {
             return Err(io::Error::new(
@@ -146,10 +201,17 @@ pub fn ensure_background_daemon_running(
     agent: Option<&str>,
     log_path: &Path,
 ) -> io::Result<()> {
+    if fs::symlink_metadata(socket_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("refusing symlink socket path {}", socket_path.display()),
+        ));
+    }
     if UnixStream::connect(socket_path).is_ok() {
         return Ok(());
     }
-    let exe = std::env::current_exe()?;
+    let argv0 = std::env::args_os().next();
+    let exe = crate::bootstrap::reload::resolve_reload_executable(argv0.as_deref());
     ensure_background_daemon_running_with_exe(&exe, socket_path, db_path, agent, log_path)
 }
 
@@ -160,14 +222,16 @@ pub(crate) fn ensure_background_daemon_running_with_exe(
     agent: Option<&str>,
     log_path: &Path,
 ) -> io::Result<()> {
+    if fs::symlink_metadata(socket_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("refusing symlink socket path {}", socket_path.display()),
+        ));
+    }
     if UnixStream::connect(socket_path).is_ok() {
         return Ok(());
     }
-    if let Some(parent) = socket_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
-    }
+    crate::daemon::ensure_secure_socket_parent(socket_path)?;
 
     let lock_path = spawn_lock_path_for_socket(socket_path);
     let _guard = match acquire_spawn_lock(socket_path, &lock_path)? {
@@ -199,7 +263,7 @@ pub(crate) fn ensure_background_daemon_running_with_exe(
         // spawned daemon into a new session without a controlling terminal.
         unsafe {
             cmd.pre_exec(|| {
-                if setsid() == -1 {
+                if sys::setsid() == -1 {
                     return Err(io::Error::last_os_error());
                 }
                 Ok(())
@@ -211,6 +275,11 @@ pub(crate) fn ensure_background_daemon_running_with_exe(
     let deadline = Instant::now() + SPAWN_READY_TIMEOUT;
     loop {
         if UnixStream::connect(socket_path).is_ok() {
+            let _ = std::thread::Builder::new()
+                .name("grein-daemon-reaper".to_string())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
             return Ok(());
         }
         if let Some(status) = child.try_wait()? {
@@ -344,7 +413,96 @@ mod tests {
 
         let msg = err.to_string();
         assert!(msg.contains("simulated boot failure"), "unexpected error: {msg}");
-        assert!(!lock_path.exists(), "spawn lock must be removed after failure");
+        let probe = open_spawn_lock_file(&lock_path).expect("reopen persistent lock");
+        assert!(
+            try_flock_exclusive(&probe).expect("flock probe"),
+            "advisory flock must be released after failure"
+        );
+    }
+
+    #[test]
+    fn advisory_flock_serializes_concurrent_spawners_and_returns_ready_when_socket_binds() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let socket_path = temp.path().join("daemon.sock");
+        let db_path = temp.path().join("session.db");
+        let log_path = temp.path().join("daemon.log");
+        let lock_path = spawn_lock_path_for_socket(&socket_path);
+
+        let held_file = open_spawn_lock_file(&lock_path).expect("open lock");
+        assert!(try_flock_exclusive(&held_file).expect("acquire initial flock"));
+        let lock_mode = fs::symlink_metadata(&lock_path)
+            .expect("lock meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(lock_mode, 0o600);
+
+        let fail_script = temp.path().join("should_not_run.sh");
+        fs::write(&fail_script, "#!/bin/sh\nexit 42\n").expect("write script");
+        fs::set_permissions(&fail_script, PermissionsExt::from_mode(0o755)).expect("chmod");
+
+        let sock_clone = socket_path.clone();
+        let db_clone = db_path.clone();
+        let log_clone = log_path.clone();
+        let script_clone = fail_script.clone();
+        let waiter = std::thread::spawn(move || {
+            ensure_background_daemon_running_with_exe(
+                &script_clone,
+                &sock_clone,
+                &db_clone,
+                None,
+                &log_clone,
+            )
+        });
+
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(
+            !waiter.is_finished(),
+            "second caller must wait while advisory flock is held"
+        );
+
+        let _listener = UnixListener::bind(&socket_path).expect("bind socket");
+        drop(held_file);
+
+        waiter
+            .join()
+            .expect("join waiter")
+            .expect("waiter must see DaemonReady once socket binds");
+    }
+
+    #[test]
+    fn spawn_lock_and_socket_reject_symlinks() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let socket_path = temp.path().join("daemon.sock");
+        let db_path = temp.path().join("session.db");
+        let log_path = temp.path().join("daemon.log");
+        let lock_path = spawn_lock_path_for_socket(&socket_path);
+        let secret = temp.path().join("secret.txt");
+        fs::write(&secret, "untouched\n").expect("write secret");
+
+        std::os::unix::fs::symlink(&secret, &lock_path).expect("symlink lock");
+        let err = ensure_background_daemon_running_with_exe(
+            Path::new("/nonexistent/grein"),
+            &socket_path,
+            &db_path,
+            None,
+            &log_path,
+        )
+        .expect_err("symlink spawn lock must be rejected");
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "untouched\n");
+
+        let _ = fs::remove_file(&lock_path);
+        std::os::unix::fs::symlink(&secret, &socket_path).expect("symlink socket");
+        let sock_err = ensure_background_daemon_running_with_exe(
+            Path::new("/nonexistent/grein"),
+            &socket_path,
+            &db_path,
+            None,
+            &log_path,
+        )
+        .expect_err("symlink socket must be rejected");
+        assert_eq!(sock_err.kind(), io::ErrorKind::PermissionDenied);
     }
 
     #[test]
@@ -398,7 +556,9 @@ mod tests {
         assert!(recorded_args.contains(&socket_path.to_string_lossy().as_ref()));
         assert!(recorded_args.contains(&db_path.to_string_lossy().as_ref()));
         assert!(recorded_args.contains("--agent"));
-        assert!(!spawn_lock_path_for_socket(&socket_path).exists());
+        let probe = open_spawn_lock_file(&spawn_lock_path_for_socket(&socket_path))
+            .expect("reopen persistent lock");
+        assert!(try_flock_exclusive(&probe).expect("flock released after ready"));
 
         let _ = Command::new("kill")
             .args(["-TERM", &child_pid.to_string()])
