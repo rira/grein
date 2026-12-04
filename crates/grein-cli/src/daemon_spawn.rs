@@ -17,6 +17,7 @@ const LOG_TAIL_MAX_BYTES: usize = 2048;
 mod sys {
     pub const LOCK_EX: std::ffi::c_int = 2;
     pub const LOCK_NB: std::ffi::c_int = 4;
+    pub const LOCK_UN: std::ffi::c_int = 8;
 
     extern "C" {
         pub fn setsid() -> std::ffi::c_int;
@@ -35,7 +36,20 @@ pub fn spawn_lock_path_for_socket(socket_path: &Path) -> PathBuf {
 }
 
 struct SpawnLockGuard {
-    _file: File,
+    file: File,
+}
+
+#[cfg(unix)]
+impl Drop for SpawnLockGuard {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: `self.file.as_raw_fd()` stays open until `self.file` drops after `drop` returns;
+        // explicit `LOCK_UN` releases the open-file-description lock even if a concurrent fork
+        // momentarily duplicated the descriptor before `execve`.
+        unsafe {
+            let _ = sys::flock(self.file.as_raw_fd(), sys::LOCK_UN);
+        }
+    }
 }
 
 enum LockOutcome {
@@ -143,10 +157,11 @@ fn acquire_spawn_lock(socket_path: &Path, lock_path: &Path) -> io::Result<LockOu
             return Ok(LockOutcome::DaemonReady);
         }
         if try_flock_exclusive(&file)? {
+            let guard = SpawnLockGuard { file };
             if UnixStream::connect(socket_path).is_ok() {
                 return Ok(LockOutcome::DaemonReady);
             }
-            return Ok(LockOutcome::Acquired(SpawnLockGuard { _file: file }));
+            return Ok(LockOutcome::Acquired(guard));
         }
         if Instant::now() >= deadline {
             return Err(io::Error::new(

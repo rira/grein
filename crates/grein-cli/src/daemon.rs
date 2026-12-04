@@ -20,7 +20,9 @@ pub(crate) fn current_euid() -> u32 {
 #[cfg(unix)]
 fn is_shared_sticky_temp_dir(path: &Path, meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    meta.uid() == 0
+    let owner = meta.uid();
+    let trusted_shared_owner = owner == 0 || owner == 65534 || owner == current_euid();
+    trusted_shared_owner
         && (meta.permissions().mode() & 0o1000) != 0
         && (path == Path::new("/tmp")
             || path == Path::new("/var/tmp")
