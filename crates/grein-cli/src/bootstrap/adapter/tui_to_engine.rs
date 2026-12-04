@@ -559,6 +559,13 @@ where
             .await
     }
 
+    async fn resolve_permission_decision(
+        &self,
+        payload: PermissionDecisionPayload,
+    ) -> io::Result<()> {
+        self.resolve_permission_payload(payload).await
+    }
+
     async fn cancel_turn(&self, thread_id: &str) -> io::Result<()> {
         self.client.cancel_turn(thread_id).await.map_err(to_io)
     }
