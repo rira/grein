@@ -44,6 +44,54 @@ pub(super) fn truncate_single_line(text: &str, max_chars: usize) -> String {
     }
 }
 
+pub(super) fn tail_single_line(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let trimmed_end = text.trim_end();
+    if trimmed_end.is_empty() {
+        return String::new();
+    }
+    let window_bytes = max_chars.saturating_mul(8).max(256);
+    let mut start = trimmed_end.len().saturating_sub(window_bytes);
+    while start < trimmed_end.len() && !trimmed_end.is_char_boundary(start) {
+        start += 1;
+    }
+    let window = &trimmed_end[start..];
+    let normalized: String = window.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return if start > 0 && !trimmed_end[..start].trim_end().is_empty() {
+            "…".to_string()
+        } else {
+            String::new()
+        };
+    }
+    let char_count = normalized.chars().count();
+    let truncated =
+        char_count > max_chars || (start > 0 && !trimmed_end[..start].trim_end().is_empty());
+    if !truncated {
+        return normalized;
+    }
+    if max_chars == 1 {
+        return normalized
+            .chars()
+            .last()
+            .map(|ch| ch.to_string())
+            .unwrap_or_default();
+    }
+    let keep = max_chars - 1;
+    let tail_start_byte = normalized
+        .char_indices()
+        .rev()
+        .nth(keep - 1)
+        .map(|(idx, _)| idx)
+        .unwrap_or(0);
+    let mut out = String::with_capacity('…'.len_utf8() + normalized.len() - tail_start_byte);
+    out.push('…');
+    out.push_str(&normalized[tail_start_byte..]);
+    out
+}
+
 pub(super) fn render_subagent_strip(
     f: &mut Frame,
     area: Rect,
@@ -405,7 +453,7 @@ pub(super) fn render_status_bar(
         let (live_status, status_color) = if let Some(tool) = active_tool {
             (format!("{spin} tool: {tool}"), theme.warning)
         } else if let Some(th) = thought {
-            let preview = truncate_single_line(th, 24);
+            let preview = tail_single_line(th, 24);
             (format!("{spin} thinking: {preview}"), theme.warning)
         } else {
             match status {
@@ -704,5 +752,32 @@ mod tests {
         );
         assert_eq!(format_status_git_branch("feat-wt"), "worktree: feat");
         assert_eq!(format_status_git_branch("main"), "main");
+    }
+
+    #[test]
+    fn test_tail_single_line_short_long_and_utf8_boundaries() {
+        assert_eq!(tail_single_line("", 24), "");
+        assert_eq!(tail_single_line("   \n\t  ", 24), "");
+        assert_eq!(tail_single_line("  hello\n\tworld  ", 24), "hello world");
+
+        let multi = "First opening words\nsecond line of reasoning\nchecking final tail";
+        let preview = tail_single_line(multi, 24);
+        assert!(preview.starts_with('…'));
+        assert!(preview.chars().count() <= 24);
+        assert!(preview.ends_with("checking final tail"));
+        assert_eq!(preview, "…ing checking final tail");
+
+        let huge_prefix = format!("a{}", "🦀".repeat(300));
+        let emoji_tail = tail_single_line(&huge_prefix, 24);
+        assert_eq!(emoji_tail.chars().count(), 24);
+        assert_eq!(emoji_tail, format!("…{}", "🦀".repeat(23)));
+
+        let mixed_utf8 = "prefix text before emojis 🦀🔥✨🎉🚀";
+        let mixed_tail = tail_single_line(mixed_utf8, 8);
+        assert_eq!(mixed_tail, "…s 🦀🔥✨🎉🚀");
+        assert_eq!(mixed_tail.chars().count(), 8);
+
+        assert_eq!(tail_single_line("abcdef", 1), "f");
+        assert_eq!(tail_single_line("abcdef", 0), "");
     }
 }

@@ -236,6 +236,7 @@ pub(super) fn render_terminal_pane(
 
         if terminal_focused
             && preview_title.is_none()
+            && snap.scrollback_offset == 0
             && !snap.hide_cursor
             && !snap.exited
             && !state.has_active_modal()

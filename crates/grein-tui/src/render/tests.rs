@@ -213,3 +213,102 @@ fn composer_cursor_is_not_placed_out_of_bounds_on_tiny_rects() {
         "cursor {pos:?} must stay strictly within composer_inner {inner:?}"
     );
 }
+
+#[test]
+fn terminal_pane_hides_cursor_in_scrollback() {
+    use crate::engine_port::{PtyScreenSnapshot, ThreadMeta};
+    use grein_core::ThreadKind;
+    use ratatui::layout::Position;
+
+    let setup_terminal_app = |scrollback_offset: usize| {
+        let mut app = App::new();
+        app.active_thread_id = "term-1".to_string();
+        app.threads = vec![ThreadItem {
+            id: "term-1".to_string(),
+            title: "Shell".to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        }];
+        app.thread_meta.insert(
+            "term-1".to_string(),
+            ThreadMeta {
+                thread_id: "term-1".to_string(),
+                kind: ThreadKind::Terminal,
+                ..Default::default()
+            },
+        );
+        app.pty_screens.insert(
+            "term-1".to_string(),
+            PtyScreenSnapshot {
+                rows: 20,
+                cols: 60,
+                cursor_row: 4,
+                cursor_col: 7,
+                scrollback_offset,
+                ..Default::default()
+            },
+        );
+        app.set_focus(FocusedPane::Terminal);
+        app
+    };
+
+    let mut live_app = setup_terminal_app(0);
+    let mut live_terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    live_terminal
+        .draw(|f| render_app_mut(f, &mut live_app))
+        .unwrap();
+    let inner = live_app
+        .pane_rects
+        .right_inner
+        .expect("terminal inner rect should exist");
+    let live_pos = live_terminal.get_cursor_position().unwrap();
+    assert_eq!(live_pos, Position::new(inner.x + 7, inner.y + 4));
+
+    let mut scroll_app = setup_terminal_app(3);
+    let mut scroll_terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    scroll_terminal
+        .draw(|f| render_app_mut(f, &mut scroll_app))
+        .unwrap();
+    let scroll_pos = scroll_terminal.get_cursor_position().unwrap();
+    assert_eq!(
+        scroll_pos,
+        Position::new(0, 0),
+        "cursor should not be placed when viewing scrollback, got {scroll_pos:?}"
+    );
+}
+
+#[test]
+fn status_bar_shows_latest_tail_of_thinking_preview() {
+    let mut app = App::new();
+    app.active_thread_id = "t-1".to_string();
+    app.threads = vec![ThreadItem {
+        id: "t-1".to_string(),
+        title: "Main".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    }];
+    app.thread_statuses
+        .insert("t-1".to_string(), "thinking".to_string());
+    app.thread_thoughts.insert(
+        "t-1".to_string(),
+        "First opening thought words\nsecond line\nfinal tail update".to_string(),
+    );
+
+    let mut terminal = Terminal::new(TestBackend::new(140, 24)).unwrap();
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
+
+    let buf = terminal.backend().buffer();
+    let status_row = buf.area.height - 1;
+    let mut status_line = String::new();
+    for x in 0..buf.area.width {
+        status_line.push_str(buf[(x, status_row)].symbol());
+    }
+    assert!(
+        status_line.contains("…") && status_line.contains("final tail update"),
+        "expected tail thinking preview in status bar, got: {status_line}"
+    );
+    assert!(
+        !status_line.contains("First opening"),
+        "expected opening thought words to be scrolled out, got: {status_line}"
+    );
+}
