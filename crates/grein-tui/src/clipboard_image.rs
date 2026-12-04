@@ -542,12 +542,13 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
         return Err("invalid clipboard base64 length".to_string());
     }
     let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
-    for (idx, chunk) in bytes.chunks_exact(4).enumerate() {
+    for idx in (0..bytes.len()).step_by(4) {
+        let chunk = [bytes[idx], bytes[idx + 1], bytes[idx + 2], bytes[idx + 3]];
         let mut vals = [0u8; 4];
         let mut pad = 0usize;
         for (i, &b) in chunk.iter().enumerate() {
             if b == b'=' {
-                if i < 2 || (i == 2 && chunk[3] != b'=') || (idx + 1) * 4 != bytes.len() {
+                if i < 2 || (i == 2 && chunk[3] != b'=') || idx + 4 != bytes.len() {
                     return Err("invalid clipboard base64 padding".to_string());
                 }
                 pad += 1;

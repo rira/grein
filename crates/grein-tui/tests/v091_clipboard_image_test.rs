@@ -82,7 +82,7 @@ struct RecordingImageReader {
 }
 
 impl RecordingImageReader {
-    fn new(
+    fn boxed(
         name: &'static str,
         called: Arc<AtomicBool>,
         result: Result<Option<ImageAttachment>, String>,
@@ -314,9 +314,9 @@ fn wayland_backend_passes_no_newline_handles_no_suitable_type_and_surfaces_stder
 fn read_image_fallback_chain_stops_on_wayland_none_and_falls_through_on_wayland_err() {
     let x11_called = Arc::new(AtomicBool::new(false));
     let wsl_called = Arc::new(AtomicBool::new(false));
-    let wayland_ok_none = RecordingImageReader::new("wl-paste", Arc::new(AtomicBool::new(false)), Ok(None));
-    let x11_guard = RecordingImageReader::new("xclip", Arc::clone(&x11_called), Err("should not run".to_string()));
-    let wsl_guard = RecordingImageReader::new("powershell.exe", Arc::clone(&wsl_called), Err("should not run".to_string()));
+    let wayland_ok_none = RecordingImageReader::boxed("wl-paste", Arc::new(AtomicBool::new(false)), Ok(None));
+    let x11_guard = RecordingImageReader::boxed("xclip", Arc::clone(&x11_called), Err("should not run".to_string()));
+    let wsl_guard = RecordingImageReader::boxed("powershell.exe", Arc::clone(&wsl_called), Err("should not run".to_string()));
 
     assert_eq!(
         read_image_with_backends(&[wayland_ok_none, x11_guard, wsl_guard]),
@@ -328,18 +328,18 @@ fn read_image_fallback_chain_stops_on_wayland_none_and_falls_through_on_wayland_
     let sample_png = encode_image_attachment(b"\x89PNG\r\n\x1a\nwsl-fallback")
         .unwrap()
         .unwrap();
-    let wl_err = RecordingImageReader::new(
+    let wl_err = RecordingImageReader::boxed(
         "wl-paste",
         Arc::new(AtomicBool::new(false)),
         Err("wl-paste exited with exit status: 1: Connection refused".to_string()),
     );
     let x11_err_called = Arc::new(AtomicBool::new(false));
-    let x11_err = RecordingImageReader::new(
+    let x11_err = RecordingImageReader::boxed(
         "xclip",
         Arc::clone(&x11_err_called),
         Err("xclip exited with exit status: 1: Error: Can't open display: :0".to_string()),
     );
-    let wsl_ok = RecordingImageReader::new(
+    let wsl_ok = RecordingImageReader::boxed(
         "powershell.exe",
         Arc::new(AtomicBool::new(false)),
         Ok(Some(sample_png.clone())),
@@ -350,8 +350,8 @@ fn read_image_fallback_chain_stops_on_wayland_none_and_falls_through_on_wayland_
     );
     assert!(x11_err_called.load(Ordering::SeqCst));
 
-    let x11_empty = RecordingImageReader::new("xclip", Arc::new(AtomicBool::new(false)), Ok(None));
-    let wsl_empty = RecordingImageReader::new("powershell.exe", Arc::new(AtomicBool::new(false)), Ok(None));
+    let x11_empty = RecordingImageReader::boxed("xclip", Arc::new(AtomicBool::new(false)), Ok(None));
+    let wsl_empty = RecordingImageReader::boxed("powershell.exe", Arc::new(AtomicBool::new(false)), Ok(None));
     let preserved = read_image_with_backends(&[wl_err, x11_empty, wsl_empty]).unwrap_err();
     assert!(
         preserved.contains("Connection refused"),
