@@ -234,6 +234,8 @@ pub struct Thread {
     pub custom_name: Option<String>,
     #[serde(default)]
     pub agent_provider: Option<String>,
+    #[serde(default)]
+    pub workspace_root: Option<String>,
 }
 
 impl Thread {
@@ -263,6 +265,7 @@ impl Thread {
             cwd: None,
             custom_name: None,
             agent_provider: None,
+            workspace_root: None,
         }
     }
 
@@ -288,6 +291,11 @@ impl Thread {
 
     pub fn with_agent_provider(mut self, provider: impl Into<String>) -> Self {
         self.agent_provider = Some(provider.into());
+        self
+    }
+
+    pub fn with_workspace_root(mut self, workspace_root: impl Into<String>) -> Self {
+        self.workspace_root = Some(workspace_root.into());
         self
     }
 
@@ -333,5 +341,9 @@ impl Thread {
 
     pub fn agent_provider(&self) -> Option<&str> {
         self.agent_provider.as_deref()
+    }
+
+    pub fn workspace_root(&self) -> Option<&str> {
+        self.workspace_root.as_deref()
     }
 }

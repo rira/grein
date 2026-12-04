@@ -1,0 +1,514 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
+
+use crate::error::{CoreError, Result};
+
+use super::SqliteStorage;
+
+struct LegacyNodeRow {
+    id: String,
+    parent_id: Option<String>,
+    role: String,
+    content: String,
+    created_at: i64,
+}
+
+struct LegacyAnchorRow {
+    id: String,
+    level: i64,
+    title: String,
+    slug: String,
+    line_number: i64,
+    created_at: i64,
+}
+
+struct LegacyNodeAnchorRow {
+    node_id: String,
+    anchor_id: String,
+}
+
+struct LegacyThreadRow {
+    id: String,
+    parent_node_id: String,
+    anchor_id: String,
+    active_leaf_id: String,
+    status: String,
+    created_at: i64,
+    title: String,
+    acp_session_id: Option<String>,
+    merged: i64,
+    parent_thread_id: Option<String>,
+    kind: String,
+    cwd: Option<String>,
+    custom_name: Option<String>,
+    agent_provider: Option<String>,
+    workspace_root: Option<String>,
+}
+
+impl LegacyThreadRow {
+    fn is_root(&self) -> bool {
+        self.parent_thread_id
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty)
+    }
+}
+
+struct LegacyBlackboardRow {
+    id: String,
+    key: String,
+    value: String,
+    kind: String,
+    created_at: i64,
+}
+
+struct LegacySnapshot {
+    nodes: Vec<LegacyNodeRow>,
+    anchors: Vec<LegacyAnchorRow>,
+    node_anchors: Vec<LegacyNodeAnchorRow>,
+    threads: Vec<LegacyThreadRow>,
+    blackboard_entries: Vec<LegacyBlackboardRow>,
+}
+
+fn col_or_default(cols: &HashSet<String>, col: &str, default_sql: &str) -> String {
+    if cols.contains(col) {
+        col.to_string()
+    } else {
+        format!("{default_sql} AS {col}")
+    }
+}
+
+fn list_table_names(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    let mut tables = HashSet::new();
+    for r in rows {
+        tables.insert(r?);
+    }
+    Ok(tables)
+}
+
+fn table_columns(conn: &Connection, table: &str) -> rusqlite::Result<HashSet<String>> {
+    let sql = format!("PRAGMA table_info({table})");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    let mut cols = HashSet::new();
+    for r in rows {
+        cols.insert(r?);
+    }
+    Ok(cols)
+}
+
+fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<LegacySnapshot>> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(legacy_db_path, flags)?;
+    let tables = list_table_names(&conn)?;
+    if !tables.contains("nodes") || !tables.contains("threads") {
+        return Ok(None);
+    }
+
+    let node_cols = table_columns(&conn, "nodes")?;
+    let thread_cols = table_columns(&conn, "threads")?;
+    for req in ["id", "parent_id", "role", "content", "created_at"] {
+        if !node_cols.contains(req) {
+            return Ok(None);
+        }
+    }
+    for req in [
+        "id",
+        "parent_node_id",
+        "anchor_id",
+        "active_leaf_id",
+        "status",
+        "created_at",
+    ] {
+        if !thread_cols.contains(req) {
+            return Ok(None);
+        }
+    }
+
+    let mut nodes_stmt = conn.prepare(
+        "SELECT id, parent_id, role, content, created_at
+         FROM nodes ORDER BY created_at ASC, rowid ASC",
+    )?;
+    let nodes = nodes_stmt
+        .query_map([], |row| {
+            Ok(LegacyNodeRow {
+                id: row.get(0)?,
+                parent_id: row.get(1)?,
+                role: row.get(2)?,
+                content: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let anchors = if tables.contains("anchors") {
+        let mut stmt = conn.prepare(
+            "SELECT id, level, title, slug, line_number, created_at
+             FROM anchors ORDER BY created_at ASC, rowid ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(LegacyAnchorRow {
+                    id: row.get(0)?,
+                    level: row.get(1)?,
+                    title: row.get(2)?,
+                    slug: row.get(3)?,
+                    line_number: row.get(4)?,
+                    created_at: row.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    } else {
+        Vec::new()
+    };
+
+    let node_anchors = if tables.contains("node_anchors") {
+        let mut stmt = conn.prepare("SELECT node_id, anchor_id FROM node_anchors")?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(LegacyNodeAnchorRow {
+                    node_id: row.get(0)?,
+                    anchor_id: row.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    } else {
+        Vec::new()
+    };
+
+    let threads_sql = format!(
+        "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, created_at, {}, {}, {}, {}, {}, {}, {}, {}, {}
+         FROM threads ORDER BY created_at ASC, rowid ASC",
+        col_or_default(&thread_cols, "title", "''"),
+        col_or_default(&thread_cols, "acp_session_id", "NULL"),
+        col_or_default(&thread_cols, "merged", "0"),
+        col_or_default(&thread_cols, "parent_thread_id", "NULL"),
+        col_or_default(&thread_cols, "kind", "'agent'"),
+        col_or_default(&thread_cols, "cwd", "NULL"),
+        col_or_default(&thread_cols, "custom_name", "NULL"),
+        col_or_default(&thread_cols, "agent_provider", "NULL"),
+        col_or_default(&thread_cols, "workspace_root", "NULL"),
+    );
+    let mut threads_stmt = conn.prepare(&threads_sql)?;
+    let threads = threads_stmt
+        .query_map([], |row| {
+            Ok(LegacyThreadRow {
+                id: row.get(0)?,
+                parent_node_id: row.get(1)?,
+                anchor_id: row.get(2)?,
+                active_leaf_id: row.get(3)?,
+                status: row.get(4)?,
+                created_at: row.get(5)?,
+                title: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                acp_session_id: row.get(7)?,
+                merged: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
+                parent_thread_id: row.get(9)?,
+                kind: row
+                    .get::<_, Option<String>>(10)?
+                    .unwrap_or_else(|| "agent".to_string()),
+                cwd: row.get(11)?,
+                custom_name: row.get(12)?,
+                agent_provider: row.get(13)?,
+                workspace_root: row.get(14)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let blackboard_entries = if tables.contains("blackboard_entries") {
+        let mut stmt = conn.prepare(
+            "SELECT id, key, value, kind, created_at
+             FROM blackboard_entries ORDER BY created_at ASC, rowid ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(LegacyBlackboardRow {
+                    id: row.get(0)?,
+                    key: row.get(1)?,
+                    value: row.get(2)?,
+                    kind: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    } else {
+        Vec::new()
+    };
+
+    Ok(Some(LegacySnapshot {
+        nodes,
+        anchors,
+        node_anchors,
+        threads,
+        blackboard_entries,
+    }))
+}
+
+fn anchor_basename(anchor: &str) -> &str {
+    Path::new(anchor)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(anchor)
+}
+
+fn is_safe_child_path(path: &Path, canon_base: &Path, expect_dir: bool) -> Option<PathBuf> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let canon = if meta.file_type().is_symlink() {
+        let resolved = fs::canonicalize(path).ok()?;
+        if !resolved.starts_with(canon_base) {
+            return None;
+        }
+        resolved
+    } else {
+        path.to_path_buf()
+    };
+    let ok = if expect_dir {
+        canon.is_dir()
+    } else {
+        canon.is_file()
+    };
+    ok.then_some(canon)
+}
+
+fn read_shadow_anchor(dir: &Path, canon_base: &Path) -> Option<String> {
+    let meta_path = is_safe_child_path(&dir.join(".grein-workspace.json"), canon_base, false)?;
+    let bytes = fs::read(meta_path).ok()?;
+    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    val.get("primary_root")?
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+impl SqliteStorage {
+    pub fn migrate_legacy_workspace_db(
+        &self,
+        legacy_db_path: &Path,
+        anchor_cwd: Option<&str>,
+        legacy_key: &str,
+    ) -> Result<usize> {
+        if !legacy_db_path.is_file() {
+            return Ok(0);
+        }
+
+        {
+            let conn = self.lock()?;
+            let already_migrated: i64 = conn.query_row(
+                "SELECT count(*) FROM migrated_workspaces WHERE legacy_key = ?1",
+                params![legacy_key],
+                |row| row.get(0),
+            )?;
+            if already_migrated > 0 {
+                return Ok(0);
+            }
+        }
+
+        let mut snapshot = match read_legacy_snapshot(legacy_db_path) {
+            Ok(Some(snap)) => snap,
+            Ok(None) => {
+                tracing::warn!(
+                    path = %legacy_db_path.display(),
+                    "skipping legacy workspace db without nodes/threads schema"
+                );
+                return Ok(0);
+            }
+            Err(err) => {
+                tracing::warn!(
+                    path = %legacy_db_path.display(),
+                    error = %err,
+                    "skipping unreadable or corrupted legacy workspace db"
+                );
+                return Ok(0);
+            }
+        };
+
+        if anchor_cwd.is_none()
+            && snapshot
+                .threads
+                .iter()
+                .any(|t| t.is_root() && t.cwd.is_none())
+        {
+            return Ok(0);
+        }
+
+        if let Some(anchor) = anchor_cwd {
+            let basename = anchor_basename(anchor);
+            for thread in &mut snapshot.threads {
+                if thread.is_root() {
+                    if thread.cwd.is_none() {
+                        thread.cwd = Some(anchor.to_string());
+                        thread.workspace_root = Some(anchor.to_string());
+                    }
+                    if thread.custom_name.is_none()
+                        && (thread.title.trim().is_empty() || thread.title == "Main")
+                    {
+                        thread.title = basename.to_string();
+                    }
+                }
+                if thread.workspace_root.is_none() {
+                    thread.workspace_root = Some(anchor.to_string());
+                }
+            }
+        }
+
+        let mut conn = self.lock()?;
+        let already_migrated: i64 = conn.query_row(
+            "SELECT count(*) FROM migrated_workspaces WHERE legacy_key = ?1",
+            params![legacy_key],
+            |row| row.get(0),
+        )?;
+        if already_migrated > 0 {
+            return Ok(0);
+        }
+
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
+
+        let mut inserted = 0usize;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO nodes (id, parent_id, role, content, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for node in &snapshot.nodes {
+                inserted += stmt.execute(params![
+                    node.id,
+                    node.parent_id,
+                    node.role,
+                    node.content,
+                    node.created_at,
+                ])?;
+            }
+        }
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO anchors (id, level, title, slug, line_number, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for anchor in &snapshot.anchors {
+                inserted += stmt.execute(params![
+                    anchor.id,
+                    anchor.level,
+                    anchor.title,
+                    anchor.slug,
+                    anchor.line_number,
+                    anchor.created_at,
+                ])?;
+            }
+        }
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO node_anchors (node_id, anchor_id) VALUES (?1, ?2)",
+            )?;
+            for link in &snapshot.node_anchors {
+                inserted += stmt.execute(params![link.node_id, link.anchor_id])?;
+            }
+        }
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO threads (
+                    id, parent_node_id, anchor_id, active_leaf_id, status, created_at,
+                    title, acp_session_id, merged, parent_thread_id, kind, cwd,
+                    custom_name, agent_provider, workspace_root
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            )?;
+            for thread in &snapshot.threads {
+                inserted += stmt.execute(params![
+                    thread.id,
+                    thread.parent_node_id,
+                    thread.anchor_id,
+                    thread.active_leaf_id,
+                    thread.status,
+                    thread.created_at,
+                    thread.title,
+                    thread.acp_session_id,
+                    thread.merged,
+                    thread.parent_thread_id,
+                    thread.kind,
+                    thread.cwd,
+                    thread.custom_name,
+                    thread.agent_provider,
+                    thread.workspace_root,
+                ])?;
+            }
+        }
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO blackboard_entries (id, key, value, kind, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for entry in &snapshot.blackboard_entries {
+                inserted += stmt.execute(params![
+                    entry.id,
+                    entry.key,
+                    entry.value,
+                    entry.kind,
+                    entry.created_at,
+                ])?;
+            }
+        }
+
+        let now = chrono::Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT OR IGNORE INTO migrated_workspaces (legacy_key, source_path, migrated_at)
+             VALUES (?1, ?2, ?3)",
+            params![legacy_key, legacy_db_path.to_string_lossy().as_ref(), now],
+        )?;
+
+        tx.commit()?;
+        Ok(inserted)
+    }
+
+    pub fn migrate_discoverable_legacy_workspaces(&self, workspaces_dir: &Path) -> Result<usize> {
+        if !workspaces_dir.is_dir() {
+            return Ok(0);
+        }
+        let canon_base =
+            fs::canonicalize(workspaces_dir).map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        let mut candidates = Vec::new();
+        let entries =
+            fs::read_dir(workspaces_dir).map_err(|e| CoreError::Storage(e.to_string()))?;
+        for entry in entries {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+            let dir_path = entry.path();
+            let Some(safe_dir) = is_safe_child_path(&dir_path, &canon_base, true) else {
+                continue;
+            };
+            let db_path = safe_dir.join("session.db");
+            let Some(safe_db) = is_safe_child_path(&db_path, &canon_base, false) else {
+                continue;
+            };
+            let legacy_key = entry.file_name().to_string_lossy().into_owned();
+            let shadow_anchor = read_shadow_anchor(&safe_dir, &canon_base);
+            candidates.push((legacy_key, safe_db, shadow_anchor));
+        }
+        candidates.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut total = 0usize;
+        for (legacy_key, db_path, shadow_anchor) in candidates {
+            total += self.migrate_legacy_workspace_db(
+                &db_path,
+                shadow_anchor.as_deref(),
+                &legacy_key,
+            )?;
+        }
+        Ok(total)
+    }
+}

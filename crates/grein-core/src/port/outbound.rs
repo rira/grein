@@ -68,6 +68,13 @@ pub trait SessionRepository: DagStorage + Send + Sync {
         thread_id: &ThreadId,
         provider: Option<&str>,
     ) -> Result<()>;
+    fn set_thread_workspace_root(
+        &self,
+        _thread_id: ThreadId,
+        _workspace_root: Option<&str>,
+    ) -> Result<()> {
+        Ok(())
+    }
     fn delete_thread(&self, thread_id: &ThreadId) -> Result<bool>;
     fn replace_thread_root(
         &self,

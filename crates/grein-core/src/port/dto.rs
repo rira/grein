@@ -112,6 +112,16 @@ pub struct ThreadMeta {
     pub custom_name: Option<String>,
     #[serde(default)]
     pub agent_provider: Option<String>,
+    #[serde(default)]
+    pub workspace_root: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerInfo {
+    pub version: String,
+    pub protocol_version: u32,
+    pub pid: u32,
+    pub started_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -517,6 +527,10 @@ pub enum EngineStreamEvent {
         thread_id: String,
         exit_code: Option<i32>,
     },
+    DaemonDisconnected {
+        reason: String,
+    },
+    DaemonReconnected,
     Error {
         message: String,
     },

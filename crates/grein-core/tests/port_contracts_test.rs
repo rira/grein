@@ -12,7 +12,7 @@ use grein_core::port::dto::{
     AgentSlashCommand, ContextUsage, EngineControlEvent, EngineStreamEvent, HydratedSession,
     HydratedThread, HydratedTurn, ImageAttachment, PermissionDecisionPayload, PlanEntry,
     PlanEntryStatus, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
-    SessionSnapshot, ShellCommandResult, SubagentSnapshot, SubagentStatus, ThreadMeta,
+    ServerInfo, SessionSnapshot, ShellCommandResult, SubagentSnapshot, SubagentStatus, ThreadMeta,
     ThreadSummary, TranscriptEntry, TuiEngineEvent, TurnDispatchResult, UserPreferencesSnapshot,
     WorktreeEntry,
 };
@@ -406,6 +406,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         git_dirty: 1,
         custom_name: Some("Shell".into()),
         agent_provider: Some("claude".into()),
+        workspace_root: Some("/work".into()),
     };
     let hydrated_thread = HydratedThread {
         id: "t-1".into(),
@@ -539,11 +540,15 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             thread_id: "t-1".into(),
             exit_code: Some(0),
         },
+        EngineStreamEvent::DaemonDisconnected {
+            reason: "connection reset".into(),
+        },
+        EngineStreamEvent::DaemonReconnected,
         EngineStreamEvent::Error {
             message: "boom".into(),
         },
     ];
-    assert_eq!(stream_events.len(), 26);
+    assert_eq!(stream_events.len(), 28);
 
     let turn_completed_val = serde_json::to_value(&stream_events[1])?;
     assert_eq!(
@@ -822,6 +827,50 @@ fn thread_meta_git_remote_serde_defaults_skips_none_and_roundtrips(
 
     let roundtrip: ThreadMeta = serde_json::from_str(&some_json)?;
     assert_eq!(roundtrip, with_remote);
+
+    Ok(())
+}
+
+#[test]
+fn server_info_and_workspace_root_port_contracts_roundtrip(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let info: grein_core::port::ServerInfo = ServerInfo {
+        version: "0.9.0".into(),
+        protocol_version: 2,
+        pid: 4242,
+        started_at: "2026-12-04T00:00:00Z".into(),
+    };
+    let info_json = serde_json::to_string(&info)?;
+    let info_rt: ServerInfo = serde_json::from_str(&info_json)?;
+    assert_eq!(info_rt, info);
+
+    let legacy_meta: ThreadMeta = serde_json::from_str(
+        r#"{
+            "thread_id": "t-1",
+            "parent_thread_id": null,
+            "inherited_turn_count": 0
+        }"#,
+    )?;
+    assert_eq!(legacy_meta.workspace_root, None);
+
+    let with_ws = ThreadMeta {
+        workspace_root: Some("/work/repo".into()),
+        ..legacy_meta
+    };
+    let ws_rt: ThreadMeta = serde_json::from_str(&serde_json::to_string(&with_ws)?)?;
+    assert_eq!(ws_rt, with_ws);
+
+    let storage = SqliteStorage::in_memory()?;
+    let repo: Arc<dyn SessionRepository> = Arc::new(storage);
+    let root = ConversationNode::new_root(AuthorRole::System, "init");
+    repo.insert_node(&root)?;
+    let tid = repo.create_thread_with_title(root.id, AnchorId::new_v7(), "Main")?;
+    repo.set_thread_workspace_root(tid, Some("/work/repo"))?;
+    let loaded = repo.get_thread(&tid.0)?.expect("thread exists");
+    assert_eq!(loaded.workspace_root.as_deref(), Some("/work/repo"));
+    repo.set_thread_workspace_root(tid, None)?;
+    let cleared = repo.get_thread(&tid.0)?.expect("thread exists");
+    assert_eq!(cleared.workspace_root, None);
 
     Ok(())
 }

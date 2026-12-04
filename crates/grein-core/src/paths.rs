@@ -242,6 +242,42 @@ pub fn workspace_socket_path(anchor: &Path) -> PathBuf {
     workspace_socket_path_with_base(&runtime_base_dir(), anchor)
 }
 
+pub fn global_state_dir() -> PathBuf {
+    state_base_dir()
+}
+
+pub fn global_session_db_path_with_base(state_base: &Path) -> PathBuf {
+    state_base.join("session.db")
+}
+
+pub fn global_session_db_path() -> PathBuf {
+    global_session_db_path_with_base(&global_state_dir())
+}
+
+pub fn global_daemon_socket_path_with_base(runtime_base: &Path) -> PathBuf {
+    runtime_base.join("daemon.sock")
+}
+
+pub fn global_daemon_socket_path() -> PathBuf {
+    global_daemon_socket_path_with_base(&runtime_base_dir())
+}
+
+pub fn global_daemon_log_path_with_base(state_base: &Path) -> PathBuf {
+    state_base.join("daemon.log")
+}
+
+pub fn global_daemon_log_path() -> PathBuf {
+    global_daemon_log_path_with_base(&global_state_dir())
+}
+
+pub fn legacy_workspaces_dir_with_base(state_base: &Path) -> PathBuf {
+    state_base.join("workspaces")
+}
+
+pub fn legacy_workspaces_dir() -> PathBuf {
+    legacy_workspaces_dir_with_base(&state_base_dir())
+}
+
 pub fn worktrees_base_dir() -> PathBuf {
     data_base_dir().join("worktrees")
 }
@@ -612,6 +648,98 @@ mod tests {
         assert_eq!(
             extract_worktree_slug_and_subpath_with_base("/home/u/projects/grein", None),
             None
+        );
+    }
+
+    #[test]
+    fn builds_global_state_db_log_socket_and_legacy_workspaces_paths() {
+        let state_base = resolve_state_base_from_env(
+            Some("/custom/state"),
+            Some("/xdg/state"),
+            Some("/home/alice"),
+        );
+        assert_eq!(state_base, PathBuf::from("/custom/state"));
+        assert_eq!(
+            global_session_db_path_with_base(&state_base),
+            PathBuf::from("/custom/state/session.db")
+        );
+        assert_eq!(
+            global_daemon_log_path_with_base(&state_base),
+            PathBuf::from("/custom/state/daemon.log")
+        );
+        assert_eq!(
+            legacy_workspaces_dir_with_base(&state_base),
+            PathBuf::from("/custom/state/workspaces")
+        );
+
+        let xdg_state = resolve_state_base_from_env(None, Some("/xdg/state"), Some("/home/alice"));
+        assert_eq!(
+            global_session_db_path_with_base(&xdg_state),
+            PathBuf::from("/xdg/state/grein/session.db")
+        );
+
+        let home_state = resolve_state_base_from_env(None, None, Some("/home/alice"));
+        assert_eq!(
+            global_session_db_path_with_base(&home_state),
+            PathBuf::from("/home/alice/.local/state/grein/session.db")
+        );
+
+        let runtime_override = resolve_runtime_base_from_env(
+            Some("/custom/run"),
+            Some("/xdg/run"),
+            Some("1000"),
+            Some("/home/alice"),
+        );
+        assert_eq!(
+            global_daemon_socket_path_with_base(&runtime_override),
+            PathBuf::from("/custom/run/daemon.sock")
+        );
+
+        let runtime_xdg = resolve_runtime_base_from_env(
+            None,
+            Some("/run/user/1000"),
+            Some("1000"),
+            Some("/home/alice"),
+        );
+        assert_eq!(
+            global_daemon_socket_path_with_base(&runtime_xdg),
+            PathBuf::from("/run/user/1000/grein/daemon.sock")
+        );
+
+        let runtime_fallback = resolve_runtime_base_from_env(
+            None,
+            None,
+            Some("Alice_VeryLongUserName"),
+            Some("/home/alice"),
+        );
+        let fallback_sock = global_daemon_socket_path_with_base(&runtime_fallback);
+        assert_eq!(
+            fallback_sock,
+            std::env::temp_dir()
+                .join("grein-alice_verylo")
+                .join("daemon.sock")
+        );
+        assert!(
+            fallback_sock.to_string_lossy().len() < 104,
+            "socket path {} must stay < 104 bytes",
+            fallback_sock.display()
+        );
+
+        assert_eq!(
+            global_session_db_path(),
+            global_state_dir().join("session.db")
+        );
+        assert_eq!(
+            global_daemon_log_path(),
+            global_state_dir().join("daemon.log")
+        );
+        assert_eq!(
+            legacy_workspaces_dir(),
+            state_base_dir().join("workspaces")
+        );
+        assert_eq!(
+            global_daemon_socket_path(),
+            runtime_base_dir().join("daemon.sock")
         );
     }
 }

@@ -1,3 +1,4 @@
+mod migrate;
 mod nodes;
 mod threads;
 
@@ -121,10 +122,17 @@ impl SqliteStorage {
                 cwd TEXT,
                 custom_name TEXT,
                 agent_provider TEXT,
+                workspace_root TEXT,
                 FOREIGN KEY (parent_node_id) REFERENCES nodes(id) ON DELETE RESTRICT,
                 FOREIGN KEY (active_leaf_id) REFERENCES nodes(id) ON DELETE RESTRICT
             );
             CREATE INDEX IF NOT EXISTS idx_threads_parent_node ON threads(parent_node_id);
+
+            CREATE TABLE IF NOT EXISTS migrated_workspaces (
+                legacy_key TEXT PRIMARY KEY,
+                source_path TEXT NOT NULL,
+                migrated_at TEXT NOT NULL
+            );
 
             CREATE TABLE IF NOT EXISTS anchors (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -193,6 +201,10 @@ impl SqliteStorage {
             (
                 "agent_provider",
                 "ALTER TABLE threads ADD COLUMN agent_provider TEXT",
+            ),
+            (
+                "workspace_root",
+                "ALTER TABLE threads ADD COLUMN workspace_root TEXT",
             ),
         ];
         for (column_name, ddl) in thread_column_migrations {
@@ -343,6 +355,14 @@ impl SessionRepository for SqliteStorage {
         provider: Option<&str>,
     ) -> Result<()> {
         SqliteStorage::update_thread_agent_provider(self, thread_id, provider)
+    }
+
+    fn set_thread_workspace_root(
+        &self,
+        thread_id: ThreadId,
+        workspace_root: Option<&str>,
+    ) -> Result<()> {
+        SqliteStorage::set_thread_workspace_root(self, thread_id, workspace_root)
     }
 
     fn delete_thread(&self, thread_id: &ThreadId) -> Result<bool> {

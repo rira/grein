@@ -1,0 +1,450 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use grein_core::blackboard::{BlackboardEntry, BlackboardEntryKind};
+use grein_core::model::{
+    Anchor, AnchorId, AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind,
+    ThreadStatus,
+};
+use grein_core::storage::SqliteStorage;
+use rusqlite::{params, Connection};
+
+fn unique_temp_dir(label: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "grein-migration-test-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn thread_workspace_root_persists_and_migrates_idempotently(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let conn = Connection::open_in_memory()?;
+    conn.execute_batch(
+        "CREATE TABLE nodes (
+            id TEXT PRIMARY KEY NOT NULL,
+            parent_id TEXT,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY (parent_id) REFERENCES nodes(id) ON DELETE RESTRICT
+        );
+        CREATE TABLE threads (
+            id TEXT PRIMARY KEY NOT NULL,
+            parent_node_id TEXT NOT NULL,
+            anchor_id TEXT NOT NULL,
+            active_leaf_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            acp_session_id TEXT,
+            merged INTEGER NOT NULL DEFAULT 0,
+            parent_thread_id TEXT,
+            kind TEXT NOT NULL DEFAULT 'agent',
+            cwd TEXT,
+            custom_name TEXT,
+            agent_provider TEXT,
+            FOREIGN KEY (parent_node_id) REFERENCES nodes(id) ON DELETE RESTRICT,
+            FOREIGN KEY (active_leaf_id) REFERENCES nodes(id) ON DELETE RESTRICT
+        );",
+    )?;
+
+    let root = ConversationNode::new_root(AuthorRole::User, "hello");
+    let legacy_tid = ThreadId::new_v7();
+    let anchor_id = AnchorId::new_v7();
+    conn.execute(
+        "INSERT INTO nodes (id, parent_id, role, content, created_at) VALUES (?1, NULL, 'user', 'hello', 1)",
+        params![root.id.to_string()],
+    )?;
+    conn.execute(
+        "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, kind, cwd)
+         VALUES (?1, ?2, ?3, ?2, 'idle', 2, 'Main', 'agent', NULL)",
+        params![legacy_tid.to_string(), root.id.to_string(), anchor_id.to_string()],
+    )?;
+
+    let storage = SqliteStorage::new(conn)?;
+    storage.run_migrations()?;
+    assert!(storage.table_exists("migrated_workspaces")?);
+
+    let legacy_loaded = storage.get_thread(legacy_tid)?.expect("legacy thread");
+    assert_eq!(legacy_loaded.workspace_root, None);
+
+    let new_tid = ThreadId::new_v7();
+    let new_thread = Thread::new(
+        new_tid,
+        root.id,
+        anchor_id,
+        root.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("App")
+    .with_cwd("/work/app/sub")
+    .with_workspace_root("/work/app");
+    storage.insert_thread(&new_thread)?;
+
+    let fetched = storage.get_thread(new_tid)?.expect("inserted thread");
+    assert_eq!(fetched.workspace_root(), Some("/work/app"));
+
+    let all = storage.list_threads()?;
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[1].workspace_root.as_deref(), Some("/work/app"));
+
+    storage.set_thread_workspace_root(legacy_tid, Some("/work/legacy"))?;
+    assert_eq!(
+        storage
+            .get_thread(legacy_tid)?
+            .expect("updated")
+            .workspace_root(),
+        Some("/work/legacy")
+    );
+
+    let missing = storage.set_thread_workspace_root(ThreadId::new_v7(), Some("/nope"));
+    assert!(missing.is_err());
+
+    Ok(())
+}
+
+#[test]
+fn legacy_workspace_migration_merges_backfills_and_is_idempotent(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = unique_temp_dir("merge");
+    let legacy_db = dir.join("session.db");
+
+    let legacy = SqliteStorage::open(&legacy_db)?;
+    let root_node = ConversationNode::new_root(AuthorRole::System, "sys");
+    let child_node = ConversationNode::new(
+        NodeId::new_v7(),
+        Some(root_node.id),
+        AuthorRole::User,
+        "question".to_string(),
+    );
+    legacy.insert_node(&root_node)?;
+    legacy.insert_node(&child_node)?;
+
+    let anchor_id = AnchorId::new_v7();
+    let anchor = Anchor {
+        level: 1,
+        title: "Overview".to_string(),
+        slug: "overview".to_string(),
+        line_number: 1,
+    };
+    legacy.insert_anchor(&anchor_id.0, &anchor)?;
+    legacy.link_node_anchor(&child_node.id.0, &anchor_id.0)?;
+
+    let bb = BlackboardEntry::new("arch_key", "arch_val", BlackboardEntryKind::Decision);
+    legacy.insert_blackboard_entry(&bb)?;
+
+    let root_main_tid = ThreadId::new_v7();
+    let root_main = Thread::new(
+        root_main_tid,
+        root_node.id,
+        anchor_id,
+        child_node.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("Main");
+    legacy.insert_thread(&root_main)?;
+
+    let custom_tid = ThreadId::new_v7();
+    let mut custom_root = Thread::new(
+        custom_tid,
+        root_node.id,
+        anchor_id,
+        root_node.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("Main")
+    .with_custom_name(Some("Pinned Name".to_string()));
+    custom_root.cwd = Some("/work/my-repo".to_string());
+    legacy.insert_thread(&custom_root)?;
+
+    let child_tid = ThreadId::new_v7();
+    let mut child_thread = Thread::new(
+        child_tid,
+        child_node.id,
+        anchor_id,
+        child_node.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("Worktree Task")
+    .with_kind(ThreadKind::Terminal)
+    .with_cwd("/work/wt/feat-x");
+    child_thread.parent_thread_id = Some(root_main_tid);
+    legacy.insert_thread(&child_thread)?;
+    drop(legacy);
+
+    let global = SqliteStorage::in_memory()?;
+
+    let missing_count =
+        global.migrate_legacy_workspace_db(&dir.join("missing.db"), Some("/work/my-repo"), "k0")?;
+    assert_eq!(missing_count, 0);
+
+    // Without anchor_cwd, root_main has cwd IS NULL so migration must be deferred (Ok(0), not recorded)
+    let deferred_count = global.migrate_legacy_workspace_db(&legacy_db, None, "my-repo-1234")?;
+    assert_eq!(deferred_count, 0);
+    assert!(global.list_threads()?.is_empty());
+
+    // Now supply anchor_cwd -> should migrate, backfill cwd/workspace_root, and rename "Main"
+    let migrated_count = global.migrate_legacy_workspace_db(
+        &legacy_db,
+        Some("/work/my-repo"),
+        "my-repo-1234",
+    )?;
+    assert!(migrated_count >= 7);
+
+    let imported_main = global.get_thread(root_main_tid)?.expect("main imported");
+    assert_eq!(imported_main.cwd(), Some("/work/my-repo"));
+    assert_eq!(imported_main.workspace_root(), Some("/work/my-repo"));
+    assert_eq!(imported_main.title, "my-repo");
+
+    let imported_custom = global.get_thread(custom_tid)?.expect("custom imported");
+    assert_eq!(imported_custom.title, "Main");
+    assert_eq!(imported_custom.custom_name.as_deref(), Some("Pinned Name"));
+    assert_eq!(imported_custom.cwd(), Some("/work/my-repo"));
+    assert_eq!(imported_custom.workspace_root(), Some("/work/my-repo"));
+
+    let imported_child = global.get_thread(child_tid)?.expect("child imported");
+    assert_eq!(imported_child.cwd(), Some("/work/wt/feat-x"));
+    assert_eq!(imported_child.workspace_root(), Some("/work/my-repo"));
+    assert_eq!(imported_child.parent_thread_id, Some(root_main_tid));
+
+    assert_eq!(global.list_nodes()?.len(), 2);
+    assert_eq!(global.list_anchors_for_node(&child_node.id.0)?.len(), 1);
+    assert_eq!(
+        global.get_blackboard_entry("arch_key")?.map(|e| e.value),
+        Some("arch_val".to_string())
+    );
+
+    // Second run must be a no-op because legacy_key is recorded in migrated_workspaces
+    let second_count = global.migrate_legacy_workspace_db(
+        &legacy_db,
+        Some("/work/my-repo"),
+        "my-repo-1234",
+    )?;
+    assert_eq!(second_count, 0);
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn legacy_migration_handles_out_of_order_nodes_ancient_schema_and_blackboard_key_conflict(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = unique_temp_dir("ancient");
+    let ancient_db = dir.join("ancient.db");
+    let child_id = NodeId::new_v7();
+    let root_id = NodeId::new_v7();
+    let tid = ThreadId::new_v7();
+    let anchor_id = AnchorId::new_v7();
+
+    {
+        let conn = Connection::open(&ancient_db)?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+            CREATE TABLE nodes (
+                id TEXT PRIMARY KEY NOT NULL,
+                parent_id TEXT,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE threads (
+                id TEXT PRIMARY KEY NOT NULL,
+                parent_node_id TEXT NOT NULL,
+                anchor_id TEXT NOT NULL,
+                active_leaf_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE blackboard_entries (
+                id TEXT PRIMARY KEY NOT NULL,
+                key TEXT NOT NULL,
+                value TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );",
+        )?;
+        // Insert child BEFORE parent with earlier created_at
+        conn.execute(
+            "INSERT INTO nodes (id, parent_id, role, content, created_at) VALUES (?1, ?2, 'user', 'child', 1)",
+            params![child_id.to_string(), root_id.to_string()],
+        )?;
+        conn.execute(
+            "INSERT INTO nodes (id, parent_id, role, content, created_at) VALUES (?1, NULL, 'system', 'root', 2)",
+            params![root_id.to_string()],
+        )?;
+        conn.execute(
+            "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, 'idle', 3)",
+            params![
+                tid.to_string(),
+                root_id.to_string(),
+                anchor_id.to_string(),
+                child_id.to_string(),
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO blackboard_entries (id, key, value, kind, created_at) VALUES (?1, 'shared_k', 'legacy_v', 'note', 4)",
+            params![uuid::Uuid::now_v7().to_string()],
+        )?;
+    }
+
+    let global = SqliteStorage::in_memory()?;
+    let existing_bb = BlackboardEntry::new("shared_k", "global_v", BlackboardEntryKind::Note);
+    global.insert_blackboard_entry(&existing_bb)?;
+
+    // Ancient schema lacks cwd column -> root cwd is effectively NULL -> deferred when anchor_cwd is None
+    assert_eq!(
+        global.migrate_legacy_workspace_db(&ancient_db, None, "ancient-1")?,
+        0
+    );
+
+    let imported = global.migrate_legacy_workspace_db(
+        &ancient_db,
+        Some("/work/ancient-repo"),
+        "ancient-1",
+    )?;
+    assert_eq!(imported, 3); // 2 nodes + 1 thread (blackboard key conflict ignored)
+
+    let thread = global.get_thread(tid)?.expect("ancient thread imported");
+    assert_eq!(thread.title, "ancient-repo");
+    assert_eq!(thread.cwd(), Some("/work/ancient-repo"));
+    assert_eq!(thread.workspace_root(), Some("/work/ancient-repo"));
+    assert_eq!(
+        global.get_trunk_path(&child_id.0)?.len(),
+        2,
+        "parent/child DAG must resolve after deferred FK commit"
+    );
+    assert_eq!(
+        global.get_blackboard_entry("shared_k")?.map(|e| e.value),
+        Some("global_v".to_string())
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn discoverable_legacy_workspaces_handles_null_cwd_corrupt_files_and_symlinks(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = unique_temp_dir("discover");
+    let workspaces_dir = dir.join("workspaces");
+    let outside_dir = dir.join("outside");
+    fs::create_dir_all(&workspaces_dir)?;
+    fs::create_dir_all(&outside_dir)?;
+
+    // 1. Workspace with populated root cwd -> should bulk migrate
+    let ready_dir = workspaces_dir.join("alpha-1111");
+    fs::create_dir_all(&ready_dir)?;
+    let ready_db = ready_dir.join("session.db");
+    {
+        let s = SqliteStorage::open(&ready_db)?;
+        let n = ConversationNode::new_root(AuthorRole::User, "alpha");
+        s.insert_node(&n)?;
+        let t = Thread::new(
+            ThreadId::new_v7(),
+            n.id,
+            AnchorId::new_v7(),
+            n.id,
+            ThreadStatus::Idle,
+        )
+        .with_title("Alpha")
+        .with_cwd("/projects/alpha");
+        s.insert_thread(&t)?;
+    }
+
+    // 2. Workspace with NULL cwd on root thread -> must be deferred
+    let null_cwd_dir = workspaces_dir.join("beta-2222");
+    fs::create_dir_all(&null_cwd_dir)?;
+    let null_cwd_db = null_cwd_dir.join("session.db");
+    let beta_tid = ThreadId::new_v7();
+    {
+        let s = SqliteStorage::open(&null_cwd_db)?;
+        let n = ConversationNode::new_root(AuthorRole::User, "beta");
+        s.insert_node(&n)?;
+        let t = Thread::new(beta_tid, n.id, AnchorId::new_v7(), n.id, ThreadStatus::Idle)
+            .with_title("");
+        s.insert_thread(&t)?;
+    }
+
+    // 3. Corrupted session.db -> must be skipped gracefully
+    let corrupt_dir = workspaces_dir.join("corrupt-3333");
+    fs::create_dir_all(&corrupt_dir)?;
+    fs::write(corrupt_dir.join("session.db"), b"not a sqlite db at all")?;
+
+    // 4. Symlink pointing outside workspaces_dir -> must be skipped
+    let outside_ws = outside_dir.join("secret-4444");
+    fs::create_dir_all(&outside_ws)?;
+    {
+        let s = SqliteStorage::open(outside_ws.join("session.db"))?;
+        let n = ConversationNode::new_root(AuthorRole::User, "secret");
+        s.insert_node(&n)?;
+        let t = Thread::new(
+            ThreadId::new_v7(),
+            n.id,
+            AnchorId::new_v7(),
+            n.id,
+            ThreadStatus::Idle,
+        )
+        .with_cwd("/projects/secret");
+        s.insert_thread(&t)?;
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside_ws, workspaces_dir.join("escaped-symlink"))?;
+
+    let global = SqliteStorage::in_memory()?;
+    let imported = global.migrate_discoverable_legacy_workspaces(&workspaces_dir)?;
+    assert_eq!(imported, 2);
+    assert_eq!(global.list_threads()?.len(), 1);
+    assert_eq!(global.list_threads()?[0].cwd(), Some("/projects/alpha"));
+
+    // Subsequent lazy import of beta with explicit anchor_cwd must still work!
+    let lazy_imported =
+        global.migrate_legacy_workspace_db(&null_cwd_db, Some("/projects/beta"), "beta-2222")?;
+    assert!(lazy_imported >= 2);
+    let beta = global.get_thread(beta_tid)?.expect("beta imported lazily");
+    assert_eq!(beta.title, "beta");
+    assert_eq!(beta.cwd(), Some("/projects/beta"));
+    assert_eq!(beta.workspace_root(), Some("/projects/beta"));
+
+    // Re-running discoverable migration is idempotent
+    assert_eq!(
+        global.migrate_discoverable_legacy_workspaces(&workspaces_dir)?,
+        0
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn pure_domain_and_ports_have_no_rusqlite_references() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src_dir = manifest_dir.join("src");
+    let pure_files = [
+        src_dir.join("model.rs"),
+        src_dir.join("dag.rs"),
+        src_dir.join("sync.rs"),
+        src_dir.join("anchor.rs"),
+        src_dir.join("blackboard.rs"),
+        src_dir.join("error.rs"),
+        src_dir.join("port/mod.rs"),
+        src_dir.join("port/dto.rs"),
+        src_dir.join("port/outbound.rs"),
+    ];
+    for file in pure_files {
+        let contents = fs::read_to_string(&file).expect("read pure file");
+        assert!(
+            !contents.contains("rusqlite"),
+            "{} must not reference rusqlite",
+            file.display()
+        );
+    }
+}
