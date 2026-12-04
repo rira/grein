@@ -10,11 +10,15 @@ use grein_core::model::{
 use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo,
     AgentSlashCommand, ContextUsage, EngineControlEvent, EngineStreamEvent, HydratedSession,
-    HydratedThread, HydratedTurn, ImageAttachment, PermissionDecisionPayload, PlanEntry,
-    PlanEntryStatus, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
-    ServerInfo, SessionSnapshot, ShellCommandResult, SubagentSnapshot, SubagentStatus, ThreadMeta,
-    ThreadSummary, TranscriptEntry, TuiEngineEvent, TurnDispatchResult, UserPreferencesSnapshot,
-    WorktreeEntry,
+    HydratedThread, HydratedTurn, ImageAttachment, PermissionDecisionPayload,
+    PermissionDecisionScope, PermissionOption, PlanEntry, PlanEntryStatus, PtyCell, PtyColor,
+    PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, ServerInfo, SessionSnapshot,
+    ShellCommandResult, SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadSummary,
+    TranscriptEntry, TuiEngineEvent, TurnDispatchResult, UserPreferencesSnapshot, WorktreeEntry,
+};
+use grein_core::port::{
+    PermissionDecisionScope as ReexportedPermissionDecisionScope,
+    PermissionOption as ReexportedPermissionOption,
 };
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository, SettingsCodec};
 use grein_core::prefs::codec_for;
@@ -463,6 +467,20 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         EngineStreamEvent::PermissionRequested {
             request_id: "req-1".into(),
             description: "allow?".into(),
+            thread_id: Some("t-1".into()),
+            tool_name: Some("bash".into()),
+            options: vec![
+                PermissionOption {
+                    option_id: "allow-once".into(),
+                    name: "Allow once".into(),
+                    kind: "allow_once".into(),
+                },
+                PermissionOption {
+                    option_id: "allow-always".into(),
+                    name: "Allow always".into(),
+                    kind: "allow_always".into(),
+                },
+            ],
         },
         EngineStreamEvent::ThreadStatusChanged {
             thread_id: "t-1".into(),
@@ -690,6 +708,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         theme_overrides: BTreeMap::new(),
         keybindings: BTreeMap::new(),
         ui: BTreeMap::new(),
+        tool_approval_policy: "safe".into(),
     };
     let misc = (
         serde_json::to_string(&session_snap)?,
@@ -706,10 +725,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         serde_json::to_string(&TurnDispatchResult {
             node_id: "n".into(),
         })?,
-        serde_json::to_string(&PermissionDecisionPayload {
-            request_id: "r".into(),
-            allow: false,
-        })?,
+        serde_json::to_string(&PermissionDecisionPayload::simple("r", false))?,
         serde_json::to_string(&ShellCommandResult {
             command: "ls".into(),
             stdout: String::new(),
@@ -979,6 +995,8 @@ fn preference_repository_default_impls_and_v08_dtos_contract(
     mock.set_bang_interactive_shell(true)?;
     assert_eq!(mock.bang_shell_rc()?, None);
     mock.set_bang_shell_rc(Some("~/.zshrc"))?;
+    assert_eq!(mock.tool_approval_policy()?, "safe");
+    mock.set_tool_approval_policy("ask")?;
 
     let attachment_labeled: grein_core::ImageAttachment = ImageAttachment {
         mime_type: "image/png".into(),
@@ -1022,6 +1040,95 @@ fn preference_repository_default_impls_and_v08_dtos_contract(
     assert!(effort_event_json.contains("\"effort\":\"high\""));
     let effort_event_rt: EngineStreamEvent = serde_json::from_str(&effort_event_json)?;
     assert_eq!(effort_event_rt, effort_event);
+
+    Ok(())
+}
+
+#[test]
+fn permission_dtos_and_tool_approval_policy_snapshot_backcompat_and_roundtrip(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let legacy_perm_req: EngineStreamEvent =
+        serde_json::from_str(r#"{"PermissionRequested":{"request_id":"req-0","description":"Run ls?"}}"#)?;
+    assert_eq!(
+        legacy_perm_req,
+        EngineStreamEvent::PermissionRequested {
+            request_id: "req-0".into(),
+            description: "Run ls?".into(),
+            thread_id: None,
+            tool_name: None,
+            options: Vec::new(),
+        }
+    );
+
+    let full_opt = ReexportedPermissionOption {
+        option_id: "opt-1".into(),
+        name: "Allow for session".into(),
+        kind: "allow_session".into(),
+    };
+    let full_perm_req = EngineStreamEvent::PermissionRequested {
+        request_id: "req-1".into(),
+        description: "Run cargo test?".into(),
+        thread_id: Some("t-42".into()),
+        tool_name: Some("bash".into()),
+        options: vec![full_opt.clone()],
+    };
+    let full_perm_req_json = serde_json::to_string(&full_perm_req)?;
+    let full_perm_req_rt: EngineStreamEvent = serde_json::from_str(&full_perm_req_json)?;
+    assert_eq!(full_perm_req_rt, full_perm_req);
+
+    let legacy_decision: PermissionDecisionPayload =
+        serde_json::from_str(r#"{"request_id":"req-0","allow":true}"#)?;
+    assert_eq!(
+        legacy_decision,
+        PermissionDecisionPayload {
+            request_id: "req-0".into(),
+            allow: true,
+            option_id: None,
+            scope: None,
+        }
+    );
+
+    let full_decision = PermissionDecisionPayload::with_option(
+        "req-1",
+        true,
+        Some("opt-1".into()),
+        Some(ReexportedPermissionDecisionScope::Session),
+    );
+    let full_decision_json = serde_json::to_string(&full_decision)?;
+    assert!(full_decision_json.contains("\"option_id\":\"opt-1\""));
+    assert!(full_decision_json.contains("\"scope\":\"session\""));
+    let full_decision_rt: PermissionDecisionPayload = serde_json::from_str(&full_decision_json)?;
+    assert_eq!(full_decision_rt, full_decision);
+
+    for (scope, expected_json) in [
+        (PermissionDecisionScope::Once, "\"once\""),
+        (PermissionDecisionScope::Always, "\"always\""),
+        (PermissionDecisionScope::Thread, "\"thread\""),
+        (PermissionDecisionScope::Session, "\"session\""),
+        (PermissionDecisionScope::Deny, "\"deny\""),
+    ] {
+        let encoded = serde_json::to_string(&scope)?;
+        assert_eq!(encoded, expected_json);
+        let decoded: PermissionDecisionScope = serde_json::from_str(&encoded)?;
+        assert_eq!(decoded, scope);
+    }
+
+    assert_eq!(
+        UserPreferencesSnapshot::default().tool_approval_policy,
+        "safe"
+    );
+    let legacy_prefs: UserPreferencesSnapshot = serde_json::from_str(
+        r#"{"theme":"nord","theme_overrides":{},"keybindings":{},"ui":{}}"#,
+    )?;
+    assert_eq!(legacy_prefs.tool_approval_policy, "safe");
+
+    let custom_prefs = UserPreferencesSnapshot {
+        tool_approval_policy: "auto".into(),
+        ..UserPreferencesSnapshot::default()
+    };
+    let custom_prefs_json = serde_json::to_string(&custom_prefs)?;
+    let custom_prefs_rt: UserPreferencesSnapshot = serde_json::from_str(&custom_prefs_json)?;
+    assert_eq!(custom_prefs_rt, custom_prefs);
 
     Ok(())
 }

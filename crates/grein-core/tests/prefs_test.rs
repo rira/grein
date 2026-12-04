@@ -1669,3 +1669,135 @@ fn test_open_read_only_snapshot_reads_populated_db_without_sidecars_or_writes() 
         Some("gruvbox".to_string())
     );
 }
+
+#[test]
+fn test_tool_approval_policy_defaults_validation_codecs_and_persistence() {
+    let temp = TempDirGuard::new();
+    let db_path = temp.path().join("prefs_tool_approval.db");
+
+    {
+        let store = UserPrefsStore::open(&db_path).expect("open store");
+        assert_eq!(
+            store
+                .tool_approval_policy()
+                .expect("default tool_approval_policy"),
+            "safe"
+        );
+
+        store
+            .set_tool_approval_policy("  ASK  ")
+            .expect("set ask normalized");
+        assert_eq!(store.tool_approval_policy().expect("read ask"), "ask");
+        assert_eq!(
+            store.get("ui", "tool_approval_policy").expect("raw ui key"),
+            Some("ask".to_string())
+        );
+
+        for invalid in ["", "   ", "never", "yolo"] {
+            let err = store
+                .set_tool_approval_policy(invalid)
+                .expect_err("invalid tool_approval_policy must error");
+            assert!(matches!(err, CoreError::SyncError(_)));
+
+            let ui_err = store
+                .set_ui_pref("tool_approval_policy", invalid)
+                .expect_err("invalid set_ui_pref tool_approval_policy must error");
+            assert!(matches!(ui_err, CoreError::SyncError(_)));
+        }
+        assert_eq!(
+            store
+                .tool_approval_policy()
+                .expect("unchanged after invalid writes"),
+            "ask"
+        );
+
+        store
+            .set_tool_approval_policy("Auto")
+            .expect("set auto normalized");
+        let repo: &dyn PreferenceRepository = &store;
+        assert_eq!(
+            repo.tool_approval_policy()
+                .expect("repo tool_approval_policy"),
+            "auto"
+        );
+        repo.set_tool_approval_policy("safe")
+            .expect("repo set safe");
+        assert_eq!(store.tool_approval_policy().expect("read safe"), "safe");
+
+        store
+            .set_tool_approval_policy("ask")
+            .expect("set ask before export");
+        let snap = store.export_snapshot(None).expect("export snapshot");
+        assert_eq!(
+            snap.preferences
+                .get("ui")
+                .and_then(|u| u.get("tool_approval_policy"))
+                .map(String::as_str),
+            Some("ask")
+        );
+
+        let toml_encoded = TomlSettingsCodec.encode(&snap).expect("encode toml");
+        let json_encoded = JsonSettingsCodec.encode(&snap).expect("encode json");
+
+        let from_toml = UserPrefsStore::in_memory().expect("mem store toml");
+        let toml_patch = TomlSettingsCodec.decode(&toml_encoded).expect("decode toml");
+        from_toml
+            .import_patch(&toml_patch, None, false)
+            .expect("import toml");
+        assert_eq!(
+            from_toml
+                .tool_approval_policy()
+                .expect("toml tool_approval_policy"),
+            "ask"
+        );
+
+        let from_json = UserPrefsStore::in_memory().expect("mem store json");
+        let json_patch = JsonSettingsCodec.decode(&json_encoded).expect("decode json");
+        from_json
+            .import_patch(&json_patch, None, false)
+            .expect("import json");
+        assert_eq!(
+            from_json
+                .tool_approval_policy()
+                .expect("json tool_approval_policy"),
+            "ask"
+        );
+    }
+
+    let reopened = UserPrefsStore::open(&db_path).expect("reopen store");
+    assert_eq!(
+        reopened
+            .tool_approval_policy()
+            .expect("persisted tool_approval_policy"),
+        "ask"
+    );
+
+    let invalid_toml = "[ui]\ntool_approval_policy = \"bogus\"\n";
+    let err = reopened
+        .import_str(invalid_toml, Some(SettingsFormat::Toml), None, false)
+        .expect_err("invalid imported toml value must fail");
+    assert!(matches!(err, CoreError::SyncError(_)));
+    assert_eq!(
+        reopened
+            .tool_approval_policy()
+            .expect("rollback preserves prior value"),
+        "ask"
+    );
+
+    let valid_toml = "[ui]\ntool_approval_policy = \" AUTO \"\n";
+    reopened
+        .import_str(valid_toml, Some(SettingsFormat::Toml), None, false)
+        .expect("import valid normalized toml");
+    assert_eq!(reopened.tool_approval_policy().expect("read auto"), "auto");
+
+    let reset_json = r#"{"ui": {"tool_approval_policy": null}}"#;
+    reopened
+        .import_str(reset_json, Some(SettingsFormat::Json), None, false)
+        .expect("reset via json null");
+    assert_eq!(
+        reopened
+            .tool_approval_policy()
+            .expect("reset returns default safe"),
+        "safe"
+    );
+}

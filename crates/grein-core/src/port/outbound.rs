@@ -157,6 +157,13 @@ pub trait PreferenceRepository: Send + Sync {
         Ok(())
     }
 
+    fn tool_approval_policy(&self) -> Result<String> {
+        Ok("safe".to_string())
+    }
+    fn set_tool_approval_policy(&self, _policy: &str) -> Result<()> {
+        Ok(())
+    }
+
     fn export_snapshot(&self, only_sections: Option<&[String]>) -> Result<SettingsSnapshot>;
     fn export_string(
         &self,

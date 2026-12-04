@@ -4,12 +4,30 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::model::{ThreadKind, ThreadStatus};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+fn default_tool_approval_policy() -> String {
+    "safe".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserPreferencesSnapshot {
     pub theme: Option<String>,
     pub theme_overrides: BTreeMap<String, String>,
     pub keybindings: BTreeMap<String, String>,
     pub ui: BTreeMap<String, String>,
+    #[serde(default = "default_tool_approval_policy")]
+    pub tool_approval_policy: String,
+}
+
+impl Default for UserPreferencesSnapshot {
+    fn default() -> Self {
+        Self {
+            theme: None,
+            theme_overrides: BTreeMap::new(),
+            keybindings: BTreeMap::new(),
+            ui: BTreeMap::new(),
+            tool_approval_policy: default_tool_approval_policy(),
+        }
+    }
 }
 
 /// A single hydrated conversation turn.
@@ -76,9 +94,55 @@ pub struct TurnDispatchResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionOption {
+    pub option_id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionDecisionScope {
+    Once,
+    Always,
+    Thread,
+    Session,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionDecisionPayload {
     pub request_id: String,
     pub allow: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<PermissionDecisionScope>,
+}
+
+impl PermissionDecisionPayload {
+    pub fn simple(request_id: impl Into<String>, allow: bool) -> Self {
+        Self {
+            request_id: request_id.into(),
+            allow,
+            option_id: None,
+            scope: None,
+        }
+    }
+
+    pub fn with_option(
+        request_id: impl Into<String>,
+        allow: bool,
+        option_id: Option<String>,
+        scope: Option<PermissionDecisionScope>,
+    ) -> Self {
+        Self {
+            request_id: request_id.into(),
+            allow,
+            option_id,
+            scope,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -448,6 +512,12 @@ pub enum EngineStreamEvent {
     PermissionRequested {
         request_id: String,
         description: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<PermissionOption>,
     },
     ThreadStatusChanged {
         thread_id: String,

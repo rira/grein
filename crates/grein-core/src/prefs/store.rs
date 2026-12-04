@@ -17,6 +17,7 @@ const UI_NAMESPACE: &str = "ui";
 const KEYMAP_PROFILE_KEY: &str = "keymap_profile";
 const BANG_INTERACTIVE_SHELL_KEY: &str = "bang_interactive_shell";
 const BANG_SHELL_RC_KEY: &str = "bang_shell_rc";
+const TOOL_APPROVAL_POLICY_KEY: &str = "tool_approval_policy";
 
 pub fn resolve_prefs_db_path_from_env(
     config_db: Option<&str>,
@@ -281,6 +282,9 @@ impl UserPrefsStore {
     }
 
     pub fn set_ui_pref(&self, key: &str, value: &str) -> Result<()> {
+        if key.trim() == TOOL_APPROVAL_POLICY_KEY {
+            return self.set_tool_approval_policy(value);
+        }
         self.set(UI_NAMESPACE, key, value)
     }
 
@@ -348,6 +352,20 @@ impl UserPrefsStore {
                 Ok(())
             }
         }
+    }
+
+    pub fn tool_approval_policy(&self) -> Result<String> {
+        let raw = self.get(UI_NAMESPACE, TOOL_APPROVAL_POLICY_KEY)?;
+        Ok(raw
+            .as_deref()
+            .map(normalize_tool_approval_policy_lossy)
+            .unwrap_or("safe")
+            .to_string())
+    }
+
+    pub fn set_tool_approval_policy(&self, policy: &str) -> Result<()> {
+        let normalized = validate_tool_approval_policy(policy)?;
+        self.set(UI_NAMESPACE, TOOL_APPROVAL_POLICY_KEY, normalized)
     }
 
     pub fn export_snapshot(&self, only_sections: Option<&[String]>) -> Result<SettingsSnapshot> {
@@ -467,7 +485,14 @@ impl UserPrefsStore {
                                 report.reset_keys += 1;
                             }
                             Some(value) => {
-                                upsert_preference(&tx, section, key, value)?;
+                                let stored_value = if section.trim() == UI_NAMESPACE
+                                    && key.trim() == TOOL_APPROVAL_POLICY_KEY
+                                {
+                                    validate_tool_approval_policy(value)?
+                                } else {
+                                    value.as_str()
+                                };
+                                upsert_preference(&tx, section, key, stored_value)?;
                                 report.updated += 1;
                             }
                         }
@@ -605,6 +630,14 @@ impl PreferenceRepository for UserPrefsStore {
 
     fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> Result<()> {
         UserPrefsStore::set_bang_shell_rc(self, rc_path)
+    }
+
+    fn tool_approval_policy(&self) -> Result<String> {
+        UserPrefsStore::tool_approval_policy(self)
+    }
+
+    fn set_tool_approval_policy(&self, policy: &str) -> Result<()> {
+        UserPrefsStore::set_tool_approval_policy(self, policy)
     }
 
     fn export_snapshot(&self, only_sections: Option<&[String]>) -> Result<SettingsSnapshot> {
@@ -758,6 +791,36 @@ fn normalize_keymap_profile_lossy(raw: &str) -> Option<String> {
         Some("linux".to_string())
     } else {
         None
+    }
+}
+
+pub fn normalize_tool_approval_policy_lossy(raw: &str) -> &'static str {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("ask") {
+        "ask"
+    } else if trimmed.eq_ignore_ascii_case("auto") {
+        "auto"
+    } else {
+        "safe"
+    }
+}
+
+pub fn validate_tool_approval_policy(policy: &str) -> Result<&'static str> {
+    let trimmed = policy.trim();
+    if trimmed.eq_ignore_ascii_case("safe") {
+        Ok("safe")
+    } else if trimmed.eq_ignore_ascii_case("ask") {
+        Ok("ask")
+    } else if trimmed.eq_ignore_ascii_case("auto") {
+        Ok("auto")
+    } else if trimmed.is_empty() {
+        Err(CoreError::SyncError(
+            "tool_approval_policy cannot be empty; expected 'safe', 'ask', or 'auto'".to_string(),
+        ))
+    } else {
+        Err(CoreError::SyncError(format!(
+            "invalid tool_approval_policy '{trimmed}'; expected 'safe', 'ask', or 'auto'"
+        )))
     }
 }
 
