@@ -462,9 +462,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:<cmd>, /:clear (/clear), /:copy".to_string(),
-            description: "/:usage, /:commands, /:zoom, /:quit".to_string(),
-            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands zoom hide show quit exit",
+            keys: "/:<cmd> /:clear(/clear) /:copy /:reload".to_string(),
+            description: "/:usage /:commands /:zoom /:quit".to_string(),
+            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands reload server zoom hide show quit exit",
         },
     ]
 }

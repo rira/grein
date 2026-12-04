@@ -418,6 +418,15 @@ impl App {
 
     pub fn switch_thread(&mut self, thread_id: impl Into<String>) {
         let target_thread = thread_id.into();
+        let prev_is_agent = !self.is_terminal_thread(&self.active_thread_id)
+            && !self.is_group_thread(&self.active_thread_id);
+        let prev_cwd = if prev_is_agent {
+            let c = self.effective_thread_cwd(&self.active_thread_id);
+            self.last_autocomplete_cwd = c.clone();
+            c
+        } else {
+            self.last_autocomplete_cwd.clone()
+        };
         self.rename_prompt = None;
         self.composer_desired_col = None;
         self.pending_g_prefix = false;
@@ -460,6 +469,16 @@ impl App {
             .entry(self.active_thread_id.clone())
             .or_default();
         let active_id = self.active_thread_id.clone();
+        let active_is_agent =
+            !self.is_terminal_thread(&active_id) && !self.is_group_thread(&active_id);
+        if active_is_agent {
+            let new_cwd = self.effective_thread_cwd(&active_id);
+            if new_cwd != prev_cwd {
+                self.last_autocomplete_cwd = new_cwd.clone();
+                self.pending_actions
+                    .push_back(AppAction::FetchAutocompleteContext { cwd: new_cwd });
+            }
+        }
         self.unfold_ancestors_for(&active_id);
         self.sync_anchors();
         self.select_active_thread_in_tree();

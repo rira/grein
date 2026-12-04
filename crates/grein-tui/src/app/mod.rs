@@ -13,6 +13,7 @@ mod tests;
 mod threads;
 mod transcript_ops;
 mod types;
+pub mod workspace_label;
 mod worktrees;
 
 #[allow(unused_imports)]
@@ -37,7 +38,12 @@ pub use types::{
     AppState, ConfigPickerModal, FocusDirection, FocusPane, FocusedPane, PaneFocus,
     PendingPermission, PendingQuitConfirm, PendingThreadDelete, PendingWorktreeDelete,
     RenamePromptState, SidebarLayoutConfig, SidebarMode, SidebarView, ThreadDisplayParts,
-    ThreadItem, TreeAction, TuiError, TuiServices, WorktreeAutocompleteItem, WorktreeRow,
+    ThreadItem, TreeAction, TuiError, TuiExitReason, TuiServices, WorktreeAutocompleteItem,
+    WorktreeRow,
+};
+pub use workspace_label::{
+    compute_root_agent_sidebar_labels, effective_thread_workspace_path,
+    root_workspace_label_with_home, SidebarAgentRowLabels,
 };
 #[allow(unused_imports)]
 pub(crate) use worktrees::{parse_worktree_autocomplete_query, worktree_matches_autocomplete};
@@ -54,9 +60,23 @@ impl App {
     }
 
     pub fn with_services(services: TuiServices) -> Self {
-        Self {
+        let sandbox_mode = services.sandbox_mode;
+        let attached_to_daemon = services.attached_to_daemon;
+        let mut app = Self {
             services,
+            sandbox_mode,
+            attached_to_daemon,
             ..Self::default()
+        };
+        app.apply_startup_service_notices();
+        app
+    }
+
+    pub fn apply_startup_service_notices(&mut self) {
+        if let Some((ref client_ver, ref server_ver)) = self.services.server_version_mismatch {
+            self.status_notice = Some(format!(
+                "Server v{server_ver} differs from client v{client_ver} — /:reload --server to restart"
+            ));
         }
     }
 
@@ -125,6 +145,10 @@ impl App {
     }
 
     pub fn request_quit_with_confirm(&mut self) {
+        if self.attached_to_daemon {
+            self.should_quit = true;
+            return;
+        }
         let mut terminal_ids: BTreeSet<&str> = self
             .thread_meta
             .values()

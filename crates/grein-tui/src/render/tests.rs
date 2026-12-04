@@ -312,3 +312,86 @@ fn status_bar_shows_latest_tail_of_thinking_preview() {
         "expected opening thought words to be scrolled out, got: {status_line}"
     );
 }
+
+#[test]
+fn status_bar_shows_disconnected_warning_badge() {
+    let mut app = App::new();
+    app.daemon_disconnected = Some("eof".to_string());
+    let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
+
+    let buf = terminal.backend().buffer();
+    let status_row = buf.area.height - 1;
+    let mut status_line = String::new();
+    for x in 0..buf.area.width {
+        status_line.push_str(buf[(x, status_row)].symbol());
+    }
+    let lower = status_line.to_ascii_lowercase();
+    assert!(
+        lower.contains("disconnected") || lower.contains("reconnecting"),
+        "expected disconnected/reconnecting badge in status bar, got: {status_line}"
+    );
+}
+
+#[test]
+fn depth0_sidebar_renders_workspace_identity_for_roots() {
+    use crate::engine_port::ThreadMeta;
+    use grein_core::ThreadKind;
+
+    let mut app = App::new();
+    app.active_thread_id = "r1".to_string();
+    app.threads = vec![
+        ThreadItem {
+            id: "r1".to_string(),
+            title: "Main".to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        },
+        ThreadItem {
+            id: "r2".to_string(),
+            title: "Auth Bug".to_string(),
+            custom_name: Some("Auth".to_string()),
+            anchors: Vec::new(),
+        },
+    ];
+    app.thread_meta.insert(
+        "r1".to_string(),
+        ThreadMeta {
+            thread_id: "r1".to_string(),
+            parent_thread_id: None,
+            kind: ThreadKind::Agent,
+            cwd: Some("/tmp/grein".to_string()),
+            git_remote: Some("org/repo".to_string()),
+            ..Default::default()
+        },
+    );
+    app.thread_meta.insert(
+        "r2".to_string(),
+        ThreadMeta {
+            thread_id: "r2".to_string(),
+            parent_thread_id: None,
+            kind: ThreadKind::Agent,
+            cwd: Some("/tmp/api".to_string()),
+            git_remote: Some("org/api".to_string()),
+            ..Default::default()
+        },
+    );
+    app.sync_anchors();
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
+
+    let buf = terminal.backend().buffer();
+    let mut screen = String::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            screen.push_str(buf[(x, y)].symbol());
+        }
+        screen.push('\n');
+    }
+    assert!(screen.contains("1 ᛉ org/repo"), "expected workspace primary label in:\n{screen}");
+    assert!(
+        screen.contains("2 ᛉ [Auth]") && screen.contains("org/api"),
+        "expected custom name + workspace suffix in:\n{screen}"
+    );
+}

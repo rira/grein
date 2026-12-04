@@ -540,6 +540,22 @@ pub(super) fn render_status_bar(
     }
 
     let width = area.width as usize;
+    if state.daemon_disconnected.is_some() {
+        let badge = if width >= 80 {
+            " disconnected · reconnecting "
+        } else {
+            " reconnecting "
+        };
+        spans.push(Span::styled(
+            badge,
+            Style::default()
+                .fg(theme.error)
+                .bg(theme.selection_bg)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
+        left_len += badge.chars().count() + 1;
+    }
     let scrollback_len = scrollback_badge.chars().count();
     let tail_subagent = (show_subagents && subagent_count > 0 && right_segments.len() > 1)
         .then(|| format!(" · {sa_label}"));

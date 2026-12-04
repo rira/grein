@@ -22,6 +22,7 @@ const STATIC_GREIN_COMMANDS: &[&str] = &[
     "binds",
     "zoom",
     "help",
+    "reload",
     "quit",
     "q",
     "exit",

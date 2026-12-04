@@ -1,10 +1,12 @@
 mod dispatch;
 mod engine_events;
 pub mod key_inspector;
+pub mod reconnect;
 mod transcript_sync;
 mod tree_order;
 
 pub use engine_events::{apply_engine_event, apply_hydrated_session};
+pub use reconnect::{handle_daemon_disconnected, handle_daemon_reconnected};
 pub use key_inspector::{run_key_inspector, KeyInspectorOptions};
 pub use transcript_sync::{collect_turns, now_epoch_ms, render_node, sync_thread_blocks_md};
 pub use tree_order::{
@@ -25,7 +27,7 @@ use tokio::sync::mpsc;
 
 use crate::app::{
     find_config_option, match_config_choice, App, AppAction, FocusedPane, TreeAction, TuiError,
-    TuiServices,
+    TuiExitReason, TuiServices,
 };
 use crate::engine_port::{
     PreferencesPort, ThreadMeta, TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot,
@@ -196,10 +198,21 @@ pub async fn run_with_engine_with_initial_bytes<B: Backend>(
     engine: Arc<dyn TuiEnginePort>,
     initial_bytes: Vec<u8>,
 ) -> io::Result<()> {
+    run_with_engine_with_initial_bytes_exit(terminal, app, engine, initial_bytes)
+        .await
+        .map(|_| ())
+}
+
+pub async fn run_with_engine_with_initial_bytes_exit<B: Backend>(
+    terminal: &mut Terminal<B>,
+    app: App,
+    engine: Arc<dyn TuiEnginePort>,
+    initial_bytes: Vec<u8>,
+) -> io::Result<TuiExitReason> {
     let stop = Arc::new(AtomicBool::new(false));
     let (key_tx, key_rx) = mpsc::unbounded_channel::<Event>();
     let reader = spawn_key_reader(Arc::clone(&stop), key_tx, initial_bytes);
-    let result = run_with_engine_events(terminal, app, engine, key_rx).await;
+    let result = run_with_engine_events_exit(terminal, app, engine, key_rx).await;
     stop.store(true, Ordering::Relaxed);
     let _ = reader.join();
     result
@@ -218,14 +231,27 @@ pub async fn run_with_engine_events_and_services<B: Backend>(
 
 pub async fn run_with_engine_events<B: Backend>(
     terminal: &mut Terminal<B>,
+    app: App,
+    engine: Arc<dyn TuiEnginePort>,
+    key_rx: mpsc::UnboundedReceiver<Event>,
+) -> io::Result<()> {
+    run_with_engine_events_exit(terminal, app, engine, key_rx)
+        .await
+        .map(|_| ())
+}
+
+pub async fn run_with_engine_events_exit<B: Backend>(
+    terminal: &mut Terminal<B>,
     mut app: App,
     engine: Arc<dyn TuiEnginePort>,
     mut key_rx: mpsc::UnboundedReceiver<Event>,
-) -> io::Result<()> {
+) -> io::Result<TuiExitReason> {
     app.sandbox_mode = app.services.sandbox_mode;
+    app.attached_to_daemon = app.services.attached_to_daemon;
     let mut engine_events = engine.subscribe_events().await?;
     let session = engine.hydrate_session().await?;
     apply_hydrated_session(&mut app, &session);
+    app.apply_startup_service_notices();
     let prefs_port: Arc<dyn PreferencesPort> = if app.services.has_custom_preferences() {
         Arc::clone(&app.services.preferences)
     } else {
@@ -495,6 +521,9 @@ pub async fn run_with_engine_events<B: Backend>(
                         app.autocomplete_workspace_files = files;
                         app.sync_composer_completion();
                     }
+                    RunnerLocalEvent::SessionHydrated { session, meta } => {
+                        reconnect::apply_reconnected_session(&mut app, &session, meta);
+                    }
                     RunnerLocalEvent::OpenConfigPicker {
                         snapshot,
                         config_id,
@@ -640,5 +669,5 @@ pub async fn run_with_engine_events<B: Backend>(
     drop(pty_write_tx);
     let _ = pty_writer_handle.await;
 
-    Ok(())
+    Ok(app.exit_reason)
 }

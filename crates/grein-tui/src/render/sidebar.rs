@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::app::{
     is_generic_agent_placeholder, worktree_display_label, AppState, PaneFocus, SidebarView,
-    WorktreeRow,
+    ThreadDisplayParts, WorktreeRow,
 };
 use crate::runner::{compute_ordered_thread_entries_with_folds, compute_ordered_thread_indices};
 use crate::theme::ThemePalette;
@@ -46,6 +46,37 @@ pub(super) fn selected_tree_thread(state: &AppState) -> Option<(&str, &str)> {
         let &(thread_idx, _) = ordered.get(idx)?;
         let t = state.threads.get(thread_idx)?;
         Some((t.id.as_str(), t.title.as_str()))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_thread_label_spans(
+    spans: &mut Vec<Span<'static>>,
+    id: &str,
+    parts: ThreadDisplayParts,
+    depth: usize,
+    is_terminal: bool,
+    is_group: bool,
+    title_style: Style,
+    muted_style: Style,
+    state: &AppState,
+) {
+    if !is_terminal && !is_group && depth == 0 {
+        let labels = state.sidebar_agent_row_labels(id, &parts, depth);
+        spans.push(Span::styled(labels.primary, title_style));
+        if let Some(sec) = labels.secondary_title {
+            spans.push(Span::styled(sec, muted_style));
+        }
+        if let Some(ws) = labels.workspace_suffix {
+            spans.push(Span::styled(ws, muted_style));
+        }
+    } else if let Some(name) = parts.custom_name {
+        spans.push(Span::styled(format!("[{name}]"), title_style));
+        if is_terminal || (!is_group && !is_generic_agent_placeholder(&parts.auto_label)) {
+            spans.push(Span::styled(format!(" {}", parts.auto_label), muted_style));
+        }
+    } else {
+        spans.push(Span::styled(parts.auto_label, title_style));
     }
 }
 
@@ -151,14 +182,17 @@ fn render_thread_row(
                 Style::default().fg(glyph_color).bg(bg),
             ));
         }
-        if let Some(name) = parts.custom_name {
-            spans.push(Span::styled(format!("[{name}]"), sel_title));
-            if is_terminal || (!is_group && !is_generic_agent_placeholder(&parts.auto_label)) {
-                spans.push(Span::styled(format!(" {}", parts.auto_label), sel_muted));
-            }
-        } else {
-            spans.push(Span::styled(parts.auto_label, sel_title));
-        }
+        push_thread_label_spans(
+            &mut spans,
+            id,
+            parts,
+            depth,
+            is_terminal,
+            is_group,
+            sel_title,
+            sel_muted,
+            state,
+        );
         if let Some(badge) = fold_badge {
             spans.push(Span::styled(badge, sel_muted));
         }
@@ -204,14 +238,17 @@ fn render_thread_row(
                 Style::default().fg(glyph_color),
             ));
         }
-        if let Some(name) = parts.custom_name {
-            spans.push(Span::styled(format!("[{name}]"), title_style));
-            if is_terminal || (!is_group && !is_generic_agent_placeholder(&parts.auto_label)) {
-                spans.push(Span::styled(format!(" {}", parts.auto_label), muted_style));
-            }
-        } else {
-            spans.push(Span::styled(parts.auto_label, title_style));
-        }
+        push_thread_label_spans(
+            &mut spans,
+            id,
+            parts,
+            depth,
+            is_terminal,
+            is_group,
+            title_style,
+            muted_style,
+            state,
+        );
         if let Some(badge) = fold_badge {
             spans.push(Span::styled(badge, muted_style));
         }

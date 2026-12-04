@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
+use super::super::types::{App, AppAction, TuiExitReason};
 use super::parse_term_cwd;
-use super::super::types::{App, AppAction};
 
 fn expand_tilde_path(raw: &str) -> String {
     if raw == "~" || raw.starts_with("~/") {
@@ -18,7 +18,96 @@ fn expand_tilde_path(raw: &str) -> String {
     raw.to_string()
 }
 
+fn is_path_like_arg(arg: &str) -> bool {
+    arg == "~"
+        || arg == "."
+        || arg.starts_with("~/")
+        || arg.starts_with('/')
+        || arg.starts_with("./")
+        || arg.starts_with("../")
+}
+
+fn split_first_arg(input: &str) -> Option<(String, &str)> {
+    let trimmed = input.trim_start();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let first_ch = trimmed.chars().next()?;
+    if first_ch == '"' || first_ch == '\'' {
+        let rest_after_open = &trimmed[first_ch.len_utf8()..];
+        if let Some(end_idx) = rest_after_open.find(first_ch) {
+            let token = rest_after_open[..end_idx].to_string();
+            let remainder = rest_after_open[end_idx + first_ch.len_utf8()..].trim();
+            return Some((token, remainder));
+        }
+    }
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    let token = parts.next()?.to_string();
+    let remainder = parts.next().unwrap_or("").trim();
+    Some((token, remainder))
+}
+
+fn parse_new_root_args(rest: &str) -> Result<(Option<String>, Option<String>), &'static str> {
+    let trimmed = rest.trim();
+    if trimmed.is_empty() {
+        return Ok((None, None));
+    }
+    let Some((first, after_first)) = split_first_arg(trimmed) else {
+        return Ok((None, None));
+    };
+    if first == "--cwd" {
+        let Some((path_raw, title_rest)) = split_first_arg(after_first) else {
+            return Err("Usage: /:new [--cwd <path>] [title]");
+        };
+        if path_raw.trim().is_empty() {
+            return Err("Usage: /:new [--cwd <path>] [title]");
+        }
+        let cwd = Some(expand_tilde_path(path_raw.trim()));
+        let title = (!title_rest.is_empty()).then(|| title_rest.to_string());
+        return Ok((title, cwd));
+    }
+    if is_path_like_arg(&first) {
+        let cwd = Some(expand_tilde_path(&first));
+        let title = (!after_first.is_empty()).then(|| after_first.to_string());
+        return Ok((title, cwd));
+    }
+    Ok((Some(trimmed.to_string()), None))
+}
+
 impl App {
+    pub(super) fn execute_reload_command(&mut self, rest: &str) {
+        let arg = rest.trim();
+        let reason = match arg {
+            "" => TuiExitReason::Reload,
+            "--server" => TuiExitReason::ReloadServer,
+            _ => {
+                self.status_notice = Some("Usage: /:reload [--server]".to_string());
+                return;
+            }
+        };
+        if !self.attached_to_daemon {
+            self.status_notice = Some(
+                "Reload requires the background server (standalone agents/shells would terminate)"
+                    .to_string(),
+            );
+            return;
+        }
+        self.exit_reason = reason;
+        self.should_quit = true;
+    }
+
+    pub(super) fn execute_new_root_command(&mut self, rest: &str) {
+        match parse_new_root_args(rest) {
+            Ok((title, cwd)) => {
+                self.status_notice = None;
+                self.pending_actions
+                    .push_back(AppAction::CreateRoot { title, cwd });
+            }
+            Err(usage) => {
+                self.status_notice = Some(usage.to_string());
+            }
+        }
+    }
     pub(super) fn execute_clear_command(&mut self, from_palette: bool) {
         let target_id = if from_palette {
             self.selected_or_active_thread_id()
@@ -106,5 +195,71 @@ impl App {
             thread_id: target_id,
             path,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::types::{TuiExitReason, TuiServices};
+    use super::*;
+
+    #[test]
+    fn reload_command_respects_attached_to_daemon_and_server_flag() {
+        let mut standalone = App::new();
+        assert!(!standalone.attached_to_daemon);
+        assert!(standalone.execute_slash_command("/reload", false));
+        assert!(!standalone.should_quit());
+        assert_eq!(standalone.exit_reason, TuiExitReason::Quit);
+        assert_eq!(
+            standalone.status_notice.as_deref(),
+            Some("Reload requires the background server (standalone agents/shells would terminate)")
+        );
+
+        let services = TuiServices::default().with_attached_to_daemon(true);
+        let mut attached = App::with_services(services);
+        assert!(attached.attached_to_daemon);
+        assert!(attached.execute_slash_command("/reload", false));
+        assert!(attached.should_quit());
+        assert_eq!(attached.exit_reason, TuiExitReason::Reload);
+
+        let mut attached_server = App::with_services(TuiServices::default().with_attached_to_daemon(true));
+        attached_server.execute_sidebar_command(":reload --server");
+        assert!(attached_server.should_quit());
+        assert_eq!(attached_server.exit_reason, TuiExitReason::ReloadServer);
+    }
+
+    #[test]
+    fn new_root_command_parses_cwd_flag_and_bare_paths() {
+        let mut app = App::new();
+        assert!(app.execute_slash_command("/new ~/foo", false));
+        let expected_home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(|h| PathBuf::from(h).join("foo").to_string_lossy().into_owned())
+            .unwrap_or_else(|| "~/foo".to_string());
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::CreateRoot {
+                title: None,
+                cwd: Some(expected_home),
+            })
+        );
+
+        app.execute_sidebar_command(":new --cwd /tmp/repo My Title");
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::CreateRoot {
+                title: Some("My Title".to_string()),
+                cwd: Some("/tmp/repo".to_string()),
+            })
+        );
+
+        app.execute_slash_command("/new Feature Brainstorm", false);
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::CreateRoot {
+                title: Some("Feature Brainstorm".to_string()),
+                cwd: None,
+            })
+        );
     }
 }

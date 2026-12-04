@@ -476,7 +476,7 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
     let folded_screen = render_screen(&terminal);
     // Existing prefixes preserved even when provider badge is appended
     assert!(
-        folded_screen.contains("1 ▸ ᛉ Main (+3) [alpha]"),
+        folded_screen.contains("1 ▸ ᛉ /repos/root-dir (+3) [alpha]"),
         "expected folded root prefix + provider badge:\n{folded_screen}"
     );
 
@@ -485,7 +485,7 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
     grein_tui::runner::rebuild_tree_nodes(&mut app);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
-    assert!(screen.contains("1 ᛉ Main [alpha]"), "{screen}");
+    assert!(screen.contains("1 ᛉ /repos/root-dir [alpha]"), "{screen}");
     assert!(screen.contains("└─ Child Branch [alpha]"), "{screen}");
     assert!(screen.contains("WRITE · AGENT"), "{screen}");
     assert!(screen.contains("alpha · code · claude-sonnet"), "{screen}");

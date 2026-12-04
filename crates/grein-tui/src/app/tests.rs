@@ -604,3 +604,49 @@ fn test_bindable_fork_and_worktree_guard_group_threads() {
         })
     );
 }
+
+#[test]
+fn test_detach_friendly_quit_and_version_mismatch_notice() {
+    let mut standalone = App::new();
+    standalone.thread_statuses.insert("t-1".to_string(), "streaming".to_string());
+    standalone.request_quit_with_confirm();
+    assert!(!standalone.should_quit());
+    assert!(standalone.pending_quit_confirm.is_some());
+
+    let services = TuiServices::default()
+        .with_attached_to_daemon(true)
+        .with_server_version_mismatch(Some(("0.8.0".to_string(), "0.9.0".to_string())));
+    let mut attached = App::with_services(services);
+    assert!(attached
+        .status_notice
+        .as_deref()
+        .is_some_and(|s| s.contains("0.9.0") && s.contains("0.8.0") && s.contains("/:reload --server")));
+    attached.thread_statuses.insert("t-1".to_string(), "streaming".to_string());
+    attached.request_quit_with_confirm();
+    assert!(attached.should_quit());
+    assert!(attached.pending_quit_confirm.is_none());
+}
+
+#[test]
+fn test_switch_thread_triggers_autocomplete_fetch_when_cwd_differs() {
+    let mut app = multi_root_app();
+    app.thread_meta.get_mut("r1").unwrap().cwd = Some("/tmp/repo-a".to_string());
+    app.thread_meta.get_mut("r2").unwrap().cwd = Some("/tmp/repo-b".to_string());
+    app.thread_meta.get_mut("b1").unwrap().cwd = Some("/tmp/repo-a".to_string());
+
+    app.switch_thread("b1");
+    assert!(
+        !app.pending_actions
+            .iter()
+            .any(|a| matches!(a, AppAction::FetchAutocompleteContext { .. })),
+        "same cwd should not queue FetchAutocompleteContext"
+    );
+
+    app.switch_thread("r2");
+    assert_eq!(
+        app.pending_actions.pop_back(),
+        Some(AppAction::FetchAutocompleteContext {
+            cwd: Some("/tmp/repo-b".to_string()),
+        })
+    );
+}

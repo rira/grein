@@ -426,6 +426,7 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
 
     // Child of Group (a1) cannot join into Group parent
     app.switch_thread("a1");
+    app.pending_actions.clear();
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_key_event(key(KeyCode::Char('m'))));
     assert!(app.pending_actions.is_empty());

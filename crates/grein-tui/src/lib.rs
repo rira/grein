@@ -32,7 +32,7 @@ pub use app::{
     AgentPickerModal, AnchorItem, App, AppAction, AppConfig, AppEvent, AppState, FocusDirection,
     FocusPane, FocusedPane, PaneFocus, PendingPermission, PendingQuitConfirm, PendingThreadDelete,
     RenamePromptState, SidebarLayoutConfig, SidebarMode, ThreadItem, TreeAction, TuiError,
-    TuiServices,
+    TuiExitReason, TuiServices,
 };
 pub use clipboard::ClipboardPort;
 pub use engine_port::{
@@ -54,6 +54,15 @@ pub async fn run_with_engine_and_services(
     engine: Arc<dyn TuiEnginePort>,
     services: TuiServices,
 ) -> std::io::Result<()> {
+    run_with_engine_and_services_exit(engine, services)
+        .await
+        .map(|_| ())
+}
+
+pub async fn run_with_engine_and_services_exit(
+    engine: Arc<dyn TuiEnginePort>,
+    services: TuiServices,
+) -> std::io::Result<TuiExitReason> {
     let mut host = terminal::TerminalSessionHost::new(
         Arc::clone(&services.terminal),
         terminal::TerminalEnv::from_env(),
@@ -64,8 +73,14 @@ pub async fn run_with_engine_and_services(
     let mut terminal = ratatui::Terminal::new(backend)?;
     let mut app = app::App::with_services(services);
     app.sandbox_mode = app.services.sandbox_mode;
-    let res =
-        runner::run_with_engine_with_initial_bytes(&mut terminal, app, engine, initial_bytes).await;
+    app.attached_to_daemon = app.services.attached_to_daemon;
+    let res = runner::run_with_engine_with_initial_bytes_exit(
+        &mut terminal,
+        app,
+        engine,
+        initial_bytes,
+    )
+    .await;
     drop(host);
     res
 }

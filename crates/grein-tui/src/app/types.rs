@@ -47,6 +47,14 @@ impl PreferencesPort for NoopPreferencesPort {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TuiExitReason {
+    #[default]
+    Quit,
+    Reload,
+    ReloadServer,
+}
+
 #[derive(Clone)]
 pub struct TuiServices {
     pub clipboard: Arc<dyn ClipboardPort>,
@@ -54,6 +62,8 @@ pub struct TuiServices {
     pub preferences: Arc<dyn PreferencesPort>,
     pub terminal: Arc<dyn TerminalAdapter>,
     pub sandbox_mode: bool,
+    pub attached_to_daemon: bool,
+    pub server_version_mismatch: Option<(String, String)>,
     pub preference_repo: Option<Arc<dyn grein_core::port::outbound::PreferenceRepository>>,
     has_custom_preferences: bool,
 }
@@ -66,6 +76,8 @@ impl TuiServices {
             preferences: Arc::new(NoopPreferencesPort),
             terminal: crate::terminal::providers::default_adapter(&TerminalEnv::from_env()),
             sandbox_mode: false,
+            attached_to_daemon: false,
+            server_version_mismatch: None,
             preference_repo: None,
             has_custom_preferences: false,
         }
@@ -97,6 +109,16 @@ impl TuiServices {
         self
     }
 
+    pub fn with_attached_to_daemon(mut self, attached_to_daemon: bool) -> Self {
+        self.attached_to_daemon = attached_to_daemon;
+        self
+    }
+
+    pub fn with_server_version_mismatch(mut self, mismatch: Option<(String, String)>) -> Self {
+        self.server_version_mismatch = mismatch;
+        self
+    }
+
     pub fn with_preference_repo(
         mut self,
         repo: Arc<dyn grein_core::port::outbound::PreferenceRepository>,
@@ -118,6 +140,8 @@ impl Default for TuiServices {
             preferences: Arc::new(NoopPreferencesPort),
             terminal: crate::terminal::providers::default_adapter(&TerminalEnv::from_env()),
             sandbox_mode: false,
+            attached_to_daemon: false,
+            server_version_mismatch: None,
             preference_repo: None,
             has_custom_preferences: false,
         }
@@ -132,6 +156,8 @@ impl std::fmt::Debug for TuiServices {
             .field("preferences", &"<dyn PreferencesPort>")
             .field("terminal", &"<dyn TerminalAdapter>")
             .field("sandbox_mode", &self.sandbox_mode)
+            .field("attached_to_daemon", &self.attached_to_daemon)
+            .field("server_version_mismatch", &self.server_version_mismatch)
             .field(
                 "preference_repo",
                 &self.preference_repo.as_ref().map(|_| "<dyn PreferenceRepository>"),
@@ -514,6 +540,7 @@ pub enum AppAction {
         thread_id: String,
         path: String,
     },
+    HydrateSession,
 }
 
 #[allow(non_upper_case_globals)]
@@ -640,6 +667,9 @@ pub struct App {
     pub cursor_position: usize,
     pub kill_ring: String,
     pub should_quit: bool,
+    pub exit_reason: TuiExitReason,
+    pub attached_to_daemon: bool,
+    pub daemon_disconnected: Option<String>,
     pub active_transcript_md: String,
     pub threads: Vec<ThreadItem>,
     pub tree: crate::ui::tree::TreeState,
@@ -735,6 +765,7 @@ pub struct App {
     pub composer_autocomplete_enabled: bool,
     pub autocomplete_workspace_files: Vec<String>,
     pub autocomplete_recent_prompts: Vec<String>,
+    pub last_autocomplete_cwd: Option<String>,
     pub composer_completion: Option<crate::autocomplete::ActiveCompletion>,
     pub composer_completion_dismissed: bool,
     pub pending_attachments: Vec<grein_core::ImageAttachment>,
@@ -761,6 +792,9 @@ impl Default for App {
             cursor_position: 0,
             kill_ring: String::new(),
             should_quit: false,
+            exit_reason: TuiExitReason::Quit,
+            attached_to_daemon: false,
+            daemon_disconnected: None,
             active_transcript_md: String::new(),
             threads: Vec::new(),
             tree: crate::ui::tree::TreeState::default(),
@@ -856,6 +890,7 @@ impl Default for App {
             composer_autocomplete_enabled: true,
             autocomplete_workspace_files: Vec::new(),
             autocomplete_recent_prompts: Vec::new(),
+            last_autocomplete_cwd: None,
             composer_completion: None,
             composer_completion_dismissed: false,
             pending_attachments: Vec::new(),

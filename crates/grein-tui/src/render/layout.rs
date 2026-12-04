@@ -44,6 +44,34 @@ pub(super) fn rounded_block(theme: &ThemePalette, is_focused: bool) -> Block<'st
     block
 }
 
+fn sidebar_row_badges_width(state: &AppState, thread_id: &str, hidden_descendants: usize) -> usize {
+    let fold_w = if hidden_descendants > 0 {
+        format!("▸  (+{hidden_descendants})").chars().count()
+    } else {
+        0
+    };
+    let merged_w = if !state.is_group_thread(thread_id)
+        && state.thread_meta.get(thread_id).is_some_and(|m| m.merged)
+    {
+        9
+    } else {
+        0
+    };
+    let provider_w = (!state.is_terminal_thread(thread_id) && !state.is_group_thread(thread_id))
+        .then(|| {
+            state
+                .thread_meta
+                .get(thread_id)
+                .and_then(|m| m.agent_provider.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|p| p.chars().count() + 3)
+        })
+        .flatten()
+        .unwrap_or(0);
+    fold_w + merged_w + provider_w
+}
+
 fn max_grein_sidebar_row_width(state: &AppState) -> usize {
     let mut max_w = 26usize;
     if !state.tree.nodes.is_empty() {
@@ -58,14 +86,10 @@ fn max_grein_sidebar_row_width(state: &AppState) -> usize {
                     0
                 };
                 let prefix_w = state.tree.prefix_for(&t.id).chars().count();
-                let title_w = state.display_title_for(&t.id, &t.title).chars().count();
-                let branch_w = state
-                    .thread_meta
-                    .get(&t.id)
-                    .and_then(|m| m.git_branch.as_deref())
-                    .map(|b| b.chars().count().min(14) + 3)
-                    .unwrap_or(0);
-                max_w = max_w.max(root_w + prefix_w + title_w + branch_w + 10);
+                let title_w = state.sidebar_row_label_width(&t.id, &t.title, depth);
+                let hidden = state.tree_hidden_counts.get(&t.id).copied().unwrap_or(0);
+                let badges_w = sidebar_row_badges_width(state, &t.id, hidden);
+                max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
             }
         }
     } else {
@@ -84,8 +108,9 @@ fn max_grein_sidebar_row_width(state: &AppState) -> usize {
                 0
             };
             let prefix_w = e.prefix.chars().count();
-            let title_w = state.display_title_for(&t.id, &t.title).chars().count();
-            max_w = max_w.max(root_w + prefix_w + title_w + 10);
+            let title_w = state.sidebar_row_label_width(&t.id, &t.title, e.depth);
+            let badges_w = sidebar_row_badges_width(state, &t.id, e.hidden_descendants);
+            max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
         }
     }
     max_w + 2

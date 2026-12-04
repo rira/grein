@@ -5,8 +5,8 @@ use tokio::sync::mpsc;
 
 use crate::app::{normalize_custom_name, App, AppAction};
 use crate::engine_port::{
-    AgentOptionsSnapshot, AgentProviderInfo, PreferencesPort, PtyScreenSnapshot, ThreadMeta,
-    TuiEngineEvent, TuiEnginePort, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, HydratedSession, PreferencesPort, PtyScreenSnapshot,
+    ThreadMeta, TuiEngineEvent, TuiEnginePort, WorktreeEntry,
 };
 
 use super::engine_events::apply_engine_event;
@@ -74,6 +74,10 @@ pub(super) enum RunnerLocalEvent {
     AutocompleteContextLoaded {
         prompts: Vec<String>,
         files: Vec<String>,
+    },
+    SessionHydrated {
+        session: HydratedSession,
+        meta: Vec<ThreadMeta>,
     },
 }
 
@@ -904,6 +908,9 @@ fn dispatch_action(
                     }
                 }
             });
+        }
+        AppAction::HydrateSession => {
+            super::reconnect::dispatch_hydrate_session(engine, local_ev_tx);
         }
         AppAction::Scrolled { .. } | AppAction::None => {}
     }

@@ -372,10 +372,7 @@ impl App {
                 true
             }
             "/root" | "/new" => {
-                let title = (!rest.is_empty()).then(|| rest.to_string());
-                self.status_notice = None;
-                self.pending_actions
-                    .push_back(AppAction::CreateRoot { title, cwd: None });
+                self.execute_new_root_command(rest);
                 true
             }
             "/group" | "/folder" => {
@@ -527,6 +524,10 @@ impl App {
             }
             "/cd" => {
                 self.execute_cd_command(rest, from_palette);
+                true
+            }
+            "/reload" => {
+                self.execute_reload_command(rest);
                 true
             }
             "/quit" | "/q" | "/exit" => {
