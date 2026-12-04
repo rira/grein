@@ -215,10 +215,7 @@ async fn test_e2e_permissions_approve_deny_cancel_and_shell_command() {
         while let Ok(Some(ev)) = timeout(Duration::from_secs(5), rx_allow.recv()).await {
             if let TuiEngineEvent::PermissionRequested { request_id, .. } = ev {
                 engine_allow
-                    .resolve_permission(PermissionDecisionPayload {
-                        request_id,
-                        allow: true,
-                    })
+                    .resolve_permission(PermissionDecisionPayload::simple(request_id, true))
                     .await
                     .expect("approve permission");
                 break;
@@ -238,10 +235,7 @@ async fn test_e2e_permissions_approve_deny_cancel_and_shell_command() {
         while let Ok(Some(ev)) = timeout(Duration::from_secs(5), rx_deny.recv()).await {
             if let TuiEngineEvent::PermissionRequested { request_id, .. } = ev {
                 engine_deny
-                    .resolve_permission(PermissionDecisionPayload {
-                        request_id,
-                        allow: false,
-                    })
+                    .resolve_permission(PermissionDecisionPayload::simple(request_id, false))
                     .await
                     .expect("deny permission");
                 break;

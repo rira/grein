@@ -929,6 +929,9 @@ async fn test_cancel_turn_permission_delete_and_rename_failures() {
         .send(TuiEngineEvent::PermissionRequested {
             request_id: "perm-fail-1".to_string(),
             description: "Allow risky action?".to_string(),
+            thread_id: None,
+            tool_name: None,
+            options: Vec::new(),
         })
         .unwrap();
     tokio::time::sleep(Duration::from_millis(30)).await;

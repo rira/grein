@@ -457,6 +457,9 @@ pub(super) fn spawn_session_listener_with_observer(
                             runtime.emit_tui(EngineStreamEvent::PermissionRequested {
                                 request_id: request_key,
                                 description,
+                                thread_id: None,
+                                tool_name: None,
+                                options: Vec::new(),
                             });
                         }
                         DriverEvent::PromptCompleted { usage, .. } => {

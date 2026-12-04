@@ -557,10 +557,7 @@ where
     }
 
     async fn resolve_permission(&self, request_id: &str, approved: bool) -> io::Result<()> {
-        let payload = PermissionDecisionPayload {
-            request_id: request_id.to_string(),
-            allow: approved,
-        };
+        let payload = PermissionDecisionPayload::simple(request_id, approved);
         self.client
             .resolve_permission(payload)
             .await
@@ -745,6 +742,7 @@ where
             theme_overrides: self.prefs.theme_prefs().map_err(to_io)?,
             keybindings: self.prefs.keybindings().map_err(to_io)?,
             ui: self.prefs.ui_prefs().map_err(to_io)?,
+            tool_approval_policy: self.prefs.tool_approval_policy().map_err(to_io)?,
         })
     }
 

@@ -539,6 +539,9 @@ async fn test_e2e_run_with_engine_full_interactive_workflow() {
     engine.emit(TuiEngineEvent::PermissionRequested {
         request_id: "perm-1".to_string(),
         description: "Allow run_command: echo ok?".to_string(),
+        thread_id: None,
+        tool_name: None,
+        options: Vec::new(),
     });
     tokio::time::sleep(Duration::from_millis(40)).await;
     send_key(&key_tx, KeyCode::Char('y'), KeyModifiers::NONE);
@@ -552,6 +555,9 @@ async fn test_e2e_run_with_engine_full_interactive_workflow() {
     engine.emit(TuiEngineEvent::PermissionRequested {
         request_id: "perm-2".to_string(),
         description: "Allow write_file: secret?".to_string(),
+        thread_id: None,
+        tool_name: None,
+        options: Vec::new(),
     });
     tokio::time::sleep(Duration::from_millis(40)).await;
     send_key(&key_tx, KeyCode::Char('n'), KeyModifiers::NONE);
@@ -885,6 +891,9 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         TuiEngineEvent::PermissionRequested {
             request_id: "perm-a".to_string(),
             description: "Run tool echo ok?".to_string(),
+            thread_id: None,
+            tool_name: None,
+            options: Vec::new(),
         },
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -912,6 +921,9 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         TuiEngineEvent::PermissionRequested {
             request_id: "perm-b".to_string(),
             description: "Write sensitive file?".to_string(),
+            thread_id: None,
+            tool_name: None,
+            options: Vec::new(),
         },
     );
     handle_event(

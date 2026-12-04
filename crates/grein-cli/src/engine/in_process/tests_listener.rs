@@ -140,6 +140,8 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
             request_id: json!(99),
             tool_call_id: "tc-perm".into(),
             tool_name: "run_cmd".into(),
+            kind: None,
+            claude_tool_name: None,
             title: "Run".into(),
             args: json!({}),
             options: vec![AcpPermissionOption {

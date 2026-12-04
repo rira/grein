@@ -1256,10 +1256,7 @@ done
 
     timeout(
         Duration::from_millis(500),
-        client.resolve_permission(PermissionDecisionPayload {
-            request_id: perm_req_id,
-            allow: true,
-        }),
+        client.resolve_permission(PermissionDecisionPayload::simple(perm_req_id, true)),
     )
     .await
     .expect("resolve_permission must not deadlock behind send_turn")

@@ -226,10 +226,7 @@ done
         while let Some(ev) = rx.recv().await {
             if let TuiEngineEvent::PermissionRequested { ref request_id, .. } = ev {
                 engine_perm
-                    .resolve_permission(PermissionDecisionPayload {
-                        request_id: request_id.clone(),
-                        allow: true,
-                    })
+                    .resolve_permission(PermissionDecisionPayload::simple(request_id.clone(), true))
                     .await
                     .expect("resolve permission");
             }
@@ -497,10 +494,7 @@ done
         while let Some(ev) = rx.recv().await {
             if let TuiEngineEvent::PermissionRequested { request_id, .. } = ev {
                 engine_deny
-                    .resolve_permission(PermissionDecisionPayload {
-                        request_id,
-                        allow: false,
-                    })
+                    .resolve_permission(PermissionDecisionPayload::simple(request_id, false))
                     .await
                     .expect("deny");
                 break;

@@ -980,6 +980,8 @@ impl AgentDriver for StubAgentDriver {
                     session_id: session_id.to_string(),
                     tool_call_id: "tc-perm".into(),
                     tool_name: "run_command".into(),
+                    kind: None,
+                    claude_tool_name: None,
                     title: "Run check".into(),
                     args: json!({"CommandLine": "cargo --version"}),
                     options: Vec::new(),
@@ -1517,10 +1519,7 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
 
     let resolved = AgentTurnPort::resolve_permission(
         engine.as_ref(),
-        PermissionDecisionPayload {
-            request_id: req_id,
-            allow: true,
-        },
+        PermissionDecisionPayload::simple(req_id, true),
     )
     .await
     .expect("resolve_permission");

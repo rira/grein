@@ -567,6 +567,7 @@ async fn test_e2e_preferences_load_palette_diff_preview_and_prune() {
                 theme_overrides: BTreeMap::new(),
                 keybindings: BTreeMap::new(),
                 ui,
+                ..UserPreferencesSnapshot::default()
             })
         }
         async fn save_theme_preference(&self, theme: &str) -> io::Result<()> {

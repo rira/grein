@@ -432,6 +432,9 @@ async fn test_engine_port_default_methods_and_nonblocking_event_loop() {
         let _ = ev_tx.send(TuiEngineEvent::PermissionRequested {
             request_id: "perm-99".to_string(),
             description: "Allow tool?".to_string(),
+            thread_id: None,
+            tool_name: None,
+            options: Vec::new(),
         });
     }
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;

@@ -403,10 +403,7 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
     assert!(merged2.merged);
 
     let perm = client
-        .resolve_permission(PermissionDecisionPayload {
-            request_id: "none".into(),
-            allow: true,
-        })
+        .resolve_permission(PermissionDecisionPayload::simple("none", true))
         .await
         .expect("resolve_permission");
     assert!(matches!(

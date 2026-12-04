@@ -782,6 +782,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         TuiEngineEvent::PermissionRequested {
             request_id,
             description,
+            ..
         } => {
             app.push_permission(PendingPermission {
                 request_id,
