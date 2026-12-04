@@ -194,7 +194,9 @@ fn live_plan_and_tool_activity_render_progress_spinner_elapsed_and_step_rows() {
     assert!(screen0.contains("● Running (scanning layout.rs)"));
     assert!(screen0.contains("(ctrl+o to expand)"));
     assert!(screen0.contains("⠋ 0/4 steps · Inspect codebase"));
-    assert!(screen0.contains("s  (ctrl+o)"));
+    let summary_row0 = find_row(&screen0, "⠋ 0/4 steps · Inspect codebase").unwrap();
+    let summary_line0 = screen0.lines().nth(summary_row0).unwrap();
+    assert!(!summary_line0.contains("(ctrl+o)"));
     assert!(screen0.contains("└ ● Inspect codebase"));
     assert!(screen0.contains("○ Implement renderer"));
 
@@ -253,8 +255,8 @@ fn live_plan_and_tool_activity_render_progress_spinner_elapsed_and_step_rows() {
     let screen1 = render_screen(&terminal);
     assert!(!screen1.contains("● Running"));
     assert!(screen1.contains("1/4 steps · Implement renderer"));
-    assert!(screen1.contains("✓ Inspect codebase"));
-    assert!(screen1.contains("└ ● Implement renderer"));
+    assert!(screen1.contains("└ ✓ Inspect codebase"));
+    assert!(screen1.contains("   ● Implement renderer"));
     assert!(screen1.contains("▶ ✓ read_file (scanning layout.rs) · 1 line · 3s  [Ctrl+O]"));
 
     // Progress to 4/4 steps.
@@ -305,7 +307,9 @@ fn ctrl_o_toggles_checklist_and_turn_completed_collapses_finished_plan() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let collapsed_screen = render_screen(&terminal);
     assert!(collapsed_screen.contains("1/4 steps · Implement renderer"));
-    assert!(!collapsed_screen.contains("└ ● Implement renderer"));
+    assert!(collapsed_screen.contains("  (ctrl+o)"));
+    assert!(!collapsed_screen.contains("└ ✓ Inspect codebase"));
+    assert!(!collapsed_screen.contains("   ● Implement renderer"));
 
     // Expand with Ctrl+O
     assert!(app.handle_key_event(ctrl('o')));
@@ -316,7 +320,8 @@ fn ctrl_o_toggles_checklist_and_turn_completed_collapses_finished_plan() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let expanded_screen = render_screen(&terminal);
-    assert!(expanded_screen.contains("└ ● Implement renderer"));
+    assert!(expanded_screen.contains("└ ✓ Inspect codebase"));
+    assert!(expanded_screen.contains("   ● Implement renderer"));
 
     // Complete all steps and finish turn -> auto-collapses to 1-line summary
     apply_engine_event(

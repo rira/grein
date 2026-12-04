@@ -12,6 +12,70 @@ use crate::theme::ThemePalette;
 use super::chrome::{format_elapsed_ms, truncate_single_line, SPINNER_FRAMES};
 
 const MAX_VISIBLE_PLAN_STEPS: usize = 6;
+const SHIMMER_WINDOW_CHARS: usize = 5;
+
+fn active_thought_line<'a>(state: &'a AppState, active_id: &str) -> Option<&'a str> {
+    state
+        .thread_thoughts
+        .get(active_id)
+        .and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()))
+}
+
+fn shimmer_text_spans(
+    text: &str,
+    tick_count: u64,
+    base_color: Color,
+    highlight_color: Color,
+) -> Vec<Span<'static>> {
+    let char_len = text.chars().count();
+    if char_len == 0 {
+        return Vec::new();
+    }
+    let cycle = char_len + 2;
+    let start_char = (tick_count as usize) % cycle;
+    let end_char = (start_char + SHIMMER_WINDOW_CHARS).min(char_len);
+    if start_char >= char_len {
+        return vec![Span::styled(
+            text.to_string(),
+            Style::default().fg(base_color),
+        )];
+    }
+
+    let mut byte_start = text.len();
+    let mut byte_end = text.len();
+    for (char_idx, (byte_idx, _)) in text.char_indices().enumerate() {
+        if char_idx == start_char {
+            byte_start = byte_idx;
+        }
+        if char_idx == end_char {
+            byte_end = byte_idx;
+            break;
+        }
+    }
+
+    let mut spans = Vec::with_capacity(3);
+    if byte_start > 0 {
+        spans.push(Span::styled(
+            text[..byte_start].to_string(),
+            Style::default().fg(base_color),
+        ));
+    }
+    if byte_start < byte_end {
+        spans.push(Span::styled(
+            text[byte_start..byte_end].to_string(),
+            Style::default()
+                .fg(highlight_color)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    if byte_end < text.len() {
+        spans.push(Span::styled(
+            text[byte_end..].to_string(),
+            Style::default().fg(base_color),
+        ));
+    }
+    spans
+}
 
 pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
     if composer_hidden {
@@ -28,7 +92,8 @@ pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
         .get(active_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    if plan.is_empty() && tools.is_empty() {
+    let has_active_thought = active_thought_line(state, active_id).is_some();
+    if plan.is_empty() && tools.is_empty() && !has_active_thought {
         return 0;
     }
     if plan.is_empty() {
@@ -93,10 +158,48 @@ fn build_active_tool_line(
     ]))
 }
 
+fn build_thinking_header_line(
+    thought: &str,
+    spin: &str,
+    tick_count: u64,
+    turn_started_ms: Option<u64>,
+    now_ms: u64,
+    max_width: usize,
+    theme: &ThemePalette,
+) -> Line<'static> {
+    let elapsed_str = turn_started_ms
+        .map(|started| format!(" {}", format_elapsed_ms(started, now_ms)))
+        .unwrap_or_default();
+    let fixed_len = spin.chars().count() + 1 + elapsed_str.chars().count();
+    let thought_budget = max_width.saturating_sub(fixed_len).max(4);
+    let thought_label = truncate_single_line(thought, thought_budget);
+
+    let mut spans = vec![Span::styled(
+        format!("{spin} "),
+        Style::default()
+            .fg(theme.warning)
+            .add_modifier(Modifier::BOLD),
+    )];
+    spans.extend(shimmer_text_spans(
+        &thought_label,
+        tick_count,
+        theme.muted,
+        theme.accent,
+    ));
+    if !elapsed_str.is_empty() {
+        spans.push(Span::styled(elapsed_str, Style::default().fg(theme.muted)));
+    }
+    Line::from(spans)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_plan_summary_line(
     plan: &[PlanEntry],
     tools: &[ActiveToolActivity],
+    active_thought: Option<&str>,
+    collapsed: bool,
     spin: &str,
+    tick_count: u64,
     turn_started_ms: Option<u64>,
     now_ms: u64,
     max_width: usize,
@@ -114,7 +217,8 @@ fn build_plan_summary_line(
         )
     });
     let has_failed = plan.iter().any(|e| e.status == PlanEntryStatus::Failed);
-    let (icon, icon_color) = if has_active || !tools.is_empty() {
+    let is_live = has_active || !tools.is_empty() || active_thought.is_some();
+    let (icon, icon_color) = if is_live {
         (spin, theme.warning)
     } else if has_failed {
         ("✖", theme.error)
@@ -122,12 +226,16 @@ fn build_plan_summary_line(
         ("✓", theme.success)
     };
 
-    let raw_step = plan
-        .iter()
-        .find(|e| e.status == PlanEntryStatus::InProgress)
-        .or_else(|| plan.iter().find(|e| e.status == PlanEntryStatus::Pending))
-        .map(|e| e.content.trim())
+    let raw_step = active_thought
+        .map(str::trim)
         .filter(|s| !s.is_empty())
+        .or_else(|| {
+            plan.iter()
+                .find(|e| e.status == PlanEntryStatus::InProgress)
+                .or_else(|| plan.iter().find(|e| e.status == PlanEntryStatus::Pending))
+                .map(|e| e.content.trim())
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or(if has_failed { "failed" } else { "done" });
 
     let elapsed_str = turn_started_ms
@@ -136,12 +244,12 @@ fn build_plan_summary_line(
         .unwrap_or_default();
 
     let count_part = format!("{done}/{total} steps · ");
-    let hint = "  (ctrl+o)";
+    let hint = if collapsed { "  (ctrl+o)" } else { "" };
     let fixed_len = icon.chars().count()
         + 1
         + count_part.chars().count()
         + elapsed_str.chars().count()
-        + hint.len();
+        + hint.chars().count();
     let step_budget = max_width.saturating_sub(fixed_len).max(4);
     let step_label = truncate_single_line(raw_step, step_budget);
 
@@ -154,12 +262,23 @@ fn build_plan_summary_line(
             count_part,
             Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(step_label, Style::default().fg(theme.text)),
     ];
+    if is_live {
+        spans.extend(shimmer_text_spans(
+            &step_label,
+            tick_count,
+            theme.muted,
+            theme.accent,
+        ));
+    } else {
+        spans.push(Span::styled(step_label, Style::default().fg(theme.muted)));
+    }
     if !elapsed_str.is_empty() {
         spans.push(Span::styled(elapsed_str, Style::default().fg(theme.muted)));
     }
-    spans.push(Span::styled(hint, Style::default().fg(theme.muted)));
+    if !hint.is_empty() {
+        spans.push(Span::styled(hint, Style::default().fg(theme.muted)));
+    }
     Line::from(spans)
 }
 
@@ -183,12 +302,14 @@ fn visible_plan_window(plan: &[PlanEntry]) -> (usize, usize) {
 
 fn build_plan_step_line(
     entry: &PlanEntry,
+    is_first_row: bool,
     max_width: usize,
     theme: &ThemePalette,
 ) -> Line<'static> {
-    let (prefix, prefix_style, text_style) = match entry.status {
+    let connector = if is_first_row { " └ " } else { "   " };
+    let (glyph, glyph_style, text_style) = match entry.status {
         PlanEntryStatus::InProgress => (
-            " └ ● ",
+            "● ",
             Style::default()
                 .fg(theme.warning)
                 .add_modifier(Modifier::BOLD),
@@ -197,22 +318,22 @@ fn build_plan_step_line(
                 .add_modifier(Modifier::BOLD),
         ),
         PlanEntryStatus::Completed => (
-            "   ✓ ",
+            "✓ ",
             Style::default().fg(theme.success),
             Style::default().fg(theme.muted),
         ),
         PlanEntryStatus::Pending => (
-            "   ○ ",
+            "○ ",
             Style::default().fg(theme.muted),
-            Style::default().fg(theme.muted),
+            Style::default().fg(theme.text),
         ),
         PlanEntryStatus::Failed => (
-            "   ✖ ",
+            "✖ ",
             Style::default().fg(theme.error),
             Style::default().fg(theme.error),
         ),
         PlanEntryStatus::Skipped => (
-            "   – ",
+            "– ",
             Style::default().fg(theme.muted),
             Style::default().fg(theme.muted),
         ),
@@ -220,7 +341,8 @@ fn build_plan_step_line(
     let text_budget = max_width.saturating_sub(5).max(4);
     let content = truncate_single_line(&entry.content, text_budget);
     Line::from(vec![
-        Span::styled(prefix, prefix_style),
+        Span::styled(connector, Style::default().fg(theme.muted)),
+        Span::styled(glyph, glyph_style),
         Span::styled(content, text_style),
     ])
 }
@@ -240,7 +362,8 @@ pub fn render_plan_strip(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
         .get(active_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    if plan.is_empty() && tools.is_empty() {
+    let active_thought = active_thought_line(state, active_id);
+    if plan.is_empty() && tools.is_empty() && active_thought.is_none() {
         return;
     }
 
@@ -260,6 +383,7 @@ pub fn render_plan_strip(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let max_width = inner.width as usize;
     let now_ms = now_epoch_ms();
     let spin = SPINNER_FRAMES[(state.tick_count as usize / 2) % SPINNER_FRAMES.len()];
+    let turn_started_ms = state.thread_turn_started_ms.get(active_id).copied();
 
     let mut lines = Vec::with_capacity(area.height as usize);
     if let Some(tool_line) =
@@ -268,29 +392,50 @@ pub fn render_plan_strip(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
         lines.push(tool_line);
     }
 
-    if !plan.is_empty() {
-        let turn_started_ms = state.thread_turn_started_ms.get(active_id).copied();
-        lines.push(build_plan_summary_line(
-            plan,
-            tools,
-            spin,
-            turn_started_ms,
-            now_ms,
-            max_width,
-            theme,
-        ));
+    if plan.is_empty() {
+        if tools.is_empty() {
+            if let Some(thought) = active_thought {
+                lines.push(build_thinking_header_line(
+                    thought,
+                    spin,
+                    state.tick_count,
+                    turn_started_ms,
+                    now_ms,
+                    max_width,
+                    theme,
+                ));
+            }
+        }
+    } else {
         let collapsed = state
             .thread_plan_collapsed
             .get(active_id)
             .copied()
             .unwrap_or(false);
+        lines.push(build_plan_summary_line(
+            plan,
+            tools,
+            active_thought,
+            collapsed,
+            spin,
+            state.tick_count,
+            turn_started_ms,
+            now_ms,
+            max_width,
+            theme,
+        ));
         if !collapsed {
             let (start, end) = visible_plan_window(plan);
-            for entry in &plan[start..end] {
+            for (row_idx, entry) in plan[start..end].iter().enumerate() {
                 if lines.len() >= area.height as usize {
                     break;
                 }
-                lines.push(build_plan_step_line(entry, max_width, theme));
+                lines.push(build_plan_step_line(
+                    entry,
+                    row_idx == 0,
+                    max_width,
+                    theme,
+                ));
             }
             if plan.len() > MAX_VISIBLE_PLAN_STEPS && lines.len() < area.height as usize {
                 let overflow = plan.len() - MAX_VISIBLE_PLAN_STEPS;
@@ -303,4 +448,47 @@ pub fn render_plan_strip(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     }
 
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shimmer_text_spans_handles_empty_utf8_and_tick_shifts() {
+        let base = Color::DarkGray;
+        let hi = Color::Cyan;
+
+        assert!(shimmer_text_spans("", 0, base, hi).is_empty());
+
+        // Multi-byte UTF-8 and emoji never panic across any tick
+        let utf8 = "🦀🔥✨ café résumé 🚀";
+        for tick in 0..30 {
+            let spans = shimmer_text_spans(utf8, tick, base, hi);
+            let joined: String = spans.iter().map(|s| s.content.as_ref()).collect();
+            assert_eq!(joined, utf8);
+        }
+
+        // Highlight shifts across consecutive ticks
+        let sample = "Subagent parallelization";
+        let tick0 = shimmer_text_spans(sample, 0, base, hi);
+        let tick3 = shimmer_text_spans(sample, 3, base, hi);
+        let hi_text = |spans: &[Span<'_>]| -> String {
+            spans
+                .iter()
+                .filter(|s| s.style.fg == Some(hi))
+                .map(|s| s.content.as_ref())
+                .collect()
+        };
+        assert_eq!(hi_text(&tick0), "Subag");
+        assert_eq!(hi_text(&tick3), "agent");
+        assert!(tick3
+            .iter()
+            .filter(|s| s.style.fg == Some(hi))
+            .all(|s| s.style.add_modifier.contains(Modifier::BOLD)));
+
+        // Wraps cleanly back to the start after cycle = char_len + 2
+        let wrapped = shimmer_text_spans(sample, (sample.chars().count() + 2) as u64, base, hi);
+        assert_eq!(hi_text(&wrapped), "Subag");
+    }
 }

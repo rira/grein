@@ -439,3 +439,215 @@ fn agent_pane_title_prefers_workspace_root_over_cwd_when_remote_absent() {
         "did not expect worktree cwd in pane title, got: {top_row}"
     );
 }
+
+#[test]
+fn plan_strip_anchored_connector_and_step_contrast() {
+    use crate::engine_port::{PlanEntry, PlanEntryStatus};
+    use ratatui::layout::Rect;
+    use ratatui::style::Modifier;
+
+    let mut app = App::new();
+    app.active_thread_id = "t-1".to_string();
+    app.thread_plans.insert(
+        "t-1".to_string(),
+        vec![
+            PlanEntry {
+                content: "Step done".to_string(),
+                status: PlanEntryStatus::Completed,
+                priority: None,
+            },
+            PlanEntry {
+                content: "Step active".to_string(),
+                status: PlanEntryStatus::InProgress,
+                priority: None,
+            },
+            PlanEntry {
+                content: "Step pending".to_string(),
+                status: PlanEntryStatus::Pending,
+                priority: None,
+            },
+            PlanEntry {
+                content: "Step failed".to_string(),
+                status: PlanEntryStatus::Failed,
+                priority: None,
+            },
+            PlanEntry {
+                content: "Step skipped".to_string(),
+                status: PlanEntryStatus::Skipped,
+                priority: None,
+            },
+        ],
+    );
+
+    let area = Rect::new(0, 0, 80, 6);
+    assert_eq!(plan_strip_height(&app, false), 6);
+
+    let mut terminal = Terminal::new(TestBackend::new(80, 6)).unwrap();
+    terminal
+        .draw(|f| render_plan_strip(f, area, &app))
+        .unwrap();
+
+    let buf = terminal.backend().buffer();
+    let row_text = |y: u16| -> String {
+        (0..80)
+            .map(|x| buf[(x, y)].symbol())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+
+    assert!(row_text(1).starts_with("  └ ✓ Step done"), "got: {:?}", row_text(1));
+    assert!(row_text(2).starts_with("    ● Step active"), "got: {:?}", row_text(2));
+    assert!(row_text(3).starts_with("    ○ Step pending"), "got: {:?}", row_text(3));
+    assert!(row_text(4).starts_with("    ✖ Step failed"), "got: {:?}", row_text(4));
+    assert!(row_text(5).starts_with("    – Step skipped"), "got: {:?}", row_text(5));
+
+    let theme = &app.theme_palette;
+    // x=0 is 1-col left margin; prefix starts at x=1: " └ " (x=1..4), glyph at x=4, text at x=6
+    assert_eq!(buf[(2, 1)].symbol(), "└");
+    assert_eq!(buf[(2, 1)].fg, theme.muted);
+    assert_eq!(buf[(4, 1)].symbol(), "✓");
+    assert_eq!(buf[(4, 1)].fg, theme.success);
+    assert_eq!(buf[(6, 1)].fg, theme.muted);
+
+    assert_eq!(buf[(4, 2)].symbol(), "●");
+    assert_eq!(buf[(4, 2)].fg, theme.warning);
+    assert!(buf[(4, 2)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(6, 2)].fg, theme.warning);
+    assert!(buf[(6, 2)].modifier.contains(Modifier::BOLD));
+
+    assert_eq!(buf[(4, 3)].symbol(), "○");
+    assert_eq!(buf[(4, 3)].fg, theme.muted);
+    assert_eq!(buf[(6, 3)].fg, theme.text);
+
+    assert_eq!(buf[(4, 4)].symbol(), "✖");
+    assert_eq!(buf[(4, 4)].fg, theme.error);
+    assert_eq!(buf[(6, 4)].fg, theme.error);
+
+    assert_eq!(buf[(4, 5)].symbol(), "–");
+    assert_eq!(buf[(4, 5)].fg, theme.muted);
+    assert_eq!(buf[(6, 5)].fg, theme.muted);
+
+    // Row 0 gets " └ " even when status is Pending
+    app.thread_plans.insert(
+        "t-1".to_string(),
+        vec![PlanEntry {
+            content: "First pending".to_string(),
+            status: PlanEntryStatus::Pending,
+            priority: None,
+        }],
+    );
+    let mut terminal2 = Terminal::new(TestBackend::new(80, 2)).unwrap();
+    terminal2
+        .draw(|f| render_plan_strip(f, Rect::new(0, 0, 80, 2), &app))
+        .unwrap();
+    let buf2 = terminal2.backend().buffer();
+    let r1: String = (0..80).map(|x| buf2[(x, 1)].symbol()).collect();
+    assert!(r1.starts_with("  └ ○ First pending"), "got: {r1:?}");
+}
+
+#[test]
+fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
+    use crate::engine_port::{PlanEntry, PlanEntryStatus};
+    use crate::runner::now_epoch_ms;
+    use ratatui::layout::Rect;
+    use ratatui::style::Modifier;
+
+    let mut app = App::new();
+    app.active_thread_id = "t-1".to_string();
+    app.thread_thoughts.insert(
+        "t-1".to_string(),
+        "Earlier finished paragraph\n\nSubagent parallelization in Wave 2".to_string(),
+    );
+    app.thread_turn_started_ms
+        .insert("t-1".to_string(), now_epoch_ms().saturating_sub(6_000));
+
+    // Thought-only strip has height 1
+    assert_eq!(plan_strip_height(&app, false), 1);
+    assert_eq!(plan_strip_height(&app, true), 0);
+
+    let mut terminal = Terminal::new(TestBackend::new(80, 1)).unwrap();
+    terminal
+        .draw(|f| render_plan_strip(f, Rect::new(0, 0, 80, 1), &app))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    let line: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
+    assert!(
+        line.contains("Subagent parallelization in Wave 2"),
+        "expected latest thought line, got: {line:?}"
+    );
+    assert!(
+        !line.contains("Earlier finished paragraph"),
+        "did not expect earlier paragraph, got: {line:?}"
+    );
+    assert!(line.contains("6s") || line.contains("7s"), "expected elapsed, got: {line:?}");
+
+    let theme = &app.theme_palette;
+    let has_accent_bold = (0..80)
+        .any(|x| buf[(x, 0)].fg == theme.accent && buf[(x, 0)].modifier.contains(Modifier::BOLD));
+    assert!(has_accent_bold, "expected shimmer accent+bold cells in thought header");
+
+    // Non-empty plan overrides summary with active thought, hides (ctrl+o) when expanded
+    app.thread_plans.insert(
+        "t-1".to_string(),
+        vec![
+            PlanEntry {
+                content: "Step 1".to_string(),
+                status: PlanEntryStatus::Completed,
+                priority: None,
+            },
+            PlanEntry {
+                content: "Step 2".to_string(),
+                status: PlanEntryStatus::InProgress,
+                priority: None,
+            },
+        ],
+    );
+    let mut terminal2 = Terminal::new(TestBackend::new(100, 3)).unwrap();
+    terminal2
+        .draw(|f| render_plan_strip(f, Rect::new(0, 0, 100, 3), &app))
+        .unwrap();
+    let buf2 = terminal2.backend().buffer();
+    let summary_expanded: String = (0..100).map(|x| buf2[(x, 0)].symbol()).collect();
+    assert!(
+        summary_expanded.contains("1/2 steps · Subagent parallelization in Wave 2"),
+        "got: {summary_expanded:?}"
+    );
+    assert!(
+        !summary_expanded.contains("(ctrl+o)"),
+        "expanded summary must omit (ctrl+o), got: {summary_expanded:?}"
+    );
+
+    // Collapsed summary shows (ctrl+o)
+    app.thread_plan_collapsed.insert("t-1".to_string(), true);
+    let mut terminal3 = Terminal::new(TestBackend::new(100, 1)).unwrap();
+    terminal3
+        .draw(|f| render_plan_strip(f, Rect::new(0, 0, 100, 1), &app))
+        .unwrap();
+    let buf3 = terminal3.backend().buffer();
+    let summary_collapsed: String = (0..100).map(|x| buf3[(x, 0)].symbol()).collect();
+    assert!(
+        summary_collapsed.contains("(ctrl+o)"),
+        "collapsed summary must include (ctrl+o), got: {summary_collapsed:?}"
+    );
+
+    // Finished/idle plan renders plain muted without shimmer
+    app.thread_thoughts.remove("t-1");
+    app.thread_plans.insert(
+        "t-1".to_string(),
+        vec![PlanEntry {
+            content: "Step 1".to_string(),
+            status: PlanEntryStatus::Completed,
+            priority: None,
+        }],
+    );
+    let mut terminal4 = Terminal::new(TestBackend::new(80, 1)).unwrap();
+    terminal4
+        .draw(|f| render_plan_strip(f, Rect::new(0, 0, 80, 1), &app))
+        .unwrap();
+    let buf4 = terminal4.backend().buffer();
+    let done_line: String = (0..80).map(|x| buf4[(x, 0)].symbol()).collect();
+    assert!(done_line.contains("✓ 1/1 steps · done"), "got: {done_line:?}");
+    let any_accent = (0..80).any(|x| buf4[(x, 0)].fg == theme.accent);
+    assert!(!any_accent, "finished summary must not shimmer with accent");
+}
