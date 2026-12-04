@@ -401,4 +401,8 @@ impl SessionRepository for SqliteStorage {
     fn delete_blackboard_entry(&self, key: &str) -> Result<bool> {
         SqliteStorage::delete_blackboard_entry(self, key)
     }
+
+    fn migrate_legacy_workspace_for_cwd(&self, anchor: &Path) -> Result<usize> {
+        SqliteStorage::migrate_legacy_workspace_for_cwd(self, anchor)
+    }
 }

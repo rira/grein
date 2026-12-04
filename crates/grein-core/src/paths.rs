@@ -1,3 +1,5 @@
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -172,6 +174,83 @@ pub fn runtime_base_dir() -> PathBuf {
         uid_or_user.as_deref(),
         home.as_deref(),
     )
+}
+
+#[cfg(unix)]
+fn current_effective_uid() -> u32 {
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: `geteuid()` is a thread-safe POSIX call returning the effective UID (`u32` on Unix targets).
+    unsafe { geteuid() }
+}
+
+/// Ensures `dir` exists as a non-symlink directory owned by the current user with `0o700` permissions.
+pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+    if dir.as_os_str().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "runtime directory path is empty",
+        ));
+    }
+
+    match fs::symlink_metadata(dir) {
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(dir) {
+                Ok(()) => {}
+                Err(create_err) if create_err.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(create_err) => return Err(create_err),
+            }
+        }
+        Err(err) => return Err(err),
+    }
+
+    let meta = fs::symlink_metadata(dir)?;
+    if meta.file_type().is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("refusing symlink runtime directory: {}", dir.display()),
+        ));
+    }
+    if !meta.file_type().is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "runtime directory path exists and is not a directory: {}",
+                dir.display()
+            ),
+        ));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let expected_uid = current_effective_uid();
+        if meta.uid() != expected_uid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "runtime directory {} is owned by uid {}, expected {}",
+                    dir.display(),
+                    meta.uid(),
+                    expected_uid
+                ),
+            ));
+        }
+        if (meta.permissions().mode() & 0o777) != 0o700 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+
+    Ok(())
 }
 
 pub fn resolve_data_base_from_env(
@@ -400,7 +479,6 @@ pub fn extract_worktree_slug_and_subpath(path_str: &str) -> Option<(String, &str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_temp_dir(label: &str) -> PathBuf {
@@ -741,5 +819,47 @@ mod tests {
             global_daemon_socket_path(),
             runtime_base_dir().join("daemon.sock")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_private_dir_enforces_0700_and_rejects_symlinks_and_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = unique_temp_dir("private-dir");
+        let nested = root.join("nested").join("run");
+        ensure_private_dir(&nested).expect("create private dir");
+
+        let meta = fs::symlink_metadata(&nested).expect("metadata");
+        assert!(meta.file_type().is_dir());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o755)).expect("loosen mode");
+        ensure_private_dir(&nested).expect("tighten existing dir");
+        let tightened = fs::symlink_metadata(&nested).expect("tightened metadata");
+        assert_eq!(tightened.permissions().mode() & 0o777, 0o700);
+
+        let target = root.join("target-dir");
+        fs::create_dir_all(&target).expect("target dir");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).expect("target mode");
+        let sym = root.join("sym-run");
+        std::os::unix::fs::symlink(&target, &sym).expect("symlink");
+        let sym_err = ensure_private_dir(&sym).expect_err("must reject symlink");
+        assert_eq!(sym_err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            fs::symlink_metadata(&target)
+                .expect("target intact")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
+
+        let file_path = root.join("not-a-dir");
+        fs::write(&file_path, b"x").expect("write file");
+        assert!(ensure_private_dir(&file_path).is_err());
+        assert!(ensure_private_dir(Path::new("")).is_err());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

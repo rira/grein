@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use uuid::Uuid;
 
@@ -96,6 +97,10 @@ pub trait SessionRepository: DagStorage + Send + Sync {
     fn get_blackboard_entry(&self, key: &str) -> Result<Option<BlackboardEntry>>;
     fn list_blackboard_entries(&self) -> Result<Vec<BlackboardEntry>>;
     fn delete_blackboard_entry(&self, key: &str) -> Result<bool>;
+
+    fn migrate_legacy_workspace_for_cwd(&self, _anchor: &Path) -> Result<usize> {
+        Ok(0)
+    }
 }
 
 /// Outbound persistence port for user preferences and settings import/export.

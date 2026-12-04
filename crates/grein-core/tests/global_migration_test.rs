@@ -7,6 +7,8 @@ use grein_core::model::{
     Anchor, AnchorId, AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind,
     ThreadStatus,
 };
+use grein_core::paths::workspace_db_path_with_base;
+use grein_core::port::outbound::SessionRepository;
 use grein_core::storage::SqliteStorage;
 use rusqlite::{params, Connection};
 
@@ -419,6 +421,235 @@ fn discoverable_legacy_workspaces_handles_null_cwd_corrupt_files_and_symlinks(
         global.migrate_discoverable_legacy_workspaces(&workspaces_dir)?,
         0
     );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn discoverable_migration_isolates_broken_fk_db_and_migrates_remaining_valid_dbs(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = unique_temp_dir("fk-isolation");
+    let workspaces_dir = dir.join("workspaces");
+    fs::create_dir_all(&workspaces_dir)?;
+
+    // Candidate 1 (alphabetically first): broken FK reference in threads.parent_node_id
+    let broken_dir = workspaces_dir.join("aaa-broken-1111");
+    fs::create_dir_all(&broken_dir)?;
+    let broken_db = broken_dir.join("session.db");
+    {
+        let conn = Connection::open(&broken_db)?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+            CREATE TABLE nodes (
+                id TEXT PRIMARY KEY NOT NULL,
+                parent_id TEXT,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE threads (
+                id TEXT PRIMARY KEY NOT NULL,
+                parent_node_id TEXT NOT NULL,
+                anchor_id TEXT NOT NULL,
+                active_leaf_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                cwd TEXT
+            );",
+        )?;
+        let missing_node = NodeId::new_v7();
+        let tid = ThreadId::new_v7();
+        let aid = AnchorId::new_v7();
+        conn.execute(
+            "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, cwd)
+             VALUES (?1, ?2, ?3, ?2, 'idle', 1, 'Broken', '/projects/broken')",
+            params![tid.to_string(), missing_node.to_string(), aid.to_string()],
+        )?;
+    }
+
+    // Candidate 2 (alphabetically second): valid workspace DB
+    let valid_dir = workspaces_dir.join("zzz-valid-2222");
+    fs::create_dir_all(&valid_dir)?;
+    let valid_db = valid_dir.join("session.db");
+    let valid_tid = ThreadId::new_v7();
+    {
+        let s = SqliteStorage::open(&valid_db)?;
+        let n = ConversationNode::new_root(AuthorRole::User, "valid");
+        s.insert_node(&n)?;
+        let t = Thread::new(valid_tid, n.id, AnchorId::new_v7(), n.id, ThreadStatus::Idle)
+            .with_title("Valid")
+            .with_cwd("/projects/valid");
+        s.insert_thread(&t)?;
+    }
+
+    let global_db = dir.join("global.db");
+    let global = SqliteStorage::open(&global_db)?;
+    let imported = global.migrate_discoverable_legacy_workspaces(&workspaces_dir)?;
+    assert_eq!(imported, 2);
+    assert!(global.get_thread(valid_tid)?.is_some());
+
+    let conn = Connection::open(&global_db)?;
+    let broken_recorded: i64 = conn.query_row(
+        "SELECT count(*) FROM migrated_workspaces WHERE legacy_key = 'aaa-broken-1111'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(broken_recorded, 0);
+
+    let valid_recorded: i64 = conn.query_row(
+        "SELECT count(*) FROM migrated_workspaces WHERE legacy_key = 'zzz-valid-2222'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(valid_recorded, 1);
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn legacy_workspace_migration_rejects_symlink_db_and_symlink_dotgrein_dir(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = unique_temp_dir("symlink-reject");
+    let external_dir = dir.join("external");
+    fs::create_dir_all(&external_dir)?;
+    let external_db = external_dir.join("secret.db");
+    let secret_tid = ThreadId::new_v7();
+    {
+        let s = SqliteStorage::open(&external_db)?;
+        let n = ConversationNode::new_root(AuthorRole::User, "secret");
+        s.insert_node(&n)?;
+        let t = Thread::new(
+            secret_tid,
+            n.id,
+            AnchorId::new_v7(),
+            n.id,
+            ThreadStatus::Idle,
+        )
+        .with_cwd("/projects/secret");
+        s.insert_thread(&t)?;
+    }
+
+    // Case 1: .grein/session.db -> external.db
+    let repo_file_sym = dir.join("repo-file-sym");
+    let dotgrein_1 = repo_file_sym.join(".grein");
+    fs::create_dir_all(&dotgrein_1)?;
+    let sym_db = dotgrein_1.join("session.db");
+    std::os::unix::fs::symlink(&external_db, &sym_db)?;
+
+    // Case 2: .grein -> external_dir (containing session.db)
+    let external_dotgrein = dir.join("external-dotgrein");
+    fs::create_dir_all(&external_dotgrein)?;
+    fs::copy(&external_db, external_dotgrein.join("session.db"))?;
+    let repo_dir_sym = dir.join("repo-dir-sym");
+    fs::create_dir_all(&repo_dir_sym)?;
+    std::os::unix::fs::symlink(&external_dotgrein, repo_dir_sym.join(".grein"))?;
+
+    let global = SqliteStorage::in_memory()?;
+    assert_eq!(
+        global.migrate_legacy_workspace_db(&sym_db, Some("/projects/r1"), "dotgrein:r1")?,
+        0
+    );
+    assert_eq!(
+        global.migrate_legacy_workspace_db(
+            &repo_dir_sym.join(".grein/session.db"),
+            Some("/projects/r2"),
+            "dotgrein:r2"
+        )?,
+        0
+    );
+    assert!(global.list_threads()?.is_empty());
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn session_repository_migrate_legacy_workspace_for_cwd_imports_both_and_is_idempotent(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = unique_temp_dir("cwd-repo-trait");
+    let state_base = dir.join("state");
+    let anchor = dir.join("repo-alpha");
+    fs::create_dir_all(anchor.join(".grein"))?;
+
+    // 1. Legacy state_base workspace DB
+    let legacy_db = workspace_db_path_with_base(&state_base, &anchor);
+    fs::create_dir_all(legacy_db.parent().expect("parent"))?;
+    let state_tid = ThreadId::new_v7();
+    {
+        let s = SqliteStorage::open(&legacy_db)?;
+        let n = ConversationNode::new_root(AuthorRole::User, "state-msg");
+        s.insert_node(&n)?;
+        let t = Thread::new(state_tid, n.id, AnchorId::new_v7(), n.id, ThreadStatus::Idle)
+            .with_title("Main");
+        s.insert_thread(&t)?;
+    }
+
+    // 2. Legacy .grein/session.db inside anchor
+    let dotgrein_db = anchor.join(".grein").join("session.db");
+    let dot_tid = ThreadId::new_v7();
+    {
+        let s = SqliteStorage::open(&dotgrein_db)?;
+        let n = ConversationNode::new_root(AuthorRole::User, "dotgrein-msg");
+        s.insert_node(&n)?;
+        let t = Thread::new(dot_tid, n.id, AnchorId::new_v7(), n.id, ThreadStatus::Idle)
+            .with_title("DotGrein");
+        s.insert_thread(&t)?;
+    }
+
+    let global = SqliteStorage::in_memory()?;
+    let imported = global.migrate_legacy_workspace_for_cwd_with_state_base(&anchor, &state_base)?;
+    assert_eq!(imported, 4);
+    assert_eq!(
+        global.migrate_legacy_workspace_for_cwd_with_state_base(&anchor, &state_base)?,
+        0
+    );
+
+    let anchor_str = anchor.to_string_lossy().into_owned();
+    let state_thread = global.get_thread(state_tid)?.expect("state thread");
+    assert_eq!(state_thread.cwd(), Some(anchor_str.as_str()));
+    assert_eq!(state_thread.workspace_root(), Some(anchor_str.as_str()));
+    assert_eq!(state_thread.title, "repo-alpha");
+
+    let dot_thread = global.get_thread(dot_tid)?.expect("dotgrein thread");
+    assert_eq!(dot_thread.cwd(), Some(anchor_str.as_str()));
+    assert_eq!(dot_thread.workspace_root(), Some(anchor_str.as_str()));
+
+    // Verify SessionRepository trait method migrates .grein/session.db & rejects symlinked .grein/session.db
+    let trait_anchor = dir.join("repo-beta");
+    fs::create_dir_all(trait_anchor.join(".grein"))?;
+    let beta_tid = ThreadId::new_v7();
+    {
+        let s = SqliteStorage::open(trait_anchor.join(".grein").join("session.db"))?;
+        let n = ConversationNode::new_root(AuthorRole::User, "beta-dot");
+        s.insert_node(&n)?;
+        let t = Thread::new(beta_tid, n.id, AnchorId::new_v7(), n.id, ThreadStatus::Idle)
+            .with_title("Main");
+        s.insert_thread(&t)?;
+    }
+
+    let trait_global = SqliteStorage::in_memory()?;
+    let repo: &dyn SessionRepository = &trait_global;
+    assert_eq!(repo.migrate_legacy_workspace_for_cwd(&trait_anchor)?, 2);
+    assert_eq!(repo.migrate_legacy_workspace_for_cwd(&trait_anchor)?, 0);
+    assert!(trait_global.get_thread(beta_tid)?.is_some());
+
+    #[cfg(unix)]
+    {
+        let sym_anchor = dir.join("repo-sym");
+        fs::create_dir_all(sym_anchor.join(".grein"))?;
+        std::os::unix::fs::symlink(
+            trait_anchor.join(".grein").join("session.db"),
+            sym_anchor.join(".grein").join("session.db"),
+        )?;
+        let sym_global = SqliteStorage::in_memory()?;
+        let sym_repo: &dyn SessionRepository = &sym_global;
+        assert_eq!(sym_repo.migrate_legacy_workspace_for_cwd(&sym_anchor)?, 0);
+        assert!(sym_global.list_threads()?.is_empty());
+    }
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())

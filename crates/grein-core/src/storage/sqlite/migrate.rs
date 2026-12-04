@@ -259,6 +259,33 @@ fn anchor_basename(anchor: &str) -> &str {
         .unwrap_or(anchor)
 }
 
+pub(crate) fn is_safe_regular_file_no_symlinks(path: &Path) -> bool {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let Ok(parent_meta) = fs::symlink_metadata(parent) else {
+                return false;
+            };
+            if parent_meta.file_type().is_symlink() || !parent_meta.file_type().is_dir() {
+                return false;
+            }
+        }
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (meta.mode() & 0o170_000) != 0o100_000 {
+            return false;
+        }
+    }
+    true
+}
+
 fn is_safe_child_path(path: &Path, canon_base: &Path, expect_dir: bool) -> Option<PathBuf> {
     let meta = fs::symlink_metadata(path).ok()?;
     let canon = if meta.file_type().is_symlink() {
@@ -296,7 +323,7 @@ impl SqliteStorage {
         anchor_cwd: Option<&str>,
         legacy_key: &str,
     ) -> Result<usize> {
-        if !legacy_db_path.is_file() {
+        if !is_safe_regular_file_no_symlinks(legacy_db_path) {
             return Ok(0);
         }
 
@@ -503,11 +530,54 @@ impl SqliteStorage {
 
         let mut total = 0usize;
         for (legacy_key, db_path, shadow_anchor) in candidates {
-            total += self.migrate_legacy_workspace_db(
+            match self.migrate_legacy_workspace_db(
                 &db_path,
                 shadow_anchor.as_deref(),
                 &legacy_key,
-            )?;
+            ) {
+                Ok(count) => total += count,
+                Err(err) => {
+                    tracing::warn!(
+                        legacy_key = %legacy_key,
+                        path = %db_path.display(),
+                        error = %err,
+                        "skipping legacy workspace db after migration failure"
+                    );
+                }
+            }
+        }
+        Ok(total)
+    }
+
+    pub fn migrate_legacy_workspace_for_cwd(&self, anchor: &Path) -> Result<usize> {
+        let state_base = crate::paths::state_base_dir();
+        self.migrate_legacy_workspace_for_cwd_with_state_base(anchor, &state_base)
+    }
+
+    pub fn migrate_legacy_workspace_for_cwd_with_state_base(
+        &self,
+        anchor: &Path,
+        state_base: &Path,
+    ) -> Result<usize> {
+        let legacy_key = crate::paths::WorkspaceKey::from_anchor(anchor).dir_name();
+        let anchor_str = anchor.to_string_lossy();
+        let legacy_db = crate::paths::workspace_db_path_with_base(state_base, anchor);
+        let dotgrein_db = anchor.join(".grein").join("session.db");
+        let dotgrein_key = format!("dotgrein:{legacy_key}");
+
+        let mut total = 0usize;
+        for (db_path, key) in [(legacy_db, legacy_key), (dotgrein_db, dotgrein_key)] {
+            match self.migrate_legacy_workspace_db(&db_path, Some(&anchor_str), &key) {
+                Ok(count) => total += count,
+                Err(err) => {
+                    tracing::warn!(
+                        legacy_key = %key,
+                        path = %db_path.display(),
+                        error = %err,
+                        "skipping legacy workspace db for cwd after migration failure"
+                    );
+                }
+            }
         }
         Ok(total)
     }
