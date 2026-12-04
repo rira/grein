@@ -146,7 +146,12 @@ pub fn extract_lines_selection(
             }
         }
 
-        let row_start_col = if row == first_row { start.1 } else { 0 };
+        let base_start = if row == first_row { start.1 } else { 0 };
+        let row_start_col = if row_meta.soft_wrapped {
+            base_start.max(row_meta.hanging_indent_cols)
+        } else {
+            base_start
+        };
         let row_end_col = if row == end.0 { end.1 } else { usize::MAX };
         let is_hard_ended = !meta.get(row + 1).is_some_and(|m| m.soft_wrapped);
         let char_limit = is_hard_ended.then(|| line_non_trailing_space_limit(line));
@@ -342,5 +347,55 @@ pub fn apply_selection_highlight(
                 buf[(x, y)].set_style(highlight_style);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::markdown::wrap_styled_lines_with_meta;
+
+    #[test]
+    fn test_extract_lines_selection_strips_bullet_hanging_indent_multi_row() {
+        let raw = vec![
+            Line::raw("• alpha beta gamma delta"),
+            Line::raw("1. first second third"),
+        ];
+        let (wrapped, meta) = wrap_styled_lines_with_meta(raw, 14);
+
+        assert_eq!(
+            extract_lines_selection(&wrapped, &meta, (0, 0), (1, 20)),
+            "• alpha beta gamma delta"
+        );
+        assert_eq!(
+            extract_lines_selection(&wrapped, &meta, (0, 0), (5, 20)),
+            "• alpha beta gamma delta\n\n1. first second third"
+        );
+
+        let url_raw = vec![Line::raw("• https://example.com/very/long/path")];
+        let (url_wrapped, url_meta) = wrap_styled_lines_with_meta(url_raw, 14);
+        assert_eq!(
+            extract_lines_selection(&url_wrapped, &url_meta, (0, 0), (3, 20)),
+            "• https://example.com/very/long/path"
+        );
+    }
+
+    #[test]
+    fn test_extract_lines_selection_single_continuation_row_with_hanging_indent() {
+        let raw = vec![Line::raw("• alpha beta gamma delta")];
+        let (wrapped, meta) = wrap_styled_lines_with_meta(raw, 14);
+
+        assert_eq!(
+            extract_lines_selection(&wrapped, &meta, (1, 0), (1, 13)),
+            "gamma delta"
+        );
+        assert_eq!(
+            extract_lines_selection(&wrapped, &meta, (1, 4), (1, 6)),
+            "mma"
+        );
+        assert_eq!(
+            extract_lines_selection(&wrapped, &meta, (1, 0), (1, 1)),
+            ""
+        );
     }
 }

@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 pub struct LineMeta {
     pub soft_wrapped: bool,
     pub joined_by_space: bool,
+    pub hanging_indent_cols: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -16,6 +17,66 @@ enum CellSegment {
 struct MetaTracker<'a> {
     out_meta: &'a mut Vec<LineMeta>,
     next_meta: LineMeta,
+    hanging_indent_cols: usize,
+}
+
+pub(crate) fn is_list_item_line(line: &Line<'_>) -> bool {
+    detect_list_hanging_indent(line).is_some()
+}
+
+fn detect_list_hanging_indent(line: &Line<'_>) -> Option<usize> {
+    let mut chars = line.spans.iter().flat_map(|s| s.content.chars()).peekable();
+    let mut cols = 0usize;
+
+    if chars.peek() == Some(&'✦') {
+        chars.next();
+        if chars.next() != Some(' ') {
+            return None;
+        }
+        cols += 2;
+    }
+
+    while chars.peek() == Some(&' ') {
+        chars.next();
+        cols += 1;
+    }
+
+    match chars.peek().copied() {
+        Some('•') => {
+            chars.next();
+            (chars.next() == Some(' ')).then_some(cols + 2)
+        }
+        Some(ch) if ch.is_ascii_digit() => {
+            let mut digits = 0usize;
+            while chars.peek().is_some_and(|c| c.is_ascii_digit()) {
+                chars.next();
+                digits += 1;
+                cols += 1;
+                if digits > 9 {
+                    return None;
+                }
+            }
+            if chars.next() == Some('.') && chars.next() == Some(' ') {
+                Some(cols + 2)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn begin_continuation_row(
+    cur_line: &mut Vec<Span<'static>>,
+    cur_w: &mut usize,
+    indent_cols: usize,
+) {
+    if indent_cols > 0 {
+        cur_line.push(Span::raw(" ".repeat(indent_cols)));
+        *cur_w = indent_cols;
+    } else {
+        *cur_w = 0;
+    }
 }
 
 pub(crate) fn char_display_width(ch: char) -> usize {
@@ -157,6 +218,7 @@ fn push_wrapped_line(
         t.next_meta = LineMeta {
             soft_wrapped: true,
             joined_by_space: next_joined_by_space,
+            hanging_indent_cols: t.hanging_indent_cols,
         };
     }
 }
@@ -168,18 +230,20 @@ fn push_spans_char_wrapped(
     cur_w: &mut usize,
     spans: Vec<Span<'static>>,
     max_width: usize,
+    hanging_indent_cols: usize,
 ) {
     for sp in spans {
         for ch in sp.content.chars() {
             let cw = char_display_width(ch);
-            if *cur_w > 0 && *cur_w + cw > max_width {
+            let row_base_w = if out.is_empty() { 0 } else { hanging_indent_cols };
+            if *cur_w > row_base_w && *cur_w + cw > max_width {
                 push_wrapped_line(
                     out,
                     tracker.as_deref_mut(),
                     std::mem::take(cur_line),
                     false,
                 );
-                *cur_w = 0;
+                begin_continuation_row(cur_line, cur_w, hanging_indent_cols);
             }
             push_merged_char(cur_line, ch, sp.style);
             *cur_w += cw;
@@ -250,6 +314,7 @@ pub(super) fn wrap_spans_to_width(
                             &mut cur_w,
                             word_spans,
                             max_w,
+                            0,
                         );
                     }
                 }
@@ -270,8 +335,25 @@ pub fn wrap_styled_lines_with_meta(
 ) -> (Vec<Line<'static>>, Vec<LineMeta>) {
     let mut wrapped_lines = Vec::new();
     let mut wrapped_meta = Vec::new();
+    let mut prev_list_item_rows: Option<usize> = None;
+
     for line in lines {
+        let is_list_item = detect_list_hanging_indent(&line).is_some();
         let (fragments, meta) = wrap_styled_line_with_meta(line, max_width);
+        let cur_rows = fragments.len();
+
+        if is_list_item {
+            if let Some(prev_rows) = prev_list_item_rows {
+                if prev_rows > 1 || cur_rows > 1 {
+                    wrapped_lines.push(Line::raw(""));
+                    wrapped_meta.push(LineMeta::default());
+                }
+            }
+            prev_list_item_rows = Some(cur_rows);
+        } else {
+            prev_list_item_rows = None;
+        }
+
         wrapped_lines.extend(fragments);
         wrapped_meta.extend(meta);
     }
@@ -295,6 +377,13 @@ pub fn wrap_styled_line_with_meta(
         return (vec![line], vec![LineMeta::default()]);
     }
 
+    let raw_indent = detect_list_hanging_indent(&line).unwrap_or(0);
+    let hanging_indent_cols = if raw_indent > 0 && max_width > raw_indent + 8 {
+        raw_indent
+    } else {
+        0
+    };
+
     let line_style = line.style;
     let line_alignment = line.alignment;
     let segments = tokenize_spans(line.spans, false);
@@ -303,6 +392,7 @@ pub fn wrap_styled_line_with_meta(
     let mut tracker = MetaTracker {
         out_meta: &mut out_meta,
         next_meta: LineMeta::default(),
+        hanging_indent_cols,
     };
     let mut cur_line: Vec<Span<'static>> = Vec::new();
     let mut cur_w = 0usize;
@@ -330,6 +420,7 @@ pub fn wrap_styled_line_with_meta(
                         &mut cur_w,
                         sp_spans,
                         max_width,
+                        hanging_indent_cols,
                     );
                 }
             }
@@ -352,21 +443,22 @@ pub fn wrap_styled_line_with_meta(
                     cur_w += ws_w + word_w;
                 } else {
                     let broke_on_ws = pending_ws.take().is_some();
-                    if cur_w > 0 && (has_word_on_line || word_w <= max_width) {
+                    let row_base_w = if out.is_empty() { 0 } else { hanging_indent_cols };
+                    if cur_w > row_base_w && (has_word_on_line || word_w <= max_width) {
                         push_wrapped_line(
                             &mut out,
                             Some(&mut tracker),
                             std::mem::take(&mut cur_line),
                             broke_on_ws,
                         );
-                        cur_w = 0;
+                        begin_continuation_row(&mut cur_line, &mut cur_w, hanging_indent_cols);
                     }
 
-                    if word_w <= max_width {
+                    if cur_w + word_w <= max_width {
                         for sp in word_spans {
                             push_merged_span(&mut cur_line, sp.content.as_ref(), sp.style);
                         }
-                        cur_w = word_w;
+                        cur_w += word_w;
                     } else {
                         push_spans_char_wrapped(
                             &mut out,
@@ -375,6 +467,7 @@ pub fn wrap_styled_line_with_meta(
                             &mut cur_w,
                             word_spans,
                             max_width,
+                            hanging_indent_cols,
                         );
                     }
                 }
@@ -430,14 +523,17 @@ mod tests {
                 LineMeta {
                     soft_wrapped: false,
                     joined_by_space: false,
+                    hanging_indent_cols: 0,
                 },
                 LineMeta {
                     soft_wrapped: true,
                     joined_by_space: true,
+                    hanging_indent_cols: 0,
                 },
                 LineMeta {
                     soft_wrapped: false,
                     joined_by_space: false,
+                    hanging_indent_cols: 0,
                 },
             ]
         );
@@ -459,14 +555,17 @@ mod tests {
                 LineMeta {
                     soft_wrapped: false,
                     joined_by_space: false,
+                    hanging_indent_cols: 0,
                 },
                 LineMeta {
                     soft_wrapped: true,
                     joined_by_space: false,
+                    hanging_indent_cols: 0,
                 },
                 LineMeta {
                     soft_wrapped: true,
                     joined_by_space: false,
+                    hanging_indent_cols: 0,
                 },
             ]
         );
@@ -484,18 +583,22 @@ mod tests {
                 LineMeta {
                     soft_wrapped: false,
                     joined_by_space: false,
+                    hanging_indent_cols: 0,
                 },
                 LineMeta {
                     soft_wrapped: true,
                     joined_by_space: true,
+                    hanging_indent_cols: 0,
                 },
                 LineMeta {
                     soft_wrapped: true,
                     joined_by_space: false,
+                    hanging_indent_cols: 0,
                 },
                 LineMeta {
                     soft_wrapped: true,
                     joined_by_space: false,
+                    hanging_indent_cols: 0,
                 },
             ]
         );
@@ -524,10 +627,201 @@ mod tests {
                 LineMeta {
                     soft_wrapped: false,
                     joined_by_space: false,
+                    hanging_indent_cols: 0,
                 },
                 LineMeta {
                     soft_wrapped: true,
                     joined_by_space: false,
+                    hanging_indent_cols: 0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_wrap_unordered_and_ordered_bullet_hanging_indent_and_meta() {
+        let (lines, meta) =
+            wrap_styled_lines_with_meta(vec![Line::raw("• alpha beta gamma")], 12);
+        assert_eq!(plain(&lines), vec!["• alpha beta", "  gamma"]);
+        assert_eq!(
+            meta,
+            vec![
+                LineMeta {
+                    soft_wrapped: false,
+                    joined_by_space: false,
+                    hanging_indent_cols: 0,
+                },
+                LineMeta {
+                    soft_wrapped: true,
+                    joined_by_space: true,
+                    hanging_indent_cols: 2,
+                },
+            ]
+        );
+
+        let (accent_nested, accent_meta) =
+            wrap_styled_lines_with_meta(vec![Line::raw("✦   • alpha beta gamma")], 16);
+        assert_eq!(plain(&accent_nested), vec!["✦   • alpha beta", "      gamma"]);
+        assert_eq!(
+            accent_meta,
+            vec![
+                LineMeta {
+                    soft_wrapped: false,
+                    joined_by_space: false,
+                    hanging_indent_cols: 0,
+                },
+                LineMeta {
+                    soft_wrapped: true,
+                    joined_by_space: true,
+                    hanging_indent_cols: 6,
+                },
+            ]
+        );
+
+        let (ordered, ordered_meta) =
+            wrap_styled_lines_with_meta(vec![Line::raw("10. alpha beta gamma")], 14);
+        assert_eq!(plain(&ordered), vec!["10. alpha beta", "    gamma"]);
+        assert_eq!(
+            ordered_meta,
+            vec![
+                LineMeta {
+                    soft_wrapped: false,
+                    joined_by_space: false,
+                    hanging_indent_cols: 0,
+                },
+                LineMeta {
+                    soft_wrapped: true,
+                    joined_by_space: true,
+                    hanging_indent_cols: 4,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_wrap_bullet_narrow_width_clamp_and_non_bullet_exclusions() {
+        let (narrow, narrow_meta) =
+            wrap_styled_lines_with_meta(vec![Line::raw("• alpha beta")], 10);
+        assert!(narrow.iter().all(|l| l.width() <= 10));
+        assert!(narrow_meta.iter().all(|m| m.hanging_indent_cols == 0));
+
+        for non_bullet in [
+            "│ • code bullet line wraps",
+            "│ 1. code numbered line wraps",
+            "✦ │ • quoted bullet inside assistant",
+            "+ added diff line wraps here",
+            "- removed diff line wraps here",
+            "┃ • blockquote bullet line wraps",
+            "1234567890. ten digits wraps here",
+        ] {
+            let (lines, meta) =
+                wrap_styled_lines_with_meta(vec![Line::raw(non_bullet)], 18);
+            assert!(lines.len() > 1);
+            assert!(
+                meta.iter().all(|m| m.hanging_indent_cols == 0),
+                "unexpected hanging indent for {non_bullet:?}: {meta:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_wrap_bullet_adaptive_spacing_option_1() {
+        let short = vec![
+            Line::raw("• one"),
+            Line::raw("• two"),
+            Line::raw("1. three"),
+        ];
+        let (short_lines, _) = wrap_styled_lines_with_meta(short, 20);
+        assert_eq!(plain(&short_lines), vec!["• one", "• two", "1. three"]);
+
+        let multi_then_short = vec![
+            Line::raw("• first item wraps here"),
+            Line::raw("• second"),
+            Line::raw("• third"),
+        ];
+        let (mts_lines, mts_meta) = wrap_styled_lines_with_meta(multi_then_short, 16);
+        assert_eq!(
+            plain(&mts_lines),
+            vec!["• first item", "  wraps here", "", "• second", "• third"]
+        );
+        assert_eq!(mts_meta[2], LineMeta::default());
+
+        let short_then_multi = vec![
+            Line::raw("• first"),
+            Line::raw("• second item wraps here"),
+        ];
+        let (stm_lines, _) = wrap_styled_lines_with_meta(short_then_multi, 16);
+        assert_eq!(
+            plain(&stm_lines),
+            vec!["• first", "", "• second item", "  wraps here"]
+        );
+
+        let already_spaced = vec![
+            Line::raw("• first item wraps here"),
+            Line::raw(""),
+            Line::raw("• second item wraps here"),
+        ];
+        let (spaced_lines, _) = wrap_styled_lines_with_meta(already_spaced, 16);
+        assert_eq!(
+            plain(&spaced_lines),
+            vec![
+                "• first item",
+                "  wraps here",
+                "",
+                "• second item",
+                "  wraps here",
+            ]
+        );
+
+        let bullet_then_prose = vec![
+            Line::raw("• first item wraps here"),
+            Line::raw("Plain paragraph"),
+        ];
+        let (btp_lines, _) = wrap_styled_lines_with_meta(bullet_then_prose, 16);
+        assert_eq!(
+            plain(&btp_lines),
+            vec!["• first item", "  wraps here", "Plain paragraph"]
+        );
+    }
+
+    #[test]
+    fn test_wrap_bullet_char_wrapped_long_url() {
+        let (lines, meta) = wrap_styled_lines_with_meta(
+            vec![Line::raw("• https://example.com/very/long/path")],
+            14,
+        );
+        assert!(lines.iter().all(|l| l.width() <= 14));
+        assert_eq!(
+            plain(&lines),
+            vec![
+                "•",
+                "  https://exam",
+                "  ple.com/very",
+                "  /long/path",
+            ]
+        );
+        assert_eq!(
+            meta,
+            vec![
+                LineMeta {
+                    soft_wrapped: false,
+                    joined_by_space: false,
+                    hanging_indent_cols: 0,
+                },
+                LineMeta {
+                    soft_wrapped: true,
+                    joined_by_space: true,
+                    hanging_indent_cols: 2,
+                },
+                LineMeta {
+                    soft_wrapped: true,
+                    joined_by_space: false,
+                    hanging_indent_cols: 2,
+                },
+                LineMeta {
+                    soft_wrapped: true,
+                    joined_by_space: false,
+                    hanging_indent_cols: 2,
                 },
             ]
         );

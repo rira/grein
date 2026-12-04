@@ -1,7 +1,24 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::wrap::push_merged_span;
+use super::wrap::{char_display_width, push_merged_span};
+
+#[derive(Clone)]
+struct AnsiCell {
+    ch: Option<char>,
+    combining: String,
+    style: Style,
+}
+
+impl AnsiCell {
+    fn blank(style: Style) -> Self {
+        Self {
+            ch: Some(' '),
+            combining: String::new(),
+            style,
+        }
+    }
+}
 
 pub fn render_ansi_text(text: &str) -> Vec<Line<'static>> {
     let mut style = Style::default();
@@ -26,21 +43,109 @@ pub(super) fn render_ansi_line(line: &str, style: &mut Style) -> Line<'static> {
     }
 }
 
+fn write_ansi_char(cells: &mut Vec<AnsiCell>, cursor: &mut usize, ch: char, style: Style) {
+    if ch != '\t' && ch.is_control() {
+        return;
+    }
+    let cw = if ch == '\t' {
+        1
+    } else {
+        char_display_width(ch)
+    };
+    if cw == 0 {
+        let limit = (*cursor).min(cells.len());
+        if let Some(cell) = cells[..limit].iter_mut().rev().find(|c| c.ch.is_some()) {
+            cell.combining.push(ch);
+        }
+        return;
+    }
+
+    while cells.len() < *cursor {
+        cells.push(AnsiCell::blank(Style::default()));
+    }
+
+    if *cursor < cells.len() && cells[*cursor].ch.is_none() && *cursor > 0 {
+        cells[*cursor - 1].ch = Some(' ');
+        cells[*cursor - 1].combining.clear();
+    }
+    if *cursor + cw < cells.len() && cells[*cursor + cw].ch.is_none() {
+        cells[*cursor + cw].ch = Some(' ');
+        cells[*cursor + cw].combining.clear();
+    }
+
+    for offset in 0..cw {
+        let cell = if offset == 0 {
+            AnsiCell {
+                ch: Some(ch),
+                combining: String::new(),
+                style,
+            }
+        } else {
+            AnsiCell {
+                ch: None,
+                combining: String::new(),
+                style,
+            }
+        };
+        let pos = *cursor + offset;
+        if pos < cells.len() {
+            cells[pos] = cell;
+        } else {
+            cells.push(cell);
+        }
+    }
+    *cursor += cw;
+}
+
+fn write_ansi_slice(cells: &mut Vec<AnsiCell>, cursor: &mut usize, text: &str, style: Style) {
+    for ch in text.chars() {
+        write_ansi_char(cells, cursor, ch, style);
+    }
+}
+
+fn erase_in_line(cells: &mut Vec<AnsiCell>, cursor: usize, mode: u32) {
+    match mode {
+        0 => {
+            if cursor < cells.len() {
+                if cells[cursor].ch.is_none() && cursor > 0 {
+                    cells[cursor - 1].ch = Some(' ');
+                    cells[cursor - 1].combining.clear();
+                }
+                cells.truncate(cursor);
+            }
+        }
+        1 => {
+            let end = (cursor + 1).min(cells.len());
+            if end < cells.len() && cells[end].ch.is_none() {
+                cells[end].ch = Some(' ');
+                cells[end].combining.clear();
+            }
+            for cell in &mut cells[..end] {
+                *cell = AnsiCell::blank(Style::default());
+            }
+        }
+        2 => cells.clear(),
+        _ => {}
+    }
+}
+
 fn parse_ansi_spans(line: &str, style: &mut Style) -> Vec<Span<'static>> {
     let bytes = line.as_bytes();
-    let mut spans = Vec::new();
+    let mut cells: Vec<AnsiCell> = Vec::new();
+    let mut cursor = 0usize;
     let mut plain_start = 0usize;
     let mut i = 0usize;
 
     while i < bytes.len() {
         match bytes[i] {
             0x1B => {
-                push_merged_span(&mut spans, &line[plain_start..i], *style);
-                i = consume_escape_sequence(line, bytes, i, style);
+                write_ansi_slice(&mut cells, &mut cursor, &line[plain_start..i], *style);
+                i = consume_escape_sequence(line, bytes, i, &mut cells, cursor, style);
                 plain_start = i;
             }
             b'\r' => {
-                push_merged_span(&mut spans, &line[plain_start..i], *style);
+                write_ansi_slice(&mut cells, &mut cursor, &line[plain_start..i], *style);
+                cursor = 0;
                 i += 1;
                 plain_start = i;
             }
@@ -50,11 +155,30 @@ fn parse_ansi_spans(line: &str, style: &mut Style) -> Vec<Span<'static>> {
         }
     }
 
-    push_merged_span(&mut spans, &line[plain_start..], *style);
+    write_ansi_slice(&mut cells, &mut cursor, &line[plain_start..], *style);
+
+    let mut spans = Vec::new();
+    let mut buf = [0u8; 4];
+    for cell in cells {
+        if let Some(ch) = cell.ch {
+            let s = ch.encode_utf8(&mut buf);
+            push_merged_span(&mut spans, s, cell.style);
+            if !cell.combining.is_empty() {
+                push_merged_span(&mut spans, &cell.combining, cell.style);
+            }
+        }
+    }
     spans
 }
 
-fn consume_escape_sequence(line: &str, bytes: &[u8], esc_idx: usize, style: &mut Style) -> usize {
+fn consume_escape_sequence(
+    line: &str,
+    bytes: &[u8],
+    esc_idx: usize,
+    cells: &mut Vec<AnsiCell>,
+    cursor: usize,
+    style: &mut Style,
+) -> usize {
     let Some(&next) = bytes.get(esc_idx + 1) else {
         return bytes.len();
     };
@@ -70,13 +194,17 @@ fn consume_escape_sequence(line: &str, bytes: &[u8], esc_idx: usize, style: &mut
             }
             let final_byte = bytes[j];
             if (0x40..=0x7E).contains(&final_byte) {
+                let params = &line[esc_idx + 2..j];
                 if final_byte == b'm' {
-                    let params = &line[esc_idx + 2..j];
                     if params
                         .bytes()
                         .all(|b| b.is_ascii_digit() || b == b';' || b == b':')
                     {
                         apply_sgr_params(params, style);
+                    }
+                } else if final_byte == b'K' {
+                    if let Some(mode) = parse_sgr_u32(params) {
+                        erase_in_line(cells, cursor, mode);
                     }
                 }
                 j + 1
@@ -267,5 +395,42 @@ fn apply_sgr_params(params: &str, style: &mut Style) {
             _ => {}
         }
         idx += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line_text(line: &Line<'_>) -> String {
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn test_ansi_cr_overwrite_progress_bar_and_erase_in_line() {
+        let lines = render_ansi_text(
+            "loading 10%\rloading 100%\n\
+             longer existing text\rshort\n\
+             \x1b[31mhello world\x1b[0m\r\x1b[32mhi\x1b[0m\n\
+             downloading archive.tar.gz\rdone\x1b[K\n\
+             step 1\r\x1b[2Kstep 2\n\
+             trailing cr\r\n\
+             [stderr]\r\n\
+             🦀a\rXY",
+        );
+
+        assert_eq!(line_text(&lines[0]), "loading 100%");
+        assert_eq!(line_text(&lines[1]), "shortr existing text");
+        assert_eq!(line_text(&lines[2]), "hillo world");
+        assert_eq!(lines[2].spans[0].content, "hi");
+        assert_eq!(lines[2].spans[0].style.fg, Some(Color::Green));
+        assert_eq!(lines[2].spans[1].content, "llo world");
+        assert_eq!(lines[2].spans[1].style.fg, Some(Color::Red));
+        assert_eq!(line_text(&lines[3]), "done");
+        assert_eq!(line_text(&lines[4]), "step 2");
+        assert_eq!(line_text(&lines[5]), "trailing cr");
+        assert_eq!(line_text(&lines[6]), "[stderr]");
+        assert_eq!(lines[6].spans[0].style.fg, Some(Color::Red));
+        assert_eq!(line_text(&lines[7]), "XYa");
     }
 }
