@@ -461,10 +461,8 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
                 out.push("--root".to_string());
             }
         }
-        "keybinds" | "binds" => {
-            if prior.is_empty() {
-                out.push("custom".to_string());
-            }
+        "keybinds" | "binds" if prior.is_empty() => {
+            out.push("custom".to_string());
         }
         _ => {}
     }
