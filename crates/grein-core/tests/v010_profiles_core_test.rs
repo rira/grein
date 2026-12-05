@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use grein_core::model::{
-    AnchorId, AuthorRole, ConversationNode, Thread, ThreadId, ThreadStatus,
+    Anchor, AnchorId, AuthorRole, ConversationNode, Thread, ThreadId, ThreadKind, ThreadStatus,
 };
 use grein_core::paths::resolve_config_base_from_env;
 use grein_core::port::dto::{
@@ -12,9 +12,9 @@ use grein_core::port::dto::{
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::profiles::{
     parse_profile_json, parse_profile_toml, render_mcp_servers_json, render_profile_json,
-    render_profile_toml, validate_profile_name, BadgeTone, IsolationBackend, IsolationConfig,
-    McpServerConfig, McpTransport, MountSpec, PodmanProfileConfig, ProfileConfig,
-    ProfilePolicyConfig, ProfileSummary, WorkspaceMountMode,
+    render_profile_template_toml, render_profile_toml, validate_profile_name, BadgeTone,
+    IsolationBackend, IsolationConfig, McpServerConfig, McpTransport, MountSpec,
+    PodmanProfileConfig, ProfileConfig, ProfilePolicyConfig, ProfileSummary, WorkspaceMountMode,
 };
 use grein_core::storage::SqliteStorage;
 use grein_core::UserPrefsStore;
@@ -573,4 +573,123 @@ fn dto_serde_backwards_compatibility_for_profile_fields() {
     let prefs_rt: UserPreferencesSnapshot =
         serde_json::from_str(&serde_json::to_string(&prefs_with_profiles).unwrap()).unwrap();
     assert_eq!(prefs_rt, prefs_with_profiles);
+}
+
+#[test]
+fn profile_template_toml_round_trips_and_contains_full_reference() {
+    let default_cfg = ProfileConfig::builtin_default();
+    let templ = render_profile_template_toml(&default_cfg).expect("render template");
+    assert!(templ.contains("[isolation.podman]"));
+    assert!(templ.contains("[[mcp_servers]]"));
+    assert!(templ.contains("prompt_on_enter"));
+    assert!(templ.contains("deny_tools"));
+    let parsed = parse_profile_toml(&templ).expect("parse template");
+    assert_eq!(parsed, default_cfg);
+}
+
+#[test]
+fn migrate_legacy_root_threads_to_profile_roots_groups_by_workspace_and_profile_idempotently() {
+    let storage = SqliteStorage::in_memory().expect("in-memory db");
+    let root_node = ConversationNode::new_root(AuthorRole::System, "root");
+    storage.insert_node(&root_node).expect("insert node");
+
+    let anchor = Anchor {
+        level: 1,
+        title: "Root".into(),
+        slug: "root".into(),
+        line_number: 1,
+    };
+    let anchor_id = AnchorId::new_v7();
+    storage
+        .insert_anchor(&anchor_id.0, &anchor)
+        .expect("insert anchor");
+
+    // Two legacy depth-0 threads in `/repo/a` (one Agent + one Terminal) on default profile
+    let a_agent_id = ThreadId::new_v7();
+    let mut a_agent = Thread::new(
+        a_agent_id,
+        root_node.id,
+        anchor_id,
+        root_node.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("Agent A")
+    .with_cwd("/repo/a");
+    a_agent.workspace_root = Some("/repo/a".into());
+    storage.insert_thread(&a_agent).expect("insert a_agent");
+
+    let a_term_id = ThreadId::new_v7();
+    let mut a_term = Thread::new(
+        a_term_id,
+        root_node.id,
+        anchor_id,
+        root_node.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("Term A")
+    .with_kind(ThreadKind::Terminal)
+    .with_cwd("/repo/a");
+    a_term.workspace_root = Some("/repo/a".into());
+    storage.insert_thread(&a_term).expect("insert a_term");
+
+    // Child branch of a_agent must retain its parent_thread_id == Some(a_agent_id)
+    let a_fork_id = ThreadId::new_v7();
+    let mut a_fork = Thread::new(
+        a_fork_id,
+        root_node.id,
+        anchor_id,
+        root_node.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("Fork A");
+    a_fork.parent_thread_id = Some(a_agent_id);
+    a_fork.workspace_root = Some("/repo/a".into());
+    storage.insert_thread(&a_fork).expect("insert a_fork");
+
+    // Another legacy depth-0 Agent in `/repo/a` with explicit `profile_id = "prod-ro"` gets its own root
+    let a_prod_id = ThreadId::new_v7();
+    let a_prod = Thread::new(
+        a_prod_id,
+        root_node.id,
+        anchor_id,
+        root_node.id,
+        ThreadStatus::Idle,
+    )
+    .with_title("Prod RO Agent")
+    .with_workspace_root("/repo/a")
+    .with_profile_id("prod-ro");
+    storage.insert_thread(&a_prod).expect("insert a_prod");
+
+    let count = storage
+        .migrate_legacy_root_threads_to_profile_roots("default")
+        .expect("migrate");
+    assert_eq!(count, 3);
+
+    let threads = storage.list_threads().expect("list threads");
+    assert_eq!(threads.len(), 6); // 2 synthesized Profile Roots + 4 original threads
+
+    let depth0_groups: Vec<&Thread> = threads
+        .iter()
+        .filter(|t| t.parent_thread_id.is_none())
+        .collect();
+    assert_eq!(depth0_groups.len(), 2);
+    assert!(depth0_groups.iter().all(|g| g.kind == ThreadKind::Group));
+
+    let migrated_agent = storage.get_thread(a_agent_id).unwrap().unwrap();
+    let migrated_term = storage.get_thread(a_term_id).unwrap().unwrap();
+    let migrated_fork = storage.get_thread(a_fork_id).unwrap().unwrap();
+    let migrated_prod = storage.get_thread(a_prod_id).unwrap().unwrap();
+
+    assert_eq!(migrated_agent.parent_thread_id, migrated_term.parent_thread_id);
+    assert!(migrated_agent.parent_thread_id.is_some());
+    assert_eq!(migrated_agent.profile_id.as_deref(), Some("default"));
+    assert_eq!(migrated_fork.parent_thread_id, Some(a_agent_id));
+    assert_ne!(migrated_prod.parent_thread_id, migrated_agent.parent_thread_id);
+    assert_eq!(migrated_prod.profile_id.as_deref(), Some("prod-ro"));
+
+    // Idempotent second run
+    let count_again = storage
+        .migrate_legacy_root_threads_to_profile_roots("default")
+        .expect("migrate again");
+    assert_eq!(count_again, 0);
 }

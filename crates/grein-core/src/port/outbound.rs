@@ -109,6 +109,13 @@ pub trait SessionRepository: DagStorage + Send + Sync {
     fn migrate_legacy_workspace_for_cwd(&self, _anchor: &Path) -> Result<usize> {
         Ok(0)
     }
+
+    fn migrate_legacy_root_threads_to_profile_roots(
+        &self,
+        _default_profile_id: &str,
+    ) -> Result<usize> {
+        Ok(0)
+    }
 }
 
 /// Outbound persistence port for user preferences and settings import/export.

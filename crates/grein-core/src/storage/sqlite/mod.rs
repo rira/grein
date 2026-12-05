@@ -1,5 +1,6 @@
 mod migrate;
 mod nodes;
+mod profile_root_migrate;
 mod threads;
 
 use std::collections::HashSet;
@@ -417,5 +418,12 @@ impl SessionRepository for SqliteStorage {
 
     fn migrate_legacy_workspace_for_cwd(&self, anchor: &Path) -> Result<usize> {
         SqliteStorage::migrate_legacy_workspace_for_cwd(self, anchor)
+    }
+
+    fn migrate_legacy_root_threads_to_profile_roots(
+        &self,
+        default_profile_id: &str,
+    ) -> Result<usize> {
+        SqliteStorage::migrate_legacy_root_threads_to_profile_roots(self, default_profile_id)
     }
 }

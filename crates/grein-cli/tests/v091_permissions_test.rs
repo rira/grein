@@ -191,7 +191,7 @@ for raw in sys.stdin:
         elif "tool:destructive" in text:
             outcome = req_perm(sid, f"{{sid}}-destr-{{msg_id}}", "run_command", "rm -rf /tmp/foo", {{"CommandLine": "rm -rf /tmp/foo"}}, kind="execute", claude_name="Bash")
         elif "tool:claude_mapped" in text:
-            outcome = req_perm(sid, f"{{sid}}-cl-{{msg_id}}", "tool", "ls -la", {{"command": "rm -rf /tmp/bar"}}, kind="execute", claude_name="Bash")
+            outcome = req_perm(sid, f"{{sid}}-cl-{{msg_id}}", "tool", "ls -la", {{"command": "chmod 777 /tmp/bar"}}, kind="execute", claude_name="Bash")
         send({{
             "jsonrpc": "2.0",
             "method": "session/update",
