@@ -198,12 +198,51 @@ pub(super) fn render_group_pane(
             Span::styled(" Contains: ", Style::default().fg(theme.muted)),
             Span::styled(summary_text, Style::default().fg(theme.text)),
         ]),
+    ];
+    if state.is_depth_zero_thread(group_id)
+        && (state.has_named_profiles() || state.effective_thread_profile(group_id) != "default")
+    {
+        let prof_name = state.effective_thread_profile(group_id);
+        let (badge, tone, prompt_on_enter) = state.profile_display_meta(group_id, &prof_name);
+        let badge_color = super::profile_modal::badge_tone_color(tone.as_deref(), theme);
+        let prof_summary = state
+            .profiles
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(&prof_name));
+        let mut prof_spans = vec![Span::styled(" Profile: ", Style::default().fg(theme.muted))];
+        if prof_name != "default" {
+            prof_spans.push(Span::styled(
+                format!("[{badge}] "),
+                Style::default()
+                    .fg(badge_color)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
+        let mut details = vec![prof_name];
+        if let Some(summary) = prof_summary {
+            if !summary.backend.trim().is_empty() {
+                details.push(summary.backend.clone());
+            }
+            details.push(format!("{} mcp", summary.mcp_count));
+        }
+        details.push(if prompt_on_enter {
+            "guarded (prompt on enter)".to_string()
+        } else {
+            "direct".to_string()
+        });
+        prof_spans.push(Span::styled(
+            details.join(" · "),
+            Style::default().fg(theme.text),
+        ));
+        lines.push(Line::from(prof_spans));
+    }
+    lines.extend([
         Line::default(),
         Line::from(Span::styled(
             " Children:",
             Style::default().fg(theme.muted).add_modifier(Modifier::BOLD),
         )),
-    ];
+    ]);
 
     if children.is_empty() {
         lines.push(Line::from(Span::styled(

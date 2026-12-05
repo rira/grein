@@ -152,6 +152,15 @@ fn render_thread_row(
                 .map(|p| format!(" [{p}]"))
         })
         .flatten();
+    let profile_badge = (depth == 0)
+        .then(|| {
+            state
+                .threads
+                .iter()
+                .find(|t| t.id == id)
+                .and_then(|t| super::profile_modal::format_root_profile_badge(state, t))
+        })
+        .flatten();
 
     if is_selected {
         let bg = theme.selection_bg;
@@ -204,6 +213,12 @@ fn render_thread_row(
         }
         if let Some(badge) = provider_badge {
             spans.push(Span::styled(badge, sel_muted));
+        }
+        if let Some((badge, color)) = profile_badge {
+            spans.push(Span::styled(
+                format!(" {badge}"),
+                Style::default().fg(color).bg(bg).add_modifier(Modifier::BOLD),
+            ));
         }
         Line::from(spans)
     } else {
@@ -260,6 +275,12 @@ fn render_thread_row(
         }
         if let Some(badge) = provider_badge {
             spans.push(Span::styled(badge, muted_style));
+        }
+        if let Some((badge, color)) = profile_badge {
+            spans.push(Span::styled(
+                format!(" {badge}"),
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            ));
         }
         Line::from(spans)
     }

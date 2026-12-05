@@ -5,8 +5,8 @@ use tokio::sync::mpsc;
 
 use crate::app::{normalize_custom_name, App, AppAction};
 use crate::engine_port::{
-    AgentOptionsSnapshot, AgentProviderInfo, HydratedSession, PreferencesPort, PtyScreenSnapshot,
-    ThreadMeta, TuiEngineEvent, TuiEnginePort, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, HydratedSession, PreferencesPort, ProfileSummary,
+    PtyScreenSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort, WorktreeEntry,
 };
 
 use super::engine_events::apply_engine_event;
@@ -16,6 +16,7 @@ pub(super) enum RunnerLocalEvent {
     OptimisticThreadMeta(ThreadMeta),
     StatusNotice(String),
     AgentProvidersListed(Vec<AgentProviderInfo>),
+    ProfilesListed(Vec<ProfileSummary>),
     ProviderSwitched {
         thread_id: String,
         provider: String,
@@ -179,6 +180,20 @@ fn dispatch_action(
                 }
             });
         }
+        AppAction::CreateRootWithProfile {
+            title,
+            cwd,
+            profile_id,
+        } => {
+            super::reconnect::dispatch_create_root_with_profile(
+                engine,
+                title,
+                cwd,
+                profile_id,
+                local_ev_tx,
+                err_tx,
+            );
+        }
         AppAction::CreateAgentThread {
             title,
             cwd,
@@ -331,6 +346,9 @@ fn dispatch_action(
                     }
                 }
             });
+        }
+        AppAction::SetDefaultProfile(profile_id) => {
+            super::reconnect::dispatch_set_default_profile(engine, profile_id, local_ev_tx);
         }
         AppAction::RenameThread { thread_id, title } => {
             tokio::spawn(async move {

@@ -14,6 +14,7 @@ const STATIC_GREIN_COMMANDS: &[&str] = &[
     "clear",
     "cd",
     "agent",
+    "profile",
     "sidebar",
     "keymap",
     "bind",

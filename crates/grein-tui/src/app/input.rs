@@ -186,6 +186,10 @@ impl App {
                 self.open_agent_picker();
                 None
             }
+            (KeyCode::Char('P'), _) if no_ctrl_alt => {
+                self.open_profile_picker(None);
+                None
+            }
             (KeyCode::Char('w'), _) if no_ctrl_alt => {
                 let (sel_id, _) = self.selected_tree_thread_info();
                 let thread_id = if sel_id.is_empty() {
@@ -573,17 +577,7 @@ impl App {
             if no_ctrl_alt && !shift {
                 if let KeyCode::Char(c @ '1'..='9') = key.code {
                     self.sidebar_unhidden_by_manage = false;
-                    if self.select_root_by_index((c as u8 - b'0') as usize) {
-                        self.sidebar_view = SidebarView::Grein;
-                        self.focused_pane = if self.active_is_group() {
-                            self.sidebar_hidden = false;
-                            FocusedPane::Tree
-                        } else if self.active_is_terminal() {
-                            FocusedPane::Terminal
-                        } else {
-                            FocusedPane::Composer
-                        };
-                    }
+                    self.select_root_by_index((c as u8 - b'0') as usize);
                     self.sync_focus_out();
                     return true;
                 }

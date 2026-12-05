@@ -8,8 +8,8 @@ use thiserror::Error;
 use crate::clipboard::{ChainedClipboardDriver, ClipboardPort};
 use crate::engine_port::{
     AgentConfigChoice, AgentConfigOption, AgentProviderInfo, AgentSlashCommand,
-    PermissionDecisionPayload, PlanEntry, PreferencesPort, PtyScreenSnapshot, SubagentSnapshot,
-    ThreadMeta, UserPreferencesSnapshot, WorktreeEntry,
+    PermissionDecisionPayload, PlanEntry, PreferencesPort, ProfileSummary, PtyScreenSnapshot,
+    SubagentSnapshot, ThreadMeta, UserPreferencesSnapshot, WorktreeEntry,
 };
 use crate::keymap::Keymap;
 use crate::markdown::LineMeta;
@@ -20,6 +20,7 @@ use crate::terminal::{TerminalAdapter, TerminalEnv};
 use crate::theme::{ThemePalette, ThemePickerModal, ThemePreset};
 use crate::transcript::{ThreadTranscript, TranscriptViewport};
 
+use super::profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
 use super::threads::is_generic_agent_placeholder;
 
 struct NoopPreferencesPort;
@@ -394,6 +395,11 @@ pub enum AppAction {
         title: Option<String>,
         cwd: Option<String>,
     },
+    CreateRootWithProfile {
+        title: Option<String>,
+        cwd: Option<String>,
+        profile_id: Option<String>,
+    },
     CreateAgentThread {
         title: Option<String>,
         cwd: Option<String>,
@@ -412,6 +418,7 @@ pub enum AppAction {
     SaveDefaultAgentProvider {
         provider: String,
     },
+    SetDefaultProfile(String),
     RenameThread {
         thread_id: String,
         title: String,
@@ -741,6 +748,10 @@ pub struct App {
     pub agent_providers: Vec<AgentProviderInfo>,
     pub agent_picker: Option<AgentPickerModal>,
     pub default_agent_provider: Option<String>,
+    pub profiles: Vec<ProfileSummary>,
+    pub profile_picker: Option<ProfilePickerModal>,
+    pub pending_profile_enter: Option<PendingProfileEnterConfirm>,
+    pub default_profile: String,
     pub keymap: Keymap,
     pub chrome_visibility: grein_core::ChromeVisibilityPrefs,
     pub tool_approval_policy: String,
@@ -867,6 +878,10 @@ impl Default for App {
             agent_providers: Vec::new(),
             agent_picker: None,
             default_agent_provider: None,
+            profiles: Vec::new(),
+            profile_picker: None,
+            pending_profile_enter: None,
+            default_profile: "default".to_string(),
             keymap: Keymap::default(),
             chrome_visibility: grein_core::ChromeVisibilityPrefs::default(),
             tool_approval_policy: "safe".to_string(),

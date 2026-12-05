@@ -319,6 +319,11 @@ pub async fn run_with_engine_events_exit<B: Backend>(
             app.status_notice = Some(format!("Agent providers sync failed: {err}"));
         }
     }
+    if let Ok(profiles) = engine.list_profiles().await {
+        if !profiles.is_empty() {
+            app.set_profiles(profiles);
+        }
+    }
 
     let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel::<RunnerLocalEvent>();
     let (err_tx, mut err_rx) = mpsc::unbounded_channel::<(Option<String>, String)>();
@@ -415,6 +420,10 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                                 existing.agent_provider = meta.agent_provider;
                                 changed = true;
                             }
+                            if existing.profile_id.is_none() && meta.profile_id.is_some() {
+                                existing.profile_id = meta.profile_id;
+                                changed = true;
+                            }
                             if changed {
                                 let active = app.active_thread_id.clone();
                                 app.unfold_ancestors_for(&active);
@@ -434,6 +443,9 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                     }
                     RunnerLocalEvent::AgentProvidersListed(providers) => {
                         app.set_agent_providers(providers);
+                    }
+                    RunnerLocalEvent::ProfilesListed(profiles) => {
+                        app.set_profiles(profiles);
                     }
                     RunnerLocalEvent::ProviderSwitched { thread_id, provider } => {
                         let label = app

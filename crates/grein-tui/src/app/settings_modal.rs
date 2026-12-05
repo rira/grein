@@ -124,6 +124,16 @@ pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
         rows.push(("Default agent provider", current));
     }
 
+    if app.profiles.len() > 1 {
+        let current = app
+            .profiles
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(&app.default_profile) || p.is_default)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| app.default_profile.clone());
+        rows.push(("Default profile", current));
+    }
+
     rows
 }
 
@@ -528,6 +538,18 @@ impl App {
                 self.status_notice = Some(format!("Default agent provider: {name}"));
                 self.pending_actions
                     .push_back(AppAction::SaveDefaultAgentProvider { provider: id });
+            }
+            idx if idx == 6 + CHROME_TOGGLE_ROWS.len() + usize::from(self.agent_providers.len() > 1)
+                && self.profiles.len() > 1 =>
+            {
+                let current_pos = self.profiles.iter().position(|p| {
+                    p.name.eq_ignore_ascii_case(&self.default_profile) || p.is_default
+                });
+                let next_pos = current_pos
+                    .map(|i| (i + 1) % self.profiles.len())
+                    .unwrap_or(0);
+                let name = self.profiles[next_pos].name.clone();
+                self.apply_local_default_profile(&name);
             }
             _ => {}
         }

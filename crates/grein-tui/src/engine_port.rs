@@ -6,8 +6,8 @@ pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentProviderInfo,
     AgentSlashCommand, HydratedSession, HydratedThread, HydratedTurn, ImageAttachment,
     PermissionDecisionPayload, PermissionDecisionScope, PermissionOption, PlanEntry,
-    PlanEntryStatus, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
-    SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadStatus, TuiEngineEvent,
+    PlanEntryStatus, ProfileSummary, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode,
+    PtyScreenSnapshot, SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadStatus, TuiEngineEvent,
     UserPreferencesSnapshot, WorktreeEntry,
 };
 
@@ -263,6 +263,24 @@ pub trait TuiEnginePort: Send + Sync {
         _cwd: Option<&str>,
     ) -> io::Result<HydratedThread> {
         self.create_root(title).await
+    }
+
+    async fn create_root_with_profile(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> io::Result<HydratedThread> {
+        let _ = profile_id;
+        self.create_root_in_cwd(title, cwd).await
+    }
+
+    async fn list_profiles(&self) -> io::Result<Vec<ProfileSummary>> {
+        Ok(Vec::new())
+    }
+
+    async fn set_default_profile(&self, _profile_id: &str) -> io::Result<()> {
+        Ok(())
     }
 
     async fn list_agent_providers(&self) -> io::Result<Vec<AgentProviderInfo>> {

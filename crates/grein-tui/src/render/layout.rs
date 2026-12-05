@@ -69,7 +69,13 @@ fn sidebar_row_badges_width(state: &AppState, thread_id: &str, hidden_descendant
         })
         .flatten()
         .unwrap_or(0);
-    fold_w + merged_w + provider_w
+    let profile_w = state
+        .threads
+        .iter()
+        .find(|t| t.id == thread_id)
+        .and_then(|t| super::profile_modal::format_root_profile_badge(state, t))
+        .map_or(0, |(b, _)| b.chars().count() + 1);
+    fold_w + merged_w + provider_w + profile_w
 }
 
 fn max_grein_sidebar_row_width(state: &AppState) -> usize {

@@ -8,6 +8,7 @@ mod layout;
 mod modals;
 mod panes;
 mod permission_modal;
+mod profile_modal;
 mod settings_modal;
 mod sidebar;
 #[cfg(test)]
@@ -551,13 +552,9 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         } else {
             16u16
         };
-        let sandbox_w = if state.sandbox_mode || state.services.sandbox_mode {
-            10u16
-        } else {
-            0u16
-        };
+        let extra_w = profile_modal::status_bar_prefix_extra_width(state);
         let cursor_x = layout.status_bar_area.x
-            + (pill_w + sandbox_w + 1 + query_w).min(layout.status_bar_area.width.saturating_sub(1));
+            + (pill_w + extra_w + 1 + query_w).min(layout.status_bar_area.width.saturating_sub(1));
         f.set_cursor_position(Position::new(cursor_x, layout.status_bar_area.y));
     } else if let Some(filter_pos) = tree_result.cursor_pos {
         if !state.has_active_modal() {
@@ -570,6 +567,8 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
     let mut settings_modal_hit_map = None;
     if let Some(ref perm) = state.pending_permission {
         render_permission_modal(f, f.area(), perm, state.pending_permissions.len(), theme);
+    } else if let Some(ref pending) = state.pending_profile_enter {
+        profile_modal::render_profile_enter_confirm_modal(f, f.area(), pending, theme);
     } else if let Some(ref pending) = state.pending_worktree_delete {
         render_worktree_delete_modal(f, f.area(), pending, theme);
     } else if let Some(ref pending) = state.pending_thread_delete {
@@ -580,6 +579,8 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         settings_modal_hit_map = render_theme_picker_modal(f, f.area(), picker, state);
     } else if let Some(ref picker) = state.agent_picker {
         render_agent_picker_modal(f, f.area(), picker, state);
+    } else if let Some(ref picker) = state.profile_picker {
+        profile_modal::render_profile_picker_modal(f, f.area(), picker, state);
     } else if let Some(ref picker) = state.config_picker {
         render_config_picker_modal(f, f.area(), picker, theme);
     } else if state.show_help_modal {

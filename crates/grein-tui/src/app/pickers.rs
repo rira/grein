@@ -355,6 +355,20 @@ impl App {
                 }
             }
         }
+        if !prefs.profiles.is_empty() {
+            self.set_profiles(prefs.profiles.clone());
+        }
+        if let Some(def_profile) = prefs
+            .default_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            self.default_profile = def_profile.to_ascii_lowercase();
+            for p in &mut self.profiles {
+                p.is_default = p.name.eq_ignore_ascii_case(&self.default_profile);
+            }
+        }
         self.maybe_queue_terminal_resize();
     }
 
@@ -491,6 +505,13 @@ impl App {
             return true;
         }
 
+        if self.pending_profile_enter.is_some() {
+            self.pending_g_prefix = false;
+            self.handle_key_profile_enter_confirm(key);
+            self.sync_focus_out();
+            return true;
+        }
+
         if let Some(pending) = self.pending_worktree_delete.clone() {
             self.pending_g_prefix = false;
             match key.code {
@@ -568,6 +589,13 @@ impl App {
         if self.agent_picker.is_some() {
             self.pending_g_prefix = false;
             self.handle_key_agent_picker(key);
+            self.sync_focus_out();
+            return true;
+        }
+
+        if self.profile_picker.is_some() {
+            self.pending_g_prefix = false;
+            self.handle_key_profile_picker(key);
             self.sync_focus_out();
             return true;
         }

@@ -486,6 +486,10 @@ impl App {
                 self.execute_agent_command(rest, from_palette);
                 true
             }
+            "/profile" | "/profiles" => {
+                self.execute_profile_command(rest);
+                true
+            }
             "/theme" => {
                 self.apply_theme_by_name(rest);
                 true

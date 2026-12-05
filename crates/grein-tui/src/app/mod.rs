@@ -8,6 +8,7 @@ mod navigation;
 mod palette;
 mod permissions;
 mod pickers;
+mod profiles;
 mod settings_modal;
 #[cfg(test)]
 mod tests;
@@ -34,6 +35,7 @@ pub use threads::{
 };
 #[allow(unused_imports)]
 pub(crate) use transcript_ops::CopyMode;
+pub use profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
 pub use types::{
     ActiveToolActivity, AgentPickerModal, AnchorItem, App, AppAction, AppConfig, AppEvent,
     AppState, ConfigPickerModal, FocusDirection, FocusPane, FocusedPane, PaneFocus,
@@ -90,11 +92,13 @@ impl App {
 
     pub(crate) fn has_active_modal(&self) -> bool {
         self.pending_permission.is_some()
+            || self.pending_profile_enter.is_some()
             || self.pending_worktree_delete.is_some()
             || self.pending_thread_delete.is_some()
             || self.pending_quit_confirm.is_some()
             || self.theme_picker.is_some()
             || self.agent_picker.is_some()
+            || self.profile_picker.is_some()
             || self.config_picker.is_some()
             || self.show_help_modal
     }

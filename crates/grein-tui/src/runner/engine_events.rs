@@ -54,6 +54,8 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.config_picker = None;
     app.theme_picker = None;
     app.agent_picker = None;
+    app.profile_picker = None;
+    app.pending_profile_enter = None;
     app.pending_worktree_delete = None;
     app.pending_thread_delete = None;
     app.pending_quit_confirm = None;

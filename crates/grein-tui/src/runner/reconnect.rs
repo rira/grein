@@ -255,6 +255,65 @@ pub(super) fn apply_reconnected_session(
     }
 }
 
+pub(super) fn dispatch_create_root_with_profile(
+    engine: Arc<dyn TuiEnginePort>,
+    title: Option<String>,
+    cwd: Option<String>,
+    profile_id: Option<String>,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+    err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
+) {
+    tokio::spawn(async move {
+        match engine
+            .create_root_with_profile(title.as_deref(), cwd.as_deref(), profile_id.as_deref())
+            .await
+        {
+            Ok(thread) => {
+                if cwd.is_some() || profile_id.is_some() {
+                    let optimistic = ThreadMeta {
+                        thread_id: thread.id.clone(),
+                        kind: grein_core::ThreadKind::Agent,
+                        cwd: cwd.clone(),
+                        workspace_root: cwd,
+                        custom_name: thread.custom_name.clone(),
+                        agent_provider: thread.agent_provider.clone(),
+                        profile_id,
+                        ..ThreadMeta::default()
+                    };
+                    let _ = local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
+                }
+                let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
+                    TuiEngineEvent::ThreadCreated { thread },
+                ));
+                poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+            }
+            Err(err) => {
+                let _ = err_tx.send((None, err.to_string()));
+            }
+        }
+    });
+}
+
+pub(super) fn dispatch_set_default_profile(
+    engine: Arc<dyn TuiEnginePort>,
+    profile_id: String,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+) {
+    tokio::spawn(async move {
+        if let Err(err) = engine.set_default_profile(&profile_id).await {
+            let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                "Set default profile failed: {err}"
+            )));
+            return;
+        }
+        if let Ok(profiles) = engine.list_profiles().await {
+            if !profiles.is_empty() {
+                let _ = local_ev_tx.send(RunnerLocalEvent::ProfilesListed(profiles));
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

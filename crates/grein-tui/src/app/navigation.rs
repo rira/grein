@@ -331,17 +331,36 @@ impl App {
                 let thread_id = anchor.thread_id;
                 if thread_id != self.active_thread_id
                     && self.threads.iter().any(|t| t.id == thread_id)
+                    && !self.request_activate_thread(&thread_id, false)
                 {
-                    self.switch_thread(&thread_id);
+                    return None;
                 }
                 self.tree.set_active_anchor_id(Some(id.clone()));
                 Some(TreeAction::ActivateAnchor(id))
             }
             Some(crate::ui::tree::TreeNode::Thread(thread)) => {
+                if self.is_profile_root(&thread.id) {
+                    let resolved = self.resolve_activation_target(&thread.id);
+                    if resolved == thread.id
+                        && thread.id == self.active_thread_id
+                        && self.thread_has_children(&thread.id)
+                    {
+                        self.toggle_tree_fold(&thread.id);
+                        self.focused_pane = FocusedPane::Tree;
+                        self.sidebar_hidden = false;
+                        self.sync_focus_out();
+                        return None;
+                    }
+                    let enter_write = !self.is_group_thread(&resolved);
+                    let _ = self.request_activate_thread(&resolved, enter_write);
+                    return None;
+                }
                 if self.is_group_thread(&thread.id) {
                     let was_active = thread.id == self.active_thread_id;
                     if !was_active {
-                        self.switch_thread(&thread.id);
+                        if !self.request_activate_thread(&thread.id, false) {
+                            return None;
+                        }
                     } else if self.thread_has_children(&thread.id) {
                         self.toggle_tree_fold(&thread.id);
                     }
@@ -350,15 +369,7 @@ impl App {
                     self.sync_focus_out();
                     return None;
                 }
-                if thread.id != self.active_thread_id {
-                    self.switch_thread(&thread.id);
-                }
-                self.focused_pane = if self.is_terminal_thread(&thread.id) {
-                    FocusedPane::Terminal
-                } else {
-                    FocusedPane::Composer
-                };
-                self.sync_focus_out();
+                let _ = self.request_activate_thread(&thread.id, true);
                 None
             }
             None => {
@@ -500,7 +511,9 @@ impl App {
         };
         let next_root_idx = step_wrapped(root_idx, roots.len(), forward);
         let target_root_id = roots[next_root_idx].1.clone();
-        self.switch_thread(target_root_id);
+        let resolved = self.resolve_activation_target(&target_root_id);
+        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let _ = self.request_activate_thread(&resolved, enter_write);
     }
 
     fn effective_parent_id<'a>(
@@ -552,7 +565,9 @@ impl App {
         let Some(target_id) = self.next_sibling_thread_id(forward) else {
             return false;
         };
-        self.switch_thread(target_id);
+        let resolved = self.resolve_activation_target(&target_id);
+        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let _ = self.request_activate_thread(&resolved, enter_write);
         true
     }
 
@@ -560,7 +575,9 @@ impl App {
         let Some(target_id) = self.next_sibling_thread_id(forward) else {
             return false;
         };
-        self.switch_thread(target_id);
+        let resolved = self.resolve_activation_target(&target_id);
+        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let _ = self.request_activate_thread(&resolved, enter_write);
         true
     }
 
@@ -578,7 +595,8 @@ impl App {
         };
         self.last_visited_child
             .insert(parent_id.clone(), anchor_id);
-        self.switch_thread(parent_id);
+        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let _ = self.request_activate_thread(&parent_id, enter_write);
         true
     }
 
@@ -605,7 +623,8 @@ impl App {
             .filter(|last| children.iter().any(|c| c == *last))
             .cloned()
             .unwrap_or_else(|| children[0].clone());
-        self.switch_thread(target_id);
+        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let _ = self.request_activate_thread(&target_id, enter_write);
         true
     }
 
@@ -622,10 +641,9 @@ impl App {
         let Some(id) = target_id else {
             return false;
         };
-        if self.focused_pane == FocusedPane::Tree && self.sidebar_view == SidebarView::Worktrees {
-            self.sidebar_view = SidebarView::Grein;
-        }
-        self.switch_thread(id);
+        let resolved = self.resolve_activation_target(&id);
+        let enter_write = resolved != id || self.focused_pane != FocusedPane::Transcript;
+        let _ = self.request_activate_thread(&resolved, enter_write);
         true
     }
 

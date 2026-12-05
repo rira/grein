@@ -417,6 +417,7 @@ impl App {
     }
 
     pub fn switch_thread(&mut self, thread_id: impl Into<String>) {
+        let prev_thread_id = self.active_thread_id.clone();
         let target_thread = thread_id.into();
         let prev_is_agent = !self.is_terminal_thread(&self.active_thread_id)
             && !self.is_group_thread(&self.active_thread_id);
@@ -449,6 +450,8 @@ impl App {
             self.active_transcript_md.clone(),
         );
         self.active_thread_id = target_thread;
+        let next_thread_id = self.active_thread_id.clone();
+        self.record_last_visited_child_for_switch(&prev_thread_id, &next_thread_id);
         let restored = self
             .thread_drafts
             .get(&self.active_thread_id)

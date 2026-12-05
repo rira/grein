@@ -538,6 +538,17 @@ pub(super) fn render_status_bar(
         spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
         left_len += " SANDBOX ".chars().count() + 1;
     }
+    if let Some((pill, color)) = super::profile_modal::status_bar_profile_badge(state, theme) {
+        left_len += pill.chars().count() + 1;
+        spans.push(Span::styled(
+            pill,
+            Style::default()
+                .fg(color)
+                .bg(theme.selection_bg)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
+    }
 
     let width = area.width as usize;
     if state.daemon_disconnected.is_some() {

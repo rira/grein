@@ -30,13 +30,13 @@ use std::sync::Arc;
 
 pub use app::{
     AgentPickerModal, AnchorItem, App, AppAction, AppConfig, AppEvent, AppState, FocusDirection,
-    FocusPane, FocusedPane, PaneFocus, PendingPermission, PendingQuitConfirm, PendingThreadDelete,
-    RenamePromptState, SidebarLayoutConfig, SidebarMode, ThreadItem, TreeAction, TuiError,
-    TuiExitReason, TuiServices,
+    FocusPane, FocusedPane, PaneFocus, PendingPermission, PendingProfileEnterConfirm,
+    PendingQuitConfirm, PendingThreadDelete, ProfilePickerModal, RenamePromptState,
+    SidebarLayoutConfig, SidebarMode, ThreadItem, TreeAction, TuiError, TuiExitReason, TuiServices,
 };
 pub use clipboard::ClipboardPort;
 pub use engine_port::{
-    AgentProviderInfo, PreferencesPort, TuiEnginePort, UserPreferencesSnapshot,
+    AgentProviderInfo, PreferencesPort, ProfileSummary, TuiEnginePort, UserPreferencesSnapshot,
 };
 pub use keymap::{BindableAction, KeyChord, Keymap};
 pub use runner::{

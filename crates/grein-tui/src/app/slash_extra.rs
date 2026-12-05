@@ -48,31 +48,66 @@ fn split_first_arg(input: &str) -> Option<(String, &str)> {
     Some((token, remainder))
 }
 
-fn parse_new_root_args(rest: &str) -> Result<(Option<String>, Option<String>), &'static str> {
-    let trimmed = rest.trim();
-    if trimmed.is_empty() {
-        return Ok((None, None));
+fn parse_new_root_args(
+    rest: &str,
+) -> Result<(Option<String>, Option<String>, Option<String>), &'static str> {
+    let mut rem = rest.trim();
+    if rem.is_empty() {
+        return Ok((None, None, None));
     }
-    let Some((first, after_first)) = split_first_arg(trimmed) else {
-        return Ok((None, None));
-    };
-    if first == "--cwd" {
-        let Some((path_raw, title_rest)) = split_first_arg(after_first) else {
-            return Err("Usage: /:new [--cwd <path>] [title]");
-        };
-        if path_raw.trim().is_empty() {
-            return Err("Usage: /:new [--cwd <path>] [title]");
+    let mut profile_id: Option<String> = None;
+    let mut cwd: Option<String> = None;
+
+    while let Some((first, after_first)) = split_first_arg(rem) {
+        if first == "--profile" || first == "-p" {
+            let Some((prof_raw, after_prof)) = split_first_arg(after_first) else {
+                return Err("Usage: /:new [--profile <name>] [--cwd <path>] [title]");
+            };
+            let clean = prof_raw.trim().to_ascii_lowercase();
+            if clean.is_empty() || clean.starts_with('-') {
+                return Err("Usage: /:new [--profile <name>] [--cwd <path>] [title]");
+            }
+            profile_id = Some(clean);
+            rem = after_prof;
+            continue;
         }
-        let cwd = Some(expand_tilde_path(path_raw.trim()));
-        let title = (!title_rest.is_empty()).then(|| title_rest.to_string());
-        return Ok((title, cwd));
+        if let Some(eq_prof) = first.strip_prefix("--profile=") {
+            let clean = eq_prof.trim().to_ascii_lowercase();
+            if clean.is_empty() {
+                return Err("Usage: /:new [--profile <name>] [--cwd <path>] [title]");
+            }
+            profile_id = Some(clean);
+            rem = after_first;
+            continue;
+        }
+        if first == "--cwd" {
+            let Some((path_raw, after_path)) = split_first_arg(after_first) else {
+                return Err("Usage: /:new [--profile <name>] [--cwd <path>] [title]");
+            };
+            if path_raw.trim().is_empty() {
+                return Err("Usage: /:new [--profile <name>] [--cwd <path>] [title]");
+            }
+            cwd = Some(expand_tilde_path(path_raw.trim()));
+            rem = after_path;
+            continue;
+        }
+        if let Some(eq_cwd) = first.strip_prefix("--cwd=") {
+            if eq_cwd.trim().is_empty() {
+                return Err("Usage: /:new [--profile <name>] [--cwd <path>] [title]");
+            }
+            cwd = Some(expand_tilde_path(eq_cwd.trim()));
+            rem = after_first;
+            continue;
+        }
+        if cwd.is_none() && is_path_like_arg(&first) {
+            cwd = Some(expand_tilde_path(&first));
+            rem = after_first;
+        }
+        break;
     }
-    if is_path_like_arg(&first) {
-        let cwd = Some(expand_tilde_path(&first));
-        let title = (!after_first.is_empty()).then(|| after_first.to_string());
-        return Ok((title, cwd));
-    }
-    Ok((Some(trimmed.to_string()), None))
+
+    let title = (!rem.trim().is_empty()).then(|| rem.trim().to_string());
+    Ok((title, cwd, profile_id))
 }
 
 impl App {
@@ -99,7 +134,16 @@ impl App {
 
     pub(super) fn execute_new_root_command(&mut self, rest: &str) {
         match parse_new_root_args(rest) {
-            Ok((title, cwd)) => {
+            Ok((title, cwd, Some(profile))) => {
+                self.status_notice = None;
+                self.pending_actions
+                    .push_back(AppAction::CreateRootWithProfile {
+                        title,
+                        cwd,
+                        profile_id: Some(profile),
+                    });
+            }
+            Ok((title, cwd, None)) => {
                 self.status_notice = None;
                 self.pending_actions
                     .push_back(AppAction::CreateRoot { title, cwd });
