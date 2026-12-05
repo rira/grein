@@ -64,16 +64,22 @@ impl InProcessEngine {
         self.runtime.clear_thread_from_all_observers(thread_id);
 
         let all_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        let is_first_thread = all_threads.first().is_some_and(|first| first.id == tid);
+        let is_first_agent = all_threads
+            .iter()
+            .find(|t| t.kind == ThreadKind::Agent)
+            .is_some_and(|first| first.id == tid);
         let parent_node = self
             .runtime
             .storage
             .get_node(&thread.parent_node_id)
             .map_err(storage_err)?;
         let parent_is_internal = parent_node.as_ref().is_some_and(is_internal_root_node);
+        let parent_is_root_or_group = self
+            .runtime
+            .is_root_or_group_parent(thread.parent_thread_id)?;
         let should_replace_root = !parent_is_internal
-            && thread.parent_thread_id.is_none()
-            && (is_first_thread
+            && parent_is_root_or_group
+            && (is_first_agent
                 || parent_node.as_ref().is_some_and(|n| n.parent_id.is_none()));
 
         let reset_leaf_id = if should_replace_root {

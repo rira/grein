@@ -25,10 +25,10 @@ async fn test_engine_client_port_hydrates_main_thread_and_no_duplicate_errors() 
     let port = EngineClientPort::new(engine);
 
     let session = port.hydrate_session().await.expect("hydrate");
-    assert_eq!(session.threads.len(), 1);
-    assert_eq!(session.active_thread_id, session.threads[0].id);
-    assert_eq!(session.threads[0].title, "Main");
-    assert!(session.threads[0].turns.is_empty());
+    assert_eq!(session.threads.len(), 2);
+    assert_eq!(session.active_thread_id, session.threads[1].id);
+    assert_eq!(session.threads[1].title, "Main");
+    assert!(session.threads[1].turns.is_empty());
 
     let mut rx = port.subscribe_events().await.expect("subscribe");
 
@@ -80,10 +80,10 @@ async fn test_engine_client_port_hydrates_main_thread_and_no_duplicate_errors() 
             .expect("reopen");
     let port2 = EngineClientPort::new(reopened);
     let session2 = port2.hydrate_session().await.expect("rehydrate");
-    assert_eq!(session2.threads.len(), 2);
-    assert_eq!(session2.threads[0].turns.len(), 1);
-    assert_eq!(session2.threads[0].turns[0].role, "user");
-    assert_eq!(session2.threads[0].turns[0].content, "hello");
+    assert_eq!(session2.threads.len(), 3);
+    assert_eq!(session2.threads[1].turns.len(), 1);
+    assert_eq!(session2.threads[1].turns[0].role, "user");
+    assert_eq!(session2.threads[1].turns[0].content, "hello");
 }
 
 #[tokio::test]
@@ -163,7 +163,7 @@ done
         forked.turns
     );
     let meta = port.thread_metadata().await.expect("thread_metadata");
-    assert_eq!(meta.len(), 2);
+    assert_eq!(meta.len(), 3);
     let fork_meta = meta
         .iter()
         .find(|m| m.thread_id == forked.id)
@@ -190,11 +190,11 @@ done
             .expect("reopen");
     let port2 = EngineClientPort::new(reopened);
     let hydrated = port2.hydrate_session().await.expect("rehydrate");
-    assert_eq!(hydrated.threads.len(), 1);
-    assert_eq!(hydrated.threads[0].turns.len(), 3);
-    assert_eq!(hydrated.threads[0].turns[0].content, "ping acp");
-    assert_eq!(hydrated.threads[0].turns[1].content, "Mocked TUI Reply");
-    assert!(hydrated.threads[0].turns[2]
+    assert_eq!(hydrated.threads.len(), 2);
+    assert_eq!(hydrated.threads[1].turns.len(), 3);
+    assert_eq!(hydrated.threads[1].turns[0].content, "ping acp");
+    assert_eq!(hydrated.threads[1].turns[1].content, "Mocked TUI Reply");
+    assert!(hydrated.threads[1].turns[2]
         .content
         .contains("[Decision Landmark"));
 }

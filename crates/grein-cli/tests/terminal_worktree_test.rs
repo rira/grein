@@ -1199,7 +1199,7 @@ done
         .await
         .expect("thread_metadata must not block behind send_turn")
         .expect("thread_metadata ok");
-    assert_eq!(meta.len(), 3);
+    assert_eq!(meta.len(), 4);
 
     let wt_path = timeout(
         Duration::from_millis(2000),

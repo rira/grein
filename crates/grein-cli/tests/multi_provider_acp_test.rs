@@ -592,6 +592,7 @@ async fn test_list_agent_providers_and_bootstrap_registry_injection() {
         initial_mode: InitialSessionMode::Agent,
         standalone: false,
         sandbox: false,
+        profile_name: None,
     };
 
     let deps = build_engine_dependencies(

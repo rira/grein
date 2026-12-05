@@ -281,14 +281,14 @@ mod tests {
         })
         .await
         .expect("collect_threads_output");
-        assert_eq!(threads_out.len(), 2);
-        assert_eq!(threads_out[0].thread_id, main.thread_id);
-        assert_eq!(threads_out[0].title, "Main");
-        assert_eq!(threads_out[0].custom_name, None);
-        assert_eq!(threads_out[0].status, "idle");
-        assert!(!threads_out[0].merged);
-        assert_eq!(threads_out[1].custom_name.as_deref(), Some("topic-a"));
-        assert_eq!(threads_out[1].title, "Branch 2");
+        assert_eq!(threads_out.len(), 3);
+        assert_eq!(threads_out[1].thread_id, main.thread_id);
+        assert_eq!(threads_out[1].title, "Main");
+        assert_eq!(threads_out[1].custom_name, None);
+        assert_eq!(threads_out[1].status, "idle");
+        assert!(!threads_out[1].merged);
+        assert_eq!(threads_out[2].custom_name.as_deref(), Some("topic-a"));
+        assert_eq!(threads_out[2].title, "Branch 2");
 
         let status_out = collect_status_output(&StatusArgs {
             json: true,
@@ -296,7 +296,7 @@ mod tests {
             db: Some(db_path.clone()),
         })
         .await;
-        assert_eq!(status_out.thread_count, 2);
+        assert_eq!(status_out.thread_count, 3);
 
         handle_threads(&ThreadsArgs {
             json: true,

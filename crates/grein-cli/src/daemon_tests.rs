@@ -72,7 +72,7 @@ async fn test_daemon_socket_rpc_methods_and_live_event_subscription() {
     )));
     assert!(seen.iter().any(|e| matches!(
         e,
-        TuiEngineEvent::ThreadMetadataUpdated { meta } if meta.len() == 2
+        TuiEngineEvent::ThreadMetadataUpdated { meta } if meta.len() == 3
     )));
     assert!(seen.iter().any(|e| matches!(
         e,
@@ -80,9 +80,9 @@ async fn test_daemon_socket_rpc_methods_and_live_event_subscription() {
     )));
 
     let socket_meta = client.thread_metadata().await.expect("thread_metadata");
-    assert_eq!(socket_meta.len(), 2);
+    assert_eq!(socket_meta.len(), 3);
     assert_eq!(
-        socket_meta[1].parent_thread_id.as_deref(),
+        socket_meta[2].parent_thread_id.as_deref(),
         Some(main.thread_id.as_str())
     );
 
@@ -93,12 +93,12 @@ async fn test_daemon_socket_rpc_methods_and_live_event_subscription() {
         .session_thread_metadata()
         .await
         .expect("session_thread_metadata");
-    assert_eq!(meta_val["result"].as_array().unwrap().len(), 2);
+    assert_eq!(meta_val["result"].as_array().unwrap().len(), 3);
     let threads_val = raw_client
         .session_list_threads()
         .await
         .expect("session_list_threads");
-    assert_eq!(threads_val["result"].as_array().unwrap().len(), 2);
+    assert_eq!(threads_val["result"].as_array().unwrap().len(), 3);
     let bb_removed = raw_client
         .json_rpc("blackboard.list", json!({}))
         .await
@@ -123,7 +123,7 @@ async fn test_daemon_socket_rpc_methods_and_live_event_subscription() {
         deleted_val["result"]["next_active_thread_id"],
         main.thread_id
     );
-    assert_eq!(client.list_threads().await.expect("after delete").len(), 1);
+    assert_eq!(client.list_threads().await.expect("after delete").len(), 2);
 
     let root2_val = raw_client
         .session_create_root_thread(Some("Second Root"))
@@ -856,7 +856,7 @@ done
     let rpc_timeout = Duration::from_millis(400);
     let threads = timeout(rpc_timeout, client.list_threads())
         .await.expect("list_threads must not block").expect("list_threads");
-    assert_eq!(threads.len(), 1);
+    assert_eq!(threads.len(), 2);
 
     let opts = timeout(rpc_timeout, client.agent_options(&main.thread_id))
         .await.expect("agent_options must not block").expect("agent_options");

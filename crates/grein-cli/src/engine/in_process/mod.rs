@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use grein_acp::{
-    AcpPermissionOption, AgentDriver, AgentDriverFactory, PermissionPolicyPort,
-    StdioAgentDriverFactory, ToolInvocationRequest,
+    AcpMcpCapabilities, AcpPermissionOption, AgentDriver, AgentDriverFactory, PermissionPolicyPort,
+    PolicyGate, StdioAgentDriverFactory, ToolInvocationRequest,
 };
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
@@ -15,11 +15,13 @@ use grein_core::port::dto::{
     WorktreeEntry,
 };
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
+use grein_core::profiles::{ProfilePolicyConfig, DEFAULT_PROFILE_NAME};
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::port::{
     GitCliInspector, GitInspectorPort, GitWorktreeDriver, PtyShellExecutor, PtySpawnerPort,
     ShellExecutorPort, TerminalPtyHandle, UnixPtySpawner, WorkspaceIsolationPort,
 };
+use grein_workspace::{ContainerRuntimePort, PodmanCliRuntime};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
 
@@ -32,6 +34,9 @@ use super::types::{
     PermissionDecisionPayload, RegisteredAgentProvider, SessionSnapshot, ShellCommandResult,
     ThreadSummary, TranscriptEntry, TurnDispatchResult, UNSOLICITED_QUIET_TIMEOUT,
 };
+use crate::bootstrap::profile_runtime::{
+    AgentIsolationPort, HostIsolatedConfigProvider, PodmanPodIsolationProvider,
+};
 use crate::subagent_watch::{SubagentObserverPort, SubagentWatcher};
 
 mod acp;
@@ -39,6 +44,8 @@ mod acp_turns;
 mod listener;
 mod listener_tools;
 mod ports_impl;
+mod profile_spawn;
+mod profiles;
 mod providers;
 mod pty;
 mod task_tracker;
@@ -64,6 +71,8 @@ pub struct EngineDependencies {
     pub acp_config: Option<AcpBackendConfig>,
     pub providers: Vec<RegisteredAgentProvider>,
     pub prefs: Option<Arc<dyn PreferenceRepository>>,
+    pub container_runtime: Option<Arc<dyn ContainerRuntimePort>>,
+    pub profile_name: Option<String>,
 }
 
 impl EngineDependencies {
@@ -87,6 +96,8 @@ impl EngineDependencies {
             acp_config,
             providers: Vec::new(),
             prefs: None,
+            container_runtime: None,
+            profile_name: None,
         }
     }
 }
@@ -108,6 +119,7 @@ pub(super) enum SessionListenerCmd {
 
 pub(super) struct ActiveAcpSession {
     pub(super) provider_id: String,
+    pub(super) driver_scope_key: String,
     pub(super) session_id: String,
     pub(super) driver_gen: u64,
     pub(super) supports_image_prompts: bool,
@@ -148,12 +160,14 @@ pub(super) struct PendingPermissionRecord {
     pub(super) session_id: String,
     pub(super) thread_id: String,
     pub(super) request: ToolInvocationRequest,
+    pub(super) policy_gate: Option<Arc<dyn PermissionPolicyPort>>,
 }
 
 pub(super) struct DriverSlot {
     pub(super) driver: Arc<dyn AgentDriver>,
     pub(super) generation: u64,
     pub(super) supports_image_prompts: bool,
+    pub(super) mcp_capabilities: Option<AcpMcpCapabilities>,
 }
 
 #[derive(Default)]
@@ -221,6 +235,13 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) pty_notify_tx: mpsc::UnboundedSender<String>,
     pub(super) pty_notify_rx: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
     pub(super) pty_notifier_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub(super) host_isolation: Arc<dyn AgentIsolationPort>,
+    pub(super) podman_isolation: Arc<dyn AgentIsolationPort>,
+    pub(super) active_pod_scopes: Mutex<HashSet<String>>,
+    pub(super) profile_policy_gates:
+        Mutex<HashMap<(String, PathBuf), (String, ProfilePolicyConfig, Arc<PolicyGate>)>>,
+    pub(super) policy_mode: Mutex<String>,
+    pub(super) startup_profile_name: Option<String>,
 }
 
 impl EngineRuntime {
@@ -342,6 +363,18 @@ impl Drop for InProcessEngine {
 
 impl InProcessEngine {
     pub fn with_dependencies(deps: EngineDependencies) -> Result<Self, EngineError> {
+        let default_profile = deps
+            .profile_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| deps.prefs.as_ref().and_then(|p| p.default_profile().ok()))
+            .unwrap_or_else(|| DEFAULT_PROFILE_NAME.to_string());
+        deps.storage
+            .migrate_legacy_root_threads_to_profile_roots(&default_profile)
+            .map_err(storage_err)?;
+
         let nodes = deps.storage.list_nodes().map_err(storage_err)?;
         let threads = deps.storage.list_threads().map_err(storage_err)?;
         let last_node = threads
@@ -373,6 +406,19 @@ impl InProcessEngine {
         let default_state_dir = crate::daemon::resolve_state_dir(&deps.cwd);
         let started_at = workspace_roots::format_utc_timestamp_now();
         let (pty_notify_tx, pty_notify_rx) = mpsc::unbounded_channel();
+        let container_runtime = deps
+            .container_runtime
+            .unwrap_or_else(|| Arc::new(PodmanCliRuntime::new()));
+        let host_isolation: Arc<dyn AgentIsolationPort> = Arc::new(
+            HostIsolatedConfigProvider::with_container_runtime(Arc::clone(&container_runtime)),
+        );
+        let podman_isolation: Arc<dyn AgentIsolationPort> =
+            Arc::new(PodmanPodIsolationProvider::new(container_runtime));
+        let policy_mode = deps
+            .prefs
+            .as_ref()
+            .and_then(|p| p.tool_approval_policy().ok())
+            .unwrap_or_else(|| "safe".to_string());
 
         Ok(Self {
             runtime: Arc::new(EngineRuntime {
@@ -407,6 +453,12 @@ impl InProcessEngine {
                 pty_notify_tx,
                 pty_notify_rx: Mutex::new(Some(pty_notify_rx)),
                 pty_notifier_handle: Mutex::new(None),
+                host_isolation,
+                podman_isolation,
+                active_pod_scopes: Mutex::new(HashSet::new()),
+                profile_policy_gates: Mutex::new(HashMap::new()),
+                policy_mode: Mutex::new(policy_mode),
+                startup_profile_name: deps.profile_name,
             }),
         })
     }
@@ -448,10 +500,7 @@ impl InProcessEngine {
     }
 
     pub fn set_tool_approval_policy(&self, mode: &str) {
-        if let Some(policy_gate) = self.runtime.policy.as_ref() {
-            let next = crate::bootstrap::policy::build_runtime_policy(mode, &self.runtime.cwd);
-            policy_gate.set_policy(next);
-        }
+        self.runtime.refresh_policies_for_mode(mode);
     }
 
     pub fn in_memory() -> Result<Self, EngineError> {
@@ -743,6 +792,7 @@ impl InProcessEngine {
         }
         self.runtime.shutdown_all_drivers().await;
         self.runtime.shutdown_all_observers();
+        self.runtime.teardown_all_pod_scopes();
     }
 
     pub async fn create_terminal(

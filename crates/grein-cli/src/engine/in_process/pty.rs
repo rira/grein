@@ -523,21 +523,49 @@ impl InProcessEngine {
         );
         let explicit_custom = normalize_custom_name(title);
 
-        let (parent_node_id, parent_tid_opt) = match parent_thread.as_ref() {
+        let (parent_node_id, parent_tid_opt, profile_id) = match parent_thread.as_ref() {
             Some(parent) if parent.kind != ThreadKind::Group => {
-                (parent.active_leaf_id, Some(parent.id))
+                let prof = self.runtime.resolve_thread_profile_id(parent);
+                (parent.active_leaf_id, Some(parent.id), prof)
             }
-            other => {
+            Some(parent) => {
                 let root_node = ConversationNode::new_root(AuthorRole::System, "");
                 self.runtime
                     .storage
                     .insert_node(&root_node)
                     .map_err(storage_err)?;
-                (root_node.id, other.map(|p| p.id))
+                let prof = self.runtime.resolve_thread_profile_id(parent);
+                (root_node.id, Some(parent.id), prof)
+            }
+            None => {
+                let default_profile = self.runtime.default_profile_name();
+                let resolved_path = PathBuf::from(&resolved_cwd);
+                let target_root = workspace_root
+                    .as_deref()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.runtime.resolve_canonical_workspace_root(&resolved_path));
+                let (root_group, group_created) = self.runtime.ensure_profile_root_group(
+                    &resolved_path,
+                    &target_root,
+                    &default_profile,
+                )?;
+                if group_created {
+                    self.runtime.emit_group_created(&root_group);
+                }
+                let root_node = ConversationNode::new_root(AuthorRole::System, "");
+                self.runtime
+                    .storage
+                    .insert_node(&root_node)
+                    .map_err(storage_err)?;
+                let prof = root_group
+                    .profile_id
+                    .clone()
+                    .unwrap_or(default_profile);
+                (root_node.id, Some(root_group.id), prof)
             }
         };
 
-        let created = self.runtime.insert_new_thread_with_anchor(
+        let created = self.runtime.insert_new_thread_with_anchor_and_profile(
             parent_node_id,
             "Terminal".to_string(),
             explicit_custom,
@@ -546,6 +574,7 @@ impl InProcessEngine {
             Some(resolved_cwd.clone()),
             None,
             workspace_root,
+            Some(profile_id),
         )?;
         let tid = created.id;
         let tid_str = tid.0.to_string();

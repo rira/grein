@@ -277,6 +277,16 @@ impl UnixSocketEngineClient {
         cwd: &Path,
         kind: ThreadKind,
     ) -> Result<ThreadId, EngineError> {
+        self.focus_workspace_for_mode_and_profile(cwd, kind, None)
+            .await
+    }
+
+    pub async fn focus_workspace_for_mode_and_profile(
+        &self,
+        cwd: &Path,
+        kind: ThreadKind,
+        profile_id: Option<&str>,
+    ) -> Result<ThreadId, EngineError> {
         let kind_str = match kind {
             ThreadKind::Agent => "agent",
             ThreadKind::Terminal => "terminal",
@@ -286,11 +296,13 @@ impl UnixSocketEngineClient {
                 ));
             }
         };
-        self.focus_workspace_with_params(json!({
-            "cwd": cwd.to_string_lossy(),
-            "kind": kind_str,
-        }))
-        .await
+        let mut params = serde_json::Map::new();
+        params.insert("cwd".to_string(), json!(cwd.to_string_lossy()));
+        params.insert("kind".to_string(), json!(kind_str));
+        if let Some(pid) = profile_id.map(str::trim).filter(|s| !s.is_empty()) {
+            params.insert("profile_id".to_string(), json!(pid));
+        }
+        self.focus_workspace_with_params(Value::Object(params)).await
     }
 
     async fn focus_workspace_with_params(&self, params: Value) -> Result<ThreadId, EngineError> {

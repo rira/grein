@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grein_acp::AgentDriver;
+use grein_acp::{filter_supported_mcp_servers, AgentDriver};
 use grein_core::model::{NodeId, ThreadId, ThreadKind};
 use grein_core::port::dto::{AgentConfigOption, AgentOptionsSnapshot, EngineStreamEvent};
 use grein_core::sync::ContextCompiler;
@@ -18,6 +18,7 @@ use super::providers::AcpProviderRuntime;
 use super::{
     ActiveAcpSession, ActiveSessionHandle, ConfigTarget, EngineRuntime, InProcessEngine,
 };
+use crate::bootstrap::profile_runtime::PreparedSpawn;
 
 pub(super) struct AppliedConfigUpdate {
     pub(super) snapshot: AgentOptionsSnapshot,
@@ -145,19 +146,23 @@ impl EngineRuntime {
         self: &Arc<Self>,
         provider: &Arc<AcpProviderRuntime>,
         cfg: &AcpBackendConfig,
+        driver_scope_key: &str,
+        prepared: &PreparedSpawn,
         tid: ThreadId,
         thread_id: &str,
         initial_leaf_id: NodeId,
         exclude_node_id: Option<NodeId>,
         emit_initial_meta: bool,
     ) -> Result<(Arc<dyn AgentDriver>, ActiveSessionHandle), EngineError> {
-        let (driver, driver_gen, supports_image_prompts) =
-            provider.ensure_driver(cfg, &self.driver_gen_seq).await?;
+        let (driver, driver_gen, supports_image_prompts, mcp_capabilities) = provider
+            .ensure_driver(driver_scope_key, &prepared.spawn_config, &self.driver_gen_seq)
+            .await?;
 
         {
             let mut state = self.lock()?;
             let stale = state.active_acp_sessions.get(thread_id).is_some_and(|s| {
                 s.provider_id != provider.id
+                    || s.driver_scope_key != driver_scope_key
                     || s.driver_gen != driver_gen
                     || s.cmd_tx.is_closed()
             });
@@ -197,12 +202,17 @@ impl EngineRuntime {
             .filter(|p| p.is_dir())
             .unwrap_or_else(|| cfg.cwd.clone());
 
-        let info = match driver.new_session(&session_cwd, append_opt).await {
+        let filtered_mcp =
+            filter_supported_mcp_servers(&prepared.mcp_servers, mcp_capabilities.as_ref());
+        let info = match driver
+            .new_session_with_mcp(&session_cwd, append_opt, &filtered_mcp)
+            .await
+        {
             Ok(info) => info,
             Err(err) => {
                 let msg = format_driver_failure("ACP new_session failed", &err, driver.as_ref());
                 provider
-                    .invalidate_driver_if_dead(&driver, driver_gen, &self.state)
+                    .invalidate_driver_if_dead(driver_scope_key, &driver, driver_gen, &self.state)
                     .await;
                 return Err(EngineError::Transport(msg));
             }
@@ -256,6 +266,7 @@ impl EngineRuntime {
                 thread_id.to_string(),
                 ActiveAcpSession {
                     provider_id: provider.id.clone(),
+                    driver_scope_key: driver_scope_key.to_string(),
                     session_id: info.session_id.clone(),
                     driver_gen,
                     supports_image_prompts,
@@ -433,18 +444,22 @@ impl EngineRuntime {
             .map_err(storage_err)?;
         let old_session = {
             let mut state = self.lock()?;
-            let removed = state
-                .active_acp_sessions
-                .remove(thread_id)
-                .map(|s| (s.session_id.clone(), s.driver_gen, s.provider_id.clone()));
-            let removed_sid = removed.as_ref().map(|(sid, _, _)| sid.as_str());
+            let removed = state.active_acp_sessions.remove(thread_id).map(|s| {
+                (
+                    s.session_id.clone(),
+                    s.driver_gen,
+                    s.provider_id.clone(),
+                    s.driver_scope_key.clone(),
+                )
+            });
+            let removed_sid = removed.as_ref().map(|(sid, _, _, _)| sid.as_str());
             Self::prune_pending_permissions_locked(&mut state, Some(thread_id), removed_sid);
             removed
         };
-        if let Some((session_id, driver_gen, provider_id)) = old_session {
+        if let Some((session_id, driver_gen, provider_id, driver_scope_key)) = old_session {
             if let Some(provider) = self.providers.get(&provider_id) {
                 provider
-                    .close_session_if_running(&session_id, driver_gen)
+                    .close_session_if_running(&driver_scope_key, &session_id, driver_gen)
                     .await;
             }
         }
@@ -499,11 +514,15 @@ impl InProcessEngine {
             return self.runtime.agent_options_snapshot(thread_id);
         };
 
-        if let Some((_, current_gen)) = provider.current_driver_if_running(&self.runtime.state).await
+        let driver_scope_key = self.runtime.driver_scope_key_for_thread(&thread);
+        if let Some((_, current_gen)) = provider
+            .current_driver_if_running(&driver_scope_key, &self.runtime.state)
+            .await
         {
             let state = self.runtime.lock()?;
             if let Some(s) = state.active_acp_sessions.get(thread_id) {
                 if s.provider_id == provider.id
+                    && s.driver_scope_key == driver_scope_key
                     && s.driver_gen == current_gen
                     && !s.cmd_tx.is_closed()
                 {
@@ -541,11 +560,16 @@ impl InProcessEngine {
         else {
             return self.runtime.agent_options_snapshot(thread_id);
         };
+        let (fresh_scope_key, prepared) = self
+            .runtime
+            .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)?;
 
         self.runtime
             .ensure_acp_session_for_thread(
                 &fresh_provider,
                 &fresh_cfg,
+                &fresh_scope_key,
+                &prepared,
                 tid,
                 thread_id,
                 fresh_thread.active_leaf_id,
@@ -591,8 +615,10 @@ impl InProcessEngine {
             .filter(|p| p.acp_config(&self.runtime.cwd).is_some())
             .ok_or_else(|| EngineError::Transport("no ACP agent configured".to_string()))?;
 
-        let existing = if let Some((driver, current_gen)) =
-            provider.current_driver_if_running(&self.runtime.state).await
+        let driver_scope_key = self.runtime.driver_scope_key_for_thread(&thread);
+        let existing = if let Some((driver, current_gen)) = provider
+            .current_driver_if_running(&driver_scope_key, &self.runtime.state)
+            .await
         {
             let state = self.runtime.lock()?;
             state
@@ -600,6 +626,7 @@ impl InProcessEngine {
                 .get(thread_id)
                 .filter(|s| {
                     s.provider_id == provider.id
+                        && s.driver_scope_key == driver_scope_key
                         && s.driver_gen == current_gen
                         && !s.cmd_tx.is_closed()
                 })
@@ -642,11 +669,16 @@ impl InProcessEngine {
                     .ok_or_else(|| {
                         EngineError::Transport("no ACP agent configured".to_string())
                     })?;
+                let (fresh_scope_key, prepared) = self
+                    .runtime
+                    .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)?;
                 let (driver, handle) = self
                     .runtime
                     .ensure_acp_session_for_thread(
                         &fresh_provider,
                         &fresh_cfg,
+                        &fresh_scope_key,
+                        &prepared,
                         tid,
                         thread_id,
                         fresh_thread.active_leaf_id,

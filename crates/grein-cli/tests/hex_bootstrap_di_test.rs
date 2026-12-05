@@ -1453,6 +1453,8 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         }),
         providers: Vec::new(),
         prefs: None,
+        container_runtime: None,
+        profile_name: None,
     };
 
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("with_dependencies"));
@@ -1467,8 +1469,11 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
     let meta = ThreadUseCasePort::thread_metadata(engine.as_ref())
         .await
         .expect("thread_metadata");
-    assert_eq!(meta[0].git_branch.as_deref(), Some("stub/di-branch"));
-    assert_eq!(meta[0].git_dirty, 3);
+    assert_eq!(meta.len(), 2);
+    assert_eq!(meta[0].kind, grein_core::model::ThreadKind::Group);
+    assert_eq!(meta[1].thread_id, main.thread_id);
+    assert_eq!(meta[1].git_branch.as_deref(), Some("stub/di-branch"));
+    assert_eq!(meta[1].git_dirty, 3);
 
     // ACP turn + SubagentObserverPort + AgentTurnPort config/cancel
     let turn = AgentTurnPort::send_turn_for_thread(engine.as_ref(), &main.thread_id, "hello di")

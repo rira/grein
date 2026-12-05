@@ -420,7 +420,8 @@ pub(super) fn spawn_session_listener_with_observer(
                             if let Some(ref cn) = claude_tool_name {
                                 tool_request = tool_request.with_claude_tool_name(cn);
                             }
-                            if let Some(policy) = runtime.policy.as_ref() {
+                            let policy_gate = runtime.resolve_policy_port_for_thread(tid);
+                            if let Some(policy) = policy_gate.as_ref() {
                                 match policy.evaluate_scoped(
                                     &AcpSessionId::new(&session_id),
                                     &AcpThreadId::new(&thread_id),
@@ -481,6 +482,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                         session_id: session_id.clone(),
                                         thread_id: thread_id.clone(),
                                         request: tool_request,
+                                        policy_gate,
                                     },
                                 );
                             }

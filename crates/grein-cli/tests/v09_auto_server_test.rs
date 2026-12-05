@@ -263,7 +263,7 @@ async fn test_session_focus_workspace_across_repos_subdirs_and_validation() {
     assert_eq!(tid_b1, tid_b2, "repeated focus must reuse root thread");
 
     let threads = client.list_threads().await.expect("list_threads");
-    assert_eq!(threads.len(), 2);
+    assert_eq!(threads.len(), 4);
 
     let missing = temp.path().join("does_not_exist");
     assert!(client.focus_workspace(&missing).await.is_err());
@@ -345,8 +345,8 @@ async fn test_socket_client_shared_and_event_stream_auto_reconnect() {
         .list_threads()
         .await
         .expect("list_threads after reconnect");
-    assert_eq!(threads.len(), 1);
-    assert_eq!(threads[0].thread_id, main.thread_id);
+    assert_eq!(threads.len(), 2);
+    assert_eq!(threads[1].thread_id, main.thread_id);
 
     // Confirm live events continue flowing over the reconnected stream.
     let forked = client
@@ -504,12 +504,13 @@ async fn test_terminal_mode_initial_cwd_and_focus_workspace_kind_over_socket() {
     .with_initial_cwd(Some(canon_b.to_string_lossy().into_owned()));
 
     let hydrated = port.hydrate_session().await.expect("hydrate terminal");
-    assert_eq!(hydrated.threads.len(), 1);
+    assert_eq!(hydrated.threads.len(), 2);
     let meta = client.thread_metadata().await.expect("meta");
-    assert_eq!(meta.len(), 1);
-    assert_eq!(meta[0].kind, ThreadKind::Terminal);
-    assert_eq!(meta[0].cwd.as_deref(), canon_b.to_str());
-    assert_eq!(meta[0].workspace_root.as_deref(), canon_b.to_str());
+    assert_eq!(meta.len(), 2);
+    assert_eq!(meta[0].kind, ThreadKind::Group);
+    assert_eq!(meta[1].kind, ThreadKind::Terminal);
+    assert_eq!(meta[1].cwd.as_deref(), canon_b.to_str());
+    assert_eq!(meta[1].workspace_root.as_deref(), canon_b.to_str());
 
     // Default focus_workspace must return existing Terminal root without injecting an Agent root.
     let focused_b = client
@@ -517,7 +518,7 @@ async fn test_terminal_mode_initial_cwd_and_focus_workspace_kind_over_socket() {
         .await
         .expect("focus repo_b");
     assert_eq!(focused_b.0.to_string(), hydrated.active_thread_id);
-    assert_eq!(client.list_threads().await.expect("threads").len(), 1);
+    assert_eq!(client.list_threads().await.expect("threads").len(), 2);
 
     // focus_workspace with kind=terminal on repo_a creates a Terminal root in repo_a.
     let focused_a_term = client

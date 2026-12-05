@@ -1,0 +1,538 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use grein_acp::{AcpEnvVar, AcpHttpHeader, AcpMcpServer, AcpSpawnConfig};
+use grein_core::profiles::{
+    render_mcp_servers_json, McpServerConfig, McpTransport, ProfileConfig, WorkspaceMountMode,
+    DEFAULT_PROFILE_NAME,
+};
+use grein_workspace::{
+    sanitize_pod_name, ContainerMount, ContainerRunSpec, ContainerRuntimePort, PodSpec,
+    PodmanCliRuntime,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedSpawn {
+    pub spawn_config: AcpSpawnConfig,
+    pub mcp_servers: Vec<AcpMcpServer>,
+    pub pod_name: Option<String>,
+}
+
+pub trait AgentIsolationPort: Send + Sync {
+    fn prepare_spawn(
+        &self,
+        profile: &ProfileConfig,
+        scope_key: &str,
+        workspace_dir: &Path,
+        base_spawn: AcpSpawnConfig,
+        state_dir: &Path,
+    ) -> Result<PreparedSpawn, String>;
+
+    fn teardown_scope(&self, _scope_key: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn expand_tilde(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+            return PathBuf::from(home);
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+            let rel = rest.trim_start_matches('/');
+            return if rel.is_empty() {
+                PathBuf::from(home)
+            } else {
+                PathBuf::from(home).join(rel)
+            };
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
+fn sanitize_path_segment(raw: &str) -> String {
+    let mut out: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while out.ends_with('-') && out.len() > 1 {
+        out.pop();
+    }
+    if out.is_empty() {
+        "default".to_string()
+    } else {
+        out
+    }
+}
+
+fn sanitize_sidecar_name(pod_name: &str, server_name: &str) -> String {
+    let pod_slug = sanitize_path_segment(pod_name);
+    let srv_slug = sanitize_path_segment(server_name);
+    let combined = format!("{pod_slug}-{srv_slug}");
+    if combined.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        combined
+    } else {
+        format!("c-{combined}")
+    }
+}
+
+fn process_host_env() -> BTreeMap<String, String> {
+    std::env::vars().collect()
+}
+
+fn resolve_server_env(
+    server: &McpServerConfig,
+    host_env: &BTreeMap<String, String>,
+) -> Vec<(String, String)> {
+    let mut resolved = BTreeMap::new();
+    for key in &server.env_from_host {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(val) = host_env.get(trimmed) {
+            resolved.insert(trimmed.to_string(), val.clone());
+        }
+    }
+    for (key, val) in &server.env {
+        resolved.insert(key.clone(), val.clone());
+    }
+    resolved.into_iter().collect()
+}
+
+fn set_spawn_env(spawn: &mut AcpSpawnConfig, key: &str, value: &str) {
+    spawn.env.retain(|(k, _)| k != key);
+    spawn.env_remove.retain(|k| k != key);
+    spawn.env.push((key.to_string(), value.to_string()));
+}
+
+fn apply_profile_env(
+    spawn: &mut AcpSpawnConfig,
+    profile: &ProfileConfig,
+    host_env: &BTreeMap<String, String>,
+) {
+    let remove_keys: BTreeSet<String> = profile
+        .env_remove
+        .iter()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .collect();
+    if !remove_keys.is_empty() {
+        spawn.env.retain(|(k, _)| !remove_keys.contains(k));
+        for key in &remove_keys {
+            if !spawn.env_remove.contains(key) {
+                spawn.env_remove.push(key.clone());
+            }
+        }
+    }
+
+    for key in &profile.env_from_host {
+        let trimmed = key.trim();
+        if trimmed.is_empty() || remove_keys.contains(trimmed) {
+            continue;
+        }
+        if let Some(val) = host_env.get(trimmed) {
+            set_spawn_env(spawn, trimmed, val);
+        }
+    }
+    for (k, v) in &profile.env {
+        set_spawn_env(spawn, k, v);
+    }
+}
+
+fn write_mcp_json_file(path: &Path, json: &str, read_only: bool) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create dir {}: {e}", parent.display()))?;
+        }
+    }
+    #[cfg(unix)]
+    if path.exists() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::write(path, json)
+        .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if read_only { 0o444 } else { 0o600 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("failed to chmod {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn container_spec_from_mcp(
+    server: &McpServerConfig,
+    pod_name: Option<String>,
+    container_name: Option<String>,
+    env: Vec<(String, String)>,
+) -> ContainerRunSpec {
+    let mut command = Vec::new();
+    if let Some(cmd) = server
+        .command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        command.push(cmd.to_string());
+    }
+    command.extend(server.args.iter().cloned());
+
+    let mounts = server
+        .mounts
+        .iter()
+        .map(|m| ContainerMount {
+            source: expand_tilde(&m.source),
+            target: m.target.clone(),
+            read_only: m.read_only,
+        })
+        .collect();
+
+    ContainerRunSpec {
+        pod_name,
+        container_name,
+        image: server.image.clone().unwrap_or_default(),
+        mounts,
+        env,
+        workdir: None,
+        network: server.network.clone(),
+        read_only_root: server.read_only_root,
+        cap_drop_all: true,
+        command,
+        extra_args: Vec::new(),
+    }
+}
+
+fn convert_mcp_headers(headers: &BTreeMap<String, String>) -> Vec<AcpHttpHeader> {
+    headers
+        .iter()
+        .map(|(name, value)| AcpHttpHeader {
+            name: name.clone(),
+            value: value.clone(),
+        })
+        .collect()
+}
+
+fn convert_mcp_env(env: Vec<(String, String)>) -> Vec<AcpEnvVar> {
+    env.into_iter()
+        .map(|(name, value)| AcpEnvVar { name, value })
+        .collect()
+}
+
+pub struct HostIsolatedConfigProvider {
+    container_runtime: Arc<dyn ContainerRuntimePort>,
+}
+
+impl Default for HostIsolatedConfigProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HostIsolatedConfigProvider {
+    pub fn new() -> Self {
+        Self {
+            container_runtime: Arc::new(PodmanCliRuntime::new()),
+        }
+    }
+
+    pub fn with_container_runtime(container_runtime: Arc<dyn ContainerRuntimePort>) -> Self {
+        Self { container_runtime }
+    }
+}
+
+impl AgentIsolationPort for HostIsolatedConfigProvider {
+    fn prepare_spawn(
+        &self,
+        profile: &ProfileConfig,
+        scope_key: &str,
+        _workspace_dir: &Path,
+        mut base_spawn: AcpSpawnConfig,
+        state_dir: &Path,
+    ) -> Result<PreparedSpawn, String> {
+        let host_env = process_host_env();
+        apply_profile_env(&mut base_spawn, profile, &host_env);
+
+        let mut mcp_servers = Vec::with_capacity(profile.mcp_servers.len());
+        for server in &profile.mcp_servers {
+            let resolved_env = resolve_server_env(server, &host_env);
+            match server.transport {
+                McpTransport::Stdio => {
+                    mcp_servers.push(AcpMcpServer::Stdio {
+                        name: server.name.clone(),
+                        command: server.command.clone().unwrap_or_default(),
+                        args: server.args.clone(),
+                        env: convert_mcp_env(resolved_env),
+                    });
+                }
+                McpTransport::Http => {
+                    mcp_servers.push(AcpMcpServer::Http {
+                        name: server.name.clone(),
+                        url: server.url.clone().unwrap_or_default(),
+                        headers: convert_mcp_headers(&server.headers),
+                    });
+                }
+                McpTransport::Sse => {
+                    mcp_servers.push(AcpMcpServer::Sse {
+                        name: server.name.clone(),
+                        url: server.url.clone().unwrap_or_default(),
+                        headers: convert_mcp_headers(&server.headers),
+                    });
+                }
+                McpTransport::Container => {
+                    let run_spec =
+                        container_spec_from_mcp(server, None, None, resolved_env.clone());
+                    let (cmd, args) = self
+                        .container_runtime
+                        .build_stdio_command(&run_spec)
+                        .map_err(|e| e.to_string())?;
+                    mcp_servers.push(AcpMcpServer::Stdio {
+                        name: server.name.clone(),
+                        command: cmd,
+                        args,
+                        env: convert_mcp_env(resolved_env),
+                    });
+                }
+            }
+        }
+
+        if profile.isolation.isolate_host_config || profile.name != DEFAULT_PROFILE_NAME {
+            let mcp_json_path = state_dir
+                .join("profiles")
+                .join(sanitize_path_segment(&profile.name))
+                .join(sanitize_path_segment(scope_key))
+                .join("mcp.json");
+            let rendered = render_mcp_servers_json(&profile.mcp_servers, &host_env);
+            write_mcp_json_file(&mcp_json_path, &rendered, false)?;
+            set_spawn_env(&mut base_spawn, "GREIN_PROFILE", &profile.name);
+            set_spawn_env(
+                &mut base_spawn,
+                "GREIN_MCP_CONFIG",
+                &mcp_json_path.to_string_lossy(),
+            );
+        }
+
+        Ok(PreparedSpawn {
+            spawn_config: base_spawn,
+            mcp_servers,
+            pod_name: None,
+        })
+    }
+}
+
+pub struct PodmanPodIsolationProvider {
+    runtime: Arc<dyn ContainerRuntimePort>,
+    managed_pods: Mutex<HashMap<String, String>>,
+}
+
+impl Default for PodmanPodIsolationProvider {
+    fn default() -> Self {
+        Self::new(Arc::new(PodmanCliRuntime::new()))
+    }
+}
+
+impl PodmanPodIsolationProvider {
+    pub fn new(runtime: Arc<dyn ContainerRuntimePort>) -> Self {
+        Self {
+            runtime,
+            managed_pods: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn pod_name_for_scope(&self, scope_key: &str) -> Option<String> {
+        self.managed_pods
+            .lock()
+            .ok()
+            .and_then(|map| map.get(scope_key).cloned())
+    }
+}
+
+impl AgentIsolationPort for PodmanPodIsolationProvider {
+    fn prepare_spawn(
+        &self,
+        profile: &ProfileConfig,
+        scope_key: &str,
+        workspace_dir: &Path,
+        mut base_spawn: AcpSpawnConfig,
+        state_dir: &Path,
+    ) -> Result<PreparedSpawn, String> {
+        let podman = profile.isolation.podman.as_ref().ok_or_else(|| {
+            format!(
+                "profile '{}' uses podman isolation without [isolation.podman] config",
+                profile.name
+            )
+        })?;
+        let pod_name = sanitize_pod_name(&profile.name, scope_key);
+
+        let mut labels = BTreeMap::new();
+        labels.insert("grein.profile".to_string(), profile.name.clone());
+        labels.insert("grein.scope".to_string(), scope_key.to_string());
+        self.runtime
+            .ensure_pod(&PodSpec {
+                name: pod_name.clone(),
+                network: podman.network.clone(),
+                labels,
+            })
+            .map_err(|e| e.to_string())?;
+
+        if let Ok(mut pods) = self.managed_pods.lock() {
+            pods.insert(scope_key.to_string(), pod_name.clone());
+        }
+
+        let host_env = process_host_env();
+        let mcp_json_path = state_dir.join("pods").join(&pod_name).join("mcp.json");
+        let rendered = render_mcp_servers_json(&profile.mcp_servers, &host_env);
+        write_mcp_json_file(&mcp_json_path, &rendered, true)?;
+
+        let mut mcp_servers = Vec::new();
+        for server in &profile.mcp_servers {
+            let resolved_env = resolve_server_env(server, &host_env);
+            match server.transport {
+                McpTransport::Stdio => {
+                    mcp_servers.push(AcpMcpServer::Stdio {
+                        name: server.name.clone(),
+                        command: server.command.clone().unwrap_or_default(),
+                        args: server.args.clone(),
+                        env: convert_mcp_env(resolved_env),
+                    });
+                }
+                McpTransport::Http => {
+                    mcp_servers.push(AcpMcpServer::Http {
+                        name: server.name.clone(),
+                        url: server.url.clone().unwrap_or_default(),
+                        headers: convert_mcp_headers(&server.headers),
+                    });
+                }
+                McpTransport::Sse => {
+                    mcp_servers.push(AcpMcpServer::Sse {
+                        name: server.name.clone(),
+                        url: server.url.clone().unwrap_or_default(),
+                        headers: convert_mcp_headers(&server.headers),
+                    });
+                }
+                McpTransport::Container => {
+                    let sidecar_spec = container_spec_from_mcp(
+                        server,
+                        Some(pod_name.clone()),
+                        Some(sanitize_sidecar_name(&pod_name, &server.name)),
+                        resolved_env.clone(),
+                    );
+                    self.runtime
+                        .start_sidecar(&sidecar_spec)
+                        .map_err(|e| e.to_string())?;
+                    if let Some(url) = server
+                        .url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        mcp_servers.push(AcpMcpServer::Http {
+                            name: server.name.clone(),
+                            url: url.to_string(),
+                            headers: convert_mcp_headers(&server.headers),
+                        });
+                    } else if let Some(cmd) = server
+                        .command
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        mcp_servers.push(AcpMcpServer::Stdio {
+                            name: server.name.clone(),
+                            command: cmd.to_string(),
+                            args: server.args.clone(),
+                            env: convert_mcp_env(resolved_env),
+                        });
+                    }
+                }
+            }
+        }
+
+        let mut mounts = vec![
+            ContainerMount {
+                source: mcp_json_path,
+                target: "/etc/grein/mcp.json".to_string(),
+                read_only: true,
+            },
+            ContainerMount {
+                source: workspace_dir.to_path_buf(),
+                target: "/workspace".to_string(),
+                read_only: podman.workspace_mount == WorkspaceMountMode::ReadOnly,
+            },
+        ];
+        for auth in &podman.auth_mounts {
+            mounts.push(ContainerMount {
+                source: expand_tilde(&auth.source),
+                target: auth.target.clone(),
+                read_only: auth.read_only,
+            });
+        }
+
+        apply_profile_env(&mut base_spawn, profile, &host_env);
+        set_spawn_env(&mut base_spawn, "GREIN_PROFILE", &profile.name);
+        set_spawn_env(&mut base_spawn, "GREIN_MCP_CONFIG", "/etc/grein/mcp.json");
+
+        let mut container_cmd = Vec::with_capacity(1 + base_spawn.args.len());
+        container_cmd.push(base_spawn.command.clone());
+        container_cmd.extend(base_spawn.args.iter().cloned());
+
+        let agent_spec = ContainerRunSpec {
+            pod_name: Some(pod_name.clone()),
+            container_name: None,
+            image: podman.image.clone(),
+            mounts,
+            env: base_spawn.env.clone(),
+            workdir: Some("/workspace".to_string()),
+            network: Some(podman.network.clone()),
+            read_only_root: false,
+            cap_drop_all: true,
+            command: container_cmd,
+            extra_args: podman.extra_args.clone(),
+        };
+
+        let (program, args) = self
+            .runtime
+            .build_stdio_command(&agent_spec)
+            .map_err(|e| e.to_string())?;
+        base_spawn.command = program;
+        base_spawn.args = args;
+        base_spawn.cwd = Some(workspace_dir.to_path_buf());
+
+        Ok(PreparedSpawn {
+            spawn_config: base_spawn,
+            mcp_servers,
+            pod_name: Some(pod_name),
+        })
+    }
+
+    fn teardown_scope(&self, scope_key: &str) -> Result<(), String> {
+        let pod_name = self
+            .managed_pods
+            .lock()
+            .map_err(|_| "managed pods lock poisoned".to_string())?
+            .remove(scope_key)
+            .or_else(|| {
+                scope_key
+                    .starts_with("grein-pod-")
+                    .then(|| scope_key.to_string())
+            });
+        let Some(pod_name) = pod_name else {
+            return Ok(());
+        };
+        self.runtime
+            .remove_pod(&pod_name, true)
+            .map_err(|e| e.to_string())
+    }
+}

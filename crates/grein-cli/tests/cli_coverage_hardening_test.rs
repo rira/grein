@@ -859,7 +859,7 @@ async fn test_unix_socket_run_shell_command_uses_dedicated_connection_nonblockin
         .await
         .expect("shared-socket list_threads must not block behind in-flight run_shell_command")
         .expect("list_threads");
-    assert_eq!(threads.len(), 1);
+    assert_eq!(threads.len(), 2);
 
     let _ = release_tx.send(());
     let shell_res = tokio::time::timeout(Duration::from_secs(2), shell_task)

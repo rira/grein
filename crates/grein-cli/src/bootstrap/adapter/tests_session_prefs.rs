@@ -3,7 +3,7 @@ use std::time::Duration;
 use clap::Parser;
 use crate::args::{Cli, Command};
 use crate::engine::InProcessEngine;
-use grein_tui::engine_port::{TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot};
+use grein_tui::engine_port::{TuiEngineEvent, TuiEnginePort};
 
 use super::{EngineClientPort, InitialSessionMode};
 
@@ -37,10 +37,12 @@ async fn test_engine_client_port_uses_injected_in_memory_preference_repository()
         prefs,
     );
 
-    assert_eq!(
-        port.load_preferences().await.expect("initial load"),
-        UserPreferencesSnapshot::default()
-    );
+    let initial_prefs = port.load_preferences().await.expect("initial load");
+    assert_eq!(initial_prefs.theme, None);
+    assert_eq!(initial_prefs.default_profile.as_deref(), Some("default"));
+    assert_eq!(initial_prefs.profiles.len(), 1);
+    assert_eq!(initial_prefs.profiles[0].name, "default");
+    assert!(initial_prefs.profiles[0].is_default);
     port.save_theme_preference("nord").await.expect("theme");
     port.save_keybinding_preference("quit", "q")
         .await
@@ -72,18 +74,23 @@ async fn test_engine_client_port_terminal_mode_empty_db_hydrates_root_terminal_o
     let port = EngineClientPort::new_with_mode(engine, InitialSessionMode::Terminal);
 
     let session = port.hydrate_session().await.expect("hydrate terminal mode");
-    assert_eq!(session.threads.len(), 1);
-    assert_eq!(session.active_thread_id, session.threads[0].id);
-    assert_eq!(session.threads[0].title, "Terminal");
-    assert!(session.threads[0].turns.is_empty());
+    assert_eq!(session.threads.len(), 2);
+    assert_eq!(session.active_thread_id, session.threads[1].id);
+    assert_eq!(session.threads[1].title, "Terminal");
+    assert!(session.threads[1].turns.is_empty());
 
     let meta = port.thread_metadata().await.expect("thread_metadata");
-    assert_eq!(meta.len(), 1);
-    assert_eq!(meta[0].thread_id, session.active_thread_id);
-    assert_eq!(meta[0].kind, grein_core::model::ThreadKind::Terminal);
+    assert_eq!(meta.len(), 2);
+    assert_eq!(meta[0].kind, grein_core::model::ThreadKind::Group);
     assert!(meta[0].parent_thread_id.is_none());
+    assert_eq!(meta[1].thread_id, session.active_thread_id);
+    assert_eq!(meta[1].kind, grein_core::model::ThreadKind::Terminal);
     assert_eq!(
-        meta[0].cwd.as_deref(),
+        meta[1].parent_thread_id.as_deref(),
+        Some(meta[0].thread_id.as_str())
+    );
+    assert_eq!(
+        meta[1].cwd.as_deref(),
         Some(canonical_dir.to_string_lossy().as_ref())
     );
 
@@ -96,9 +103,10 @@ async fn test_engine_client_port_terminal_mode_empty_db_hydrates_root_terminal_o
         events.iter().any(|ev| matches!(
             ev,
             TuiEngineEvent::ThreadMetadataUpdated { meta }
-                if meta.len() == 1
-                    && meta[0].thread_id == session.active_thread_id
-                    && meta[0].kind == grein_core::model::ThreadKind::Terminal
+                if meta.len() == 2
+                    && meta[0].kind == grein_core::model::ThreadKind::Group
+                    && meta[1].thread_id == session.active_thread_id
+                    && meta[1].kind == grein_core::model::ThreadKind::Terminal
         )),
         "offline hydrate_session must emit ThreadMetadataUpdated for root terminal: {events:?}"
     );
@@ -114,13 +122,14 @@ async fn test_engine_client_port_agent_mode_empty_db_hydrates_main_agent() {
     let port = EngineClientPort::new_with_mode(engine, InitialSessionMode::Agent);
 
     let session = port.hydrate_session().await.expect("hydrate agent mode");
-    assert_eq!(session.threads.len(), 1);
-    assert_eq!(session.active_thread_id, session.threads[0].id);
-    assert_eq!(session.threads[0].title, "Main");
+    assert_eq!(session.threads.len(), 2);
+    assert_eq!(session.active_thread_id, session.threads[1].id);
+    assert_eq!(session.threads[1].title, "Main");
 
     let meta = port.thread_metadata().await.expect("thread_metadata");
-    assert_eq!(meta.len(), 1);
-    assert_eq!(meta[0].kind, grein_core::model::ThreadKind::Agent);
+    assert_eq!(meta.len(), 2);
+    assert_eq!(meta[0].kind, grein_core::model::ThreadKind::Group);
+    assert_eq!(meta[1].kind, grein_core::model::ThreadKind::Agent);
 }
 
 #[tokio::test]
@@ -134,7 +143,7 @@ async fn test_engine_client_port_reopen_terminal_only_db_preserves_threads_witho
                 .expect("open 1");
         let port = EngineClientPort::new_with_mode(engine, InitialSessionMode::Terminal);
         let session = port.hydrate_session().await.expect("hydrate 1");
-        assert_eq!(session.threads.len(), 1);
+        assert_eq!(session.threads.len(), 2);
         session.active_thread_id
     };
 
@@ -146,16 +155,17 @@ async fn test_engine_client_port_reopen_terminal_only_db_preserves_threads_witho
         let session = port.hydrate_session().await.expect("rehydrate");
         assert_eq!(
             session.threads.len(),
-            1,
+            2,
             "reopening terminal-only DB in {mode:?} mode must not inject Main agent"
         );
         assert_eq!(session.active_thread_id, term_id);
-        assert_eq!(session.threads[0].id, term_id);
-        assert_eq!(session.threads[0].title, "Terminal");
+        assert_eq!(session.threads[1].id, term_id);
+        assert_eq!(session.threads[1].title, "Terminal");
 
         let meta = port.thread_metadata().await.expect("meta");
-        assert_eq!(meta.len(), 1);
-        assert_eq!(meta[0].kind, grein_core::model::ThreadKind::Terminal);
+        assert_eq!(meta.len(), 2);
+        assert_eq!(meta[0].kind, grein_core::model::ThreadKind::Group);
+        assert_eq!(meta[1].kind, grein_core::model::ThreadKind::Terminal);
     }
 }
 
@@ -171,9 +181,9 @@ async fn test_engine_client_port_terminal_mode_with_live_stream_hydrates_cleanly
 
     let mut rx = port.subscribe_events().await.expect("subscribe");
     let session = port.hydrate_session().await.expect("hydrate");
-    assert_eq!(session.threads.len(), 1);
-    assert_eq!(session.threads[0].title, "Terminal");
-    assert_eq!(session.active_thread_id, session.threads[0].id);
+    assert_eq!(session.threads.len(), 2);
+    assert_eq!(session.threads[1].title, "Terminal");
+    assert_eq!(session.active_thread_id, session.threads[1].id);
 
     let mut events = Vec::new();
     while let Ok(Some(ev)) =
@@ -318,7 +328,10 @@ async fn test_engine_client_port_global_preferences_round_trip() {
     let port = EngineClientPort::new(engine);
 
     let initial = port.load_preferences().await.expect("initial load_preferences");
-    assert_eq!(initial, UserPreferencesSnapshot::default());
+    assert_eq!(initial.theme, None);
+    assert_eq!(initial.default_profile.as_deref(), Some("default"));
+    assert_eq!(initial.profiles.len(), 1);
+    assert_eq!(initial.profiles[0].name, "default");
     assert!(
         !prefs_db.exists(),
         "load_preferences must not eagerly create prefs DB when absent"
@@ -403,10 +416,10 @@ async fn test_engine_client_port_preferences_handle_unset_and_unwritable_home_sa
     std::env::remove_var("XDG_CONFIG_HOME");
     std::env::remove_var("HOME");
 
-    assert_eq!(
-        port.load_preferences().await.expect("load with unset env"),
-        UserPreferencesSnapshot::default()
-    );
+    let unset_prefs = port.load_preferences().await.expect("load with unset env");
+    assert_eq!(unset_prefs.theme, None);
+    assert_eq!(unset_prefs.default_profile.as_deref(), Some("default"));
+    assert_eq!(unset_prefs.profiles.len(), 1);
     port.save_theme_preference("nord")
         .await
         .expect("save_theme_preference with None path");
@@ -422,10 +435,11 @@ async fn test_engine_client_port_preferences_handle_unset_and_unwritable_home_sa
 
     // Simulates Nix homeless-shelter read-only HOME when prefs.db does not exist.
     std::env::set_var("HOME", "/nonexistent/grein-homeless-shelter");
-    assert_eq!(
-        port.load_preferences()
-            .await
-            .expect("load with nonexistent HOME"),
-        UserPreferencesSnapshot::default()
-    );
+    let shelter_prefs = port
+        .load_preferences()
+        .await
+        .expect("load with nonexistent HOME");
+    assert_eq!(shelter_prefs.theme, None);
+    assert_eq!(shelter_prefs.default_profile.as_deref(), Some("default"));
+    assert_eq!(shelter_prefs.profiles.len(), 1);
 }

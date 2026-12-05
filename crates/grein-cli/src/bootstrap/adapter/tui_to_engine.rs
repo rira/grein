@@ -292,14 +292,19 @@ where
                         .create_terminal(None, None, initial_cwd.as_deref(), 24, 80)
                         .await
                         .map_err(to_io)?;
-                    let hydrated = HydratedThread {
-                        id: term.thread_id.clone(),
-                        title: term.title,
-                        custom_name: term.custom_name,
-                        agent_provider: term.agent_provider,
-                        turns: Vec::new(),
+                    let updated = self.client.list_threads().await.map_err(to_io)?;
+                    let threads = if updated.is_empty() {
+                        vec![HydratedThread {
+                            id: term.thread_id.clone(),
+                            title: term.title,
+                            custom_name: term.custom_name,
+                            agent_provider: term.agent_provider,
+                            turns: Vec::new(),
+                        }]
+                    } else {
+                        self.hydrate_summaries(updated).await?
                     };
-                    (term.thread_id, vec![hydrated])
+                    (term.thread_id, threads)
                 }
                 InitialSessionMode::Agent => self.hydrate_empty_agent_mode().await?,
             }
@@ -749,15 +754,7 @@ where
     }
 
     async fn load_preferences(&self) -> io::Result<UserPreferencesSnapshot> {
-        Ok(UserPreferencesSnapshot {
-            theme: self.prefs.theme().map_err(to_io)?,
-            theme_overrides: self.prefs.theme_prefs().map_err(to_io)?,
-            keybindings: self.prefs.keybindings().map_err(to_io)?,
-            ui: self.prefs.ui_prefs().map_err(to_io)?,
-            tool_approval_policy: self.prefs.tool_approval_policy().map_err(to_io)?,
-            default_profile: None,
-            profiles: Vec::new(),
-        })
+        self.load_preferences_impl().await
     }
 
     async fn save_theme_preference(&self, theme: &str) -> io::Result<()> {

@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use grein_core::error::CoreError;
-use grein_core::model::{
-    Anchor, AnchorId, AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind,
-};
+use grein_core::model::{AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::{EngineStreamEvent, HydratedThread, HydratedTurn, ThreadMeta};
 use grein_core::sync::synthesize_thread_merge;
 use grein_workspace::git_status::RepoGitStatus;
@@ -14,7 +12,7 @@ use tokio::sync::oneshot;
 use super::super::types::{
     is_internal_root_node, node_to_transcript_entry, normalize_custom_name, path_from_node_map,
     parse_typed_id, storage_err, thread_to_summary, truncate_chars_with_ellipsis, EngineError,
-    ThreadSummary, TranscriptEntry, INTERNAL_ROOT_CONTENT,
+    ThreadSummary, TranscriptEntry,
 };
 use super::{EngineRuntime, InProcessEngine, SessionListenerCmd};
 
@@ -28,16 +26,10 @@ impl EngineRuntime {
             .get_trunk_path(&thread.active_leaf_id)
             .map_err(storage_err)?;
         let threads = self.storage.list_threads().map_err(storage_err)?;
-        let is_first_thread = threads.first().is_some_and(|first| first.id == thread.id);
+        let is_root_agent = self.is_direct_root_agent(&threads, thread);
 
         let skip_count = match path.iter().position(|n| n.id == thread.parent_node_id) {
-            Some(0)
-                if is_first_thread
-                    && thread.parent_thread_id.is_none()
-                    && !is_internal_root_node(&path[0]) =>
-            {
-                0
-            }
+            Some(0) if is_root_agent && !is_internal_root_node(&path[0]) => 0,
             Some(idx) => idx + 1,
             None => 0,
         };
@@ -85,7 +77,7 @@ impl EngineRuntime {
         let mut meta = Vec::with_capacity(threads.len());
         for (idx, thread) in threads.iter().enumerate() {
             let trunk = path_from_node_map(thread.parent_node_id, &nodes_by_id);
-            let is_offline_root_main = idx == 0
+            let is_offline_root_main = self.is_direct_root_agent(&threads, thread)
                 && trunk.len() == 1
                 && trunk[0].id == thread.parent_node_id
                 && !is_internal_root_node(trunk[0]);
@@ -177,6 +169,7 @@ impl EngineRuntime {
             });
         }
 
+        self.enrich_thread_metadata_profiles(&mut meta, &threads);
         Ok(meta)
     }
 
@@ -217,68 +210,7 @@ impl EngineRuntime {
 
 impl InProcessEngine {
     pub(super) async fn ensure_main_thread_impl(&self) -> Result<ThreadSummary, EngineError> {
-        let mut state = self.runtime.lock()?;
-        let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        if let Some(first_agent) = threads.iter().find(|t| t.kind == ThreadKind::Agent) {
-            let is_first = threads.first().is_some_and(|t| t.id == first_agent.id);
-            return Ok(thread_to_summary(first_agent, is_first));
-        }
-
-        let nodes = self.runtime.storage.list_nodes().map_err(storage_err)?;
-        let (root_id, leaf_id) = if let (Some(first), Some(last)) = (nodes.first(), nodes.last()) {
-            (first.id, last.id)
-        } else {
-            let root = ConversationNode::new(
-                NodeId::new(),
-                None::<NodeId>,
-                AuthorRole::System,
-                INTERNAL_ROOT_CONTENT.to_string(),
-            );
-            self.runtime
-                .storage
-                .insert_node(&root)
-                .map_err(storage_err)?;
-            (root.id, root.id)
-        };
-
-        let anchor_id = AnchorId::new();
-        let anchor = Anchor {
-            level: 1,
-            title: "Main".to_string(),
-            slug: "main".to_string(),
-            line_number: 1,
-        };
-        self.runtime
-            .storage
-            .insert_anchor(&anchor_id.0, &anchor)
-            .map_err(storage_err)?;
-        let tid = self
-            .runtime
-            .storage
-            .create_thread_with_title(root_id, anchor_id, "Main")
-            .map_err(storage_err)?;
-        if leaf_id != root_id {
-            self.runtime
-                .storage
-                .update_thread_leaf(&tid, &leaf_id)
-                .map_err(storage_err)?;
-        }
-        if let Some(default_provider) = self.runtime.effective_available_default_provider_id() {
-            self.runtime
-                .storage
-                .update_thread_agent_provider(&tid, Some(&default_provider))
-                .map_err(storage_err)?;
-        }
-        self.runtime
-            .persist_root_workspace_root(tid, &self.runtime.cwd)?;
-        state.last_node = Some(leaf_id);
-        let created = self
-            .runtime
-            .storage
-            .get_thread(&tid)
-            .map_err(storage_err)?
-            .ok_or_else(|| EngineError::Storage("created Main thread missing".to_string()))?;
-        Ok(thread_to_summary(&created, true))
+        self.ensure_main_thread_profile_impl().await
     }
 
     pub(super) async fn fork_thread_with_title_impl(
@@ -332,7 +264,11 @@ impl InProcessEngine {
                     }
                 }
                 None => {
-                    if let Some(first) = existing_threads.first() {
+                    if let Some(first) = existing_threads
+                        .iter()
+                        .find(|t| t.kind == ThreadKind::Agent)
+                        .or_else(|| existing_threads.iter().find(|t| t.kind != ThreadKind::Group))
+                    {
                         if first.kind != ThreadKind::Agent {
                             return Err(EngineError::InvalidParams(format!(
                                 "cannot fork an agent branch from a {} thread",
@@ -360,16 +296,24 @@ impl InProcessEngine {
         };
 
         let explicit_custom = normalize_custom_name(title);
-        let default_title = if existing_threads.is_empty() {
+        let non_group_count = existing_threads
+            .iter()
+            .filter(|t| t.kind != ThreadKind::Group)
+            .count();
+        let default_title = if non_group_count == 0 {
             "Branch".to_string()
         } else {
-            format!("Branch {}", existing_threads.len() + 1)
+            format!("Branch {}", non_group_count + 1)
         };
         let workspace_root = self
             .runtime
             .resolve_fork_workspace_root(source_thread.as_ref(), parent_cwd.as_deref());
+        let profile_id = source_thread
+            .as_ref()
+            .map(|t| self.runtime.resolve_thread_profile_id(t))
+            .unwrap_or_else(|| self.runtime.default_profile_name());
 
-        let created = self.runtime.insert_new_thread_with_anchor(
+        let created = self.runtime.insert_new_thread_with_anchor_and_profile(
             parent_node_id,
             default_title,
             explicit_custom,
@@ -378,6 +322,7 @@ impl InProcessEngine {
             parent_cwd,
             resolved_provider,
             workspace_root,
+            Some(profile_id),
         )?;
 
         let turns: Vec<HydratedTurn> = self
@@ -400,7 +345,7 @@ impl InProcessEngine {
         title: Option<&str>,
         cwd: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
-        self.create_agent_thread_impl(title, cwd, None, None).await
+        self.create_root_with_profile_impl(title, cwd, None).await
     }
 
     pub(super) async fn create_agent_thread_impl(
@@ -410,30 +355,32 @@ impl InProcessEngine {
         parent_thread_id: Option<&str>,
         agent_provider: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
-        let parent_thread = match parent_thread_id.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(raw) => {
-                let pid: ThreadId = parse_typed_id(raw)
-                    .ok_or_else(|| EngineError::NotFound(format!("parent thread {raw}")))?;
-                let thread = self
-                    .runtime
-                    .storage
-                    .get_thread(&pid)
-                    .map_err(storage_err)?
-                    .ok_or_else(|| EngineError::NotFound(format!("parent thread {raw}")))?;
-                if thread.kind == ThreadKind::Terminal {
-                    return Err(EngineError::InvalidParams(
-                        "cannot create an agent thread under a terminal thread".to_string(),
-                    ));
-                }
-                Some(thread)
-            }
-            None => None,
+        let Some(parent_raw) = parent_thread_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self
+                .create_root_with_profile_and_provider_impl(title, cwd, None, agent_provider)
+                .await;
         };
+        let pid: ThreadId = parse_typed_id(parent_raw)
+            .ok_or_else(|| EngineError::NotFound(format!("parent thread {parent_raw}")))?;
+        let parent_thread = self
+            .runtime
+            .storage
+            .get_thread(&pid)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::NotFound(format!("parent thread {parent_raw}")))?;
+        if parent_thread.kind == ThreadKind::Terminal {
+            return Err(EngineError::InvalidParams(
+                "cannot create an agent thread under a terminal thread".to_string(),
+            ));
+        }
 
-        let resolved_provider = match agent_provider.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(raw) => Some(self.runtime.require_available_provider(raw)?.id.clone()),
-            None => self.runtime.effective_available_default_provider_id(),
-        };
+        let parent_profile_id = self.runtime.resolve_thread_profile_id(&parent_thread);
+        let profile_cfg = self
+            .runtime
+            .resolve_profile_config_or_default(&parent_profile_id);
+        let resolved_provider = self
+            .runtime
+            .resolve_default_provider_for_profile(&profile_cfg, agent_provider)?;
 
         let cwd_was_explicit = cwd.map(str::trim).is_some_and(|s| !s.is_empty());
         let resolved_cwd = match cwd.map(str::trim).filter(|s| !s.is_empty()) {
@@ -456,57 +403,42 @@ impl InProcessEngine {
                 })?;
                 Some(dir_str)
             }
-            None => parent_thread.as_ref().and_then(|p| {
-                p.cwd
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .or_else(|| {
-                        p.workspace_root
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string)
-                    })
-            }),
+            None => parent_thread
+                .cwd
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    parent_thread
+                        .workspace_root
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                }),
         };
         let workspace_root = self.runtime.resolve_agent_thread_workspace_root(
             resolved_cwd.as_deref(),
             cwd_was_explicit,
-            parent_thread.as_ref(),
+            Some(&parent_thread),
         );
 
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let explicit_custom = normalize_custom_name(title);
         let meta_before = self.runtime.compute_thread_metadata()?;
-        let default_title = if parent_thread.is_none() {
-            let mut n = meta_before
-                .iter()
-                .filter(|m| m.parent_thread_id.is_none())
-                .count()
-                + 1;
-            while existing_threads
-                .iter()
-                .any(|t| t.title == format!("Root {n}"))
-            {
-                n += 1;
-            }
-            format!("Root {n}")
-        } else {
-            let mut n = meta_before
-                .iter()
-                .filter(|m| m.parent_thread_id.is_some())
-                .count()
-                + 1;
-            while existing_threads
-                .iter()
-                .any(|t| t.title == format!("Agent {n}"))
-            {
-                n += 1;
-            }
-            format!("Agent {n}")
-        };
+        let mut n = meta_before
+            .iter()
+            .filter(|m| m.parent_thread_id.is_some())
+            .count()
+            + 1;
+        while existing_threads
+            .iter()
+            .any(|t| t.title == format!("Agent {n}"))
+        {
+            n += 1;
+        }
+        let default_title = format!("Agent {n}");
 
         let root_node = ConversationNode::new_root(AuthorRole::System, "");
         self.runtime
@@ -514,15 +446,16 @@ impl InProcessEngine {
             .insert_node(&root_node)
             .map_err(storage_err)?;
 
-        let created = self.runtime.insert_new_thread_with_anchor(
+        let created = self.runtime.insert_new_thread_with_anchor_and_profile(
             root_node.id,
             default_title,
             explicit_custom,
-            parent_thread.as_ref().map(|p| p.id),
+            Some(parent_thread.id),
             ThreadKind::Agent,
             resolved_cwd,
             resolved_provider,
             workspace_root,
+            Some(parent_profile_id),
         )?;
         {
             let mut state = self.runtime.lock()?;
@@ -605,7 +538,17 @@ impl InProcessEngine {
         let workspace_root = self
             .runtime
             .resolve_group_workspace_root(parent_id, resolved_cwd.as_deref());
-        let created = self.runtime.insert_new_thread_with_anchor(
+        let profile_id = match parent_id {
+            Some(pid) => self
+                .runtime
+                .storage
+                .get_thread(&pid)
+                .map_err(storage_err)?
+                .map(|t| self.runtime.resolve_thread_profile_id(&t))
+                .unwrap_or_else(|| self.runtime.default_profile_name()),
+            None => self.runtime.default_profile_name(),
+        };
+        let created = self.runtime.insert_new_thread_with_anchor_and_profile(
             root_node.id,
             format!("Group {n}"),
             explicit_custom,
@@ -614,6 +557,7 @@ impl InProcessEngine {
             None,
             None,
             workspace_root,
+            Some(profile_id),
         )?;
         self.runtime
             .emit_thread_created_with_turns(&created, false, Vec::new())
@@ -694,7 +638,12 @@ impl InProcessEngine {
 
     pub(super) async fn get_transcript_impl(&self) -> Result<Vec<TranscriptEntry>, EngineError> {
         let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        if let Some(first) = threads.first() {
+        if let Some(first) = threads
+            .iter()
+            .find(|t| t.kind == ThreadKind::Agent)
+            .or_else(|| threads.iter().find(|t| t.kind != ThreadKind::Group))
+            .or_else(|| threads.first())
+        {
             return self.runtime.load_thread_turns(first);
         }
         let nodes = self.runtime.storage.list_nodes().map_err(storage_err)?;
@@ -879,118 +828,6 @@ impl InProcessEngine {
     }
 
     pub(super) async fn delete_thread_impl(&self, thread_id: &str) -> Result<String, EngineError> {
-        let tid: ThreadId = parse_typed_id(thread_id)
-            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        let initial_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        if !initial_threads.iter().any(|t| t.id == tid) {
-            return Err(EngineError::NotFound(format!("thread {thread_id}")));
-        }
-        if initial_threads.len() <= 1 {
-            return Err(EngineError::InvalidParams(
-                "cannot delete the only thread".to_string(),
-            ));
-        }
-
-        let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
-        let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        let deleted_thread = threads
-            .iter()
-            .find(|t| t.id == tid)
-            .cloned()
-            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        if threads.len() <= 1 {
-            return Err(EngineError::InvalidParams(
-                "cannot delete the only thread".to_string(),
-            ));
-        }
-
-        let meta_before = self.runtime.compute_thread_metadata()?;
-        let parent_thread_id = meta_before
-            .into_iter()
-            .find(|m| m.thread_id == thread_id)
-            .and_then(|m| m.parent_thread_id);
-
-        let removed_pty = self
-            .runtime
-            .active_pty_sessions
-            .lock()
-            .ok()
-            .and_then(|mut map| map.remove(thread_id));
-        if let Ok(mut pending) = self.runtime.pending_pty_sizes.lock() {
-            pending.remove(thread_id);
-        }
-        if let Ok(mut exited) = self.runtime.pty_exited_threads.lock() {
-            exited.remove(thread_id);
-        }
-        if let Some(pty_session) = removed_pty {
-            let _ = tokio::task::spawn_blocking(move || drop(pty_session)).await;
-        }
-
-        let removed_session = {
-            let mut state = self.runtime.lock()?;
-            state.pending_thread_config.remove(thread_id);
-            let removed = state
-                .active_acp_sessions
-                .remove(thread_id)
-                .map(|s| (s.session_id.clone(), s.driver_gen, s.provider_id.clone()));
-            let removed_sid = removed.as_ref().map(|(sid, _, _)| sid.as_str());
-            EngineRuntime::prune_pending_permissions_locked(
-                &mut state,
-                Some(thread_id),
-                removed_sid,
-            );
-            removed
-        };
-        self.runtime.clear_thread_from_all_observers(thread_id);
-
-        if let Some((session_id, driver_gen, provider_id)) = removed_session {
-            if let Some(provider) = self.runtime.providers.get(&provider_id) {
-                provider
-                    .close_session_if_running(&session_id, driver_gen)
-                    .await;
-            }
-        }
-
-        let reparent_target = deleted_thread
-            .parent_thread_id
-            .as_ref()
-            .filter(|pid| **pid != tid && threads.iter().any(|t| t.id == **pid));
-        self.runtime
-            .storage
-            .reparent_child_threads(&tid, reparent_target)
-            .map_err(storage_err)?;
-        self.runtime
-            .storage
-            .delete_thread(&tid)
-            .map_err(storage_err)?;
-        let remaining = self.runtime.storage.list_threads().map_err(storage_err)?;
-        if let Ok(mut state) = self.runtime.lock() {
-            state.thread_turn_locks.remove(thread_id);
-            state.last_node = remaining.first().map(|t| t.active_leaf_id);
-        }
-
-        let next_active_thread_id = parent_thread_id
-            .filter(|pid| {
-                remaining
-                    .iter()
-                    .any(|t| t.id.0.to_string() == *pid && t.kind != ThreadKind::Group)
-            })
-            .or_else(|| {
-                remaining
-                    .iter()
-                    .find(|t| t.kind != ThreadKind::Group)
-                    .map(|t| t.id.0.to_string())
-            })
-            .or_else(|| remaining.first().map(|t| t.id.0.to_string()))
-            .unwrap_or_default();
-
-        let meta_after = self.runtime.compute_thread_metadata()?;
-        self.runtime.emit_tui(EngineStreamEvent::ThreadDeleted {
-            thread_id: thread_id.to_string(),
-            next_active_thread_id: next_active_thread_id.clone(),
-        });
-        self.runtime
-            .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta: meta_after });
-        Ok(next_active_thread_id)
+        self.delete_thread_profile_aware_impl(thread_id).await
     }
 }

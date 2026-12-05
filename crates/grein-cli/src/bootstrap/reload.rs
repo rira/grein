@@ -610,6 +610,7 @@ mod tests {
             initial_mode: InitialSessionMode::Agent,
             standalone: false,
             sandbox: false,
+            profile_name: None,
         };
 
         std::fs::create_dir_all(default_sock.parent().unwrap()).expect("mkdir run");

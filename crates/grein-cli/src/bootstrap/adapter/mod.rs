@@ -1,3 +1,4 @@
+mod profiles;
 mod providers;
 mod session_ops;
 mod tui_to_engine;

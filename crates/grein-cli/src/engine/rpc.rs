@@ -59,8 +59,20 @@ async fn focus_workspace_route(
             path.display()
         )));
     }
+    let profile_id = optional_str(params, "profile_id")?;
     let tid = match optional_str(params, "kind")? {
-        None => engine.focus_or_create_workspace_root(path).await?,
+        None => match profile_id {
+            Some(_) => {
+                engine
+                    .focus_or_create_workspace_for_mode_and_profile(
+                        path,
+                        ThreadKind::Agent,
+                        profile_id,
+                    )
+                    .await?
+            }
+            None => engine.focus_or_create_workspace_root(path).await?,
+        },
         Some(raw_kind) => {
             let kind = match raw_kind.trim().to_ascii_lowercase().as_str() {
                 "agent" => ThreadKind::Agent,
@@ -71,7 +83,14 @@ async fn focus_workspace_route(
                     )));
                 }
             };
-            engine.focus_or_create_workspace_for_mode(path, kind).await?
+            match profile_id {
+                Some(_) => {
+                    engine
+                        .focus_or_create_workspace_for_mode_and_profile(path, kind, profile_id)
+                        .await?
+                }
+                None => engine.focus_or_create_workspace_for_mode(path, kind).await?,
+            }
         }
     };
     Ok(json!({ "thread_id": tid }))
@@ -181,15 +200,30 @@ async fn route(
             let cwd = optional_str(params, "cwd")?;
             let parent_thread_id = optional_str(params, "parent_thread_id")?;
             let provider = optional_provider(params)?;
-            if parent_thread_id.is_some() || provider.is_some() {
+            let profile_id = optional_str(params, "profile_id")?;
+            if parent_thread_id.is_some() || (provider.is_some() && profile_id.is_none()) {
                 to_json(
                     &engine
                         .create_agent_thread(title, cwd, parent_thread_id, provider)
                         .await?,
                 )?
+            } else if profile_id.is_some() {
+                to_json(
+                    &engine
+                        .create_root_with_profile(title, cwd, profile_id)
+                        .await?,
+                )?
             } else {
                 to_json(&engine.create_root_thread_in_cwd(title, cwd).await?)?
             }
+        }
+        "profiles.list" | "session.list_profiles" => to_json(&engine.list_profiles().await?)?,
+        "profiles.set_default" | "session.set_default_profile" => {
+            let name = optional_str_alias(params, "name", "profile_id")?.ok_or_else(|| {
+                EngineError::InvalidParams("missing string param `name`".to_string())
+            })?;
+            engine.set_default_profile(name).await?;
+            json!({"ok": true})
         }
         "session.create_group" | "create_group" => {
             let title = optional_str(params, "title")?;

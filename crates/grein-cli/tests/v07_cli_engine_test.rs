@@ -703,11 +703,37 @@ async fn test_thread_kind_group_lifecycle_guards_rpc_and_hydration() {
     );
     assert_eq!(hydrated.active_thread_id, child_agent.thread_id);
 
-    // 6. Deleting Group reparents children cleanly and returns non-group next_active_thread_id
+    // 6. Deleting a root Group when another root exists returns non-group next_active_thread_id;
+    // deleting a nested Group reparents its children cleanly.
+    let nested_group = engine
+        .create_group(Some("Nested Group"), Some(&group.thread_id))
+        .await
+        .expect("nested group");
+    let nested_child = engine
+        .create_agent_thread(Some("Nested Worker"), None, Some(&nested_group.thread_id), None)
+        .await
+        .expect("nested child");
+    let next_nested = engine
+        .delete_thread(&nested_group.thread_id)
+        .await
+        .expect("delete nested group");
+    assert_ne!(next_nested, rpc_group_id);
+    let reparented_meta = engine.thread_metadata().await.expect("meta after nested delete");
+    let reparented_child = reparented_meta
+        .iter()
+        .find(|m| m.thread_id == nested_child.thread_id)
+        .expect("nested child remains");
+    assert_eq!(
+        reparented_child.parent_thread_id.as_deref(),
+        Some(group.thread_id.as_str())
+    );
+
+    let other_root = engine.create_root_thread(None).await.expect("other root");
     let next_id = engine
         .delete_thread(&group.thread_id)
         .await
         .expect("delete group");
+    assert_eq!(next_id, other_root.thread_id);
     assert_ne!(next_id, rpc_group_id);
     assert_ne!(next_id, sock_group.thread_id);
 
@@ -737,9 +763,17 @@ async fn test_claude_task_tracker_description_usage_and_git_remote_cache() {
     // 1. Cached git_remote & root cwd == None preserved
     let meta1 = engine.thread_metadata().await.expect("meta1");
     let meta2 = engine.thread_metadata().await.expect("meta2");
-    assert_eq!(meta1[0].git_remote.as_deref(), Some("acme/grein"));
-    assert_eq!(meta1[0].cwd, None);
-    assert_eq!(meta2[0].git_remote.as_deref(), Some("acme/grein"));
+    let main_meta1 = meta1
+        .iter()
+        .find(|m| m.thread_id == main.thread_id)
+        .expect("main meta1");
+    let main_meta2 = meta2
+        .iter()
+        .find(|m| m.thread_id == main.thread_id)
+        .expect("main meta2");
+    assert_eq!(main_meta1.git_remote.as_deref(), Some("acme/grein"));
+    assert_eq!(main_meta1.cwd, None);
+    assert_eq!(main_meta2.git_remote.as_deref(), Some("acme/grein"));
     assert_eq!(
         git_inspector.remote_calls.load(Ordering::SeqCst),
         1,

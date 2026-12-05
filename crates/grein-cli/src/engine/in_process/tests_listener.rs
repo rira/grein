@@ -608,6 +608,7 @@ fn make_pending_permission(
         session_id: session_id.to_string(),
         thread_id: thread_id.to_string(),
         request: ToolInvocationRequest::new("run_cmd", json!({})),
+        policy_gate: None,
     }
 }
 

@@ -1320,12 +1320,12 @@ async fn test_reset_thread_session_legacy_root_with_sibling_and_fork_resets_to_z
         2
     );
 
-    // Create a sibling shell/terminal thread so all_threads.len() == 2
+    // Create a sibling shell/terminal thread under the ProfileRoot + Main hierarchy
     let shell = engine
         .create_terminal(Some(&main.thread_id), Some("Sibling Shell"), None, 24, 80)
         .await
         .expect("create sibling terminal");
-    assert_eq!(engine.list_threads().await.expect("list_threads").len(), 2);
+    assert_eq!(engine.list_threads().await.expect("list_threads").len(), 3);
 
     // Resetting legacy main thread with sibling thread present must NOT leak the first turn!
     engine
@@ -1342,7 +1342,7 @@ async fn test_reset_thread_session_legacy_root_with_sibling_and_fork_resets_to_z
         "reset must clear all turns including legacy first turn, got: {after_reset:?}"
     );
     let metas = engine.thread_metadata().await.expect("metadata after reset");
-    assert_eq!(metas.len(), 2);
+    assert_eq!(metas.len(), 3);
     assert!(metas
         .iter()
         .any(|m| m.thread_id == shell.thread_id && m.parent_thread_id.as_deref() == Some(&main.thread_id)));

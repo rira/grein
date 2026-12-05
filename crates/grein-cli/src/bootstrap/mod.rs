@@ -1,6 +1,7 @@
 pub mod adapter;
 pub mod plugins;
 pub mod policy;
+pub mod profile_runtime;
 pub mod registry;
 pub mod reload;
 
@@ -49,6 +50,7 @@ pub struct BootstrapConfig {
     pub initial_mode: InitialSessionMode,
     pub standalone: bool,
     pub sandbox: bool,
+    pub profile_name: Option<String>,
 }
 
 impl BootstrapConfig {
@@ -71,6 +73,7 @@ impl BootstrapConfig {
             initial_mode,
             standalone: false,
             sandbox: false,
+            profile_name: None,
         }
     }
 
@@ -248,6 +251,8 @@ pub fn build_engine_dependencies_with_prefs(
         acp_config,
         providers,
         prefs: Some(prefs),
+        container_runtime: Some(Arc::new(grein_workspace::PodmanCliRuntime::new())),
+        profile_name: config.profile_name.clone(),
     }
 }
 
@@ -376,6 +381,8 @@ pub fn build_headless_deps(
                 acp_config: None,
                 providers: Vec::new(),
                 prefs: None,
+                container_runtime: None,
+                profile_name: None,
             };
             let engine = InProcessEngine::with_dependencies(deps)?;
             Ok(Arc::new(engine) as Arc<dyn ThreadUseCasePort>)
@@ -466,7 +473,12 @@ where
             .map(|threads| !threads.is_empty())
             .unwrap_or(false)
     {
-        ThreadUseCasePort::focus_or_create_workspace_for_mode(&*engine, &config.cwd, target_kind)
+        ThreadUseCasePort::focus_or_create_workspace_for_mode_and_profile(
+            &*engine,
+            &config.cwd,
+            target_kind,
+            config.profile_name.as_deref(),
+        )
             .await
             .ok()
             .map(|tid| tid.0.to_string())
@@ -584,6 +596,7 @@ mod tests {
             initial_mode: InitialSessionMode::Terminal,
             standalone: false,
             sandbox: false,
+            profile_name: None,
         };
 
         let registry = build_registry(&config).expect("build_registry");
@@ -612,7 +625,7 @@ mod tests {
         )
         .await
         .expect("threads");
-        assert_eq!(threads.len(), 1);
+        assert_eq!(threads.len(), 2);
         let status = collect_status_output_with(
             &StatusArgs {
                 json: true,
@@ -622,7 +635,7 @@ mod tests {
             &headless_deps,
         )
         .await;
-        assert_eq!(status.thread_count, 1);
+        assert_eq!(status.thread_count, 2);
 
         let doctor_deps = build_doctor_deps(&config, &registry);
         let report = collect_doctor_report_with(&doctor_deps);
@@ -669,6 +682,7 @@ mod tests {
             initial_mode: InitialSessionMode::Terminal,
             standalone: false,
             sandbox: false,
+            profile_name: None,
         };
 
         assert_eq!(
@@ -804,6 +818,7 @@ printf "EOF\n" > "{}"
             initial_mode: InitialSessionMode::Agent,
             standalone: true,
             sandbox: false,
+            profile_name: None,
         };
         let registry_s = build_registry(&config_standalone).expect("registry standalone");
         registry_s.start_all().await.expect("start_all");
@@ -840,6 +855,7 @@ printf "EOF\n" > "{}"
             initial_mode: InitialSessionMode::Agent,
             standalone: false,
             sandbox: false,
+            profile_name: None,
         };
         let registry_d = Arc::new(build_registry(&config_daemon).expect("registry daemon"));
         registry_d.start_all().await.expect("start_all");

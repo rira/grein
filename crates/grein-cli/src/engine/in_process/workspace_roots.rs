@@ -2,14 +2,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use grein_core::model::{
-    Anchor, AnchorId, AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind,
-    ThreadStatus,
-};
+use grein_core::model::{Thread, ThreadId, ThreadKind};
 use grein_core::port::ServerInfo;
 use serde_json::Value;
 
-use super::super::types::{slugify_anchor, storage_err};
 use super::super::EngineError;
 use super::{EngineRuntime, InProcessEngine};
 
@@ -85,66 +81,6 @@ impl EngineRuntime {
         self.resolve_canonical_workspace_root(path)
             .to_string_lossy()
             .into_owned()
-    }
-
-    pub(super) fn persist_root_workspace_root(
-        &self,
-        tid: ThreadId,
-        dir: &Path,
-    ) -> Result<(), EngineError> {
-        let ws_root = self.resolve_canonical_workspace_root_str(dir);
-        self.storage
-            .set_thread_workspace_root(tid, Some(&ws_root))
-            .map_err(storage_err)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn insert_new_thread_with_anchor(
-        &self,
-        parent_node_id: NodeId,
-        default_title: String,
-        custom_name: Option<String>,
-        parent_thread_id: Option<ThreadId>,
-        kind: ThreadKind,
-        cwd: Option<String>,
-        agent_provider: Option<String>,
-        workspace_root: Option<String>,
-    ) -> Result<Thread, EngineError> {
-        let anchor_title = custom_name.as_deref().unwrap_or(&default_title);
-        let anchor_id = AnchorId::new();
-        let anchor = Anchor {
-            level: 1,
-            title: anchor_title.to_string(),
-            slug: slugify_anchor(anchor_title),
-            line_number: 1,
-        };
-        self.storage
-            .insert_anchor(&anchor_id.0, &anchor)
-            .map_err(storage_err)?;
-
-        let mut thread = Thread::new(
-            ThreadId::new_v7(),
-            parent_node_id,
-            anchor_id,
-            parent_node_id,
-            ThreadStatus::Idle,
-        )
-        .with_kind(kind)
-        .with_title(default_title)
-        .with_custom_name(custom_name);
-        thread.parent_thread_id = parent_thread_id;
-        thread.agent_provider = agent_provider;
-        if let Some(dir) = cwd {
-            thread = thread.with_cwd(dir);
-        }
-        if let Some(ws_root) = workspace_root {
-            thread = thread.with_workspace_root(ws_root);
-        }
-        self.storage.insert_thread(&thread).map_err(storage_err)?;
-        self.storage
-            .get_thread(&thread.id)
-            .map_err(storage_err)?
-            .ok_or_else(|| EngineError::Storage("created thread missing".to_string()))
     }
 
     pub(super) fn resolve_thread_workspace_root(&self, thread: &Thread) -> PathBuf {
@@ -279,7 +215,7 @@ impl EngineRuntime {
         roots
     }
 
-    fn thread_matches_workspace_target(
+    pub(super) fn thread_matches_workspace_target(
         &self,
         thread: &Thread,
         canonical_cwd: &Path,
@@ -320,7 +256,7 @@ pub(super) fn is_noop_prune_message(msg: &str) -> bool {
 }
 
 impl InProcessEngine {
-    fn try_migrate_legacy_for_anchor(&self, anchor: &Path) {
+    pub(super) fn try_migrate_legacy_for_anchor(&self, anchor: &Path) {
         if self
             .runtime
             .allow_legacy_migration
@@ -334,7 +270,8 @@ impl InProcessEngine {
         &self,
         cwd: &Path,
     ) -> Result<ThreadId, EngineError> {
-        self.focus_or_create_workspace_inner(cwd, None).await
+        self.focus_or_create_workspace_profile_impl(cwd, None, None)
+            .await
     }
 
     pub(super) async fn focus_or_create_workspace_for_mode_impl(
@@ -342,114 +279,8 @@ impl InProcessEngine {
         cwd: &Path,
         kind: ThreadKind,
     ) -> Result<ThreadId, EngineError> {
-        self.focus_or_create_workspace_inner(cwd, Some(kind)).await
-    }
-
-    async fn focus_or_create_workspace_inner(
-        &self,
-        cwd: &Path,
-        preferred_kind: Option<ThreadKind>,
-    ) -> Result<ThreadId, EngineError> {
-        if matches!(preferred_kind, Some(ThreadKind::Group)) {
-            return Err(EngineError::InvalidParams(
-                "cannot focus workspace root as a group thread".to_string(),
-            ));
-        }
-        if !cwd.is_dir() {
-            return Err(EngineError::InvalidParams(format!(
-                "workspace cwd does not exist or is not a directory: {}",
-                cwd.display()
-            )));
-        }
-        let canonical_cwd = std::fs::canonicalize(cwd).map_err(|e| {
-            EngineError::InvalidParams(format!(
-                "failed to resolve workspace cwd {}: {e}",
-                cwd.display()
-            ))
-        })?;
-        let canonical_cwd_str = canonical_cwd
-            .to_str()
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| {
-                EngineError::InvalidParams("workspace cwd is not valid UTF-8".to_string())
-            })?;
-
-        let target_root = self.runtime.resolve_canonical_workspace_root(&canonical_cwd);
-        let target_root_str = target_root
-            .to_str()
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| {
-                EngineError::InvalidParams("workspace root is not valid UTF-8".to_string())
-            })?;
-
-        self.try_migrate_legacy_for_anchor(&target_root);
-
-        let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        let find_matching_root = |kind: ThreadKind| {
-            threads.iter().find(|t| {
-                t.parent_thread_id.is_none()
-                    && t.kind == kind
-                    && self
-                        .runtime
-                        .thread_matches_workspace_target(t, &canonical_cwd, &target_root)
-            })
-        };
-        let existing = match preferred_kind {
-            None => find_matching_root(ThreadKind::Agent)
-                .or_else(|| find_matching_root(ThreadKind::Terminal)),
-            Some(ThreadKind::Agent) => find_matching_root(ThreadKind::Agent),
-            Some(ThreadKind::Terminal) => find_matching_root(ThreadKind::Terminal)
-                .or_else(|| find_matching_root(ThreadKind::Agent)),
-            Some(ThreadKind::Group) => None,
-        };
-        if let Some(found) = existing {
-            return Ok(found.id);
-        }
-
-        if preferred_kind == Some(ThreadKind::Terminal) {
-            let created = self
-                .create_terminal_impl(None, None, Some(&canonical_cwd_str), 24, 80)
-                .await?;
-            return super::super::types::parse_typed_id(&created.thread_id).ok_or_else(|| {
-                EngineError::Storage("created terminal thread id invalid".to_string())
-            });
-        }
-
-        let title = target_root
-            .file_name()
-            .or_else(|| canonical_cwd.file_name())
-            .and_then(|n| n.to_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Root")
-            .to_string();
-        let resolved_provider = self.runtime.effective_available_default_provider_id();
-
-        let root_node = ConversationNode::new_root(AuthorRole::System, "");
-        self.runtime
-            .storage
-            .insert_node(&root_node)
-            .map_err(storage_err)?;
-
-        let created = self.runtime.insert_new_thread_with_anchor(
-            root_node.id,
-            title,
-            None,
-            None,
-            ThreadKind::Agent,
-            Some(canonical_cwd_str),
-            resolved_provider,
-            Some(target_root_str),
-        )?;
-        {
-            let mut state = self.runtime.lock()?;
-            state.last_node = Some(root_node.id);
-        }
-
-        let _ = self
-            .runtime
-            .emit_thread_created_with_turns(&created, false, Vec::new())?;
-        Ok(created.id)
+        self.focus_or_create_workspace_profile_impl(cwd, Some(kind), None)
+            .await
     }
 
     pub(super) async fn server_info_impl(&self) -> Result<Option<ServerInfo>, EngineError> {
@@ -912,10 +743,11 @@ mod tests {
             .await
             .expect("focus existing terminal root");
         assert_eq!(focused, term_tid);
+        let all_after_focus = engine.list_threads().await.expect("list_threads");
         assert_eq!(
-            engine.list_threads().await.expect("list_threads").len(),
-            1,
-            "focusing a terminal-only workspace must not inject an unwanted Agent root"
+            all_after_focus.len(),
+            2,
+            "focusing a terminal-only workspace must keep ProfileRoot + Terminal without injecting an unwanted Agent root"
         );
 
         let plain_b = temp.path().join("plain-b");

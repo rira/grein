@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ServerInfo,
-    ThreadMeta, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, ProfileSummary, PtyScreenSnapshot,
+    ServerInfo, ThreadMeta, WorktreeEntry,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -39,6 +39,14 @@ pub trait ThreadUseCasePort: Send + Sync {
         _cwd: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
         self.create_root_thread(title).await
+    }
+    async fn create_root_with_profile(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        _profile_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.create_root_thread_in_cwd(title, cwd).await
     }
     async fn create_agent_thread(
         &self,
@@ -118,6 +126,24 @@ pub trait ThreadUseCasePort: Send + Sync {
         _kind: ThreadKind,
     ) -> Result<ThreadId, EngineError> {
         self.focus_or_create_workspace_root(cwd).await
+    }
+    async fn focus_or_create_workspace_for_mode_and_profile(
+        &self,
+        cwd: &Path,
+        kind: ThreadKind,
+        _profile_id: Option<&str>,
+    ) -> Result<ThreadId, EngineError> {
+        self.focus_or_create_workspace_for_mode(cwd, kind).await
+    }
+    async fn list_profiles(&self) -> Result<Vec<ProfileSummary>, EngineError> {
+        Ok(vec![
+            grein_core::profiles::ProfileConfig::builtin_default().summary(true)
+        ])
+    }
+    async fn set_default_profile(&self, _name: &str) -> Result<(), EngineError> {
+        Err(EngineError::Protocol(
+            "set_default_profile not supported".to_string(),
+        ))
     }
     async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
         Ok(None)
@@ -349,6 +375,16 @@ impl<T: ThreadUseCasePort + ?Sized> ThreadUseCasePort for Arc<T> {
     ) -> Result<ThreadSummary, EngineError> {
         (**self).create_root_thread_in_cwd(title, cwd).await
     }
+    async fn create_root_with_profile(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        (**self)
+            .create_root_with_profile(title, cwd, profile_id)
+            .await
+    }
     async fn create_agent_thread(
         &self,
         title: Option<&str>,
@@ -433,6 +469,22 @@ impl<T: ThreadUseCasePort + ?Sized> ThreadUseCasePort for Arc<T> {
         kind: ThreadKind,
     ) -> Result<ThreadId, EngineError> {
         (**self).focus_or_create_workspace_for_mode(cwd, kind).await
+    }
+    async fn focus_or_create_workspace_for_mode_and_profile(
+        &self,
+        cwd: &Path,
+        kind: ThreadKind,
+        profile_id: Option<&str>,
+    ) -> Result<ThreadId, EngineError> {
+        (**self)
+            .focus_or_create_workspace_for_mode_and_profile(cwd, kind, profile_id)
+            .await
+    }
+    async fn list_profiles(&self) -> Result<Vec<ProfileSummary>, EngineError> {
+        (**self).list_profiles().await
+    }
+    async fn set_default_profile(&self, name: &str) -> Result<(), EngineError> {
+        (**self).set_default_profile(name).await
     }
     async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
         (**self).server_info().await

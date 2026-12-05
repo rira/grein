@@ -176,7 +176,7 @@ async fn test_e2e_hydration_across_restart_streaming_branch_isolation_and_legacy
             .expect("reopen engine");
 
     let hydrated_threads = reopened.list_threads().await.expect("list threads");
-    assert_eq!(hydrated_threads.len(), 3);
+    assert_eq!(hydrated_threads.len(), 4);
     let custom_names: Vec<Option<&str>> = hydrated_threads
         .iter()
         .map(|t| t.custom_name.as_deref())
@@ -443,7 +443,7 @@ async fn test_e2e_unsolicited_subagent_wakeup_persistence_branch_local_and_delet
         }
     }
     assert!(saw_deleted, "expected ThreadDeleted event");
-    assert_eq!(reopened.list_threads().await.expect("threads").len(), 1);
+    assert_eq!(reopened.list_threads().await.expect("threads").len(), 2);
     assert!(
         reopened.delete_thread(&main.thread_id).await.is_err(),
         "deleting sole remaining thread must be refused"
@@ -453,7 +453,7 @@ async fn test_e2e_unsolicited_subagent_wakeup_persistence_branch_local_and_delet
     let reopened_again =
         InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), Some(cfg))
             .expect("reopen after delete");
-    assert_eq!(reopened_again.list_threads().await.expect("threads").len(), 1);
+    assert_eq!(reopened_again.list_threads().await.expect("threads").len(), 2);
 }
 
 #[tokio::test]
@@ -711,7 +711,12 @@ async fn test_e2e_join_landmark_preservation_and_blank_root_context_invariant() 
         .iter()
         .find(|m| m.thread_id == fresh_root.thread_id)
         .expect("fresh_root meta");
-    assert_eq!(fresh_meta.parent_thread_id, None);
+    let fresh_parent = meta
+        .iter()
+        .find(|m| Some(m.thread_id.as_str()) == fresh_meta.parent_thread_id.as_deref())
+        .expect("fresh_root ProfileRoot group");
+    assert_eq!(fresh_parent.kind, grein_core::model::ThreadKind::Group);
+    assert_eq!(fresh_parent.parent_thread_id, None);
     assert_eq!(fresh_meta.inherited_turn_count, 0);
     assert!(!fresh_meta.merged);
 

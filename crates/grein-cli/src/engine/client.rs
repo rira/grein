@@ -1,10 +1,12 @@
 use std::ops::Deref;
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ThreadMeta,
-    WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, ProfileSummary, PtyScreenSnapshot,
+    ServerInfo, ThreadMeta, WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
@@ -101,6 +103,16 @@ impl ThreadUseCasePort for EngineClient {
     ) -> Result<ThreadSummary, EngineError> {
         self.inner.create_root_thread_in_cwd(title, cwd).await
     }
+    async fn create_root_with_profile(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.inner
+            .create_root_with_profile(title, cwd, profile_id)
+            .await
+    }
     async fn create_agent_thread(
         &self,
         title: Option<&str>,
@@ -175,6 +187,35 @@ impl ThreadUseCasePort for EngineClient {
     }
     async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
         self.inner.set_thread_cwd(thread_id, cwd).await
+    }
+    async fn focus_or_create_workspace_root(&self, cwd: &Path) -> Result<ThreadId, EngineError> {
+        self.inner.focus_or_create_workspace_root(cwd).await
+    }
+    async fn focus_or_create_workspace_for_mode(
+        &self,
+        cwd: &Path,
+        kind: ThreadKind,
+    ) -> Result<ThreadId, EngineError> {
+        self.inner.focus_or_create_workspace_for_mode(cwd, kind).await
+    }
+    async fn focus_or_create_workspace_for_mode_and_profile(
+        &self,
+        cwd: &Path,
+        kind: ThreadKind,
+        profile_id: Option<&str>,
+    ) -> Result<ThreadId, EngineError> {
+        self.inner
+            .focus_or_create_workspace_for_mode_and_profile(cwd, kind, profile_id)
+            .await
+    }
+    async fn list_profiles(&self) -> Result<Vec<ProfileSummary>, EngineError> {
+        self.inner.list_profiles().await
+    }
+    async fn set_default_profile(&self, name: &str) -> Result<(), EngineError> {
+        self.inner.set_default_profile(name).await
+    }
+    async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
+        self.inner.server_info().await
     }
 }
 

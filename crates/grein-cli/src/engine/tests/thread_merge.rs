@@ -95,14 +95,14 @@ async fn test_sqlite_hydration_across_reopen_preserves_threads_and_ignores_legac
         InProcessEngine::open_with_config(&db_path, temp.path().to_path_buf(), None)
             .expect("reopen db");
     let threads = reopened.list_threads().await.expect("reopened threads");
-    assert_eq!(threads.len(), 2);
-    assert_eq!(threads[0].thread_id, main.thread_id);
-    assert_eq!(threads[0].title, "Main");
-    assert!(!threads[0].merged);
-    assert_eq!(threads[1].thread_id, forked.thread_id);
-    assert_eq!(threads[1].custom_name.as_deref(), Some("feat-auth"));
-    assert_eq!(threads[1].title, "Branch 2");
-    assert!(threads[1].merged);
+    assert_eq!(threads.len(), 3);
+    assert_eq!(threads[1].thread_id, main.thread_id);
+    assert_eq!(threads[1].title, "Main");
+    assert!(!threads[1].merged);
+    assert_eq!(threads[2].thread_id, forked.thread_id);
+    assert_eq!(threads[2].custom_name.as_deref(), Some("feat-auth"));
+    assert_eq!(threads[2].title, "Branch 2");
+    assert!(threads[2].merged);
 
     let main_turns = reopened
         .get_thread_transcript(&main.thread_id)
@@ -113,7 +113,7 @@ async fn test_sqlite_hydration_across_reopen_preserves_threads_and_ignores_legac
         .any(|t| t.content.contains("[Decision Landmark") && t.content.contains("feat-auth")));
 
     let snap = reopened.snapshot().await.expect("reopened snapshot");
-    assert_eq!(snap.thread_count, 2);
+    assert_eq!(snap.thread_count, 3);
     assert_eq!(snap.node_count, 1);
 }
 
@@ -207,7 +207,7 @@ done
     )));
     assert!(evs.iter().any(|e| matches!(
         e,
-        TuiEngineEvent::ThreadMetadataUpdated { meta } if meta.len() == 1
+        TuiEngineEvent::ThreadMetadataUpdated { meta } if meta.len() == 2
     )));
 
     let frames: Vec<Value> = std::fs::read_to_string(&capture_path)

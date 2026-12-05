@@ -89,7 +89,12 @@ impl InProcessEngine {
             let mut state = self.runtime.lock()?;
             let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
             let target_agent = threads.iter().find(|t| t.kind == ThreadKind::Agent);
-            if let Some(first_thread) = threads.first().filter(|_| target_agent.is_none()) {
+            if let Some(first_thread) = threads
+                .iter()
+                .find(|t| t.kind != ThreadKind::Group)
+                .or_else(|| threads.first())
+                .filter(|_| target_agent.is_none())
+            {
                 return Err(EngineError::InvalidParams(format!(
                     "cannot send agent prompt to a {} thread",
                     first_thread.kind
@@ -241,8 +246,24 @@ impl InProcessEngine {
             return Err(EngineError::Transport(msg));
         };
 
-        let (driver, driver_gen, _) = match provider
-            .ensure_driver(&cfg, &self.runtime.driver_gen_seq)
+        let (driver_scope_key, prepared) = match self
+            .runtime
+            .prepare_profile_spawn_for_thread(&thread, &cfg)
+        {
+            Ok(res) => res,
+            Err(err) => {
+                self.runtime
+                    .mark_thread_error(tid, thread_id, &err.to_string());
+                return Err(err);
+            }
+        };
+
+        let (driver, driver_gen, _, _) = match provider
+            .ensure_driver(
+                &driver_scope_key,
+                &prepared.spawn_config,
+                &self.runtime.driver_gen_seq,
+            )
             .await
         {
             Ok(pair) => pair,
@@ -257,6 +278,7 @@ impl InProcessEngine {
             let mut state = self.runtime.lock()?;
             let stale = state.active_acp_sessions.get(thread_id).is_some_and(|s| {
                 s.provider_id != provider.id
+                    || s.driver_scope_key != driver_scope_key
                     || s.driver_gen != driver_gen
                     || s.cmd_tx.is_closed()
             });
@@ -316,6 +338,8 @@ impl InProcessEngine {
                     .ensure_acp_session_for_thread(
                         &provider,
                         &cfg,
+                        &driver_scope_key,
+                        &prepared,
                         tid,
                         thread_id,
                         user_node_id,
@@ -427,7 +451,12 @@ impl InProcessEngine {
 
         if let Some(Err(err)) = submit_res {
             provider
-                .invalidate_driver_if_dead(&driver, session_handle.driver_gen, &self.runtime.state)
+                .invalidate_driver_if_dead(
+                    &driver_scope_key,
+                    &driver,
+                    session_handle.driver_gen,
+                    &self.runtime.state,
+                )
                 .await;
             let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
             let already_emitted = if session_handle
@@ -456,6 +485,7 @@ impl InProcessEngine {
             Err(_) => {
                 provider
                     .invalidate_driver_if_dead(
+                        &driver_scope_key,
                         &driver,
                         session_handle.driver_gen,
                         &self.runtime.state,
@@ -478,7 +508,12 @@ impl InProcessEngine {
             state.pending_permissions.remove(&decision.request_id)
         };
         if let Some(record) = pending {
-            if let Some(policy) = self.runtime.policy.as_ref() {
+            let policy_gate = record
+                .policy_gate
+                .as_ref()
+                .cloned()
+                .or_else(|| self.runtime.resolve_policy_port_for_thread_str(&record.thread_id));
+            if let Some(policy) = policy_gate.as_ref() {
                 if let Some(recorded) = policy_decision_to_record(&decision) {
                     policy.record_decision(
                         &AcpSessionId::new(&record.session_id),
@@ -504,16 +539,19 @@ impl InProcessEngine {
     pub(super) async fn cancel_turn_impl(&self, thread_id: &str) -> Result<(), EngineError> {
         let session_info = {
             let state = self.runtime.lock()?;
-            state
-                .active_acp_sessions
-                .get(thread_id)
-                .map(|s| (s.session_id.clone(), s.provider_id.clone()))
+            state.active_acp_sessions.get(thread_id).map(|s| {
+                (
+                    s.session_id.clone(),
+                    s.provider_id.clone(),
+                    s.driver_scope_key.clone(),
+                )
+            })
         };
-        let Some((sid, provider_id)) = session_info else {
+        let Some((sid, provider_id, driver_scope_key)) = session_info else {
             return Ok(());
         };
         if let Some(provider) = self.runtime.providers.get(&provider_id) {
-            provider.cancel_session(&sid).await?;
+            provider.cancel_session(&driver_scope_key, &sid).await?;
         }
         Ok(())
     }

@@ -3,8 +3,8 @@ use std::path::Path;
 use async_trait::async_trait;
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ServerInfo,
-    ThreadMeta, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, ProfileSummary, PtyScreenSnapshot,
+    ServerInfo, ThreadMeta, WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
@@ -60,6 +60,16 @@ impl ThreadUseCasePort for InProcessEngine {
         cwd: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
         self.create_root_thread_in_cwd_impl(title, cwd).await
+    }
+
+    async fn create_root_with_profile(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.create_root_with_profile_impl(title, cwd, profile_id)
+            .await
     }
 
     async fn create_agent_thread(
@@ -164,6 +174,24 @@ impl ThreadUseCasePort for InProcessEngine {
         kind: ThreadKind,
     ) -> Result<ThreadId, EngineError> {
         self.focus_or_create_workspace_for_mode_impl(cwd, kind).await
+    }
+
+    async fn focus_or_create_workspace_for_mode_and_profile(
+        &self,
+        cwd: &Path,
+        kind: ThreadKind,
+        profile_id: Option<&str>,
+    ) -> Result<ThreadId, EngineError> {
+        self.focus_or_create_workspace_profile_impl(cwd, Some(kind), profile_id)
+            .await
+    }
+
+    async fn list_profiles(&self) -> Result<Vec<ProfileSummary>, EngineError> {
+        self.list_profiles_impl().await
+    }
+
+    async fn set_default_profile(&self, name: &str) -> Result<(), EngineError> {
+        self.set_default_profile_impl(name).await
     }
 
     async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {

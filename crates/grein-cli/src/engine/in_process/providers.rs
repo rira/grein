@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use grein_acp::{AcpSpawnConfig, AgentDriver, AgentDriverFactory};
+use grein_acp::{AcpMcpCapabilities, AcpSpawnConfig, AgentDriver, AgentDriverFactory};
 use grein_core::model::{Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::{AgentProviderInfo, EngineStreamEvent};
 use tokio::sync::Mutex as AsyncMutex;
@@ -27,7 +27,7 @@ pub(super) struct AcpProviderRuntime {
     pub(super) install_hint: Option<String>,
     pub(super) driver_factory: Arc<dyn AgentDriverFactory>,
     pub(super) subagent_observer: Arc<dyn SubagentObserverPort>,
-    pub(super) acp_driver: AsyncMutex<Option<DriverSlot>>,
+    pub(super) acp_drivers: AsyncMutex<HashMap<String, DriverSlot>>,
 }
 
 impl AcpProviderRuntime {
@@ -44,7 +44,7 @@ impl AcpProviderRuntime {
             install_hint: reg.install_hint,
             driver_factory: reg.driver_factory,
             subagent_observer: reg.subagent_observer,
-            acp_driver: AsyncMutex::new(None),
+            acp_drivers: AsyncMutex::new(HashMap::new()),
         }
     }
 
@@ -80,19 +80,22 @@ impl AcpProviderRuntime {
 
     pub(super) async fn current_driver_if_running(
         &self,
+        scope_key: &str,
         state: &Mutex<EngineState>,
     ) -> Option<(Arc<dyn AgentDriver>, u64)> {
-        let mut guard = self.acp_driver.lock().await;
-        if let Some(slot) = guard.as_ref() {
+        let mut guard = self.acp_drivers.lock().await;
+        if let Some(slot) = guard.get(scope_key) {
             if slot.driver.is_running() {
                 return Some((Arc::clone(&slot.driver), slot.generation));
             }
             let dead_gen = slot.generation;
-            *guard = None;
+            guard.remove(scope_key);
             if let Ok(mut locked) = state.lock() {
-                locked
-                    .active_acp_sessions
-                    .retain(|_, s| !(s.provider_id == self.id && s.driver_gen == dead_gen));
+                locked.active_acp_sessions.retain(|_, s| {
+                    !(s.provider_id == self.id
+                        && s.driver_scope_key == scope_key
+                        && s.driver_gen == dead_gen)
+                });
             }
         }
         None
@@ -100,61 +103,68 @@ impl AcpProviderRuntime {
 
     pub(super) async fn ensure_driver(
         &self,
-        cfg: &AcpBackendConfig,
+        scope_key: &str,
+        spawn_cfg: &AcpSpawnConfig,
         gen_seq: &AtomicU64,
-    ) -> Result<(Arc<dyn AgentDriver>, u64, bool), EngineError> {
-        let mut guard = self.acp_driver.lock().await;
-        if let Some(slot) = guard.as_ref() {
+    ) -> Result<(Arc<dyn AgentDriver>, u64, bool, Option<AcpMcpCapabilities>), EngineError> {
+        let mut guard = self.acp_drivers.lock().await;
+        if let Some(slot) = guard.get(scope_key) {
             if slot.driver.is_running() {
                 return Ok((
                     Arc::clone(&slot.driver),
                     slot.generation,
                     slot.supports_image_prompts,
+                    slot.mcp_capabilities,
                 ));
             }
-            *guard = None;
+            guard.remove(scope_key);
         }
 
-        let mut spawn_cfg = AcpSpawnConfig::new(&cfg.command, cfg.args.clone())
-            .with_cwd(&cfg.cwd)
-            .without_env("CLAUDECODE")
-            .without_env("CLAUDE_CODE_ENTRYPOINT");
-        if let Some(method) = cfg.auth_method.as_deref().filter(|m| !m.is_empty()) {
-            spawn_cfg = spawn_cfg.with_auth_method(method);
-        }
-        let driver = self.driver_factory.spawn(&spawn_cfg).await.map_err(|e| {
-            EngineError::Transport(format!("failed to spawn ACP agent `{}`: {e}", cfg.command))
+        let driver = self.driver_factory.spawn(spawn_cfg).await.map_err(|e| {
+            EngineError::Transport(format!(
+                "failed to spawn ACP agent `{}`: {e}",
+                spawn_cfg.command
+            ))
         })?;
         let init_res = match driver.initialize().await {
             Ok(res) => res,
             Err(e) => {
                 let msg = format_driver_failure("ACP initialize failed", &e, driver.as_ref());
                 let _ = driver.shutdown().await;
-                *guard = None;
                 return Err(EngineError::Transport(msg));
             }
         };
-        if let Some(method) = cfg.auth_method.as_deref().filter(|m| !m.is_empty()) {
+        if let Some(method) = spawn_cfg.auth_method.as_deref().filter(|m| !m.is_empty()) {
             if let Err(e) = driver.authenticate(method).await {
                 let prefix = format!("ACP authenticate ({method}) failed");
                 let msg = format_driver_failure(&prefix, &e, driver.as_ref());
                 let _ = driver.shutdown().await;
-                *guard = None;
                 return Err(EngineError::Transport(msg));
             }
         }
         let generation = gen_seq.fetch_add(1, Ordering::Relaxed);
         let supports_image_prompts = init_res.supports_image_prompts;
-        *guard = Some(DriverSlot {
-            driver: Arc::clone(&driver),
+        let mcp_capabilities = init_res.mcp_capabilities;
+        guard.insert(
+            scope_key.to_string(),
+            DriverSlot {
+                driver: Arc::clone(&driver),
+                generation,
+                supports_image_prompts,
+                mcp_capabilities,
+            },
+        );
+        Ok((
+            driver,
             generation,
             supports_image_prompts,
-        });
-        Ok((driver, generation, supports_image_prompts))
+            mcp_capabilities,
+        ))
     }
 
     pub(super) async fn invalidate_driver_if_dead(
         &self,
+        scope_key: &str,
         driver: &Arc<dyn AgentDriver>,
         generation: u64,
         state: &Mutex<EngineState>,
@@ -162,22 +172,29 @@ impl AcpProviderRuntime {
         if driver.is_running() {
             return;
         }
-        let mut guard = self.acp_driver.lock().await;
-        if guard.as_ref().is_some_and(|s| s.generation == generation) {
-            *guard = None;
+        let mut guard = self.acp_drivers.lock().await;
+        if guard.get(scope_key).is_some_and(|s| s.generation == generation) {
+            guard.remove(scope_key);
         }
         if let Ok(mut locked) = state.lock() {
-            locked
-                .active_acp_sessions
-                .retain(|_, s| !(s.provider_id == self.id && s.driver_gen == generation));
+            locked.active_acp_sessions.retain(|_, s| {
+                !(s.provider_id == self.id
+                    && s.driver_scope_key == scope_key
+                    && s.driver_gen == generation)
+            });
         }
     }
 
-    pub(super) async fn close_session_if_running(&self, session_id: &str, driver_gen: u64) {
+    pub(super) async fn close_session_if_running(
+        &self,
+        scope_key: &str,
+        session_id: &str,
+        driver_gen: u64,
+    ) {
         let driver_opt = {
-            let guard = self.acp_driver.lock().await;
+            let guard = self.acp_drivers.lock().await;
             guard
-                .as_ref()
+                .get(scope_key)
                 .filter(|s| s.generation == driver_gen && s.driver.is_running())
                 .map(|s| Arc::clone(&s.driver))
         };
@@ -190,10 +207,14 @@ impl AcpProviderRuntime {
         }
     }
 
-    pub(super) async fn cancel_session(&self, session_id: &str) -> Result<(), EngineError> {
+    pub(super) async fn cancel_session(
+        &self,
+        scope_key: &str,
+        session_id: &str,
+    ) -> Result<(), EngineError> {
         let driver = {
-            let guard = self.acp_driver.lock().await;
-            guard.as_ref().map(|s| Arc::clone(&s.driver))
+            let guard = self.acp_drivers.lock().await;
+            guard.get(scope_key).map(|s| Arc::clone(&s.driver))
         };
         if let Some(driver) = driver {
             driver
@@ -205,11 +226,11 @@ impl AcpProviderRuntime {
     }
 
     pub(super) async fn shutdown_driver(&self) {
-        let slot = {
-            let mut guard = self.acp_driver.lock().await;
-            guard.take()
+        let slots: Vec<DriverSlot> = {
+            let mut guard = self.acp_drivers.lock().await;
+            guard.drain().map(|(_, s)| s).collect()
         };
-        if let Some(slot) = slot {
+        for slot in slots {
             if slot.driver.is_running() {
                 let _ = slot.driver.shutdown().await;
             }
@@ -432,8 +453,8 @@ impl EngineRuntime {
         let mut live_drivers = Vec::new();
         for id in &self.provider_order {
             if let Some(p) = self.providers.get(id) {
-                if let Ok(mut guard) = p.acp_driver.try_lock() {
-                    if let Some(slot) = guard.take() {
+                if let Ok(mut guard) = p.acp_drivers.try_lock() {
+                    for (_, slot) in guard.drain() {
                         if slot.driver.is_running() {
                             live_drivers.push(slot.driver);
                         }

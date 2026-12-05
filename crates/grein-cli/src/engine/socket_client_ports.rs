@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ThreadMeta,
-    WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, ProfileSummary, PtyScreenSnapshot,
+    ThreadMeta, WorktreeEntry,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -70,7 +70,27 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         title: Option<&str>,
         cwd: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::create_agent_thread(self, title, cwd, None, None).await
+        ThreadUseCasePort::create_root_with_profile(self, title, cwd, None).await
+    }
+
+    async fn create_root_with_profile(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        let mut params = serde_json::Map::new();
+        if let Some(title) = title {
+            params.insert("title".to_string(), json!(title));
+        }
+        if let Some(cwd) = cwd {
+            params.insert("cwd".to_string(), json!(cwd));
+        }
+        if let Some(pid) = profile_id {
+            params.insert("profile_id".to_string(), json!(pid));
+        }
+        self.call_dedicated_typed("session.create_root_thread", Value::Object(params))
+            .await
     }
 
     async fn create_agent_thread(
@@ -236,6 +256,26 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         kind: grein_core::model::ThreadKind,
     ) -> Result<grein_core::model::ThreadId, EngineError> {
         self.focus_workspace_for_mode(cwd, kind).await
+    }
+
+    async fn focus_or_create_workspace_for_mode_and_profile(
+        &self,
+        cwd: &std::path::Path,
+        kind: grein_core::model::ThreadKind,
+        profile_id: Option<&str>,
+    ) -> Result<grein_core::model::ThreadId, EngineError> {
+        self.focus_workspace_for_mode_and_profile(cwd, kind, profile_id)
+            .await
+    }
+
+    async fn list_profiles(&self) -> Result<Vec<ProfileSummary>, EngineError> {
+        self.call_dedicated_typed("profiles.list", json!({})).await
+    }
+
+    async fn set_default_profile(&self, name: &str) -> Result<(), EngineError> {
+        self.call_dedicated("profiles.set_default", json!({"name": name}))
+            .await
+            .map(|_| ())
     }
 
     async fn server_info(

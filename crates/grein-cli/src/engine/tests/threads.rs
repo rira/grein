@@ -30,9 +30,14 @@ async fn test_thread_metadata_inference_branch_local_turns_and_offline_root() {
     assert_eq!(main_turns[0].content, "offline root question");
 
     let meta_initial = engine.thread_metadata().await.expect("meta");
-    assert_eq!(meta_initial.len(), 1);
+    assert_eq!(meta_initial.len(), 2);
+    assert_eq!(meta_initial[0].kind, grein_core::model::ThreadKind::Group);
     assert_eq!(meta_initial[0].parent_thread_id, None);
-    assert_eq!(meta_initial[0].inherited_turn_count, 0);
+    assert_eq!(
+        meta_initial[1].parent_thread_id.as_deref(),
+        Some(meta_initial[0].thread_id.as_str())
+    );
+    assert_eq!(meta_initial[1].inherited_turn_count, 0);
 
     let offline_fork = engine
         .fork_thread_with_title(Some(&main.thread_id), Some("offline-fork"))
@@ -185,7 +190,7 @@ async fn test_thread_metadata_inference_branch_local_turns_and_offline_root() {
     assert_eq!(next_active, root.thread_id);
 
     let meta_after = engine2.thread_metadata().await.expect("meta after");
-    assert_eq!(meta_after.len(), 2);
+    assert_eq!(meta_after.len(), 3);
     let gc_meta_after = meta_after
         .iter()
         .find(|m| m.thread_id == grandchild.thread_id)
@@ -279,10 +284,17 @@ async fn test_empty_branch_fork_lineage_multi_root_rename_and_delete_across_reop
         .find(|m| m.thread_id == root2_child.thread_id)
         .unwrap();
 
-    assert_eq!(m_main.parent_thread_id, None);
+    let main_group_id = m_main
+        .parent_thread_id
+        .clone()
+        .expect("Main must belong to a ProfileRoot group");
+    let root2_group_id = m_root2
+        .parent_thread_id
+        .clone()
+        .expect("Root 2 must belong to a ProfileRoot group");
+    assert_ne!(main_group_id, root2_group_id);
     assert_eq!(m_b5.parent_thread_id.as_deref(), Some(main.thread_id.as_str()));
     assert_eq!(m_b6.parent_thread_id.as_deref(), Some(b5.thread_id.as_str()));
-    assert_eq!(m_root2.parent_thread_id, None);
     assert_eq!(m_root2.inherited_turn_count, 0);
     assert_eq!(
         m_r2c.parent_thread_id.as_deref(),
@@ -301,7 +313,7 @@ async fn test_empty_branch_fork_lineage_multi_root_rename_and_delete_across_reop
         Some(main.thread_id.as_str())
     );
 
-    // Deleting root2 promotes root2_child to root cleanly.
+    // Deleting root2 reparents root2_child directly under its ProfileRoot group cleanly.
     reopened
         .delete_thread(&root2.thread_id)
         .await
@@ -311,18 +323,22 @@ async fn test_empty_branch_fork_lineage_multi_root_rename_and_delete_across_reop
         .iter()
         .find(|m| m.thread_id == root2_child.thread_id)
         .unwrap();
-    assert_eq!(m_r2c_after.parent_thread_id, None);
+    assert_eq!(
+        m_r2c_after.parent_thread_id.as_deref(),
+        Some(root2_group_id.as_str())
+    );
 
-    // Deleting Primary Root does NOT recreate Main and promotes b6 to root.
+    // Deleting Primary Root does NOT recreate Main and promotes b6 directly under its ProfileRoot.
     reopened
         .delete_thread(&main.thread_id)
         .await
         .expect("delete main");
     let remaining = reopened.list_threads().await.expect("remaining");
-    assert_eq!(remaining.len(), 2);
+    assert_eq!(remaining.len(), 4);
     assert!(!remaining.iter().any(|t| t.title == "Main" || t.title == "Primary Root"));
     let meta_final = reopened.thread_metadata().await.expect("meta final");
-    assert!(meta_final.iter().all(|m| m.parent_thread_id.is_none()));
+    let m_b6_final = meta_final.iter().find(|m| m.thread_id == b6.thread_id).unwrap();
+    assert_eq!(m_b6_final.parent_thread_id.as_deref(), Some(main_group_id.as_str()));
 }
 
 #[tokio::test]
@@ -353,8 +369,12 @@ async fn test_legacy_null_parent_thread_id_infers_nesting_under_main_and_other_r
 
     let engine = InProcessEngine::from_storage(storage).expect("engine");
     let meta = engine.thread_metadata().await.expect("meta");
-    assert_eq!(meta.len(), 4);
+    assert_eq!(meta.len(), 5);
 
+    let m_group = meta
+        .iter()
+        .find(|m| m.kind == grein_core::model::ThreadKind::Group && m.parent_thread_id.is_none())
+        .expect("migrated ProfileRoot group");
     let m_main = meta
         .iter()
         .find(|m| m.thread_id == main_tid.0.to_string())
@@ -372,15 +392,21 @@ async fn test_legacy_null_parent_thread_id_infers_nesting_under_main_and_other_r
         .find(|m| m.thread_id == r2_child_tid.0.to_string())
         .unwrap();
 
-    assert_eq!(m_main.parent_thread_id, None);
+    assert_eq!(
+        m_main.parent_thread_id.as_deref(),
+        Some(m_group.thread_id.as_str())
+    );
     assert_eq!(
         m_mc.parent_thread_id.as_deref(),
-        Some(main_tid.0.to_string().as_str())
+        Some(m_group.thread_id.as_str())
     );
-    assert_eq!(m_r2.parent_thread_id, None);
+    assert_eq!(
+        m_r2.parent_thread_id.as_deref(),
+        Some(m_group.thread_id.as_str())
+    );
     assert_eq!(
         m_r2c.parent_thread_id.as_deref(),
-        Some(root2_tid.0.to_string().as_str())
+        Some(m_group.thread_id.as_str())
     );
 }
 
@@ -492,7 +518,7 @@ async fn test_compute_thread_metadata_deduplicates_git_status_per_unique_path() 
         .await
         .expect("thread_metadata");
 
-    assert_eq!(meta.len(), 5);
+    assert_eq!(meta.len(), 6);
     assert_eq!(
         total_calls.load(Ordering::SeqCst),
         2,
