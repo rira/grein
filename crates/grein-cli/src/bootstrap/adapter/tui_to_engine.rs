@@ -11,8 +11,8 @@ use crate::engine::{
 use grein_core::port::outbound::PreferenceRepository;
 use grein_tui::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, HydratedSession, HydratedThread, HydratedTurn,
-    PtyScreenSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot,
-    WorktreeEntry,
+    ProfileSummary, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort,
+    UserPreferencesSnapshot, WorktreeEntry,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -441,19 +441,25 @@ where
         title: Option<&str>,
         cwd: Option<&str>,
     ) -> io::Result<HydratedThread> {
-        let effective_cwd = self.resolve_effective_cwd(cwd);
-        let created = match self
-            .client
-            .create_root_thread_in_cwd(title, effective_cwd.as_deref())
+        self.create_root_with_profile_impl(title, cwd, None).await
+    }
+
+    async fn create_root_with_profile(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> io::Result<HydratedThread> {
+        self.create_root_with_profile_impl(title, cwd, profile_id)
             .await
-        {
-            Ok(created) => created,
-            Err(err) if is_unsupported_engine_error(&err) => {
-                self.client.create_root_thread(title).await.map_err(to_io)?
-            }
-            Err(err) => return Err(to_io(err)),
-        };
-        Ok(self.finish_created_root(created).await)
+    }
+
+    async fn list_profiles(&self) -> io::Result<Vec<ProfileSummary>> {
+        self.list_profiles_impl().await
+    }
+
+    async fn set_default_profile(&self, profile_id: &str) -> io::Result<()> {
+        self.set_default_profile_impl(profile_id).await
     }
 
     async fn create_agent_thread(

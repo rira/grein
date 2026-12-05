@@ -508,6 +508,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
         InitialSessionMode::Terminal
     };
     let mut config = BootstrapConfig::from_env(initial_mode);
+    config.profile_name = cli.profile.clone();
     config.sandbox = cli.sandbox;
     config.standalone = cli.standalone || cli.sandbox;
     let prefs: Arc<dyn PreferenceRepository> = if let Some(ref sb) = _sandbox_guard {

@@ -142,6 +142,7 @@ pub(crate) async fn focus_workspace_root_if_supported(
     client: &UnixSocketEngineClient,
     cwd: &Path,
     kind: ThreadKind,
+    profile_id: Option<&str>,
 ) -> Option<String> {
     let has_threads = client
         .list_threads()
@@ -152,7 +153,7 @@ pub(crate) async fn focus_workspace_root_if_supported(
         return None;
     }
     client
-        .focus_workspace_for_mode(cwd, kind)
+        .focus_workspace_for_mode_and_profile(cwd, kind, profile_id)
         .await
         .ok()
         .map(|tid| tid.0.to_string())
@@ -169,14 +170,15 @@ pub(crate) async fn run_attached_tui_session(
         InitialSessionMode::Agent => ThreadKind::Agent,
         InitialSessionMode::Terminal => ThreadKind::Terminal,
     };
-    let focused_id = if config.initial_mode == InitialSessionMode::Agent {
+    let profile_id = config.profile_name.as_deref();
+    let focused_id = if config.initial_mode == InitialSessionMode::Agent || profile_id.is_some() {
         transport
-            .focus_workspace_for_mode(&config.cwd, target_kind)
+            .focus_workspace_for_mode_and_profile(&config.cwd, target_kind, profile_id)
             .await
             .ok()
             .map(|tid| tid.0.to_string())
     } else {
-        focus_workspace_root_if_supported(&transport, &config.cwd, target_kind).await
+        focus_workspace_root_if_supported(&transport, &config.cwd, target_kind, None).await
     };
 
     let tui_prefs = Arc::clone(&prefs);
