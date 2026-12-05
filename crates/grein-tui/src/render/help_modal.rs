@@ -154,7 +154,7 @@ pub fn fuzzy_match_positions(haystack: &str, query: &str) -> Option<(i32, Vec<us
     Some((best_score, positions))
 }
 
-fn highlight_spans(
+pub(super) fn highlight_spans(
     text: &str,
     matched_positions: &[usize],
     base_style: Style,

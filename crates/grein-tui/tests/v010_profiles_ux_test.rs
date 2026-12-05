@@ -475,26 +475,32 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     assert_eq!(cursor_pos.x, expected_x, "cursor misaligned on:\n{search_row}");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
-    // 'P' in MANAGE opens ProfilePickerModal; 'd' sets default profile; Enter creates root with profile
+    // 'P' in MANAGE opens ProfilePickerModal; 'd' is removed; Enter switches to existing root; 'n' creates new root
     assert!(app.handle_key_event(shift_char('P')));
     assert!(app.profile_picker.is_some());
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let picker_screen = render_screen(&terminal);
     assert!(picker_screen.contains("Select Profile"), "{picker_screen}");
     assert!(picker_screen.contains("prod-rw"), "{picker_screen}");
+    assert!(picker_screen.contains("· open"), "{picker_screen}");
 
-    // Currently selected is prod-rw (since active is a2); press 'd' to set default
+    // 'd' no longer changes default inside ProfilePickerModal
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('d'))));
-    assert_eq!(app.default_profile, "prod-rw");
-    assert_eq!(
-        app.pending_actions.pop_front(),
-        Some(AppAction::SetDefaultProfile("prod-rw".to_string()))
-    );
+    assert_eq!(app.default_profile, "default");
+    assert!(app.pending_actions.is_empty());
 
-    // Move up to prod-ro and press Enter -> CreateRootWithProfile("prod-ro")
+    // Move up to prod-ro and press Enter -> switches to existing root-4 -> a4
     assert!(app.handle_key_event(key(KeyCode::Char('k'))));
     assert!(app.handle_key_event(key(KeyCode::Enter)));
+    assert!(app.profile_picker.is_none());
+    assert!(app.pending_actions.is_empty());
+    assert_eq!(app.active_thread_id(), "a4");
+
+    // Re-open ProfilePickerModal (active is prod-ro, so prod-ro is pre-selected) and press 'n' -> CreateRootWithProfile("prod-ro")
+    app.set_focus(FocusedPane::Tree);
+    assert!(app.handle_key_event(shift_char('P')));
+    assert!(app.handle_key_event(key(KeyCode::Char('n'))));
     assert!(app.profile_picker.is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -503,6 +509,14 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
             cwd: None,
             profile_id: Some("prod-ro".to_string()),
         })
+    );
+
+    // :profile default prod-rw sets default profile via command palette
+    app.execute_sidebar_command("profile default prod-rw");
+    assert_eq!(app.default_profile, "prod-rw");
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SetDefaultProfile("prod-rw".to_string()))
     );
 
     // :profile in sidebar palette and /:profile in Composer open ProfilePickerModal
@@ -670,12 +684,17 @@ async fn test_runner_profile_picker_and_new_profile_root_roundtrip() {
     let _ = key_tx.send(Event::Key(key(KeyCode::Enter)));
     tokio::time::sleep(Duration::from_millis(80)).await;
 
-    // Open ProfilePicker via Ctrl+G then P, select prod-ro (Down), press d to set default
+    // Open ProfilePicker via Ctrl+G then P, select prod-ro (Down), press n to create new root
     let _ = key_tx.send(Event::Key(ctrl('g')));
     let _ = key_tx.send(Event::Key(shift_char('P')));
     let _ = key_tx.send(Event::Key(key(KeyCode::Down)));
-    let _ = key_tx.send(Event::Key(key(KeyCode::Char('d'))));
-    let _ = key_tx.send(Event::Key(key(KeyCode::Esc)));
+    let _ = key_tx.send(Event::Key(key(KeyCode::Char('n'))));
+    // Set default profile via command palette :profile default prod-ro
+    let _ = key_tx.send(Event::Key(key(KeyCode::Char(':'))));
+    for ch in "profile default prod-ro".chars() {
+        let _ = key_tx.send(Event::Key(key(KeyCode::Char(ch))));
+    }
+    let _ = key_tx.send(Event::Key(key(KeyCode::Enter)));
     tokio::time::sleep(Duration::from_millis(80)).await;
 
     drop(key_tx);
@@ -687,11 +706,14 @@ async fn test_runner_profile_picker_and_new_profile_root_roundtrip() {
 
     assert_eq!(
         engine.created_roots.lock().unwrap().as_slice(),
-        &[(
-            None,
-            Some("/tmp/prod".to_string()),
-            Some("prod-rw".to_string())
-        )]
+        &[
+            (
+                None,
+                Some("/tmp/prod".to_string()),
+                Some("prod-rw".to_string())
+            ),
+            (None, None, Some("prod-ro".to_string()))
+        ]
     );
     assert_eq!(
         engine.default_updates.lock().unwrap().as_slice(),

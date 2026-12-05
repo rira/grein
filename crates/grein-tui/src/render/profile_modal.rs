@@ -219,7 +219,12 @@ pub(super) fn render_profile_picker_modal(
                     prof.backend.as_str()
                 };
                 let guard = if prof.prompt_on_enter { " · guard" } else { "" };
-                let right_meta = format!("{backend} · {} mcp{guard}", prof.mcp_count);
+                let open_tag = if state.find_existing_root_for_profile(&prof.name).is_some() {
+                    " · open"
+                } else {
+                    ""
+                };
+                let right_meta = format!("{backend} · {} mcp{open_tag}{guard}", prof.mcp_count);
 
                 let used_w = 2
                     + badge_label.chars().count()
@@ -320,7 +325,7 @@ pub(super) fn render_profile_picker_modal(
 
     if footer_rows == 1 {
         let footer = Line::from(Span::styled(
-            " ↑/↓/j/k Select · Enter New root · d Default · Esc/q Close",
+            " ↑/↓/j/k Select · Enter Switch/New · n New root · Esc/q Close",
             Style::default().fg(theme.muted),
         ));
         f.render_widget(

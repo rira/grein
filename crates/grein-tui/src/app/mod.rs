@@ -1,4 +1,5 @@
 mod agent_picker;
+mod command_registry;
 mod commands;
 mod completion;
 mod editing;
@@ -20,7 +21,10 @@ mod worktrees;
 
 #[allow(unused_imports)]
 pub(crate) use commands::{parse_config_arg, parse_term_cwd};
-pub use palette::palette_command_specs;
+pub use command_registry::{
+    resolve_arg_candidates, resolve_composer_arg_candidates, CommandSpec, COMMAND_SPECS,
+};
+pub use palette::{palette_command_specs, PaletteEntry};
 #[allow(unused_imports)]
 pub(crate) use editing::is_altgr_char;
 pub use editing::{line_end, line_start, next_word_boundary, prev_word_boundary};
@@ -96,6 +100,7 @@ impl App {
             || self.pending_worktree_delete.is_some()
             || self.pending_thread_delete.is_some()
             || self.pending_quit_confirm.is_some()
+            || self.palette_active
             || self.theme_picker.is_some()
             || self.agent_picker.is_some()
             || self.profile_picker.is_some()

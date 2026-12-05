@@ -6,6 +6,7 @@ use crate::engine_port::ProfileSummary;
 use crate::runner::compute_ordered_thread_entries;
 
 use super::types::{App, AppAction, FocusedPane, SidebarView};
+use super::workspace_label::effective_thread_workspace_path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfilePickerModal {
@@ -322,6 +323,88 @@ impl App {
         });
     }
 
+    pub fn find_existing_root_for_profile(&self, profile_name: &str) -> Option<String> {
+        let target = normalize_profile_name(Some(profile_name));
+        let active_ws = (!self.active_thread_id.is_empty())
+            .then(|| {
+                let active_root = self.root_thread_id_for(&self.active_thread_id);
+                effective_thread_workspace_path(self.thread_meta.get(&active_root)).or_else(|| {
+                    effective_thread_workspace_path(self.thread_meta.get(&self.active_thread_id))
+                })
+            })
+            .flatten()
+            .map(str::to_string);
+
+        let ordered = compute_ordered_thread_entries(&self.threads, &self.thread_meta);
+        let depth_zero_ids: Vec<&str> = if ordered.is_empty() {
+            self.threads
+                .iter()
+                .filter(|t| self.is_depth_zero_thread(&t.id))
+                .map(|t| t.id.as_str())
+                .collect()
+        } else {
+            ordered
+                .into_iter()
+                .filter(|e| e.depth == 0)
+                .map(|e| self.threads[e.index].id.as_str())
+                .collect()
+        };
+
+        let mut first_match: Option<String> = None;
+        for id in depth_zero_ids {
+            if self.is_terminal_thread(id) {
+                continue;
+            }
+            if !self
+                .effective_thread_profile(id)
+                .eq_ignore_ascii_case(&target)
+            {
+                continue;
+            }
+            if active_ws.as_deref().is_some_and(|aws| {
+                effective_thread_workspace_path(self.thread_meta.get(id)) == Some(aws)
+            }) {
+                return Some(id.to_string());
+            }
+            if first_match.is_none() {
+                first_match = Some(id.to_string());
+            }
+        }
+        first_match
+    }
+
+    fn validate_profile_arg(&self, raw: &str) -> Result<String, String> {
+        let name = normalize_profile_name(Some(raw));
+        if !self.profiles.is_empty()
+            && !self
+                .profiles
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(format!("Unknown profile '{raw}'"));
+        }
+        Ok(name)
+    }
+
+    fn switch_or_create_profile_root(&mut self, profile_name: &str, cwd_override: Option<String>) {
+        let name = normalize_profile_name(Some(profile_name));
+        if let Some(root_id) = self.find_existing_root_for_profile(&name) {
+            let resolved = self.resolve_activation_target(&root_id);
+            let enter_write = self.focused_pane != FocusedPane::Tree;
+            if self.request_activate_thread(&resolved, enter_write) {
+                self.status_notice = Some(format!("Switched to profile '{name}'"));
+            }
+            return;
+        }
+        self.status_notice = Some(format!("Creating workspace root ({name})..."));
+        self.pending_actions
+            .push_back(AppAction::CreateRootWithProfile {
+                title: None,
+                cwd: cwd_override,
+                profile_id: Some(name),
+            });
+    }
+
     pub(super) fn execute_profile_command(&mut self, rest: &str) {
         let trimmed = rest.trim();
         if trimmed.is_empty() {
@@ -332,36 +415,46 @@ impl App {
         let head = parts.next().unwrap_or("");
         let tail = parts.next().unwrap_or("").trim();
         if head.eq_ignore_ascii_case("default") && !tail.is_empty() {
-            let name = normalize_profile_name(Some(tail));
-            if !self.profiles.is_empty()
-                && !self
-                    .profiles
-                    .iter()
-                    .any(|p| p.name.eq_ignore_ascii_case(&name))
-            {
-                self.status_notice = Some(format!("Unknown profile '{tail}'"));
+            match self.validate_profile_arg(tail) {
+                Ok(name) => self.apply_local_default_profile(&name),
+                Err(msg) => self.status_notice = Some(msg),
+            }
+            return;
+        }
+        if head.eq_ignore_ascii_case("new") {
+            if tail.is_empty() {
+                self.status_notice = Some("Usage: :profile new <name>".to_string());
                 return;
             }
-            self.apply_local_default_profile(&name);
+            match self.validate_profile_arg(tail) {
+                Ok(name) => {
+                    self.status_notice = Some(format!("Creating workspace root ({name})..."));
+                    self.pending_actions
+                        .push_back(AppAction::CreateRootWithProfile {
+                            title: None,
+                            cwd: None,
+                            profile_id: Some(name),
+                        });
+                }
+                Err(msg) => self.status_notice = Some(msg),
+            }
             return;
         }
-        let name = normalize_profile_name(Some(trimmed));
-        if !self.profiles.is_empty()
-            && !self
-                .profiles
-                .iter()
-                .any(|p| p.name.eq_ignore_ascii_case(&name))
-        {
-            self.status_notice = Some(format!("Unknown profile '{trimmed}'"));
+        if head.eq_ignore_ascii_case("switch") {
+            if tail.is_empty() {
+                self.open_profile_picker(None);
+                return;
+            }
+            match self.validate_profile_arg(tail) {
+                Ok(name) => self.switch_or_create_profile_root(&name, None),
+                Err(msg) => self.status_notice = Some(msg),
+            }
             return;
         }
-        self.status_notice = Some(format!("Creating workspace root ({name})..."));
-        self.pending_actions
-            .push_back(AppAction::CreateRootWithProfile {
-                title: None,
-                cwd: None,
-                profile_id: Some(name),
-            });
+        match self.validate_profile_arg(trimmed) {
+            Ok(name) => self.switch_or_create_profile_root(&name, None),
+            Err(msg) => self.status_notice = Some(msg),
+        }
     }
 
     pub(crate) fn apply_local_default_profile(&mut self, name: &str) {
@@ -449,6 +542,17 @@ impl App {
                         .get(picker.selected_idx)
                         .or_else(|| picker.profiles.first())
                     {
+                        self.switch_or_create_profile_root(&profile.name, picker.cwd_override);
+                    }
+                }
+            }
+            (KeyCode::Char('n' | 'N'), _) if no_ctrl_alt => {
+                if let Some(picker) = self.profile_picker.take() {
+                    if let Some(profile) = picker
+                        .profiles
+                        .get(picker.selected_idx)
+                        .or_else(|| picker.profiles.first())
+                    {
                         self.status_notice =
                             Some(format!("Creating workspace root ({})...", profile.name));
                         self.pending_actions
@@ -458,17 +562,6 @@ impl App {
                                 profile_id: Some(profile.name.clone()),
                             });
                     }
-                }
-            }
-            (KeyCode::Char('d' | 'D'), _) if no_ctrl_alt => {
-                let selected_name = self.profile_picker.as_ref().and_then(|p| {
-                    p.profiles
-                        .get(p.selected_idx)
-                        .or_else(|| p.profiles.first())
-                        .map(|prof| prof.name.clone())
-                });
-                if let Some(name) = selected_name {
-                    self.apply_local_default_profile(&name);
                 }
             }
             (KeyCode::Esc | KeyCode::Char('q' | 'Q'), _) if no_ctrl_alt => {

@@ -24,6 +24,7 @@ fn default_ctx() -> AutocompleteContext {
             "/fork".into(),
             "/exit".into(),
         ],
+        command_arg_candidates: Vec::new(),
         workspace_files: vec![
             "crates/grein-tui/src/lib.rs".into(),
             "crates/grein-tui/src/app/mod.rs".into(),
@@ -367,4 +368,36 @@ fn dictionary_invariants_and_required_vocabulary() {
     ] {
         assert!(seen.contains(required), "missing required word: {required}");
     }
+}
+
+#[test]
+fn colon_command_arg_completion_matches_prefix_without_fallback() {
+    let ctx = AutocompleteContext {
+        command_arg_candidates: vec![
+            "default".into(),
+            "switch".into(),
+            "new".into(),
+            "prod-ro".into(),
+            "prod-rw".into(),
+        ],
+        workspace_files: vec!["default_mod.rs".into(), "zeta.rs".into()],
+        history_words: vec!["desktop".into()],
+        ..Default::default()
+    };
+
+    assert_eq!(compute_completions("/:profile ", 10, &ctx), None);
+
+    let one_char = compute_completions("/:profile d", 11, &ctx).expect("1-char arg match");
+    assert_eq!(one_char.prefix, "d");
+    assert_eq!(one_char.matches.len(), 1);
+    assert_eq!(one_char.matches[0].full_text, "default");
+    assert_eq!(one_char.matches[0].insert_suffix, "efault");
+
+    let ci_match = compute_completions("/:profile P", 11, &ctx).expect("case-insensitive arg match");
+    assert_eq!(ci_match.matches[0].full_text, "prod-ro");
+    assert_eq!(ci_match.matches[1].full_text, "prod-rw");
+
+    // No workspace/dictionary/history fallback when no arg candidate matches
+    assert_eq!(compute_completions("/:profile z", 11, &ctx), None);
+    assert_eq!(compute_completions("/:profile imp", 13, &ctx), None);
 }

@@ -328,6 +328,21 @@ impl App {
                 }
             }
         }
+        if self.palette_active
+            && self.pending_permission.is_none()
+            && self.pending_profile_enter.is_none()
+            && self.pending_worktree_delete.is_none()
+            && self.pending_thread_delete.is_none()
+            && self.pending_quit_confirm.is_none()
+        {
+            let single_line: String = text.chars().filter(|&c| c != '\r' && c != '\n').collect();
+            let pos = clamp_char_boundary(&self.palette_input, self.palette_cursor);
+            self.palette_input.insert_str(pos, &single_line);
+            self.palette_cursor = pos + single_line.len();
+            self.palette_match_idx = 0;
+            self.sync_focus_out();
+            return true;
+        }
         if self.has_active_modal() {
             return false;
         }
@@ -355,14 +370,6 @@ impl App {
                 let pos = clamp_char_boundary(&prompt.buffer, prompt.cursor);
                 prompt.buffer.insert_str(pos, &single_line);
                 prompt.cursor = pos + single_line.len();
-                self.sync_focus_out();
-                return true;
-            }
-            if self.palette_active {
-                let pos = clamp_char_boundary(&self.palette_input, self.palette_cursor);
-                self.palette_input.insert_str(pos, &single_line);
-                self.palette_cursor = pos + single_line.len();
-                self.palette_match_idx = 0;
                 self.sync_focus_out();
                 return true;
             }

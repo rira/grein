@@ -485,12 +485,6 @@ impl App {
                 self.sync_focus_out();
                 return true;
             }
-            if self.palette_active {
-                self.sidebar_unhidden_by_manage = false;
-                self.handle_key_palette(key);
-                self.sync_focus_out();
-                return true;
-            }
             if self.sidebar_view == SidebarView::Worktrees && self.worktree_filter_active {
                 self.sidebar_unhidden_by_manage = false;
                 match (key.code, ctrl, alt) {

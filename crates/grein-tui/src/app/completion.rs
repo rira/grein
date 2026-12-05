@@ -2,66 +2,22 @@ use crate::autocomplete::{
     compute_completions, extract_history_words, extract_transcript_identifiers, AutocompleteContext,
 };
 
+use super::command_registry::{resolve_composer_arg_candidates, static_grein_command_names};
 use super::editing::clamp_char_boundary;
 use super::types::{App, AppAction, FocusedPane};
-
-const STATIC_GREIN_COMMANDS: &[&str] = &[
-    "theme",
-    "colors",
-    "color",
-    "settings",
-    "setting",
-    "clear",
-    "cd",
-    "agent",
-    "profile",
-    "sidebar",
-    "keymap",
-    "bind",
-    "unbind",
-    "keybinds",
-    "binds",
-    "zoom",
-    "help",
-    "reload",
-    "quit",
-    "q",
-    "exit",
-    "root",
-    "new",
-    "group",
-    "folder",
-    "fork",
-    "branch",
-    "grein",
-    "rename",
-    "join",
-    "merge",
-    "delete",
-    "close",
-    "term",
-    "terminal",
-    "usage",
-    "context",
-    "worktree",
-    "wt",
-    "worktrees",
-    "prune",
-    "autocomplete",
-    "model",
-    "mode",
-    "thinking",
-    "effort",
-    "commands",
-    "copy",
-];
 
 impl App {
     pub(crate) fn build_autocomplete_context(&self) -> AutocompleteContext {
         let mut slash_commands: Vec<String> = Vec::new();
+        let cursor = clamp_char_boundary(&self.input_buffer, self.cursor_position);
+        let before_cursor = &self.input_buffer[..cursor];
         let trimmed_input = self.input_buffer.trim_start();
         if trimmed_input.starts_with("/:") {
-            slash_commands.extend(STATIC_GREIN_COMMANDS.iter().map(|&s| format!("/:{s}")));
+            slash_commands.extend(
+                static_grein_command_names()
+                    .iter()
+                    .map(|&s| format!("/:{s}")),
+            );
         } else {
             slash_commands.push("/clear".to_string());
             if let Some(cmds) = self.thread_commands.get(&self.active_thread_id) {
@@ -130,8 +86,11 @@ impl App {
             .collect();
         let history_words = extract_history_words(&chronological_prompts, 200);
 
+        let command_arg_candidates = resolve_composer_arg_candidates(self, before_cursor);
+
         AutocompleteContext {
             slash_commands,
+            command_arg_candidates,
             workspace_files: self.autocomplete_workspace_files.clone(),
             git_branches,
             transcript_tokens,

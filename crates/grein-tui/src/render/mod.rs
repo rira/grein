@@ -6,6 +6,7 @@ mod group_pane;
 mod help_modal;
 mod layout;
 mod modals;
+mod palette_modal;
 mod panes;
 mod permission_modal;
 mod profile_modal;
@@ -577,6 +578,8 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         render_thread_delete_modal(f, f.area(), pending, theme);
     } else if let Some(ref pending) = state.pending_quit_confirm {
         render_quit_confirm_modal(f, f.area(), pending, theme);
+    } else if state.palette_active {
+        palette_modal::render_palette_modal(f, f.area(), state);
     } else if let Some(ref picker) = state.theme_picker {
         settings_modal_hit_map = render_theme_picker_modal(f, f.area(), picker, state);
     } else if let Some(ref picker) = state.agent_picker {

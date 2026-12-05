@@ -1,7 +1,8 @@
 use super::*;
 use crate::app::{
-    AgentPickerModal, App, ConfigPickerModal, FocusedPane, PendingPermission, PendingQuitConfirm,
-    PendingThreadDelete, PendingWorktreeDelete, ThreadItem,
+    AgentPickerModal, App, ConfigPickerModal, FocusedPane, PendingPermission,
+    PendingProfileEnterConfirm, PendingQuitConfirm, PendingThreadDelete, PendingWorktreeDelete,
+    ThreadItem,
 };
 use crate::theme::{ThemePickerModal, ThemePreset};
 use ratatui::backend::TestBackend;
@@ -99,7 +100,7 @@ fn test_render_writes_max_scroll_renders_popup_and_tree_status() {
 #[test]
 fn all_modals_render_without_panic_on_zero_sized_terminal() {
     type ModalCase = (&'static str, fn(&mut App));
-    let cases: [ModalCase; 8] = [
+    let cases: [ModalCase; 11] = [
         ("pending_permission", |app| {
             app.pending_permission = Some(PendingPermission::simple(
                 "req-1",
@@ -151,6 +152,21 @@ fn all_modals_render_without_panic_on_zero_sized_terminal() {
             app.pending_quit_confirm = Some(PendingQuitConfirm {
                 active_terminals: 1,
                 busy_agents: 1,
+            });
+        }),
+        ("palette_active", |app| {
+            app.open_command_palette("th");
+        }),
+        ("profile_picker", |app| {
+            app.open_profile_picker(None);
+        }),
+        ("pending_profile_enter", |app| {
+            app.pending_profile_enter = Some(PendingProfileEnterConfirm {
+                target_thread_id: "t-2".to_string(),
+                target_profile: "prod-rw".to_string(),
+                badge: "PROD-RW".to_string(),
+                badge_tone: Some("error".to_string()),
+                enter_write: true,
             });
         }),
     ];

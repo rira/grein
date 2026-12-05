@@ -24,6 +24,7 @@ pub struct Suggestion {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AutocompleteContext {
     pub slash_commands: Vec<String>,
+    pub command_arg_candidates: Vec<String>,
     pub workspace_files: Vec<String>,
     pub git_branches: Vec<String>,
     pub transcript_tokens: Vec<String>,
@@ -78,6 +79,48 @@ fn is_worktree_command_args(before_cursor: &str) -> bool {
         || trimmed
             .get(..11)
             .is_some_and(|p| p.eq_ignore_ascii_case("/:worktree "))
+}
+
+fn is_colon_command_arg_pos(before_cursor: &str) -> bool {
+    if before_cursor.contains('\n') || before_cursor.contains('\r') {
+        return false;
+    }
+    let trimmed = before_cursor.trim_start();
+    if !trimmed.starts_with("/:") {
+        return false;
+    }
+    trimmed
+        .split_once(char::is_whitespace)
+        .is_some_and(|(cmd, _)| cmd.len() > 2)
+}
+
+fn add_command_arg_matches(matches: &mut Vec<Suggestion>, prefix: &str, candidates: &[String]) {
+    for cand in candidates {
+        if let Some(rem) = cand.strip_prefix(prefix) {
+            push_unique(
+                matches,
+                Suggestion {
+                    full_text: cand.clone(),
+                    insert_suffix: rem.to_string(),
+                    tier: SuggestionTier::SlashOrWorkspace,
+                    is_full_line: false,
+                },
+            );
+        }
+    }
+    for cand in candidates {
+        if let Some(rem) = strip_prefix_ci(cand, prefix) {
+            push_unique(
+                matches,
+                Suggestion {
+                    full_text: cand.clone(),
+                    insert_suffix: rem.to_string(),
+                    tier: SuggestionTier::SlashOrWorkspace,
+                    is_full_line: false,
+                },
+            );
+        }
+    }
 }
 
 fn strip_prefix_ci<'a>(candidate: &'a str, prefix: &str) -> Option<&'a str> {
@@ -429,6 +472,21 @@ pub fn compute_completions(
     }
 
     let prefix = &input[token_start..cursor];
+    if is_colon_command_arg_pos(&input[..cursor]) {
+        if prefix.is_empty() {
+            return None;
+        }
+        let mut matches = Vec::new();
+        add_command_arg_matches(&mut matches, prefix, &ctx.command_arg_candidates);
+        return (!matches.is_empty()).then(|| ActiveCompletion {
+            token_start,
+            token_end: cursor,
+            prefix: prefix.to_string(),
+            matches,
+            selected_idx: 0,
+        });
+    }
+
     if prefix.is_empty() {
         return None;
     }

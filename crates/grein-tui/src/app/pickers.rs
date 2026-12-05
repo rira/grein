@@ -579,6 +579,13 @@ impl App {
             return true;
         }
 
+        if self.palette_active {
+            self.pending_g_prefix = false;
+            self.handle_key_palette(key);
+            self.sync_focus_out();
+            return true;
+        }
+
         if self.theme_picker.is_some() {
             self.pending_g_prefix = false;
             self.handle_key_theme_picker(key);
