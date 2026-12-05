@@ -51,6 +51,7 @@ impl ThreadUseCasePort for MockPortEngine {
             merged: false,
             status: Default::default(),
             agent_provider: None,
+            profile_id: None,
         })
     }
     async fn fork_thread(
@@ -78,6 +79,7 @@ impl ThreadUseCasePort for MockPortEngine {
             merged: false,
             status: Default::default(),
             agent_provider: None,
+            profile_id: None,
         })
     }
     async fn create_root_thread(&self, title: Option<&str>) -> Result<ThreadSummary, EngineError> {
@@ -90,6 +92,7 @@ impl ThreadUseCasePort for MockPortEngine {
             merged: false,
             status: Default::default(),
             agent_provider: None,
+            profile_id: None,
         })
     }
     async fn rename_thread(
@@ -106,6 +109,7 @@ impl ThreadUseCasePort for MockPortEngine {
             merged: false,
             status: Default::default(),
             agent_provider: None,
+            profile_id: None,
         })
     }
     async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> {
@@ -138,6 +142,7 @@ impl ThreadUseCasePort for MockPortEngine {
             merged: true,
             status: Default::default(),
             agent_provider: None,
+            profile_id: None,
         })
     }
     async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> {
@@ -317,6 +322,10 @@ async fn test_fork_thread_uuid_vs_title_heuristic_and_non_live_events() {
         custom_name: None,
         agent_provider: None,
         workspace_root: None,
+        profile_id: None,
+        profile_badge: None,
+        profile_badge_tone: None,
+        profile_prompt_on_enter: false,
     }];
     let port = EngineClientPort::new(engine);
 
@@ -487,6 +496,10 @@ async fn test_non_live_fallbacks_and_merge_truncation_and_target_resolution() {
         custom_name: None,
         agent_provider: None,
         workspace_root: None,
+        profile_id: None,
+        profile_badge: None,
+        profile_badge_tone: None,
+        profile_prompt_on_enter: false,
     }];
     let port = EngineClientPort::new(engine);
 

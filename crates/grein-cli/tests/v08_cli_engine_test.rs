@@ -83,6 +83,7 @@ impl AgentDriver for V08Driver {
             agent_version: Some("1.0".into()),
             supports_system_prompt_append: true,
             supports_image_prompts: self.supports_images,
+            mcp_capabilities: None,
             auth_method_ids: Vec::new(),
         })
     }

@@ -755,6 +755,8 @@ where
             keybindings: self.prefs.keybindings().map_err(to_io)?,
             ui: self.prefs.ui_prefs().map_err(to_io)?,
             tool_approval_policy: self.prefs.tool_approval_policy().map_err(to_io)?,
+            default_profile: None,
+            profiles: Vec::new(),
         })
     }
 

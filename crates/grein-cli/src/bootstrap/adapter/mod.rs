@@ -21,6 +21,9 @@ use grein_core::prefs::{
     default_prefs_db_path, validate_theme_color_override, ChromeVisibilityPrefs, ImportReport,
     SettingsFormat, SettingsPatch, SettingsSnapshot, UserPrefsStore,
 };
+use grein_core::profiles::{
+    validate_profile_name, ProfileConfig, ProfileSummary, DEFAULT_PROFILE_NAME,
+};
 
 pub use tui_to_engine::{EngineClientPort, InitialSessionMode};
 
@@ -275,6 +278,62 @@ impl PreferenceRepository for LazyPrefsRepository {
     fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> CoreResult<()> {
         if let Some(store) = self.store_for_write()? {
             store.set_bang_shell_rc(rc_path)?;
+        }
+        Ok(())
+    }
+
+    fn list_profiles(&self) -> CoreResult<Vec<ProfileConfig>> {
+        match self.store_if_exists()? {
+            Some(store) => store.list_profiles(),
+            None => Ok(vec![ProfileConfig::builtin_default()]),
+        }
+    }
+
+    fn list_profile_summaries(&self) -> CoreResult<Vec<ProfileSummary>> {
+        match self.store_if_exists()? {
+            Some(store) => store.list_profile_summaries(),
+            None => Ok(vec![ProfileConfig::builtin_default().summary(true)]),
+        }
+    }
+
+    fn get_profile(&self, name: &str) -> CoreResult<Option<ProfileConfig>> {
+        match self.store_if_exists()? {
+            Some(store) => store.get_profile(name),
+            None => {
+                let normalized = validate_profile_name(name)?;
+                if normalized == DEFAULT_PROFILE_NAME {
+                    Ok(Some(ProfileConfig::builtin_default()))
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+    }
+
+    fn upsert_profile(&self, profile: &ProfileConfig) -> CoreResult<()> {
+        if let Some(store) = self.store_for_write()? {
+            store.upsert_profile(profile)?;
+        }
+        Ok(())
+    }
+
+    fn delete_profile(&self, name: &str) -> CoreResult<bool> {
+        match self.store_for_write()? {
+            Some(store) => store.delete_profile(name),
+            None => Ok(false),
+        }
+    }
+
+    fn default_profile(&self) -> CoreResult<String> {
+        match self.store_if_exists()? {
+            Some(store) => store.default_profile(),
+            None => Ok(DEFAULT_PROFILE_NAME.to_string()),
+        }
+    }
+
+    fn set_default_profile(&self, name: &str) -> CoreResult<()> {
+        if let Some(store) = self.store_for_write()? {
+            store.set_default_profile(name)?;
         }
         Ok(())
     }

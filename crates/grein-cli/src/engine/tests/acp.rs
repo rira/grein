@@ -693,6 +693,7 @@ async fn test_ensure_driver_surfaces_stderr_and_exit_code_and_strips_claudecode_
                 agent_version: Some("1.0".into()),
                 supports_system_prompt_append: false,
                 supports_image_prompts: false,
+                mcp_capabilities: None,
                 auth_method_ids: Vec::new(),
             })
         }

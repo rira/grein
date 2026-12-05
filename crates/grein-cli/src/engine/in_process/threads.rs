@@ -170,6 +170,10 @@ impl EngineRuntime {
                 custom_name: normalize_custom_name(thread.custom_name.as_deref()),
                 agent_provider: thread.agent_provider.clone(),
                 workspace_root: thread.workspace_root.clone(),
+                profile_id: thread.profile_id.clone(),
+                profile_badge: None,
+                profile_badge_tone: None,
+                profile_prompt_on_enter: false,
             });
         }
 

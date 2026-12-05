@@ -9,6 +9,7 @@ use grein_core::prefs::{
     ChromeVisibilityPrefs, ImportReport, SettingsFormat, SettingsPatch, SettingsSnapshot,
     UserPrefsStore,
 };
+use grein_core::profiles::{ProfileConfig, ProfileSummary};
 
 /// Ephemeral workspace directory guard for `--sandbox` mode.
 ///
@@ -165,6 +166,34 @@ impl PreferenceRepository for SandboxPreferenceRepository {
 
     fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> CoreResult<()> {
         self.overlay.set_bang_shell_rc(rc_path)
+    }
+
+    fn list_profiles(&self) -> CoreResult<Vec<ProfileConfig>> {
+        self.overlay.list_profiles()
+    }
+
+    fn list_profile_summaries(&self) -> CoreResult<Vec<ProfileSummary>> {
+        self.overlay.list_profile_summaries()
+    }
+
+    fn get_profile(&self, name: &str) -> CoreResult<Option<ProfileConfig>> {
+        self.overlay.get_profile(name)
+    }
+
+    fn upsert_profile(&self, profile: &ProfileConfig) -> CoreResult<()> {
+        self.overlay.upsert_profile(profile)
+    }
+
+    fn delete_profile(&self, name: &str) -> CoreResult<bool> {
+        self.overlay.delete_profile(name)
+    }
+
+    fn default_profile(&self) -> CoreResult<String> {
+        self.overlay.default_profile()
+    }
+
+    fn set_default_profile(&self, name: &str) -> CoreResult<()> {
+        self.overlay.set_default_profile(name)
     }
 
     fn export_snapshot(&self, only_sections: Option<&[String]>) -> CoreResult<SettingsSnapshot> {
