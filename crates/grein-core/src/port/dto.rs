@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use crate::model::{ThreadKind, ThreadStatus};
+pub use crate::profiles::ProfileSummary;
 
 fn default_tool_approval_policy() -> String {
     "safe".to_string()
@@ -16,6 +17,10 @@ pub struct UserPreferencesSnapshot {
     pub ui: BTreeMap<String, String>,
     #[serde(default = "default_tool_approval_policy")]
     pub tool_approval_policy: String,
+    #[serde(default)]
+    pub default_profile: Option<String>,
+    #[serde(default)]
+    pub profiles: Vec<ProfileSummary>,
 }
 
 impl Default for UserPreferencesSnapshot {
@@ -26,6 +31,8 @@ impl Default for UserPreferencesSnapshot {
             keybindings: BTreeMap::new(),
             ui: BTreeMap::new(),
             tool_approval_policy: default_tool_approval_policy(),
+            default_profile: None,
+            profiles: Vec::new(),
         }
     }
 }
@@ -66,6 +73,8 @@ pub struct ThreadSummary {
     pub custom_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
     pub parent_node_id: String,
     #[serde(default)]
     pub active_leaf_id: String,
@@ -178,6 +187,14 @@ pub struct ThreadMeta {
     pub agent_provider: Option<String>,
     #[serde(default)]
     pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub profile_badge: Option<String>,
+    #[serde(default)]
+    pub profile_badge_tone: Option<String>,
+    #[serde(default)]
+    pub profile_prompt_on_enter: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

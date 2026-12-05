@@ -1,4 +1,5 @@
 mod json;
+mod profiles;
 mod store;
 mod toml;
 

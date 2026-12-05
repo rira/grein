@@ -277,6 +277,34 @@ pub fn data_base_dir() -> PathBuf {
     )
 }
 
+pub fn resolve_config_base_from_env(
+    grein_config: Option<&str>,
+    xdg_config: Option<&str>,
+    home: Option<&str>,
+) -> Option<PathBuf> {
+    if let Some(dir) = non_empty_trimmed(grein_config) {
+        return Some(PathBuf::from(dir));
+    }
+    if let Some(xdg) = non_empty_trimmed(xdg_config) {
+        return Some(PathBuf::from(xdg).join("grein"));
+    }
+    if let Some(home) = non_empty_trimmed(home) {
+        return Some(PathBuf::from(home).join(".config").join("grein"));
+    }
+    None
+}
+
+pub fn config_base_dir() -> Option<PathBuf> {
+    let grein_config = std::env::var("GREIN_CONFIG_DIR").ok();
+    let xdg_config = std::env::var("XDG_CONFIG_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    resolve_config_base_from_env(
+        grein_config.as_deref(),
+        xdg_config.as_deref(),
+        home.as_deref(),
+    )
+}
+
 pub fn resolve_cache_base_from_env(
     grein_cache: Option<&str>,
     xdg_cache: Option<&str>,

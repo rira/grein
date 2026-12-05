@@ -12,6 +12,7 @@ use crate::model::{
 use crate::prefs::{
     ChromeVisibilityPrefs, ImportReport, SettingsFormat, SettingsPatch, SettingsSnapshot,
 };
+use crate::profiles::{ProfileConfig, ProfileSummary};
 
 /// Outbound persistence port for session DAG nodes, threads, anchors, and blackboard state.
 pub trait SessionRepository: DagStorage + Send + Sync {
@@ -69,6 +70,13 @@ pub trait SessionRepository: DagStorage + Send + Sync {
         thread_id: &ThreadId,
         provider: Option<&str>,
     ) -> Result<()>;
+    fn update_thread_profile_id(
+        &self,
+        _thread_id: &ThreadId,
+        _profile_id: Option<&str>,
+    ) -> Result<()> {
+        Ok(())
+    }
     fn set_thread_workspace_root(
         &self,
         _thread_id: ThreadId,
@@ -161,6 +169,40 @@ pub trait PreferenceRepository: Send + Sync {
         Ok("safe".to_string())
     }
     fn set_tool_approval_policy(&self, _policy: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn list_profiles(&self) -> Result<Vec<ProfileConfig>> {
+        Ok(vec![ProfileConfig::builtin_default()])
+    }
+    fn list_profile_summaries(&self) -> Result<Vec<ProfileSummary>> {
+        let default_name = self.default_profile()?;
+        Ok(self
+            .list_profiles()?
+            .into_iter()
+            .map(|p| {
+                let is_default = p.name == default_name;
+                p.summary(is_default)
+            })
+            .collect())
+    }
+    fn get_profile(&self, name: &str) -> Result<Option<ProfileConfig>> {
+        if name.trim().eq_ignore_ascii_case("default") {
+            Ok(Some(ProfileConfig::builtin_default()))
+        } else {
+            Ok(None)
+        }
+    }
+    fn upsert_profile(&self, _profile: &ProfileConfig) -> Result<()> {
+        Ok(())
+    }
+    fn delete_profile(&self, _name: &str) -> Result<bool> {
+        Ok(false)
+    }
+    fn default_profile(&self) -> Result<String> {
+        Ok("default".to_string())
+    }
+    fn set_default_profile(&self, _name: &str) -> Result<()> {
         Ok(())
     }
 

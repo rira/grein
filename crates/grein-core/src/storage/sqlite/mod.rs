@@ -123,6 +123,7 @@ impl SqliteStorage {
                 custom_name TEXT,
                 agent_provider TEXT,
                 workspace_root TEXT,
+                profile_id TEXT,
                 FOREIGN KEY (parent_node_id) REFERENCES nodes(id) ON DELETE RESTRICT,
                 FOREIGN KEY (active_leaf_id) REFERENCES nodes(id) ON DELETE RESTRICT
             );
@@ -205,6 +206,10 @@ impl SqliteStorage {
             (
                 "workspace_root",
                 "ALTER TABLE threads ADD COLUMN workspace_root TEXT",
+            ),
+            (
+                "profile_id",
+                "ALTER TABLE threads ADD COLUMN profile_id TEXT",
             ),
         ];
         for (column_name, ddl) in thread_column_migrations {
@@ -363,6 +368,14 @@ impl SessionRepository for SqliteStorage {
         workspace_root: Option<&str>,
     ) -> Result<()> {
         SqliteStorage::set_thread_workspace_root(self, thread_id, workspace_root)
+    }
+
+    fn update_thread_profile_id(
+        &self,
+        thread_id: &ThreadId,
+        profile_id: Option<&str>,
+    ) -> Result<()> {
+        SqliteStorage::update_thread_profile_id(self, thread_id, profile_id)
     }
 
     fn delete_thread(&self, thread_id: &ThreadId) -> Result<bool> {

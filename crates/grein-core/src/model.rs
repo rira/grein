@@ -236,6 +236,8 @@ pub struct Thread {
     pub agent_provider: Option<String>,
     #[serde(default)]
     pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub profile_id: Option<String>,
 }
 
 impl Thread {
@@ -266,6 +268,7 @@ impl Thread {
             custom_name: None,
             agent_provider: None,
             workspace_root: None,
+            profile_id: None,
         }
     }
 
@@ -296,6 +299,11 @@ impl Thread {
 
     pub fn with_workspace_root(mut self, workspace_root: impl Into<String>) -> Self {
         self.workspace_root = Some(workspace_root.into());
+        self
+    }
+
+    pub fn with_profile_id(mut self, profile_id: impl Into<String>) -> Self {
+        self.profile_id = Some(profile_id.into());
         self
     }
 
@@ -345,5 +353,9 @@ impl Thread {
 
     pub fn workspace_root(&self) -> Option<&str> {
         self.workspace_root.as_deref()
+    }
+
+    pub fn profile_id(&self) -> Option<&str> {
+        self.profile_id.as_deref()
     }
 }

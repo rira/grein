@@ -24,6 +24,7 @@ fn thread_from_row(row: &rusqlite::Row<'_>) -> Result<Thread> {
     let custom_name: Option<String> = row.get(11)?;
     let agent_provider: Option<String> = row.get(12)?;
     let workspace_root: Option<String> = row.get(13)?;
+    let profile_id: Option<String> = row.get(14)?;
 
     let id = parse_uuid(0, &id_str)?;
     let parent_node_id = parse_uuid(1, &parent_node_id_str)?;
@@ -54,6 +55,7 @@ fn thread_from_row(row: &rusqlite::Row<'_>) -> Result<Thread> {
         custom_name,
         agent_provider,
         workspace_root,
+        profile_id,
     })
 }
 
@@ -69,8 +71,8 @@ pub(super) fn insert_thread_with_conn(conn: &Connection, thread: &Thread) -> Res
     let parent_thread_str = thread.parent_thread_id.map(|id| id.0.to_string());
 
     conn.execute(
-        "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             thread.id.to_string(),
             thread.parent_node_id.to_string(),
@@ -87,6 +89,7 @@ pub(super) fn insert_thread_with_conn(conn: &Connection, thread: &Thread) -> Res
             thread.custom_name,
             thread.agent_provider,
             thread.workspace_root,
+            thread.profile_id,
         ],
     )?;
     Ok(())
@@ -288,11 +291,23 @@ impl SqliteStorage {
         )
     }
 
+    pub fn update_thread_profile_id(
+        &self,
+        thread_id: &ThreadId,
+        profile_id: Option<&str>,
+    ) -> Result<()> {
+        self.update_thread_field(
+            &thread_id.0,
+            "UPDATE threads SET profile_id = ?1 WHERE id = ?2",
+            profile_id,
+        )
+    }
+
     pub fn get_thread<B: Borrow<Uuid>>(&self, thread_id: B) -> Result<Option<Thread>> {
         let t_ref = thread_id.borrow();
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root
+            "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id
              FROM threads WHERE id = ?1",
         )?;
         let mut rows = stmt.query(params![t_ref.to_string()])?;
@@ -306,7 +321,7 @@ impl SqliteStorage {
     pub fn list_threads(&self) -> Result<Vec<Thread>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root
+            "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, title, acp_session_id, merged, parent_thread_id, kind, cwd, custom_name, agent_provider, workspace_root, profile_id
              FROM threads ORDER BY created_at ASC, rowid ASC",
         )?;
         let mut rows = stmt.query([])?;

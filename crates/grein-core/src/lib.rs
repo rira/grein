@@ -8,6 +8,7 @@ pub mod model;
 pub mod paths;
 pub mod port;
 pub mod prefs;
+pub mod profiles;
 pub mod storage;
 pub mod sync;
 
@@ -21,5 +22,9 @@ pub use port::dto::{ContextUsage, ImageAttachment};
 pub use prefs::{
     default_prefs_db_path, ChromeVisibilityPrefs, ImportReport, JsonSettingsCodec, SectionPatch,
     SettingsFormat, SettingsPatch, SettingsSnapshot, TomlSettingsCodec, UserPrefsStore,
+};
+pub use profiles::{
+    BadgeTone, IsolationBackend, IsolationConfig, McpServerConfig, McpTransport, MountSpec,
+    PodmanProfileConfig, ProfileConfig, ProfilePolicyConfig, ProfileSummary, WorkspaceMountMode,
 };
 pub use sync::{build_context_prompt, ContextCompiler, ContextPayload};

@@ -46,6 +46,7 @@ struct LegacyThreadRow {
     custom_name: Option<String>,
     agent_provider: Option<String>,
     workspace_root: Option<String>,
+    profile_id: Option<String>,
 }
 
 impl LegacyThreadRow {
@@ -184,7 +185,7 @@ fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<Legacy
     };
 
     let threads_sql = format!(
-        "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, created_at, {}, {}, {}, {}, {}, {}, {}, {}, {}
+        "SELECT id, parent_node_id, anchor_id, active_leaf_id, status, created_at, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
          FROM threads ORDER BY created_at ASC, rowid ASC",
         col_or_default(&thread_cols, "title", "''"),
         col_or_default(&thread_cols, "acp_session_id", "NULL"),
@@ -195,6 +196,7 @@ fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<Legacy
         col_or_default(&thread_cols, "custom_name", "NULL"),
         col_or_default(&thread_cols, "agent_provider", "NULL"),
         col_or_default(&thread_cols, "workspace_root", "NULL"),
+        col_or_default(&thread_cols, "profile_id", "NULL"),
     );
     let mut threads_stmt = conn.prepare(&threads_sql)?;
     let threads = threads_stmt
@@ -217,6 +219,7 @@ fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<Legacy
                 custom_name: row.get(12)?,
                 agent_provider: row.get(13)?,
                 workspace_root: row.get(14)?,
+                profile_id: row.get(15)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -448,8 +451,8 @@ impl SqliteStorage {
                 "INSERT OR IGNORE INTO threads (
                     id, parent_node_id, anchor_id, active_leaf_id, status, created_at,
                     title, acp_session_id, merged, parent_thread_id, kind, cwd,
-                    custom_name, agent_provider, workspace_root
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                    custom_name, agent_provider, workspace_root, profile_id
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             )?;
             for thread in &snapshot.threads {
                 inserted += stmt.execute(params![
@@ -468,6 +471,7 @@ impl SqliteStorage {
                     thread.custom_name,
                     thread.agent_provider,
                     thread.workspace_root,
+                    thread.profile_id,
                 ])?;
             }
         }

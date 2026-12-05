@@ -1,3 +1,4 @@
+use super::profiles::DEFAULT_PROFILE_KEY;
 use super::{
     codec_for, parse_bool_lossy, ChromeVisibilityPrefs, ImportReport, SectionPatch, SettingsFormat,
     SettingsPatch, SettingsSnapshot, SETTINGS_VERSION, THEME_NAMESPACE,
@@ -5,6 +6,7 @@ use super::{
 use crate::error::{CoreError, Result};
 use crate::paths::non_empty_trimmed;
 use crate::port::outbound::PreferenceRepository;
+use crate::profiles::{ProfileConfig, ProfileSummary};
 use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -13,7 +15,7 @@ use std::sync::{Mutex, MutexGuard};
 const CHROME_NAMESPACE: &str = "chrome";
 const KEYBINDING_NAMESPACE: &str = "keybinding";
 const THEME_NAME_KEY: &str = "name";
-const UI_NAMESPACE: &str = "ui";
+pub(super) const UI_NAMESPACE: &str = "ui";
 const KEYMAP_PROFILE_KEY: &str = "keymap_profile";
 const BANG_INTERACTIVE_SHELL_KEY: &str = "bang_interactive_shell";
 const BANG_SHELL_RC_KEY: &str = "bang_shell_rc";
@@ -101,6 +103,11 @@ impl UserPrefsStore {
                 value TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (namespace, key)
+            );
+            CREATE TABLE IF NOT EXISTS profiles (
+                name TEXT PRIMARY KEY,
+                config_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );",
         )?;
         Ok(Self {
@@ -108,7 +115,7 @@ impl UserPrefsStore {
         })
     }
 
-    fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
+    pub(super) fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
         self.conn
             .lock()
             .map_err(|_| CoreError::SyncError("preferences connection mutex poisoned".to_string()))
@@ -152,7 +159,7 @@ impl UserPrefsStore {
             .map(|m| m.len() > 0)
             .unwrap_or(false);
 
-        let entries = if !has_nonempty_wal {
+        let (entries, profiles) = if !has_nonempty_wal {
             read_prefs_immutable(path, ro_flags)?
         } else {
             match read_prefs_from_path(path, ro_flags) {
@@ -165,11 +172,21 @@ impl UserPrefsStore {
         };
 
         let snapshot = Self::in_memory()?;
-        if !entries.is_empty() {
+        if !entries.is_empty() || !profiles.is_empty() {
             let mut mem_conn = snapshot.lock()?;
             let tx = mem_conn.transaction()?;
             for (namespace, key, value) in entries {
                 upsert_preference(&tx, &namespace, &key, &value)?;
+            }
+            for (name, config_json, updated_at) in profiles {
+                tx.execute(
+                    "INSERT INTO profiles (name, config_json, updated_at)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT(name) DO UPDATE SET
+                        config_json = excluded.config_json,
+                        updated_at = excluded.updated_at",
+                    params![name, config_json, updated_at],
+                )?;
             }
             tx.commit()?;
         }
@@ -284,6 +301,9 @@ impl UserPrefsStore {
     pub fn set_ui_pref(&self, key: &str, value: &str) -> Result<()> {
         if key.trim() == TOOL_APPROVAL_POLICY_KEY {
             return self.set_tool_approval_policy(value);
+        }
+        if key.trim() == DEFAULT_PROFILE_KEY {
+            return self.set_default_profile(value);
         }
         self.set(UI_NAMESPACE, key, value)
     }
@@ -640,6 +660,34 @@ impl PreferenceRepository for UserPrefsStore {
         UserPrefsStore::set_tool_approval_policy(self, policy)
     }
 
+    fn list_profiles(&self) -> Result<Vec<ProfileConfig>> {
+        UserPrefsStore::list_profiles(self)
+    }
+
+    fn list_profile_summaries(&self) -> Result<Vec<ProfileSummary>> {
+        UserPrefsStore::list_profile_summaries(self)
+    }
+
+    fn get_profile(&self, name: &str) -> Result<Option<ProfileConfig>> {
+        UserPrefsStore::get_profile(self, name)
+    }
+
+    fn upsert_profile(&self, profile: &ProfileConfig) -> Result<()> {
+        UserPrefsStore::upsert_profile(self, profile)
+    }
+
+    fn delete_profile(&self, name: &str) -> Result<bool> {
+        UserPrefsStore::delete_profile(self, name)
+    }
+
+    fn default_profile(&self) -> Result<String> {
+        UserPrefsStore::default_profile(self)
+    }
+
+    fn set_default_profile(&self, name: &str) -> Result<()> {
+        UserPrefsStore::set_default_profile(self, name)
+    }
+
     fn export_snapshot(&self, only_sections: Option<&[String]>) -> Result<SettingsSnapshot> {
         UserPrefsStore::export_snapshot(self, only_sections)
     }
@@ -709,10 +757,9 @@ fn is_readonly_or_cantopen(err: &rusqlite::Error) -> bool {
     )
 }
 
-fn read_prefs_immutable(
-    path: &Path,
-    base_flags: OpenFlags,
-) -> rusqlite::Result<Vec<(String, String, String)>> {
+type PrefsSnapshotRows = (Vec<(String, String, String)>, Vec<(String, String, String)>);
+
+fn read_prefs_immutable(path: &Path, base_flags: OpenFlags) -> rusqlite::Result<PrefsSnapshotRows> {
     let uri = format!("file:{}?immutable=1", encode_sqlite_uri_path(path));
     read_prefs_from_path(&uri, base_flags | OpenFlags::SQLITE_OPEN_URI)
 }
@@ -720,32 +767,51 @@ fn read_prefs_immutable(
 fn read_prefs_from_path<P: AsRef<Path>>(
     path: P,
     flags: OpenFlags,
-) -> rusqlite::Result<Vec<(String, String, String)>> {
+) -> rusqlite::Result<PrefsSnapshotRows> {
     let ro_conn = Connection::open_with_flags(path, flags)?;
     ro_conn.execute_batch("PRAGMA busy_timeout=5000;")?;
-    let table_exists: i64 = ro_conn.query_row(
+    let prefs_exists: i64 = ro_conn.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='preferences'",
         [],
         |row| row.get(0),
     )?;
-    if table_exists == 0 {
-        return Ok(Vec::new());
-    }
-    let mut stmt = ro_conn.prepare(
-        "SELECT namespace, key, value FROM preferences ORDER BY namespace ASC, key ASC",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
     let mut collected = Vec::new();
-    for row in rows {
-        collected.push(row?);
+    if prefs_exists > 0 {
+        let mut stmt = ro_conn.prepare(
+            "SELECT namespace, key, value FROM preferences ORDER BY namespace ASC, key ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            collected.push(row?);
+        }
     }
-    Ok(collected)
+    let profiles_exists: i64 = ro_conn.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='profiles'",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut profiles = Vec::new();
+    if profiles_exists > 0 {
+        let mut stmt =
+            ro_conn.prepare("SELECT name, config_json, updated_at FROM profiles ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            profiles.push(row?);
+        }
+    }
+    Ok((collected, profiles))
 }
 
 fn detect_format(raw: &str, format: Option<SettingsFormat>) -> SettingsFormat {
@@ -760,7 +826,12 @@ fn detect_format(raw: &str, format: Option<SettingsFormat>) -> SettingsFormat {
     }
 }
 
-fn upsert_preference(conn: &Connection, namespace: &str, key: &str, value: &str) -> Result<()> {
+pub(super) fn upsert_preference(
+    conn: &Connection,
+    namespace: &str,
+    key: &str,
+    value: &str,
+) -> Result<()> {
     let updated_at = chrono::Utc::now().to_rfc3339();
     conn.execute(
         "INSERT INTO preferences (namespace, key, value, updated_at)

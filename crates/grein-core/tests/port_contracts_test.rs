@@ -411,6 +411,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         custom_name: Some("Shell".into()),
         agent_provider: Some("claude".into()),
         workspace_root: Some("/work".into()),
+        ..ThreadMeta::default()
     };
     let hydrated_thread = HydratedThread {
         id: "t-1".into(),
@@ -709,6 +710,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         keybindings: BTreeMap::new(),
         ui: BTreeMap::new(),
         tool_approval_policy: "safe".into(),
+        ..UserPreferencesSnapshot::default()
     };
     let misc = (
         serde_json::to_string(&session_snap)?,
