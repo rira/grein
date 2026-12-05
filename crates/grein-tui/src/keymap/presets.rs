@@ -34,7 +34,7 @@ impl KeymapPreset {
 
     pub fn status_notice(self) -> String {
         match self {
-            Self::Standard => "Keymap preset: standard (Alt+ & Shift+Arrows hints)".to_string(),
+            Self::Standard => "Keymap preset: standard (Shift+Arrows & Ctrl+G hints)".to_string(),
             Self::MacOs => "Keymap preset: macos (Ctrl+G leader hints)".to_string(),
         }
     }

@@ -224,8 +224,22 @@ fn test_pty_scrollback_shortcuts_mouse_scroll_cwd_and_badge_rendering() {
 
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
 
-    // Alt+K / Alt+J -> PtyScroll { delta: +/-5 } (no PtyWrite)
+    // Default Terminal passes Alt+K/Alt+J through to PtyWrite; custom :bind scroll_up/scroll_down triggers PtyScroll
     app.pending_actions.clear();
+    assert!(app.handle_key_event(alt(KeyCode::Char('k'))));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::PtyWrite {
+            thread_id: "t-term".to_string(),
+            bytes: b"\x1bk".to_vec(),
+        })
+    );
+    app.keymap
+        .bind(grein_tui::keymap::BindableAction::ScrollUp, "alt+k")
+        .unwrap();
+    app.keymap
+        .bind(grein_tui::keymap::BindableAction::ScrollDown, "alt+j")
+        .unwrap();
     assert!(app.handle_key_event(alt(KeyCode::Char('k'))));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -513,7 +527,14 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
     }
     tokio::time::sleep(Duration::from_millis(40)).await;
 
-    // 1. Alt+K calls engine.pty_scroll(5) and shows [scroll -5]
+    // 1. Bind scroll_up to alt+k, then Alt+K calls engine.pty_scroll(5) and shows [scroll -5]
+    key_tx.send(Event::Key(ctrl('g'))).unwrap();
+    key_tx.send(Event::Key(key(KeyCode::Char('p')))).unwrap();
+    for ch in "bind scroll_up alt+k".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
+    key_tx.send(Event::Key(key(KeyCode::Esc))).unwrap();
     key_tx.send(Event::Key(alt(KeyCode::Char('k')))).unwrap();
     for _ in 0..100 {
         if !engine.state.lock().unwrap().scrolls.is_empty() {
@@ -1010,8 +1031,8 @@ fn test_help_modal_documents_search_folding_pty_scroll_restart_and_git_badge() {
     for expected in [
         "WRITE Mode (Terminal & Composer)",
         "MANAGE Mode (Sidebar)",
-        "Alt+K / Alt+J",
-        "Alt+H / Alt+L",
+        "PgUp/PgDn",
+        "Shift+↑/↓/←/→",
         "Ctrl+F/B, Ctrl+U/D",
         "h/←/Space",
         "Esc, q, ?, or Enter to close",
@@ -1225,9 +1246,12 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
         "Ctrl+n / Alt+n in Tree must not trigger CreateRoot"
     );
 
-    // 3. 'w' in Tree emits AppAction::EnsureThreadWorktree for selected Agent or >_ Terminal
+    // 3. Retired 'w' in Tree is a no-op; :worktree in palette emits AppAction::EnsureThreadWorktree
     app.tree.select_index(1); // t-agent-2 (Agent)
     assert!(app.handle_key_event(key(KeyCode::Char('w'))));
+    assert!(app.pending_actions.is_empty());
+    app.open_command_palette("worktree");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::EnsureThreadWorktree {
@@ -1236,7 +1260,8 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     );
 
     app.tree.select_index(2); // t-term (Terminal)
-    assert!(app.handle_key_event(key(KeyCode::Char('w'))));
+    app.open_command_palette("worktree");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::EnsureThreadWorktree {
@@ -1253,7 +1278,8 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
 
     // Fallback to active_thread_id when tree selection is absent
     app.tree = grein_tui::ui::tree::TreeState::default();
-    assert!(app.handle_key_event(key(KeyCode::Char('w'))));
+    app.open_command_palette("worktree");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::EnsureThreadWorktree {
@@ -1261,7 +1287,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
         })
     );
 
-    // 4. Help modal documents 'n', 's', and 'w' cleanly without overflow at 110x30 and scrolls on 80x12
+    // 4. Help modal documents 'n', 's', and 'p' cleanly without overflow at 110x30 and scrolls on 80x12
     app.show_help_modal = true;
     app.help_scroll_offset = 5;
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -1273,7 +1299,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     for expected in [
         "n / f / r / d",
         "New root / fork / inline rename / delete",
-        "s / S, w / m / o / y",
+        "s, p / :, /, ?, z, q",
         "Esc, q, ?, or Enter to close",
     ] {
         assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");

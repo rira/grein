@@ -730,7 +730,7 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
     assert!(app.handle_key_event(plain(KeyCode::PageDown)));
     assert!(app.handle_key_event(plain(KeyCode::Char('k'))));
     assert!(app.handle_key_event(plain(KeyCode::Char('j'))));
-    assert!(app.handle_key_event(alt('1')));
+    assert!(!app.handle_key_event(alt('1')));
     assert!(app.handle_key_event(plain(KeyCode::Enter)));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     app.set_focus(FocusedPane::Transcript);

@@ -239,7 +239,7 @@ pub(super) fn render_agent_picker_modal(
 
     if footer_rows == 1 {
         let footer = Line::from(Span::styled(
-            " ↑/↓/j/k Select · Enter New sibling · s Switch · d Default · Esc/q Close",
+            " ↑/↓/j/k Select · Enter New sibling · s Switch · Esc/q Close",
             Style::default().fg(theme.muted),
         ));
         f.render_widget(

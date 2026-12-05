@@ -54,7 +54,14 @@ fn leaf_providers_expose_expected_metadata_and_defaults() {
     );
     assert_eq!(
         linux_map.get(&BindableAction::ToggleZoom),
-        Some(&vec![KeyChord::new(KeyCode::Char('z'), KeyModifiers::ALT)])
+        None
+    );
+    assert_eq!(
+        linux_map.get(&BindableAction::CommandPalette),
+        Some(&vec![KeyChord::new(
+            KeyCode::Char('p'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
+        )])
     );
 
     let macos = MacOsKeymapProvider;

@@ -317,7 +317,7 @@ pub(super) fn render_group_pane(
         Style::default().fg(theme.muted).add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(Span::styled(
-        "   [n]/[a] new child agent   [s] new child shell   [c] nested group",
+        "   [n] New agent · [s] Shell · [p] Palette",
         Style::default().fg(theme.text),
     )));
     lines.push(Line::from(Span::styled(

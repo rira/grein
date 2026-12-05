@@ -296,11 +296,15 @@ fn test_manage_j_k_and_alt_number_switch_roots_with_altgr_guard() {
     app.handle_key_event(KeyEvent::new(KeyCode::Char('K'), KeyModifiers::NONE));
     assert_eq!(app.active_thread_id(), "r2");
 
-    // Alt+1..3 jumps to roots 1..3 in both MANAGE and WRITE; AltGr (Ctrl+Alt) never hijacks
+    // Alt+1..3 in WRITE no longer hijack roots; Ctrl+G 1..3 jumps to roots cleanly; AltGr (Ctrl+Alt) inserts char
     app.set_focus(FocusedPane::Composer);
-    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT)));
+    assert!(!app.handle_key_event(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT)));
+    assert_eq!(app.active_thread_id(), "r2");
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE)));
     assert_eq!(app.active_thread_id(), "r3");
-    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT)));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE)));
     assert_eq!(app.active_thread_id(), "r1");
     app.handle_key_event(KeyEvent::new(
         KeyCode::Char('2'),
@@ -318,13 +322,15 @@ fn test_global_transcript_scroll_from_composer_and_tree_preview() {
     app.transcript_viewport_mut("b1").set_max_scroll(80);
     app.transcript_viewport_mut("b1").scroll_to_bottom();
 
-    // From Composer (WRITE): Alt+K/Alt+J scroll active thread r1; plain Home/End still operate
+    // From Composer (WRITE): PageUp/PageDown scroll active thread r1 (Alt+K/J unbound by default); plain Home/End still operate
     app.set_focus(FocusedPane::Composer);
     app.input_buffer = "draft".to_string();
     app.cursor_position = 2;
-    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::ALT)));
+    assert!(!app.handle_key_event(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::ALT)));
+    assert_eq!(app.transcript_viewport("r1").scroll_offset(), 100);
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE)));
     assert_eq!(app.transcript_viewport("r1").scroll_offset(), 90);
-    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT)));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)));
     assert_eq!(app.transcript_viewport("r1").scroll_offset(), 100);
 
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE)));
@@ -445,7 +451,7 @@ fn test_composer_command_parsing_and_root_join_guard() {
         })
     );
 
-    // /:join and Tree 'm' on a root context set status_notice without emitting MergeBranch
+    // /:join on a root context sets status_notice without emitting MergeBranch; retired Tree 'm' is a no-op
     app.input_buffer = "/:join".to_string();
     app.cursor_position = app.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -459,10 +465,7 @@ fn test_composer_command_parsing_and_root_join_guard() {
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
     assert!(app.pending_actions.is_empty());
-    assert_eq!(
-        app.status_notice.as_deref(),
-        Some("Cannot join a root context (no parent branch)")
-    );
+    assert_eq!(app.status_notice, None);
 
     app.set_focus(FocusedPane::Composer);
     app.input_buffer = "explain tree".to_string();

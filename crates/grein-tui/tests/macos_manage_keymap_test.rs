@@ -426,7 +426,14 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     assert_eq!(km_map.preset, KeymapPreset::MacOs);
     assert_eq!(
         km_map.match_write_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT)),
-        Some(BindableAction::ToggleZoom)
+        None
+    );
+    assert_eq!(
+        km_map.match_write_key(KeyEvent::new(
+            KeyCode::Char('p'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
+        )),
+        Some(BindableAction::CommandPalette)
     );
 
     let slice_prefs = [("preset".to_string(), "standard".to_string())];
@@ -453,7 +460,7 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let agent_idle = render_status_row(&terminal, 26, 140);
     assert!(
-        agent_idle.contains("Ctrl+G manage · Ctrl+G z sidebar · PgUp/PgDn scroll · Ctrl+G 1..9 root · /:help"),
+        agent_idle.contains("Ctrl+G manage · Ctrl+Shift+P palette · Ctrl+G z sidebar · PgUp/PgDn scroll"),
         "Unexpected MacOs WRITE·AGENT idle hints:\n{agent_idle}"
     );
     assert!(!agent_idle.contains("Alt+"), "{agent_idle}");
@@ -472,7 +479,7 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let shell_live = render_status_row(&terminal, 26, 140);
     assert!(
-        shell_live.contains("Ctrl+G manage · Ctrl+G z sidebar · Ctrl+G 1..9 root"),
+        shell_live.contains("Ctrl+G manage · Ctrl+Shift+P palette · Ctrl+G z sidebar · Ctrl+G 1..9 root"),
         "Unexpected MacOs WRITE·SHELL live hints:\n{shell_live}"
     );
     assert!(!shell_live.contains("Alt+"), "{shell_live}");
@@ -486,13 +493,13 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let custom_macos = render_status_row(&terminal, 26, 140);
     assert!(
-        custom_macos.contains("F6 manage · F9 sidebar · PgUp/PgDn scroll · F6 1..9 root · /:help"),
+        custom_macos.contains("F6 manage · Ctrl+Shift+P palette · F9 sidebar · PgUp/PgDn scroll"),
         "Custom EnterManageMode/ToggleZoom must adjust MacOs chrome hints:\n{custom_macos}"
     );
     app.keymap.unbind(BindableAction::EnterManageMode);
     app.keymap.unbind(BindableAction::ToggleZoom);
 
-    // Slash command /keymap standard restores Alt+ hints and saves preference
+    // Slash command /keymap standard also uses zero-Alt+ hints and saves preference
     app.switch_thread("r1");
     app.pending_actions.clear();
     app.submit_composer_prompt("/:keymap standard");
@@ -508,9 +515,10 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let std_idle = render_status_row(&terminal, 26, 140);
     assert!(
-        std_idle.contains("Ctrl+G manage · Alt+Z sidebar · Alt+K/Alt+J scroll · Alt+H/Alt+L sibling · /:help"),
+        std_idle.contains("Ctrl+G manage · Ctrl+Shift+P palette · Ctrl+G z sidebar · PgUp/PgDn scroll"),
         "Unexpected Standard WRITE·AGENT idle hints:\n{std_idle}"
     );
+    assert!(!std_idle.contains("Alt+"), "{std_idle}");
 }
 
 #[test]
@@ -518,27 +526,20 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
     let mut app = build_multi_root_app();
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
 
-    // 1. Help modal in Standard and MacOs presets fits 110x30 with help_max_scroll == 0
+    // 1. Help modal in Standard and MacOs presets fits 110x30 with help_max_scroll == 0 and no Alt+ defaults
     for preset in [KeymapPreset::Standard, KeymapPreset::MacOs] {
         app.keymap.preset = preset;
         app.show_help_modal = true;
         terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
         assert_eq!(app.help_max_scroll, 0, "Help modal overflowed for {preset:?}");
         let screen = render_screen(&terminal);
-        match preset {
-            KeymapPreset::Standard => {
-                assert!(screen.contains("gg / G, 1..9 / Alt+1..9"), "{screen}");
-                assert!(screen.contains("PgUp/PgDn"), "{screen}");
-                assert!(screen.contains("Alt+H / Alt+L"), "{screen}");
-            }
-            KeymapPreset::MacOs => {
-                assert!(screen.contains("gg / G, 1..9"), "{screen}");
-                assert!(!screen.contains("Alt+1..9"), "{screen}");
-                assert!(!screen.contains("Alt+Z"), "{screen}");
-                assert!(screen.contains("PgUp/PgDn"), "{screen}");
-                assert!(screen.contains("Ctrl+G z"), "{screen}");
-            }
-        }
+        assert!(screen.contains("gg / G, 1..9"), "{screen}");
+        assert!(!screen.contains("Alt+1..9"), "{screen}");
+        assert!(!screen.contains("Alt+Z"), "{screen}");
+        assert!(!screen.contains("Alt+H"), "{screen}");
+        assert!(screen.contains("PgUp/PgDn"), "{screen}");
+        assert!(screen.contains("Ctrl+G z"), "{screen}");
+        assert!(screen.contains("Ctrl+Shift+P"), "{screen}");
     }
 
     // 2. Unbinding ToggleZoom/ScrollUp/ScrollDown/PrevSibling/NextSibling omits dead segments cleanly
@@ -556,9 +557,11 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
     }
     app.status_notice = None;
     app.set_focus(FocusedPane::Composer);
-    terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    let unbound_status = render_status_row(&terminal, 30, 110);
-    assert!(unbound_status.contains("Ctrl+G manage · /:help"), "{unbound_status}");
+    let mut wide_term = Terminal::new(TestBackend::new(140, 30)).unwrap();
+    wide_term.draw(|f| render_app_mut(f, &mut app)).unwrap();
+    let unbound_status = render_status_row(&wide_term, 30, 140);
+    assert!(unbound_status.contains("Ctrl+G manage"), "{unbound_status}");
+    assert!(unbound_status.contains("/:help"), "{unbound_status}");
     for dead in ["Alt+Z", "Alt+K", "Alt+J", "Alt+H", "Alt+L", "·  ·"] {
         assert!(!unbound_status.contains(dead), "Dead segment {dead} in:\n{unbound_status}");
     }

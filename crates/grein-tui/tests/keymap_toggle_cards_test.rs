@@ -194,7 +194,7 @@ fn ctrl_o_in_composer_toggles_collapsed_tool_and_shell_cards() {
 }
 
 #[test]
-fn ctrl_o_and_plain_o_in_manage_tree_toggle_cards() {
+fn ctrl_o_in_manage_tree_toggles_cards_while_plain_o_is_retired() {
     let mut app = seed_app_with_collapsed_cards();
     let mut terminal = Terminal::new(TestBackend::new(120, 48)).unwrap();
 
@@ -208,24 +208,20 @@ fn ctrl_o_and_plain_o_in_manage_tree_toggle_cards() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(render_screen(&terminal).contains("│ l6"));
 
+    // Plain 'o' in MANAGE is retired -> no-op
+    app.status_notice = None;
     assert!(app.handle_key_event(plain(KeyCode::Char('o'))));
+    assert_eq!(app.status_notice, None);
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    assert!(render_screen(&terminal).contains("│ l6"));
+
+    assert!(app.handle_key_event(ctrl('o')));
     assert_eq!(
         app.status_notice.as_deref(),
         Some("Collapsed tool/shell cards")
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(!render_screen(&terminal).contains("│ l6"));
-
-    assert!(app.handle_key_event(plain(KeyCode::Char('o'))));
-    assert_eq!(
-        app.status_notice.as_deref(),
-        Some("Expanded tool/shell cards")
-    );
-    assert!(app.handle_key_event(ctrl('o')));
-    assert_eq!(
-        app.status_notice.as_deref(),
-        Some("Collapsed tool/shell cards")
-    );
 }
 
 #[test]

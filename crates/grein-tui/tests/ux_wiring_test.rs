@@ -382,31 +382,31 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
         "Collapsed 6-line tool output must be hidden initially:\n{collapsed_screen}"
     );
 
-    // In MANAGE (Tree), 'o' expands all collapsible cards and sets concise status notice
+    // In MANAGE (Tree), Ctrl+O expands all collapsible cards and sets concise status notice (plain 'o' is retired)
     app.set_focus(FocusedPane::Tree);
-    assert!(app.handle_key_event(key(KeyCode::Char('o'))));
+    assert!(app.handle_key_event(ctrl('o')));
     assert!(app.status_notice.is_some());
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let expanded_screen = render_screen(&terminal);
     assert!(
         expanded_screen.contains("▼ ✓ read_file (src/app.rs)"),
-        "'o' must expand collapsed tool card:\n{expanded_screen}"
+        "Ctrl+O must expand collapsed tool card:\n{expanded_screen}"
     );
     assert!(
         expanded_screen.contains("│ l6"),
         "Expanded tool card body must be visible:\n{expanded_screen}"
     );
 
-    // Second 'o' collapses multi-line cards
-    assert!(app.handle_key_event(key(KeyCode::Char('o'))));
+    // Second Ctrl+O collapses multi-line cards
+    assert!(app.handle_key_event(ctrl('o')));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let recollapsed_screen = render_screen(&terminal);
     assert!(
         recollapsed_screen.contains("▶ ✓ read_file (src/app.rs) · 6 lines  [Ctrl+O]"),
-        "Second 'o' must collapse multi-line tool card:\n{recollapsed_screen}"
+        "Second Ctrl+O must collapse multi-line tool card:\n{recollapsed_screen}"
     );
 
-    // 'o' on previewed branch in Tree targets previewed thread t-2
+    // Ctrl+O on previewed branch in Tree targets previewed thread t-2
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ToolInvoked {
@@ -431,7 +431,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Down)); // select t-2 in Tree
     assert_eq!(app.active_thread_id(), "t-1");
-    assert!(app.handle_key_event(key(KeyCode::Char('o'))));
+    assert!(app.handle_key_event(ctrl('o')));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let preview_expanded = render_screen(&terminal);
     assert!(
@@ -570,8 +570,8 @@ fn test_exact_transcript_scroll_no_bottom_clipping_and_submit_auto_scroll() {
         "Last line must not be clipped at bottom of Transcript:\n{transcript_screen}"
     );
 
-    // User scrolls up via Alt+K in WRITE mode (disabling auto_scroll)
-    app.handle_key_event(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::ALT));
+    // User scrolls up via PageUp in WRITE mode (disabling auto_scroll)
+    app.handle_key_event(key(KeyCode::PageUp));
     assert!(!app.transcript_viewport("t-1").auto_scroll());
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let scrolled_up_screen = render_rect(&terminal, layout.transcript_area);
@@ -588,7 +588,7 @@ fn test_exact_transcript_scroll_no_bottom_clipping_and_submit_auto_scroll() {
     assert!(after_prompt_screen.contains("new prompt at bottom"));
 
     // Scroll up again, then !cmd shell submit re-enables auto_scroll
-    app.handle_key_event(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::ALT));
+    app.handle_key_event(key(KeyCode::PageUp));
     assert!(!app.transcript_viewport("t-1").auto_scroll());
     app.submit_composer_prompt("!echo bottom_shell");
     assert!(
@@ -988,9 +988,10 @@ fn test_borderless_sides_zoom_layout_and_clipboard_copy_modes() {
         },
     );
 
-    // Toggle sidebar_hidden via Alt+Z, /zoom, and Tree 'z'
+    // Toggle sidebar_hidden via Ctrl+G z, /zoom, and Tree 'z'
     assert!(!app.sidebar_hidden);
-    assert!(app.handle_key_event(alt('z')));
+    assert!(app.handle_key_event(ctrl('g')));
+    assert!(app.handle_key_event(key(KeyCode::Char('z'))));
     assert!(app.sidebar_hidden);
 
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
@@ -1016,9 +1017,10 @@ fn test_borderless_sides_zoom_layout_and_clipboard_copy_modes() {
     app.submit_composer_prompt("/:zoom");
     assert!(!app.sidebar_hidden);
 
-    // Clipboard copy via 'y' in Tree, Alt+Y globally, /copy code, /copy all; then Tree 'z' zoom
+    // Clipboard copy via :copy in palette, Alt+Y when bound, /copy code, /copy all; then Tree 'z' zoom
     app.set_focus(FocusedPane::Tree);
-    app.handle_key_event(key(KeyCode::Char('y')));
+    app.open_command_palette("copy");
+    app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
         app.last_copied_text.as_deref(),
         Some("Explanation:\n```rust\nfn demo() {}\n```\nDone.")
@@ -1073,9 +1075,9 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
     assert!(app.handle_key_event(ctrl('b')));
     assert_eq!(&app.input_buffer[..app.cursor_position], "h");
 
-    // Alt+1..9 jump roots cleanly without leaking digits into Composer buffer
+    // Alt+1..9 no longer hijack Composer buffer
     for d in '1'..='9' {
-        assert!(app.handle_key_event(alt(d)));
+        assert!(!app.handle_key_event(alt(d)));
     }
     assert_eq!(app.input_buffer, "héllo");
 
@@ -1220,7 +1222,8 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
         "Palette & Slash Commands",
         "Ctrl+J",
         "Tab",
-        "Alt+Z",
+        "Ctrl+G z",
+        "Ctrl+Shift+P",
         "/:theme",
         "/:bind",
         "/:sidebar",

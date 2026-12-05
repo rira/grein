@@ -492,15 +492,14 @@ impl BindableAction {
     pub fn default_chords(&self) -> Vec<KeyChord> {
         match self {
             Self::EnterManageMode => vec![KeyChord::new(KeyCode::Char('g'), KeyModifiers::CONTROL)],
-            Self::ToggleZoom => vec![KeyChord::new(KeyCode::Char('z'), KeyModifiers::ALT)],
-            Self::ScrollUp => vec![KeyChord::new(KeyCode::Char('k'), KeyModifiers::ALT)],
-            Self::ScrollDown => vec![KeyChord::new(KeyCode::Char('j'), KeyModifiers::ALT)],
-            Self::PrevSibling => vec![KeyChord::new(KeyCode::Char('h'), KeyModifiers::ALT)],
-            Self::NextSibling => vec![KeyChord::new(KeyCode::Char('l'), KeyModifiers::ALT)],
             Self::TreeUp => vec![KeyChord::new(KeyCode::Up, KeyModifiers::SHIFT)],
             Self::TreeDown => vec![KeyChord::new(KeyCode::Down, KeyModifiers::SHIFT)],
             Self::TreeParent => vec![KeyChord::new(KeyCode::Left, KeyModifiers::SHIFT)],
             Self::TreeChild => vec![KeyChord::new(KeyCode::Right, KeyModifiers::SHIFT)],
+            Self::CommandPalette => vec![KeyChord::new(
+                KeyCode::Char('p'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            )],
             Self::ToggleCards => vec![KeyChord::new(KeyCode::Char('o'), KeyModifiers::CONTROL)],
             Self::AcceptCompletion => vec![
                 KeyChord::new(KeyCode::Tab, KeyModifiers::NONE),

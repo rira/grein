@@ -1,6 +1,6 @@
 use crate::app::{active_shell_label, AppState, SidebarView};
 use crate::engine_port::{SubagentSnapshot, SubagentStatus};
-use crate::keymap::{BindableAction, KeyChord, KeymapPreset};
+use crate::keymap::{BindableAction, KeyChord};
 use crate::runner::now_epoch_ms;
 use crate::search::{SearchDirection, TranscriptSearchState};
 use crate::theme::ThemePalette;
@@ -213,62 +213,74 @@ fn format_write_status_hints(
     let first_chord = |action: BindableAction| -> Option<String> {
         km.chords_for(action).first().map(KeyChord::display_label)
     };
-    let zoom_key = first_chord(BindableAction::ToggleZoom);
+    let palette_segment = match first_chord(BindableAction::CommandPalette) {
+        Some(p) => format!("{p} palette"),
+        None => format!("{manage_key} p palette"),
+    };
+    let zoom_segment = match first_chord(BindableAction::ToggleZoom) {
+        Some(z) => format!("{z} sidebar"),
+        None => format!("{manage_key} z sidebar"),
+    };
     let scroll_up_key = first_chord(BindableAction::ScrollUp);
     let scroll_down_key = first_chord(BindableAction::ScrollDown);
     let prev_sib_key = first_chord(BindableAction::PrevSibling);
     let next_sib_key = first_chord(BindableAction::NextSibling);
-
-    let zoom_segment = match (km.preset, zoom_key) {
-        (_, None) => None,
-        (KeymapPreset::MacOs, Some(_)) if km.is_default_chords(BindableAction::ToggleZoom) => {
-            Some(format!("{manage_key} z sidebar"))
-        }
-        (_, Some(z)) => Some(format!("{z} sidebar")),
+    let tree_segment = if [
+        BindableAction::TreeUp,
+        BindableAction::TreeDown,
+        BindableAction::TreeParent,
+        BindableAction::TreeChild,
+    ]
+    .into_iter()
+    .all(|a| km.is_default_chords(a))
+    {
+        Some("Shift+↑/↓/←/→".to_string())
+    } else {
+        let custom: Vec<String> = [
+            first_chord(BindableAction::TreeUp),
+            first_chord(BindableAction::TreeDown),
+            first_chord(BindableAction::TreeParent),
+            first_chord(BindableAction::TreeChild),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!custom.is_empty()).then(|| custom.join("/"))
     };
 
     if active_is_terminal {
         if terminal_exited {
             return format!("exited · Enter restart · Esc/{manage_key} manage");
         }
-        return match km.preset {
-            KeymapPreset::MacOs => join_hint_segments(vec![
-                Some(format!("{manage_key} manage")),
-                zoom_segment,
-                Some(format!("{manage_key} 1..9 root")),
-            ]),
-            KeymapPreset::Standard => join_hint_segments(vec![
-                Some(format!("{manage_key} manage")),
-                zoom_segment,
-                pair_hint_segment(scroll_up_key, scroll_down_key, "scroll"),
-            ]),
-        };
+        return join_hint_segments(vec![
+            Some(format!("{manage_key} manage")),
+            Some(palette_segment),
+            Some(zoom_segment),
+            pair_hint_segment(scroll_up_key, scroll_down_key, "scroll"),
+            Some(format!("{manage_key} 1..9 root")),
+        ]);
     }
 
     if is_busy {
         return join_hint_segments(vec![
             Some("Esc cancel".to_string()),
             Some(format!("{manage_key} manage")),
-            zoom_segment,
+            Some(zoom_segment),
         ]);
     }
 
-    match km.preset {
-        KeymapPreset::MacOs => join_hint_segments(vec![
-            Some(format!("{manage_key} manage")),
-            zoom_segment,
-            Some("PgUp/PgDn scroll".to_string()),
-            Some(format!("{manage_key} 1..9 root")),
-            Some("/:help".to_string()),
-        ]),
-        KeymapPreset::Standard => join_hint_segments(vec![
-            Some(format!("{manage_key} manage")),
-            zoom_segment,
-            pair_hint_segment(scroll_up_key, scroll_down_key, "scroll"),
-            pair_hint_segment(prev_sib_key, next_sib_key, "sibling"),
-            Some("/:help".to_string()),
-        ]),
-    }
+    let scroll_segment = pair_hint_segment(scroll_up_key, scroll_down_key, "scroll")
+        .or_else(|| Some("PgUp/PgDn scroll".to_string()));
+    let nav_segment = pair_hint_segment(prev_sib_key, next_sib_key, "sibling").or(tree_segment);
+
+    join_hint_segments(vec![
+        Some(format!("{manage_key} manage")),
+        Some(palette_segment),
+        Some(zoom_segment),
+        scroll_segment,
+        nav_segment,
+        Some("/:help".to_string()),
+    ])
 }
 
 pub(super) fn render_status_bar(
@@ -625,11 +637,11 @@ pub(super) fn render_status_bar(
         let left_hint = if tree_focused {
             match state.sidebar_view {
                 SidebarView::Grein => {
-                    "[↵]write [n]ew [f]ork [s]hell [w]orktree [r]ename [d]el  : cmd  ? help"
+                    "[↵]write [n]ew [f]ork [s]hell [r]ename [d]el [z]oom  p/: cmd  ? help"
                         .to_string()
                 }
                 SidebarView::Worktrees => {
-                    "[↵]attach [n]ew [s]hell [w]orktree [p]rune [r]efresh [d]el  / filter  ? help"
+                    "[↵]attach [n]ew [s]hell [r]efresh [d]el [z]oom  / filter  p/: cmd  ? help"
                         .to_string()
                 }
             }

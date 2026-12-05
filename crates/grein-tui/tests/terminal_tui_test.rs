@@ -543,22 +543,32 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
 
-    // Render frame so pane dimensions are known, then Alt+Z toggles zoom & triggers PtyResize without forwarding \x1bz
+    // Render frame so pane dimensions are known, then Ctrl+G z toggles zoom & triggers PtyResize without forwarding to PTY
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     app.pending_actions.clear();
     assert!(!app.sidebar_hidden);
-    app.handle_key_event(alt('z'));
+    app.handle_key_event(ctrl('g'));
+    app.handle_key_event(key(KeyCode::Char('z')));
     assert!(app.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
-    assert_eq!(
-        app.pending_actions.pop_front(),
-        Some(AppAction::PtyResize {
-            thread_id: "t-term".to_string(),
-            rows: 21,
-            cols: 100,
-        })
+    assert!(
+        app.pending_actions
+            .iter()
+            .any(|a| matches!(a, AppAction::PtyResize {
+                thread_id,
+                rows: 21,
+                cols: 100,
+            } if thread_id == "t-term")),
+        "expected PtyResize on zoom: {:?}",
+        app.pending_actions
     );
-    assert!(app.pending_actions.is_empty());
+    assert!(
+        !app.pending_actions
+            .iter()
+            .any(|a| matches!(a, AppAction::PtyWrite { .. })),
+        "Ctrl+G z must not forward to PtyWrite"
+    );
+    app.pending_actions.clear();
 
     // Ctrl+C, Esc, Tab, Enter, Up (application_cursor), char, Paste all go to PtyWrite!
     app.handle_key_event(ctrl('c'));
@@ -700,7 +710,7 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
         },
     );
 
-    // 's' and 'S' in MANAGE Tree spawn child/root terminal; Composer does not hijack 's'
+    // 's' in MANAGE Tree spawns child terminal; ':term --root' spawns root terminal (retired 'S' is no-op)
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('s')));
     assert!(matches!(
@@ -713,6 +723,9 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
     ));
 
     app.handle_key_event(key(KeyCode::Char('S')));
+    assert!(app.pending_actions.is_empty());
+    app.open_command_palette("term --root");
+    app.handle_key_event(key(KeyCode::Enter));
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal {
@@ -801,19 +814,29 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
     );
 
     app.set_focus(FocusedPane::Tree);
-    app.handle_key_event(key(KeyCode::Char('y')));
+    app.open_command_palette("copy");
+    app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(app.last_copied_text.as_deref(), Some("hello pty\nline two"));
 
     app.last_copied_text = None;
     app.submit_composer_prompt("/:copy");
     assert_eq!(app.last_copied_text.as_deref(), Some("hello pty\nline two"));
 
-    // Help modal includes WRITE / MANAGE sections, s / S, Ctrl+G, Tab, Alt+Z, /term, /wt
+    // Help modal includes WRITE / MANAGE sections, Ctrl+G, Ctrl+Shift+P, Tab, Ctrl+G z, /:term, /:wt
     app.show_help_modal = true;
     let mut terminal = Terminal::new(TestBackend::new(110, 32)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let help = render_screen(&terminal);
-    for expected in ["WRITE Mode", "MANAGE Mode", "s / S", "Ctrl+G", "Tab", "Alt+Z", "/:term", "/:wt"] {
+    for expected in [
+        "WRITE Mode",
+        "MANAGE Mode",
+        "Ctrl+G",
+        "Ctrl+Shift+P",
+        "Tab",
+        "Ctrl+G z",
+        "/:term",
+        "/:wt",
+    ] {
         assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");
     }
 }
@@ -1070,7 +1093,8 @@ async fn test_e2e_cold_reopen_terminal_create_passthrough_zoom_resize_and_worktr
     key_tx
         .send(Event::Paste("pwd".to_string()))
         .unwrap();
-    key_tx.send(Event::Key(alt('z'))).unwrap();
+    key_tx.send(Event::Key(ctrl('g'))).unwrap();
+    key_tx.send(Event::Key(key(KeyCode::Char('z')))).unwrap();
     wait_for("zoom resize sent", || {
         engine
             .state
@@ -1866,9 +1890,9 @@ fn test_composer_status_bar_and_help_modal_document_terminal_shortcuts() {
     for expected in [
         "WRITE Mode",
         "MANAGE Mode",
-        "Alt+H / Alt+L",
+        "Shift+↑/↓/←/→",
         "Ctrl+G",
-        "s / S",
+        "Ctrl+Shift+P",
         "/:term",
         "→/l, ↵",
         "Ctrl+F/B, Ctrl+U/D",

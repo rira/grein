@@ -597,14 +597,6 @@ impl App {
                 self.pending_actions.push_back(AppAction::ListWorktrees);
                 self.maybe_fetch_selected_worktree_diff(true);
             }
-            (KeyCode::Char('p'), _) => {
-                self.request_prune_worktrees();
-            }
-            (KeyCode::Char('y'), _) => {
-                if let Some(WorktreeRow::Entry(entry)) = selected_row {
-                    self.finish_copy_to_clipboard("worktree path", entry.path);
-                }
-            }
             (KeyCode::Enter, _) => match selected_row {
                 Some(WorktreeRow::RepoHeader { repo_root, .. }) => {
                     self.toggle_worktree_repo_fold(&repo_root);
@@ -614,7 +606,7 @@ impl App {
                     let active_id = self.active_thread_id.clone();
                     if self.is_group_thread(&active_id) {
                         self.status_notice = Some(
-                            "Group folders do not use worktrees — select an agent/shell, or press n/s/S"
+                            "Group folders do not use worktrees — select an agent/shell, or press n/s"
                                 .to_string(),
                         );
                         return;
@@ -655,22 +647,6 @@ impl App {
                     );
                     self.sidebar_view = SidebarView::Grein;
                 }
-            }
-            (KeyCode::Char('S'), _) => {
-                if let Some(WorktreeRow::Entry(entry)) = selected_row {
-                    self.dispatch_create_terminal(None, Some(entry.path));
-                    self.sidebar_view = SidebarView::Grein;
-                }
-            }
-            (KeyCode::Char('w'), _) => {
-                let thread_id = self.active_thread_id.clone();
-                if self.is_group_thread(&thread_id) {
-                    self.status_notice = Some("Group folders do not use worktrees".to_string());
-                    return;
-                }
-                self.status_notice = Some("Allocating worktree...".to_string());
-                self.pending_actions
-                    .push_back(AppAction::EnsureThreadWorktree { thread_id });
             }
             (KeyCode::Char('d'), _) => {
                 if let Some(WorktreeRow::Entry(entry)) = selected_row {

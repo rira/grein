@@ -1,5 +1,5 @@
 use crate::app::AppState;
-use crate::keymap::{BindableAction, KeyChord, Keymap, KeymapPreset};
+use crate::keymap::{BindableAction, KeyChord, Keymap};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -239,14 +239,18 @@ fn format_completion_keys(km: &Keymap) -> String {
 
 pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
     let km = &state.keymap;
-    let is_macos = km.preset == KeymapPreset::MacOs;
     let enter_manage = km.display_for(BindableAction::EnterManageMode);
     let manage_first = km
         .chords_for(BindableAction::EnterManageMode)
         .first()
         .map(KeyChord::display_label)
         .unwrap_or_else(|| "Ctrl+G".to_string());
-    let zoom_key = if is_macos && km.is_default_chords(BindableAction::ToggleZoom) {
+    let palette_key = if km.chords_for(BindableAction::CommandPalette).is_empty() {
+        format!("{manage_first} p")
+    } else {
+        km.display_for(BindableAction::CommandPalette)
+    };
+    let zoom_key = if km.chords_for(BindableAction::ToggleZoom).is_empty() {
         format!("{manage_first} z")
     } else {
         km.display_for(BindableAction::ToggleZoom)
@@ -261,66 +265,30 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         &[BindableAction::ScrollUp, BindableAction::ScrollDown],
         "/",
     );
-    let scroll_is_default = km.is_default_chords(BindableAction::ScrollUp)
-        && km.is_default_chords(BindableAction::ScrollDown);
-    let (scroll_label, scroll_desc) = if is_macos {
-        let keys = if scroll_is_default {
-            "PgUp/PgDn".to_string()
-        } else if let Some(ref custom) = scroll_pair {
-            format!("PgUp/PgDn, {custom}")
-        } else {
-            "PgUp/PgDn".to_string()
-        };
-        (keys, format!("Scroll agent ({manage_first} 1..9 jump root)"))
-    } else {
-        let keys = match scroll_pair {
-            Some(ref s) => format!("PgUp/PgDn, {s}"),
-            None => "PgUp/PgDn".to_string(),
-        };
-        (keys, "Scroll viewport (Alt+1..9 jump root)".to_string())
+    let scroll_label = match scroll_pair {
+        Some(ref custom) => format!("PgUp/PgDn, {custom}"),
+        None => "PgUp/PgDn".to_string(),
     };
+    let scroll_desc = format!("Scroll agent ({manage_first} 1..9 jump root)");
     let sib_pair = join_bound_chords(
         km,
         &[BindableAction::PrevSibling, BindableAction::NextSibling],
         " / ",
     );
     let tree_keys = format_tree_keys(km);
-    let sib_is_default = km.is_default_chords(BindableAction::PrevSibling)
-        && km.is_default_chords(BindableAction::NextSibling)
-        && km.is_default_chords(BindableAction::TreeUp)
-        && km.is_default_chords(BindableAction::TreeDown)
-        && km.is_default_chords(BindableAction::TreeParent)
-        && km.is_default_chords(BindableAction::TreeChild);
-    let sib_label = if is_macos && sib_is_default {
-        format!("{manage_first} Ctrl+P/N, [/]")
-    } else {
-        match (sib_pair, tree_keys) {
-            (Some(s), Some(t)) => format!("{s}, {t}"),
-            (Some(s), None) => s,
-            (None, Some(t)) => t,
-            (None, None) => {
-                if is_macos {
-                    format!("{manage_first} Ctrl+P/N, [/]")
-                } else {
-                    "unbound".to_string()
-                }
-            }
-        }
+    let sib_label = match (sib_pair, tree_keys) {
+        (Some(s), Some(t)) => format!("{s}, {t}"),
+        (Some(s), None) => s,
+        (None, Some(t)) => t,
+        (None, None) => format!("{manage_first} Ctrl+P/N, [/]"),
     };
     let toggle_cards_key = km.display_for(BindableAction::ToggleCards);
     let ac_label = format_completion_keys(km);
-    let manage_scroll_desc = if is_macos && scroll_is_default {
-        "Full/half-page preview scroll".to_string()
-    } else if let Some(ref s) = scroll_slash {
-        format!("Full/half-page preview; {s}")
-    } else {
-        "Full/half-page preview scroll".to_string()
+    let manage_scroll_desc = match scroll_slash {
+        Some(ref s) => format!("Full/half-page preview; {s}"),
+        None => "Full/half-page preview scroll".to_string(),
     };
-    let manage_root_keys = if is_macos {
-        "gg / G, 1..9".to_string()
-    } else {
-        "gg / G, 1..9 / Alt+1..9".to_string()
-    };
+    let manage_root_keys = "gg / G, 1..9".to_string();
 
     const WRITE_SEC: &str = "── WRITE Mode (Terminal & Composer) ──";
     const MANAGE_SEC: &str = "── MANAGE Mode (Sidebar) ──";
@@ -342,9 +310,15 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
+            keys: palette_key,
+            description: format!("Command palette (or {manage_first} p)"),
+            keywords: "command palette actions commands ctrl+shift+p",
+        },
+        HelpEntry {
+            section: WRITE_SEC,
             keys: scroll_label,
             description: scroll_desc,
-            keywords: "scroll viewport page pgup pgdn root alt",
+            keywords: "scroll viewport page pgup pgdn root",
         },
         HelpEntry {
             section: WRITE_SEC,
@@ -414,27 +388,21 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: MANAGE_SEC,
-            keys: "s / S, w / m / o / y".to_string(),
-            description: "Child/root >_, worktree, join, cards, copy".to_string(),
-            keywords: "shell terminal worktree join merge cards copy",
-        },
-        HelpEntry {
-            section: MANAGE_SEC,
-            keys: "c, A, :, /, ?, z, q".to_string(),
-            description: "Group, agents, cmd, search, help, zoom, quit".to_string(),
-            keywords: "group structural create agent provider palette command search filter help zoom hide show sidebar quit",
+            keys: "s, p / :, /, ?, z, q".to_string(),
+            description: "Child >_, palette, search, help, zoom, quit".to_string(),
+            keywords: "shell terminal palette command search filter help zoom hide show sidebar quit",
         },
         HelpEntry {
             section: WT_SEC,
-            keys: "Enter, n, s / S, w".to_string(),
-            description: "Attach / agent / shell (S:root) / allocate".to_string(),
-            keywords: "worktree attach new agent shell root S allocate branch cwd",
+            keys: "Enter, n, s".to_string(),
+            description: "Attach / new agent / shell".to_string(),
+            keywords: "worktree attach new agent shell branch cwd",
         },
         HelpEntry {
             section: WT_SEC,
-            keys: "p / r / d / y / /".to_string(),
-            description: "Prune / refresh / delete / copy / filter".to_string(),
-            keywords: "worktree prune refresh delete copy filter search",
+            keys: "r / d / p / : / /".to_string(),
+            description: "Refresh / delete / palette / filter".to_string(),
+            keywords: "worktree refresh delete palette command filter search",
         },
         HelpEntry {
             section: WT_SEC,

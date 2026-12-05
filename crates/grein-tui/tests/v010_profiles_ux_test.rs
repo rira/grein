@@ -26,10 +26,6 @@ fn ctrl(ch: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
 }
 
-fn alt(ch: char) -> KeyEvent {
-    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT)
-}
-
 fn shift(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::SHIFT)
 }
@@ -242,8 +238,9 @@ fn test_option_b_profile_root_resolution_and_last_visited_child_memory() {
     assert_eq!(app.active_thread_id(), "a1");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
-    // Unguarded jump to root-4 (prod-ro) via Alt+4 opens a4 directly in WRITE Composer
-    assert!(app.handle_key_event(alt('4')));
+    // Unguarded jump to root-4 (prod-ro) via Ctrl+G 4 opens a4 directly in WRITE Composer
+    assert!(app.handle_key_event(ctrl('g')));
+    assert!(app.handle_key_event(key(KeyCode::Char('4'))));
     assert!(app.pending_profile_enter.is_none());
     assert_eq!(app.active_thread_id(), "a4");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
@@ -265,8 +262,9 @@ fn test_option_b_profile_root_resolution_and_last_visited_child_memory() {
     assert!(overview.contains("1 mcp"), "{overview}");
     assert!(overview.contains("direct"), "{overview}");
 
-    // Jump to guarded root-2, confirm, then switch to t2 (Terminal), jump away, and jump back -> restores t2
-    assert!(app.handle_key_event(alt('2')));
+    // Jump to guarded root-2 via Ctrl+G 2, confirm, then switch to t2 (Terminal), jump away, and jump back -> restores t2
+    assert!(app.handle_key_event(ctrl('g')));
+    assert!(app.handle_key_event(key(KeyCode::Char('2'))));
     assert!(app.pending_profile_enter.is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('y'))));
     assert_eq!(app.active_thread_id(), "a2");
@@ -277,13 +275,15 @@ fn test_option_b_profile_root_resolution_and_last_visited_child_memory() {
     assert_eq!(app.active_thread_id(), "t2");
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
 
-    // Jump to root-1 (default) via Alt+1 (unguarded)
-    assert!(app.handle_key_event(alt('1')));
+    // Jump to root-1 (default) via Ctrl+G 1 (unguarded)
+    assert!(app.handle_key_event(ctrl('g')));
+    assert!(app.handle_key_event(key(KeyCode::Char('1'))));
     assert_eq!(app.active_thread_id(), "a1");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Jump back to root-2 and confirm -> resolves directly to remembered child t2 in Terminal WRITE mode!
-    assert!(app.handle_key_event(alt('2')));
+    assert!(app.handle_key_event(ctrl('g')));
+    assert!(app.handle_key_event(key(KeyCode::Char('2'))));
     assert!(app.pending_profile_enter.is_some());
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(app.active_thread_id(), "t2");
@@ -357,8 +357,8 @@ fn test_prompt_on_enter_guarded_crossings_same_profile_and_manage_cursor_safety(
     assert!(app.pending_profile_enter.is_none());
     assert_eq!(app.active_thread_id(), "a2");
 
-    // 4. Same-profile switch: root-2 [prod-rw] -> root-3 [prod-rw] via Alt+3 AND Shift+Arrows is INSTANT (NO modal!)
-    assert!(app.handle_key_event(alt('3')));
+    // 4. Same-profile switch: root-2 [prod-rw] -> root-3 [prod-rw] via MANAGE '3' AND Shift+Arrows is INSTANT (NO modal!)
+    assert!(app.handle_key_event(key(KeyCode::Char('3'))));
     assert!(app.pending_profile_enter.is_none());
     assert_eq!(app.active_thread_id(), "a3");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
@@ -372,7 +372,7 @@ fn test_prompt_on_enter_guarded_crossings_same_profile_and_manage_cursor_safety(
     assert_eq!(app.active_thread_id(), "a2");
 
     // 5. Cross-profile switch into unguarded prod-ro (root-4) from prod-rw is instant (NO modal)
-    assert!(app.handle_key_event(alt('4')));
+    assert!(app.handle_key_event(key(KeyCode::Char('4'))));
     assert!(app.pending_profile_enter.is_none());
     assert_eq!(app.active_thread_id(), "a4");
 }
@@ -440,8 +440,9 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     let mut app = build_multi_profile_app();
     app.sandbox_mode = true;
 
-    // Move into prod-rw (a2)
-    assert!(app.handle_key_event(alt('2')));
+    // Move into prod-rw (a2) via Ctrl+G 2
+    assert!(app.handle_key_event(ctrl('g')));
+    assert!(app.handle_key_event(key(KeyCode::Char('2'))));
     assert!(app.handle_key_event(key(KeyCode::Char('y'))));
     assert_eq!(app.active_thread_id(), "a2");
 
@@ -475,8 +476,14 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     assert_eq!(cursor_pos.x, expected_x, "cursor misaligned on:\n{search_row}");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
-    // 'P' in MANAGE opens ProfilePickerModal; 'd' is removed; Enter switches to existing root; 'n' creates new root
+    // Retired 'P' in MANAGE is a no-op; Ctrl+G p -> profile opens ProfilePickerModal; 'd' is removed; Enter switches to existing root; 'n' creates new root
     assert!(app.handle_key_event(shift_char('P')));
+    assert!(app.profile_picker.is_none());
+    assert!(app.handle_key_event(key(KeyCode::Char('p'))));
+    for ch in "profile".chars() {
+        assert!(app.handle_key_event(key(KeyCode::Char(ch))));
+    }
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.profile_picker.is_some());
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let picker_screen = render_screen(&terminal);
@@ -497,9 +504,10 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     assert!(app.pending_actions.is_empty());
     assert_eq!(app.active_thread_id(), "a4");
 
-    // Re-open ProfilePickerModal (active is prod-ro, so prod-ro is pre-selected) and press 'n' -> CreateRootWithProfile("prod-ro")
+    // Re-open ProfilePickerModal via ':profile' (active is prod-ro, so prod-ro is pre-selected) and press 'n' -> CreateRootWithProfile("prod-ro")
     app.set_focus(FocusedPane::Tree);
-    assert!(app.handle_key_event(shift_char('P')));
+    app.execute_sidebar_command("profile");
+    assert!(app.profile_picker.is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
     assert!(app.profile_picker.is_none());
     assert_eq!(
@@ -684,9 +692,13 @@ async fn test_runner_profile_picker_and_new_profile_root_roundtrip() {
     let _ = key_tx.send(Event::Key(key(KeyCode::Enter)));
     tokio::time::sleep(Duration::from_millis(80)).await;
 
-    // Open ProfilePicker via Ctrl+G then P, select prod-ro (Down), press n to create new root
+    // Open ProfilePicker via Ctrl+G then p -> profile, select prod-ro (Down), press n to create new root
     let _ = key_tx.send(Event::Key(ctrl('g')));
-    let _ = key_tx.send(Event::Key(shift_char('P')));
+    let _ = key_tx.send(Event::Key(key(KeyCode::Char('p'))));
+    for ch in "profile".chars() {
+        let _ = key_tx.send(Event::Key(key(KeyCode::Char(ch))));
+    }
+    let _ = key_tx.send(Event::Key(key(KeyCode::Enter)));
     let _ = key_tx.send(Event::Key(key(KeyCode::Down)));
     let _ = key_tx.send(Event::Key(key(KeyCode::Char('n'))));
     // Set default profile via command palette :profile default prod-ro

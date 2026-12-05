@@ -344,33 +344,6 @@ impl App {
                         provider: provider.id,
                     });
             }
-            (KeyCode::Char('d' | 'D'), _) if no_ctrl_alt => {
-                let Some(idx) = self.agent_picker.as_ref().map(|p| p.selected_idx) else {
-                    return;
-                };
-                let Some(provider) = self
-                    .agent_providers
-                    .get(idx)
-                    .or_else(|| self.agent_providers.first())
-                    .cloned()
-                else {
-                    self.status_notice = Some("No agent providers available".to_string());
-                    return;
-                };
-                if !provider.available {
-                    self.status_notice = Some(unavailable_provider_notice(&provider));
-                    return;
-                }
-                let id = provider.id.clone();
-                let name = provider.display_name.clone();
-                self.default_agent_provider = Some(id.clone());
-                for p in &mut self.agent_providers {
-                    p.is_default = p.id == id;
-                }
-                self.status_notice = Some(format!("Default agent provider: {name}"));
-                self.pending_actions
-                    .push_back(AppAction::SaveDefaultAgentProvider { provider: id });
-            }
             (KeyCode::Esc | KeyCode::Char('q' | 'Q'), _) if no_ctrl_alt => {
                 self.agent_picker = None;
             }

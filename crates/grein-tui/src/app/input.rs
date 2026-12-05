@@ -4,7 +4,7 @@ use crate::keymap::{BindableAction, UNSUPPORTED_KEY_MODIFIERS};
 use crate::search::SearchDirection;
 
 use super::editing::is_altgr_char;
-use super::transcript_ops::{CopyMode, TranscriptScroll};
+use super::transcript_ops::TranscriptScroll;
 use super::types::{App, AppAction, FocusedPane, PendingThreadDelete, SidebarView, TreeAction};
 
 impl App {
@@ -146,15 +146,7 @@ impl App {
                 self.toggle_manage_zoom_from_z();
                 None
             }
-            (KeyCode::Char('o'), _) if no_ctrl_alt => {
-                self.toggle_transcript_cards();
-                None
-            }
-            (KeyCode::Char('y'), _) if no_ctrl_alt => {
-                self.copy_transcript_content(CopyMode::LastReply);
-                None
-            }
-            (KeyCode::Char('n' | 'a'), _) if no_ctrl_alt => {
+            (KeyCode::Char('n'), false) if no_ctrl_alt => {
                 let (sel_id, _) = self.selected_tree_thread_info();
                 self.status_notice = None;
                 if self.is_group_thread(&sel_id) {
@@ -172,56 +164,13 @@ impl App {
                 }
                 None
             }
-            (KeyCode::Char('c'), _) if no_ctrl_alt => {
-                let (sel_id, _) = self.selected_tree_thread_info();
-                let parent_thread_id = self.is_group_thread(&sel_id).then_some(sel_id);
-                self.status_notice = None;
-                self.pending_actions.push_back(AppAction::CreateGroup {
-                    title: None,
-                    parent_thread_id,
-                });
-                None
-            }
-            (KeyCode::Char('A'), _) if no_ctrl_alt => {
-                self.open_agent_picker();
-                None
-            }
-            (KeyCode::Char('P'), _) if no_ctrl_alt => {
-                self.open_profile_picker(None);
-                None
-            }
-            (KeyCode::Char('w'), _) if no_ctrl_alt => {
-                let (sel_id, _) = self.selected_tree_thread_info();
-                let thread_id = if sel_id.is_empty() {
-                    self.active_thread_id.clone()
-                } else {
-                    sel_id
-                };
-                if self.is_group_thread(&thread_id) {
-                    self.status_notice = Some("Group folders do not use worktrees".to_string());
-                } else {
-                    self.status_notice = Some("Allocating worktree...".to_string());
-                    self.pending_actions
-                        .push_back(AppAction::EnsureThreadWorktree { thread_id });
-                }
-                None
-            }
             (KeyCode::Char('s'), _) if no_ctrl_alt => {
                 let (parent_thread_id, _) = self.selected_tree_thread_info();
                 self.dispatch_create_terminal(Some(parent_thread_id), None);
                 None
             }
-            (KeyCode::Char('S'), _) if no_ctrl_alt => {
-                self.dispatch_create_terminal(None, None);
-                None
-            }
             (KeyCode::Char('r'), _) if no_ctrl_alt => {
                 self.begin_inline_rename();
-                None
-            }
-            (KeyCode::Char('m'), _) if no_ctrl_alt => {
-                let (source_thread_id, _) = self.selected_tree_thread_info();
-                self.request_join_thread(source_thread_id, None);
                 None
             }
             (KeyCode::Char('d'), _) if no_ctrl_alt => {
@@ -327,13 +276,6 @@ impl App {
                         ));
                 if !pty_passthrough {
                     self.execute_bindable_action(action);
-                    self.sync_focus_out();
-                    return true;
-                }
-            }
-            if alt && !ctrl {
-                if let KeyCode::Char(c @ '1'..='9') = key.code {
-                    self.select_root_by_index((c as u8 - b'0') as usize);
                     self.sync_focus_out();
                     return true;
                 }
@@ -549,8 +491,10 @@ impl App {
                 return true;
             }
 
-            // Sidebar Command Palette (:)
-            if no_ctrl_alt && key.code == KeyCode::Char(':') {
+            // Sidebar Command Palette (: or p)
+            if (no_ctrl_alt && key.code == KeyCode::Char(':'))
+                || (no_ctrl_alt && !shift && key.code == KeyCode::Char('p'))
+            {
                 self.sidebar_unhidden_by_manage = false;
                 self.open_command_palette("");
                 self.sync_focus_out();
@@ -577,18 +521,8 @@ impl App {
                 }
             }
 
-            // Alt+1..9 jumps directly to depth-0 root 1..9 (AltGr excluded)
-            if alt && !ctrl {
-                if let KeyCode::Char(c @ '1'..='9') = key.code {
-                    self.sidebar_unhidden_by_manage = false;
-                    self.select_root_by_index((c as u8 - b'0') as usize);
-                    self.sync_focus_out();
-                    return true;
-                }
-            }
-
             // Check keymap bindings in MANAGE too (Ctrl+G exits MANAGE -> WRITE;
-            // Alt+Z toggles zoom; Alt+H/L cycle siblings; Alt+K/J scroll preview target)
+            // Ctrl+Shift+P opens Command Palette; user-bound shortcuts also fire)
             if let Some(action) = self.keymap.match_write_key(key) {
                 let is_grein_tree_step = matches!(
                     action,
@@ -702,7 +636,7 @@ impl App {
                     _ => {}
                 }
             }
-            if (ctrl && !alt && matches!(key.code, KeyCode::Char('p' | 'P')))
+            if (ctrl && !alt && !shift && matches!(key.code, KeyCode::Char('p' | 'P')))
                 || (no_ctrl_alt && !shift && key.code == KeyCode::Char('['))
             {
                 self.step_sibling_at_current_depth(false);
@@ -725,13 +659,6 @@ impl App {
         if self.transcript_search.editing {
             self.handle_key_transcript_search(key);
             return true;
-        }
-        if alt && !ctrl {
-            if let KeyCode::Char(c @ '1'..='9') = key.code {
-                self.select_root_by_index((c as u8 - b'0') as usize);
-                self.sync_focus_out();
-                return true;
-            }
         }
         if let Some(action) = self.keymap.match_write_key(key) {
             self.execute_bindable_action(action);

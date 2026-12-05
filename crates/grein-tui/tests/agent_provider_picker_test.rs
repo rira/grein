@@ -235,7 +235,7 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
     app.switch_thread("t-root");
     app.set_focus(FocusedPane::Tree);
 
-    // Select t-child in tree and press 'A' -> opens AgentPickerModal targeting t-child
+    // Select t-child in tree: retired 'A' is a no-op; :agent opens AgentPickerModal targeting t-child
     let child_idx = app
         .tree
         .nodes
@@ -244,7 +244,10 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
         .unwrap();
     app.tree.select_index(child_idx);
     app.handle_key_event(shift('A'));
-    let picker = app.agent_picker.as_ref().expect("A opens AgentPickerModal");
+    assert!(app.agent_picker.is_none(), "retired A must not open AgentPickerModal");
+    app.open_command_palette("agent");
+    app.handle_key_event(key(KeyCode::Enter));
+    let picker = app.agent_picker.as_ref().expect(":agent opens AgentPickerModal");
     assert_eq!(picker.target_thread_id, "t-child");
     app.handle_key_event(key(KeyCode::Char('q')));
     assert!(app.agent_picker.is_none());
@@ -358,16 +361,16 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
         "{unavail_screen}"
     );
     assert!(
-        unavail_screen.contains("↑/↓/j/k Select · Enter New sibling · s Switch · d Default · Esc/q Close"),
+        unavail_screen.contains("↑/↓/j/k Select · Enter New sibling · s Switch · Esc/q Close"),
+        "{unavail_screen}"
+    );
+    assert!(
+        !unavail_screen.contains("d Default"),
         "{unavail_screen}"
     );
 
-    // Enter / s / d on unavailable row keep modal open and show install_hint
-    for k in [
-        key(KeyCode::Enter),
-        key(KeyCode::Char('s')),
-        key(KeyCode::Char('d')),
-    ] {
+    // Enter / s on unavailable row keep modal open and show install_hint; 'd' in AgentPickerModal is retired
+    for k in [key(KeyCode::Enter), key(KeyCode::Char('s'))] {
         app.handle_key_event(k);
         assert!(app.agent_picker.is_some());
         assert!(app.pending_actions.is_empty());
@@ -377,22 +380,14 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
             .is_some_and(|n| n.contains("nix shell --impure nixpkgs#gamma-acp")));
     }
 
-    // Move to Beta (idx 1) and press 'd' -> updates is_default & emits SaveDefaultAgentProvider
+    // Move to Beta (idx 1): 'd' in AgentPickerModal does NOT change default (defaults live in Settings)
     app.handle_key_event(key(KeyCode::Char('k')));
     assert_eq!(app.agent_picker.as_ref().unwrap().selected_idx, 1);
+    app.status_notice = None;
     app.handle_key_event(key(KeyCode::Char('d')));
-    assert!(!app.agent_providers[0].is_default);
-    assert!(app.agent_providers[1].is_default);
-    assert_eq!(
-        app.pending_actions.pop_front(),
-        Some(AppAction::SaveDefaultAgentProvider {
-            provider: "beta".to_string(),
-        })
-    );
-    assert!(app
-        .status_notice
-        .as_deref()
-        .is_some_and(|n| n.contains("Beta Code")));
+    assert!(app.agent_providers[0].is_default);
+    assert!(!app.agent_providers[1].is_default);
+    assert!(app.pending_actions.is_empty());
 
     // Check full selection_bg span coverage on selected row
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -404,7 +399,7 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
         for x in 0..buf.area.width {
             row.push_str(buf[(x, y)].symbol());
         }
-        if let Some(byte_idx) = row.find("▌ ● Beta Code (default)") {
+        if let Some(byte_idx) = row.find("▌ ● Beta Code") {
             let start_col = row[..byte_idx].chars().count() as u16;
             let ready_byte = row.find("ready ").expect("ready label on selected row");
             let end_col = row[..ready_byte].chars().count() as u16 + 5;
@@ -516,12 +511,12 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
     assert_eq!(app.help_max_scroll, 0, "help modal must fit 110x30 without scroll");
     let help_screen = render_screen(&help_term);
     for expected in [
-        "Alt+H / Alt+L",
+        "Shift+↑/↓/←/→",
         "Toggle sidebar zoom",
         "/:model",
         "/:agent",
         "n / f / r / d",
-        "A, :, /, ?, z, q",
+        "s, p / :, /, ?, z, q",
         "Esc, q, ?, or Enter to close",
     ] {
         assert!(
@@ -713,13 +708,14 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
     }
     assert_eq!(*engine.list_calls.lock().unwrap(), 1);
 
-    // 1. Open /:agent in Composer, move to Beta, press 'd' (persist default via TuiServices::preferences + refresh), then Enter (spawn sibling)
-    for ch in "/:agent".chars() {
+    // 1. Set default agent provider to Beta via Settings, then open /:agent and press Enter (spawn sibling)
+    for ch in "/:settings".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Down))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Char('d')))).unwrap();
+    key_tx.send(Event::Key(key(KeyCode::End))).unwrap();
+    key_tx.send(Event::Key(key(KeyCode::Char(' ')))).unwrap();
+    key_tx.send(Event::Key(key(KeyCode::Esc))).unwrap();
 
     for _ in 0..80 {
         if !prefs.saved_ui.lock().unwrap().is_empty()
@@ -730,6 +726,11 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
+    for ch in "/:agent".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
+    key_tx.send(Event::Key(key(KeyCode::Down))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
     for _ in 0..80 {
         if !engine.created.lock().unwrap().is_empty() {

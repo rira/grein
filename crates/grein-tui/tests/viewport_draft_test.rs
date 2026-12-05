@@ -178,14 +178,16 @@ fn test_global_scroll_shortcuts_from_composer_and_tree_preview() {
     app.transcript_viewport_mut("preview").set_max_scroll(60);
     app.transcript_viewport_mut("preview").scroll_to_bottom();
 
-    // Composer focused: Alt+K/Alt+J scroll by 10; plain Home/End still operate on Composer line bounds
+    // Composer focused: Alt+K/Alt+J unbound by default; PageUp/PageDown scroll by 10; plain Home/End still operate
     app.set_focus(FocusedPane::Composer);
     app.input_buffer = "keep".to_string();
     app.cursor_position = 2;
 
-    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::ALT)));
+    assert!(!app.handle_key_event(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::ALT)));
+    assert_eq!(app.transcript_viewport("trunk").scroll_offset(), 100);
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE)));
     assert_eq!(app.transcript_viewport("trunk").scroll_offset(), 90);
-    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT)));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)));
     assert_eq!(app.transcript_viewport("trunk").scroll_offset(), 100);
 
     // Plain Home/End still operate on Composer line bounds

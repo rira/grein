@@ -1219,6 +1219,11 @@ async fn test_pty_write_resize_snapshot_scroll_restart_and_create_terminal_failu
     wait_subscribed(&engine).await;
     wait_for("pty_snapshot done", || engine.has_call("pty_snapshot:t-term:")).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
+    // Bind scroll_up to alt+k via MANAGE palette, return to Terminal, then trigger PtyScroll
+    send_key(&key_tx, KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+    send_key(&key_tx, key(KeyCode::Char('p')));
+    submit_line(&key_tx, "bind scroll_up alt+k");
+    send_key(&key_tx, key(KeyCode::Esc));
     send_key(&key_tx, alt('k'));
     wait_for("pty_scroll called", || engine.has_call("pty_scroll:t-term:")).await;
     let screen = settle_and_finish(key_tx, handle).await;

@@ -1255,11 +1255,12 @@ fn test_root_create_rename_and_global_alt_n_alt_r_f2_shortcuts() {
     assert!(!app.handle_key_event(key(KeyCode::F(2))));
     assert!(app.pending_actions.is_empty());
 
-    // Alt+1..9 jump roots without mutating Composer (end back on root 1: t-main)
+    // Alt+1..9 no longer hijack Composer; Ctrl+G 1..9 jumps roots cleanly without mutating Composer
     for digit in '1'..='9' {
-        assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char(digit), KeyModifiers::ALT)));
+        assert!(!app.handle_key_event(KeyEvent::new(KeyCode::Char(digit), KeyModifiers::ALT)));
     }
-    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT)));
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)));
+    assert!(app.handle_key_event(key(KeyCode::Char('1'))));
     assert_eq!(app.active_thread_id(), "t-main");
     assert_eq!(app.composer_input(), "");
 
@@ -1390,10 +1391,13 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
         })
     );
 
-    // 'm' in Tree on child -> target t-root; on root -> target ""
+    // Retired 'm' in Tree is a no-op; :join in palette on child -> target t-root; on root -> notice
     app.set_focus(FocusedPane::Tree);
     app.tree.select_index(1);
     app.handle_key_event(key(KeyCode::Char('m')));
+    assert!(app.pending_actions.is_empty());
+    app.open_command_palette("join");
+    app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::MergeBranch {
@@ -1403,7 +1407,8 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
         })
     );
     app.tree.select_index(0);
-    app.handle_key_event(key(KeyCode::Char('m')));
+    app.open_command_palette("join");
+    app.handle_key_event(key(KeyCode::Enter));
     assert!(app.pending_actions.is_empty());
     assert_eq!(
         app.status_notice.as_deref(),

@@ -343,9 +343,9 @@ fn test_preservations_non_composer_isolation_and_help_modal() {
     assert_eq!(app.input_buffer, "keep\n this draft");
     assert_eq!(app.cursor_position, 5);
 
-    // Alt+1..9 jump roots and never leak characters into the Composer buffer
+    // Alt+1..9 no longer hijack Composer; Ctrl+G 1..9 jumps roots without leaking into Composer buffer
     for digit in '1'..='9' {
-        assert!(app.handle_key_event(alt(digit)));
+        assert!(!app.handle_key_event(alt(digit)));
     }
     assert_eq!(app.input_buffer, "keep\n this draft");
     assert_eq!(app.cursor_position, 5);

@@ -141,14 +141,8 @@ fn build_tree_app() -> App {
 #[test]
 fn test_keymap_shift_arrow_variants_aliases_and_one_to_one_defaults() {
     let km = Keymap::default();
-    assert_eq!(
-        km.chords_for(BindableAction::PrevSibling),
-        &[KeyChord::new(KeyCode::Char('h'), KeyModifiers::ALT)]
-    );
-    assert_eq!(
-        km.chords_for(BindableAction::NextSibling),
-        &[KeyChord::new(KeyCode::Char('l'), KeyModifiers::ALT)]
-    );
+    assert!(km.chords_for(BindableAction::PrevSibling).is_empty());
+    assert!(km.chords_for(BindableAction::NextSibling).is_empty());
     assert_eq!(
         km.chords_for(BindableAction::TreeUp),
         &[KeyChord::new(KeyCode::Up, KeyModifiers::SHIFT)]
@@ -493,8 +487,12 @@ fn test_help_modal_at_110x30_fits_without_scroll_and_displays_shift_arrows() {
 
     let screen = render_screen(&terminal);
     assert!(
-        screen.contains("Alt+H / Alt+L"),
-        "Help modal must preserve Alt+H / Alt+L:\n{screen}"
+        !screen.contains("Alt+H / Alt+L"),
+        "Help modal must omit retired Alt+H / Alt+L:\n{screen}"
+    );
+    assert!(
+        screen.contains("Ctrl+Shift+P"),
+        "Help modal must display Ctrl+Shift+P:\n{screen}"
     );
     assert!(
         screen.contains("Shift+↑/↓/←/→"),

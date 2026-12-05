@@ -21,10 +21,6 @@ fn ctrl(ch: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
 }
 
-fn shift(ch: char) -> KeyEvent {
-    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::SHIFT)
-}
-
 fn type_str(app: &mut App, text: &str) {
     for ch in text.chars() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
@@ -356,7 +352,13 @@ fn palette_fuzzy_matching_live_keybindings_and_enter_execution() {
     app.open_command_palette("zo");
     let (zoom_screen, _) = render_screen(&mut app, 110, 28);
     assert!(zoom_screen.contains(":zoom"), "{zoom_screen}");
-    assert!(zoom_screen.contains("Alt+Z"), "expected live ToggleZoom keybind in palette:\n{zoom_screen}");
+    assert!(!zoom_screen.contains("Alt+Z"), "ToggleZoom Alt+Z default should be removed:\n{zoom_screen}");
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+
+    app.keymap.bind(BindableAction::ToggleZoom, "f6").unwrap();
+    app.open_command_palette("zo");
+    let (zoom_bound_screen, _) = render_screen(&mut app, 110, 28);
+    assert!(zoom_bound_screen.contains("F6"), "expected live ToggleZoom keybind in palette:\n{zoom_bound_screen}");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     app.open_command_palette("he");
@@ -567,7 +569,7 @@ fn profile_command_and_picker_switch_vs_new_and_no_d_hotkey() {
 
     // ProfilePickerModal: shows "· open" and updated footer; 'd' is removed; Enter switches; 'n' creates new
     app.set_focus(FocusedPane::Tree);
-    assert!(app.handle_key_event(shift('P')));
+    app.execute_sidebar_command("profile");
     assert!(app.profile_picker.is_some());
     let (modal_screen, _) = render_screen(&mut app, 110, 28);
     assert!(modal_screen.contains("· open"), "{modal_screen}");

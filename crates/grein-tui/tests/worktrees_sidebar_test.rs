@@ -207,7 +207,7 @@ fn test_manage_ctrl_t_toggles_views_unhides_zoom_and_leaves_ctrl_t_passthrough_i
     assert_eq!(app.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 
-    // Enter live Terminal thread, zoom out with Alt+Z, verify Ctrl+T passes through as \x14 to PTY
+    // Enter live Terminal thread: Alt+Z passes through as \x1bz to PTY; Ctrl+G z zooms out without forwarding to PTY
     app.switch_thread("t-term");
     app.set_focus(FocusedPane::Terminal);
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
@@ -216,20 +216,32 @@ fn test_manage_ctrl_t_toggles_views_unhides_zoom_and_leaves_ctrl_t_passthrough_i
 
     app.pending_actions.clear();
     assert!(app.handle_key_event(alt('z')));
+    assert!(!app.sidebar_hidden);
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::PtyWrite {
+            thread_id: "t-term".to_string(),
+            bytes: b"\x1bz".to_vec(),
+        })
+    );
+
+    app.pending_actions.clear();
+    assert!(app.handle_key_event(ctrl('g')));
+    assert!(app.handle_key_event(key(KeyCode::Char('z'))));
     assert!(app.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
     assert!(
         app.pending_actions
             .iter()
             .any(|a| matches!(a, AppAction::PtyResize { thread_id, cols: 110, .. } if thread_id == "t-term")),
-        "Alt+Z must resize Terminal PTY: {:?}",
+        "Ctrl+G z must resize Terminal PTY: {:?}",
         app.pending_actions
     );
     assert!(
         !app.pending_actions
             .iter()
             .any(|a| matches!(a, AppAction::PtyWrite { .. })),
-        "Alt+Z must NOT forward to PtyWrite"
+        "Ctrl+G z must NOT forward to PtyWrite"
     );
 
     // Inside WRITE mode Terminal, Ctrl+T is NOT intercepted — passes through as \x14 (readline transpose)
@@ -264,7 +276,7 @@ fn test_manage_ctrl_t_toggles_views_unhides_zoom_and_leaves_ctrl_t_passthrough_i
 }
 
 #[test]
-fn test_alt_z_toggles_zoom_globally_without_interfering_with_ctrl_t() {
+fn test_ctrl_g_z_toggles_zoom_globally_without_interfering_with_ctrl_t() {
     let mut app = setup_multi_repo_app();
 
     for pane in [
@@ -274,20 +286,24 @@ fn test_alt_z_toggles_zoom_globally_without_interfering_with_ctrl_t() {
     ] {
         app.set_focus(pane);
         assert!(!app.sidebar_hidden);
-        assert!(app.handle_key_event(alt('z')));
-        assert!(app.sidebar_hidden, "Alt+Z must hide sidebar from {pane:?}");
-        assert!(app.handle_key_event(alt('z')));
-        assert!(!app.sidebar_hidden, "Alt+Z must restore sidebar from {pane:?}");
+        if pane != FocusedPane::Tree {
+            assert!(app.handle_key_event(ctrl('g')));
+        }
+        assert!(app.handle_key_event(key(KeyCode::Char('z'))));
+        assert!(app.sidebar_hidden, "z in MANAGE must hide sidebar from {pane:?}");
+        assert!(app.handle_key_event(ctrl('g')));
+        assert!(app.handle_key_event(key(KeyCode::Char('z'))));
+        assert!(!app.sidebar_hidden, "Ctrl+G z must restore sidebar from {pane:?}");
     }
 
-    // Preserve Worktrees view when Alt+Z hides & restores sidebar
+    // Preserve Worktrees view when /:zoom hides & restores sidebar
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.sidebar_view, SidebarView::Worktrees);
-    assert!(app.handle_key_event(alt('z')));
+    app.submit_composer_prompt("/:zoom");
     assert!(app.sidebar_hidden);
     assert_eq!(app.sidebar_view, SidebarView::Worktrees);
-    assert!(app.handle_key_event(alt('z')));
+    app.submit_composer_prompt("/:zoom");
     assert!(!app.sidebar_hidden);
     assert_eq!(app.sidebar_view, SidebarView::Worktrees);
 
@@ -314,7 +330,7 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     let status = render_rect(&terminal, Rect::new(0, 27, 120, 1));
     assert!(
         status.contains("MANAGE · WORKTREES")
-            && status.contains("[↵]attach [n]ew [s]hell [w]orktree [p]rune"),
+            && status.contains("[↵]attach [n]ew [s]hell [r]efresh [d]el [z]oom"),
         "{status}"
     );
     assert!(screen.contains("ᛇ Grein │ ⎇ Worktrees"), "{screen}");
@@ -471,7 +487,11 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
 
     app.handle_key_event(key(KeyCode::Tab));
     app.pending_actions.clear();
+    // Retired 'w' is a no-op; :worktree in palette ensures thread worktree
     app.handle_key_event(key(KeyCode::Char('w')));
+    assert!(app.pending_actions.is_empty());
+    app.open_command_palette("worktree");
+    app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::EnsureThreadWorktree {
@@ -931,10 +951,14 @@ async fn test_e2e_runner_worktree_switch_ensure_remove_refresh_list_and_metadata
     .await;
     let meta_after_switch = engine.state.lock().unwrap().meta_calls;
 
-    // Return to MANAGE Worktrees (Ctrl+G -> Grein, Tab -> Worktrees), press 'w' -> ensure_thread_worktree + refreshes list_worktrees & thread_metadata
+    // Return to MANAGE Worktrees (Ctrl+G -> Grein, Tab -> Worktrees), run :worktree via 'p' palette -> ensure_thread_worktree + refreshes list_worktrees & thread_metadata
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Tab))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Char('w')))).unwrap();
+    key_tx.send(Event::Key(key(KeyCode::Char('p')))).unwrap();
+    for ch in "worktree".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
     wait_for("ensure_thread_worktree and refresh", || {
         let g = engine.state.lock().unwrap();
         !g.ensure_calls.is_empty() && g.list_calls >= 3 && g.meta_calls > meta_after_switch

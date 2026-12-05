@@ -32,10 +32,6 @@ fn ctrl(ch: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
 }
 
-fn alt(ch: char) -> KeyEvent {
-    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT)
-}
-
 fn type_str(app: &mut App, text: &str) {
     for ch in text.chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
@@ -527,7 +523,7 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
         "Raw IDs must not appear in Attached:\n{screen}"
     );
     assert!(
-        screen.contains("[↵]attach [n]ew [s]hell [w]orktree [p]rune"),
+        screen.contains("[↵]attach [n]ew [s]hell [r]efresh [d]el [z]oom"),
         "Status bar must advertise [n]ew:\n{screen}"
     );
 
@@ -587,14 +583,14 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
     assert_eq!(app.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
-    // Composer is NEVER hidden behind Diff Preview while in WRITE mode even if sidebar_view == Worktrees (e.g. Alt+Z zoom)
-    app.handle_key_event(ctrl('g'));
-    app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
-    app.handle_key_event(alt('z'));
+    // Composer is NEVER hidden behind Diff Preview while in WRITE mode even if sidebar_view == Worktrees (e.g. /:zoom)
+    app.sidebar_view = SidebarView::Worktrees;
+    app.set_focus(FocusedPane::Composer);
+    app.submit_composer_prompt("/:zoom");
     assert!(app.sidebar_hidden);
+    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    app.handle_key_event(alt('z'));
+    app.submit_composer_prompt("/:zoom");
     assert!(!app.sidebar_hidden);
     assert_eq!(app.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);

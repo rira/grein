@@ -393,7 +393,17 @@ mod tests {
         );
         assert!(alt_z.contains("modifiers=ALT"), "{alt_z}");
         assert!(alt_z.contains("Alt+Z (alt+z)"), "{alt_z}");
-        assert!(alt_z.contains("toggle_zoom"), "{alt_z}");
+        assert!(alt_z.contains("action=none"), "{alt_z}");
+
+        let ctrl_shift_p = format_inspected_key_event(
+            KeyEvent::new(
+                KeyCode::Char('p'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+            &keymap,
+        );
+        assert!(ctrl_shift_p.contains("Ctrl+Shift+P (ctrl+shift+p)"), "{ctrl_shift_p}");
+        assert!(ctrl_shift_p.contains("command_palette"), "{ctrl_shift_p}");
 
         let ctrl_g = format_inspected_key_event(
             KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL),

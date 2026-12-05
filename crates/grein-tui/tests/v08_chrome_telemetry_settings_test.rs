@@ -164,16 +164,17 @@ fn compact_default_footer_hints_and_detailed_toggle() {
         "{exited_shell}"
     );
 
-    // Disabling compact_hints restores detailed hints with /:help in both presets
+    // Disabling compact_hints restores detailed hints with /:help and zero Alt+ defaults in both presets
     app.switch_thread("t-agent");
     app.set_focus(FocusedPane::Composer);
     app.chrome_visibility.compact_hints = false;
     let detailed = render_screen(&mut app, 160, 24);
     let detailed_line = detailed.lines().last().unwrap();
     assert!(
-        detailed_line.contains("Ctrl+G manage · Alt+Z sidebar"),
+        detailed_line.contains("Ctrl+G manage · Ctrl+Shift+P palette · Ctrl+G z sidebar"),
         "{detailed_line}"
     );
+    assert!(!detailed_line.contains("Alt+"), "{detailed_line}");
     assert!(detailed_line.contains("/:help"), "{detailed_line}");
     assert!(!detailed_line.contains(" /help"), "{detailed_line}");
 

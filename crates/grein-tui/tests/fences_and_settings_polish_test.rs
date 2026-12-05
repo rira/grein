@@ -399,8 +399,8 @@ fn help_modal_documents_v07_shortcuts_and_fits_110x30_in_both_keymaps() {
         );
         for expected in [
             "Ctrl+O",
-            "group",
-            "s / S",
+            "Ctrl+Shift+P",
+            "s, p / :",
             "/:usage",
             "/:group",
             "/:term --root",

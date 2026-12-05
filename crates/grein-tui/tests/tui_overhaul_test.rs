@@ -691,11 +691,16 @@ async fn test_e2e_preferences_load_palette_diff_preview_and_prune() {
     assert_eq!(engine.saved_themes.lock().unwrap().as_slice(), &["nord"]);
     assert!(!engine.diff_calls.lock().unwrap().is_empty());
 
-    // Verify 'p' prune in Worktrees works end-to-end as well
+    // Verify ':prune' in Worktrees works end-to-end (while plain 'p' opens palette)
     let mut app_prune = App::new();
     app_prune.sidebar_view = SidebarView::Worktrees;
     app_prune.set_focus(FocusedPane::Tree);
     app_prune.handle_key_event(key(KeyCode::Char('p')));
+    assert!(app_prune.palette_active);
+    for ch in "prune".chars() {
+        app_prune.handle_key_event(key(KeyCode::Char(ch)));
+    }
+    app_prune.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
         app_prune.pending_actions.pop_front(),
         Some(AppAction::PruneWorktrees)

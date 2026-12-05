@@ -362,18 +362,23 @@ fn test_unified_naming_uuid_redaction_and_inline_rename_clearing() {
 
 #[test]
 fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target() {
-    // 1. Strict 1-to-1 keymap defaults (zero duplicates, zero Shift+Tab)
+    // 1. Keymap diet defaults: Alt+Z/K/J/H/L are unbound by default; Ctrl+G / Ctrl+Shift+P / Shift+Arrows remain bound
     let km = Keymap::default();
     assert_eq!(km.chords_for(BindableAction::EnterManageMode).len(), 1);
-    assert_eq!(km.chords_for(BindableAction::ScrollUp).len(), 1);
-    assert_eq!(km.chords_for(BindableAction::ScrollDown).len(), 1);
-    assert_eq!(km.chords_for(BindableAction::PrevSibling).len(), 1);
-    assert_eq!(km.chords_for(BindableAction::NextSibling).len(), 1);
+    assert_eq!(km.chords_for(BindableAction::CommandPalette).len(), 1);
+    assert_eq!(km.chords_for(BindableAction::ScrollUp).len(), 0);
+    assert_eq!(km.chords_for(BindableAction::ScrollDown).len(), 0);
+    assert_eq!(km.chords_for(BindableAction::PrevSibling).len(), 0);
+    assert_eq!(km.chords_for(BindableAction::NextSibling).len(), 0);
     assert!(km
         .match_write_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
         .is_none());
 
     let mut app = App::new();
+    app.keymap.bind(BindableAction::ScrollUp, "alt+k").unwrap();
+    app.keymap.bind(BindableAction::ScrollDown, "alt+j").unwrap();
+    app.keymap.bind(BindableAction::PrevSibling, "alt+h").unwrap();
+    app.keymap.bind(BindableAction::NextSibling, "alt+l").unwrap();
     apply_hydrated_session(
         &mut app,
         &HydratedSession {

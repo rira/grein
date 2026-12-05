@@ -284,9 +284,12 @@ fn test_group_creation_children_keys_and_slash_commands() {
         })
     );
 
-    // In MANAGE · GREIN on non-group r1: 'c' creates top-level Group
+    // In MANAGE · GREIN on non-group r1: retired 'c' is no-op; ':group' in palette creates top-level Group
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_key_event(key(KeyCode::Char('c'))));
+    assert!(app.pending_actions.is_empty());
+    app.open_command_palette("group");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateGroup {
@@ -304,8 +307,9 @@ fn test_group_creation_children_keys_and_slash_commands() {
         .unwrap();
     app.tree.select_index(g1_idx);
 
-    // 'c' on g1 creates nested Group inside g1
-    assert!(app.handle_key_event(key(KeyCode::Char('c'))));
+    // ':group' on g1 creates nested Group inside g1
+    app.open_command_palette("group");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateGroup {
@@ -314,8 +318,10 @@ fn test_group_creation_children_keys_and_slash_commands() {
         })
     );
 
-    // 'n', 'a', 'f' on Group g1 create child Agent inside g1
-    for ch in ['n', 'a', 'f'] {
+    // 'n', 'f' on Group g1 create child Agent inside g1; retired 'a' is a no-op
+    assert!(app.handle_key_event(key(KeyCode::Char('a'))));
+    assert!(app.pending_actions.is_empty());
+    for ch in ['n', 'f'] {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
         assert_eq!(
             app.pending_actions.pop_front(),
@@ -329,8 +335,11 @@ fn test_group_creation_children_keys_and_slash_commands() {
         );
     }
 
-    // 'A' opens AgentPickerModal targeting g1; 's' inside picker is guarded; Enter spawns child Agent in g1
+    // Retired 'A' is no-op; ':agent' opens AgentPickerModal targeting g1; 's' inside picker is guarded; Enter spawns child Agent in g1
     assert!(app.handle_key_event(shift_char('A')));
+    assert!(app.agent_picker.is_none());
+    app.open_command_palette("agent");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.agent_picker.is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
     assert!(app.pending_actions.is_empty());
@@ -349,7 +358,7 @@ fn test_group_creation_children_keys_and_slash_commands() {
         })
     );
 
-    // 's' creates child Terminal in g1; 'S' creates root Terminal (parent=None)
+    // 's' creates child Terminal in g1; retired 'S' is no-op; ':term --root' creates root Terminal (parent=None)
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
     assert!(matches!(
         app.pending_actions.pop_front(),
@@ -359,6 +368,9 @@ fn test_group_creation_children_keys_and_slash_commands() {
         }) if pid == "g1"
     ));
     assert!(app.handle_key_event(shift_char('S')));
+    assert!(app.pending_actions.is_empty());
+    app.open_command_palette("term --root");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal {
@@ -394,7 +406,7 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     assert!(preview.contains("[Backend]"), "{preview}");
     assert!(preview.contains("API Worker"), "{preview}");
     assert!(preview.contains("[Dev]"), "{preview}");
-    assert!(preview.contains("[n]/[a]"), "{preview}");
+    assert!(preview.contains("[n] New agent · [s] Shell · [p] Palette"), "{preview}");
     assert!(!preview.contains(" Composer "), "{preview}");
 
     // Enter on Group g1 activates g1 and keeps focus on Tree (never Composer or Terminal)
@@ -413,24 +425,27 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     let collapsed = render_screen(&terminal);
     assert!(collapsed.contains("▸ [Backend] (+2)"), "{collapsed}");
 
-    // Guards: w, m, o, y on Group do not queue worktree/merge actions
+    // Retired w, m, o, y on Group do not queue actions; :worktree & :join commands guard Group
     app.pending_actions.clear();
     for ch in ['w', 'm', 'o', 'y'] {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
         assert!(
             app.pending_actions.is_empty(),
-            "key '{ch}' on Group must not queue actions: {:?}",
+            "retired key '{ch}' must not queue actions: {:?}",
             app.pending_actions
         );
-        assert!(app.status_notice.is_some());
-        app.status_notice = None;
     }
+    app.open_command_palette("worktree");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
+    assert!(app.pending_actions.is_empty());
+    assert!(app.status_notice.is_some());
 
-    // Child of Group (a1) cannot join into Group parent
+    // Child of Group (a1) cannot join into Group parent via :join
     app.switch_thread("a1");
     app.pending_actions.clear();
     app.set_focus(FocusedPane::Tree);
-    assert!(app.handle_key_event(key(KeyCode::Char('m'))));
+    app.open_command_palette("join");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.pending_actions.is_empty());
     assert!(app
         .status_notice
@@ -493,7 +508,7 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
         })
     ));
 
-    // 2. MANAGE · WORKTREES: 's' spawns child shell, 'S' spawns root shell
+    // 2. MANAGE · WORKTREES: 's' spawns child shell; retired 'S'/'w' are no-ops; BindableAction::NewRootTerminal still works
     app.worktrees = vec![WorktreeEntry {
         path: "/repo/wt-feat".to_string(),
         repo_root: "/repo".to_string(),
@@ -522,6 +537,11 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
     app.sidebar_view = SidebarView::Worktrees;
     app.worktree_selected_idx = 1;
     assert!(app.handle_key_event(shift_char('S')));
+    assert!(app.pending_actions.is_empty());
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('T'),
+        KeyModifiers::ALT | KeyModifiers::SHIFT
+    )));
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal {
@@ -532,7 +552,7 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
     ));
     assert_eq!(app.sidebar_view, SidebarView::Grein);
 
-    // Guard: Enter / 'w' in Worktrees while Group active
+    // Guard: Enter / :worktree in Worktrees while Group active
     app.switch_thread("g1");
     app.sidebar_view = SidebarView::Worktrees;
     app.worktree_selected_idx = 1;
@@ -540,7 +560,8 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
     assert!(app.pending_actions.is_empty());
     assert!(app.status_notice.is_some());
     app.status_notice = None;
-    assert!(app.handle_key_event(key(KeyCode::Char('w'))));
+    app.open_command_palette("worktree");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.pending_actions.is_empty());
     assert!(app.status_notice.is_some());
 
