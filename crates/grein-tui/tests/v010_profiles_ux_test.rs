@@ -554,9 +554,11 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     );
 }
 
+type CreatedRootRecord = (Option<String>, Option<String>, Option<String>);
+
 struct ProfileCapableEngine {
     events_tx: Mutex<Option<mpsc::UnboundedSender<TuiEngineEvent>>>,
-    created_roots: Mutex<Vec<(Option<String>, Option<String>, Option<String>)>>,
+    created_roots: Mutex<Vec<CreatedRootRecord>>,
     default_updates: Mutex<Vec<String>>,
 }
 

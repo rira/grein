@@ -48,12 +48,20 @@ fn split_first_arg(input: &str) -> Option<(String, &str)> {
     Some((token, remainder))
 }
 
-fn parse_new_root_args(
-    rest: &str,
-) -> Result<(Option<String>, Option<String>, Option<String>), &'static str> {
+struct ParsedNewRootArgs {
+    title: Option<String>,
+    cwd: Option<String>,
+    profile_id: Option<String>,
+}
+
+fn parse_new_root_args(rest: &str) -> Result<ParsedNewRootArgs, &'static str> {
     let mut rem = rest.trim();
     if rem.is_empty() {
-        return Ok((None, None, None));
+        return Ok(ParsedNewRootArgs {
+            title: None,
+            cwd: None,
+            profile_id: None,
+        });
     }
     let mut profile_id: Option<String> = None;
     let mut cwd: Option<String> = None;
@@ -107,7 +115,11 @@ fn parse_new_root_args(
     }
 
     let title = (!rem.trim().is_empty()).then(|| rem.trim().to_string());
-    Ok((title, cwd, profile_id))
+    Ok(ParsedNewRootArgs {
+        title,
+        cwd,
+        profile_id,
+    })
 }
 
 impl App {
@@ -134,7 +146,11 @@ impl App {
 
     pub(super) fn execute_new_root_command(&mut self, rest: &str) {
         match parse_new_root_args(rest) {
-            Ok((title, cwd, Some(profile))) => {
+            Ok(ParsedNewRootArgs {
+                title,
+                cwd,
+                profile_id: Some(profile),
+            }) => {
                 self.status_notice = None;
                 self.pending_actions
                     .push_back(AppAction::CreateRootWithProfile {
@@ -143,7 +159,11 @@ impl App {
                         profile_id: Some(profile),
                     });
             }
-            Ok((title, cwd, None)) => {
+            Ok(ParsedNewRootArgs {
+                title,
+                cwd,
+                profile_id: None,
+            }) => {
                 self.status_notice = None;
                 self.pending_actions
                     .push_back(AppAction::CreateRoot { title, cwd });

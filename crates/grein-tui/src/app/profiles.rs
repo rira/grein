@@ -211,7 +211,7 @@ impl App {
             return selected_or_root_id.to_string();
         }
         if let Some(last) = self.last_visited_child.get(selected_or_root_id) {
-            if non_group_descendants.iter().any(|&c| c == last.as_str()) {
+            if non_group_descendants.contains(&last.as_str()) {
                 return last.clone();
             }
         }

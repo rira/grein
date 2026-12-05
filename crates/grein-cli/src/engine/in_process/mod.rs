@@ -206,6 +206,9 @@ pub(super) struct TrackedLayer1Subagent {
     pub(super) launched_wakeup_seq: u64,
 }
 
+pub(super) type ProfilePolicyEntry = (String, ProfilePolicyConfig, Arc<PolicyGate>);
+pub(super) type ProfilePolicyGateMap = HashMap<(String, PathBuf), ProfilePolicyEntry>;
+
 pub(in crate::engine) struct EngineRuntime {
     pub(in crate::engine) storage: Arc<dyn SessionRepository>,
     pub(super) policy: Option<Arc<dyn PermissionPolicyPort>>,
@@ -238,8 +241,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) host_isolation: Arc<dyn AgentIsolationPort>,
     pub(super) podman_isolation: Arc<dyn AgentIsolationPort>,
     pub(super) active_pod_scopes: Mutex<HashSet<String>>,
-    pub(super) profile_policy_gates:
-        Mutex<HashMap<(String, PathBuf), (String, ProfilePolicyConfig, Arc<PolicyGate>)>>,
+    pub(super) profile_policy_gates: Mutex<ProfilePolicyGateMap>,
     pub(super) policy_mode: Mutex<String>,
     pub(super) startup_profile_name: Option<String>,
 }
