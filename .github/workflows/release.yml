@@ -234,6 +234,9 @@ jobs:
       contents: write
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -256,6 +259,44 @@ jobs:
             sha256sum -c SHA256SUMS
           )
 
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          tag = os.environ["TAG"]
+          version = tag.removeprefix("v")
+          header_re = re.compile(rf"^## \[{re.escape(version)}\](?:\s|$)")
+          next_re = re.compile(r"^## \[")
+
+          with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+              lines = f.read().splitlines()
+
+          capturing = False
+          section = []
+          for line in lines:
+              if capturing:
+                  if next_re.match(line):
+                      break
+                  section.append(line)
+              elif header_re.match(line):
+                  capturing = True
+
+          notes = "\n".join(section).strip()
+          if not notes:
+              print(f"Missing or empty section for '[{version}]' in CHANGELOG.md", file=sys.stderr)
+              sys.exit(1)
+
+          with open("dist/release_notes.md", "w", encoding="utf-8") as f:
+              f.write(notes + "\n")
+          print(f"Extracted release notes for v{version} ({len(notes)} bytes)")
+          PY
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -263,6 +304,7 @@ jobs:
             dist/*.tar.gz
             dist/SHA256SUMS
             dist/demo.gif
+          body_path: dist/release_notes.md
           generate_release_notes: true
           fail_on_unmatched_files: true
 

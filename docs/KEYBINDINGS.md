@@ -80,7 +80,7 @@ When an Agent thread is active and focused, keystrokes first pass through active
 | `Ctrl+U` | Clear pending image attachments if input buffer is empty; otherwise kill from cursor to start of line (or join with previous line if already at line start) |
 | `Ctrl+K` | Kill from cursor to end of line (or join with next line if already at line end) |
 | `Ctrl+Y` | Accept ghost-text completion if visible; otherwise yank `kill_ring` at cursor |
-| `Ctrl+V` / `Cmd+V` (`SUPER+V`) / Bracketed paste | Attach a clipboard image **first** (or paste local image file path drops `'...'` / `file://` / `~/...`) as `[img N · PNG · XKB]`, falling back to text paste (`\r\n`/`\r` -> `\n`) via `pbpaste`, `wl-paste --type text/plain`, `xclip`/`xsel`, or WSL `powershell.exe` |
+| `Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V` / Bracketed paste | Attach a clipboard image **first** (or paste local image file path drops `'...'` / `file://` / `~/...`) as `[img N · PNG · XKB]`, falling back to text paste (`\r\n`/`\r` -> `\n`) via `pbpaste`, `wl-paste --type text/plain`, `xclip`/`xsel`, or WSL `powershell.exe` (`Alt+V` / `Option+V` avoids terminal `Ctrl+V` interception on Windows Terminal/WSL & macOS) |
 | `Shift+Tab` (`BackTab`) | Cycle next inline completion when ghost text is visible; otherwise cycle the active agent's ACP `mode` config option |
 | `AltGr` (`Ctrl+Alt+char`) | Inserts non-control UTF-8 characters directly (for example Swedish `@ £ $ { } [ ] \ \| ~ € µ`) |
 
@@ -186,6 +186,7 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 | `c` | Create a structural `Group` folder (nests inside the selected `Group` if one is selected) |
 | `f` | Fork a child Agent branch from the selected thread (or create child Agent inside a selected `Group`) |
 | `A` | Open **`Select Agent`** modal targeting the selected or active thread (`Enter` new sibling/child-in-group, `s` switch provider, `d` set default) |
+| `P` | Open **`Profiles`** picker modal (`Enter` creates a Profile Root in the active directory, `d` sets default profile) |
 | `s` / `S` | Spawn a child `>_` Terminal under selected thread (`s`) or a new root `>_` Terminal (`S`) |
 | `w` | Ensure/allocate an isolated worktree (or non-Git shadow snapshot) for the selected thread (blocked on `Group` folders) |
 | `o` / `Ctrl+O` | Collapse/expand all tool-call and shell-execution cards in the selected thread's transcript and toggle the live plan checklist (blocked on `Group` folders) |
@@ -237,7 +238,7 @@ Mouse events are handled when no modal is open (`ShowHelp` intercepts wheel scro
 
 ### Clipboard & Copy Commands
 
-- **Text & Image Backends (`ChainedClipboardDriver` & `clipboard_image.rs`):** Text copy tries `pbcopy` (macOS), `wl-copy` → `xclip` → `xsel` (Wayland), or `xclip` → `xsel` (X11), plus WSL `clip.exe` / `powershell.exe` fallback, with automatic `OSC 52` fallback (`\x1bPtmux;...\x1b\\` under `tmux`). Image paste (`Ctrl+V` / `Cmd+V`, empty bracketed paste, or dragged local image path in Composer) checks images before text via `pngpaste` → `osascript` (macOS), `wl-paste --no-newline` (Wayland, falling back to `xclip` / WSL `powershell.exe` on connection error), or `xclip` (X11) for `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/bmp`, and `image/tiff` up to **10 MiB** (non-LLM formats fall back to staged disk attachments).
+- **Text & Image Backends (`ChainedClipboardDriver` & `clipboard_image.rs`):** Text copy tries `pbcopy` (macOS), `wl-copy` → `xclip` → `xsel` (Wayland), or `xclip` → `xsel` (X11), plus WSL `clip.exe` / `powershell.exe` fallback, with automatic `OSC 52` fallback (`\x1bPtmux;...\x1b\\` under `tmux`). Image paste (`Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V`, empty bracketed paste, or dragged local image path in Composer) checks images before text via `pngpaste` → `osascript` (macOS), `wl-paste --no-newline` (Wayland), `xclip` (X11), and WSL `powershell.exe` (`GetImage()` + `GetFileDropList()`, continuing past empty/disconnected WSLg Wayland/X11 sockets and detecting `/proc/sys/kernel/osrelease` when WSL env vars are unset) for `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/bmp`, and `image/tiff` up to **10 MiB** (non-LLM formats fall back to staged disk attachments).
 - **Keyboard Copy:** `y` (`MANAGE · GREIN`) or `/:copy` (`:copy`) copies the latest assistant reply or PTY screen; `/:copy code` copies the last fenced code block; `/:copy all` copies the full transcript; `Alt+Z` / `Ctrl+G z` / `:zoom` (`/:zoom`) hides the sidebar (`copy zoom`) for distraction-free copying.
 
 ---
@@ -255,6 +256,7 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
 | `/:copy` | `:copy` | `/:copy` (last reply or PTY screen), `/:copy code` (last fenced code block), `/:copy all` (full transcript) |
 | `/:commands` | `:commands` | Fetch and display ACP-advertised agent slash commands (`available_commands_update`) |
 | `/:agent` | `:agent`, `:<provider> [title]` | Bare `/:agent` / `:agent` opens **`Select Agent`** modal. With `<provider> [title]` (or `:<provider> [title]` in palette), spawns a sibling thread inheriting `cwd` and sharing `parent_thread_id` (`None` at root depth 0, `Some(parent)` in sub-trees), then focuses `WRITE · AGENT` |
+| `/:profile` | `:profile` | Open **`Profiles`** picker modal, or pass `<name>` to create/apply profile roots |
 | `/:model` | `:model` | Open Model picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
 | `/:mode` | `:mode` | Open Mode picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
 | `/:thinking` | `/:effort`, `:thinking` | Open Thinking/Reasoning level picker modal, or pass `<query>` (`[--default\|default] <query>`) |
