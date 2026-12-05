@@ -66,6 +66,7 @@ fn multi_root_app() -> App {
             custom_name: None,
             agent_provider: None,
             workspace_root: None,
+            ..ThreadMeta::default()
         },
     );
     app.thread_meta.insert(
@@ -83,6 +84,7 @@ fn multi_root_app() -> App {
             custom_name: None,
             agent_provider: None,
             workspace_root: None,
+            ..ThreadMeta::default()
         },
     );
     app.thread_meta.insert(
@@ -100,6 +102,7 @@ fn multi_root_app() -> App {
             custom_name: None,
             agent_provider: None,
             workspace_root: None,
+            ..ThreadMeta::default()
         },
     );
     app.thread_meta.insert(
@@ -117,6 +120,7 @@ fn multi_root_app() -> App {
             custom_name: None,
             agent_provider: None,
             workspace_root: None,
+            ..ThreadMeta::default()
         },
     );
     app.thread_meta.insert(
@@ -134,6 +138,7 @@ fn multi_root_app() -> App {
             custom_name: None,
             agent_provider: None,
             workspace_root: None,
+            ..ThreadMeta::default()
         },
     );
     app.thread_meta.insert(
@@ -151,6 +156,7 @@ fn multi_root_app() -> App {
             custom_name: None,
             agent_provider: None,
             workspace_root: None,
+            ..ThreadMeta::default()
         },
     );
     app.thread_meta.insert(
@@ -168,6 +174,7 @@ fn multi_root_app() -> App {
             custom_name: None,
             agent_provider: None,
             workspace_root: None,
+            ..ThreadMeta::default()
         },
     );
     app.sync_anchors();

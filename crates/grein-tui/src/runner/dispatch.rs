@@ -163,6 +163,7 @@ fn dispatch_action(
                                 custom_name: thread.custom_name.clone(),
                                 agent_provider: thread.agent_provider.clone(),
                                 workspace_root: Some(cwd_val),
+                                ..ThreadMeta::default()
                             };
                             let _ = local_ev_tx
                                 .send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
@@ -212,6 +213,7 @@ fn dispatch_action(
                             custom_name: thread.custom_name.clone(),
                             agent_provider: resolved_provider,
                             workspace_root: None,
+                            ..ThreadMeta::default()
                         };
                         let _ =
                             local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
@@ -249,6 +251,7 @@ fn dispatch_action(
                             custom_name: thread.custom_name.clone(),
                             agent_provider: None,
                             workspace_root: None,
+                            ..ThreadMeta::default()
                         };
                         let _ =
                             local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
@@ -540,6 +543,7 @@ fn dispatch_action(
                             custom_name: None,
                             agent_provider: None,
                             workspace_root: None,
+                            ..ThreadMeta::default()
                         };
                         let _ =
                             local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));

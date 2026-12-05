@@ -64,6 +64,7 @@ pub(super) fn dispatch_fork_branch(
                     custom_name: thread.custom_name.clone(),
                     agent_provider: thread.agent_provider.clone(),
                     workspace_root: parent_workspace_root,
+                    ..ThreadMeta::default()
                 };
                 let _ = local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
                 let _ = local_ev_tx.send(RunnerLocalEvent::Engine(

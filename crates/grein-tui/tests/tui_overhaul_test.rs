@@ -88,6 +88,7 @@ fn seed_agent_and_terminal(app: &mut App) {
                     custom_name: None,
                     agent_provider: None,
                     workspace_root: None,
+                    ..ThreadMeta::default()
                 },
                 ThreadMeta {
                     thread_id: "t-term".to_string(),
@@ -102,6 +103,7 @@ fn seed_agent_and_terminal(app: &mut App) {
                     custom_name: None,
                     agent_provider: None,
                     workspace_root: None,
+                    ..ThreadMeta::default()
                 },
             ],
         },
@@ -423,6 +425,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
                     custom_name: None,
                     agent_provider: None,
                     workspace_root: None,
+                    ..ThreadMeta::default()
                 },
                 ThreadMeta {
                     thread_id: "t-term".to_string(),
@@ -437,6 +440,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
                     custom_name: None,
                     agent_provider: None,
                     workspace_root: None,
+                    ..ThreadMeta::default()
                 },
             ],
         },

@@ -877,6 +877,7 @@ mod tests {
                 custom_name: None,
                 agent_provider: None,
                 workspace_root: None,
+                ..ThreadMeta::default()
             },
         );
         app.thread_meta.insert(
@@ -894,6 +895,7 @@ mod tests {
                 custom_name: None,
                 agent_provider: None,
                 workspace_root: None,
+                ..ThreadMeta::default()
             },
         );
         app.active_thread_id = "term-1".to_string();

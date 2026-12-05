@@ -41,6 +41,7 @@ fn make_meta(id: &str, parent: Option<&str>, kind: ThreadKind) -> ThreadMeta {
         custom_name: None,
         agent_provider: None,
         workspace_root: None,
+        ..ThreadMeta::default()
     }
 }
 

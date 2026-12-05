@@ -1143,6 +1143,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
                     custom_name: None,
                     agent_provider: None,
                     workspace_root: None,
+                    ..ThreadMeta::default()
                 },
                 ThreadMeta {
                     thread_id: "b1".to_string(),
@@ -1157,6 +1158,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
                     custom_name: None,
                     agent_provider: None,
                     workspace_root: None,
+                    ..ThreadMeta::default()
                 },
                 ThreadMeta {
                     thread_id: "r2".to_string(),
@@ -1171,6 +1173,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
                     custom_name: None,
                     agent_provider: None,
                     workspace_root: None,
+                    ..ThreadMeta::default()
                 },
             ],
         },

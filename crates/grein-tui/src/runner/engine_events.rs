@@ -499,6 +499,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     custom_name: None,
                     agent_provider: None,
                     workspace_root: None,
+                    ..ThreadMeta::default()
                 });
             let source_title = app.display_title_for(&thread_id, &thread_id);
             if has_target {

@@ -70,6 +70,7 @@ fn seed_app_with_collapsed_cards() -> App {
                     custom_name: None,
                     agent_provider: None,
                     workspace_root: None,
+                    ..ThreadMeta::default()
                 },
                 ThreadMeta {
                     thread_id: "t-term".to_string(),
@@ -84,6 +85,7 @@ fn seed_app_with_collapsed_cards() -> App {
                     custom_name: None,
                     agent_provider: None,
                     workspace_root: None,
+                    ..ThreadMeta::default()
                 },
             ],
         },

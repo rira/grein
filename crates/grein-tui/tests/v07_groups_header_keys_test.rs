@@ -56,6 +56,7 @@ fn make_meta(
         custom_name: custom_name.map(str::to_string),
         agent_provider: None,
         workspace_root: None,
+        ..ThreadMeta::default()
     }
 }
 
