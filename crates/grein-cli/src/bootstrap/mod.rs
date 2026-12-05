@@ -1,4 +1,5 @@
 pub mod adapter;
+pub mod launch_menu;
 pub mod plugins;
 pub mod policy;
 pub mod profile_runtime;
@@ -48,7 +49,6 @@ pub struct BootstrapConfig {
     pub default_db_path: PathBuf,
     pub default_socket_path: PathBuf,
     pub initial_mode: InitialSessionMode,
-    pub standalone: bool,
     pub sandbox: bool,
     pub profile_name: Option<String>,
 }
@@ -71,7 +71,6 @@ impl BootstrapConfig {
             prefs_db_path: default_prefs_db_path(),
             state_dir,
             initial_mode,
-            standalone: false,
             sandbox: false,
             profile_name: None,
         }
@@ -467,6 +466,7 @@ where
         InitialSessionMode::Terminal => grein_core::model::ThreadKind::Terminal,
     };
     let focused_id = if config.initial_mode == InitialSessionMode::Agent
+        || config.profile_name.is_some()
         || engine
             .list_threads()
             .await
@@ -496,21 +496,18 @@ where
 }
 
 pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let _sandbox_guard = if cli.sandbox {
+    let Some(plan) = launch_menu::resolve_launch_plan(&cli)? else {
+        return Ok(());
+    };
+    let _sandbox_guard = if plan.sandbox {
         Some(SandboxTempDir::create()?)
     } else {
         None
     };
 
-    let initial_mode = if cli.agent {
-        InitialSessionMode::Agent
-    } else {
-        InitialSessionMode::Terminal
-    };
-    let mut config = BootstrapConfig::from_env(initial_mode);
-    config.profile_name = cli.profile.clone();
-    config.sandbox = cli.sandbox;
-    config.standalone = cli.standalone || cli.sandbox;
+    let mut config = BootstrapConfig::from_env(plan.initial_mode);
+    config.profile_name = plan.profile_name;
+    config.sandbox = plan.sandbox;
     let prefs: Arc<dyn PreferenceRepository> = if let Some(ref sb) = _sandbox_guard {
         config.state_dir = sb.path().join("state");
         config.default_db_path = config.state_dir.join("session.db");
@@ -536,7 +533,11 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
         ExitDisposition::Reload => {
             let mut args = std::env::args_os();
             let argv0 = args.next();
-            let tail: Vec<OsString> = args.collect();
+            let raw_tail: Vec<OsString> = args.collect();
+            let tail = launch_menu::build_reload_tail_args(
+                &raw_tail,
+                config.profile_name.as_deref(),
+            );
             let err = exec_reload_process(argv0.as_deref(), &tail);
             Err(Box::new(err))
         }
@@ -545,7 +546,11 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             let mut args = std::env::args_os();
             let argv0 = args.next();
-            let tail: Vec<OsString> = args.collect();
+            let raw_tail: Vec<OsString> = args.collect();
+            let tail = launch_menu::build_reload_tail_args(
+                &raw_tail,
+                config.profile_name.as_deref(),
+            );
             let err = exec_reload_process(argv0.as_deref(), &tail);
             Err(Box::new(err))
         }
@@ -595,7 +600,6 @@ mod tests {
             default_db_path: db_path.clone(),
             default_socket_path: temp.path().join("daemon.sock"),
             initial_mode: InitialSessionMode::Terminal,
-            standalone: false,
             sandbox: false,
             profile_name: None,
         };
@@ -681,7 +685,6 @@ mod tests {
             default_db_path: default_db.clone(),
             default_socket_path: default_socket.clone(),
             initial_mode: InitialSessionMode::Terminal,
-            standalone: false,
             sandbox: false,
             profile_name: None,
         };
@@ -717,7 +720,6 @@ mod tests {
         config.default_db_path = config.state_dir.join("session.db");
         config.default_socket_path = temp.path().join("daemon.sock");
         config.sandbox = true;
-        config.standalone = true;
 
         let registry = build_registry(&config).expect("registry");
         let prefs: Arc<dyn PreferenceRepository> =
@@ -759,7 +761,6 @@ mod tests {
             config.default_socket_path,
             grein_core::paths::global_daemon_socket_path()
         );
-        assert!(!config.standalone);
         assert!(!config.sandbox);
     }
 
@@ -817,7 +818,6 @@ printf "EOF\n" > "{}"
             default_db_path: temp.path().join("standalone.db"),
             default_socket_path: temp.path().join("standalone.sock"),
             initial_mode: InitialSessionMode::Agent,
-            standalone: true,
             sandbox: false,
             profile_name: None,
         };
@@ -854,7 +854,6 @@ printf "EOF\n" > "{}"
             default_db_path: temp.path().join("daemon.db"),
             default_socket_path: sock_path.clone(),
             initial_mode: InitialSessionMode::Agent,
-            standalone: false,
             sandbox: false,
             profile_name: None,
         };

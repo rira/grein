@@ -446,7 +446,7 @@ async fn test_shared_call_does_not_reexecute_non_idempotent_send_turn_on_post_wr
 }
 
 #[test]
-fn test_cli_standalone_and_sandbox_help_smoke() {
+fn test_cli_menu_and_sandbox_help_smoke() {
     let temp = tempfile::tempdir().expect("tempdir");
 
     let mut sandbox_help = grein_cmd();
@@ -457,13 +457,13 @@ fn test_cli_standalone_and_sandbox_help_smoke() {
         .success()
         .stdout(predicate::str::contains("--sandbox"));
 
-    let mut standalone_help = grein_cmd();
-    configure_isolated_xdg_env(&mut standalone_help, temp.path());
-    standalone_help.args(["standalone", "--help"]);
-    standalone_help
+    let mut menu_help = grein_cmd();
+    configure_isolated_xdg_env(&mut menu_help, temp.path());
+    menu_help.args(["--menu", "--help"]);
+    menu_help
         .assert()
         .success()
-        .stdout(predicate::str::contains("standalone"));
+        .stdout(predicate::str::contains("--menu"));
 }
 
 #[tokio::test]

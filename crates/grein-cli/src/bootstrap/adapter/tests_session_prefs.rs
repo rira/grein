@@ -8,20 +8,22 @@ use grein_tui::engine_port::{TuiEngineEvent, TuiEnginePort};
 use super::{EngineClientPort, InitialSessionMode};
 
 #[test]
-fn test_cli_agent_flag_defaults_false_and_parses_true() {
+fn test_cli_menu_flag_defaults_false_and_parses_true() {
     let default_cli = Cli::try_parse_from(["grein"]).expect("parse default grein");
-    assert!(!default_cli.agent);
+    assert!(!default_cli.menu);
+    assert!(!default_cli.sandbox);
 
-    let agent_cli = Cli::try_parse_from(["grein", "--agent"]).expect("parse grein --agent");
-    assert!(agent_cli.agent);
+    let menu_cli = Cli::try_parse_from(["grein", "--menu"]).expect("parse grein --menu");
+    assert!(menu_cli.menu);
 
-    let attach_agent =
-        Cli::try_parse_from(["grein", "attach", "--agent"]).expect("parse attach --agent");
-    assert!(attach_agent.agent);
+    let attach_menu =
+        Cli::try_parse_from(["grein", "attach", "--menu"]).expect("parse attach --menu");
+    assert!(attach_menu.menu);
 
-    let standalone_agent = Cli::try_parse_from(["grein", "--agent", "standalone"])
-        .expect("parse --agent standalone");
-    assert!(standalone_agent.agent);
+    let sandbox_menu =
+        Cli::try_parse_from(["grein", "--menu", "--sandbox"]).expect("parse --menu --sandbox");
+    assert!(sandbox_menu.menu);
+    assert!(sandbox_menu.sandbox);
 }
 
 #[tokio::test]

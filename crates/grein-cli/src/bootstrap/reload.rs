@@ -298,7 +298,7 @@ async fn handle_attach_exit_reason_with<F>(
     spawn_daemon: F,
 ) -> Result<ExitDisposition, Box<dyn std::error::Error + Send + Sync>>
 where
-    F: FnOnce(&Path, &Path, Option<&str>, &Path) -> io::Result<()>,
+    F: FnOnce(&Path, &Path, &Path) -> io::Result<()>,
 {
     match reason {
         TuiExitReason::Quit => Ok(ExitDisposition::Exit),
@@ -307,9 +307,8 @@ where
             crate::daemon_ctl::stop_daemon(socket_path).await?;
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             let db_path = resolve_attach_reload_db_path(socket_path, explicit_socket, config);
-            let agent_arg = (config.initial_mode == InitialSessionMode::Agent).then_some("agent");
             let log_path = default_daemon_log_path();
-            spawn_daemon(socket_path, &db_path, agent_arg, &log_path)?;
+            spawn_daemon(socket_path, &db_path, &log_path)?;
             Ok(ExitDisposition::Reload)
         }
     }
@@ -349,23 +348,17 @@ pub(super) async fn dispatch_cli(
     let sandbox_prefs = sandbox.then(|| Arc::clone(&prefs));
     match command {
         None => {
-            if !config.standalone && !config.sandbox && std::io::stdout().is_terminal() {
-                let agent_arg =
-                    (config.initial_mode == InitialSessionMode::Agent).then_some("agent");
+            if !config.sandbox && std::io::stdout().is_terminal() {
                 let log_path = default_daemon_log_path();
                 crate::daemon_spawn::ensure_background_daemon_running(
                     &config.default_socket_path,
                     &config.default_db_path,
-                    agent_arg,
                     &log_path,
                 )?;
                 let reason =
                     run_attached_tui_session(&config.default_socket_path, config, prefs).await?;
                 return Ok(exit_disposition_for(reason, &config.default_socket_path));
             }
-            run_in_process_tui(config, registry, prefs).await?;
-        }
-        Some(Command::Standalone {}) => {
             run_in_process_tui(config, registry, prefs).await?;
         }
         Some(Command::Daemon(DaemonArgs {
@@ -632,7 +625,6 @@ mod tests {
             default_db_path: default_db.clone(),
             default_socket_path: default_sock.clone(),
             initial_mode: InitialSessionMode::Agent,
-            standalone: false,
             sandbox: false,
             profile_name: None,
         };
@@ -645,8 +637,8 @@ mod tests {
             &default_sock,
             false,
             &config,
-            |sock, db, agent, _log| {
-                captured_default = Some((sock.to_path_buf(), db.to_path_buf(), agent.map(str::to_string)));
+            |sock, db, _log| {
+                captured_default = Some((sock.to_path_buf(), db.to_path_buf()));
                 Ok(())
             },
         )
@@ -654,10 +646,7 @@ mod tests {
         .expect("default attach reload server");
         assert_eq!(disp_default, ExitDisposition::Reload);
         assert!(!default_sock.exists(), "stop_daemon must remove stale default socket");
-        assert_eq!(
-            captured_default,
-            Some((default_sock, default_db, Some("agent".to_string())))
-        );
+        assert_eq!(captured_default, Some((default_sock, default_db)));
 
         std::fs::create_dir_all(custom_sock.parent().unwrap()).expect("mkdir custom");
         std::fs::write(&custom_sock, "stale").expect("seed stale custom sock");
@@ -667,8 +656,8 @@ mod tests {
             &custom_sock,
             true,
             &config,
-            |sock, db, agent, _log| {
-                captured_custom = Some((sock.to_path_buf(), db.to_path_buf(), agent.map(str::to_string)));
+            |sock, db, _log| {
+                captured_custom = Some((sock.to_path_buf(), db.to_path_buf()));
                 Ok(())
             },
         )
@@ -678,11 +667,7 @@ mod tests {
         assert!(!custom_sock.exists(), "stop_daemon must remove stale custom socket");
         assert_eq!(
             captured_custom,
-            Some((
-                custom_sock,
-                temp.path().join("custom/session.db"),
-                Some("agent".to_string())
-            ))
+            Some((custom_sock, temp.path().join("custom/session.db")))
         );
     }
 }

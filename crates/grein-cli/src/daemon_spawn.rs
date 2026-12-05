@@ -213,7 +213,6 @@ fn read_log_tail(log_path: &Path) -> String {
 pub fn ensure_background_daemon_running(
     socket_path: &Path,
     db_path: &Path,
-    agent: Option<&str>,
     log_path: &Path,
 ) -> io::Result<()> {
     if fs::symlink_metadata(socket_path).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -227,14 +226,13 @@ pub fn ensure_background_daemon_running(
     }
     let argv0 = std::env::args_os().next();
     let exe = crate::bootstrap::reload::resolve_reload_executable(argv0.as_deref());
-    ensure_background_daemon_running_with_exe(&exe, socket_path, db_path, agent, log_path)
+    ensure_background_daemon_running_with_exe(&exe, socket_path, db_path, log_path)
 }
 
 pub(crate) fn ensure_background_daemon_running_with_exe(
     exe: &Path,
     socket_path: &Path,
     db_path: &Path,
-    agent: Option<&str>,
     log_path: &Path,
 ) -> io::Result<()> {
     if fs::symlink_metadata(socket_path).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -264,9 +262,6 @@ pub(crate) fn ensure_background_daemon_running_with_exe(
         .arg(socket_path)
         .arg("--db")
         .arg(db_path);
-    if agent.is_some() {
-        cmd.arg("--agent");
-    }
     cmd.stdin(Stdio::null())
         .stdout(stdout_stdio)
         .stderr(stderr_stdio);
@@ -395,7 +390,6 @@ mod tests {
             Path::new("/nonexistent/grein-bin"),
             &socket_path,
             &temp.path().join("session.db"),
-            None,
             &temp.path().join("daemon.log"),
         )
         .expect("fast probe must succeed without spawning");
@@ -421,7 +415,6 @@ mod tests {
             &script,
             &socket_path,
             &db_path,
-            Some("agent"),
             &log_path,
         )
         .expect_err("early exit must error");
@@ -465,7 +458,6 @@ mod tests {
                 &script_clone,
                 &sock_clone,
                 &db_clone,
-                None,
                 &log_clone,
             )
         });
@@ -500,7 +492,6 @@ mod tests {
             Path::new("/nonexistent/grein"),
             &socket_path,
             &db_path,
-            None,
             &log_path,
         )
         .expect_err("symlink spawn lock must be rejected");
@@ -513,7 +504,6 @@ mod tests {
             Path::new("/nonexistent/grein"),
             &socket_path,
             &db_path,
-            None,
             &log_path,
         )
         .expect_err("symlink socket must be rejected");
@@ -552,7 +542,6 @@ mod tests {
             &script,
             &socket_path,
             &db_path,
-            Some("agent"),
             &log_path,
         )
         .expect("spawn must succeed once socket accepts connections");
@@ -570,7 +559,7 @@ mod tests {
         assert!(recorded_args.contains("daemon start --socket"));
         assert!(recorded_args.contains(socket_path.to_string_lossy().as_ref()));
         assert!(recorded_args.contains(db_path.to_string_lossy().as_ref()));
-        assert!(recorded_args.contains("--agent"));
+        assert!(!recorded_args.contains("--agent"));
         let probe = open_spawn_lock_file(&spawn_lock_path_for_socket(&socket_path))
             .expect("reopen persistent lock");
         assert!(try_flock_exclusive(&probe).expect("flock released after ready"));

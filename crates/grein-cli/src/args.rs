@@ -7,21 +7,15 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Start a fresh session in an ACP agent branch instead of a terminal"
+        help = "Open interactive pre-launch mode and profile menu"
     )]
-    pub agent: bool,
+    pub menu: bool,
     #[arg(
         long,
         global = true,
         help = "Run in an ephemeral sandbox with read-only preferences overlay and temporary session state"
     )]
     pub sandbox: bool,
-    #[arg(
-        long,
-        global = true,
-        help = "Run in-process without connecting to or starting the background server"
-    )]
-    pub standalone: bool,
     #[arg(
         short = 'p',
         long = "profile",
@@ -36,8 +30,6 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand, Clone, PartialEq, Eq)]
 pub enum Command {
-    #[command(about = "Run in standalone mode")]
-    Standalone {},
     #[command(about = "Run daemon background server")]
     Daemon(DaemonArgs),
     #[command(about = "Attach client to running daemon")]
@@ -446,20 +438,23 @@ mod tests {
     }
 
     #[test]
-    fn parses_standalone_global_flag_and_daemon_db_override() {
+    fn parses_menu_sandbox_profile_and_daemon_db_override() {
         let default = Cli::try_parse_from(["grein"]).expect("parse default");
-        assert!(!default.standalone);
+        assert!(!default.menu);
+        assert!(!default.sandbox);
+        assert!(default.profile.is_none());
         assert!(default.command.is_none());
 
-        let standalone_flag =
-            Cli::try_parse_from(["grein", "--standalone", "--agent"]).expect("parse --standalone");
-        assert!(standalone_flag.standalone);
-        assert!(standalone_flag.agent);
-        assert!(standalone_flag.command.is_none());
+        let menu_flag =
+            Cli::try_parse_from(["grein", "--menu", "--sandbox", "-p", "work"]).expect("parse --menu");
+        assert!(menu_flag.menu);
+        assert!(menu_flag.sandbox);
+        assert_eq!(menu_flag.profile.as_deref(), Some("work"));
+        assert!(menu_flag.command.is_none());
 
-        let standalone_cmd =
-            Cli::try_parse_from(["grein", "standalone"]).expect("parse standalone subcommand");
-        assert_eq!(standalone_cmd.command, Some(Command::Standalone {}));
+        assert!(Cli::try_parse_from(["grein", "--agent"]).is_err());
+        assert!(Cli::try_parse_from(["grein", "--standalone"]).is_err());
+        assert!(Cli::try_parse_from(["grein", "standalone"]).is_err());
 
         let daemon_start = Cli::try_parse_from([
             "grein",
@@ -469,10 +464,8 @@ mod tests {
             "/tmp/test.sock",
             "--db",
             "/tmp/test.db",
-            "--agent",
         ])
-        .expect("parse daemon start with db and agent");
-        assert!(daemon_start.agent);
+        .expect("parse daemon start with db");
         assert_eq!(
             daemon_start.command,
             Some(Command::Daemon(DaemonArgs {

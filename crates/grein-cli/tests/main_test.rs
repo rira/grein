@@ -32,15 +32,15 @@ fn test_cli_version_flag_outputs_version() {
 }
 
 #[test]
-fn test_cli_standalone_subcommand_exits_cleanly_in_headless_mode() {
+fn test_cli_sandbox_flag_exits_cleanly_in_headless_mode() {
     let output = Command::new(env!("CARGO_BIN_EXE_grein"))
-        .arg("standalone")
+        .arg("--sandbox")
         .output()
-        .expect("Failed to execute grein standalone");
+        .expect("Failed to execute grein --sandbox");
 
     assert!(
         output.status.success(),
-        "Expected standalone subcommand in non-TTY pipe to exit 0, stderr: {}",
+        "Expected --sandbox in non-TTY pipe to exit 0, stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 }

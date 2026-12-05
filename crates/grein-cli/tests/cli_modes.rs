@@ -233,8 +233,12 @@ fn test_cli_help_displays_subcommands() {
     let stdout = String::from_utf8_lossy(&output.stdout);
 
     assert!(
-        stdout.contains("standalone") || stdout.contains("Standalone"),
-        "Help output must list standalone mode: {stdout}"
+        stdout.contains("--menu"),
+        "Help output must list --menu flag: {stdout}"
+    );
+    assert!(
+        stdout.contains("--sandbox"),
+        "Help output must list --sandbox flag: {stdout}"
     );
     assert!(
         stdout.contains("daemon") || stdout.contains("Daemon"),

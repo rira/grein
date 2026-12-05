@@ -880,9 +880,9 @@ fn test_args_parse_daemon_subcommands_and_sandbox_flag() {
             if d.command == Some(DaemonCommand::Status(DaemonStatusArgs { json: true }))
     ));
 
-    let sandbox = Cli::try_parse_from(["grein", "--sandbox", "--agent"]).unwrap();
+    let sandbox = Cli::try_parse_from(["grein", "--sandbox", "--menu"]).unwrap();
     assert!(sandbox.sandbox);
-    assert!(sandbox.agent);
+    assert!(sandbox.menu);
 }
 
 #[test]

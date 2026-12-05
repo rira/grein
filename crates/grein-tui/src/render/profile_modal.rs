@@ -8,7 +8,7 @@ use ratatui::Frame;
 
 use super::layout::rounded_block;
 
-pub(super) fn badge_tone_color(tone: Option<&str>, theme: &ThemePalette) -> Color {
+pub(crate) fn badge_tone_color(tone: Option<&str>, theme: &ThemePalette) -> Color {
     match tone.map(str::trim).unwrap_or("info").to_ascii_lowercase().as_str() {
         "error" => theme.error,
         "warning" => theme.warning,

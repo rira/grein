@@ -292,7 +292,6 @@ async fn part_a_bootstrap_wires_live_policy_gate_and_hot_reloads_via_engine_and_
         default_db_path: db_path.clone(),
         default_socket_path: temp.path().join("daemon.sock"),
         initial_mode: InitialSessionMode::Agent,
-        standalone: true,
         sandbox: false,
         profile_name: None,
     };
@@ -462,7 +461,6 @@ async fn part_a_permission_options_scoped_recording_no_double_grant_and_rpc_roun
         default_db_path: db_path.clone(),
         default_socket_path: temp.path().join("daemon.sock"),
         initial_mode: InitialSessionMode::Agent,
-        standalone: true,
         sandbox: false,
         profile_name: None,
     };
@@ -773,7 +771,6 @@ async fn part_b_multi_root_daemon_client_initial_cwd_and_workspace_root_routing(
         default_db_path: db_path.clone(),
         default_socket_path: temp.path().join("daemon.sock"),
         initial_mode: InitialSessionMode::Agent,
-        standalone: false,
         sandbox: false,
         profile_name: None,
     };

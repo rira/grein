@@ -66,14 +66,12 @@ fn parses_global_profile_flag_and_all_profile_subcommands() {
         "--profile",
         "prod-ro",
         "--sandbox",
-        "--agent",
-        "--standalone",
+        "--menu",
     ])
     .expect("parse global flags with --profile");
     assert_eq!(cli.profile.as_deref(), Some("prod-ro"));
     assert!(cli.sandbox);
-    assert!(cli.agent);
-    assert!(cli.standalone);
+    assert!(cli.menu);
     assert!(cli.command.is_none());
 
     let short = Cli::try_parse_from(["grein", "-p", "work", "status", "--json"])

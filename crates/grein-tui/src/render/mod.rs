@@ -23,8 +23,10 @@ pub(crate) use composer::{
 };
 pub use help_modal::{fuzzy_match_positions, HelpEntry};
 pub(crate) use layout::apply_composer_auto_grow;
+pub(crate) use layout::rounded_block;
 pub use layout::{border_style, compute_app_layout, compute_sidebar_width, render_markdown_lines};
 pub use panes::{build_transcript_wrapped_lines, build_transcript_wrapped_lines_with_meta};
+pub(crate) use profile_modal::badge_tone_color;
 pub use settings_modal::SettingsModalHitMap;
 pub use sidebar::render_tree_view;
 
@@ -47,7 +49,7 @@ use chrome::{render_status_bar, render_subagent_strip};
 use composer::{render_composer_attachment_chips, render_composer_ghost_suffix};
 use group_pane::{format_agent_pane_title, render_group_pane};
 use help_modal::render_help_modal;
-use layout::{rounded_block, themed_border_style};
+use layout::themed_border_style;
 use modals::{
     render_config_picker_modal, render_quit_confirm_modal, render_theme_picker_modal,
     render_thread_delete_modal, render_worktree_autocomplete_popup, render_worktree_delete_modal,

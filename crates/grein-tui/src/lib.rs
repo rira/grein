@@ -8,6 +8,7 @@ pub mod diff_card;
 pub mod engine_port;
 pub mod focus;
 pub mod keymap;
+pub mod launch_menu;
 pub mod layout;
 pub mod markdown;
 pub mod pager;
@@ -39,6 +40,11 @@ pub use engine_port::{
     AgentProviderInfo, PreferencesPort, ProfileSummary, TuiEnginePort, UserPreferencesSnapshot,
 };
 pub use keymap::{BindableAction, KeyChord, Keymap};
+pub use launch_menu::{
+    render_launch_menu, run_launch_menu, run_launch_menu_with_tty_check, LaunchMenuAction,
+    LaunchMenuOptions, LaunchMenuProfileOption, LaunchMenuSection, LaunchMenuSelection,
+    LaunchMenuState,
+};
 pub use runner::{
     draw_frame, draw_frame_mut, handle_event, handle_key_event, run_key_inspector,
     KeyInspectorOptions, TerminalGuard,

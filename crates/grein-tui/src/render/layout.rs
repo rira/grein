@@ -23,7 +23,7 @@ pub(super) fn themed_border_style(theme: &ThemePalette, is_focused: bool) -> Sty
     }
 }
 
-pub(super) fn rounded_block(theme: &ThemePalette, is_focused: bool) -> Block<'static> {
+pub(crate) fn rounded_block(theme: &ThemePalette, is_focused: bool) -> Block<'static> {
     let mut block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
