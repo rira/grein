@@ -624,7 +624,7 @@ impl App {
                 }
                 true
             }
-            (KeyCode::Char('v' | 'V'), true, false) => {
+            (KeyCode::Char('v' | 'V'), true, false) | (KeyCode::Char('v' | 'V'), false, true) => {
                 self.paste_from_clipboard();
                 true
             }

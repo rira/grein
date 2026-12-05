@@ -400,7 +400,7 @@ pub struct WslPowershellImageReaderBackend {
 }
 
 impl WslPowershellImageReaderBackend {
-    pub const SCRIPT: &'static str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img = [Windows.Forms.Clipboard]::GetImage(); if ($null -ne $img) { $ms = New-Object System.IO.MemoryStream; try { $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); [Console]::Out.Write([Convert]::ToBase64String($ms.ToArray())) } finally { $ms.Dispose(); $img.Dispose() } }";
+    pub const SCRIPT: &'static str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img = [Windows.Forms.Clipboard]::GetImage(); if ($null -eq $img) { $files = [Windows.Forms.Clipboard]::GetFileDropList(); if ($null -ne $files -and $files.Count -ge 1 -and (Test-Path -LiteralPath $files[0] -PathType Leaf)) { try { $img = [System.Drawing.Image]::FromFile($files[0]) } catch { $img = $null } } }; if ($null -ne $img) { $ms = New-Object System.IO.MemoryStream; try { $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); [Console]::Out.Write([Convert]::ToBase64String($ms.ToArray())) } finally { $ms.Dispose(); $img.Dispose() } }";
 
     pub fn new() -> Self {
         Self::with_runner(Arc::new(SystemCommandRunner))
@@ -454,10 +454,35 @@ pub fn is_wsl_from_env(distro: Option<&str>, interop: Option<&str>) -> bool {
     distro.is_some_and(|v| !v.is_empty()) || interop.is_some_and(|v| !v.is_empty())
 }
 
+pub fn is_wsl_from_env_and_kernel(
+    distro: Option<&str>,
+    interop: Option<&str>,
+    kernel_release: Option<&str>,
+) -> bool {
+    is_wsl_from_env(distro, interop)
+        || kernel_release.is_some_and(|release| {
+            let lower = release.to_ascii_lowercase();
+            lower.contains("microsoft") || lower.contains("wsl")
+        })
+}
+
 pub fn is_wsl_env() -> bool {
-    cfg!(target_os = "linux")
-        && (std::env::var_os("WSL_DISTRO_NAME").is_some_and(|v| !v.is_empty())
-            || std::env::var_os("WSL_INTEROP").is_some_and(|v| !v.is_empty()))
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let distro = std::env::var("WSL_DISTRO_NAME").ok();
+    let interop = std::env::var("WSL_INTEROP").ok();
+    if is_wsl_from_env(distro.as_deref(), interop.as_deref()) {
+        return true;
+    }
+    let kernel_release = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .or_else(|_| std::fs::read_to_string("/proc/version"))
+        .ok();
+    is_wsl_from_env_and_kernel(
+        distro.as_deref(),
+        interop.as_deref(),
+        kernel_release.as_deref(),
+    )
 }
 
 pub fn native_image_readers(
@@ -498,12 +523,20 @@ pub fn read_image_with_backends(
 ) -> Result<Option<ImageAttachment>, String> {
     let mut errors = Vec::new();
     let mut saw_no_image = false;
+    let mut saw_wsl_no_image = false;
 
-    for reader in readers {
+    for (idx, reader) in readers.iter().enumerate() {
         match reader.read_image() {
             Ok(Some(attachment)) => return Ok(Some(attachment)),
             Ok(None) => {
-                if (reader.stops_fallback_on_empty() || reader.name() == "wl-paste")
+                if reader.name() == "powershell.exe" {
+                    saw_wsl_no_image = true;
+                }
+                let has_wsl_fallback_ahead = readers[idx + 1..]
+                    .iter()
+                    .any(|next| next.name() == "powershell.exe");
+                if !has_wsl_fallback_ahead
+                    && (reader.stops_fallback_on_empty() || reader.name() == "wl-paste")
                     && errors.is_empty()
                 {
                     return Ok(None);
@@ -513,6 +546,10 @@ pub fn read_image_with_backends(
             Err(err) if is_image_validation_error(&err) => return Err(err),
             Err(err) => errors.push(err),
         }
+    }
+
+    if saw_wsl_no_image {
+        return Ok(None);
     }
 
     let has_real_error = errors.iter().any(|e| !is_missing_binary_error(e));

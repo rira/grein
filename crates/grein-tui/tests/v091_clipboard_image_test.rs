@@ -9,9 +9,9 @@ use grein_core::ImageAttachment;
 use grein_tui::app::{App, FocusedPane, TuiServices};
 use grein_tui::clipboard::{
     detect_image_mime_type, encode_base64, encode_image_attachment, is_wsl_from_env,
-    native_image_readers_for_env, normalize_image_mime_type, read_image_with_backends,
-    ChainedClipboardDriver, ClipboardImageReaderBackend, ClipboardPort, CommandOutput,
-    CommandRunner, MacOsOsascriptBackend, WaylandImageReaderBackend,
+    is_wsl_from_env_and_kernel, native_image_readers_for_env, normalize_image_mime_type,
+    read_image_with_backends, ChainedClipboardDriver, ClipboardImageReaderBackend, ClipboardPort,
+    CommandOutput, CommandRunner, MacOsOsascriptBackend, WaylandImageReaderBackend,
     WslPowershellImageReaderBackend, X11ImageReaderBackend,
 };
 
@@ -193,6 +193,10 @@ fn ctrl(c: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
 }
 
+fn alt(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT)
+}
+
 #[test]
 fn detect_mime_and_normalization_cover_png_jpeg_gif_webp_bmp_tiff_and_aliases() {
     assert_eq!(detect_image_mime_type(b"\x89PNG\r\n\x1a\nIHDR"), Some("image/png"));
@@ -311,23 +315,33 @@ fn wayland_backend_passes_no_newline_handles_no_suitable_type_and_surfaces_stder
 }
 
 #[test]
-fn read_image_fallback_chain_stops_on_wayland_none_and_falls_through_on_wayland_err() {
+fn read_image_fallback_chain_stops_on_wayland_none_and_falls_through_for_wslg() {
     let x11_called = Arc::new(AtomicBool::new(false));
-    let wsl_called = Arc::new(AtomicBool::new(false));
     let wayland_ok_none = RecordingImageReader::boxed("wl-paste", Arc::new(AtomicBool::new(false)), Ok(None));
     let x11_guard = RecordingImageReader::boxed("xclip", Arc::clone(&x11_called), Err("should not run".to_string()));
-    let wsl_guard = RecordingImageReader::boxed("powershell.exe", Arc::clone(&wsl_called), Err("should not run".to_string()));
 
+    // Non-WSL Wayland chain stops immediately when wl-paste reports no image.
     assert_eq!(
-        read_image_with_backends(&[wayland_ok_none, x11_guard, wsl_guard]),
+        read_image_with_backends(&[wayland_ok_none.clone(), x11_guard]),
         Ok(None)
     );
-    assert!(!x11_called.load(Ordering::SeqCst), "xclip must not run after Wayland Ok(None)");
-    assert!(!wsl_called.load(Ordering::SeqCst), "powershell.exe must not run after Wayland Ok(None)");
+    assert!(!x11_called.load(Ordering::SeqCst), "xclip must not run after non-WSL Wayland Ok(None)");
 
     let sample_png = encode_image_attachment(b"\x89PNG\r\n\x1a\nwsl-fallback")
         .unwrap()
         .unwrap();
+    let wsl_ok = RecordingImageReader::boxed(
+        "powershell.exe",
+        Arc::new(AtomicBool::new(false)),
+        Ok(Some(sample_png.clone())),
+    );
+    let x11_empty = RecordingImageReader::boxed("xclip", Arc::new(AtomicBool::new(false)), Ok(None));
+    // WSLg Wayland chain must continue past empty wl-paste/xclip to powershell.exe.
+    assert_eq!(
+        read_image_with_backends(&[wayland_ok_none, x11_empty.clone(), wsl_ok.clone()]),
+        Ok(Some(sample_png.clone()))
+    );
+
     let wl_err = RecordingImageReader::boxed(
         "wl-paste",
         Arc::new(AtomicBool::new(false)),
@@ -339,24 +353,22 @@ fn read_image_fallback_chain_stops_on_wayland_none_and_falls_through_on_wayland_
         Arc::clone(&x11_err_called),
         Err("xclip exited with exit status: 1: Error: Can't open display: :0".to_string()),
     );
-    let wsl_ok = RecordingImageReader::boxed(
-        "powershell.exe",
-        Arc::new(AtomicBool::new(false)),
-        Ok(Some(sample_png.clone())),
-    );
     assert_eq!(
         read_image_with_backends(&[wl_err.clone(), x11_err.clone(), wsl_ok]),
         Ok(Some(sample_png))
     );
     assert!(x11_err_called.load(Ordering::SeqCst));
 
-    let x11_empty = RecordingImageReader::boxed("xclip", Arc::new(AtomicBool::new(false)), Ok(None));
-    let wsl_empty = RecordingImageReader::boxed("powershell.exe", Arc::new(AtomicBool::new(false)), Ok(None));
-    let preserved = read_image_with_backends(&[wl_err, x11_empty, wsl_empty]).unwrap_err();
+    // Non-WSL Wayland connection error is preserved when no authoritative powershell.exe exists.
+    let preserved = read_image_with_backends(&[wl_err.clone(), x11_empty]).unwrap_err();
     assert!(
         preserved.contains("Connection refused"),
-        "primary Wayland connection error must be preserved: {preserved}"
+        "primary Wayland connection error must be preserved without powershell.exe: {preserved}"
     );
+
+    // On WSLg, dead Wayland/X11 sockets must not mask a clean Ok(None) from powershell.exe.
+    let wsl_empty = RecordingImageReader::boxed("powershell.exe", Arc::new(AtomicBool::new(false)), Ok(None));
+    assert_eq!(read_image_with_backends(&[wl_err, x11_err, wsl_empty]), Ok(None));
 }
 
 #[test]
@@ -437,6 +449,13 @@ fn wsl_powershell_backend_and_platform_driver_registration() {
     assert!(!is_wsl_from_env(None, None));
     assert!(is_wsl_from_env(Some("NixOS"), None));
     assert!(is_wsl_from_env(None, Some("/run/WSL/1_interop")));
+    assert!(is_wsl_from_env_and_kernel(
+        None,
+        None,
+        Some("5.15.167.4-microsoft-standard-WSL2")
+    ));
+    assert!(!is_wsl_from_env_and_kernel(None, None, Some("6.12.0-generic")));
+    assert!(WslPowershellImageReaderBackend::SCRIPT.contains("GetFileDropList"));
 
     let wsl_driver = ChainedClipboardDriver::for_platform_with_wsl(false, true, true);
     assert_eq!(
@@ -475,9 +494,13 @@ fn paste_from_clipboard_prefers_image_over_text_and_surfaces_empty_or_error_noti
     app.set_focus(FocusedPane::Composer);
 
     assert!(app.handle_key_event(ctrl('v')));
-    assert_eq!(app.pending_attachments, vec![png_att]);
+    assert_eq!(app.pending_attachments, vec![png_att.clone()]);
     assert!(app.composer_input().is_empty(), "text must not be pasted when image attached");
     assert!(!both_clip.read_clipboard_called.load(Ordering::SeqCst));
+
+    assert!(app.handle_key_event(alt('v')));
+    assert_eq!(app.pending_attachments, vec![png_att.clone(), png_att]);
+    assert!(app.composer_input().is_empty(), "Alt+V must not insert literal 'v'");
 
     let empty_clip = Arc::new(BothTextAndImageClipboard::new(Ok(String::new()), Ok(None)));
     app.services = TuiServices::default().with_clipboard(empty_clip);

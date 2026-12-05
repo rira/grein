@@ -9,10 +9,11 @@ use crate::terminal::{TerminalAdapter, TerminalEnv};
 mod clipboard_image;
 pub use clipboard_image::{
     detect_image_mime_type, encode_image_attachment, is_wsl_env, is_wsl_from_env,
-    native_image_readers, native_image_readers_for_env, normalize_image_mime_type,
-    read_image_with_backends, ClipboardImageReaderBackend, CommandOutput, CommandRunner,
-    MacOsOsascriptBackend, MacOsPngpasteBackend, SystemCommandRunner, WaylandImageReaderBackend,
-    WslPowershellImageReaderBackend, X11ImageReaderBackend, MAX_CLIPBOARD_IMAGE_BYTES,
+    is_wsl_from_env_and_kernel, native_image_readers, native_image_readers_for_env,
+    normalize_image_mime_type, read_image_with_backends, ClipboardImageReaderBackend,
+    CommandOutput, CommandRunner, MacOsOsascriptBackend, MacOsPngpasteBackend,
+    SystemCommandRunner, WaylandImageReaderBackend, WslPowershellImageReaderBackend,
+    X11ImageReaderBackend, MAX_CLIPBOARD_IMAGE_BYTES,
 };
 
 const BASE64_TABLE: &[u8; 64] =
