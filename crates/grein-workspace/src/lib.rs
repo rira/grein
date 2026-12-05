@@ -1,4 +1,5 @@
 pub mod allocator;
+pub mod container;
 pub mod diff;
 pub mod environment;
 pub mod files;
@@ -12,6 +13,11 @@ pub mod shell;
 pub mod teardown;
 pub mod worktrees;
 
+pub use container::{
+    sanitize_pod_name, ContainerCommandOutput, ContainerCommandRunner, ContainerError,
+    ContainerExecSpec, ContainerMount, ContainerRunSpec, ContainerRuntimePort,
+    ContainerRuntimeStatus, PodInfo, PodSpec, PodmanCliRuntime, SystemContainerCommandRunner,
+};
 pub use files::list_workspace_files;
 pub use grein_core::port::dto::{
     PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
