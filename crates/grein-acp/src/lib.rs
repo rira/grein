@@ -1,5 +1,6 @@
 pub mod driver;
 pub mod framing;
+pub mod mcp;
 pub mod permissions;
 pub mod policy;
 pub mod runner;
@@ -9,10 +10,13 @@ pub mod stdio;
 pub use driver::{
     AcpImageAttachment, AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory,
 };
+pub use mcp::{
+    filter_supported_mcp_servers, AcpEnvVar, AcpHttpHeader, AcpMcpCapabilities, AcpMcpServer,
+};
 pub use permissions::{PermissionDecision, ToolInvocationRequest};
 pub use policy::{
     PermissionPolicyPort, PolicyDecision, PolicyError, PolicyGate, SecurityPolicy,
-    SecurityPolicyBuilder,
+    SecurityPolicyBuilder, SecurityPolicyPatch,
 };
 pub use runner::{SubprocessConfig, SubprocessRunner};
 pub use session::{Session, SessionError, SessionId, SessionManager, ThreadId};

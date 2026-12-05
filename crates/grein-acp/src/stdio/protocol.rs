@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::driver::{
     AcpImageAttachment, AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory,
 };
+pub use crate::mcp::AcpMcpCapabilities;
 
 pub(super) const JSONRPC_VERSION: &str = "2.0";
 
@@ -295,6 +296,8 @@ pub struct AcpInitializeResult {
     pub supports_system_prompt_append: bool,
     #[serde(default)]
     pub supports_image_prompts: bool,
+    #[serde(default)]
+    pub mcp_capabilities: Option<AcpMcpCapabilities>,
     pub auth_method_ids: Vec<String>,
 }
 

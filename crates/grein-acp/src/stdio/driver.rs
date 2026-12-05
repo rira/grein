@@ -7,6 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::mcp::AcpMcpServer;
+
 use super::lock;
 use super::parser::{
     build_prompt_completed, format_rpc_error, parse_config_options_result, parse_initialize_result,
@@ -255,10 +257,20 @@ impl AcpStdioDriver {
         cwd: impl AsRef<Path>,
         system_prompt_append: Option<&str>,
     ) -> Result<AcpSessionInfo, StdioRunnerError> {
+        self.new_session_with_mcp(cwd, system_prompt_append, &[])
+            .await
+    }
+
+    pub async fn new_session_with_mcp(
+        &self,
+        cwd: impl AsRef<Path>,
+        system_prompt_append: Option<&str>,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, StdioRunnerError> {
         let cwd_str = cwd.as_ref().to_string_lossy().into_owned();
         let mut params = serde_json::json!({
             "cwd": cwd_str,
-            "mcpServers": [],
+            "mcpServers": mcp_servers,
         });
         if let Some(append) = system_prompt_append.filter(|s| !s.is_empty()) {
             if let Some(obj) = params.as_object_mut() {
@@ -534,6 +546,18 @@ impl AgentDriver for AcpStdioDriver {
         system_prompt_append: Option<&str>,
     ) -> Result<AcpSessionInfo, AgentDriverError> {
         Ok(AcpStdioDriver::new_session(self, cwd, system_prompt_append).await?)
+    }
+
+    async fn new_session_with_mcp(
+        &self,
+        cwd: &Path,
+        system_prompt_append: Option<&str>,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Ok(
+            AcpStdioDriver::new_session_with_mcp(self, cwd, system_prompt_append, mcp_servers)
+                .await?,
+        )
     }
 
     async fn send_prompt(

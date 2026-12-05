@@ -4,6 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 
+use crate::mcp::AcpMcpServer;
 use crate::stdio::{
     AcpConfigOption, AcpInitializeResult, AcpSessionInfo, DriverEvent, StdioRunnerError,
 };
@@ -125,6 +126,16 @@ pub trait AgentDriver: Send + Sync {
         cwd: &Path,
         system_prompt_append: Option<&str>,
     ) -> Result<AcpSessionInfo, AgentDriverError>;
+
+    async fn new_session_with_mcp(
+        &self,
+        cwd: &Path,
+        system_prompt_append: Option<&str>,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        let _ = mcp_servers;
+        self.new_session(cwd, system_prompt_append).await
+    }
 
     async fn send_prompt(
         &self,

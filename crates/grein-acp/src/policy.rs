@@ -54,9 +54,24 @@ pub struct SecurityPolicy {
     allowed_command_prefixes: Vec<String>,
     allow_commands: Vec<String>,
     deny_commands: Vec<String>,
+    pub allow_tools: Vec<String>,
+    pub deny_tools: Vec<String>,
     auto_allow_writes_in_worktrees: bool,
     #[serde(default)]
     pub allow_all: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SecurityPolicyPatch {
+    pub allow_read_tools: Option<bool>,
+    pub auto_allow_writes_in_worktrees: Option<bool>,
+    pub allow_all: Option<bool>,
+    pub allow_tools: Vec<String>,
+    pub deny_tools: Vec<String>,
+    pub allow_commands: Vec<String>,
+    pub deny_commands: Vec<String>,
+    pub allowed_command_prefixes: Vec<String>,
 }
 
 const DEFAULT_SAFE_COMMAND_PREFIXES: &[&str] = &[
@@ -112,6 +127,8 @@ impl SecurityPolicy {
                 .collect(),
             allow_commands: Vec::new(),
             deny_commands: Vec::new(),
+            allow_tools: Vec::new(),
+            deny_tools: Vec::new(),
         }
     }
 
@@ -131,8 +148,38 @@ impl SecurityPolicy {
         &self.deny_commands
     }
 
+    pub fn allow_tools(&self) -> &[String] {
+        &self.allow_tools
+    }
+
+    pub fn deny_tools(&self) -> &[String] {
+        &self.deny_tools
+    }
+
     pub fn auto_allow_writes_in_worktrees(&self) -> bool {
         self.auto_allow_writes_in_worktrees
+    }
+
+    pub fn apply_patch(&self, patch: &SecurityPolicyPatch) -> Self {
+        let mut next = self.clone();
+        if let Some(v) = patch.allow_read_tools {
+            next.allow_read_tools = v;
+        }
+        if let Some(v) = patch.auto_allow_writes_in_worktrees {
+            next.auto_allow_writes_in_worktrees = v;
+        }
+        if let Some(v) = patch.allow_all {
+            next.allow_all = v;
+        }
+        merge_unique_ci(&mut next.allow_tools, patch.allow_tools.clone());
+        merge_unique_ci(&mut next.deny_tools, patch.deny_tools.clone());
+        merge_unique(&mut next.allow_commands, patch.allow_commands.clone());
+        merge_unique(&mut next.deny_commands, patch.deny_commands.clone());
+        merge_unique(
+            &mut next.allowed_command_prefixes,
+            patch.allowed_command_prefixes.clone(),
+        );
+        next
     }
 
     pub fn from_toml_configs(
@@ -170,13 +217,27 @@ impl SecurityPolicy {
         );
         merge_unique(&mut self.allow_commands, other.allow_commands);
         merge_unique(&mut self.deny_commands, other.deny_commands);
+        merge_unique_ci(&mut self.allow_tools, other.allow_tools);
+        merge_unique_ci(&mut self.deny_tools, other.deny_tools);
     }
 }
 
 fn merge_unique(target: &mut Vec<String>, incoming: Vec<String>) {
     for item in incoming {
-        if !target.contains(&item) {
+        if !item.trim().is_empty() && !target.contains(&item) {
             target.push(item);
+        }
+    }
+}
+
+fn merge_unique_ci(target: &mut Vec<String>, incoming: Vec<String>) {
+    for item in incoming {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !target.iter().any(|existing| existing.trim().eq_ignore_ascii_case(trimmed)) {
+            target.push(trimmed.to_string());
         }
     }
 }
@@ -187,6 +248,8 @@ pub struct SecurityPolicyBuilder {
     allowed_command_prefixes: Vec<String>,
     allow_commands: Vec<String>,
     deny_commands: Vec<String>,
+    allow_tools: Vec<String>,
+    deny_tools: Vec<String>,
     auto_allow_writes_in_worktrees: bool,
     allow_all: bool,
 }
@@ -212,6 +275,16 @@ impl SecurityPolicyBuilder {
         self
     }
 
+    pub fn allow_tools(mut self, tools: Vec<String>) -> Self {
+        self.allow_tools = tools;
+        self
+    }
+
+    pub fn deny_tools(mut self, tools: Vec<String>) -> Self {
+        self.deny_tools = tools;
+        self
+    }
+
     pub fn auto_allow_writes_in_worktrees(mut self, allow: bool) -> Self {
         self.auto_allow_writes_in_worktrees = allow;
         self
@@ -228,6 +301,8 @@ impl SecurityPolicyBuilder {
             allowed_command_prefixes: self.allowed_command_prefixes,
             allow_commands: self.allow_commands,
             deny_commands: self.deny_commands,
+            allow_tools: self.allow_tools,
+            deny_tools: self.deny_tools,
             auto_allow_writes_in_worktrees: self.auto_allow_writes_in_worktrees,
             allow_all: self.allow_all,
         }
@@ -242,7 +317,11 @@ fn parse_bool(key: &str, val: &str) -> Result<bool, PolicyError> {
 fn is_array_key(key: &str) -> bool {
     matches!(
         key,
-        "allowed_command_prefixes" | "allow_commands" | "deny_commands"
+        "allowed_command_prefixes"
+            | "allow_commands"
+            | "deny_commands"
+            | "allow_tools"
+            | "deny_tools"
     )
 }
 
@@ -251,6 +330,8 @@ fn store_array(policy: &mut SecurityPolicy, key: &str, items: Vec<String>) {
         "allowed_command_prefixes" => policy.allowed_command_prefixes.extend(items),
         "allow_commands" => policy.allow_commands.extend(items),
         "deny_commands" => policy.deny_commands.extend(items),
+        "allow_tools" => policy.allow_tools.extend(items),
+        "deny_tools" => policy.deny_tools.extend(items),
         _ => {}
     }
 }
@@ -477,12 +558,10 @@ impl PolicyGate {
         thread_id: &ThreadId,
         request: &ToolInvocationRequest,
     ) -> PolicyDecision {
-        if request.is_command_tool() {
-            if let Some(cmd) = request.command_line().map(str::trim) {
-                let policy = self.policy.read().unwrap_or_else(|p| p.into_inner());
-                if is_command_denied(policy.deny_commands(), cmd) {
-                    return PolicyDecision::Deny;
-                }
+        {
+            let policy = self.policy.read().unwrap_or_else(|p| p.into_inner());
+            if is_denied_by_policy(&policy, request) {
+                return PolicyDecision::Deny;
             }
         }
 
@@ -581,23 +660,30 @@ impl PermissionPolicyPort for PolicyGate {
     }
 }
 
+fn is_denied_by_policy(policy: &SecurityPolicy, request: &ToolInvocationRequest) -> bool {
+    if request.is_command_tool() {
+        if let Some(cmd) = request.command_line().map(str::trim) {
+            if is_command_denied(policy.deny_commands(), cmd) {
+                return true;
+            }
+        }
+    }
+    tool_matches_any(policy.deny_tools(), request)
+}
+
 fn evaluate_with_policy(
     policy: &SecurityPolicy,
     request: &ToolInvocationRequest,
 ) -> PolicyDecision {
-    let command = if request.is_command_tool() {
-        request.command_line().map(str::trim)
-    } else {
-        None
-    };
-
-    if let Some(cmd) = command {
-        if is_command_denied(policy.deny_commands(), cmd) {
-            return PolicyDecision::Deny;
-        }
+    if is_denied_by_policy(policy, request) {
+        return PolicyDecision::Deny;
     }
 
     if policy.allow_all {
+        return PolicyDecision::Allow;
+    }
+
+    if tool_matches_any(policy.allow_tools(), request) {
         return PolicyDecision::Allow;
     }
 
@@ -612,24 +698,73 @@ fn evaluate_with_policy(
         return PolicyDecision::Allow;
     }
 
-    if let Some(cmd) = command {
-        if is_command_allowed(policy, cmd) {
-            return PolicyDecision::Allow;
+    if request.is_command_tool() {
+        if let Some(cmd) = request.command_line().map(str::trim) {
+            if is_command_allowed(policy, cmd) {
+                return PolicyDecision::Allow;
+            }
         }
     }
 
     PolicyDecision::PromptUser
 }
 
+fn tool_matches_any(patterns: &[String], request: &ToolInvocationRequest) -> bool {
+    patterns.iter().any(|pattern| {
+        wildcard_matches_ci(pattern, request.tool_name())
+            || request
+                .claude_tool_name()
+                .is_some_and(|cn| wildcard_matches_ci(pattern, cn))
+    })
+}
+
+fn wildcard_matches_ci(pattern: &str, candidate: &str) -> bool {
+    let pattern = pattern.trim();
+    let candidate = candidate.trim();
+    if pattern.is_empty() || candidate.is_empty() {
+        return false;
+    }
+    let pat: Vec<char> = pattern.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let txt: Vec<char> = candidate.chars().map(|c| c.to_ascii_lowercase()).collect();
+
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_pi, mut star_ti) = (None::<usize>, 0usize);
+
+    while ti < txt.len() {
+        if pi < pat.len() && pat[pi] == txt[ti] {
+            pi += 1;
+            ti += 1;
+        } else if pi < pat.len() && pat[pi] == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < pat.len() && pat[pi] == '*' {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
 fn normalized_tool_name(request: &ToolInvocationRequest) -> String {
-    let raw = if !request.tool_name().trim().is_empty() {
-        request.tool_name()
-    } else if let Some(claude) = request.claude_tool_name() {
-        claude
-    } else {
-        request.kind().unwrap_or("unknown")
-    };
-    raw.trim().to_ascii_lowercase()
+    let raw = request
+        .claude_tool_name()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let tn = request.tool_name().trim();
+            (!tn.is_empty()).then_some(tn)
+        })
+        .or_else(|| request.kind().map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or("unknown");
+    raw.to_ascii_lowercase()
 }
 
 fn extract_base_command(cmd: &str) -> String {

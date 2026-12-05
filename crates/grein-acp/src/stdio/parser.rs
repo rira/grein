@@ -1,6 +1,6 @@
 use super::protocol::{
-    AcpConfigOption, AcpInitializeResult, AcpPermissionOption, AcpPlanEntry, AcpSessionInfo,
-    AcpUsage, DriverEvent, JsonRpcNotification, JsonRpcRequest, StdioRunnerError,
+    AcpConfigOption, AcpInitializeResult, AcpMcpCapabilities, AcpPermissionOption, AcpPlanEntry,
+    AcpSessionInfo, AcpUsage, DriverEvent, JsonRpcNotification, JsonRpcRequest, StdioRunnerError,
 };
 
 pub(super) fn format_rpc_error(err: &serde_json::Value) -> String {
@@ -40,6 +40,10 @@ pub(super) fn parse_initialize_result(
         .pointer("/agentCapabilities/promptCapabilities/image")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let mcp_capabilities = result
+        .pointer("/agentCapabilities/mcpCapabilities")
+        .filter(|v| v.is_object())
+        .and_then(|v| serde_json::from_value::<AcpMcpCapabilities>(v.clone()).ok());
     let auth_method_ids = result
         .get("authMethods")
         .and_then(|v| v.as_array())
@@ -56,6 +60,7 @@ pub(super) fn parse_initialize_result(
         agent_version,
         supports_system_prompt_append,
         supports_image_prompts,
+        mcp_capabilities,
         auth_method_ids,
     })
 }
