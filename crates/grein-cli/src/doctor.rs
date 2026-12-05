@@ -390,6 +390,42 @@ fn check_preferences_db(prefs_path: Option<&Path>, probe: &DbProbe) -> DoctorChe
     }
 }
 
+fn check_container_runtime_with(program: &str) -> DoctorCheck {
+    match Command::new(program).arg("--version").output() {
+        Ok(out) if out.status.success() => {
+            let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let detail = if version.is_empty() {
+                "podman available".to_string()
+            } else {
+                format!("podman available ({version})")
+            };
+            DoctorCheck {
+                name: "container_runtime".to_string(),
+                status: CheckStatus::Ok,
+                detail,
+            }
+        }
+        Ok(out) => DoctorCheck {
+            name: "container_runtime".to_string(),
+            status: CheckStatus::Ok,
+            detail: format!(
+                "podman not ready (exited with status {}; optional — host profiles work without podman)",
+                out.status
+            ),
+        },
+        Err(_) => DoctorCheck {
+            name: "container_runtime".to_string(),
+            status: CheckStatus::Ok,
+            detail: "podman not found on PATH (optional — host profiles work without podman)"
+                .to_string(),
+        },
+    }
+}
+
+fn check_container_runtime() -> DoctorCheck {
+    check_container_runtime_with("podman")
+}
+
 pub fn collect_doctor_report_with(deps: &DoctorDeps) -> DoctorReport {
     let checks = vec![
         check_git(),
@@ -403,6 +439,7 @@ pub fn collect_doctor_report_with(deps: &DoctorDeps) -> DoctorReport {
             &deps.session_db_probe,
         ),
         check_preferences_db(deps.prefs_db_path.as_deref(), &deps.prefs_db_probe),
+        check_container_runtime(),
     ];
     let ok = !checks.iter().any(|c| c.status == CheckStatus::Error);
     DoctorReport { ok, checks }
@@ -461,9 +498,39 @@ mod tests {
                 "terminal_env",
                 "workspace_state",
                 "preferences_db",
+                "container_runtime",
             ]
         );
         assert_eq!(report.checks[0].status, CheckStatus::Ok);
+        let container_check = report
+            .checks
+            .iter()
+            .find(|c| c.name == "container_runtime")
+            .expect("container_runtime check");
+        assert_eq!(container_check.status, CheckStatus::Ok);
+    }
+
+    #[test]
+    fn test_check_container_runtime_reports_available_and_missing_as_ok() {
+        let missing = check_container_runtime_with("/nonexistent/podman-missing");
+        assert_eq!(missing.name, "container_runtime");
+        assert_eq!(missing.status, CheckStatus::Ok);
+        assert!(missing.detail.contains("optional"));
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let fake_podman = temp.path().join("podman");
+        std::fs::write(&fake_podman, "#!/bin/sh\necho 'podman version 5.2.0'\n")
+            .expect("write fake podman");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake_podman, PermissionsExt::from_mode(0o755))
+                .expect("chmod fake podman");
+        }
+        let available = check_container_runtime_with(fake_podman.to_str().unwrap());
+        assert_eq!(available.name, "container_runtime");
+        assert_eq!(available.status, CheckStatus::Ok);
+        assert_eq!(available.detail, "podman available (podman version 5.2.0)");
     }
 
     #[test]

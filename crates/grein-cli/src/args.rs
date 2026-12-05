@@ -22,6 +22,14 @@ pub struct Cli {
         help = "Run in-process without connecting to or starting the background server"
     )]
     pub standalone: bool,
+    #[arg(
+        short = 'p',
+        long = "profile",
+        global = true,
+        value_name = "NAME",
+        help = "Execution profile name to apply"
+    )]
+    pub profile: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -50,6 +58,8 @@ pub enum Command {
     Settings(SettingsArgs),
     #[command(about = "Export or import theme presets and color overrides")]
     Theme(ThemeArgs),
+    #[command(about = "Manage execution and sandbox profiles")]
+    Profile(ProfileArgs),
 }
 
 #[derive(Debug, Args, Clone, PartialEq, Eq, Default)]
@@ -199,11 +209,14 @@ pub struct TerminalSetupArgs {
     pub json: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
 pub enum OutputFormatArg {
+    #[default]
     Toml,
     Json,
 }
+
+pub type ProfileFormatArg = OutputFormatArg;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
 pub enum InputFormatArg {
@@ -292,6 +305,89 @@ pub struct ThemeImportArgs {
     pub format: InputFormatArg,
     #[arg(long, help = "Replace theme overrides instead of merging")]
     pub replace: bool,
+}
+
+#[derive(Debug, Args, Clone, PartialEq, Eq)]
+pub struct ProfileArgs {
+    #[command(subcommand)]
+    pub command: ProfileCommand,
+}
+
+#[derive(Debug, Subcommand, Clone, PartialEq, Eq)]
+pub enum ProfileCommand {
+    #[command(about = "List available profiles")]
+    List {
+        #[arg(long, help = "Output in JSON format")]
+        json: bool,
+    },
+    #[command(about = "Show profile configuration")]
+    Show {
+        #[arg(value_name = "NAME", help = "Profile name")]
+        name: String,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = OutputFormatArg::Toml,
+            help = "Output format (toml or json)"
+        )]
+        format: OutputFormatArg,
+    },
+    #[command(about = "Create a new profile")]
+    Create {
+        #[arg(value_name = "NAME", help = "Profile name")]
+        name: String,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Seed profile from a TOML/JSON file (or '-' for stdin)"
+        )]
+        from: Option<PathBuf>,
+        #[arg(long, value_name = "BACKEND", help = "Isolation backend (host or podman)")]
+        isolation: Option<String>,
+        #[arg(long, help = "Require confirmation when entering this profile's root")]
+        prompt_on_enter: bool,
+        #[arg(long, value_name = "TEXT", help = "Short badge label shown in the UI")]
+        badge: Option<String>,
+        #[arg(long, value_name = "TONE", help = "Badge tone (info, warning, error, accent)")]
+        tone: Option<String>,
+    },
+    #[command(about = "Edit a profile in $VISUAL/$EDITOR")]
+    Edit {
+        #[arg(value_name = "NAME", help = "Profile name")]
+        name: String,
+    },
+    #[command(about = "Import a profile from TOML or JSON (or '-' for stdin)")]
+    Import {
+        #[arg(value_name = "FILE", help = "Source file path or '-' for stdin")]
+        file: PathBuf,
+    },
+    #[command(about = "Export a profile to TOML or JSON")]
+    Export {
+        #[arg(value_name = "NAME", help = "Profile name")]
+        name: String,
+        #[arg(value_name = "FILE", help = "Destination file path (omit or '-' for stdout)")]
+        file: Option<PathBuf>,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = ProfileFormatArg::Toml,
+            help = "Output format (toml or json)"
+        )]
+        format: ProfileFormatArg,
+    },
+    #[command(about = "Delete a saved profile")]
+    Delete {
+        #[arg(value_name = "NAME", help = "Profile name")]
+        name: String,
+    },
+    #[command(about = "Show or set the default profile")]
+    Default {
+        #[arg(
+            value_name = "NAME",
+            help = "Profile name to set as default (omit to show current default)"
+        )]
+        name: Option<String>,
+    },
 }
 
 #[cfg(test)]

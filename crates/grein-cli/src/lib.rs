@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod doctor;
 pub mod engine;
 pub mod headless;
+pub mod profiles_cmd;
 pub mod sandbox_prefs;
 pub mod settings_cmd;
 pub mod standalone;
@@ -16,9 +17,10 @@ pub mod terminal;
 
 pub use args::{
     AgentsArgs, AttachArgs, Cli, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, DoctorArgs,
-    InputFormatArg, OutputFormatArg, SettingsArgs, SettingsCommand, SettingsExportArgs,
-    SettingsImportArgs, StatusArgs, TerminalArgs, TerminalCommand, TerminalSetupArgs,
-    TerminalStatusArgs, ThemeArgs, ThemeCommand, ThemeExportArgs, ThemeImportArgs, ThreadsArgs,
+    InputFormatArg, OutputFormatArg, ProfileArgs, ProfileCommand, ProfileFormatArg, SettingsArgs,
+    SettingsCommand, SettingsExportArgs, SettingsImportArgs, StatusArgs, TerminalArgs,
+    TerminalCommand, TerminalSetupArgs, TerminalStatusArgs, ThemeArgs, ThemeCommand,
+    ThemeExportArgs, ThemeImportArgs, ThreadsArgs,
 };
 pub use client::{connect_to_daemon, DaemonClient};
 pub use daemon::{
@@ -35,6 +37,7 @@ pub use engine::{
     UnixSocketEngineClient,
 };
 pub use headless::{handle_agents, handle_status, handle_threads, AgentOutput, StatusOutput};
+pub use profiles_cmd::{handle_profile, handle_profile_with, run_default_editor};
 pub use settings_cmd::{export_theme_string, handle_settings, handle_theme};
 pub use standalone::{create_in_process_client, run_standalone, InProcessClient, StandaloneError};
 

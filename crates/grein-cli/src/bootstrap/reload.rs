@@ -14,13 +14,14 @@ use super::{
     build_settings_deps_with_prefs, run_standalone_tui_session_with_prefs, BootstrapConfig,
 };
 use crate::args::{
-    AttachArgs, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, KeysArgs, SettingsCommand,
-    ThemeCommand,
+    AttachArgs, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, KeysArgs, ProfileCommand,
+    SettingsCommand, ThemeCommand,
 };
 use crate::daemon::default_daemon_log_path;
 use crate::doctor::handle_doctor_with;
 use crate::engine::{GreinEngine, UnixSocketEngineClient};
 use crate::headless::{handle_agents_with, handle_status_with, handle_threads_with};
+use crate::profiles_cmd::handle_profile;
 use crate::settings_cmd::{handle_settings_with, handle_theme_with};
 use crate::terminal::cmd::handle_terminal_command;
 
@@ -479,6 +480,27 @@ pub(super) async fn dispatch_cli(
             let read_only = matches!(args.command, ThemeCommand::Export(_));
             let deps = build_settings_deps_with_prefs(config, read_only, sandbox_prefs)?;
             handle_theme_with(&args, &deps)?;
+        }
+        Some(Command::Profile(args)) => {
+            let read_only = matches!(
+                args.command,
+                ProfileCommand::List { .. }
+                    | ProfileCommand::Show { .. }
+                    | ProfileCommand::Export { .. }
+                    | ProfileCommand::Default { name: None }
+            );
+            let deps = build_settings_deps_with_prefs(config, read_only, sandbox_prefs)?;
+            let repo = if read_only {
+                deps.read_repo.as_ref()
+            } else {
+                deps.write_repo.as_deref().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "preferences database path is unavailable; set GREIN_CONFIG_DB, XDG_CONFIG_HOME, or HOME",
+                    )
+                })?
+            };
+            handle_profile(&args, repo).map_err(io::Error::other)?;
         }
     }
     Ok(ExitDisposition::Exit)
