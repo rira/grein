@@ -4,6 +4,18 @@ All notable changes to **grein** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-12-06
+
+### Added
+- **Interactive Pre-Launch Menu (`grein --menu`):** Added a standalone Ratatui pre-launch picker (`launch_menu.rs` + `bootstrap/launch_menu.rs`) that reads profiles and themes read-only from `grein.db` before booting to select **Mode** (`Server` vs `Sandbox`), **Start in** (`Shell` vs `Agent`), and **Profile**, while stripping `--menu` cleanly across `/:reload`.
+- **Centered Fuzzy Command & Action Palette (`Ctrl+Shift+P` / `Ctrl+G p` / `:`):** Promoted the cramped 5-row sidebar palette into a centered VS Code / Zed-style modal (`palette_modal.rs`) backed by a unified `command_registry.rs` (`CommandSpec` + `resolve_arg_candidates`). Works from both `WRITE` and `MANAGE` without un-zooming or stealing focus, renders category + live `:bind` keybindings, and executes highlighted matches on `Enter`.
+- **`Tab` Command & Argument Autocomplete:** Added multi-level `Tab` argument completion in both Composer (`/:<cmd> ...`) and the Command Palette (`:<cmd> ...`) for 1+ char prefixes—completing profiles (`/:profile d` + `Tab` -> `/:profile default`, `/:profile default d` + `Tab` -> `default`), `--profile` flags, agent providers, theme presets, config options, and `:bind` actions.
+- **Smart `:profile` Switching & Modal Polish:** `:profile <name>` and `ProfilePickerModal` `Enter` now switch directly to an existing matching `(workspace_root, profile_id)` root (honoring `prompt_on_enter` guards) or create one when absent; `n` explicitly spawns a new root.
+
+### Changed
+- **Simplified Launch Modes:** Retired `--standalone`, `grein standalone`, and `--agent` from top-level CLI flags, leaving clean entrypoints: `grein`, `grein --sandbox`, `grein --menu`, `-p`/`--profile`, and `-h`/`--help`.
+- **Collision-Free Keybind Diet:** Removed `Alt+1..9` and `Alt+Z`/`Alt+K`/`Alt+J`/`Alt+H`/`Alt+L` defaults (still bindable via `:bind`) in favor of `Shift+↑/↓/←/→`, `Ctrl+G`, `Ctrl+Shift+P`, `Ctrl+G p`, `Ctrl+G z`, `Ctrl+G 1..9`, `Ctrl+O`, and `PgUp`/`PgDn`. Retired rare `MANAGE` single-letter shortcuts (`P`, `A`, `a`, `c`, `m`, `S`, `w`, `o`, `y`, and Worktrees `p`) plus `d` default hotkeys inside `ProfilePickerModal` and `AgentPickerModal`.
+
 ## [0.10.0] - 2026-12-05
 
 ### Added

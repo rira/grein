@@ -22,31 +22,25 @@ On startup, `TerminalGuard` / `TerminalSessionHost` resolves a `TerminalAdapter`
 
 ## 1. Global Gateway Keys
 
-These bindings are evaluated in `WRITE` mode and also checked in `MANAGE` mode (`Ctrl+G` exits `MANAGE` back to `WRITE`, and `Alt+1..9` / `Alt+Z` / `Alt+H/L` / `Alt+K/J` work seamlessly in both modes).
+These bindings are evaluated in `WRITE` mode and also checked in `MANAGE` mode (`Ctrl+G` exits `MANAGE` back to `WRITE`, while `Ctrl+Shift+P` opens the centered fuzzy Command Palette globally from either mode).
 
-On **macOS**, Grein's `KeymapProfileProvider` auto-selects the `macos` keymap profile (`Auto (macOS)` in `Settings`) so detailed status bar and `?` Help hints highlight zero-config `Ctrl+G` workflows that never collide with Nordic/European `Option` symbol composition—while keeping `Alt+` and `Shift+Arrows` active whenever your terminal sends them (switchable live via `Settings` → `Keymap profile` or `:keymap standard` / `:keymap macos`).
+On **macOS** and **Linux**, Grein avoids terminal-conflicting `Alt+1..9` and `Alt+Z/K/J/H/L` navigation defaults (all remain bindable via `:bind`) so Nordic/European `Option` symbols (`@`, `[`, `]`, `{`, `}`, `\`, `|`, `~`) and terminal shortcuts never collide—relying cleanly on `Shift+Arrows`, `Ctrl+G`, `Ctrl+Shift+P`, `Ctrl+O`, and `PageUp`/`PageDown`.
 
 | Default Key | Action Name (`:bind`) | Scope & Behavior |
 | :--- | :--- | :--- |
-| `Ctrl+G` | `enter_manage_mode` | Toggle `WRITE` ↔ `MANAGE`. Opening `MANAGE` auto-unhides a zoomed sidebar (`sidebar_hidden = false`) and clears stale palette/filter/search sub-inputs; exiting `MANAGE` focuses the selected thread's `Composer` or `Terminal` (staying in `MANAGE` for `Group` folders, or returning to `ᛇ Grein` if in `⎇ Worktrees`). Combine as `Ctrl+G` then `1..9` to jump to a root thread, or `Ctrl+G` then `z` / `Ctrl+Z` to toggle sidebar zoom symmetrically. Cannot be unbound or left with zero bindings. |
-| `Alt+Z` *(or `Ctrl+G z` / `Ctrl+G+z`)* | `toggle_zoom` | Toggle sidebar visibility (`Sidebar hidden (copy zoom)` ↔ `Sidebar shown`). `Ctrl+G` then `z` (or `Ctrl+Z` when holding `Ctrl`) is symmetric in both directions: it hides the sidebar and returns to `WRITE`, and when `Ctrl+G` just unhid a hidden sidebar, pressing `z`/`Ctrl+Z` immediately returns to `WRITE` while keeping the sidebar visible. |
+| `Ctrl+Shift+P` *(or `Ctrl+G p` / `:`)* | `command_palette` | Open centered VS Code / Zed-style fuzzy **Command Palette** (`WRITE` & `MANAGE`) without un-zooming or changing pane focus. `Enter` executes the highlighted action or parameterized command; `Tab` completes commands & multi-level arguments. |
+| `Ctrl+G` | `enter_manage_mode` | Toggle `WRITE` ↔ `MANAGE`. Opening `MANAGE` auto-unhides a zoomed sidebar (`sidebar_hidden = false`) and clears stale palette/filter/search sub-inputs; exiting `MANAGE` focuses the selected thread's `Composer` or `Terminal` (staying in `MANAGE` for `Group` folders, or returning to `ᛇ Grein` if in `⎇ Worktrees`). Combine as `Ctrl+G` then `1..9` to jump to a root thread, `Ctrl+G p` for the Command Palette, or `Ctrl+G z` / `Ctrl+G+z` to toggle sidebar zoom symmetrically. Cannot be unbound or left with zero bindings. |
+| `Ctrl+G z` / `Ctrl+G+z` *(customizable via `toggle_zoom`)* | `toggle_zoom` | Unbound by default (`Alt+Z` removed to avoid collisions). `Ctrl+G` then `z` (or `Ctrl+Z`) toggles sidebar zoom symmetrically: it hides the sidebar and returns to `WRITE`, and when `Ctrl+G` just unhid a hidden sidebar, pressing `z`/`Ctrl+Z` immediately returns to `WRITE` while keeping the sidebar visible. |
 | `Ctrl+O` | `toggle_cards` | Expand or collapse all tool-call and shell-execution cards in the active transcript and toggle the live plan checklist (`WRITE · AGENT` and `MANAGE`; passes straight through to the PTY in `WRITE · SHELL`). |
-| `Alt+1` … `Alt+9` *(or `Ctrl+G 1..9`)* | *(built-in)* | Jump directly to depth-0 root thread `1..9`. `Ctrl+G` followed by plain `1..9` switches root and immediately returns to `WRITE`. `Alt+1..9` explicitly checks `Alt && !Ctrl` so `AltGr` (`Control+Alt`) chords never trigger root switching. |
-| `Alt+K` / `Alt+J` | `scroll_up` / `scroll_down` | Scroll active target: in `MANAGE · WORKTREES`, scrolls `⎇ Diff` (`±10` lines); on a `>_` Terminal, scrolls PTY scrollback (`+5`/`-5` lines); on an Agent thread, scrolls the transcript (`±10` lines). In `WRITE · AGENT` and `MANAGE`, plain `PageUp` / `PageDown` also scroll without needing `Alt+` (`WRITE · SHELL` forwards `PageUp` / `PageDown` straight to the PTY). |
-| `Alt+H` / `Alt+L` | `prev_sibling` / `next_sibling` | Cycle to the previous or next sibling thread sharing the same `parent_thread_id` (wraps around). In `MANAGE · GREIN`, `Ctrl+P` / `Ctrl+N` and `[` / `]` step siblings without `Alt+`. |
-| `Shift+↑` / `Shift+↓` | `tree_up` / `tree_down` | Step to the previous or next sibling thread at the current `parent_thread_id` depth (wraps around) and switch `sidebar_view` to `ᛇ Grein`. |
+| `Ctrl+G 1..9` | *(built-in)* | Jump directly to depth-0 root thread `1..9` and immediately return to `WRITE`. |
+| `PageUp` / `PageDown` *(customizable via `scroll_up` / `scroll_down`)* | `scroll_up` / `scroll_down` | Unbound by default (`Alt+K`/`Alt+J` removed to avoid collisions). `PageUp`/`PageDown` scroll transcripts (`WRITE · AGENT`) and previews (`MANAGE`), while `Ctrl+U/D/B/F` scroll right-pane previews in `MANAGE` (`WRITE · SHELL` forwards `PageUp`/`PageDown` to the PTY). |
+| `Shift+↑` / `Shift+↓` | `tree_up` / `tree_down` | Step to the previous or next sibling thread at the current `parent_thread_id` depth (wraps around) and switch `sidebar_view` to `ᛇ Grein` (`prev_sibling`/`next_sibling` are unbound by default). |
 | `Shift+←` | `tree_parent` | Ascend to the active thread's `parent_thread_id`. Records the current thread as `last_visited_child` on that parent so `Shift+→` returns to it. |
 | `Shift+→` | `tree_child` | Descend into the active thread's `last_visited_child` (if still valid) or first direct child, and automatically unfold any collapsed ancestor subtrees. |
 
 ### `alternate_screen` PTY Passthrough
 
-When `FocusedPane::Terminal` is active on a live PTY running an alternate-screen TUI (`nvim`, `vim`, `tmux`, `helix`, `lazygit`, `htop`, `less`), `active_pty_is_alt_screen()` becomes `true`. Grein automatically passes the following actions straight through to the PTY instead of intercepting them:
-
-- `ScrollUp` (`Alt+K`) and `ScrollDown` (`Alt+J`)
-- `PrevSibling` (`Alt+H`) and `NextSibling` (`Alt+L`)
-- `TreeUp` (`Shift+↑`), `TreeDown` (`Shift+↓`), `TreeParent` (`Shift+←`), and `TreeChild` (`Shift+→`)
-
-`Ctrl+G` (`enter_manage_mode`) and `Alt+Z` (`toggle_zoom`) remain active as Grein gateways so you can always leave an embedded editor or zoom the pane.
+When `FocusedPane::Terminal` is active on a live PTY running an alternate-screen TUI (`nvim`, `vim`, `tmux`, `helix`, `lazygit`, `htop`, `less`), `active_pty_is_alt_screen()` becomes `true`. Grein automatically passes `TreeUp`/`TreeDown`/`TreeParent`/`TreeChild` (`Shift+↑/↓/←/→`) and any custom `scroll_up`/`scroll_down`/`prev_sibling`/`next_sibling` bindings straight through to the PTY instead of intercepting them. `Ctrl+G` (`enter_manage_mode`) and `Ctrl+Shift+P` (`command_palette`) remain active as Grein gateways.
 
 ---
 
@@ -131,7 +125,7 @@ Embedded terminal sessions spawn `$SHELL` (falling back to `/bin/sh`) with `GREI
 
 While the PTY child process is running:
 
-- **Intercept Allowlist:** Only active `write` keymap chords (defaults: `Ctrl+G`, `Alt+Z`, `Alt+K/J`, `Alt+H/L`, `Shift+↑/↓/←/→`, minus `Ctrl+O` and the `alternate_screen` passthrough set when applicable) and `Alt+1..9` are intercepted by Grein.
+- **Intercept Allowlist:** Only active `write` keymap chords (defaults: `Ctrl+G`, `Ctrl+Shift+P`, `Shift+↑/↓/←/→`, minus `Ctrl+O` and the `alternate_screen` passthrough set when applicable) are intercepted by Grein.
 - **Native Shell Passthrough:** `Tab`, `Shift+Tab`, `PageUp`, `PageDown`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Y`, `Ctrl+N`, `Ctrl+P`, `Ctrl+E`, `Ctrl+T`, `Ctrl+Q`, `Ctrl+F`, `Ctrl+C`, `Esc`, `?`, and all `F1..F12`/navigation keys pass straight to `vt_input::encode_key_event` (respecting `application_cursor` `CSI`/`SS3` mode, sending `\x1b[5~` / `\x1b[6~` for `PageUp` / `PageDown`). Embedded PTYs scrub `COLUMNS`/`LINES` and multiplexer env vars and emulate `CSI F/E/s/u/?1047/?1048`, `CSI 3 J`, `CSI ?2026` synchronized output, and `\r` overwrites cleanly.
 - **Swedish & International `AltGr`:** Printable non-control, non-ASCII-alphabetic characters arriving with `CONTROL | ALT` (such as `@`, `£`, `$`, `{`, `}`, `[`, `]`, `\`, `|`, `~`, `€`, `µ`) encode directly as raw UTF-8 bytes instead of being mangled into `Esc+Ctrl` sequences.
 - **`Ctrl+V` Raw `\x16` Preservation:** `FocusedPane::Terminal` does **not** intercept `Ctrl+V` as a clipboard paste shortcut; it forwards raw `0x16` (`\x16`) to the PTY so shell `quoted-insert` and Vim visual-block mode work natively. Paste into a live PTY using terminal bracketed paste (`\x1b[200~...\x1b[201~`) or middle-click.
@@ -158,15 +152,13 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 | :--- | :--- |
 | `Tab` | Switch sidebar view: `ᛇ Grein` ↔ `⎇ Worktrees` |
 | `Ctrl+G` | Return to `WRITE` mode (also switches `⎇ Worktrees` back to `ᛇ Grein`) |
-| `z` / `Alt+Z` / `Ctrl+Z` | Toggle sidebar zoom symmetrically (`z`/`Ctrl+Z` hides sidebar and returns to `WRITE`; if `Ctrl+G` just unhid a zoomed sidebar, immediate `z`/`Ctrl+Z` keeps it visible and returns to `WRITE`) |
-| `1` … `9` / `Alt+1..9` | Plain `1..9` jumps directly to depth-0 root `1..9`, switches to `ᛇ Grein`, and returns to `WRITE` (2-keystroke switch via `Ctrl+G 1..9`; out-of-range digits are no-ops; `Group` roots keep focus in `MANAGE`; text inputs still receive digits). `Alt+1..9` switches root while staying in `MANAGE`. |
-| `Alt+H` / `Alt+L` | Cycle previous/next sibling thread |
+| `z` / `Ctrl+Z` | Toggle sidebar zoom symmetrically (`z`/`Ctrl+Z` hides sidebar and returns to `WRITE`; if `Ctrl+G` just unhid a zoomed sidebar, immediate `z`/`Ctrl+Z` keeps it visible and returns to `WRITE`) |
+| `1` … `9` | Jump directly to depth-0 root `1..9`, switch to `ᛇ Grein`, and return to `WRITE` (`Ctrl+G 1..9`; out-of-range digits are no-ops; `Group` roots keep focus in `MANAGE`; text inputs still receive digits) |
 | `Ctrl+U` / `Ctrl+D`, `PageUp` / `PageDown` | Scroll right-pane preview up/down half-page (transcript / `⎇ Diff`, or `±5` PTY scrollback rows) |
 | `Ctrl+B` / `Ctrl+F` | Scroll right-pane preview up/down full-page (transcript / `⎇ Diff`, or `±10` PTY scrollback rows) |
-| `Alt+K` / `Alt+J` | Scroll right-pane preview (`10` lines transcript / `⎇ Diff`, or `±5` PTY scrollback rows) |
-| `:` | Open Sidebar Command Palette (`:`) |
+| `p` / `:` | Open centered fuzzy **Command Palette** (`Ctrl+G p` / `:`) |
 | `?` | Open Help modal |
-| `q` / `Ctrl+C` | Quit TUI (`q` cleanly detaches without killing running sessions when attached to the background server; in `--standalone`/`--sandbox`, opens confirmation modal if live terminals or busy agent turns are active) |
+| `q` / `Ctrl+C` | Quit TUI (`q` cleanly detaches without killing running sessions when attached to the background server; in `--sandbox`, opens confirmation modal if live terminals or busy agent turns are active) |
 
 ### `ᛇ Grein` Sidebar Keys
 
@@ -175,26 +167,20 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 | `j` / `↓` and `k` / `↑` | Move selection down / up (requests PTY snapshot when selecting a terminal) |
 | `h` / `←` | Fold selected unfolded parent node, or jump selection to parent node/thread |
 | `l` / `→` | Unfold selected folded node, or step into its first child |
-| `Ctrl+P` / `[` and `Ctrl+N` / `]` | Step to previous (`Ctrl+P` / `[`) or next (`Ctrl+N` / `]`) sibling thread at the current `parent_thread_id` depth while staying in `MANAGE · GREIN` (works without `Alt+` or `Shift+Arrows`) |
+| `Ctrl+P` / `[` and `Ctrl+N` / `]` | Step to previous (`Ctrl+P` / `[`) or next (`Ctrl+N` / `]`) sibling thread at the current `parent_thread_id` depth while staying in `MANAGE · GREIN` |
 | `Space` | Toggle subtree collapse/expand on selected node |
 | `H` / `L` | Collapse all (`H`) or expand all (`L`) parent branches |
 | `J` / `K` | Jump to next (`J`) or previous (`K`) depth-0 root thread |
 | `gg` / `G` | Jump to first (`gg`) or last (`G`) visible item in tree |
 | `Enter` | Switch to selected thread and enter `WRITE` mode (or activate selected heading anchor). On a `Group`: activates it while keeping focus in `MANAGE`, or toggles fold if already active |
 | `Esc` | Clear active `/` transcript search if present; otherwise activate selected node into `WRITE` mode |
-| `n` / `a` | Create a new root Agent thread (or child Agent inside a selected `Group`; note: when `/` transcript search has an active query, `n` steps to the next search match) |
-| `c` | Create a structural `Group` folder (nests inside the selected `Group` if one is selected) |
+| `n` | Create a new root Agent thread (or child Agent inside a selected `Group`; note: when `/` transcript search has an active query, `n` steps to the next search match) |
 | `f` | Fork a child Agent branch from the selected thread (or create child Agent inside a selected `Group`) |
-| `A` | Open **`Select Agent`** modal targeting the selected or active thread (`Enter` new sibling/child-in-group, `s` switch provider, `d` set default) |
-| `P` | Open **`Profiles`** picker modal (`Enter` creates a Profile Root in the active directory, `d` sets default profile) |
-| `s` / `S` | Spawn a child `>_` Terminal under selected thread (`s`) or a new root `>_` Terminal (`S`) |
-| `w` | Ensure/allocate an isolated worktree (or non-Git shadow snapshot) for the selected thread (blocked on `Group` folders) |
-| `o` / `Ctrl+O` | Collapse/expand all tool-call and shell-execution cards in the selected thread's transcript and toggle the live plan checklist (blocked on `Group` folders) |
+| `s` | Spawn a child `>_` Terminal under the selected thread |
 | `/` | Open forward transcript search (`n` next match, `N` prev match, `Esc` clear) |
 | `r` | Begin inline `Rename:` prompt (empty input clears custom name back to auto context) |
-| `m` | Join/merge selected child branch into its parent (`DecisionLandmark` + `[joined]` badge; blocked on `Group` folders and direct children of a `Group`) |
 | `d` | Prompt to delete selected context (`PendingThreadDelete`, blocked if only 1 context remains) |
-| `y` | Copy latest assistant reply or terminal screen to clipboard (blocked on `Group` folders) |
+| Palette / `/:<cmd>` | Infrequent actions live in `Ctrl+Shift+P` / `Ctrl+G p` / `:` (and `/:<cmd>`): `:group` (folder), `:agent` (`Select Agent`), `:profile` (`Select Profile`), `:term --root`, `:worktree`, `:join`, `:copy`, plus global `Ctrl+O` (cards) |
 
 ### `⎇ Worktrees` Sidebar & Live `⎇ Diff` Preview Keys
 
@@ -210,11 +196,8 @@ The `⎇ Worktrees` view displays discovered worktrees grouped by repository (wi
 | `H` / `L` | Collapse all (`H`) or expand all (`L`) repository groups |
 | `Enter` | On worktree entry: attach active thread (`SwitchThreadWorktree`) and return to `ᛇ Grein` in `WRITE` mode (guarded when a `Group` is active). On repo header: toggle fold |
 | `n` | Create a `[n]ew` fresh root Agent thread in the selected worktree's path and return to `ᛇ Grein` in `WRITE · AGENT` |
-| `s` / `S` | Spawn a child `>_` Terminal under the active thread (`s`) or a top-level root `>_` Terminal (`S`) in the selected worktree's path and return to `ᛇ Grein` in `WRITE · SHELL` |
-| `w` | Allocate an isolated worktree for the active `Target:` thread (guarded when a `Group` is active) |
-| `p` | Prune stale Git worktree registrations (`git worktree prune`) |
+| `s` | Spawn a child `>_` Terminal under the active thread in the selected worktree's path and return to `ᛇ Grein` in `WRITE · SHELL` (use `:term --root` or `/:term --root` for a root shell, `:worktree` to allocate, `:prune` to prune, `:copy` for paths) |
 | `r` | Refresh worktree discovery list and force-reload `⎇ Diff` preview |
-| `y` | Copy selected worktree path to clipboard |
 | `d` | Prompt to delete selected non-primary worktree (`PendingWorktreeDelete`; refuses `(primary)`, prompts force-delete if dirty, resets attached threads to repo root) |
 | `/` | Activate live worktree filter bar (`Enter`/`↑`/`↓` lock filter, `Esc`/`Ctrl+C` clear & exit, `Ctrl+V` paste) |
 | `Esc` | Clear non-empty filter query, or return to `ᛇ Grein` in `WRITE` mode |
@@ -245,9 +228,9 @@ Mouse events are handled when no modal is open (`ShowHelp` intercepts wheel scro
 
 ## 6. Composer `/:<cmd>`, `/clear`, `:` Palette, Modals & `:bind` Customization
 
-### Composer `/:<cmd>`, `/clear` & `:` Sidebar Palette
+### Composer `/:<cmd>`, `/clear` & Centered Command Palette (`Ctrl+Shift+P` / `Ctrl+G p` / `:`)
 
-In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus **`/clear`** as a shortcut for `/:clear`), while plain **`/<cmd>`** (`/help`, `/compact`, `/review`, `/cost`, etc.) passes cleanly straight to the ACP agent. In **`MANAGE`**, the Sidebar Command Palette uses **`:<cmd>`** (with a scrollable 5-row dropdown including built-in commands—such as `:mode`, `:model`, `:effort`—plus dynamic `:<provider>` sibling-spawn entries; `Tab` completes, `↑`/`Ctrl+P` and `↓`/`Ctrl+N` cycle, `Ctrl+U`/`Ctrl+W`/`Ctrl+A`/`Ctrl+E`/`Ctrl+V` edit, and `Esc`/`Ctrl+C` or `Backspace` on empty closes).
+In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus **`/clear`** as a shortcut for `/:clear`), while plain **`/<cmd>`** (`/help`, `/compact`, `/review`, `/cost`, etc.) passes cleanly straight to the ACP agent. Pressing **`Ctrl+Shift+P`**, **`Ctrl+G p`**, or **`:`** (in `MANAGE`) opens the centered VS Code / Zed-style fuzzy **Command Palette** (`palette_modal.rs`) without hiding or shifting pane focus, showing categories and live `:bind` shortcuts side-by-side. Both Composer `/:` and the Command Palette share `command_registry.rs` with multi-level `Tab` argument completion for 1+ char prefixes (for example `/:profile d` + `Tab` -> `/:profile default`, `/:profile default d` + `Tab` -> `default`).
 
 | Composer (`/:<cmd>`) | `MANAGE` Palette & Aliases | Arguments & Effect |
 | :--- | :--- | :--- |
@@ -256,7 +239,7 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
 | `/:copy` | `:copy` | `/:copy` (last reply or PTY screen), `/:copy code` (last fenced code block), `/:copy all` (full transcript) |
 | `/:commands` | `:commands` | Fetch and display ACP-advertised agent slash commands (`available_commands_update`) |
 | `/:agent` | `:agent`, `:<provider> [title]` | Bare `/:agent` / `:agent` opens **`Select Agent`** modal. With `<provider> [title]` (or `:<provider> [title]` in palette), spawns a sibling thread inheriting `cwd` and sharing `parent_thread_id` (`None` at root depth 0, `Some(parent)` in sub-trees), then focuses `WRITE · AGENT` |
-| `/:profile` | `:profile` | Open **`Profiles`** picker modal, or pass `<name>` to create/apply profile roots |
+| `/:profile` | `:profile`, `:profiles` | Bare `:profile` / `/:profile` opens **`Select Profile`** modal. `:profile <name>` / `:profile switch <name>` switches to an existing matching root (or creates one if absent, honoring `prompt_on_enter`); `:profile new <name>` always creates a new root; `:profile default <name>` sets global default |
 | `/:model` | `:model` | Open Model picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
 | `/:mode` | `:mode` | Open Mode picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
 | `/:thinking` | `/:effort`, `:thinking` | Open Thinking/Reasoning level picker modal, or pass `<query>` (`[--default\|default] <query>`) |
@@ -316,14 +299,17 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
   - `↑`/`k`, `↓`/`j`: Move selection.
   - `Tab` / `BackTab` / `d`: Toggle scope between `[This branch only]` and `[Default for new branches]`.
   - `Enter`: Apply config; `Esc` / `q` / `Ctrl+C`: Close.
-- **`Select Agent` Modal (`A` in `MANAGE`, `:agent`, or `/:agent`):**
+- **`Select Agent` Modal (`:agent`, `/:agent`):**
   - Displays `Active: <provider> · Default: <provider>`, `● ready` / `not found` status with `(active)` / `(default)` / `(active, default)` tags, an `Install:` hint when an unavailable provider is highlighted, and sidebar/status-bar badges (`[<provider>]` in `ᛇ Grein` rows, `<provider> · <mode> · <model> · <effort>` in the status bar).
-  - `↑` / `k` (`K`) and `↓` / `j` (`J`): Move selection up / down.
-  - `Home` / `End`: Jump to first / last provider.
+  - `↑` / `k` (`K`) and `↓` / `j` (`J`): Move selection up / down (`Home`/`End` jump ends).
   - `Enter`: Spawn a new sibling agent thread using the selected provider (inherits `cwd`, shares `parent_thread_id`, closes modal, and focuses `WRITE · AGENT`). Blocked with an install hint or `PATH` notice if the provider is `not found`.
   - `s` (`S`): Switch the target agent thread's provider (resets its active ACP session when changed while preserving conversation history; refuses on `>_` shell threads).
-  - `d` (`D`): Set the selected provider as global default (persists `[ui].default_agent_provider` in `UserPrefsStore` `grein.db`; keeps modal open).
-  - `Esc` / `q` (`Q`) / `Ctrl+C`: Close modal (`↑/↓/j/k Select · Enter New sibling · s Switch · d Default · Esc/q Close`).
+  - `Esc` / `q` (`Q`) / `Ctrl+C`: Close modal (`↑/↓/j/k Select · Enter New sibling · s Switch · Esc/q Close`). Default provider is configured in `Settings`.
+- **`Select Profile` Modal (`:profile`, `/:profile`):**
+  - Displays `Active: <profile> · Default: <profile>`, color `[badge]`, `· open` indicator when a root already exists for that profile, isolation backend, MCP server count, and `guard` status.
+  - `Enter`: Switch to the matching existing root for the selected profile (preferring active workspace root and honoring `prompt_on_enter` confirmation) or create one if absent.
+  - `n`: Always create a new root in the active workspace with the selected profile.
+  - `Esc` / `q` / `Ctrl+C`: Close (`↑/↓/j/k Select · Enter Switch/New · n New root · Esc/q Close`). Default profile is set via `:profile default <name>` / `/:profile default <name>` (`d`+`Tab`) or in `Settings`.
 
 ### Two-Tier Keymap Profiles (`Settings` & `:keymap` / `/:keymap`)
 
@@ -347,11 +333,11 @@ Use `:bind <action> <chords>` or `/:bind <action> <chords>` to bind one or more 
 | Canonical Action (`as_str`) | Aliases (`BindableAction::from_str`) | Built-in Default | Description |
 | :--- | :--- | :--- | :--- |
 | `enter_manage_mode` | `manage`, `tree`, `toggle_tree`, `manage_mode` | `ctrl+g` | Toggle `WRITE` ↔ `MANAGE` sidebar |
-| `toggle_zoom` | `zoom` | `alt+z` | Toggle sidebar zoom |
-| `scroll_up` | `page_up`, `scrollback_up` | `alt+k` | Scroll terminal/transcript/`⎇ Diff` up |
-| `scroll_down` | `page_down`, `scrollback_down` | `alt+j` | Scroll terminal/transcript/`⎇ Diff` down |
-| `prev_sibling` | `previous_sibling`, `sibling_prev` | `alt+h` | Switch to previous sibling thread |
-| `next_sibling` | `sibling_next` | `alt+l` | Switch to next sibling thread |
+| `toggle_zoom` | `zoom` | `unbound` | Toggle sidebar zoom (`Ctrl+G z` chord built-in) |
+| `scroll_up` | `page_up`, `scrollback_up` | `unbound` | Scroll terminal/transcript/`⎇ Diff` up (`PgUp` / `Ctrl+U`) |
+| `scroll_down` | `page_down`, `scrollback_down` | `unbound` | Scroll terminal/transcript/`⎇ Diff` down (`PgDn` / `Ctrl+D`) |
+| `prev_sibling` | `previous_sibling`, `sibling_prev` | `unbound` | Switch to previous sibling thread |
+| `next_sibling` | `sibling_next` | `unbound` | Switch to next sibling thread |
 | `tree_up` | `tree_prev`, `sibling_up` | `shift+up` | Step to previous sibling thread in tree |
 | `tree_down` | `tree_next`, `sibling_down` | `shift+down` | Step to next sibling thread in tree |
 | `tree_parent` | `tree_up_level`, `parent_thread` | `shift+left` | Ascend to parent thread in tree |
@@ -363,7 +349,7 @@ Use `:bind <action> <chords>` or `/:bind <action> <chords>` to bind one or more 
 | `new_root_terminal` | `new_root_shell`, `root_terminal`, `root_shell` | `unbound` | Create new root shell terminal |
 | `fork_thread` | `fork`, `branch` | `unbound` | Fork active/selected thread |
 | `worktree` | `ensure_worktree`, `wt` | `unbound` | Ensure thread worktree |
-| `command_palette` | `palette`, `cmd` | `unbound` | Open sidebar command palette |
+| `command_palette` | `palette`, `cmd` | `ctrl+shift+p` | Open centered fuzzy Command Palette (`Ctrl+G p` also works everywhere) |
 | `help` | `show_help` | `unbound` | Open help modal |
 | `toggle_cards` | `cards` | `ctrl+o` | Toggle tool/shell cards |
 | `copy_reply` | `copy` | `unbound` | Copy last reply or terminal screen |

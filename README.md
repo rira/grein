@@ -35,10 +35,9 @@ cargo install --path crates/grein-cli --locked
 
 ### Launch Modes
 
-- `grein` opens terminal-first in `$SHELL` (`GREIN=1`) and transparently auto-starts or attaches to the single global background server (`$XDG_RUNTIME_DIR/grein/daemon.sock`) backed by `$XDG_STATE_HOME/grein/session.db`. Running agents and shells persist across TUI exits (`q` / `/:quit` cleanly detaches without killing sessions), and the launch directory auto-focuses or creates a depth-0 workspace root.
-- `grein --agent` focuses or opens an ACP agent workspace root using your host-installed default provider.
-- `grein --standalone` (or `grein standalone`) runs single-process in-memory without connecting to or starting the background server.
-- `grein --sandbox` runs in an ephemeral single-process sandbox with a read-only overlay of your preferences (`grein.db`), temporary session state removed on exit, and a `SANDBOX` footer pill.
+- `grein [-p <PROFILE>]` opens terminal-first in `$SHELL` (`GREIN=1`) and transparently auto-starts or attaches to the single global background server (`$XDG_RUNTIME_DIR/grein/daemon.sock`) backed by `$XDG_STATE_HOME/grein/session.db`. Running agents and shells persist across TUI exits (`q` / `/:quit` cleanly detaches without killing sessions), and the launch directory auto-focuses or creates a depth-0 workspace root.
+- `grein --sandbox [-p <PROFILE>]` runs in an ephemeral single-process sandbox with a read-only overlay of your preferences (`grein.db`), temporary session state removed on exit, and a `SANDBOX` footer pill.
+- `grein --menu` opens an interactive pre-launch picker to choose **Server** vs **Sandbox**, **Shell** vs **Agent**, and your active **Profile** before starting.
 - **Zero-bundling ACP (Claude Code & custom agents):** `grein` does not bundle external agent binaries. Anthropic's standalone `claude` CLI is **not** an ACP server—install the `claude-agent-acp` (or `claude-code-acp`) adapter binary on `$PATH`, or configure a custom `[[agents]]` entry (such as `command = ["npx", "-y", "@agentclientprotocol/claude-agent-acp"]`):
   ```bash
   # macOS / non-Nix (requires Node >= 22)
@@ -58,7 +57,7 @@ cargo install --path crates/grein-cli --locked
 - **Auto-Server, Hot-Reload & Live Telemetry:** Transparent global daemon (`daemon.sock` + `session.db`) with auto-reconnect, `/:reload` / `/:reload --server` `exec()` hot-swap, collapsible `▶ ✓ N tool calls` cards (`Ctrl+O`), and configurable `mode · model · effort` + `ctx X/Y (%)` telemetry.
 - **Hybrid `⎇ Worktrees` & Non-Git Shadows:** Branch-based `<branch>-wt` Git worktrees and copy-on-write non-Git shadow snapshots via `RoutingWorkspaceIsolator`, synced `⎇ Worktrees` sidebar (`Tab`), live `⎇ Diff` preview, and zero `.grein/` repo pollution.
 - **Embedded `>_` PTY Terminals & `!cmd` Shell:** 24-bit VT100 PTY (`GREIN=1`, `IXON` disabled, 1,000-line scrollback, CSI/CR progress bar fidelity, `AltGr` UTF-8, `alternate_screen` passthrough) plus stateless `!command` inline execution with `shellrc` and interactive `zsh` toggle.
-- **Composer `/:<cmd>`, Clipboard Images & Autocomplete:** Strict separation of `/:<cmd>` Grein commands from ACP `/<cmd>` (`/clear` resets locally), native clipboard image paste (`Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V` across macOS, Wayland, X11, and WSL), GFM tables & markdown styling, and 3-tier inline ghost-text autocomplete.
+- **Composer `/:<cmd>`, Command Palette & Autocomplete:** Centered fuzzy Command Palette (`Ctrl+Shift+P` / `Ctrl+G p` / `:`) and Composer `/:<cmd>` share a unified command registry with multi-level `Tab` argument autocomplete (`/:profile d`+`Tab` -> `default`), plus native clipboard image paste (`Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V`), GFM tables, and 3-tier ghost text.
 - **Multi-Provider ACP, Safe `PolicyGate` & 16 Themes:** Zero-bundling host discovery (`agy`, `claude-agent-acp` → `claude-code-acp`, `$GREIN_ACP_BIN`, `[[agents]]`), concurrent per-provider sessions, `Shift+Tab` mode cycling, `PolicyGate` permission prompts, and the tabbed `Themes | Colors | Settings` modal with Two-Tier `Auto / macOS / Linux` keymaps.
 
 ---
@@ -69,24 +68,22 @@ cargo install --path crates/grein-cli --locked
 
 | Key | Scope | Action |
 | :--- | :--- | :--- |
+| `Ctrl+Shift+P` / `Ctrl+G p` / `:` | Global (`WRITE` & `MANAGE`) | Open centered fuzzy Command & Action Palette (`Enter` runs, `Tab` completes commands & args) |
 | `Ctrl+G` | Global (`WRITE` ↔ `MANAGE`) | Toggle sidebar focus (customizable via `:bind enter_manage_mode ...`) |
-| `Ctrl+G z` / `Ctrl+G+z` / `Alt+Z` | Global (`WRITE` / `MANAGE`) | Toggle sidebar zoom symmetrically (`Ctrl+G` then `z` or `Ctrl+Z` hides, or keeps visible on reopen) |
-| `Ctrl+G 1..9` / `Alt+1..9` | Global (`WRITE` / `MANAGE`) | Jump directly to root thread `1..9` (`Ctrl+G 1..9` returns to `WRITE`; `AltGr`-safe) |
-| `Ctrl+O` / `o` | `WRITE · AGENT` / `MANAGE` | Expand or collapse tool/shell cards (grouped tool summaries) and the live checklist |
-| `c` / `/:group` | `MANAGE` / `Composer` | Create a structural `Group` folder (nested when a group is selected; alias `/:folder`) |
-| `s` / `S` | `MANAGE` (`GREIN` & `WORKTREES`) | Spawn child `>_` shell (`s`) or top-level root `>_` shell (`S`, also `/:term --root`) |
-| `PageUp` / `PageDown` | `WRITE · AGENT` / `MANAGE` | Scroll transcript or right-pane preview (passes straight to PTY in `WRITE · SHELL`) |
-| `Ctrl+P`/`N`, `[`/`]` | `MANAGE · GREIN` | Step previous/next sibling thread without `Alt+` or `Shift+Arrows` |
+| `Ctrl+G z` / `Ctrl+G+z` | Global (`WRITE` → `MANAGE`) | Toggle sidebar zoom symmetrically (`Ctrl+G` then `z` or `Ctrl+Z` hides, or keeps visible on reopen) |
+| `Ctrl+G 1..9` | Global (`WRITE` → `MANAGE`) | Jump directly to root thread `1..9` and return to `WRITE` |
+| `Ctrl+O` | `WRITE · AGENT` / `MANAGE` | Expand or collapse tool/shell cards (grouped tool summaries) and the live checklist |
 | `Shift+↑/↓/←/→` | `WRITE` (non-alt-screen) | Step prev/next sibling (`↑`/`↓`), ascend to parent (`←`), or descend to child (`→`) |
-| `A` / `/:agent` | `MANAGE` / `Composer` | Open `Select Agent` modal (`Enter` sibling, `s` switch, `d` default), or spawn directly via `/:agent <provider>` / `:<provider>` |
-| `P` / `/:profile` | `MANAGE` / `Composer` | Open `Profiles` picker modal (`Enter` creates profile root, `d` sets default) or apply `/:profile` |
+| `PageUp` / `PageDown` | `WRITE · AGENT` / `MANAGE` | Scroll transcript or right-pane preview (passes straight to PTY in `WRITE · SHELL`) |
+| `Ctrl+P`/`N`, `[`/`]` | `MANAGE · GREIN` | Step previous/next sibling thread |
+| `n` / `f` / `s` / `r` / `d` | `MANAGE` | New agent (`n`), fork (`f`), child shell (`s`), rename (`r`), or delete (`d`) |
 | `?` / `/:help` | `MANAGE` / `Composer` | Open Help modal with live `/` fuzzy filter (`/:?` also works in Composer) |
-| `:` / `/:<cmd>` | `MANAGE` / `Composer` | Run Grein commands via `:` palette (`MANAGE`) or `/:<cmd>` (`Composer`: `/:theme`, `/:colors`, `/:settings`, `/:new`, `/:cd`, `/:clear`, `/:reload`, …); plain `/<cmd>` passes to ACP |
+| `/:<cmd>` | `Composer` (`WRITE · AGENT`) | Run Grein commands (`/:profile`, `/:agent`, `/:group`, `/:theme`, `/:settings`, `/:new`, `/:cd`, `/:clear`, `/:reload`, …); plain `/<cmd>` passes to ACP |
 | `Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V` | `Composer` (`WRITE · AGENT`) | Paste clipboard text or image (`[img N · PNG · XKB]` -> ACP `image` block or temp PNG path; `Alt+V` / `Option+V` works cleanly under Windows Terminal/WSL & macOS) |
-| `Tab` | `MANAGE` / `WRITE · AGENT` | Switch `ᛇ Grein` ↔ `⎇ Worktrees` (`MANAGE`), or accept ghost text (`Composer`) |
+| `Tab` | `MANAGE` / `Composer` / `Palette` | Switch `ᛇ Grein` ↔ `⎇ Worktrees` (`MANAGE`), or accept ghost text / autocomplete command args |
 | Mouse drag / 2× / 3× | Right pane | Pane-scoped select & auto-copy (`Alt+drag` overrides PTY mouse; middle-click pastes) |
 
-> **Stock macOS, Nordic/European Keyboards & Two-Tier Keymaps:** Grein works out of the box on stock Apple `Terminal.app` without changing `Option` settings—preserving native `@ [ ] { } \ | ~` symbols—via `Ctrl+G 1..9`, `Ctrl+G z`, `Ctrl+P`/`Ctrl+N` or `[`/`]`, and `PageUp`/`PageDown`. Keymap profiles are backed by pluggable `KeymapProfileProvider` plugins (`Auto / macOS / Linux` live selector in `Settings`, plus `:keymap standard` / `:keymap macos`), while `Alt+` and `Shift+Arrows` remain active whenever your terminal sends them. Run `grein keys` (or `grein keys --raw`) to diagnose terminal key events live.
+> **Zero-Collision Ergonomics & Two-Tier Keymaps:** Grein avoids terminal-conflicting `Alt+1..9` / `Alt+` navigation defaults (still customizable via `:bind`) and preserves Nordic/European `Option` symbols (`@ [ ] { } \ | ~`) out of the box via `Shift+Arrows`, `Ctrl+G 1..9`, `Ctrl+G z`, `Ctrl+G p`, and `Ctrl+Shift+P`. Run `grein keys` (or `grein keys --raw`) to diagnose terminal key events live.
 
 ---
 
@@ -94,10 +91,9 @@ cargo install --path crates/grein-cli --locked
 
 ```bash
 # Interactive modes
-grein [--agent] [--sandbox] [--standalone] [-p <PROFILE>] # Auto-server TUI (default), ACP root, sandbox, or profile
-grein standalone [--agent] [--sandbox] [-p <PROFILE>]       # Force single-process in-process engine
+grein [--sandbox] [--menu] [-p <PROFILE>]      # Auto-server TUI (default), sandbox, launch menu, or profile
 grein daemon [start|stop|restart|status [--json]] [--socket <SOCKET>] [--db <DB>]
-grein attach [--socket <SOCKET>]                            # Attach TUI client to running daemon
+grein attach [--socket <SOCKET>]                 # Attach TUI client to running daemon
 
 # Profiles & workspace isolation
 grein profile [list|show|create|edit|import|export|delete|default]
@@ -125,7 +121,7 @@ grein theme import <FILE> [--format <auto|toml|json>] [--replace]
 
 ## Documentation
 
-- [`CHANGELOG.md`](./CHANGELOG.md) — Release history and upgrade highlights (`v0.10.0`, `v0.9.1`, `v0.9.0`)
+- [`CHANGELOG.md`](./CHANGELOG.md) — Release history and upgrade highlights (`v0.10.1`, `v0.10.0`, `v0.9.1`, `v0.9.0`)
 - [`docs/FEATURES.md`](./docs/FEATURES.md) — Deep dive into Grein sessions, worktrees, embedded PTY, autocomplete, themes, and copy/paste
 - [`docs/KEYBINDINGS.md`](./docs/KEYBINDINGS.md) — Complete mode-by-mode keybinding & customization reference
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — Hexagonal architecture, in/out ports, driver/plugin registry, and persistence
