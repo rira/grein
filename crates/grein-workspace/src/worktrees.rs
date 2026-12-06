@@ -148,10 +148,8 @@ pub fn list_repo_worktrees_with_base(
             .filter(|h| !h.is_empty());
         let branch = block.branch;
         let is_grein_managed = !is_primary
-            && (canonical_path.starts_with(&grein_worktrees_dir)
-                || branch.as_deref().is_some_and(|b| {
-                    b.starts_with("worktree-") || b.ends_with("-wt") || b.contains("-wt-")
-                }));
+            && canonical_path != grein_worktrees_dir
+            && canonical_path.starts_with(&grein_worktrees_dir);
         let dirty_count = inspect_git_status(&entry_path)
             .map(|status| status.dirty_count)
             .unwrap_or(0);

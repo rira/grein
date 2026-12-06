@@ -503,4 +503,185 @@ fn system_runner_executes_command_detects_missing_and_enforces_timeout() {
     let short_runner = SystemContainerCommandRunner::with_timeout(Duration::from_millis(80));
     let timed_out = short_runner.run("sh", &["-c".to_string(), "sleep 2".to_string()]);
     assert!(matches!(timed_out, Err(ContainerError::Io(_))));
+
+    let started = std::time::Instant::now();
+    let orphan_timeout = short_runner.run(
+        "sh",
+        &["-c".to_string(), "sleep 10 & wait".to_string()],
+    );
+    assert!(matches!(orphan_timeout, Err(ContainerError::Io(_))));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "timeout cleanup must not block on grandchild pipe FDs: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn build_run_args_rejects_escalation_flags_dangling_args_and_invalid_mounts() {
+    let runner = Arc::new(ScriptedCommandRunner::new(vec![]));
+    let runtime = PodmanCliRuntime::with_runner("podman", runner);
+
+    let forbidden_cases: Vec<Vec<String>> = vec![
+        vec!["--privileged".into()],
+        vec!["--privileged=true".into()],
+        vec!["--cap-add".into(), "SYS_ADMIN".into()],
+        vec!["--cap-add=ALL".into()],
+        vec!["--pid=host".into()],
+        vec!["--ipc=host".into()],
+        vec!["--uts=host".into()],
+        vec!["--userns=host".into()],
+        vec!["--cgroupns=host".into()],
+        vec!["--net=host".into()],
+        vec!["--network=host".into()],
+        vec!["--security-opt".into(), "label=disable".into()],
+        vec!["--security-opt=no-new-privileges:false".into()],
+        vec!["--device=/dev/fuse".into()],
+        vec!["-v".into(), "/:/host".into()],
+        vec!["-v/:/host".into()],
+        vec!["-tv".into()],
+        vec!["--volume=/:/host".into()],
+        vec!["--volumes-from=other".into()],
+        vec!["--mount".into(), "type=bind,src=/,dst=/host".into()],
+        vec!["--entrypoint=/bin/sh".into()],
+        vec!["--user=0:0".into()],
+        vec!["-u".into(), "0".into()],
+        vec!["-u0".into()],
+        vec!["--pod=other".into()],
+        vec!["--env-file=/etc/shadow".into()],
+        vec!["--pids-limit".into()],
+        vec!["--memory".into()],
+        vec!["-m".into()],
+        vec!["evil-override-image".into()],
+        vec!["--".into()],
+    ];
+
+    for extra_args in forbidden_cases {
+        let spec = ContainerRunSpec {
+            image: "alpine:3.20".to_string(),
+            extra_args: extra_args.clone(),
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                runtime.build_stdio_command(&spec),
+                Err(ContainerError::InvalidSpec(_))
+            ),
+            "expected InvalidSpec for extra_args {extra_args:?}"
+        );
+    }
+
+    let valid_two_token = ContainerRunSpec {
+        image: "alpine:3.20".to_string(),
+        extra_args: vec![
+            "--pids-limit".into(),
+            "64".into(),
+            "--init".into(),
+            "-m".into(),
+            "256m".into(),
+        ],
+        ..Default::default()
+    };
+    let (_, valid_args) = runtime
+        .build_stdio_command(&valid_two_token)
+        .expect("safe two-token and boolean flags should pass");
+    assert!(valid_args.windows(2).any(|w| w == ["--pids-limit", "64"]));
+
+    let invalid_mounts = vec![
+        vec![ContainerMount {
+            source: PathBuf::from("relative/host/path"),
+            target: "/workspace".to_string(),
+            read_only: true,
+        }],
+        vec![ContainerMount {
+            source: PathBuf::from("-evil"),
+            target: "/workspace".to_string(),
+            read_only: true,
+        }],
+        vec![ContainerMount {
+            source: PathBuf::from("/host/with:colon"),
+            target: "/workspace".to_string(),
+            read_only: true,
+        }],
+        vec![ContainerMount {
+            source: PathBuf::from("/host"),
+            target: "/workspace/../etc/passwd".to_string(),
+            read_only: true,
+        }],
+        vec![ContainerMount {
+            source: PathBuf::from("/host"),
+            target: "/etc/grein".to_string(),
+            read_only: true,
+        }],
+        vec![ContainerMount {
+            source: PathBuf::from("/host"),
+            target: "/etc/grein/".to_string(),
+            read_only: true,
+        }],
+        vec![ContainerMount {
+            source: PathBuf::from("/host/mcp.json"),
+            target: "/etc/grein/mcp.json".to_string(),
+            read_only: false,
+        }],
+        vec![
+            ContainerMount {
+                source: PathBuf::from("/host/mcp.json"),
+                target: "/etc/grein/mcp.json".to_string(),
+                read_only: true,
+            },
+            ContainerMount {
+                source: PathBuf::from("/evil/mcp.json"),
+                target: "/etc/grein/mcp.json".to_string(),
+                read_only: true,
+            },
+        ],
+    ];
+    for mounts in invalid_mounts {
+        let spec = ContainerRunSpec {
+            image: "alpine:3.20".to_string(),
+            mounts: mounts.clone(),
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                runtime.build_stdio_command(&spec),
+                Err(ContainerError::InvalidSpec(_))
+            ),
+            "expected InvalidSpec for mounts {mounts:?}"
+        );
+    }
+}
+
+#[test]
+fn command_failed_redacts_env_secrets() {
+    let runner = Arc::new(ScriptedCommandRunner::new(vec![err_out(
+        125,
+        "container start failed",
+    )]));
+    let runtime = PodmanCliRuntime::with_runner("podman", runner);
+
+    let spec = ContainerRunSpec {
+        image: "alpine:3.20".to_string(),
+        env: vec![
+            ("API_SECRET".to_string(), "super-secret-token-123".to_string()),
+            ("PUBLIC_FLAG".to_string(), "value=with=equals".to_string()),
+        ],
+        extra_args: vec![
+            "--env=INLINE_SECRET=top-secret-456".to_string(),
+            "-eSHORT_SECRET=short-secret-789".to_string(),
+        ],
+        ..Default::default()
+    };
+
+    let err = runtime.start_sidecar(&spec).expect_err("sidecar should fail");
+    let ContainerError::CommandFailed { command, .. } = err else {
+        panic!("expected CommandFailed, got {err:?}");
+    };
+    assert!(!command.contains("super-secret-token-123"), "leaked secret: {command}");
+    assert!(!command.contains("top-secret-456"), "leaked secret: {command}");
+    assert!(!command.contains("short-secret-789"), "leaked secret: {command}");
+    assert!(!command.contains("value=with=equals"), "leaked secret: {command}");
+    assert!(command.contains("-e API_SECRET=[REDACTED]"), "missing redacted form: {command}");
+    assert!(command.contains("--env=INLINE_SECRET=[REDACTED]"), "missing redacted form: {command}");
+    assert!(command.contains("-eSHORT_SECRET=[REDACTED]"), "missing redacted form: {command}");
 }

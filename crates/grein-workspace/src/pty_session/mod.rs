@@ -39,7 +39,29 @@ pub use state::{PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnap
 #[cfg(unix)]
 const DROP_SIGHUP_GRACE: Duration = Duration::from_millis(100);
 #[cfg(unix)]
+const DROP_SIGKILL_GRACE: Duration = Duration::from_millis(500);
+#[cfg(unix)]
 const DROP_POLL_INTERVAL: Duration = Duration::from_millis(5);
+#[cfg(unix)]
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[cfg(unix)]
+fn reap_child_with_timeout(child: &Mutex<ChildProcess>, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let done = {
+            let mut guard = child.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.reaped || guard.try_wait().is_some()
+        };
+        if done {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(DROP_POLL_INTERVAL);
+    }
+}
 
 /// Reads the current working directory of an OS process ID when supported.
 pub fn live_process_cwd(pid: u32) -> Option<PathBuf> {
@@ -50,12 +72,15 @@ pub fn live_process_cwd(pid: u32) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let pid_str = pid.to_string();
-        let output = Command::new("lsof")
-            .args(["-a", "-d", "cwd", "-p", &pid_str, "-Fn"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
+        let output = {
+            let _spawn_guard = lock_pty_spawn();
+            Command::new("lsof")
+                .args(["-a", "-d", "cwd", "-p", &pid_str, "-Fn"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+        }
+        .ok()?;
         if !output.status.success() {
             return None;
         }
@@ -83,6 +108,8 @@ pub struct InteractivePtySession {
     #[cfg(unix)]
     child: Arc<Mutex<ChildProcess>>,
     shutdown: Arc<AtomicBool>,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    exited: Arc<AtomicBool>,
     #[cfg(unix)]
     wake_write: Option<OwnedFd>,
     reader_thread: Option<JoinHandle<()>>,
@@ -210,16 +237,25 @@ impl InteractivePtySession {
             exit_code: None,
         }));
         let shutdown = Arc::new(AtomicBool::new(false));
+        let exited = Arc::new(AtomicBool::new(false));
 
-        let reader_thread = spawn_reader_thread(
+        let reader_thread = match spawn_reader_thread(
             Arc::clone(&master),
             wake_read_fd,
             Arc::clone(&write_lock),
             Arc::clone(&state),
             Arc::clone(&child_proc),
             Arc::clone(&shutdown),
+            Arc::clone(&exited),
             Arc::clone(&on_update),
-        )?;
+        ) {
+            Ok(handle) => handle,
+            Err(err) => {
+                send_signal_to_process_group(pid_t, libc::SIGKILL);
+                let _ = reap_child_with_timeout(&child_proc, DROP_SIGKILL_GRACE);
+                return Err(err);
+            }
+        };
 
         Ok(Self {
             master,
@@ -227,6 +263,7 @@ impl InteractivePtySession {
             state,
             child: child_proc,
             shutdown,
+            exited,
             wake_write: Some(wake_write_fd),
             reader_thread: Some(reader_thread),
             on_update,
@@ -264,7 +301,9 @@ impl InteractivePtySession {
                 self.master.as_raw_fd(),
                 &self.write_lock,
                 &self.shutdown,
+                &self.exited,
                 bytes,
+                WRITE_TIMEOUT,
             )
         }
         #[cfg(not(unix))]
@@ -418,30 +457,26 @@ impl Drop for InteractivePtySession {
                 drop(wake_write);
             }
 
-            {
-                let fg_pgid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+            let fg_pgid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+            let pid_to_kill = {
                 let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-                if !child.reaped && child.try_wait().is_none() {
-                    send_signal_to_process_group(child.pid, libc::SIGHUP);
-                    if fg_pgid > 1 && fg_pgid != child.pid {
-                        send_signal_to_process_group(fg_pgid, libc::SIGHUP);
+                if child.reaped || child.try_wait().is_some() {
+                    None
+                } else {
+                    Some(child.pid)
+                }
+            };
+            if let Some(pid) = pid_to_kill {
+                send_signal_to_process_group(pid, libc::SIGHUP);
+                if fg_pgid > 1 && fg_pgid != pid {
+                    send_signal_to_process_group(fg_pgid, libc::SIGHUP);
+                }
+                if !reap_child_with_timeout(&self.child, DROP_SIGHUP_GRACE) {
+                    send_signal_to_process_group(pid, libc::SIGKILL);
+                    if fg_pgid > 1 && fg_pgid != pid {
+                        send_signal_to_process_group(fg_pgid, libc::SIGKILL);
                     }
-
-                    let deadline = Instant::now() + DROP_SIGHUP_GRACE;
-                    while Instant::now() < deadline {
-                        if child.try_wait().is_some() || child.reaped {
-                            break;
-                        }
-                        thread::sleep(DROP_POLL_INTERVAL);
-                    }
-
-                    if !child.reaped && child.try_wait().is_none() {
-                        send_signal_to_process_group(child.pid, libc::SIGKILL);
-                        if fg_pgid > 1 && fg_pgid != child.pid {
-                            send_signal_to_process_group(fg_pgid, libc::SIGKILL);
-                        }
-                        let _ = child.wait_blocking();
-                    }
+                    let _ = reap_child_with_timeout(&self.child, DROP_SIGKILL_GRACE);
                 }
             }
         }

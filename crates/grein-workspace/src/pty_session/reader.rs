@@ -16,6 +16,8 @@ use super::state::{capture_screen_row, PtyState};
 use super::unix::{write_all_to_fd, ChildProcess, POLL_TIMEOUT_MS};
 
 const SYNC_OUTPUT_TIMEOUT: Duration = Duration::from_millis(150);
+#[cfg(unix)]
+const READER_REPLY_TIMEOUT: Duration = Duration::from_millis(150);
 
 #[cfg(unix)]
 const READ_CHUNK_SIZE: usize = 4096;
@@ -116,6 +118,7 @@ impl SyncOutputState {
 }
 
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_reader_thread(
     master: Arc<OwnedFd>,
     wake_read: OwnedFd,
@@ -123,6 +126,7 @@ pub(super) fn spawn_reader_thread(
     state: Arc<Mutex<PtyState>>,
     child: Arc<Mutex<ChildProcess>>,
     shutdown: Arc<AtomicBool>,
+    exited: Arc<AtomicBool>,
     on_update: Arc<dyn Fn() + Send + Sync>,
 ) -> io::Result<JoinHandle<()>> {
     thread::Builder::new()
@@ -208,6 +212,7 @@ pub(super) fn spawn_reader_thread(
                             master.as_raw_fd(),
                             &write_lock,
                             &shutdown,
+                            &exited,
                             &on_update,
                         );
                     }
@@ -222,6 +227,7 @@ pub(super) fn spawn_reader_thread(
                 }
 
                 if hit_eof {
+                    exited.store(true, Ordering::Release);
                     sync.flush_pending_on_eof(&on_update);
                     reap_child_on_eof(&child, &state, &shutdown, &on_update);
                     break;
@@ -232,8 +238,11 @@ pub(super) fn spawn_reader_thread(
                         let mut child_guard = child.lock().unwrap_or_else(PoisonError::into_inner);
                         child_guard.try_wait().map(|code| (true, Some(code)))
                     };
-                    if let Some((exited, exit_code)) = maybe_exit {
-                        mark_exited(&state, exited, exit_code, &on_update);
+                    if let Some((is_exited, exit_code)) = maybe_exit {
+                        if is_exited {
+                            exited.store(true, Ordering::Release);
+                        }
+                        mark_exited(&state, is_exited, exit_code, &on_update);
                     }
                 }
             }
@@ -435,6 +444,7 @@ fn process_pty_chunk(
     master_fd: RawFd,
     write_lock: &Mutex<()>,
     shutdown: &AtomicBool,
+    exited: &AtomicBool,
     on_update: &Arc<dyn Fn() + Send + Sync>,
 ) {
     let mut responses: Vec<Vec<u8>> = Vec::new();
@@ -445,7 +455,18 @@ fn process_pty_chunk(
     };
 
     for reply in responses {
-        let _ = write_all_to_fd(master_fd, write_lock, shutdown, &reply);
+        if write_all_to_fd(
+            master_fd,
+            write_lock,
+            shutdown,
+            exited,
+            &reply,
+            READER_REPLY_TIMEOUT,
+        )
+        .is_err()
+        {
+            break;
+        }
     }
     if sync.finish_batch(saw_sync_end, now) {
         on_update();

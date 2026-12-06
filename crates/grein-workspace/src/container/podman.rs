@@ -1,7 +1,10 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::io::{self, Read};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -16,9 +19,51 @@ use super::port::{
 
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+const KILL_REAP_TIMEOUT: Duration = Duration::from_millis(500);
+const PIPE_JOIN_TIMEOUT: Duration = Duration::from_millis(100);
 const PODMAN_RUNTIME_NAME: &str = "podman";
 const MANAGED_LABEL_KEY: &str = "grein.managed";
 const MANAGED_LABEL_VALUE: &str = "true";
+
+const FORBIDDEN_EXTRA_FLAGS: &[&str] = &[
+    "--privileged",
+    "--cap-add",
+    "--pid",
+    "--ipc",
+    "--uts",
+    "--userns",
+    "--cgroupns",
+    "--net",
+    "--network",
+    "--security-opt",
+    "--device",
+    "--volume",
+    "--volumes-from",
+    "--mount",
+    "--entrypoint",
+    "--user",
+    "--pod",
+    "--env-file",
+];
+
+const SAFE_BOOLEAN_EXTRA_FLAGS: &[&str] = &[
+    "--init",
+    "--read-only",
+    "--read-only-tmpfs",
+    "--no-hosts",
+    "--no-healthcheck",
+    "--oom-kill-disable",
+    "--sig-proxy",
+    "--quiet",
+    "-q",
+    "--tty",
+    "-t",
+    "--interactive",
+    "-i",
+    "--detach",
+    "-d",
+    "--rm",
+];
 
 #[derive(Debug, Clone, Copy)]
 pub struct SystemContainerCommandRunner {
@@ -43,15 +88,48 @@ impl SystemContainerCommandRunner {
     }
 }
 
-fn spawn_pipe_reader<R: Read + Send + 'static>(pipe: Option<R>) -> JoinHandle<String> {
-    thread::spawn(move || {
-        let Some(mut reader) = pipe else {
-            return String::new();
+fn spawn_pipe_reader<R: Read + Send + 'static>(
+    pipe: Option<R>,
+) -> (JoinHandle<()>, mpsc::Receiver<String>) {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let handle = thread::spawn(move || {
+        let output = match pipe {
+            Some(mut reader) => {
+                let mut buf = Vec::new();
+                let _ = reader.read_to_end(&mut buf);
+                String::from_utf8_lossy(&buf).into_owned()
+            }
+            None => String::new(),
         };
-        let mut buf = Vec::new();
-        let _ = reader.read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    })
+        let _ = tx.send(output);
+    });
+    (handle, rx)
+}
+
+fn terminate_and_drain_bounded(
+    child: &mut std::process::Child,
+    stdout_rx: &mpsc::Receiver<String>,
+    stderr_rx: &mpsc::Receiver<String>,
+) {
+    #[cfg(unix)]
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill();
+
+    let reap_deadline = Instant::now() + KILL_REAP_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) if Instant::now() >= reap_deadline => break,
+            Ok(None) => thread::sleep(POLL_INTERVAL),
+        }
+    }
+
+    let _ = stdout_rx.recv_timeout(PIPE_JOIN_TIMEOUT);
+    let _ = stderr_rx.recv_timeout(PIPE_JOIN_TIMEOUT);
 }
 
 impl ContainerCommandRunner for SystemContainerCommandRunner {
@@ -62,24 +140,26 @@ impl ContainerCommandRunner for SystemContainerCommandRunner {
             ));
         }
 
-        let mut child = Command::new(program)
-            .args(args)
+        let mut cmd = Command::new(program);
+        cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err| {
-                if err.kind() == io::ErrorKind::NotFound {
-                    ContainerError::RuntimeUnavailable(format!(
-                        "container runtime `{program}` not found: {err}"
-                    ))
-                } else {
-                    ContainerError::Io(format!("failed to spawn `{program}`: {err}"))
-                }
-            })?;
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        cmd.process_group(0);
 
-        let stdout_handle = spawn_pipe_reader(child.stdout.take());
-        let stderr_handle = spawn_pipe_reader(child.stderr.take());
+        let mut child = cmd.spawn().map_err(|err| {
+            if err.kind() == io::ErrorKind::NotFound {
+                ContainerError::RuntimeUnavailable(format!(
+                    "container runtime `{program}` not found: {err}"
+                ))
+            } else {
+                ContainerError::Io(format!("failed to spawn `{program}`: {err}"))
+            }
+        })?;
+
+        let (stdout_handle, stdout_rx) = spawn_pipe_reader(child.stdout.take());
+        let (stderr_handle, stderr_rx) = spawn_pipe_reader(child.stderr.take());
         let deadline = Instant::now() + self.timeout;
 
         let status = loop {
@@ -88,10 +168,7 @@ impl ContainerCommandRunner for SystemContainerCommandRunner {
                 Ok(None) => {
                     let now = Instant::now();
                     if now >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        let _ = stdout_handle.join();
-                        let _ = stderr_handle.join();
+                        terminate_and_drain_bounded(&mut child, &stdout_rx, &stderr_rx);
                         return Err(ContainerError::Io(format!(
                             "command `{program}` timed out after {:?}",
                             self.timeout
@@ -101,10 +178,7 @@ impl ContainerCommandRunner for SystemContainerCommandRunner {
                     thread::sleep(remaining.min(POLL_INTERVAL));
                 }
                 Err(err) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = stdout_handle.join();
-                    let _ = stderr_handle.join();
+                    terminate_and_drain_bounded(&mut child, &stdout_rx, &stderr_rx);
                     return Err(ContainerError::Io(format!(
                         "failed waiting for `{program}`: {err}"
                     )));
@@ -112,8 +186,10 @@ impl ContainerCommandRunner for SystemContainerCommandRunner {
             }
         };
 
-        let stdout = stdout_handle.join().unwrap_or_default();
-        let stderr = stderr_handle.join().unwrap_or_default();
+        let stdout = stdout_rx.recv().unwrap_or_default();
+        let stderr = stderr_rx.recv().unwrap_or_default();
+        let _ = stdout_handle.join();
+        let _ = stderr_handle.join();
 
         Ok(ContainerCommandOutput {
             status_code: status.code().unwrap_or(-1),
@@ -217,31 +293,170 @@ fn validate_workdir(workdir: &str) -> Result<(), ContainerError> {
     Ok(())
 }
 
-fn validate_mount(mount: &ContainerMount) -> Result<(), ContainerError> {
+fn normalize_mount_target(target: &str) -> Result<String, ContainerError> {
+    if target.trim().is_empty() || !target.starts_with('/') {
+        return Err(ContainerError::InvalidSpec(format!(
+            "mount target `{target}` must be an absolute path"
+        )));
+    }
+    if target.contains([':', '\0', '\n', '\r', '\\']) {
+        return Err(ContainerError::InvalidSpec(format!(
+            "mount target `{target}` contains invalid delimiter or control character"
+        )));
+    }
+    let mut parts = Vec::new();
+    for segment in target.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                return Err(ContainerError::InvalidSpec(format!(
+                    "mount target `{target}` must not contain `..` traversal segments"
+                )));
+            }
+            part => parts.push(part),
+        }
+    }
+    Ok(format!("/{}", parts.join("/")))
+}
+
+fn validate_mount(mount: &ContainerMount) -> Result<String, ContainerError> {
     if mount.source.as_os_str().is_empty() {
         return Err(ContainerError::InvalidSpec(
             "mount source must not be empty".to_string(),
         ));
     }
     let source_str = mount.source.to_string_lossy();
+    if source_str.starts_with('-') || !mount.source.is_absolute() {
+        return Err(ContainerError::InvalidSpec(format!(
+            "mount source `{source_str}` must be an absolute path"
+        )));
+    }
     if source_str.contains([':', '\0', '\n', '\r']) {
         return Err(ContainerError::InvalidSpec(format!(
             "mount source `{source_str}` contains invalid delimiter or control character"
         )));
     }
-    if mount.target.trim().is_empty() || !mount.target.starts_with('/') {
+    let normalized = normalize_mount_target(&mount.target)?;
+    if matches!(normalized.as_str(), "/" | "/etc" | "/etc/grein") {
         return Err(ContainerError::InvalidSpec(format!(
-            "mount target `{}` must be an absolute path",
+            "mount target `{}` collides with protected `/etc/grein` path",
             mount.target
         )));
     }
-    if mount.target.contains([':', '\0', '\n', '\r']) {
-        return Err(ContainerError::InvalidSpec(format!(
-            "mount target `{}` contains invalid delimiter or control character",
-            mount.target
-        )));
+    if normalized == "/etc/grein/mcp.json" && !mount.read_only {
+        return Err(ContainerError::InvalidSpec(
+            "mount target `/etc/grein/mcp.json` must be read-only".to_string(),
+        ));
+    }
+    Ok(normalized)
+}
+
+fn validate_mounts(mounts: &[ContainerMount]) -> Result<(), ContainerError> {
+    let mut seen_targets = HashSet::with_capacity(mounts.len());
+    for mount in mounts {
+        let normalized = validate_mount(mount)?;
+        if !seen_targets.insert(normalized) {
+            return Err(ContainerError::InvalidSpec(format!(
+                "mount target `{}` collides with an existing mount",
+                mount.target
+            )));
+        }
     }
     Ok(())
+}
+
+fn validate_extra_args(extra_args: &[String]) -> Result<(), ContainerError> {
+    let mut expecting_value = false;
+    for arg in extra_args {
+        if arg.contains(['\0', '\n', '\r']) {
+            return Err(ContainerError::InvalidSpec(
+                "extra_args contains control characters".to_string(),
+            ));
+        }
+        if expecting_value {
+            expecting_value = false;
+            continue;
+        }
+        if !arg.starts_with('-') || arg == "-" || arg == "--" {
+            return Err(ContainerError::InvalidSpec(format!(
+                "invalid extra_args token `{arg}`"
+            )));
+        }
+        if arg.starts_with("--") {
+            let flag_name = arg.split('=').next().unwrap_or(arg);
+            if FORBIDDEN_EXTRA_FLAGS.contains(&flag_name) {
+                return Err(ContainerError::InvalidSpec(format!(
+                    "forbidden podman flag `{flag_name}` in extra_args"
+                )));
+            }
+            if !arg.contains('=') && !SAFE_BOOLEAN_EXTRA_FLAGS.contains(&flag_name) {
+                expecting_value = true;
+            }
+            continue;
+        }
+        let short = &arg[1..];
+        let before_eq = short.split('=').next().unwrap_or(short);
+        let has_eq = short.contains('=');
+        let mut chars = before_eq.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if matches!(ch, 'v' | 'u') {
+                return Err(ContainerError::InvalidSpec(format!(
+                    "forbidden podman flag `-{ch}` in extra_args"
+                )));
+            }
+            if matches!(ch, 't' | 'i' | 'd' | 'q' | 'P') {
+                continue;
+            }
+            if chars.peek().is_none() && !has_eq {
+                expecting_value = true;
+            }
+            break;
+        }
+    }
+    if expecting_value {
+        return Err(ContainerError::InvalidSpec(
+            "dangling value-taking flag at end of extra_args".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn redact_env_kv(token: &str) -> String {
+    match token.split_once('=') {
+        Some((key, _)) => format!("{key}=[REDACTED]"),
+        None => token.to_string(),
+    }
+}
+
+fn format_redacted_command(program: &str, args: &[String]) -> String {
+    let mut redacted = Vec::with_capacity(args.len());
+    let mut redact_next_env = false;
+    for arg in args {
+        if redact_next_env {
+            redact_next_env = false;
+            redacted.push(redact_env_kv(arg));
+        } else if arg == "-e" || arg == "--env" {
+            redact_next_env = true;
+            redacted.push(arg.clone());
+        } else if let Some(rest) = arg.strip_prefix("--env=") {
+            redacted.push(format!("--env={}", redact_env_kv(rest)));
+        } else if let Some(rest) = arg.strip_prefix("-e") {
+            if rest.is_empty() {
+                redacted.push(arg.clone());
+            } else if let Some(after_eq) = rest.strip_prefix('=') {
+                redacted.push(format!("-e={}", redact_env_kv(after_eq)));
+            } else {
+                redacted.push(format!("-e{}", redact_env_kv(rest)));
+            }
+        } else {
+            redacted.push(arg.clone());
+        }
+    }
+    if redacted.is_empty() {
+        program.to_string()
+    } else {
+        format!("{program} {}", redacted.join(" "))
+    }
 }
 
 fn validate_env_pair(key: &str, value: &str) -> Result<(), ContainerError> {
@@ -322,7 +537,7 @@ impl PodmanCliRuntime {
             return Ok(out);
         }
         Err(ContainerError::CommandFailed {
-            command: format!("{} {}", self.program, args.join(" ")),
+            command: format_redacted_command(&self.program, args),
             code: out.status_code,
             stderr: out.stderr.trim().to_string(),
         })
@@ -347,19 +562,11 @@ impl PodmanCliRuntime {
         if let Some(wd) = spec.workdir.as_deref() {
             validate_workdir(wd)?;
         }
-        for mount in &spec.mounts {
-            validate_mount(mount)?;
-        }
+        validate_mounts(&spec.mounts)?;
         for (k, v) in &spec.env {
             validate_env_pair(k, v)?;
         }
-        for arg in &spec.extra_args {
-            if arg.contains('\0') {
-                return Err(ContainerError::InvalidSpec(
-                    "extra_args contains NUL byte".to_string(),
-                ));
-            }
-        }
+        validate_extra_args(&spec.extra_args)?;
 
         let mut args = vec!["run".to_string()];
         if detach {
@@ -494,7 +701,7 @@ impl ContainerRuntimePort for PodmanCliRuntime {
         }
         if exists_out.status_code != 1 && !exists_out.stderr.trim().is_empty() {
             return Err(ContainerError::CommandFailed {
-                command: format!("{} {}", self.program, exists_args.join(" ")),
+                command: format_redacted_command(&self.program, &exists_args),
                 code: exists_out.status_code,
                 stderr: exists_out.stderr.trim().to_string(),
             });
@@ -594,7 +801,7 @@ impl ContainerRuntimePort for PodmanCliRuntime {
             return Ok(());
         }
         Err(ContainerError::CommandFailed {
-            command: format!("{} {}", self.program, args.join(" ")),
+            command: format_redacted_command(&self.program, &args),
             code: out.status_code,
             stderr: out.stderr.trim().to_string(),
         })

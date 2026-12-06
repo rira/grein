@@ -1,10 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::git::run_git_readonly;
 
 pub const SHADOW_META_FILE: &str = ".grein-workspace.json";
+static META_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ShadowWorkspaceMeta {
@@ -29,24 +31,14 @@ pub fn detect_git_environment(path: impl AsRef<Path>) -> bool {
 }
 
 fn validate_thread_id(thread_id: &str) -> std::io::Result<()> {
-    if thread_id.trim().is_empty()
-        || thread_id == "."
-        || thread_id == ".."
-        || thread_id.contains(['/', '\\', '\0'])
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("invalid shadow thread_id: {thread_id:?}"),
-        ));
-    }
-    let mut components = Path::new(thread_id).components();
-    match (components.next(), components.next()) {
-        (Some(std::path::Component::Normal(_)), None) => Ok(()),
-        _ => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("invalid shadow thread_id: {thread_id:?}"),
-        )),
-    }
+    crate::allocator::validate_thread_id(thread_id)
+        .map(|_| ())
+        .map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid shadow thread_id: {thread_id:?}"),
+            )
+        })
 }
 
 /// Manages an ephemeral snapshot directory in non-git environments.
@@ -79,16 +71,14 @@ impl ShadowSnapshot {
         let shadow_base = shadow_base.as_ref().to_path_buf();
         let shadow_path = shadow_base.join(thread_id);
 
-        if shadow_path.exists() {
-            fs::remove_dir_all(&shadow_path)?;
-        }
+        remove_path_if_present(&shadow_path)?;
         fs::create_dir_all(&shadow_path)?;
 
         let meta = ShadowWorkspaceMeta {
             primary_root: primary_canon.clone(),
         };
         let meta_bytes = serde_json::to_vec_pretty(&meta).map_err(std::io::Error::other)?;
-        fs::write(shadow_base.join(SHADOW_META_FILE), meta_bytes)?;
+        write_meta_atomic(&shadow_base.join(SHADOW_META_FILE), &meta_bytes)?;
 
         let exclude_paths = build_copy_exclude_paths(&primary_canon, &shadow_base, &shadow_path);
         let same_fs = is_same_filesystem(&primary_canon, &shadow_base);
@@ -138,11 +128,39 @@ impl ShadowSnapshot {
 
     /// Cleans up and deletes the ephemeral shadow snapshot directory.
     pub fn cleanup(&self) -> std::io::Result<()> {
-        if self.shadow_path.exists() {
-            fs::remove_dir_all(&self.shadow_path)?;
-        }
-        Ok(())
+        remove_path_if_present(&self.shadow_path)
     }
+}
+
+fn remove_path_if_present(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_dir() {
+                fs::remove_dir_all(path)
+            } else {
+                fs::remove_file(path)
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn write_meta_atomic(meta_path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = meta_path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "meta path has no parent")
+    })?;
+    let seq = META_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(
+        ".{SHADOW_META_FILE}.tmp.{}.{seq}",
+        std::process::id()
+    ));
+    fs::write(&tmp_path, bytes)?;
+    if let Err(err) = fs::rename(&tmp_path, meta_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn is_protected_name(name: &std::ffi::OsStr) -> bool {
@@ -321,8 +339,11 @@ fn copy_directory_recursive(
     exclude_paths: &[PathBuf],
     same_fs: bool,
 ) -> std::io::Result<()> {
-    if !src.exists() {
-        return Ok(());
+    match fs::symlink_metadata(src) {
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
     }
     match fs::symlink_metadata(dst) {
         Ok(meta) if !meta.is_dir() => {

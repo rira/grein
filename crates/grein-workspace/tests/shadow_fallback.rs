@@ -513,3 +513,78 @@ fn test_shadow_create_in_base_rejects_path_traversal_thread_ids_without_deleting
     };
     assert_eq!(create_err.kind(), std::io::ErrorKind::InvalidInput);
 }
+
+#[cfg(unix)]
+#[test]
+fn test_diff_and_count_dirty_files_skip_symlinks_and_cap_large_lcs() {
+    use grein_workspace::diff::count_dirty_files;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempdir().expect("tempdir");
+    let primary = temp.path().join("primary");
+    let shadow = temp.path().join("shadow");
+    let outside = temp.path().join("outside_secret.txt");
+    fs::create_dir_all(&primary).expect("mkdir primary");
+    fs::create_dir_all(&shadow).expect("mkdir shadow");
+    fs::write(&outside, "SECRET_HOST_DATA\n").expect("write outside");
+
+    // Symlink loop & external file symlink must be ignored without infinite recursion or secret reads
+    symlink(&primary, primary.join("loop_dir")).expect("symlink loop");
+    symlink(&outside, shadow.join("leak.txt")).expect("symlink outside");
+    fs::write(primary.join("same.txt"), "hello\n").expect("write same primary");
+    fs::write(shadow.join("same.txt"), "hello\n").expect("write same shadow");
+    fs::write(primary.join("changed.txt"), "old\n").expect("write changed primary");
+    fs::write(shadow.join("changed.txt"), "new\n").expect("write changed shadow");
+
+    let diff = compute_directory_diff(&primary, &shadow).expect("diff skips symlinks");
+    assert!(!diff.contains("SECRET_HOST_DATA"));
+    assert!(!diff.contains("leak.txt"));
+    assert!(diff.contains("-old\n+new\n"));
+
+    let dirty = count_dirty_files(&primary, &shadow, &[]).expect("count_dirty_files");
+    assert_eq!(dirty, 1);
+
+    // Large file exceeding 4,000,000 LCS cells returns bounded summary instead of OOM
+    let big_old = "a\n".repeat(2100);
+    let big_new = "b\n".repeat(2100);
+    fs::write(primary.join("huge.txt"), &big_old).expect("write huge primary");
+    fs::write(shadow.join("huge.txt"), &big_new).expect("write huge shadow");
+    let huge_diff = compute_directory_diff(&primary, &shadow).expect("huge diff bounded");
+    assert!(huge_diff.contains("diff omitted"));
+    assert!(huge_diff.len() < 4096);
+    assert_eq!(
+        count_dirty_files(&primary, &shadow, &[]).expect("count huge dirty"),
+        2
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_shadow_create_replaces_dangling_symlink_and_writes_meta_atomically() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempdir().expect("tempdir");
+    let primary = temp.path().join("primary");
+    let shadow_base = temp.path().join("shadow_base");
+    fs::create_dir_all(&primary).expect("mkdir primary");
+    fs::create_dir_all(&shadow_base).expect("mkdir shadow_base");
+    fs::write(primary.join("hello.txt"), "world\n").expect("write hello");
+
+    let dangling = shadow_base.join("dangling-tid");
+    symlink(temp.path().join("nonexistent-target"), &dangling).expect("create dangling symlink");
+    assert!(fs::symlink_metadata(&dangling).is_ok());
+
+    let snap = ShadowSnapshot::create_in_base(&primary, &shadow_base, "dangling-tid")
+        .expect("create shadow replacing dangling symlink");
+    assert_eq!(
+        fs::read_to_string(snap.shadow_path().join("hello.txt")).expect("read hello"),
+        "world\n"
+    );
+    assert!(shadow_base.join(SHADOW_META_FILE).is_file());
+    let leftovers: Vec<_> = fs::read_dir(&shadow_base)
+        .expect("read shadow_base")
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+        .collect();
+    assert!(leftovers.is_empty(), "temp meta files should be cleaned up");
+}

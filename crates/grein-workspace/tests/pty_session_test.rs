@@ -945,6 +945,68 @@ fn test_poll_os_cwd_preserves_osc7_until_actual_cd() {
     assert_eq!(session.snapshot().cwd.as_deref(), Some(canon_dir2.as_str()));
 }
 
+#[test]
+fn test_write_bytes_returns_promptly_after_child_exit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let signal = UpdateSignal::new();
+    let session =
+        InteractivePtySession::spawn(dir.path(), 24, 80, Some("/bin/sh"), signal.callback())
+            .expect("spawn pty session");
+
+    session.write_bytes(b"exit 0\n").expect("exit shell");
+    let snap = signal.wait_for(&session, Duration::from_secs(5), |s| s.exited);
+    assert!(snap.exited);
+
+    let started = Instant::now();
+    let res = session.write_bytes(b"echo after-exit\n");
+    assert!(
+        res.is_err(),
+        "write_bytes after child exit should return Err instead of hanging"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "write_bytes after child exit took too long: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn test_scrollback_navigation_and_write_snaps_back_concurrent_stress() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handles: Vec<_> = (0..4)
+        .map(|worker| {
+            let root = dir.path().to_path_buf();
+            std::thread::spawn(move || {
+                for iter in 0..3 {
+                    let signal = UpdateSignal::new();
+                    let session = InteractivePtySession::spawn(
+                        &root,
+                        10,
+                        80,
+                        Some("/bin/sh"),
+                        signal.callback(),
+                    )
+                    .expect("spawn pty");
+                    let cmd = format!(
+                        "printf '\\n'; i=1; while [ \"$i\" -le 30 ]; do printf 'W{worker}_{iter}_%02d\\n' \"$i\"; i=$((i+1)); done; printf 'DONE_{worker}_{iter}\\n'\n"
+                    );
+                    session.write_bytes(cmd.as_bytes()).expect("write flood");
+                    let marker = format!("DONE_{worker}_{iter}");
+                    signal.wait_for(&session, Duration::from_secs(5), |s| {
+                        s.plain_text().lines().any(|line| line.trim() == marker)
+                    });
+                    assert!(session.scroll_by(10) > 0);
+                    session.write_bytes(b"\n").expect("snap back");
+                    assert_eq!(session.snapshot().scrollback_offset, 0);
+                }
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().expect("concurrent scrollback worker");
+    }
+}
+
 fn find_colored_emoji_cell(snapshot: &PtyScreenSnapshot) -> Option<(usize, usize)> {
     for (r, row) in snapshot.cells.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {

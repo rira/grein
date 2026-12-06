@@ -189,7 +189,9 @@ fn open_session_auto_named_creates_branch_based_worktree_and_disambiguates() {
         wt_base.path().to_path_buf(),
     );
 
-    let mut s1 = allocator.open_session_auto_named(ThreadId::from("thread-1"));
+    let mut s1 = allocator
+        .open_session_auto_named(ThreadId::from("thread-1"))
+        .expect("open s1");
     assert_eq!(s1.mode(), WorktreeMode::SharedRead);
     s1.transition_to_isolated_worktree()
         .expect("transition s1 to isolated worktree");
@@ -203,7 +205,9 @@ fn open_session_auto_named_creates_branch_based_worktree_and_disambiguates() {
         Some("feat/auth-wt")
     );
 
-    let mut s2 = allocator.open_session_auto_named(ThreadId::from("thread-2"));
+    let mut s2 = allocator
+        .open_session_auto_named(ThreadId::from("thread-2"))
+        .expect("open s2");
     s2.transition_to_isolated_worktree()
         .expect("transition s2 to isolated worktree");
 
@@ -227,7 +231,9 @@ fn open_session_auto_named_skips_when_existing_branch_ref_blocks_name() {
         GitRepository::new(repo.path()),
         wt_base.path().to_path_buf(),
     );
-    let mut session = allocator.open_session_auto_named(ThreadId::from("thread-ref-block"));
+    let mut session = allocator
+        .open_session_auto_named(ThreadId::from("thread-ref-block"))
+        .expect("open session");
     session
         .transition_to_isolated_worktree()
         .expect("transition should disambiguate past existing branch ref");
@@ -257,7 +263,9 @@ fn open_session_auto_named_preserves_thread_id_on_main_master_and_detached() {
             GitRepository::new(repo.path()),
             wt_base.path().to_path_buf(),
         );
-        let mut session = allocator.open_session_auto_named(ThreadId::from(thread_id));
+        let mut session = allocator
+            .open_session_auto_named(ThreadId::from(thread_id))
+            .expect("open session");
         session
             .transition_to_isolated_worktree()
             .expect("transition should succeed");
@@ -294,7 +302,9 @@ fn open_session_auto_named_from_linked_worktree_targets_primary_root() {
         GitRepository::new(&linked_dir),
         wt_base.path().to_path_buf(),
     );
-    let mut session = allocator.open_session_auto_named(ThreadId::from("ignored-tid"));
+    let mut session = allocator
+        .open_session_auto_named(ThreadId::from("ignored-tid"))
+        .expect("open session");
     session
         .transition_to_isolated_worktree()
         .expect("transition from linked worktree should place worktree under worktrees base");
@@ -463,17 +473,19 @@ fn remove_worktree_enforces_safety_force_and_branch_deletion_rules() {
         .expect_err("must refuse unknown path");
     assert!(matches!(err_unknown, WorkspaceError::GitError(_)));
 
-    // Create two grein-managed worktrees via allocator
-    let wt_base = TempDir::new().expect("wt base");
-    let allocator = WorktreeAllocator::with_worktrees_base(
-        GitRepository::new(repo.path()),
-        wt_base.path().to_path_buf(),
-    );
-    let mut s1 = allocator.open_session_auto_named(ThreadId::from("t1"));
+    // Create two grein-managed worktrees via allocator under GREIN_DATA_DIR
+    let xdg_data = TempDir::new().expect("create xdg data dir");
+    let _env_guard = EnvVarGuard::set("GREIN_DATA_DIR", xdg_data.path());
+    let allocator = WorktreeAllocator::new(GitRepository::new(repo.path()));
+    let mut s1 = allocator
+        .open_session_auto_named(ThreadId::from("t1"))
+        .expect("open s1");
     s1.transition_to_isolated_worktree().expect("create s1");
     let wt1 = s1.working_directory().to_path_buf();
 
-    let mut s2 = allocator.open_session_auto_named(ThreadId::from("t2"));
+    let mut s2 = allocator
+        .open_session_auto_named(ThreadId::from("t2"))
+        .expect("open s2");
     s2.transition_to_isolated_worktree().expect("create s2");
     let wt2 = s2.working_directory().to_path_buf();
 
@@ -551,7 +563,9 @@ fn open_session_auto_named_skips_when_dir_exists_and_primary_wt_branch_not_grein
     fs::create_dir_all(&blocking_dir).expect("create blocking dir");
 
     let allocator = WorktreeAllocator::new(GitRepository::new(repo.path()));
-    let mut session = allocator.open_session_auto_named(ThreadId::from("tid-dir-block"));
+    let mut session = allocator
+        .open_session_auto_named(ThreadId::from("tid-dir-block"))
+        .expect("open session");
     session
         .transition_to_isolated_worktree()
         .expect("transition should skip existing dir");
@@ -742,4 +756,143 @@ fn prune_worktrees_removes_stale_registrations_and_handles_clean_and_invalid_rep
 
     let second_msg = prune_worktrees(repo.path()).expect("second prune should be clean");
     assert_eq!(second_msg, "Worktrees clean (nothing to prune)");
+}
+
+#[test]
+fn thread_id_validation_and_teardown_edge_cases() {
+    use grein_workspace::port::{GitWorktreeDriver, WorkspaceIsolationPort};
+    use grein_workspace::teardown::{TeardownAction, TeardownOutcome};
+
+    let repo = init_repo_with_branch("main");
+    let wt_base = TempDir::new().expect("wt base");
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::new(repo.path()),
+        wt_base.path().to_path_buf(),
+    );
+    let driver = GitWorktreeDriver::new();
+
+    for bad_id in ["", " ", ".", "..", "a/b", r"a\b", "bad\0id", "-dash", "../escape"] {
+        assert!(
+            matches!(
+                allocator.open_session(ThreadId::from(bad_id)),
+                Err(WorkspaceError::InvalidPath)
+            ),
+            "open_session must reject {bad_id:?}"
+        );
+        assert!(
+            matches!(
+                allocator.open_session_auto_named(ThreadId::from(bad_id)),
+                Err(WorkspaceError::InvalidPath)
+            ),
+            "open_session_auto_named must reject {bad_id:?}"
+        );
+        assert!(
+            matches!(
+                driver.open_thread_worktree(repo.path(), bad_id, None),
+                Err(WorkspaceError::InvalidPath)
+            ),
+            "GitWorktreeDriver::open_thread_worktree must reject {bad_id:?}"
+        );
+    }
+
+    // Discard resets mode back to SharedRead
+    let mut discard_session = allocator
+        .open_session(ThreadId::from("discard-reset"))
+        .expect("open discard");
+    discard_session
+        .transition_to_isolated_worktree()
+        .expect("isolate discard");
+    assert_eq!(discard_session.mode(), WorktreeMode::IsolatedWorktree);
+    assert_eq!(
+        discard_session
+            .close(TeardownAction::Discard)
+            .expect("discard"),
+        TeardownOutcome::Discarded
+    );
+    assert_eq!(discard_session.mode(), WorktreeMode::SharedRead);
+    assert_eq!(
+        discard_session.working_directory(),
+        GitRepository::new(repo.path()).root()
+    );
+
+    // AutoPruneClean refuses to delete when `git status` fails
+    let mut prune_err_session = allocator
+        .open_session(ThreadId::from("autoprune-status-err"))
+        .expect("open autoprune-err");
+    prune_err_session
+        .transition_to_isolated_worktree()
+        .expect("isolate autoprune-err");
+    let broken_wt = prune_err_session.working_directory().to_path_buf();
+    fs::remove_file(broken_wt.join(".git")).expect("corrupt worktree .git file");
+    let prune_err = prune_err_session
+        .close(TeardownAction::AutoPruneClean)
+        .expect_err("AutoPruneClean must fail when git status fails");
+    assert!(matches!(prune_err, WorkspaceError::GitError(_)));
+    assert!(broken_wt.is_dir(), "worktree must not be deleted on status failure");
+}
+
+#[test]
+fn is_grein_managed_requires_grein_worktrees_base_dir_and_auto_named_bounds_retries() {
+    let xdg_data = TempDir::new().expect("create xdg data dir");
+    let _env_guard = EnvVarGuard::set("GREIN_DATA_DIR", xdg_data.path());
+
+    let repo = init_repo_with_branch("feat/cap");
+    let ext_parent = TempDir::new().expect("ext parent");
+    let ext_wt = ext_parent.path().join("manual-wt-branch-lookalike");
+    run_git(
+        repo.path(),
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "worktree-manual-lookalike",
+            ext_wt.to_str().expect("utf8"),
+        ],
+    );
+    let ext_canon = fs::canonicalize(&ext_wt).expect("canon ext");
+    let listed = list_repo_worktrees(repo.path());
+    let ext_entry = listed
+        .iter()
+        .find(|w| w.path == ext_canon)
+        .expect("ext entry");
+    assert!(
+        !ext_entry.is_grein_managed,
+        "external worktree with worktree-* branch must not be marked grein-managed"
+    );
+    let deleted = remove_worktree(repo.path(), &ext_wt, false, true).expect("remove ext");
+    assert_eq!(deleted, None);
+    assert!(
+        branch_exists(repo.path(), "worktree-manual-lookalike"),
+        "external branch must be preserved"
+    );
+
+    // Populate 1000 candidate branches via `git update-ref --stdin` to test retry bound
+    let mut updates = String::from("create refs/heads/feat/cap-wt HEAD\n");
+    for n in 2..=1000 {
+        updates.push_str(&format!("create refs/heads/feat/cap-wt-{n} HEAD\n"));
+    }
+    let mut child = Command::new("git")
+        .args(["update-ref", "--stdin"])
+        .current_dir(repo.path())
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn git update-ref");
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(updates.as_bytes())
+        .expect("write update-ref");
+    assert!(child.wait().expect("wait update-ref").success());
+
+    let wt_base = TempDir::new().expect("wt base");
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::new(repo.path()),
+        wt_base.path().to_path_buf(),
+    );
+    let err = allocator
+        .open_session_auto_named(ThreadId::from("bounded"))
+        .expect_err("must fail after 1000 exhausted candidates");
+    assert!(matches!(err, WorkspaceError::GitError(_)));
 }

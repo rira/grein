@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 
 use crate::pty_session::csi_compat::apply_parser_effect;
@@ -9,6 +10,7 @@ use crate::pty_session::{PtyCell, PtyColor};
 pub(crate) const BANG_PTY_ROWS: u16 = 40;
 pub(crate) const BANG_PTY_COLS: u16 = 120;
 const MIN_RAW_PTY_BUFFER_BYTES: usize = 1_048_576;
+const DEFAULT_MAX_SCROLLBACK_LINES: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct CellStyle {
@@ -38,12 +40,18 @@ pub(crate) struct ShellVtEmulator {
     scanner: TerminalScanner,
     scroll_top: u16,
     scroll_bottom: u16,
-    completed_scrollback: Vec<String>,
+    completed_scrollback: VecDeque<String>,
     pending_scrollback_cells: Vec<PtyCell>,
+    max_scrollback_lines: usize,
 }
 
 impl ShellVtEmulator {
+    #[cfg(test)]
     pub(crate) fn new(rows: u16, cols: u16) -> Self {
+        Self::with_scrollback_limit(rows, cols, DEFAULT_MAX_SCROLLBACK_LINES)
+    }
+
+    pub(crate) fn with_scrollback_limit(rows: u16, cols: u16, max_scrollback_lines: usize) -> Self {
         let rows = rows.max(1);
         let cols = cols.max(1);
         Self {
@@ -51,8 +59,9 @@ impl ShellVtEmulator {
             scanner: TerminalScanner::default(),
             scroll_top: 0,
             scroll_bottom: rows.saturating_sub(1),
-            completed_scrollback: Vec::new(),
+            completed_scrollback: VecDeque::new(),
             pending_scrollback_cells: Vec::new(),
+            max_scrollback_lines,
         }
     }
 
@@ -95,7 +104,12 @@ impl ShellVtEmulator {
         self.pending_scrollback_cells.extend(row);
         if !wrapped {
             let line = render_styled_cells(&self.pending_scrollback_cells);
-            self.completed_scrollback.push(line);
+            if self.max_scrollback_lines > 0 {
+                while self.completed_scrollback.len() >= self.max_scrollback_lines {
+                    self.completed_scrollback.pop_front();
+                }
+                self.completed_scrollback.push_back(line);
+            }
             self.pending_scrollback_cells.clear();
         }
     }
@@ -194,10 +208,10 @@ impl ShellVtEmulator {
         let (cursor_row, _) = screen.cursor_position();
         let alt = screen.alternate_screen();
 
-        let mut lines = if alt {
+        let mut lines: Vec<String> = if alt {
             Vec::new()
         } else {
-            self.completed_scrollback.clone()
+            self.completed_scrollback.iter().cloned().collect()
         };
         let has_non_empty_scrollback = !alt && lines.iter().any(|l| !l.is_empty());
 
@@ -260,12 +274,17 @@ impl ShellVtCapture {
         let raw_limit = output_limit
             .saturating_mul(16)
             .max(MIN_RAW_PTY_BUFFER_BYTES);
+        let scrollback_limit = (output_limit / 4).max(DEFAULT_MAX_SCROLLBACK_LINES);
         Self {
             output_limit,
             raw_limit,
             raw_bytes_fed: 0,
             raw_exceeded: false,
-            emulator: ShellVtEmulator::new(BANG_PTY_ROWS, BANG_PTY_COLS),
+            emulator: ShellVtEmulator::with_scrollback_limit(
+                BANG_PTY_ROWS,
+                BANG_PTY_COLS,
+                scrollback_limit,
+            ),
         }
     }
 
@@ -463,5 +482,18 @@ mod tests {
         let mut cap = ShellVtCapture::new(6);
         cap.push(b"\x1b[32mhello\x1b[0m");
         assert_eq!(cap.format_output("\n...[truncated]"), "\x1b[32mh\n...[truncated]");
+    }
+
+    #[test]
+    fn test_shell_vt_capture_caps_completed_scrollback_proportionally() {
+        let mut cap = ShellVtCapture::new(4096);
+        let flood = "line\r\n".repeat(3000);
+        cap.push(flood.as_bytes());
+        assert_eq!(cap.emulator.completed_scrollback.len(), 1024);
+
+        let mut large_cap = ShellVtCapture::new(8192);
+        let large_flood = "x\r\n".repeat(4000);
+        large_cap.push(large_flood.as_bytes());
+        assert_eq!(large_cap.emulator.completed_scrollback.len(), 2048);
     }
 }

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 pub(crate) const POLL_TIMEOUT_MS: i32 = 100;
 
@@ -74,30 +75,6 @@ impl ChildProcess {
             }
             if rc == 0 {
                 return None;
-            }
-            let err = io::Error::last_os_error();
-            if err.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            if err.raw_os_error() == Some(libc::ECHILD) {
-                self.reaped = true;
-            }
-            return self.exit_code;
-        }
-    }
-
-    pub(super) fn wait_blocking(&mut self) -> Option<i32> {
-        if self.reaped {
-            return self.exit_code;
-        }
-        let mut status: libc::c_int = 0;
-        loop {
-            let rc = unsafe { libc::waitpid(self.pid, &mut status, 0) };
-            if rc == self.pid {
-                let code = decode_wait_status(status);
-                self.reaped = true;
-                self.exit_code = Some(code);
-                return Some(code);
             }
             let err = io::Error::last_os_error();
             if err.kind() == io::ErrorKind::Interrupted {
@@ -287,16 +264,28 @@ pub(crate) fn open_pty_pair(rows: u16, cols: u16) -> io::Result<(OwnedFd, OwnedF
 
 pub(crate) fn create_wake_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0 as libc::c_int; 2];
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } < 0 {
-        return Err(io::Error::last_os_error());
+    #[cfg(target_os = "linux")]
+    {
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        Ok((read_fd, write_fd))
     }
-    let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
-    let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
-    set_cloexec(read_fd.as_raw_fd())?;
-    set_cloexec(write_fd.as_raw_fd())?;
-    set_nonblocking(read_fd.as_raw_fd())?;
-    set_nonblocking(write_fd.as_raw_fd())?;
-    Ok((read_fd, write_fd))
+    #[cfg(not(target_os = "linux"))]
+    {
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        set_cloexec(read_fd.as_raw_fd())?;
+        set_cloexec(write_fd.as_raw_fd())?;
+        set_nonblocking(read_fd.as_raw_fd())?;
+        set_nonblocking(write_fd.as_raw_fd())?;
+        Ok((read_fd, write_fd))
+    }
 }
 
 pub(super) fn send_signal_to_process_group(pid: libc::pid_t, sig: libc::c_int) {
@@ -330,20 +319,48 @@ pub(super) fn write_all_to_fd(
     fd: RawFd,
     write_lock: &Mutex<()>,
     shutdown: &AtomicBool,
+    exited: &AtomicBool,
     bytes: &[u8],
+    timeout: Duration,
 ) -> io::Result<()> {
     if bytes.is_empty() {
         return Ok(());
     }
+    if shutdown.load(Ordering::Acquire) {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "pty session is shutting down",
+        ));
+    }
+    if exited.load(Ordering::Acquire) {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "pty child has exited",
+        ));
+    }
     let _guard = write_lock
         .lock()
         .map_err(|_| io::Error::other("pty write mutex poisoned"))?;
+    let deadline = Instant::now() + timeout;
     let mut offset = 0usize;
     while offset < bytes.len() {
         if shutdown.load(Ordering::Acquire) {
             return Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "pty session is shutting down",
+            ));
+        }
+        if exited.load(Ordering::Acquire) {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "pty child has exited",
+            ));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out writing to pty master",
             ));
         }
         let slice = &bytes[offset..];
@@ -363,12 +380,15 @@ pub(super) fn write_all_to_fd(
             continue;
         }
         if err.kind() == io::ErrorKind::WouldBlock {
+            let poll_ms = i32::try_from(remaining.as_millis())
+                .unwrap_or(POLL_TIMEOUT_MS)
+                .clamp(1, POLL_TIMEOUT_MS);
             let mut pfd = libc::pollfd {
                 fd,
                 events: libc::POLLOUT,
                 revents: 0,
             };
-            let prc = unsafe { libc::poll(&mut pfd, 1, POLL_TIMEOUT_MS) };
+            let prc = unsafe { libc::poll(&mut pfd, 1, poll_ms) };
             if prc < 0 {
                 let perr = io::Error::last_os_error();
                 if perr.kind() == io::ErrorKind::Interrupted {

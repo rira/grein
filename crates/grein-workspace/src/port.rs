@@ -9,8 +9,8 @@ use grein_core::port::dto::{
     PtyScreenSnapshot, ShellCommandResult,
 };
 
-use crate::allocator::{ThreadId, WorkspaceError, WorktreeAllocator};
-use crate::diff::compute_directory_diff_with_excludes;
+use crate::allocator::{validate_thread_id, ThreadId, WorkspaceError, WorktreeAllocator};
+use crate::diff::{compute_directory_diff_with_excludes, count_dirty_files};
 use crate::files::list_workspace_files;
 use crate::git::{inspect_git_remote_org_repo, GitError, GitRepository};
 use crate::git_status::{inspect_git_status, RepoGitStatus};
@@ -71,6 +71,7 @@ impl WorkspaceIsolationPort for GitWorktreeDriver {
         thread_id: &str,
         current_cwd: Option<&Path>,
     ) -> Result<PathBuf, WorkspaceError> {
+        let tid = validate_thread_id(thread_id)?;
         let primary_root = match resolve_primary_repo_root(workspace_root) {
             Some(root) => root,
             None => {
@@ -97,14 +98,14 @@ impl WorkspaceIsolationPort for GitWorktreeDriver {
             }
         }
 
-        let legacy_dir = worktrees_base.join(thread_id);
+        let legacy_dir = worktrees_base.join(tid);
         if legacy_dir.is_dir() && legacy_dir.join(".git").exists() {
             return Ok(fs::canonicalize(&legacy_dir).unwrap_or(legacy_dir));
         }
 
         let allocator =
             WorktreeAllocator::with_worktrees_base(GitRepository::new(primary_root), worktrees_base);
-        let mut session = allocator.open_session_auto_named(ThreadId::from(thread_id));
+        let mut session = allocator.open_session_auto_named(ThreadId::from(tid))?;
         session.transition_to_isolated_worktree()?;
         let dir = session.working_directory().to_path_buf();
         Ok(fs::canonicalize(&dir).unwrap_or(dir))
@@ -147,15 +148,7 @@ impl ShadowCopyIsolator {
     }
 
     fn validate_thread_id(thread_id: &str) -> Result<&str, WorkspaceError> {
-        let trimmed = thread_id.trim();
-        if trimmed.is_empty()
-            || trimmed == "."
-            || trimmed == ".."
-            || trimmed.contains(['/', '\\'])
-        {
-            return Err(WorkspaceError::InvalidPath);
-        }
-        Ok(trimmed)
+        validate_thread_id(thread_id)
     }
 
     pub(crate) fn resolve_shadow_pair(path: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -187,13 +180,7 @@ impl ShadowCopyIsolator {
 
     fn count_diff_files(primary: &Path, shadow: &Path) -> usize {
         let excludes = build_diff_exclude_paths(primary, shadow);
-        compute_directory_diff_with_excludes(primary, shadow, &excludes)
-            .map(|diff| {
-                diff.lines()
-                    .filter(|line| line.starts_with("--- a/") || line.starts_with("Binary files "))
-                    .count()
-            })
-            .unwrap_or(0)
+        count_dirty_files(primary, shadow, &excludes).unwrap_or(0)
     }
 }
 

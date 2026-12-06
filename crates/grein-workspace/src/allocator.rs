@@ -39,6 +39,26 @@ pub enum WorktreeMode {
     IsolatedWorktree,
 }
 
+pub(crate) fn validate_thread_id(thread_id: &str) -> Result<&str, WorkspaceError> {
+    let trimmed = thread_id.trim();
+    if trimmed.is_empty()
+        || trimmed != thread_id
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.starts_with('-')
+        || trimmed.contains(['/', '\\', '\0', '\n', '\r'])
+    {
+        return Err(WorkspaceError::InvalidPath);
+    }
+    let mut components = Path::new(trimmed).components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(trimmed),
+        _ => Err(WorkspaceError::InvalidPath),
+    }
+}
+
+const MAX_AUTO_NAMED_ATTEMPTS: usize = 1000;
+
 #[derive(Debug, Clone)]
 pub struct WorktreeAllocator {
     repo: GitRepository,
@@ -68,12 +88,11 @@ impl WorktreeAllocator {
     }
 
     pub fn open_session(&self, thread_id: ThreadId) -> Result<WorktreeSession, WorkspaceError> {
+        let tid = validate_thread_id(thread_id.as_str())?;
         let primary_root = crate::worktrees::resolve_primary_repo_root(self.repo.root())
             .unwrap_or_else(|| self.repo.root().to_path_buf());
-        let worktree_dir = self
-            .resolve_worktrees_base(&primary_root)
-            .join(thread_id.as_str());
-        let branch_name = format!("worktree-{}", thread_id.as_str());
+        let worktree_dir = self.resolve_worktrees_base(&primary_root).join(tid);
+        let branch_name = format!("worktree-{tid}");
 
         Ok(WorktreeSession {
             repo: self.repo.clone(),
@@ -83,7 +102,11 @@ impl WorktreeAllocator {
         })
     }
 
-    pub fn open_session_auto_named(&self, thread_id: ThreadId) -> WorktreeSession {
+    pub fn open_session_auto_named(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<WorktreeSession, WorkspaceError> {
+        let tid = validate_thread_id(thread_id.as_str())?;
         let primary_root = crate::worktrees::resolve_primary_repo_root(self.repo.root())
             .unwrap_or_else(|| self.repo.root().to_path_buf());
         let worktrees_base = self.resolve_worktrees_base(&primary_root);
@@ -99,8 +122,8 @@ impl WorktreeAllocator {
                             .map(|wt| wt.path)
                             .collect();
 
-                    let mut n = 1usize;
-                    loop {
+                    let mut chosen = None;
+                    for n in 1..=MAX_AUTO_NAMED_ATTEMPTS {
                         let dir_name = if n == 1 {
                             slug.clone()
                         } else {
@@ -122,23 +145,25 @@ impl WorktreeAllocator {
                             && !is_registered
                             && !branch_ref_exists(&primary_root, &candidate_branch)
                         {
-                            break (candidate_path, candidate_branch);
+                            chosen = Some((candidate_path, candidate_branch));
+                            break;
                         }
-                        n += 1;
                     }
+                    chosen.ok_or_else(|| {
+                        WorkspaceError::GitError(format!(
+                            "exhausted {MAX_AUTO_NAMED_ATTEMPTS} auto-named worktree candidates"
+                        ))
+                    })?
                 }
-                _ => (
-                    worktrees_base.join(thread_id.as_str()),
-                    format!("worktree-{}", thread_id.as_str()),
-                ),
+                _ => (worktrees_base.join(tid), format!("worktree-{tid}")),
             };
 
-        WorktreeSession {
+        Ok(WorktreeSession {
             repo: GitRepository::new(primary_root),
             worktree_dir,
             branch_name,
             mode: WorktreeMode::SharedRead,
-        }
+        })
     }
 }
 
@@ -177,11 +202,16 @@ impl WorktreeSession {
         &self.worktree_dir
     }
 
+    fn git_command(dir: &Path) -> Command {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(dir)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null());
+        cmd
+    }
+
     fn stage_all(&self, dir: &Path) -> Result<(), WorkspaceError> {
-        let add_output = Command::new("git")
-            .current_dir(dir)
-            .args(["add", "-A"])
-            .output()?;
+        let add_output = Self::git_command(dir).args(["add", "-A"]).output()?;
 
         if !add_output.status.success() {
             let stderr = String::from_utf8_lossy(&add_output.stderr).to_string();
@@ -197,17 +227,15 @@ impl WorktreeSession {
             .to_str()
             .ok_or(WorkspaceError::InvalidPath)?;
 
-        let _ = Command::new("git")
-            .current_dir(self.repo.root())
-            .args(["worktree", "remove", "--force", worktree_path_str])
+        let _ = Self::git_command(self.repo.root())
+            .args(["worktree", "remove", "--force", "--", worktree_path_str])
             .output();
 
-        let _ = Command::new("git")
-            .current_dir(self.repo.root())
-            .args(["branch", "-D", self.branch_name.as_str()])
+        let _ = Self::git_command(self.repo.root())
+            .args(["branch", "-D", "--", self.branch_name.as_str()])
             .output();
 
-        if self.worktree_dir.exists() {
+        if fs::symlink_metadata(&self.worktree_dir).is_ok() {
             let _ = fs::remove_dir_all(&self.worktree_dir);
         }
         Ok(())
@@ -227,18 +255,16 @@ impl WorktreeSession {
             .to_str()
             .ok_or(WorkspaceError::InvalidPath)?;
 
-        let output = Command::new("git")
-            .current_dir(self.repo.root())
+        let output = Self::git_command(self.repo.root())
             .args([
                 "worktree",
                 "add",
                 "-B",
                 self.branch_name.as_str(),
+                "--",
                 worktree_path_str,
                 "HEAD",
             ])
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
             .output()?;
 
         if !output.status.success() {
@@ -255,8 +281,7 @@ impl WorktreeSession {
 
         self.stage_all(dir)?;
 
-        let commit_output = Command::new("git")
-            .current_dir(dir)
+        let commit_output = Self::git_command(dir)
             .args(["commit", "-m", message])
             .output()?;
 
@@ -269,16 +294,14 @@ impl WorktreeSession {
     }
 
     pub fn merge_to_primary(&self) -> Result<MergeResult, WorkspaceError> {
-        let output = Command::new("git")
-            .current_dir(self.repo.root())
-            .args(["merge", self.branch_name.as_str()])
+        let output = Self::git_command(self.repo.root())
+            .args(["merge", "--", self.branch_name.as_str()])
             .output()?;
 
         if output.status.success() {
             Ok(MergeResult::Success)
         } else {
-            let diff_output = Command::new("git")
-                .current_dir(self.repo.root())
+            let diff_output = Self::git_command(self.repo.root())
                 .args(["diff", "--name-only", "--diff-filter=U"])
                 .output()?;
 
@@ -289,8 +312,7 @@ impl WorktreeSession {
                 .filter(|line| !line.is_empty())
                 .collect();
 
-            let _ = Command::new("git")
-                .current_dir(self.repo.root())
+            let _ = Self::git_command(self.repo.root())
                 .args(["merge", "--abort"])
                 .output();
 
@@ -302,10 +324,20 @@ impl WorktreeSession {
         match action {
             TeardownAction::AutoPruneClean => {
                 if self.mode == WorktreeMode::IsolatedWorktree {
-                    let status_output = Command::new("git")
-                        .current_dir(&self.worktree_dir)
+                    let status_output = Self::git_command(&self.worktree_dir)
                         .args(["status", "--porcelain"])
                         .output()?;
+
+                    if !status_output.status.success() {
+                        let stderr = String::from_utf8_lossy(&status_output.stderr)
+                            .trim()
+                            .to_string();
+                        return Err(WorkspaceError::GitError(if stderr.is_empty() {
+                            format!("git status failed with status {}", status_output.status)
+                        } else {
+                            stderr
+                        }));
+                    }
 
                     let stdout = String::from_utf8_lossy(&status_output.stdout);
                     if stdout.trim().is_empty() {
@@ -323,6 +355,7 @@ impl WorktreeSession {
             TeardownAction::Discard => {
                 if self.mode == WorktreeMode::IsolatedWorktree {
                     self.remove_worktree_and_branch()?;
+                    self.mode = WorktreeMode::SharedRead;
                 }
                 Ok(TeardownOutcome::Discarded)
             }
