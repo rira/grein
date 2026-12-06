@@ -1,9 +1,12 @@
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
+
+use lru::LruCache;
 
 use crate::autocomplete::host::extract_active_token;
 use crate::autocomplete::spi::{
@@ -43,22 +46,39 @@ struct DirEntryCached {
 }
 
 #[derive(Debug, Clone)]
-struct DirCacheSlot {
-    dir: PathBuf,
+struct DirCacheEntry {
     mtime: Option<SystemTime>,
     cached_at: Instant,
     entries: Arc<Vec<DirEntryCached>>,
 }
 
 #[derive(Debug, Clone)]
-struct PathCacheSlot {
-    path_env: Option<OsString>,
+struct PathCacheEntry {
     dir_mtimes: Vec<(PathBuf, Option<SystemTime>)>,
     executables: Arc<Vec<PathExecutable>>,
 }
 
-static PATH_CACHE: OnceLock<Mutex<Vec<PathCacheSlot>>> = OnceLock::new();
-static DIR_CACHE: OnceLock<Mutex<Vec<DirCacheSlot>>> = OnceLock::new();
+static PATH_CACHE: OnceLock<Mutex<LruCache<Option<OsString>, PathCacheEntry>>> = OnceLock::new();
+static DIR_CACHE: OnceLock<Mutex<LruCache<PathBuf, DirCacheEntry>>> = OnceLock::new();
+
+fn new_lru_cache<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> {
+    LruCache::new(NonZeroUsize::new(capacity).expect("cache capacity must be non-zero"))
+}
+
+pub fn expand_tilde_with_home(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
+    if raw == "~" {
+        return home.map(Path::to_path_buf);
+    }
+    if let Some(rest) = raw.strip_prefix("~/") {
+        let home_dir = home?;
+        return Some(if rest.is_empty() {
+            home_dir.to_path_buf()
+        } else {
+            home_dir.join(rest)
+        });
+    }
+    Some(PathBuf::from(raw))
+}
 
 #[cfg(unix)]
 fn is_executable_file(meta: &fs::Metadata) -> bool {
@@ -88,13 +108,12 @@ pub fn scan_path_executables(path_env: Option<&OsStr>) -> Arc<Vec<PathExecutable
         .collect();
 
     let path_key = path_env.map(OsStr::to_os_string);
-    let cache = PATH_CACHE.get_or_init(|| Mutex::new(Vec::new()));
-    if let Ok(guard) = cache.lock() {
-        if let Some(slot) = guard
-            .iter()
-            .find(|s| s.path_env == path_key && s.dir_mtimes == dir_mtimes)
-        {
-            return Arc::clone(&slot.executables);
+    let cache = PATH_CACHE.get_or_init(|| Mutex::new(new_lru_cache(PATH_CACHE_CAPACITY)));
+    if let Ok(mut guard) = cache.lock() {
+        if let Some(slot) = guard.get(&path_key) {
+            if slot.dir_mtimes == dir_mtimes {
+                return Arc::clone(&slot.executables);
+            }
         }
     }
 
@@ -141,15 +160,13 @@ pub fn scan_path_executables(path_env: Option<&OsStr>) -> Arc<Vec<PathExecutable
     let arc = Arc::new(executables);
 
     if let Ok(mut guard) = cache.lock() {
-        guard.retain(|s| s.path_env != path_key);
-        if guard.len() >= PATH_CACHE_CAPACITY {
-            guard.remove(0);
-        }
-        guard.push(PathCacheSlot {
-            path_env: path_key,
-            dir_mtimes,
-            executables: Arc::clone(&arc),
-        });
+        guard.put(
+            path_key,
+            PathCacheEntry {
+                dir_mtimes,
+                executables: Arc::clone(&arc),
+            },
+        );
     }
 
     arc
@@ -157,14 +174,14 @@ pub fn scan_path_executables(path_env: Option<&OsStr>) -> Arc<Vec<PathExecutable
 
 fn read_dir_cached(dir: &Path) -> Arc<Vec<DirEntryCached>> {
     let mtime = fs::metadata(dir).ok().and_then(|m| m.modified().ok());
-    let cache = DIR_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    let cache = DIR_CACHE.get_or_init(|| Mutex::new(new_lru_cache(DIR_CACHE_CAPACITY)));
     let now = Instant::now();
 
-    if let Ok(guard) = cache.lock() {
-        if let Some(slot) = guard.iter().find(|s| {
-            s.dir == dir && s.mtime == mtime && now.duration_since(s.cached_at) < DIR_CACHE_TTL
-        }) {
-            return Arc::clone(&slot.entries);
+    if let Ok(mut guard) = cache.lock() {
+        if let Some(slot) = guard.get(dir) {
+            if slot.mtime == mtime && now.duration_since(slot.cached_at) < DIR_CACHE_TTL {
+                return Arc::clone(&slot.entries);
+            }
         }
     }
 
@@ -190,16 +207,14 @@ fn read_dir_cached(dir: &Path) -> Arc<Vec<DirEntryCached>> {
 
     let arc = Arc::new(entries);
     if let Ok(mut guard) = cache.lock() {
-        guard.retain(|s| s.dir != dir);
-        if guard.len() >= DIR_CACHE_CAPACITY {
-            guard.remove(0);
-        }
-        guard.push(DirCacheSlot {
-            dir: dir.to_path_buf(),
-            mtime,
-            cached_at: now,
-            entries: Arc::clone(&arc),
-        });
+        guard.put(
+            dir.to_path_buf(),
+            DirCacheEntry {
+                mtime,
+                cached_at: now,
+                entries: Arc::clone(&arc),
+            },
+        );
     }
     arc
 }
@@ -234,14 +249,14 @@ pub fn complete_fs_path(
 
     let (disk_dir, display_dir, file_prefix): (PathBuf, String, &str) =
         if let Some(after_tilde) = token.strip_prefix("~/") {
-            let Some(home_dir) = home else {
-                return Vec::new();
-            };
             let (dir_rel, file_pref) = split_dir_and_file_prefix(after_tilde);
-            let disk = if dir_rel.is_empty() {
-                home_dir.to_path_buf()
+            let tilde_dir = if dir_rel.is_empty() {
+                "~".to_string()
             } else {
-                home_dir.join(dir_rel)
+                format!("~/{dir_rel}")
+            };
+            let Some(disk) = expand_tilde_with_home(&tilde_dir, home) else {
+                return Vec::new();
             };
             (disk, format!("~/{dir_rel}"), file_pref)
         } else if token.starts_with('/') {
@@ -567,5 +582,42 @@ impl CompletionProvider for ShellPathProvider {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_tilde_with_home_handles_bare_subpath_missing_home_and_non_tilde() {
+        let home = Path::new("/home/alice");
+        assert_eq!(expand_tilde_with_home("~", Some(home)), Some(home.to_path_buf()));
+        assert_eq!(
+            expand_tilde_with_home("~/", Some(home)),
+            Some(home.to_path_buf())
+        );
+        assert_eq!(
+            expand_tilde_with_home("~/projects/grein", Some(home)),
+            Some(PathBuf::from("/home/alice/projects/grein"))
+        );
+        assert_eq!(expand_tilde_with_home("~", None), None);
+        assert_eq!(expand_tilde_with_home("~/docs", None), None);
+        assert_eq!(
+            expand_tilde_with_home("/tmp/image.png", None),
+            Some(PathBuf::from("/tmp/image.png"))
+        );
+    }
+
+    #[test]
+    fn new_lru_cache_evicts_least_recently_used_entry() {
+        let mut cache = new_lru_cache::<&str, usize>(2);
+        cache.put("a", 1);
+        cache.put("b", 2);
+        assert_eq!(cache.get(&"a"), Some(&1));
+        cache.put("c", 3);
+        assert_eq!(cache.get(&"b"), None);
+        assert_eq!(cache.get(&"a"), Some(&1));
+        assert_eq!(cache.get(&"c"), Some(&3));
     }
 }

@@ -17,33 +17,8 @@ pub use clipboard_image::{
     X11ImageReaderBackend, MAX_CLIPBOARD_IMAGE_BYTES,
 };
 
-const BASE64_TABLE: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
 pub fn encode_base64(input: &[u8]) -> String {
-    if input.is_empty() {
-        return String::new();
-    }
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(BASE64_TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(BASE64_TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(BASE64_TABLE[((triple >> 6) & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(BASE64_TABLE[(triple & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
+    clipboard_image::encode_base64_payload(input)
 }
 
 pub fn encode_osc52(text: &str, in_tmux: bool) -> String {
@@ -77,57 +52,34 @@ pub trait ClipboardPort: Send + Sync {
     }
 }
 
-impl<T: ClipboardPort + ?Sized> ClipboardPort for Arc<T> {
-    fn copy(&self, text: &str) -> Result<String, String> {
-        (**self).copy(text)
-    }
-
-    fn copy_osc52_only(&self, text: &str) -> bool {
-        (**self).copy_osc52_only(text)
-    }
-
-    fn copy_native_only(&self, text: &str) -> Result<String, String> {
-        (**self).copy_native_only(text)
-    }
-
-    fn read_clipboard(&self) -> Result<String, String> {
-        (**self).read_clipboard()
-    }
-
-    fn read_primary(&self) -> Result<String, String> {
-        (**self).read_primary()
-    }
-
-    fn read_image(&self) -> Result<Option<grein_core::ImageAttachment>, String> {
-        (**self).read_image()
-    }
+macro_rules! impl_clipboard_port_wrapper {
+    ($($ty:ty),+ $(,)?) => {
+        $(
+            impl<T: ClipboardPort + ?Sized> ClipboardPort for $ty {
+                fn copy(&self, text: &str) -> Result<String, String> {
+                    (**self).copy(text)
+                }
+                fn copy_osc52_only(&self, text: &str) -> bool {
+                    (**self).copy_osc52_only(text)
+                }
+                fn copy_native_only(&self, text: &str) -> Result<String, String> {
+                    (**self).copy_native_only(text)
+                }
+                fn read_clipboard(&self) -> Result<String, String> {
+                    (**self).read_clipboard()
+                }
+                fn read_primary(&self) -> Result<String, String> {
+                    (**self).read_primary()
+                }
+                fn read_image(&self) -> Result<Option<grein_core::ImageAttachment>, String> {
+                    (**self).read_image()
+                }
+            }
+        )+
+    };
 }
 
-impl<T: ClipboardPort + ?Sized> ClipboardPort for Box<T> {
-    fn copy(&self, text: &str) -> Result<String, String> {
-        (**self).copy(text)
-    }
-
-    fn copy_osc52_only(&self, text: &str) -> bool {
-        (**self).copy_osc52_only(text)
-    }
-
-    fn copy_native_only(&self, text: &str) -> Result<String, String> {
-        (**self).copy_native_only(text)
-    }
-
-    fn read_clipboard(&self) -> Result<String, String> {
-        (**self).read_clipboard()
-    }
-
-    fn read_primary(&self) -> Result<String, String> {
-        (**self).read_primary()
-    }
-
-    fn read_image(&self) -> Result<Option<grein_core::ImageAttachment>, String> {
-        (**self).read_image()
-    }
-}
+impl_clipboard_port_wrapper!(Arc<T>, Box<T>);
 
 pub trait ClipboardWriterBackend: Send + Sync {
     fn name(&self) -> &str;
@@ -587,30 +539,37 @@ fn text_command_timeout(program: &str) -> Duration {
     }
 }
 
-fn run_text_command_with_fallback(
+fn run_command_with_fallback<T, F>(
     program: &str,
     fallback_program: Option<&str>,
-    args: &[&str],
-    stdin_bytes: Option<&[u8]>,
-) -> Result<CommandOutput, String> {
-    let timeout = text_command_timeout(program);
-    match clipboard_image::run_command_with_timeout(program, args, stdin_bytes, timeout) {
+    mut run: F,
+) -> Result<T, String>
+where
+    F: FnMut(&str, Duration) -> io::Result<T>,
+{
+    match run(program, text_command_timeout(program)) {
         Ok(out) => Ok(out),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             if let Some(fallback) = fallback_program {
-                clipboard_image::run_command_with_timeout(
-                    fallback,
-                    args,
-                    stdin_bytes,
-                    text_command_timeout(fallback),
-                )
-                .map_err(|fb_err| format!("{program}: {fb_err}"))
+                run(fallback, text_command_timeout(fallback))
+                    .map_err(|fb_err| format!("{program}: {fb_err}"))
             } else {
                 Err(format!("{program}: {err}"))
             }
         }
         Err(err) => Err(format!("{program}: {err}")),
     }
+}
+
+fn run_text_command_with_fallback(
+    program: &str,
+    fallback_program: Option<&str>,
+    args: &[&str],
+    stdin_bytes: Option<&[u8]>,
+) -> Result<CommandOutput, String> {
+    run_command_with_fallback(program, fallback_program, |bin, timeout| {
+        clipboard_image::run_command_with_timeout(bin, args, stdin_bytes, timeout)
+    })
 }
 
 fn format_text_command_exit_error(program: &str, output: &CommandOutput) -> String {
@@ -652,24 +611,9 @@ fn run_write_command_with_fallback(
     args: &[&str],
     stdin_bytes: Option<&[u8]>,
 ) -> Result<std::process::ExitStatus, String> {
-    let timeout = text_command_timeout(program);
-    match clipboard_image::run_write_command_with_timeout(program, args, stdin_bytes, timeout) {
-        Ok(status) => Ok(status),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            if let Some(fallback) = fallback_program {
-                clipboard_image::run_write_command_with_timeout(
-                    fallback,
-                    args,
-                    stdin_bytes,
-                    text_command_timeout(fallback),
-                )
-                .map_err(|fb_err| format!("{program}: {fb_err}"))
-            } else {
-                Err(format!("{program}: {err}"))
-            }
-        }
-        Err(err) => Err(format!("{program}: {err}")),
-    }
+    run_command_with_fallback(program, fallback_program, |bin, timeout| {
+        clipboard_image::run_write_command_with_timeout(bin, args, stdin_bytes, timeout)
+    })
 }
 
 fn try_clipboard_command_with_fallback(

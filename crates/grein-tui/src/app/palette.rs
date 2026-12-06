@@ -2,8 +2,8 @@ use std::cmp::Reverse;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::fuzzy::{FuzzyMatcher, UnicodeDpFuzzyMatcher};
 use crate::keymap::BindableAction;
-use crate::render::fuzzy_match_positions;
 use crate::search::clamp_char_boundary;
 
 use super::command_registry::{resolve_arg_candidates, COMMAND_SPECS};
@@ -32,21 +32,28 @@ fn score_command_match(
     description: &str,
     needle: &str,
 ) -> Option<(i32, Vec<usize>, Vec<usize>)> {
+    let matcher = UnicodeDpFuzzyMatcher;
     let needle_low = needle.to_ascii_lowercase();
     let name_low = name.to_ascii_lowercase();
-    let name_match = fuzzy_match_positions(name, needle);
-    let desc_match = fuzzy_match_positions(description, needle);
-    let cat_match = fuzzy_match_positions(category, needle);
+    let name_match = matcher.match_text(name, needle);
+    let desc_match = matcher.match_text(description, needle);
+    let cat_match = matcher.match_text(category, needle);
 
-    let name_positions = name_match.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
-    let desc_positions = desc_match.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
+    let name_positions = name_match
+        .as_ref()
+        .map(|m| m.positions.clone())
+        .unwrap_or_default();
+    let desc_positions = desc_match
+        .as_ref()
+        .map(|m| m.positions.clone())
+        .unwrap_or_default();
 
     let score = if name_low == needle_low {
         1_000_000
     } else if aliases.iter().any(|a| a.eq_ignore_ascii_case(needle)) {
         900_000
     } else if name_low.starts_with(&needle_low) {
-        500_000 + name_match.as_ref().map_or(0, |(s, _)| *s)
+        500_000 + name_match.as_ref().map_or(0, |m| m.score)
     } else if aliases
         .iter()
         .any(|a| a.to_ascii_lowercase().starts_with(&needle_low))
@@ -54,23 +61,22 @@ fn score_command_match(
         400_000
             + aliases
                 .iter()
-                .filter_map(|a| fuzzy_match_positions(a, needle).map(|(s, _)| s))
+                .filter_map(|a| matcher.match_text(a, needle).map(|m| m.score))
                 .max()
                 .unwrap_or(0)
-    } else if let Some((s, _)) = name_match {
-        100_000 + s
+    } else if let Some(m) = name_match {
+        100_000 + m.score
     } else if let Some(best_alias) = aliases
         .iter()
-        .filter_map(|a| fuzzy_match_positions(a, needle).map(|(s, _)| s))
+        .filter_map(|a| matcher.match_text(a, needle).map(|m| m.score))
         .max()
     {
         50_000 + best_alias
-    } else if let Some((s, _)) = desc_match {
-        s
-    } else if let Some((s, _)) = cat_match {
-        s - 50
+    } else if let Some(m) = desc_match {
+        m.score
     } else {
-        return None;
+        let m = cat_match?;
+        m.score - 50
     };
 
     Some((score, name_positions, desc_positions))

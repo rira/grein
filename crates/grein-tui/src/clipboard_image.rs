@@ -3,9 +3,38 @@ use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use wait_timeout::ChildExt;
+
 use grein_core::ImageAttachment;
 
-use crate::clipboard::encode_base64;
+trait ClipboardPayloadCodec {
+    fn encode(&self, input: &[u8]) -> String;
+    fn decode(&self, input: &str) -> Result<Vec<u8>, String>;
+}
+
+struct StandardBase64Codec;
+
+impl ClipboardPayloadCodec for StandardBase64Codec {
+    fn encode(&self, input: &[u8]) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(input)
+    }
+
+    fn decode(&self, input: &str) -> Result<Vec<u8>, String> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(input)
+            .map_err(|err| format!("invalid clipboard base64: {err}"))
+    }
+}
+
+pub(super) fn encode_base64_payload(input: &[u8]) -> String {
+    StandardBase64Codec.encode(input)
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    StandardBase64Codec.decode(input)
+}
 
 pub const MAX_CLIPBOARD_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(3);
@@ -85,25 +114,16 @@ fn recv_pipe_until(rx: mpsc::Receiver<Vec<u8>>, deadline: Instant) -> Vec<u8> {
     rx.recv_timeout(remaining).unwrap_or_default()
 }
 
-fn wait_child_until(
-    child: &mut Child,
-    deadline: Instant,
-    timeout: Duration,
-) -> io::Result<ExitStatus> {
-    loop {
-        match child.try_wait()? {
-            Some(status) => return Ok(status),
-            None => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("timed out after {}s", timeout.as_secs()),
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
+fn wait_child_until(child: &mut Child, timeout: Duration) -> io::Result<ExitStatus> {
+    match child.wait_timeout(timeout)? {
+        Some(status) => Ok(status),
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("timed out after {}s", timeout.as_secs()),
+            ))
         }
     }
 }
@@ -142,9 +162,8 @@ pub(crate) fn run_write_command_with_timeout(
         .stderr(Stdio::null());
 
     let mut child = cmd.spawn()?;
-    let deadline = Instant::now() + timeout;
     let stdin_rx = spawn_stdin_writer(child.stdin.take(), stdin_bytes);
-    let status = wait_child_until(&mut child, deadline, timeout)?;
+    let status = wait_child_until(&mut child, timeout)?;
     check_stdin_result(stdin_rx, status)?;
     Ok(status)
 }
@@ -166,12 +185,11 @@ pub(crate) fn run_command_with_timeout(
         .stderr(Stdio::piped());
 
     let mut child = cmd.spawn()?;
-    let deadline = Instant::now() + timeout;
     let stdin_rx = spawn_stdin_writer(child.stdin.take(), stdin_bytes);
     let stdout_rx = spawn_pipe_reader(child.stdout.take());
     let stderr_rx = spawn_pipe_reader(child.stderr.take());
 
-    let status = wait_child_until(&mut child, deadline, timeout)?;
+    let status = wait_child_until(&mut child, timeout)?;
     check_stdin_result(stdin_rx, status)?;
 
     let drain_deadline = Instant::now() + Duration::from_millis(100);
@@ -248,7 +266,7 @@ pub fn encode_image_attachment(bytes: &[u8]) -> Result<Option<ImageAttachment>, 
     };
     Ok(Some(ImageAttachment {
         mime_type: mime_type.to_string(),
-        data_base64: encode_base64(bytes),
+        data_base64: encode_base64_payload(bytes),
         label: None,
     }))
 }
@@ -637,45 +655,6 @@ pub(crate) fn is_image_validation_error(err: &str) -> bool {
         || err.starts_with("invalid clipboard base64")
 }
 
-fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
-    let bytes = input.as_bytes();
-    if !bytes.len().is_multiple_of(4) {
-        return Err("invalid clipboard base64 length".to_string());
-    }
-    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
-    for idx in (0..bytes.len()).step_by(4) {
-        let chunk = [bytes[idx], bytes[idx + 1], bytes[idx + 2], bytes[idx + 3]];
-        let mut vals = [0u8; 4];
-        let mut pad = 0usize;
-        for (i, &b) in chunk.iter().enumerate() {
-            if b == b'=' {
-                if i < 2 || (i == 2 && chunk[3] != b'=') || idx + 4 != bytes.len() {
-                    return Err("invalid clipboard base64 padding".to_string());
-                }
-                pad += 1;
-                vals[i] = 0;
-            } else {
-                vals[i] = match b {
-                    b'A'..=b'Z' => b - b'A',
-                    b'a'..=b'z' => b - b'a' + 26,
-                    b'0'..=b'9' => b - b'0' + 52,
-                    b'+' => 62,
-                    b'/' => 63,
-                    _ => return Err("invalid clipboard base64 character".to_string()),
-                };
-            }
-        }
-        out.push((vals[0] << 2) | (vals[1] >> 4));
-        if pad < 2 {
-            out.push((vals[1] << 4) | (vals[2] >> 2));
-        }
-        if pad == 0 {
-            out.push((vals[2] << 6) | vals[3]);
-        }
-    }
-    Ok(out)
-}
-
 fn read_mime_typed_clipboard_image<'a, F>(
     runner: &dyn CommandRunner,
     program: &str,
@@ -844,5 +823,23 @@ mod tests {
             elapsed < Duration::from_secs(1),
             "expected < 1s timeout, took {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn clipboard_payload_codec_roundtrip_and_error_cases() {
+        let codec = StandardBase64Codec;
+        for payload in [
+            b"".as_slice(),
+            b"\x00\xff\x89PNG\r\n\x1a\n".as_slice(),
+            b"hello clipboard world!".as_slice(),
+        ] {
+            let encoded = codec.encode(payload);
+            assert_eq!(codec.decode(&encoded).as_deref(), Ok(payload));
+        }
+
+        for invalid in ["abc", "Zg=", "Z===", "YWJj!", "YWJ=YQ=="] {
+            let err = codec.decode(invalid).expect_err("invalid base64 must fail");
+            assert!(is_image_validation_error(&err), "unexpected err: {err}");
+        }
     }
 }

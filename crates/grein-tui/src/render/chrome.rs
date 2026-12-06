@@ -28,20 +28,52 @@ pub(crate) fn format_elapsed_ms(started_at_ms: u64, now_ms: u64) -> String {
     }
 }
 
-pub(super) fn truncate_single_line(text: &str, max_chars: usize) -> String {
+pub trait TextDisplayMetrics: Send + Sync {
+    fn display_width(&self, text: &str) -> usize;
+    fn truncate_to_width<'a>(&self, text: &'a str, max_width: usize) -> (&'a str, usize);
+    fn truncate_with_ellipsis(&self, text: &str, max_width: usize) -> String;
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct UnicodeTextDisplayMetrics;
+
+impl TextDisplayMetrics for UnicodeTextDisplayMetrics {
+    fn display_width(&self, text: &str) -> usize {
+        unicode_width::UnicodeWidthStr::width(text)
+    }
+
+    fn truncate_to_width<'a>(&self, text: &'a str, max_width: usize) -> (&'a str, usize) {
+        unicode_truncate::UnicodeTruncateStr::unicode_truncate(text, max_width)
+    }
+
+    fn truncate_with_ellipsis(&self, text: &str, max_width: usize) -> String {
+        if max_width == 0 {
+            return String::new();
+        }
+        if self.display_width(text) <= max_width {
+            return text.to_string();
+        }
+        if max_width == 1 {
+            return self.truncate_to_width(text, 1).0.to_string();
+        }
+        let (prefix, _) = self.truncate_to_width(text, max_width.saturating_sub(1));
+        let mut out = String::with_capacity(prefix.len() + '…'.len_utf8());
+        out.push_str(prefix);
+        out.push('…');
+        out
+    }
+}
+
+pub(super) fn display_width(text: &str) -> usize {
+    UnicodeTextDisplayMetrics.display_width(text)
+}
+
+pub(super) fn truncate_single_line(text: &str, max_width: usize) -> String {
     let sanitized: String = text
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    let mut chars = sanitized.chars();
-    let collected: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() && max_chars > 1 {
-        let mut trimmed: String = collected.chars().take(max_chars - 1).collect();
-        trimmed.push('…');
-        trimmed
-    } else {
-        collected
-    }
+    UnicodeTextDisplayMetrics.truncate_with_ellipsis(&sanitized, max_width)
 }
 
 pub(super) fn tail_single_line(text: &str, max_chars: usize) -> String {
@@ -513,7 +545,7 @@ pub(super) fn render_status_bar(
 
     let total_right_chars: usize = right_segments
         .iter()
-        .map(|(s, _)| s.chars().count())
+        .map(|(s, _)| display_width(s))
         .sum::<usize>()
         + right_segments.len().saturating_sub(1) * 3;
 
@@ -538,7 +570,7 @@ pub(super) fn render_status_bar(
         ),
         Span::styled(" ", Style::default().bg(bar_bg)),
     ];
-    let mut left_len = pill_text.chars().count() + 1;
+    let mut left_len = display_width(pill_text) + 1;
     if state.sandbox_mode || state.services.sandbox_mode {
         spans.push(Span::styled(
             " SANDBOX ",
@@ -548,10 +580,10 @@ pub(super) fn render_status_bar(
                 .add_modifier(Modifier::BOLD),
         ));
         spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
-        left_len += " SANDBOX ".chars().count() + 1;
+        left_len += display_width(" SANDBOX ") + 1;
     }
     if let Some((pill, color)) = super::profile_modal::status_bar_profile_badge(state, theme) {
-        left_len += pill.chars().count() + 1;
+        left_len += display_width(&pill) + 1;
         spans.push(Span::styled(
             pill,
             Style::default()
@@ -577,14 +609,14 @@ pub(super) fn render_status_bar(
                 .add_modifier(Modifier::BOLD),
         ));
         spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
-        left_len += badge.chars().count() + 1;
+        left_len += display_width(badge) + 1;
     }
-    let scrollback_len = scrollback_badge.chars().count();
+    let scrollback_len = display_width(&scrollback_badge);
     let tail_subagent = (show_subagents && subagent_count > 0 && right_segments.len() > 1)
         .then(|| format!(" · {sa_label}"));
     let min_right_reserve = tail_subagent
         .as_ref()
-        .map(|tail| (tail.chars().count() + 6).min(total_right_chars + 1))
+        .map(|tail| (display_width(tail) + 6).min(total_right_chars + 1))
         .unwrap_or(0);
 
     if search.is_visible() {
@@ -615,13 +647,13 @@ pub(super) fn render_status_bar(
             counter_part.clone(),
             Style::default().fg(counter_color).bg(bar_bg),
         ));
-        left_len += query_part.chars().count() + counter_part.chars().count();
-        if left_len + search_hint.chars().count() + 1 + total_right_chars <= width {
+        left_len += display_width(&query_part) + display_width(&counter_part);
+        if left_len + display_width(search_hint) + 1 + total_right_chars <= width {
             spans.push(Span::styled(
                 search_hint,
                 Style::default().fg(theme.muted).bg(bar_bg),
             ));
-            left_len += search_hint.chars().count();
+            left_len += display_width(search_hint);
         }
         if !scrollback_badge.is_empty() {
             spans.push(Span::styled(
@@ -661,7 +693,7 @@ pub(super) fn render_status_bar(
                 let clamped_notice = truncate_single_line(notice, max_notice_inner);
                 if !clamped_notice.is_empty() {
                     let notice_text = format!(" {clamped_notice} ");
-                    left_len += notice_text.chars().count();
+                    left_len += display_width(&notice_text);
                     let notice_fg = if clamped_notice.starts_with("✓ ")
                         || clamped_notice.starts_with("Copied ")
                         || clamped_notice.starts_with("Joined ")
@@ -699,7 +731,7 @@ pub(super) fn render_status_bar(
                 width.saturating_sub(left_len + total_right_chars + scrollback_len + 4);
             if remaining_for_hint >= 16 {
                 let compact_hint = truncate_single_line(&format!("· {left_hint}"), remaining_for_hint);
-                left_len += compact_hint.chars().count();
+                left_len += display_width(&compact_hint);
                 spans.push(Span::styled(
                     compact_hint,
                     Style::default().fg(theme.muted).bg(bar_bg),
@@ -710,7 +742,7 @@ pub(super) fn render_status_bar(
             let max_hint = ideal_hint.max(12).min(avail_for_left_extra);
             if max_hint > 0 {
                 let fitted_hint = truncate_single_line(&left_hint, max_hint);
-                left_len += fitted_hint.chars().count();
+                left_len += display_width(&fitted_hint);
                 spans.push(Span::styled(
                     fitted_hint,
                     Style::default().fg(theme.muted).bg(bar_bg),
@@ -744,7 +776,7 @@ pub(super) fn render_status_bar(
             spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
             let avail = remaining - 1;
             if let Some(ref tail) = tail_subagent {
-                let tail_chars = tail.chars().count();
+                let tail_chars = display_width(tail);
                 if avail >= tail_chars + 2 {
                     let head_joined = right_segments[..right_segments.len() - 1]
                         .iter()
@@ -752,7 +784,7 @@ pub(super) fn render_status_bar(
                         .collect::<Vec<_>>()
                         .join(" · ");
                     let head_trunc = truncate_single_line(&head_joined, avail - tail_chars);
-                    let used = head_trunc.chars().count() + tail_chars;
+                    let used = display_width(&head_trunc) + tail_chars;
                     spans.push(Span::styled(head_trunc, muted_style));
                     spans.push(Span::styled(tail.clone(), muted_style));
                     let pad = avail.saturating_sub(used);
@@ -761,12 +793,12 @@ pub(super) fn render_status_bar(
                     }
                 } else {
                     let compact_sa = format!("· {sa_label}");
-                    let candidate = if avail >= compact_sa.chars().count() {
+                    let candidate = if avail >= display_width(&compact_sa) {
                         compact_sa
                     } else {
                         truncate_single_line(&sa_label, avail)
                     };
-                    let pad = avail.saturating_sub(candidate.chars().count());
+                    let pad = avail.saturating_sub(display_width(&candidate));
                     spans.push(Span::styled(candidate, muted_style));
                     if pad > 0 {
                         spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
@@ -779,7 +811,7 @@ pub(super) fn render_status_bar(
                     .collect::<Vec<_>>()
                     .join(" · ");
                 let compact_right = truncate_single_line(&full_right, avail);
-                let pad = avail.saturating_sub(compact_right.chars().count());
+                let pad = avail.saturating_sub(display_width(&compact_right));
                 spans.push(Span::styled(compact_right, muted_style));
                 if pad > 0 {
                     spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
@@ -842,5 +874,24 @@ mod tests {
 
         assert_eq!(tail_single_line("abcdef", 1), "f");
         assert_eq!(tail_single_line("abcdef", 0), "");
+    }
+
+    #[test]
+    fn test_text_display_metrics_unicode_width_and_truncation() {
+        let metrics: &dyn TextDisplayMetrics = &UnicodeTextDisplayMetrics;
+        assert_eq!(metrics.display_width("abc"), 3);
+        assert_eq!(metrics.display_width("日本語"), 6);
+        assert_eq!(metrics.display_width("a🦀b"), 4);
+
+        let (prefix, used_w) = metrics.truncate_to_width("日本語abc", 5);
+        assert_eq!(prefix, "日本");
+        assert_eq!(used_w, 4);
+
+        assert_eq!(metrics.truncate_with_ellipsis("日本語", 6), "日本語");
+        assert_eq!(metrics.truncate_with_ellipsis("日本語", 5), "日本…");
+        assert_eq!(metrics.truncate_with_ellipsis("🦀🦀", 2), "…");
+        assert_eq!(metrics.truncate_with_ellipsis("🦀ab", 3), "🦀…");
+        assert_eq!(metrics.truncate_with_ellipsis("🦀", 1), "");
+        assert_eq!(metrics.truncate_with_ellipsis("abc", 0), "");
     }
 }

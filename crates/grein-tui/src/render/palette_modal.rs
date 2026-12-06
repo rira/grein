@@ -9,26 +9,34 @@ use crate::search::clamp_char_boundary;
 use crate::theme::ThemePalette;
 
 use super::agent_picker::palette_window_bounds;
-use super::chrome::truncate_single_line;
+use super::chrome::{truncate_single_line, TextDisplayMetrics, UnicodeTextDisplayMetrics};
 use super::help_modal::highlight_spans;
 use super::layout::rounded_block;
 
 fn truncate_chars_with_positions(
     text: &str,
-    max_chars: usize,
+    max_width: usize,
     positions: &[usize],
 ) -> (String, Vec<usize>) {
-    if max_chars == 0 {
+    let metrics = UnicodeTextDisplayMetrics;
+    if max_width == 0 {
         return (String::new(), Vec::new());
     }
-    let total = text.chars().count();
-    if total <= max_chars {
+    if metrics.display_width(text) <= max_width {
         return (text.to_string(), positions.to_vec());
     }
-    let keep = max_chars.saturating_sub(1);
-    let mut out: String = text.chars().take(keep).collect();
+    if max_width == 1 {
+        let (prefix, _) = metrics.truncate_to_width(text, 1);
+        let kept_chars = prefix.chars().count();
+        let filtered = positions.iter().copied().filter(|&p| p < kept_chars).collect();
+        return (prefix.to_string(), filtered);
+    }
+    let (prefix, _) = metrics.truncate_to_width(text, max_width - 1);
+    let kept_chars = prefix.chars().count();
+    let mut out = String::with_capacity(prefix.len() + '…'.len_utf8());
+    out.push_str(prefix);
     out.push('…');
-    let filtered = positions.iter().copied().filter(|&p| p < keep).collect();
+    let filtered = positions.iter().copied().filter(|&p| p < kept_chars).collect();
     (out, filtered)
 }
 
@@ -43,14 +51,17 @@ fn render_palette_command_row(
         .bindable_action
         .filter(|&a| !state.keymap.chords_for(a).is_empty())
         .map(|a| state.keymap.display_for(a));
+    let metrics = UnicodeTextDisplayMetrics;
     let right_cat = format!("[{}]", entry.category);
-    let right_w = right_cat.chars().count()
-        + key_str.as_ref().map_or(0, |k| k.chars().count() + 2)
+    let right_w = metrics.display_width(&right_cat)
+        + key_str
+            .as_ref()
+            .map_or(0, |k| metrics.display_width(k) + 2)
         + 1;
 
     let cmd_text = format!(":{}", entry.name);
     let cmd_positions: Vec<usize> = entry.name_match_positions.iter().map(|&p| p + 1).collect();
-    let cmd_chars = cmd_text.chars().count();
+    let cmd_w = metrics.display_width(&cmd_text);
 
     let bg = if is_sel {
         theme.selection_bg
@@ -89,7 +100,7 @@ fn render_palette_command_row(
     let mut spans = vec![marker_span];
     spans.extend(highlight_spans(&cmd_text, &cmd_positions, cmd_base, cmd_hl));
 
-    let mut used = 2 + cmd_chars;
+    let mut used = 2 + cmd_w;
     let show_right = width > used + right_w + 2;
     let max_left = if show_right {
         width.saturating_sub(right_w + 1)
@@ -98,7 +109,7 @@ fn render_palette_command_row(
     };
 
     if !entry.arg_hint.is_empty() {
-        let hint_len = 1 + entry.arg_hint.chars().count();
+        let hint_len = 1 + metrics.display_width(entry.arg_hint);
         if used + hint_len + 6 < max_left {
             spans.push(Span::styled(format!(" {}", entry.arg_hint), muted_style));
             used += hint_len;
@@ -106,14 +117,14 @@ fn render_palette_command_row(
     }
 
     let sep = " — ";
-    let sep_len = 3;
+    let sep_len = metrics.display_width(sep);
     if used + sep_len + 1 < max_left {
         let avail_desc = max_left - used - sep_len;
         let (desc_slice, desc_pos) =
             truncate_chars_with_positions(&entry.description, avail_desc, &entry.desc_match_positions);
         if !desc_slice.is_empty() {
             spans.push(Span::styled(sep, muted_style));
-            let slice_len = desc_slice.chars().count();
+            let slice_len = metrics.display_width(&desc_slice);
             spans.extend(highlight_spans(&desc_slice, &desc_pos, desc_base, desc_hl));
             used += sep_len + slice_len;
         }
@@ -172,9 +183,10 @@ fn render_palette_arg_row(
     spans.extend(highlight_spans(&cand_text, &cand_pos, base, hl));
 
     if is_sel {
+        let metrics = UnicodeTextDisplayMetrics;
         let hint = "Tab complete ";
-        let used = 2 + cand_text.chars().count();
-        let hint_w = hint.chars().count();
+        let used = 2 + metrics.display_width(&cand_text);
+        let hint_w = metrics.display_width(hint);
         if width > used + hint_w + 1 {
             let gap = width - used - hint_w;
             spans.push(Span::styled(" ".repeat(gap), with_bg(Style::default())));
@@ -188,22 +200,23 @@ fn render_palette_arg_row(
 }
 
 pub(super) fn visible_input_window(input: &str, cursor_bytes: usize, max_w: usize) -> (&str, u16) {
+    let metrics = UnicodeTextDisplayMetrics;
     let pos = clamp_char_boundary(input, cursor_bytes);
     let prefix = &input[..pos];
-    let prefix_w = Span::raw(prefix).width();
+    let prefix_w = metrics.display_width(prefix);
     if prefix_w < max_w {
         return (input, prefix_w as u16);
     }
     let mut start_byte = 0usize;
     for (idx, ch) in input[..pos].char_indices() {
-        if Span::raw(&input[start_byte..pos]).width() < max_w {
+        if metrics.display_width(&input[start_byte..pos]) < max_w {
             break;
         }
         start_byte = idx + ch.len_utf8();
     }
     let slice = &input[start_byte..];
     let visible_prefix = &input[start_byte..pos.max(start_byte)];
-    let cw = Span::raw(visible_prefix).width() as u16;
+    let cw = metrics.display_width(visible_prefix) as u16;
     (slice, cw)
 }
 

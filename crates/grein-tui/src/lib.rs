@@ -7,6 +7,7 @@ pub mod composer;
 pub mod diff_card;
 pub mod engine_port;
 pub mod focus;
+pub mod fuzzy;
 pub mod keymap;
 pub mod launch_menu;
 pub mod layout;

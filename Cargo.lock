@@ -554,15 +554,20 @@ name = "grein-tui"
 version = "0.12.0"
 dependencies = [
  "async-trait",
+ "base64",
  "crossterm",
  "grein-core",
  "libc",
+ "lru",
  "ratatui",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
  "tracing",
+ "unicode-truncate",
+ "unicode-width 0.2.0",
+ "wait-timeout",
 ]
 
 [[package]]

@@ -190,16 +190,10 @@ fn unescape_shell_path(raw: &str) -> String {
 }
 
 fn expand_home_prefix(candidate: &str) -> Option<PathBuf> {
-    if candidate == "~" {
-        return std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
-    }
-    if let Some(rest) = candidate.strip_prefix("~/") {
-        let home = std::env::var_os("HOME").filter(|v| !v.is_empty())?;
-        return Some(PathBuf::from(home).join(rest));
-    }
-    Some(PathBuf::from(candidate))
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    crate::autocomplete::provider::shell_path::expand_tilde_with_home(candidate, home.as_deref())
 }
 
 fn has_supported_image_extension(path: &Path) -> bool {

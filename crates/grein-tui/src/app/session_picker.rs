@@ -2,8 +2,9 @@ use std::path::{Component, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 
+use crate::autocomplete::provider::shell_path::expand_tilde_with_home;
 use crate::engine_port::{AgentSessionListResult, AgentSessionSummary};
-use crate::render::fuzzy_match_positions;
+use crate::fuzzy::{FuzzyMatcher, UnicodeDpFuzzyMatcher};
 
 use super::editing::{clamp_char_boundary, is_altgr_char, is_paste_key, prev_word_boundary};
 use super::types::{App, AppAction, TuiExitReason};
@@ -30,20 +31,11 @@ fn normalize_dir_path(raw: &str) -> Option<PathBuf> {
     if trimmed.is_empty() {
         return None;
     }
-    let expanded = if trimmed == "~" || trimmed.starts_with("~/") {
-        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-            let home_path = PathBuf::from(home);
-            if trimmed == "~" {
-                home_path
-            } else {
-                home_path.join(trimmed.trim_start_matches("~/"))
-            }
-        } else {
-            PathBuf::from(trimmed)
-        }
-    } else {
-        PathBuf::from(trimmed)
-    };
+    let home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from);
+    let expanded =
+        expand_tilde_with_home(trimmed, home.as_deref()).unwrap_or_else(|| PathBuf::from(trimmed));
     let mut normalized = PathBuf::new();
     for comp in expanded.components() {
         match comp {
@@ -94,6 +86,7 @@ fn score_session_match(session: &AgentSessionSummary, query: &str) -> Option<(u8
         .unwrap_or("")
         .to_ascii_lowercase();
 
+    let matcher = UnicodeDpFuzzyMatcher;
     let mut worst_tier = 0u8;
     let mut total_score = 0i32;
 
@@ -106,11 +99,10 @@ fn score_session_match(session: &AgentSessionSummary, query: &str) -> Option<(u8
         } else if cwd_low.contains(tok) || sid_low.contains(tok) || updated_low.contains(tok) {
             worst_tier = worst_tier.max(2);
             total_score += 60;
-        } else if let Some((fuzzy_score, _)) = fuzzy_match_positions(title, tok) {
-            worst_tier = worst_tier.max(3);
-            total_score += fuzzy_score;
         } else {
-            return None;
+            let fuzzy = matcher.match_text(title, tok)?;
+            worst_tier = worst_tier.max(3);
+            total_score += fuzzy.score;
         }
     }
 

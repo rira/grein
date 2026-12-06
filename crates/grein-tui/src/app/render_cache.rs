@@ -1,8 +1,8 @@
+use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ratatui::style::Color;
 use ratatui::text::Line;
 
 use crate::engine_port::{PlanEntryStatus, SubagentStatus};
@@ -156,83 +156,8 @@ impl TranscriptRenderCache {
     }
 }
 
-struct FastHasher(u64);
-
-impl FastHasher {
-    const SEED: u64 = 0x517c_c1b7_2722_0a95;
-
-    fn new() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-
-    #[inline]
-    fn write_u64(&mut self, v: u64) {
-        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(Self::SEED);
-    }
-
-    #[inline]
-    fn write_usize(&mut self, v: usize) {
-        self.write_u64(v as u64);
-    }
-
-    #[inline]
-    fn write_bool(&mut self, v: bool) {
-        self.write_u64(u64::from(v));
-    }
-
-    #[inline]
-    fn write_bytes(&mut self, bytes: &[u8]) {
-        self.write_usize(bytes.len());
-        let (chunks, rem) = bytes.as_chunks::<8>();
-        for chunk in chunks {
-            self.write_u64(u64::from_le_bytes(*chunk));
-        }
-        if !rem.is_empty() {
-            let mut tail = [0u8; 8];
-            tail[..rem.len()].copy_from_slice(rem);
-            self.write_u64(u64::from_le_bytes(tail));
-        }
-    }
-
-    #[inline]
-    fn write_str(&mut self, s: &str) {
-        self.write_bytes(s.as_bytes());
-    }
-
-    #[inline]
-    fn write_opt_str(&mut self, s: Option<&str>) {
-        match s {
-            Some(v) => {
-                self.write_bool(true);
-                self.write_str(v);
-            }
-            None => self.write_bool(false),
-        }
-    }
-
-    #[inline]
-    fn finish(self) -> u64 {
-        self.0 ^ (self.0 >> 32)
-    }
-}
-
-impl Hasher for FastHasher {
-    fn finish(&self) -> u64 {
-        self.0 ^ (self.0 >> 32)
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        self.write_bytes(bytes);
-    }
-}
-
-#[inline]
-fn hash_color(h: &mut FastHasher, color: Color) {
-    color.hash(h);
-}
-
 pub fn theme_fingerprint(palette: &ThemePalette) -> u64 {
-    let mut h = FastHasher::new();
+    let mut h = DefaultHasher::new();
     for c in [
         palette.bg,
         palette.panel_bg,
@@ -266,13 +191,13 @@ pub fn theme_fingerprint(palette: &ThemePalette) -> u64 {
         palette.pill_manage_bg,
         palette.pill_manage_fg,
     ] {
-        hash_color(&mut h, c);
+        c.hash(&mut h);
     }
     h.finish()
 }
 
 pub fn search_matches_fingerprint(matches: &[SearchMatch]) -> u64 {
-    let mut h = FastHasher::new();
+    let mut h = DefaultHasher::new();
     h.write_usize(matches.len());
     for m in matches {
         h.write_usize(m.line_index);
@@ -300,7 +225,7 @@ pub fn compute_transcript_cache_key(
             .unwrap_or("")
     };
     let use_blocks = state.has_synchronized_blocks(display_thread_id, display_md);
-    let mut h = FastHasher::new();
+    let mut h = DefaultHasher::new();
 
     if let Some(meta) = state.thread_meta.get(display_thread_id) {
         if meta.kind != grein_core::ThreadKind::Group {
@@ -309,8 +234,8 @@ pub fn compute_transcript_cache_key(
                     .thread_meta
                     .get(parent_id)
                     .is_some_and(|pm| pm.kind == grein_core::ThreadKind::Group);
-                h.write_bool(true);
-                h.write_bool(parent_is_group);
+                true.hash(&mut h);
+                parent_is_group.hash(&mut h);
                 if !parent_is_group {
                     let parent_title = state
                         .threads
@@ -318,11 +243,11 @@ pub fn compute_transcript_cache_key(
                         .find(|t| t.id == *parent_id)
                         .map(|t| t.title.as_str())
                         .unwrap_or(parent_id.as_str());
-                    h.write_str(parent_title);
-                    h.write_usize(meta.inherited_turn_count);
+                    parent_title.hash(&mut h);
+                    meta.inherited_turn_count.hash(&mut h);
                 }
             } else {
-                h.write_bool(false);
+                false.hash(&mut h);
             }
         }
     }
@@ -333,17 +258,17 @@ pub fn compute_transcript_cache_key(
     if use_blocks {
         if let Some(blocks) = state.thread_blocks.get(display_thread_id) {
             blocks_count = blocks.blocks.len();
-            let mut running_hash = FastHasher::new();
+            let mut running_hash = DefaultHasher::new();
             let mut has_running = false;
             for block in &blocks.blocks {
                 match block {
                     TranscriptBlock::UserTurn { content } => {
                         h.write_u64(0);
-                        h.write_str(content);
+                        content.hash(&mut h);
                     }
                     TranscriptBlock::AssistantMarkdown { content } => {
                         h.write_u64(1);
-                        h.write_str(content);
+                        content.hash(&mut h);
                     }
                     TranscriptBlock::ToolCall {
                         id,
@@ -358,16 +283,16 @@ pub fn compute_transcript_cache_key(
                         live_status,
                     } => {
                         h.write_u64(2);
-                        h.write_opt_str(id.as_deref());
-                        h.write_str(tool_name);
-                        h.write_opt_str(summary.as_deref());
-                        h.write_str(output);
-                        h.write_bool(*completed);
-                        h.write_bool(*is_error);
-                        h.write_bool(*collapsed);
-                        h.write_u64(started_at_ms.unwrap_or(u64::MAX));
-                        h.write_u64(completed_at_ms.unwrap_or(u64::MAX));
-                        h.write_opt_str(live_status.as_deref());
+                        id.as_deref().hash(&mut h);
+                        tool_name.hash(&mut h);
+                        summary.as_deref().hash(&mut h);
+                        output.hash(&mut h);
+                        completed.hash(&mut h);
+                        is_error.hash(&mut h);
+                        collapsed.hash(&mut h);
+                        started_at_ms.unwrap_or(u64::MAX).hash(&mut h);
+                        completed_at_ms.unwrap_or(u64::MAX).hash(&mut h);
+                        live_status.as_deref().hash(&mut h);
                         if !*completed {
                             if let Some(start) = *started_at_ms {
                                 has_running = true;
@@ -388,19 +313,19 @@ pub fn compute_transcript_cache_key(
                         collapsed,
                     } => {
                         h.write_u64(3);
-                        h.write_str(command);
-                        h.write_str(stdout);
-                        h.write_str(stderr);
-                        h.write_u64(exit_code.map_or(u64::MAX, |c| c as i64 as u64));
-                        h.write_bool(*collapsed);
+                        command.hash(&mut h);
+                        stdout.hash(&mut h);
+                        stderr.hash(&mut h);
+                        exit_code.map_or(u64::MAX, |c| c as i64 as u64).hash(&mut h);
+                        collapsed.hash(&mut h);
                     }
                     TranscriptBlock::JoinNote { text } => {
                         h.write_u64(4);
-                        h.write_str(text);
+                        text.hash(&mut h);
                     }
                     TranscriptBlock::ErrorNotice { message } => {
                         h.write_u64(5);
-                        h.write_str(message);
+                        message.hash(&mut h);
                     }
                     TranscriptBlock::JoinLandmark {
                         source,
@@ -408,16 +333,9 @@ pub fn compute_transcript_cache_key(
                         summary,
                     } => {
                         h.write_u64(6);
-                        h.write_str(source);
-                        match diff_stats {
-                            Some((add, del)) => {
-                                h.write_bool(true);
-                                h.write_usize(*add);
-                                h.write_usize(*del);
-                            }
-                            None => h.write_bool(false),
-                        }
-                        h.write_str(summary);
+                        source.hash(&mut h);
+                        diff_stats.hash(&mut h);
+                        summary.hash(&mut h);
                     }
                     TranscriptBlock::TurnReceipt {
                         elapsed_ms,
@@ -425,9 +343,9 @@ pub fn compute_transcript_cache_key(
                         ctx_delta_tokens,
                     } => {
                         h.write_u64(7);
-                        h.write_u64(*elapsed_ms);
-                        h.write_usize(*tool_count);
-                        h.write_u64(ctx_delta_tokens.unwrap_or(u64::MAX));
+                        elapsed_ms.hash(&mut h);
+                        tool_count.hash(&mut h);
+                        ctx_delta_tokens.unwrap_or(u64::MAX).hash(&mut h);
                     }
                 }
             }
@@ -436,7 +354,7 @@ pub fn compute_transcript_cache_key(
             }
         }
     } else {
-        h.write_str(display_md);
+        display_md.hash(&mut h);
     }
 
     TranscriptCacheKey {
