@@ -166,9 +166,9 @@ fn diff_added_deleted_non_nul_invalid_utf8_and_shadow_recreate() {
     fs::write(shadow_dir.join("bad_utf8.dat"), [0xff_u8, 0xfe, 0x81]).expect("write invalid utf8 2");
 
     let diff = compute_directory_diff(&primary, &shadow_dir).expect("compute diff");
-    assert!(diff.contains("--- a/added.txt\n+++ b/added.txt\n@@ -1,0 +1,1 @@\n+new1\n"));
+    assert!(diff.contains("--- a/added.txt\n+++ b/added.txt\n@@ -0,0 +1 @@\n+new1\n"));
     assert!(
-        diff.contains("--- a/deleted.txt\n+++ b/deleted.txt\n@@ -1,2 +1,0 @@\n-old1\n-old2\n")
+        diff.contains("--- a/deleted.txt\n+++ b/deleted.txt\n@@ -1,2 +0,0 @@\n-old1\n-old2\n")
     );
     assert!(diff.contains("Binary files a/bad_utf8.dat and b/bad_utf8.dat differ\n"));
 

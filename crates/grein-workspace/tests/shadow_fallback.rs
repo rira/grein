@@ -516,7 +516,7 @@ fn test_shadow_create_in_base_rejects_path_traversal_thread_ids_without_deleting
 
 #[cfg(unix)]
 #[test]
-fn test_diff_and_count_dirty_files_skip_symlinks_and_cap_large_lcs() {
+fn test_diff_and_count_dirty_files_skip_symlinks_and_bound_oversized_files() {
     use grein_workspace::diff::count_dirty_files;
     use std::os::unix::fs::symlink;
 
@@ -544,17 +544,25 @@ fn test_diff_and_count_dirty_files_skip_symlinks_and_cap_large_lcs() {
     let dirty = count_dirty_files(&primary, &shadow, &[]).expect("count_dirty_files");
     assert_eq!(dirty, 1);
 
-    // Large file exceeding 4,000,000 LCS cells returns bounded summary instead of OOM
-    let big_old = "a\n".repeat(2100);
-    let big_new = "b\n".repeat(2100);
-    fs::write(primary.join("huge.txt"), &big_old).expect("write huge primary");
-    fs::write(shadow.join("huge.txt"), &big_new).expect("write huge shadow");
+    // >2,000-line file computes unified diff cleanly without the legacy LCS cell cap
+    let many_old = "a\n".repeat(2100);
+    let many_new = "b\n".repeat(2100);
+    fs::write(primary.join("many_lines.txt"), &many_old).expect("write many_lines primary");
+    fs::write(shadow.join("many_lines.txt"), &many_new).expect("write many_lines shadow");
+    let many_diff = compute_directory_diff(&primary, &shadow).expect("many_lines diff succeeds");
+    assert!(many_diff.contains("--- a/many_lines.txt"));
+    assert!(many_diff.contains("-a\n") && many_diff.contains("+b\n"));
+
+    // Files exceeding MAX_DIFF_FILE_BYTES (2 MiB) still return a bounded summary
+    let oversized_old = "a".repeat(2 * 1024 * 1024 + 16);
+    let oversized_new = "b".repeat(2 * 1024 * 1024 + 16);
+    fs::write(primary.join("huge.txt"), &oversized_old).expect("write huge primary");
+    fs::write(shadow.join("huge.txt"), &oversized_new).expect("write huge shadow");
     let huge_diff = compute_directory_diff(&primary, &shadow).expect("huge diff bounded");
-    assert!(huge_diff.contains("diff omitted"));
-    assert!(huge_diff.len() < 4096);
+    assert!(huge_diff.contains("--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +0,0 @@\n... (diff omitted:"));
     assert_eq!(
         count_dirty_files(&primary, &shadow, &[]).expect("count huge dirty"),
-        2
+        3
     );
 }
 

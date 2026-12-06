@@ -4,62 +4,30 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 const MAX_DIFF_FILE_BYTES: usize = 2 * 1024 * 1024;
-const MAX_LCS_CELLS: usize = 4_000_000;
 const COMPARE_CHUNK_SIZE: usize = 65_536;
 
-fn compute_file_diff(file_path_str: &str, old_content: &str, new_content: &str) -> String {
-    let old_lines: Vec<&str> = old_content.lines().collect();
-    let new_lines: Vec<&str> = new_content.lines().collect();
+pub trait TextDiffer: Send + Sync {
+    fn compute_unified_diff(&self, file_path: &str, old_content: &str, new_content: &str)
+        -> String;
+}
 
-    let n = old_lines.len();
-    let m = new_lines.len();
-    if old_content.len() > MAX_DIFF_FILE_BYTES
-        || new_content.len() > MAX_DIFF_FILE_BYTES
-        || n.saturating_mul(m) > MAX_LCS_CELLS
-    {
-        return format!(
-            "--- a/{file_path_str}\n+++ b/{file_path_str}\n@@ -1,{n} +1,{m} @@\n... (diff omitted: {n} -> {m} lines exceeds diff size limit)\n"
-        );
-    }
-    let mut dp = vec![vec![0usize; m + 1]; n + 1];
-    for i in 0..n {
-        for j in 0..m {
-            if old_lines[i] == new_lines[j] {
-                dp[i + 1][j + 1] = dp[i][j] + 1;
-            } else {
-                dp[i + 1][j + 1] = dp[i + 1][j].max(dp[i][j + 1]);
-            }
-        }
-    }
+struct SimilarTextDiffer;
 
-    let mut diff = Vec::new();
-    let mut i = n;
-    let mut j = m;
-    while i > 0 || j > 0 {
-        if i > 0 && j > 0 && old_lines[i - 1] == new_lines[j - 1] {
-            diff.push((' ', old_lines[i - 1]));
-            i -= 1;
-            j -= 1;
-        } else if j > 0 && (i == 0 || dp[i][j - 1] >= dp[i - 1][j]) {
-            diff.push(('+', new_lines[j - 1]));
-            j -= 1;
-        } else if i > 0 && (j == 0 || dp[i][j - 1] < dp[i - 1][j]) {
-            diff.push(('-', old_lines[i - 1]));
-            i -= 1;
-        }
+impl TextDiffer for SimilarTextDiffer {
+    fn compute_unified_diff(
+        &self,
+        file_path: &str,
+        old_content: &str,
+        new_content: &str,
+    ) -> String {
+        let old_header = format!("a/{file_path}");
+        let new_header = format!("b/{file_path}");
+        similar::TextDiff::from_lines(old_content, new_content)
+            .unified_diff()
+            .context_radius(3)
+            .header(&old_header, &new_header)
+            .to_string()
     }
-    diff.reverse();
-
-    let mut out = String::new();
-    out.push_str(&format!("--- a/{}\n", file_path_str));
-    out.push_str(&format!("+++ b/{}\n", file_path_str));
-    out.push_str(&format!("@@ -1,{} +1,{} @@\n", n, m));
-    for (op, line) in diff {
-        out.push(op);
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
 }
 
 fn collect_all_relative_files(
@@ -67,13 +35,13 @@ fn collect_all_relative_files(
     exclude_paths: &[PathBuf],
 ) -> io::Result<BTreeSet<PathBuf>> {
     let mut set = BTreeSet::new();
-    if !dir.exists() {
+    if !dir.is_dir() {
         return Ok(set);
     }
+    let dir_canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let active_excludes: Vec<PathBuf> = if exclude_paths.is_empty() {
         Vec::new()
     } else {
-        let dir_canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         exclude_paths
             .iter()
             .filter(|ex| {
@@ -88,38 +56,38 @@ fn collect_all_relative_files(
             .cloned()
             .collect()
     };
-    fn walk(
-        base: &Path,
-        cur: &Path,
-        set: &mut BTreeSet<PathBuf>,
-        exclude_paths: &[PathBuf],
-    ) -> io::Result<()> {
-        for entry in fs::read_dir(cur)? {
-            let entry = entry?;
-            let path = entry.path();
-            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+
+    let walker = walkdir::WalkDir::new(&dir_canon)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_symlink() {
+                return false;
+            }
+            if let Some(name) = entry.file_name().to_str() {
                 if name == ".git" || name == crate::shadow::SHADOW_META_FILE {
-                    continue;
+                    return false;
                 }
             }
-            if !exclude_paths.is_empty() && crate::shadow::is_excluded(&path, exclude_paths) {
-                continue;
+            if !active_excludes.is_empty()
+                && crate::shadow::is_excluded(entry.path(), &active_excludes)
+            {
+                return false;
             }
-            let file_type = entry.file_type()?;
-            if file_type.is_symlink() {
-                continue;
-            }
-            if file_type.is_dir() {
-                walk(base, &path, set, exclude_paths)?;
-            } else if file_type.is_file() {
-                if let Ok(rel) = path.strip_prefix(base) {
-                    set.insert(rel.to_path_buf());
-                }
+            true
+        });
+
+    for entry in walker {
+        let entry = entry?;
+        if entry.depth() > 0 && entry.file_type().is_file() {
+            if let Ok(rel) = entry.path().strip_prefix(&dir_canon) {
+                set.insert(rel.to_path_buf());
             }
         }
-        Ok(())
     }
-    walk(dir, dir, &mut set, &active_excludes)?;
     Ok(set)
 }
 
@@ -207,6 +175,15 @@ pub fn compute_directory_diff_with_excludes(
     shadow: &Path,
     exclude_paths: &[PathBuf],
 ) -> io::Result<String> {
+    compute_directory_diff_with_differ(primary, shadow, exclude_paths, &SimilarTextDiffer)
+}
+
+pub fn compute_directory_diff_with_differ(
+    primary: &Path,
+    shadow: &Path,
+    exclude_paths: &[PathBuf],
+    differ: &dyn TextDiffer,
+) -> io::Result<String> {
     let primary_files = collect_all_relative_files(primary, exclude_paths)?;
     let shadow_files = collect_all_relative_files(shadow, exclude_paths)?;
     let all_files: BTreeSet<_> = primary_files.union(&shadow_files).cloned().collect();
@@ -241,7 +218,7 @@ pub fn compute_directory_diff_with_excludes(
 
         match (as_text(&p_bytes), as_text(&s_bytes)) {
             (Some(p_text), Some(s_text)) => {
-                diff_output.push_str(&compute_file_diff(&rel_str, p_text, s_text));
+                diff_output.push_str(&differ.compute_unified_diff(&rel_str, p_text, s_text));
             }
             _ => {
                 diff_output.push_str(&format!(

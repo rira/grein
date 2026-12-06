@@ -1,12 +1,11 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::git::run_git_readonly;
 
 pub const SHADOW_META_FILE: &str = ".grein-workspace.json";
-static META_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ShadowWorkspaceMeta {
@@ -150,16 +149,11 @@ fn write_meta_atomic(meta_path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = meta_path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "meta path has no parent")
     })?;
-    let seq = META_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(
-        ".{SHADOW_META_FILE}.tmp.{}.{seq}",
-        std::process::id()
-    ));
-    fs::write(&tmp_path, bytes)?;
-    if let Err(err) = fs::rename(&tmp_path, meta_path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
+    let mut tmp = tempfile::Builder::new()
+        .prefix(&format!(".{SHADOW_META_FILE}.tmp."))
+        .tempfile_in(parent)?;
+    tmp.write_all(bytes)?;
+    tmp.persist(meta_path).map_err(|err| err.error)?;
     Ok(())
 }
 

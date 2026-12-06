@@ -402,7 +402,7 @@ fn test_build_pty_shell_script_with_options_and_shell_args() {
     let zsh_interactive =
         build_pty_shell_script_with_options("/bin/zsh", "echo 'hi'", None, true);
     assert!(zsh_interactive.contains("setopt aliases"));
-    assert!(zsh_interactive.ends_with("eval ' echo '\\''hi'\\'''"));
+    assert!(zsh_interactive.ends_with("eval \" echo 'hi'\""));
     assert!(!zsh_interactive.contains("eval --"));
     assert!(!zsh_interactive.contains("ls() {"));
 
@@ -412,7 +412,7 @@ fn test_build_pty_shell_script_with_options_and_shell_args() {
         Some(Path::new("/tmp/it's/shellrc")),
         false,
     );
-    assert!(bash_rc.contains(". '/tmp/it'\\''s/shellrc'"));
+    assert!(bash_rc.contains(". \"/tmp/it's/shellrc\""));
     assert!(bash_rc.contains("shopt -s expand_aliases"));
     assert!(bash_rc.ends_with("eval ' my_alias'"));
     assert!(!bash_rc.contains("eval --"));
@@ -423,7 +423,7 @@ fn test_build_pty_shell_script_with_options_and_shell_args() {
         Some(Path::new("local.rc")),
         false,
     );
-    assert!(sh_rc.contains(". './local.rc'"));
+    assert!(sh_rc.contains(". ./local.rc"));
     assert!(!sh_rc.contains("shopt"));
     assert!(!sh_rc.contains("setopt"));
     assert!(sh_rc.ends_with("eval ' my_fn'"));
@@ -919,4 +919,14 @@ fn test_pty_collapses_50_ticks_of_colored_csi_cpl_progress_bars() {
     assert!(out.stdout.contains("\x1b[0m"), "expected SGR reset: {:?}", out.stdout);
     assert!(out.stdout.len() < 512, "expected compact collapsed output, got {} bytes", out.stdout.len());
     assert!(!out.stdout.contains("...[truncated]"));
+}
+
+#[test]
+fn test_shlex_quoter_quotes_metacharacters_and_sanitizes_nul() {
+    let quoter: &dyn ShellQuoter = &ShlexQuoter;
+    assert_eq!(quoter.quote(""), "''");
+    assert_eq!(quoter.quote("plain"), "plain");
+    assert_eq!(quoter.quote("a b"), "'a b'");
+    assert_eq!(quoter.quote("a\0b"), "ab");
+    assert_eq!(quoter.quote("\0"), "''");
 }

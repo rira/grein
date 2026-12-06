@@ -6,9 +6,10 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
+use wait_timeout::ChildExt;
 
 use super::format_mount_arg;
 use super::port::{
@@ -18,7 +19,6 @@ use super::port::{
 };
 
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const KILL_REAP_TIMEOUT: Duration = Duration::from_millis(500);
 const PIPE_JOIN_TIMEOUT: Duration = Duration::from_millis(100);
 const PODMAN_RUNTIME_NAME: &str = "podman";
@@ -118,15 +118,7 @@ fn terminate_and_drain_bounded(
         }
     }
     let _ = child.kill();
-
-    let reap_deadline = Instant::now() + KILL_REAP_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => break,
-            Ok(None) if Instant::now() >= reap_deadline => break,
-            Ok(None) => thread::sleep(POLL_INTERVAL),
-        }
-    }
+    let _ = child.wait_timeout(KILL_REAP_TIMEOUT);
 
     let _ = stdout_rx.recv_timeout(PIPE_JOIN_TIMEOUT);
     let _ = stderr_rx.recv_timeout(PIPE_JOIN_TIMEOUT);
@@ -160,29 +152,21 @@ impl ContainerCommandRunner for SystemContainerCommandRunner {
 
         let (stdout_handle, stdout_rx) = spawn_pipe_reader(child.stdout.take());
         let (stderr_handle, stderr_rx) = spawn_pipe_reader(child.stderr.take());
-        let deadline = Instant::now() + self.timeout;
 
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    let now = Instant::now();
-                    if now >= deadline {
-                        terminate_and_drain_bounded(&mut child, &stdout_rx, &stderr_rx);
-                        return Err(ContainerError::Io(format!(
-                            "command `{program}` timed out after {:?}",
-                            self.timeout
-                        )));
-                    }
-                    let remaining = deadline.saturating_duration_since(now);
-                    thread::sleep(remaining.min(POLL_INTERVAL));
-                }
-                Err(err) => {
-                    terminate_and_drain_bounded(&mut child, &stdout_rx, &stderr_rx);
-                    return Err(ContainerError::Io(format!(
-                        "failed waiting for `{program}`: {err}"
-                    )));
-                }
+        let status = match child.wait_timeout(self.timeout) {
+            Ok(Some(status)) => status,
+            Ok(None) => {
+                terminate_and_drain_bounded(&mut child, &stdout_rx, &stderr_rx);
+                return Err(ContainerError::Io(format!(
+                    "command `{program}` timed out after {:?}",
+                    self.timeout
+                )));
+            }
+            Err(err) => {
+                terminate_and_drain_bounded(&mut child, &stdout_rx, &stderr_rx);
+                return Err(ContainerError::Io(format!(
+                    "failed waiting for `{program}`: {err}"
+                )));
             }
         };
 

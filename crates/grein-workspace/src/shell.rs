@@ -16,8 +16,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use wait_timeout::ChildExt;
+
 const TRUNCATED_SUFFIX: &str = "\n...[truncated]";
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const TIMEOUT_DRAIN_WAIT: Duration = Duration::from_millis(50);
 const PTY_EXIT_DRAIN_WAIT: Duration = Duration::from_millis(250);
 const DEFAULT_LS_COLORS: &str =
@@ -427,18 +428,28 @@ fn shell_command_args(shell: &str, interactive: bool) -> &'static [&'static str]
     }
 }
 
-fn posix_single_quote(input: &str) -> String {
-    let mut quoted = String::with_capacity(input.len() + 2);
-    quoted.push('\'');
-    for ch in input.chars() {
-        if ch == '\'' {
-            quoted.push_str("'\\''");
-        } else {
-            quoted.push(ch);
+pub trait ShellQuoter: Send + Sync {
+    fn quote(&self, input: &str) -> String;
+}
+
+struct ShlexQuoter;
+
+impl ShellQuoter for ShlexQuoter {
+    fn quote(&self, input: &str) -> String {
+        match shlex::try_quote(input) {
+            Ok(quoted) => quoted.into_owned(),
+            Err(_) => {
+                let sanitized = input.replace('\0', "");
+                shlex::try_quote(&sanitized)
+                    .map(|q| q.into_owned())
+                    .unwrap_or_else(|_| "''".to_string())
+            }
         }
     }
-    quoted.push('\'');
-    quoted
+}
+
+fn posix_single_quote(input: &str) -> String {
+    ShlexQuoter.quote(input)
 }
 
 fn format_rc_source_path(rc_file: &Path) -> String {
@@ -615,18 +626,7 @@ fn wait_and_collect(
     timeout: Duration,
     normal_drain_wait: Option<Duration>,
 ) -> io::Result<ShellCommandOutput> {
-    let deadline = Instant::now() + timeout;
-    let exit_status = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status);
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            break None;
-        }
-        let remaining = deadline.saturating_duration_since(now);
-        thread::sleep(remaining.min(POLL_INTERVAL));
-    };
+    let exit_status = child.wait_timeout(timeout)?;
 
     if let Some(status) = exit_status {
         stdout_reader.signal_child_exited();

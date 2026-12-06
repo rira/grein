@@ -2,10 +2,11 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use wait_timeout::ChildExt;
 
 const GIT_READONLY_TIMEOUT: Duration = Duration::from_secs(3);
-const GIT_POLL_INTERVAL: Duration = Duration::from_millis(15);
 const GIT_PIPE_READ_GRACE: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,32 +103,20 @@ pub(crate) fn run_command_with_timeout(
     let stdout_rx = child.stdout.take().map(spawn_pipe_reader);
     let stderr_rx = child.stderr.take().map(spawn_pipe_reader);
 
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                let now = Instant::now();
-                if now >= deadline {
-                    let _ = child.kill();
-                    let reap_deadline = Instant::now() + GIT_PIPE_READ_GRACE;
-                    while Instant::now() < reap_deadline {
-                        match child.try_wait() {
-                            Ok(Some(_)) | Err(_) => break,
-                            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-                        }
-                    }
-                    return Err(GitError::CommandFailed(format!(
-                        "git command timed out after {}ms",
-                        timeout.as_millis()
-                    )));
-                }
-                std::thread::sleep(GIT_POLL_INTERVAL.min(deadline.saturating_duration_since(now)));
-            }
-            Err(err) => {
-                let _ = child.kill();
-                return Err(GitError::CommandFailed(err.to_string()));
-            }
+    let status = match child.wait_timeout(timeout) {
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            let _ = child.kill();
+            let _ = child.wait_timeout(GIT_PIPE_READ_GRACE);
+            return Err(GitError::CommandFailed(format!(
+                "git command timed out after {}ms",
+                timeout.as_millis()
+            )));
+        }
+        Err(err) => {
+            let _ = child.kill();
+            let _ = child.wait_timeout(GIT_PIPE_READ_GRACE);
+            return Err(GitError::CommandFailed(err.to_string()));
         }
     };
 

@@ -86,13 +86,20 @@ fn enforces_max_entries_cap() {
 }
 
 #[test]
-fn non_git_missing_and_file_paths_return_empty_vec() {
+fn non_git_respects_ignore_files_and_missing_or_file_paths_return_empty_vec() {
     let plain_dir = TempDir::new().expect("create plain temp dir");
+    fs::write(plain_dir.path().join(".ignore"), ".grein/\n*.tmp\n").expect("write .ignore");
     fs::write(plain_dir.path().join("visible.txt"), "plain\n").expect("write file");
+    fs::write(plain_dir.path().join("skip.tmp"), "ignored\n").expect("write ignored tmp");
     fs::create_dir_all(plain_dir.path().join(".grein")).expect("create .grein dir");
     fs::write(plain_dir.path().join(".grein/db"), "secret\n").expect("write .grein file");
+    fs::create_dir_all(plain_dir.path().join(".git")).expect("create .git dir");
+    fs::write(plain_dir.path().join(".git/HEAD"), "ref: refs/heads/main\n").expect("write .git");
 
-    assert!(list_workspace_files(plain_dir.path(), 100).is_empty());
+    assert_eq!(
+        list_workspace_files(plain_dir.path(), 100),
+        vec![".ignore".to_string(), "visible.txt".to_string()]
+    );
     assert!(list_workspace_files(&plain_dir.path().join("missing"), 100).is_empty());
     assert!(list_workspace_files(&plain_dir.path().join("visible.txt"), 100).is_empty());
 }
@@ -141,5 +148,21 @@ fn deduplicates_conflicted_merge_stage_entries() {
     assert_eq!(
         list_workspace_files(root, 100),
         vec!["README.md".to_string()]
+    );
+}
+
+#[test]
+fn non_git_respects_gitignore_patterns_without_git_dir() {
+    let plain_dir = TempDir::new().expect("create plain temp dir");
+    let root = plain_dir.path();
+    fs::write(root.join(".gitignore"), "*.bak\ndist/\n").expect("write .gitignore");
+    fs::write(root.join("keep.rs"), "fn main() {}\n").expect("write keep.rs");
+    fs::write(root.join("old.bak"), "backup\n").expect("write old.bak");
+    fs::create_dir_all(root.join("dist")).expect("create dist dir");
+    fs::write(root.join("dist/out.js"), "console.log(1);\n").expect("write dist/out.js");
+
+    assert_eq!(
+        list_workspace_files(root, 100),
+        vec![".gitignore".to_string(), "keep.rs".to_string()]
     );
 }
