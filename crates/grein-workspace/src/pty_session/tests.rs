@@ -413,11 +413,15 @@ fn test_pty_state_resize_clamping_eviction_and_cols_one_wrap() {
     assert_eq!(state.scrollback.front().expect("front").0[0].contents, "50");
     assert_eq!(state.scrollback.back().expect("back").0[0].contents, "1049");
 
-    // cols == 1 wrap scroll and cols == 4 / cols == 3 wide-char wrap
+    // Minimum 2x2 clamping + cols == 2 wrap scroll and cols == 4 / cols == 3 wide-char wrap
     let mut scanner = TerminalScanner::default();
-    let mut narrow = PtyState::new(3, 1);
+    let mut min_clamped = PtyState::new(1, 1);
+    assert_eq!(min_clamped.parser.screen().size(), (2, 2));
     let mut responses = Vec::new();
-    process_pty_bytes(b"\x1b[3;1Habcd", &mut scanner, &mut narrow, &mut responses);
+    process_pty_bytes(b"abcd\xf0\x9f\x93\xa6\r\n", &mut scanner, &mut min_clamped, &mut responses);
+
+    let mut narrow = PtyState::new(3, 2);
+    process_pty_bytes(b"\x1b[3;1Habcdefgh", &mut scanner, &mut narrow, &mut responses);
     assert_eq!(narrow.scrollback.len(), 3);
 
     let mut four_col = PtyState::new(3, 4);

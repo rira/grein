@@ -27,6 +27,10 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use self::reader::spawn_reader_thread;
 use self::state::PtyState;
+
+// Work around upstream vt100-0.15.2 Grid::col_wrap unsigned underflow/panic on 1-row or 1-col screens.
+pub(super) const MIN_PTY_ROWS: u16 = 2;
+pub(super) const MIN_PTY_COLS: u16 = 2;
 #[cfg(unix)]
 use self::unix::{
     build_pty_command, create_wake_pipe, lock_pty_spawn, open_pty_pair, reset_child_signals,
@@ -173,8 +177,8 @@ impl InteractivePtySession {
         extra_env: &[(&str, &str)],
         on_update: Arc<dyn Fn() + Send + Sync>,
     ) -> io::Result<Self> {
-        let rows = rows.max(1);
-        let cols = cols.max(1);
+        let rows = rows.max(MIN_PTY_ROWS);
+        let cols = cols.max(MIN_PTY_COLS);
         let shell = resolve_shell(shell_override);
 
         let (master_fd, wake_read_fd, wake_write_fd, child) = {
@@ -380,8 +384,8 @@ impl InteractivePtySession {
 
     /// Resizes both the kernel PTY window dimensions and the VT100 parser screen.
     pub fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
-        let rows = rows.max(1);
-        let cols = cols.max(1);
+        let rows = rows.max(MIN_PTY_ROWS);
+        let cols = cols.max(MIN_PTY_COLS);
         #[cfg(unix)]
         set_pty_winsize(self.master.as_raw_fd(), rows, cols)?;
         {

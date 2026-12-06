@@ -261,10 +261,13 @@ fn pty_session_edge_cases_resize_zero_empty_write_and_post_exit_poll() {
     assert_eq!(session.set_scrollback(999), 0);
     assert_eq!(session.scroll_by(-10), 0);
 
-    session.resize(0, 0).expect("resize clamps to 1x1");
+    session.resize(0, 0).expect("resize clamps to 2x2");
     let min_snap = session.snapshot();
-    assert_eq!(min_snap.rows, 1);
-    assert_eq!(min_snap.cols, 1);
+    assert_eq!(min_snap.rows, 2);
+    assert_eq!(min_snap.cols, 2);
+    session
+        .write_bytes(b"printf 'abcd\\n'\n")
+        .expect("write wrapping text at minimum size");
     session.resize(4, 20).expect("restore 4x20 before exit");
 
     session.write_bytes(b"exit 0\n").expect("exit shell");

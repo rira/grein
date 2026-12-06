@@ -20,6 +20,8 @@ pub(super) struct PtyState {
 
 impl PtyState {
     pub(super) fn new(rows: u16, cols: u16) -> Self {
+        let rows = rows.max(super::MIN_PTY_ROWS);
+        let cols = cols.max(super::MIN_PTY_COLS);
         Self {
             parser: vt100::Parser::new(rows, cols, 0),
             scrollback: VecDeque::new(),
@@ -67,6 +69,8 @@ impl PtyState {
     }
 
     pub(super) fn resize(&mut self, rows: u16, cols: u16) {
+        let rows = rows.max(super::MIN_PTY_ROWS);
+        let cols = cols.max(super::MIN_PTY_COLS);
         let (old_rows, _) = self.parser.screen().size();
         if self.scroll_bottom == old_rows.saturating_sub(1) {
             self.scroll_bottom = rows.saturating_sub(1);
