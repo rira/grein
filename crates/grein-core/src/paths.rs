@@ -178,11 +178,8 @@ pub fn runtime_base_dir() -> PathBuf {
 
 #[cfg(unix)]
 fn current_effective_uid() -> u32 {
-    extern "C" {
-        fn geteuid() -> u32;
-    }
-    // SAFETY: `geteuid()` is a thread-safe POSIX call returning the effective UID (`u32` on Unix targets).
-    unsafe { geteuid() }
+    // SAFETY: `libc::geteuid()` is a thread-safe POSIX call returning the effective UID (`u32` on Unix targets).
+    unsafe { libc::geteuid() }
 }
 
 /// Ensures `dir` exists as a non-symlink directory owned by the current user with `0o700` permissions.

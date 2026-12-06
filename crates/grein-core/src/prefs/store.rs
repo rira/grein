@@ -10,7 +10,7 @@ use super::{
     SettingsPatch, SettingsSnapshot, SETTINGS_VERSION, THEME_NAMESPACE,
 };
 use crate::error::{CoreError, Result};
-use crate::paths::non_empty_trimmed;
+use crate::paths::{non_empty_trimmed, resolve_config_base_from_env};
 use crate::port::outbound::PreferenceRepository;
 use crate::profiles::{validate_profile_name, ProfileConfig, ProfileSummary, DEFAULT_PROFILE_NAME};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
@@ -35,18 +35,7 @@ pub fn resolve_prefs_db_path_from_env(
     if let Some(path) = non_empty_trimmed(config_db) {
         return Some(PathBuf::from(path));
     }
-    if let Some(xdg) = non_empty_trimmed(xdg_config_home) {
-        return Some(PathBuf::from(xdg).join("grein").join("grein.db"));
-    }
-    if let Some(home) = non_empty_trimmed(home) {
-        return Some(
-            PathBuf::from(home)
-                .join(".config")
-                .join("grein")
-                .join("grein.db"),
-        );
-    }
-    None
+    resolve_config_base_from_env(None, xdg_config_home, home).map(|dir| dir.join("grein.db"))
 }
 
 pub fn default_prefs_db_path() -> Option<PathBuf> {

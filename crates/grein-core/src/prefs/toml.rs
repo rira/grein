@@ -19,7 +19,7 @@ impl SettingsCodec for TomlSettingsCodec {
     }
 
     fn encode(&self, snapshot: &SettingsSnapshot) -> crate::Result<String> {
-        Ok(format_toml_snapshot(snapshot))
+        format_toml_snapshot(snapshot)
     }
 
     fn encode_section(
@@ -28,7 +28,7 @@ impl SettingsCodec for TomlSettingsCodec {
         entries: &BTreeMap<String, String>,
     ) -> crate::Result<String> {
         let section = normalize_section_name(section)?;
-        Ok(format_toml_single_section(section, entries))
+        format_toml_single_section(section, entries)
     }
 
     fn decode(&self, raw: &str) -> crate::Result<SettingsPatch> {
@@ -40,7 +40,7 @@ impl SettingsCodec for TomlSettingsCodec {
     }
 }
 
-pub(super) fn format_toml_snapshot(snapshot: &SettingsSnapshot) -> String {
+pub(super) fn format_toml_snapshot(snapshot: &SettingsSnapshot) -> Result<String, CoreError> {
     let mut out = format!("# grein configuration\nversion = {}\n", snapshot.version);
     for (section, entries) in &snapshot.preferences {
         if entries.is_empty() {
@@ -49,16 +49,62 @@ pub(super) fn format_toml_snapshot(snapshot: &SettingsSnapshot) -> String {
         out.push('\n');
         format_toml_section(&mut out, section, entries);
     }
-    out
+    Ok(out)
 }
 
 pub(super) fn format_toml_single_section(
     section: &str,
     entries: &BTreeMap<String, String>,
-) -> String {
+) -> Result<String, CoreError> {
     let mut out = String::new();
     format_toml_section(&mut out, section, entries);
+    Ok(out)
+}
+
+fn is_bare_toml_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn escape_toml_string(val: &str) -> String {
+    let mut out = String::with_capacity(val.len());
+    for ch in val.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04X}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
     out
+}
+
+fn format_toml_key(key: &str) -> String {
+    if is_bare_toml_key(key) {
+        key.to_string()
+    } else {
+        format!("\"{}\"", escape_toml_string(key))
+    }
+}
+
+fn format_toml_section(out: &mut String, section: &str, entries: &BTreeMap<String, String>) {
+    out.push('[');
+    out.push_str(&format_toml_key(section));
+    out.push_str("]\n");
+    for (key, value) in entries {
+        out.push_str(&format_toml_key(key));
+        out.push_str(" = \"");
+        out.push_str(&escape_toml_string(value));
+        out.push_str("\"\n");
+    }
 }
 
 pub(super) fn parse_toml_settings(raw: &str) -> Result<SettingsPatch, CoreError> {
@@ -136,52 +182,6 @@ pub(super) fn parse_toml_theme(raw: &str) -> Result<SettingsPatch, CoreError> {
     })
 }
 
-fn is_bare_toml_key(key: &str) -> bool {
-    !key.is_empty()
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-fn escape_toml_string(val: &str) -> String {
-    let mut out = String::with_capacity(val.len());
-    for ch in val.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => {
-                use std::fmt::Write;
-                let _ = write!(out, "\\u{:04X}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-fn format_toml_key(key: &str) -> String {
-    if is_bare_toml_key(key) {
-        key.to_string()
-    } else {
-        format!("\"{}\"", escape_toml_string(key))
-    }
-}
-
-fn format_toml_section(out: &mut String, section: &str, entries: &BTreeMap<String, String>) {
-    out.push('[');
-    out.push_str(&format_toml_key(section));
-    out.push_str("]\n");
-    for (key, value) in entries {
-        out.push_str(&format_toml_key(key));
-        out.push_str(" = \"");
-        out.push_str(&escape_toml_string(value));
-        out.push_str("\"\n");
-    }
-}
-
 fn ensure_no_root_scalars(
     root_entries: &BTreeMap<String, Option<String>>,
 ) -> Result<(), CoreError> {
@@ -201,378 +201,327 @@ struct ParsedToml {
     sections: BTreeMap<String, BTreeMap<String, Option<String>>>,
 }
 
-enum TomlVal {
-    Null,
-    Int(String),
-    Scalar(String),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MultilineKind {
+    Basic,
+    Literal,
 }
 
-impl TomlVal {
-    fn into_option_string(self) -> Option<String> {
-        match self {
-            TomlVal::Null => None,
-            TomlVal::Int(s) | TomlVal::Scalar(s) => Some(s),
+fn unique_sentinel(raw: &str, prefix: &str) -> String {
+    let mut candidate = format!("{prefix}__");
+    while raw.contains(&candidate) {
+        candidate.push('_');
+    }
+    candidate
+}
+
+fn consume_multiline(line: &str, mut i: usize, kind: &mut Option<MultilineKind>) -> usize {
+    let bytes = line.as_bytes();
+    while i < bytes.len() {
+        match kind {
+            Some(MultilineKind::Basic) => {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[i..].starts_with(b"\"\"\"") {
+                    i += 3;
+                    while i < bytes.len() && bytes[i] == b'"' {
+                        i += 1;
+                    }
+                    *kind = None;
+                    return i;
+                }
+            }
+            Some(MultilineKind::Literal) => {
+                if bytes[i..].starts_with(b"'''") {
+                    i += 3;
+                    while i < bytes.len() && bytes[i] == b'\'' {
+                        i += 1;
+                    }
+                    *kind = None;
+                    return i;
+                }
+            }
+            None => return i,
+        }
+        i += 1;
+    }
+    i
+}
+
+fn scan_code_until(
+    line: &str,
+    mut i: usize,
+    stop_char: Option<u8>,
+    multiline: &mut Option<MultilineKind>,
+) -> Option<usize> {
+    let bytes = line.as_bytes();
+    while i < bytes.len() {
+        if multiline.is_some() {
+            i = consume_multiline(line, i, multiline);
+            continue;
+        }
+        match bytes[i] {
+            b'#' => return if stop_char.is_none() { Some(i) } else { None },
+            c if Some(c) == stop_char => return Some(i),
+            b'"' if bytes[i..].starts_with(b"\"\"\"") => {
+                *multiline = Some(MultilineKind::Basic);
+                i = consume_multiline(line, i + 3, multiline);
+            }
+            b'\'' if bytes[i..].starts_with(b"'''") => {
+                *multiline = Some(MultilineKind::Literal);
+                i = consume_multiline(line, i + 3, multiline);
+            }
+            b'"' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(bytes.len());
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'\'' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'\'' {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
         }
     }
+    if stop_char.is_none() {
+        Some(bytes.len())
+    } else {
+        None
+    }
+}
+
+fn rewrite_assignments<F>(raw: &str, mut transform: F) -> (String, bool)
+where
+    F: FnMut(&str, &str) -> Option<String>,
+{
+    let mut out = String::with_capacity(raw.len());
+    let mut changed = false;
+    let mut multiline = None;
+
+    for chunk in raw.split_inclusive('\n') {
+        let (line, eol) = if let Some(stripped) = chunk.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else if let Some(stripped) = chunk.strip_suffix('\n') {
+            (stripped, "\n")
+        } else {
+            (chunk, "")
+        };
+
+        if multiline.is_some() {
+            let _ = consume_multiline(line, 0, &mut multiline);
+            out.push_str(chunk);
+            continue;
+        }
+
+        if let Some(eq_pos) = scan_code_until(line, 0, Some(b'='), &mut multiline) {
+            let mut rhs_multiline = None;
+            let val_end = scan_code_until(line, eq_pos + 1, None, &mut rhs_multiline)
+                .unwrap_or(line.len());
+            if rhs_multiline.is_some() {
+                multiline = rhs_multiline;
+                out.push_str(chunk);
+                continue;
+            }
+            let lhs = &line[..eq_pos];
+            let rhs_val = &line[eq_pos + 1..val_end];
+            let trimmed = rhs_val.trim();
+            if let Some(replacement) = transform(lhs.trim(), trimmed) {
+                out.push_str(&line[..eq_pos + 1]);
+                out.push(' ');
+                out.push_str(&replacement);
+                out.push_str(&line[val_end..]);
+                out.push_str(eol);
+                changed = true;
+                continue;
+            }
+        }
+
+        out.push_str(chunk);
+    }
+
+    (out, changed)
+}
+
+fn needs_raw_number_preservation(lhs: &str, val: &str) -> bool {
+    if lhs == "version" || val.is_empty() {
+        return false;
+    }
+    let first = val.as_bytes()[0];
+    if first == b'+' {
+        return true;
+    }
+    (first.is_ascii_digit() || first == b'-')
+        && !val.starts_with("0x")
+        && !val.starts_with("0o")
+        && !val.starts_with("0b")
+        && !val.contains(':')
+        && val.contains(['e', 'E'])
 }
 
 fn parse_toml_document(raw: &str) -> Result<ParsedToml, CoreError> {
     let raw = raw.trim_start_matches('\u{feff}');
-    let mut doc = ParsedToml {
-        version: None,
-        root_entries: BTreeMap::new(),
-        sections: BTreeMap::new(),
+    let null_sentinel = unique_sentinel(raw, "__GREIN_NULL_RESET");
+    let num_sentinel = unique_sentinel(raw, "__GREIN_NUM_RAW");
+
+    let (null_rewritten, _) = rewrite_assignments(raw, |_, val| {
+        (val == "null").then(|| format!("\"{null_sentinel}\""))
+    });
+    let table: toml::Table = toml::from_str(&null_rewritten)
+        .map_err(|e| CoreError::SyncError(format!("invalid settings TOML: {e}")))?;
+
+    let (num_rewritten, num_changed) = rewrite_assignments(&null_rewritten, |lhs, val| {
+        needs_raw_number_preservation(lhs, val)
+            .then(|| format!("\"{num_sentinel}{}\"", val.replace('_', "")))
+    });
+    let mut table = if num_changed {
+        toml::from_str::<toml::Table>(&num_rewritten)
+            .map_err(|e| CoreError::SyncError(format!("invalid settings TOML: {e}")))?
+    } else {
+        table
     };
-    let mut current_section: Option<String> = None;
 
-    for (idx, line) in raw.lines().enumerate() {
-        let line_no = idx + 1;
-        let pos = skip_ws(line, 0);
-        if pos >= line.len() || line.as_bytes()[pos] == b'#' {
-            continue;
+    let version = match table.remove("version") {
+        Some(toml::Value::Integer(v)) => Some(u32::try_from(v).map_err(|_| {
+            CoreError::SyncError(
+                "invalid settings 'version': expected unsigned integer".to_string(),
+            )
+        })?),
+        Some(_) => {
+            return Err(CoreError::SyncError(
+                "invalid settings 'version': expected unsigned integer".to_string(),
+            ));
         }
+        None => None,
+    };
 
-        if line.as_bytes()[pos] == b'[' {
-            let section = parse_section_header(line, pos, line_no)?;
-            if doc.root_entries.contains_key(&section) || doc.sections.contains_key(&section) {
-                return Err(CoreError::SyncError(format!(
-                    "line {line_no}: duplicate section '[{section}]'"
-                )));
+    let mut root_entries = BTreeMap::new();
+    let mut sections = BTreeMap::new();
+
+    for (key, value) in table {
+        if key.trim().is_empty() {
+            return Err(CoreError::SyncError("key cannot be empty".to_string()));
+        }
+        match value {
+            toml::Value::Table(sub) => {
+                let mut entries = BTreeMap::new();
+                flatten_section_table(
+                    &key,
+                    None,
+                    sub,
+                    &null_sentinel,
+                    &num_sentinel,
+                    &mut entries,
+                )?;
+                sections.insert(key, entries);
             }
-            doc.sections.insert(section.clone(), BTreeMap::new());
-            current_section = Some(section);
-            continue;
+            other => {
+                let scalar = value_to_option_string(
+                    "<root>",
+                    &key,
+                    other,
+                    &null_sentinel,
+                    &num_sentinel,
+                )?;
+                root_entries.insert(key, scalar);
+            }
         }
+    }
 
-        let (key, next_pos) = parse_toml_key(line, pos, line_no)?;
-        let eq_pos = skip_ws(line, next_pos);
-        if line.as_bytes().get(eq_pos) != Some(&b'=') {
+    Ok(ParsedToml {
+        version,
+        root_entries,
+        sections,
+    })
+}
+
+fn flatten_section_table(
+    section: &str,
+    prefix: Option<&str>,
+    table: toml::Table,
+    null_sentinel: &str,
+    num_sentinel: &str,
+    out: &mut BTreeMap<String, Option<String>>,
+) -> Result<(), CoreError> {
+    for (key, value) in table {
+        if key.trim().is_empty() {
             return Err(CoreError::SyncError(format!(
-                "line {line_no}: expected '=' after key '{key}'"
+                "key cannot be empty in section '[{section}]'"
             )));
         }
-        let val = parse_toml_value(line, eq_pos + 1, line_no)?;
-
-        if let Some(sec_name) = current_section.as_deref() {
-            let sec_map = doc.sections.get_mut(sec_name).ok_or_else(|| {
-                CoreError::SyncError(format!("line {line_no}: missing active section"))
-            })?;
-            if sec_map.contains_key(&key) {
-                return Err(CoreError::SyncError(format!(
-                    "line {line_no}: duplicate key '{key}' in section '[{sec_name}]'"
-                )));
-            }
-            sec_map.insert(key, val.into_option_string());
-        } else if key == "version" {
-            if doc.version.is_some() {
-                return Err(CoreError::SyncError(format!(
-                    "line {line_no}: duplicate 'version' key"
-                )));
-            }
-            match val {
-                TomlVal::Int(int_str) => {
-                    let v = int_str.parse::<u32>().map_err(|_| {
-                        CoreError::SyncError(format!(
-                            "line {line_no}: invalid settings 'version': expected unsigned integer"
-                        ))
-                    })?;
-                    doc.version = Some(v);
-                }
-                _ => {
+        let full_key = match prefix {
+            Some(p) => format!("{p}.{key}"),
+            None => key,
+        };
+        match value {
+            toml::Value::Table(sub) => {
+                if sub.is_empty() {
                     return Err(CoreError::SyncError(format!(
-                        "line {line_no}: invalid settings 'version': expected unsigned integer"
+                        "nested empty table '{section}.{full_key}' is not supported"
                     )));
                 }
+                flatten_section_table(
+                    section,
+                    Some(&full_key),
+                    sub,
+                    null_sentinel,
+                    num_sentinel,
+                    out,
+                )?;
             }
-        } else {
-            if doc.root_entries.contains_key(&key) || doc.sections.contains_key(&key) {
-                return Err(CoreError::SyncError(format!(
-                    "line {line_no}: duplicate top-level key '{key}'"
-                )));
-            }
-            doc.root_entries.insert(key, val.into_option_string());
-        }
-    }
-
-    Ok(doc)
-}
-
-fn skip_ws(s: &str, mut pos: usize) -> usize {
-    let bytes = s.as_bytes();
-    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
-        pos += 1;
-    }
-    pos
-}
-
-fn expect_eol_or_comment(s: &str, pos: usize, line_no: usize) -> Result<(), CoreError> {
-    let pos = skip_ws(s, pos);
-    if pos >= s.len() || s.as_bytes()[pos] == b'#' {
-        Ok(())
-    } else {
-        Err(CoreError::SyncError(format!(
-            "line {line_no}: unexpected trailing content '{}'",
-            &s[pos..]
-        )))
-    }
-}
-
-fn parse_unicode_escape(
-    s: &str,
-    pos: usize,
-    digits: usize,
-    line_no: usize,
-) -> Result<(char, usize), CoreError> {
-    let hex = s.get(pos..pos + digits).ok_or_else(|| {
-        CoreError::SyncError(format!(
-            "line {line_no}: incomplete unicode escape sequence"
-        ))
-    })?;
-    let code = u32::from_str_radix(hex, 16).map_err(|_| {
-        CoreError::SyncError(format!("line {line_no}: invalid unicode escape '\\u{hex}'"))
-    })?;
-    let ch = char::from_u32(code).ok_or_else(|| {
-        CoreError::SyncError(format!(
-            "line {line_no}: invalid unicode scalar value 0x{code:X}"
-        ))
-    })?;
-    Ok((ch, pos + digits))
-}
-
-fn parse_double_quoted(
-    s: &str,
-    start: usize,
-    line_no: usize,
-) -> Result<(String, usize), CoreError> {
-    let mut pos = start + 1;
-    let mut out = String::new();
-    while pos < s.len() {
-        let ch = s[pos..].chars().next().ok_or_else(|| {
-            CoreError::SyncError(format!("line {line_no}: unterminated double-quoted string"))
-        })?;
-        match ch {
-            '"' => return Ok((out, pos + 1)),
-            '\\' => {
-                pos += 1;
-                let esc = s[pos..].chars().next().ok_or_else(|| {
-                    CoreError::SyncError(format!(
-                        "line {line_no}: unterminated escape sequence in double-quoted string"
-                    ))
-                })?;
-                pos += esc.len_utf8();
-                match esc {
-                    '"' => out.push('"'),
-                    '\\' => out.push('\\'),
-                    'n' => out.push('\n'),
-                    'r' => out.push('\r'),
-                    't' => out.push('\t'),
-                    'b' => out.push('\u{0008}'),
-                    'f' => out.push('\u{000C}'),
-                    'u' => {
-                        let (uc, next) = parse_unicode_escape(s, pos, 4, line_no)?;
-                        out.push(uc);
-                        pos = next;
-                    }
-                    'U' => {
-                        let (uc, next) = parse_unicode_escape(s, pos, 8, line_no)?;
-                        out.push(uc);
-                        pos = next;
-                    }
-                    other => {
-                        return Err(CoreError::SyncError(format!(
-                            "line {line_no}: invalid TOML escape '\\{other}'"
-                        )));
-                    }
-                }
-            }
-            c if c.is_control() && c != '\t' => {
-                return Err(CoreError::SyncError(format!(
-                    "line {line_no}: unescaped control character in string"
-                )));
-            }
-            c => {
-                out.push(c);
-                pos += c.len_utf8();
+            other => {
+                let scalar = value_to_option_string(
+                    section,
+                    &full_key,
+                    other,
+                    null_sentinel,
+                    num_sentinel,
+                )?;
+                out.insert(full_key, scalar);
             }
         }
     }
-    Err(CoreError::SyncError(format!(
-        "line {line_no}: unterminated double-quoted string"
-    )))
+    Ok(())
 }
 
-fn parse_single_quoted(
-    s: &str,
-    start: usize,
-    line_no: usize,
-) -> Result<(String, usize), CoreError> {
-    let mut pos = start + 1;
-    while pos < s.len() {
-        let ch = s[pos..].chars().next().ok_or_else(|| {
-            CoreError::SyncError(format!("line {line_no}: unterminated single-quoted string"))
-        })?;
-        if ch == '\'' {
-            return Ok((s[start + 1..pos].to_string(), pos + 1));
-        }
-        if ch.is_control() && ch != '\t' {
-            return Err(CoreError::SyncError(format!(
-                "line {line_no}: unescaped control character in literal string"
-            )));
-        }
-        pos += ch.len_utf8();
-    }
-    Err(CoreError::SyncError(format!(
-        "line {line_no}: unterminated single-quoted string"
-    )))
-}
-
-fn is_bare_toml_parse_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')
-}
-
-fn parse_toml_key(s: &str, start: usize, line_no: usize) -> Result<(String, usize), CoreError> {
-    let (key, next_pos) = match s.as_bytes().get(start) {
-        Some(b'"') => parse_double_quoted(s, start, line_no)?,
-        Some(b'\'') => parse_single_quoted(s, start, line_no)?,
-        Some(_) => {
-            let mut pos = start;
-            let bytes = s.as_bytes();
-            while pos < bytes.len() && is_bare_toml_parse_byte(bytes[pos]) {
-                pos += 1;
-            }
-            if pos == start {
-                return Err(CoreError::SyncError(format!(
-                    "line {line_no}: expected key before '{}'",
-                    &s[start..]
-                )));
-            }
-            (s[start..pos].to_string(), pos)
-        }
-        None => {
-            return Err(CoreError::SyncError(format!(
-                "line {line_no}: expected key"
-            )));
-        }
-    };
-    if key.trim().is_empty() {
-        return Err(CoreError::SyncError(format!(
-            "line {line_no}: key cannot be empty"
-        )));
-    }
-    Ok((key, next_pos))
-}
-
-fn parse_section_header(s: &str, start: usize, line_no: usize) -> Result<String, CoreError> {
-    if s.as_bytes().get(start + 1) == Some(&b'[') {
-        return Err(CoreError::SyncError(format!(
-            "line {line_no}: TOML array tables '[[...]]' are not supported"
-        )));
-    }
-    let pos = skip_ws(s, start + 1);
-    if pos >= s.len() || s.as_bytes()[pos] == b']' {
-        return Err(CoreError::SyncError(format!(
-            "line {line_no}: section name cannot be empty"
-        )));
-    }
-    let (section, next_pos) = parse_toml_key(s, pos, line_no)?;
-    let close_pos = skip_ws(s, next_pos);
-    if s.as_bytes().get(close_pos) != Some(&b']') {
-        return Err(CoreError::SyncError(format!(
-            "line {line_no}: invalid or unterminated section header"
-        )));
-    }
-    expect_eol_or_comment(s, close_pos + 1, line_no)?;
-    Ok(section)
-}
-
-fn parse_toml_value(s: &str, start: usize, line_no: usize) -> Result<TomlVal, CoreError> {
-    let pos = skip_ws(s, start);
-    if pos >= s.len() || s.as_bytes()[pos] == b'#' {
-        return Err(CoreError::SyncError(format!(
-            "line {line_no}: missing value after '='"
-        )));
-    }
-    match s.as_bytes()[pos] {
-        b'"' => {
-            let (val, next) = parse_double_quoted(s, pos, line_no)?;
-            expect_eol_or_comment(s, next, line_no)?;
-            Ok(TomlVal::Scalar(val))
-        }
-        b'\'' => {
-            let (val, next) = parse_single_quoted(s, pos, line_no)?;
-            expect_eol_or_comment(s, next, line_no)?;
-            Ok(TomlVal::Scalar(val))
-        }
-        _ => {
-            let raw_end = s[pos..].find('#').map(|i| pos + i).unwrap_or(s.len());
-            let token = s[pos..raw_end].trim();
-            if token.is_empty() {
-                return Err(CoreError::SyncError(format!(
-                    "line {line_no}: missing value after '='"
-                )));
-            }
-            if token == "null" {
-                Ok(TomlVal::Null)
-            } else if token == "true" || token == "false" {
-                Ok(TomlVal::Scalar(token.to_string()))
-            } else if is_valid_toml_int(token) {
-                Ok(TomlVal::Int(token.replace('_', "")))
-            } else if is_valid_toml_float(token) {
-                Ok(TomlVal::Scalar(token.replace('_', "")))
+fn value_to_option_string(
+    section: &str,
+    key: &str,
+    value: toml::Value,
+    null_sentinel: &str,
+    num_sentinel: &str,
+) -> Result<Option<String>, CoreError> {
+    match value {
+        toml::Value::String(s) => {
+            if s == null_sentinel {
+                Ok(None)
+            } else if let Some(raw_num) = s.strip_prefix(num_sentinel) {
+                Ok(Some(raw_num.to_string()))
             } else {
-                Err(CoreError::SyncError(format!(
-                    "line {line_no}: invalid TOML value '{token}'"
-                )))
+                Ok(Some(s))
             }
         }
-    }
-}
-
-fn is_valid_digit_run(s: &str) -> bool {
-    if s.is_empty() {
-        return false;
-    }
-    let bytes = s.as_bytes();
-    if bytes[0] == b'_' || bytes[bytes.len() - 1] == b'_' {
-        return false;
-    }
-    let mut prev_underscore = false;
-    for &b in bytes {
-        if b == b'_' {
-            if prev_underscore {
-                return false;
-            }
-            prev_underscore = true;
-        } else if b.is_ascii_digit() {
-            prev_underscore = false;
-        } else {
-            return false;
+        toml::Value::Integer(i) => Ok(Some(i.to_string())),
+        toml::Value::Float(f) => Ok(Some(f.to_string())),
+        toml::Value::Boolean(b) => Ok(Some(b.to_string())),
+        toml::Value::Array(_) | toml::Value::Datetime(_) | toml::Value::Table(_) => {
+            Err(CoreError::SyncError(format!(
+                "invalid value for '{section}.{key}': arrays, datetimes, and nested tables are not supported"
+            )))
         }
-    }
-    true
-}
-
-fn is_valid_toml_int(token: &str) -> bool {
-    let body = token.strip_prefix(['+', '-']).unwrap_or(token);
-    is_valid_digit_run(body)
-}
-
-fn is_valid_toml_float(token: &str) -> bool {
-    let body = token.strip_prefix(['+', '-']).unwrap_or(token);
-    let (mantissa, exp_opt) = match body.find(['e', 'E']) {
-        Some(idx) => (&body[..idx], Some(&body[idx + 1..])),
-        None => (body, None),
-    };
-    if let Some(exp) = exp_opt {
-        let exp_digits = exp.strip_prefix(['+', '-']).unwrap_or(exp);
-        if !is_valid_digit_run(exp_digits) {
-            return false;
-        }
-    }
-    match mantissa.split_once('.') {
-        Some((int_part, frac_part)) => {
-            is_valid_digit_run(int_part) && is_valid_digit_run(frac_part)
-        }
-        None => exp_opt.is_some() && is_valid_digit_run(mantissa),
     }
 }

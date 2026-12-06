@@ -479,6 +479,7 @@ name = "grein-core"
 version = "0.12.0"
 dependencies = [
  "chrono",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

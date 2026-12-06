@@ -17,3 +17,6 @@ thiserror = ">=1.0, <=2.0"
 toml = "0.8"
 tracing = "0.1"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
