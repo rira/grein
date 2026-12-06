@@ -1,7 +1,53 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use vte::{Params, Parser, Perform};
 
 use super::wrap::{char_display_width, push_merged_span};
+
+/// Narrow outbound port for rendering ANSI-escaped lines into styled ratatui lines.
+pub trait AnsiLineRenderer: Send + Sync {
+    /// Renders a single line of ANSI output while carrying SGR style across lines.
+    fn render_ansi_line(&self, line: &str, active_style: &mut Style) -> Line<'static>;
+
+    /// Renders multi-line ANSI output into styled lines.
+    fn render_ansi_text(&self, text: &str) -> Vec<Line<'static>> {
+        let mut style = Style::default();
+        text.lines()
+            .map(|line| self.render_ansi_line(line, &mut style))
+            .collect()
+    }
+}
+
+struct VteAnsiRenderer;
+
+static DEFAULT_ANSI_RENDERER: VteAnsiRenderer = VteAnsiRenderer;
+
+/// Returns the default `AnsiLineRenderer` implementation backed by `vte`.
+pub fn default_ansi_renderer() -> &'static dyn AnsiLineRenderer {
+    &DEFAULT_ANSI_RENDERER
+}
+
+pub fn render_ansi_text(text: &str) -> Vec<Line<'static>> {
+    default_ansi_renderer().render_ansi_text(text)
+}
+
+impl AnsiLineRenderer for VteAnsiRenderer {
+    fn render_ansi_line(&self, line: &str, active_style: &mut Style) -> Line<'static> {
+        if line.trim_end_matches('\r') == "[stderr]" {
+            *active_style = Style::default();
+            return Line::from(Span::styled(
+                "[stderr]".to_string(),
+                Style::default().fg(Color::Red),
+            ));
+        }
+        let spans = parse_ansi_spans(line, active_style);
+        if spans.is_empty() {
+            Line::raw("")
+        } else {
+            Line::from(spans)
+        }
+    }
+}
 
 #[derive(Clone)]
 struct AnsiCell {
@@ -20,27 +66,115 @@ impl AnsiCell {
     }
 }
 
-pub fn render_ansi_text(text: &str) -> Vec<Line<'static>> {
-    let mut style = Style::default();
-    text.lines()
-        .map(|line| render_ansi_line(line, &mut style))
-        .collect()
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EscMode {
+    Ground,
+    Esc,
+    Csi,
+    StringSeq,
+    StringEsc,
 }
 
-pub(super) fn render_ansi_line(line: &str, style: &mut Style) -> Line<'static> {
-    if line.trim_end_matches('\r') == "[stderr]" {
-        *style = Style::default();
-        return Line::from(Span::styled(
-            "[stderr]".to_string(),
-            Style::default().fg(Color::Red),
-        ));
+struct AnsiPerform<'a> {
+    cells: Vec<AnsiCell>,
+    cursor: usize,
+    style: &'a mut Style,
+}
+
+impl Perform for AnsiPerform<'_> {
+    fn print(&mut self, ch: char) {
+        write_ansi_char(&mut self.cells, &mut self.cursor, ch, *self.style);
     }
-    let spans = parse_ansi_spans(line, style);
-    if spans.is_empty() {
-        Line::raw("")
-    } else {
-        Line::from(spans)
+
+    fn execute(&mut self, byte: u8) {
+        match byte {
+            b'\r' => self.cursor = 0,
+            b'\t' => write_ansi_char(&mut self.cells, &mut self.cursor, '\t', *self.style),
+            _ => {}
+        }
     }
+
+    fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        if ignore || !intermediates.is_empty() {
+            return;
+        }
+        match action {
+            'm' => apply_vte_sgr_params(params, self.style),
+            'K' => {
+                let mode = params
+                    .iter()
+                    .next()
+                    .and_then(|sub| sub.first().copied())
+                    .unwrap_or(0);
+                erase_in_line(&mut self.cells, self.cursor, u32::from(mode));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn parse_ansi_spans(line: &str, style: &mut Style) -> Vec<Span<'static>> {
+    let mut parser = Parser::new();
+    let mut performer = AnsiPerform {
+        cells: Vec::new(),
+        cursor: 0,
+        style,
+    };
+    let mut mode = EscMode::Ground;
+
+    for &b in line.as_bytes() {
+        match mode {
+            EscMode::Ground => {
+                if b == 0x1B {
+                    mode = EscMode::Esc;
+                }
+            }
+            EscMode::Esc => match b {
+                b'[' => mode = EscMode::Csi,
+                b']' | b'P' | b'X' | b'^' | b'_' => mode = EscMode::StringSeq,
+                0x20..=0x2F => {}
+                0x80.. => {
+                    parser = Parser::new();
+                    mode = EscMode::Ground;
+                }
+                _ => mode = EscMode::Ground,
+            },
+            EscMode::Csi => match b {
+                0x40..=0x7E | 0x18 | 0x1A => mode = EscMode::Ground,
+                0x1B => mode = EscMode::Esc,
+                0x80.. => {
+                    parser = Parser::new();
+                    mode = EscMode::Ground;
+                }
+                _ => {}
+            },
+            EscMode::StringSeq => match b {
+                0x07 => mode = EscMode::Ground,
+                0x1B => mode = EscMode::StringEsc,
+                _ => {}
+            },
+            EscMode::StringEsc => match b {
+                b'\\' => mode = EscMode::Ground,
+                b'[' => mode = EscMode::Csi,
+                0x1B => {}
+                _ => mode = EscMode::Ground,
+            },
+        }
+        parser.advance(&mut performer, b);
+    }
+
+    let mut spans = Vec::new();
+    let mut buf = [0u8; 4];
+    for cell in performer.cells {
+        if let Some(ch) = cell.ch {
+            let s = ch.encode_utf8(&mut buf);
+            push_merged_span(&mut spans, s, cell.style);
+            if !cell.combining.is_empty() {
+                push_merged_span(&mut spans, &cell.combining, cell.style);
+            }
+        }
+    }
+    spans
 }
 
 fn write_ansi_char(cells: &mut Vec<AnsiCell>, cursor: &mut usize, ch: char, style: Style) {
@@ -97,12 +231,6 @@ fn write_ansi_char(cells: &mut Vec<AnsiCell>, cursor: &mut usize, ch: char, styl
     *cursor += cw;
 }
 
-fn write_ansi_slice(cells: &mut Vec<AnsiCell>, cursor: &mut usize, text: &str, style: Style) {
-    for ch in text.chars() {
-        write_ansi_char(cells, cursor, ch, style);
-    }
-}
-
 fn erase_in_line(cells: &mut Vec<AnsiCell>, cursor: usize, mode: u32) {
     match mode {
         0 => {
@@ -127,128 +255,6 @@ fn erase_in_line(cells: &mut Vec<AnsiCell>, cursor: usize, mode: u32) {
         2 => cells.clear(),
         _ => {}
     }
-}
-
-fn parse_ansi_spans(line: &str, style: &mut Style) -> Vec<Span<'static>> {
-    let bytes = line.as_bytes();
-    let mut cells: Vec<AnsiCell> = Vec::new();
-    let mut cursor = 0usize;
-    let mut plain_start = 0usize;
-    let mut i = 0usize;
-
-    while i < bytes.len() {
-        match bytes[i] {
-            0x1B => {
-                write_ansi_slice(&mut cells, &mut cursor, &line[plain_start..i], *style);
-                i = consume_escape_sequence(line, bytes, i, &mut cells, cursor, style);
-                plain_start = i;
-            }
-            b'\r' => {
-                write_ansi_slice(&mut cells, &mut cursor, &line[plain_start..i], *style);
-                cursor = 0;
-                i += 1;
-                plain_start = i;
-            }
-            _ => {
-                i += 1;
-            }
-        }
-    }
-
-    write_ansi_slice(&mut cells, &mut cursor, &line[plain_start..], *style);
-
-    let mut spans = Vec::new();
-    let mut buf = [0u8; 4];
-    for cell in cells {
-        if let Some(ch) = cell.ch {
-            let s = ch.encode_utf8(&mut buf);
-            push_merged_span(&mut spans, s, cell.style);
-            if !cell.combining.is_empty() {
-                push_merged_span(&mut spans, &cell.combining, cell.style);
-            }
-        }
-    }
-    spans
-}
-
-fn consume_escape_sequence(
-    line: &str,
-    bytes: &[u8],
-    esc_idx: usize,
-    cells: &mut Vec<AnsiCell>,
-    cursor: usize,
-    style: &mut Style,
-) -> usize {
-    let Some(&next) = bytes.get(esc_idx + 1) else {
-        return bytes.len();
-    };
-
-    match next {
-        b'[' => {
-            let mut j = esc_idx + 2;
-            while j < bytes.len() && (0x20..=0x3F).contains(&bytes[j]) {
-                j += 1;
-            }
-            if j >= bytes.len() {
-                return bytes.len();
-            }
-            let final_byte = bytes[j];
-            if (0x40..=0x7E).contains(&final_byte) {
-                let params = &line[esc_idx + 2..j];
-                if final_byte == b'm' {
-                    if params
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || b == b';' || b == b':')
-                    {
-                        apply_sgr_params(params, style);
-                    }
-                } else if final_byte == b'K' {
-                    if let Some(mode) = parse_sgr_u32(params) {
-                        erase_in_line(cells, cursor, mode);
-                    }
-                }
-                j + 1
-            } else {
-                j
-            }
-        }
-        b']' => {
-            let mut j = esc_idx + 2;
-            while j < bytes.len() {
-                if bytes[j] == 0x07 {
-                    return j + 1;
-                }
-                if bytes[j] == 0x1B && bytes.get(j + 1) == Some(&b'\\') {
-                    return j + 2;
-                }
-                j += 1;
-            }
-            bytes.len()
-        }
-        b'(' | b')' | b'*' | b'+' => {
-            if esc_idx + 2 < bytes.len() && bytes[esc_idx + 2].is_ascii() {
-                esc_idx + 3
-            } else if esc_idx + 2 < bytes.len() {
-                esc_idx + 2
-            } else {
-                bytes.len()
-            }
-        }
-        b if (0x20..=0x7E).contains(&b) => esc_idx + 2,
-        _ => esc_idx + 1,
-    }
-}
-
-fn parse_sgr_u32(tok: &str) -> Option<u32> {
-    if tok.is_empty() {
-        Some(0)
-    } else {
-        tok.parse::<u32>().ok()
-    }
-}
-
-fn parse_sgr_u8(tok: &str) -> Option<u8> {
-    tok.parse::<u32>().ok().and_then(|v| u8::try_from(v).ok())
 }
 
 fn set_fg_or_bg(style: &mut Style, color: Color, is_fg: bool) {
@@ -285,56 +291,30 @@ fn ansi_bright_color(idx: u8) -> Color {
     }
 }
 
-fn apply_extended_color(rest: &[&str], style: &mut Style, is_fg: bool) -> usize {
-    let Some(mode) = rest.first().and_then(|t| parse_sgr_u32(t)) else {
-        return 0;
-    };
-    match mode {
-        5 => {
-            if let Some(idx) = rest.get(1).and_then(|t| parse_sgr_u8(t)) {
-                set_fg_or_bg(style, Color::Indexed(idx), is_fg);
-            }
-            rest.len().min(2)
-        }
-        2 => {
-            if let (Some(r), Some(g), Some(b)) = (
-                rest.get(1).and_then(|t| parse_sgr_u8(t)),
-                rest.get(2).and_then(|t| parse_sgr_u8(t)),
-                rest.get(3).and_then(|t| parse_sgr_u8(t)),
-            ) {
-                set_fg_or_bg(style, Color::Rgb(r, g, b), is_fg);
-            }
-            rest.len().min(4)
-        }
-        _ => 0,
-    }
-}
-
-fn apply_colon_sgr(tok: &str, style: &mut Style) {
-    let parts: Vec<&str> = tok.split(':').collect();
-    let Some(head) = parts.first().and_then(|t| parse_sgr_u32(t)) else {
+fn apply_colon_sgr(sub: &[u16], style: &mut Style) {
+    let Some(&head) = sub.first() else {
         return;
     };
     match head {
-        4 => match parts.get(1).and_then(|t| parse_sgr_u32(t)) {
+        4 => match sub.get(1).copied() {
             Some(0) => *style = style.remove_modifier(Modifier::UNDERLINED),
             Some(1..=5) => *style = style.add_modifier(Modifier::UNDERLINED),
             _ => {}
         },
         38 | 48 => {
             let is_fg = head == 38;
-            match parts.get(1).and_then(|t| parse_sgr_u32(t)) {
+            match sub.get(1).copied() {
                 Some(5) => {
-                    if let Some(idx) = parts.get(2).and_then(|t| parse_sgr_u8(t)) {
+                    if let Some(idx) = sub.get(2).and_then(|&v| u8::try_from(v).ok()) {
                         set_fg_or_bg(style, Color::Indexed(idx), is_fg);
                     }
                 }
                 Some(2) => {
-                    let rgb_start = if parts.len() >= 6 { 3 } else { 2 };
+                    let rgb_start = if sub.len() >= 6 { 3 } else { 2 };
                     if let (Some(r), Some(g), Some(b)) = (
-                        parts.get(rgb_start).and_then(|t| parse_sgr_u8(t)),
-                        parts.get(rgb_start + 1).and_then(|t| parse_sgr_u8(t)),
-                        parts.get(rgb_start + 2).and_then(|t| parse_sgr_u8(t)),
+                        sub.get(rgb_start).and_then(|&v| u8::try_from(v).ok()),
+                        sub.get(rgb_start + 1).and_then(|&v| u8::try_from(v).ok()),
+                        sub.get(rgb_start + 2).and_then(|&v| u8::try_from(v).ok()),
                     ) {
                         set_fg_or_bg(style, Color::Rgb(r, g, b), is_fg);
                     }
@@ -346,52 +326,86 @@ fn apply_colon_sgr(tok: &str, style: &mut Style) {
     }
 }
 
-fn apply_sgr_params(params: &str, style: &mut Style) {
-    if params.is_empty() {
+fn apply_extended_color(tokens: &[&[u16]], idx: &mut usize, style: &mut Style, is_fg: bool) {
+    let Some(mode) = tokens.get(*idx + 1).and_then(|s| s.first().copied()) else {
+        return;
+    };
+    match mode {
+        5 => {
+            if let Some(val) = tokens
+                .get(*idx + 2)
+                .and_then(|s| s.first().copied())
+                .and_then(|v| u8::try_from(v).ok())
+            {
+                set_fg_or_bg(style, Color::Indexed(val), is_fg);
+            }
+            *idx += (tokens.len() - *idx - 1).min(2);
+        }
+        2 => {
+            if let (Some(r), Some(g), Some(b)) = (
+                tokens
+                    .get(*idx + 2)
+                    .and_then(|s| s.first().copied())
+                    .and_then(|v| u8::try_from(v).ok()),
+                tokens
+                    .get(*idx + 3)
+                    .and_then(|s| s.first().copied())
+                    .and_then(|v| u8::try_from(v).ok()),
+                tokens
+                    .get(*idx + 4)
+                    .and_then(|s| s.first().copied())
+                    .and_then(|v| u8::try_from(v).ok()),
+            ) {
+                set_fg_or_bg(style, Color::Rgb(r, g, b), is_fg);
+            }
+            *idx += (tokens.len() - *idx - 1).min(4);
+        }
+        _ => {}
+    }
+}
+
+fn apply_vte_sgr_params(params: &Params, style: &mut Style) {
+    let tokens: Vec<&[u16]> = params.iter().collect();
+    if tokens.is_empty() {
         *style = Style::default();
         return;
     }
 
-    let tokens: Vec<&str> = params.split(';').collect();
     let mut idx = 0usize;
     while idx < tokens.len() {
-        let tok = tokens[idx];
-        if tok.contains(':') {
-            apply_colon_sgr(tok, style);
+        let sub = tokens[idx];
+        if sub.len() > 1 {
+            apply_colon_sgr(sub, style);
             idx += 1;
             continue;
         }
-        match parse_sgr_u32(tok) {
-            Some(0) => *style = Style::default(),
-            Some(1) => *style = style.add_modifier(Modifier::BOLD),
-            Some(2) => *style = style.add_modifier(Modifier::DIM),
-            Some(3) => *style = style.add_modifier(Modifier::ITALIC),
-            Some(4) => *style = style.add_modifier(Modifier::UNDERLINED),
-            Some(7) => *style = style.add_modifier(Modifier::REVERSED),
-            Some(22) => *style = style.remove_modifier(Modifier::BOLD | Modifier::DIM),
-            Some(23) => *style = style.remove_modifier(Modifier::ITALIC),
-            Some(24) => *style = style.remove_modifier(Modifier::UNDERLINED),
-            Some(27) => *style = style.remove_modifier(Modifier::REVERSED),
-            Some(c @ 30..=37) => {
+        match sub.first().copied().unwrap_or(0) {
+            0 => *style = Style::default(),
+            1 => *style = style.add_modifier(Modifier::BOLD),
+            2 => *style = style.add_modifier(Modifier::DIM),
+            3 => *style = style.add_modifier(Modifier::ITALIC),
+            4 => *style = style.add_modifier(Modifier::UNDERLINED),
+            7 => *style = style.add_modifier(Modifier::REVERSED),
+            22 => *style = style.remove_modifier(Modifier::BOLD | Modifier::DIM),
+            23 => *style = style.remove_modifier(Modifier::ITALIC),
+            24 => *style = style.remove_modifier(Modifier::UNDERLINED),
+            27 => *style = style.remove_modifier(Modifier::REVERSED),
+            c @ 30..=37 => {
                 *style = style.fg(ansi_standard_color((c - 30) as u8));
             }
-            Some(39) => style.fg = None,
-            Some(c @ 90..=97) => {
+            39 => style.fg = None,
+            c @ 90..=97 => {
                 *style = style.fg(ansi_bright_color((c - 90) as u8));
             }
-            Some(c @ 40..=47) => {
+            c @ 40..=47 => {
                 *style = style.bg(ansi_standard_color((c - 40) as u8));
             }
-            Some(49) => style.bg = None,
-            Some(c @ 100..=107) => {
+            49 => style.bg = None,
+            c @ 100..=107 => {
                 *style = style.bg(ansi_bright_color((c - 100) as u8));
             }
-            Some(38) => {
-                idx += apply_extended_color(&tokens[idx + 1..], style, true);
-            }
-            Some(48) => {
-                idx += apply_extended_color(&tokens[idx + 1..], style, false);
-            }
+            38 => apply_extended_color(&tokens, &mut idx, style, true),
+            48 => apply_extended_color(&tokens, &mut idx, style, false),
             _ => {}
         }
         idx += 1;
@@ -432,5 +446,19 @@ mod tests {
         assert_eq!(line_text(&lines[6]), "[stderr]");
         assert_eq!(lines[6].spans[0].style.fg, Some(Color::Red));
         assert_eq!(line_text(&lines[7]), "XYa");
+    }
+
+    #[test]
+    fn test_ansi_line_renderer_trait_contract_and_colon_sgr() {
+        let renderer: &dyn AnsiLineRenderer = default_ansi_renderer();
+        let mut style = Style::default();
+        let line = renderer.render_ansi_line(
+            "\x1b[38:2::12:34:56;4:3mrgb_ul\x1b[0m\r\x1b[33mhi\x1b[0m",
+            &mut style,
+        );
+        assert_eq!(line_text(&line), "hib_ul");
+        assert_eq!(line.spans[0].style.fg, Some(Color::Yellow));
+        assert_eq!(line.spans[1].style.fg, Some(Color::Rgb(12, 34, 56)));
+        assert!(line.spans[1].style.add_modifier.contains(Modifier::UNDERLINED));
     }
 }

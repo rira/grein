@@ -1,7 +1,8 @@
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
-use super::wrap::{push_merged_char, push_merged_span};
+use super::wrap::push_merged_span;
 
 pub fn parse_inline_spans(text: &str) -> Vec<Span<'static>> {
     parse_inline_spans_with_theme_and_arrow(
@@ -20,16 +21,292 @@ pub(crate) fn parse_inline_spans_with_theme_and_arrow(
     link_color: Color,
     arrow_color: Option<Color>,
 ) -> Vec<Span<'static>> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+
+    let trimmed_len = text.trim_end_matches([' ', '\t']).len();
+    let core = &text[..trimmed_len];
+    let trail = &text[trimmed_len..];
+
     let mut out = Vec::new();
-    parse_inline_into(
-        text,
-        base,
-        inline_code_color,
-        link_color,
-        arrow_color,
-        &mut out,
-    );
+    if !core.is_empty() {
+        parse_core_inline_with_pulldown(
+            core,
+            base,
+            inline_code_color,
+            link_color,
+            arrow_color,
+            &mut out,
+        );
+    }
+    if !trail.is_empty() {
+        push_merged_span(&mut out, trail, base);
+    }
     out
+}
+
+struct StyleFrame {
+    style: Style,
+    kind: FrameKind,
+}
+
+enum FrameKind {
+    Style,
+    Strong { active: bool },
+    Strikethrough { active: bool },
+    Link {
+        range_start: usize,
+        range_end: usize,
+        dest_empty: bool,
+        outer_style: Style,
+        outer_spans: Vec<Span<'static>>,
+    },
+    Image {
+        outer_spans: Vec<Span<'static>>,
+        alt: String,
+    },
+}
+
+fn parse_core_inline_with_pulldown(
+    core: &str,
+    base: Style,
+    inline_code_color: Color,
+    link_color: Color,
+    arrow_color: Option<Color>,
+    out: &mut Vec<Span<'static>>,
+) {
+    let wrapped = format!("x {core}");
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+
+    let mut frames: Vec<StyleFrame> = vec![StyleFrame {
+        style: base,
+        kind: FrameKind::Style,
+    }];
+    let mut active_spans: Vec<Span<'static>> = Vec::new();
+    let mut pending_text = String::new();
+    let mut stripped_sentinel = false;
+
+    let flush_text = |pending: &mut String,
+                      style: Style,
+                      frames: &mut [StyleFrame],
+                      spans: &mut Vec<Span<'static>>| {
+        if pending.is_empty() {
+            return;
+        }
+        if let Some(StyleFrame {
+            kind: FrameKind::Image { alt, .. },
+            ..
+        }) = frames.last_mut()
+        {
+            alt.push_str(pending);
+            pending.clear();
+            return;
+        }
+        emit_text_with_arrows(pending, style, arrow_color, spans);
+        pending.clear();
+    };
+
+    for (event, range) in Parser::new_ext(&wrapped, options).into_offset_iter() {
+        let cur_style = frames.last().map_or(base, |f| f.style);
+        match event {
+            Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => {}
+            Event::Start(Tag::Strong) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                let is_underscore = wrapped
+                    .get(range.start..)
+                    .is_some_and(|s| s.starts_with("__"));
+                if is_underscore {
+                    pending_text.push_str("__");
+                    frames.push(StyleFrame {
+                        style: cur_style,
+                        kind: FrameKind::Strong { active: false },
+                    });
+                } else {
+                    frames.push(StyleFrame {
+                        style: cur_style.add_modifier(Modifier::BOLD),
+                        kind: FrameKind::Strong { active: true },
+                    });
+                }
+            }
+            Event::End(TagEnd::Strong) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                if frames.len() > 1 {
+                    if let Some(StyleFrame {
+                        kind: FrameKind::Strong { active: false },
+                        ..
+                    }) = frames.pop()
+                    {
+                        pending_text.push_str("__");
+                    }
+                }
+            }
+            Event::Start(Tag::Emphasis) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                frames.push(StyleFrame {
+                    style: cur_style.add_modifier(Modifier::ITALIC),
+                    kind: FrameKind::Style,
+                });
+            }
+            Event::End(TagEnd::Emphasis) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                if frames.len() > 1 {
+                    frames.pop();
+                }
+            }
+            Event::Start(Tag::Strikethrough) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                let is_double = wrapped
+                    .get(range.start..)
+                    .is_some_and(|s| s.starts_with("~~"));
+                if is_double {
+                    frames.push(StyleFrame {
+                        style: cur_style.add_modifier(Modifier::CROSSED_OUT),
+                        kind: FrameKind::Strikethrough { active: true },
+                    });
+                } else {
+                    pending_text.push('~');
+                    frames.push(StyleFrame {
+                        style: cur_style,
+                        kind: FrameKind::Strikethrough { active: false },
+                    });
+                }
+            }
+            Event::End(TagEnd::Strikethrough) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                if frames.len() > 1 {
+                    if let Some(StyleFrame {
+                        kind: FrameKind::Strikethrough { active: false },
+                        ..
+                    }) = frames.pop()
+                    {
+                        pending_text.push('~');
+                    }
+                }
+            }
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                let link_style = cur_style.fg(link_color).add_modifier(Modifier::UNDERLINED);
+                let outer_spans = std::mem::take(&mut active_spans);
+                frames.push(StyleFrame {
+                    style: link_style,
+                    kind: FrameKind::Link {
+                        range_start: range.start,
+                        range_end: range.end,
+                        dest_empty: dest_url.is_empty(),
+                        outer_style: cur_style,
+                        outer_spans,
+                    },
+                });
+            }
+            Event::End(TagEnd::Link) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                if frames.len() > 1 {
+                    if let Some(StyleFrame {
+                        kind:
+                            FrameKind::Link {
+                                range_start,
+                                range_end,
+                                dest_empty,
+                                outer_style,
+                                mut outer_spans,
+                            },
+                        ..
+                    }) = frames.pop()
+                    {
+                        let link_spans = std::mem::take(&mut active_spans);
+                        if dest_empty || link_spans.is_empty() {
+                            if let Some(raw) = wrapped.get(range_start..range_end) {
+                                emit_text_with_arrows(raw, outer_style, arrow_color, &mut outer_spans);
+                            }
+                        } else {
+                            for sp in link_spans {
+                                push_merged_span(&mut outer_spans, sp.content.as_ref(), sp.style);
+                            }
+                        }
+                        active_spans = outer_spans;
+                    }
+                }
+            }
+            Event::Start(Tag::Image { .. }) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                let outer_spans = std::mem::take(&mut active_spans);
+                frames.push(StyleFrame {
+                    style: cur_style,
+                    kind: FrameKind::Image {
+                        outer_spans,
+                        alt: String::new(),
+                    },
+                });
+            }
+            Event::End(TagEnd::Image) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                if frames.len() > 1 {
+                    if let Some(StyleFrame {
+                        style: img_style,
+                        kind: FrameKind::Image { mut outer_spans, alt },
+                    }) = frames.pop()
+                    {
+                        let trimmed = alt.trim();
+                        let label = if trimmed.is_empty() {
+                            "[img]".to_string()
+                        } else {
+                            format!("[img: {trimmed}]")
+                        };
+                        push_merged_span(&mut outer_spans, &label, img_style);
+                        active_spans = outer_spans;
+                    }
+                }
+            }
+            Event::Code(code) => {
+                flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
+                if let Some(StyleFrame {
+                    kind: FrameKind::Image { alt, .. },
+                    ..
+                }) = frames.last_mut()
+                {
+                    alt.push_str(code.as_ref());
+                } else {
+                    push_merged_span(
+                        &mut active_spans,
+                        code.as_ref(),
+                        cur_style.fg(inline_code_color),
+                    );
+                }
+            }
+            Event::Text(txt) => {
+                let mut slice = txt.as_ref();
+                if !stripped_sentinel {
+                    stripped_sentinel = true;
+                    slice = slice.strip_prefix("x ").unwrap_or(slice);
+                }
+                pending_text.push_str(slice);
+            }
+            Event::InlineHtml(html) | Event::Html(html) => {
+                pending_text.push_str(html.as_ref());
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                pending_text.push('\n');
+            }
+            _ => {
+                if let Some(raw) = wrapped.get(range) {
+                    let mut slice = raw;
+                    if !stripped_sentinel {
+                        stripped_sentinel = true;
+                        slice = slice.strip_prefix("x ").unwrap_or(slice);
+                    }
+                    pending_text.push_str(slice);
+                }
+            }
+        }
+    }
+
+    let tail_style = frames.last().map_or(base, |f| f.style);
+    flush_text(&mut pending_text, tail_style, &mut frames, &mut active_spans);
+    for sp in active_spans {
+        push_merged_span(out, sp.content.as_ref(), sp.style);
+    }
 }
 
 fn match_directional_arrow(text: &str, i: usize, ch: char) -> Option<&'static str> {
@@ -54,222 +331,29 @@ fn match_directional_arrow(text: &str, i: usize, ch: char) -> Option<&'static st
     }
 }
 
-fn parse_inline_into(
+fn emit_text_with_arrows(
     text: &str,
     base: Style,
-    inline_code_color: Color,
-    link_color: Color,
     arrow_color: Option<Color>,
     out: &mut Vec<Span<'static>>,
 ) {
+    let Some(ac) = arrow_color else {
+        push_merged_span(out, text, base);
+        return;
+    };
     let mut plain_start = 0usize;
     let mut i = 0usize;
-
     while i < text.len() {
         let ch = text[i..].chars().next().unwrap();
-        let next_i = i + ch.len_utf8();
-
-        match ch {
-            '\\' => {
-                if let Some(escaped) = text[next_i..].chars().next() {
-                    if matches!(escaped, '*' | '_' | '`' | '\\' | '|' | '~' | '[' | ']') {
-                        push_merged_span(out, &text[plain_start..i], base);
-                        push_merged_char(out, escaped, base);
-                        i = next_i + escaped.len_utf8();
-                        plain_start = i;
-                        continue;
-                    }
-                }
-                i = next_i;
-            }
-            '`' => {
-                if let Some((open_len, close_start, next_pos)) =
-                    find_closing_backtick_run(text, i)
-                {
-                    let raw = &text[i + open_len..close_start];
-                    let code = if raw.len() >= 2
-                        && raw.starts_with(' ')
-                        && raw.ends_with(' ')
-                        && raw.bytes().any(|b| b != b' ')
-                    {
-                        &raw[1..raw.len() - 1]
-                    } else {
-                        raw
-                    };
-                    if !code.is_empty() {
-                        push_merged_span(out, &text[plain_start..i], base);
-                        push_merged_span(out, code, base.fg(inline_code_color));
-                        i = next_pos;
-                        plain_start = i;
-                        continue;
-                    }
-                }
-                let run = text[i..].bytes().take_while(|&b| b == b'`').count();
-                i += run;
-            }
-            '!' => {
-                if text[next_i..].starts_with('[') {
-                    if let Some((label_end, next_pos)) = parse_markdown_link(text, next_i, true) {
-                        push_merged_span(out, &text[plain_start..i], base);
-                        let alt = text[next_i + 1..label_end].trim();
-                        if alt.is_empty() {
-                            push_merged_span(out, "[img]", base);
-                        } else {
-                            push_merged_span(out, &format!("[img: {alt}]"), base);
-                        }
-                        i = next_pos;
-                        plain_start = i;
-                        continue;
-                    }
-                }
-                i = next_i;
-            }
-            '[' => {
-                if let Some((label_end, next_pos)) = parse_markdown_link(text, i, false) {
-                    push_merged_span(out, &text[plain_start..i], base);
-                    let link_style = base.fg(link_color).add_modifier(Modifier::UNDERLINED);
-                    parse_inline_into(
-                        &text[i + 1..label_end],
-                        link_style,
-                        inline_code_color,
-                        link_color,
-                        arrow_color,
-                        out,
-                    );
-                    i = next_pos;
-                    plain_start = i;
-                    continue;
-                }
-                i = next_i;
-            }
-            '*' => {
-                if text[i..].starts_with("***") {
-                    let rest = &text[i + 3..];
-                    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-                        if let Some(rel_end) = find_closing_star_run(rest, 3) {
-                            push_merged_span(out, &text[plain_start..i], base);
-                            parse_inline_into(
-                                &rest[..rel_end],
-                                base.add_modifier(Modifier::BOLD | Modifier::ITALIC),
-                                inline_code_color,
-                                link_color,
-                                arrow_color,
-                                out,
-                            );
-                            i = i + 3 + rel_end + 3;
-                            plain_start = i;
-                            continue;
-                        }
-                    }
-                }
-
-                if text[i..].starts_with("**") {
-                    let rest = &text[i + 2..];
-                    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-                        if let Some(rel_end) = find_closing_star_run(rest, 2) {
-                            push_merged_span(out, &text[plain_start..i], base);
-                            parse_inline_into(
-                                &rest[..rel_end],
-                                base.add_modifier(Modifier::BOLD),
-                                inline_code_color,
-                                link_color,
-                                arrow_color,
-                                out,
-                            );
-                            i = i + 2 + rel_end + 2;
-                            plain_start = i;
-                            continue;
-                        }
-                    }
-                    let star_run = text[i..].bytes().take_while(|&b| b == b'*').count();
-                    i += star_run;
-                    continue;
-                }
-
-                let rest = &text[next_i..];
-                if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-                    if let Some(rel_end) = find_closing_single_star(rest) {
-                        push_merged_span(out, &text[plain_start..i], base);
-                        parse_inline_into(
-                            &rest[..rel_end],
-                            base.add_modifier(Modifier::ITALIC),
-                            inline_code_color,
-                            link_color,
-                            arrow_color,
-                            out,
-                        );
-                        i = next_i + rel_end + 1;
-                        plain_start = i;
-                        continue;
-                    }
-                }
-                i = next_i;
-            }
-            '_' => {
-                let prev_char = text[..i].chars().next_back();
-                let valid_prev = prev_char.is_none_or(|c| !c.is_alphanumeric() && c != '_');
-                let next_char = text[next_i..].chars().next();
-                let valid_next = next_char.is_some_and(|c| !c.is_whitespace() && c != '_');
-
-                if valid_prev && valid_next {
-                    let rest = &text[next_i..];
-                    if let Some(rel_end) = find_closing_underscore(rest) {
-                        push_merged_span(out, &text[plain_start..i], base);
-                        parse_inline_into(
-                            &rest[..rel_end],
-                            base.add_modifier(Modifier::ITALIC),
-                            inline_code_color,
-                            link_color,
-                            arrow_color,
-                            out,
-                        );
-                        i = next_i + rel_end + 1;
-                        plain_start = i;
-                        continue;
-                    }
-                }
-                i = next_i;
-            }
-            '~' => {
-                if text[i..].starts_with("~~") {
-                    let rest = &text[i + 2..];
-                    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-                        if let Some(rel_end) = find_closing_tilde_run(rest) {
-                            push_merged_span(out, &text[plain_start..i], base);
-                            parse_inline_into(
-                                &rest[..rel_end],
-                                base.add_modifier(Modifier::CROSSED_OUT),
-                                inline_code_color,
-                                link_color,
-                                arrow_color,
-                                out,
-                            );
-                            i = i + 2 + rel_end + 2;
-                            plain_start = i;
-                            continue;
-                        }
-                    }
-                    let tilde_run = text[i..].bytes().take_while(|&b| b == b'~').count();
-                    i += tilde_run;
-                    continue;
-                }
-                i = next_i;
-            }
-            _ => {
-                if let Some(ac) = arrow_color {
-                    if let Some(arrow) = match_directional_arrow(text, i, ch) {
-                        push_merged_span(out, &text[plain_start..i], base);
-                        push_merged_span(out, arrow, base.fg(ac));
-                        i += arrow.len();
-                        plain_start = i;
-                        continue;
-                    }
-                }
-                i = next_i;
-            }
+        if let Some(arrow) = match_directional_arrow(text, i, ch) {
+            push_merged_span(out, &text[plain_start..i], base);
+            push_merged_span(out, arrow, base.fg(ac));
+            i += arrow.len();
+            plain_start = i;
+        } else {
+            i += ch.len_utf8();
         }
     }
-
     push_merged_span(out, &text[plain_start..], base);
 }
 
@@ -470,32 +554,6 @@ pub(crate) fn find_closing_single_star(rest: &str) -> Option<usize> {
                 }
             }
             i += run;
-        } else {
-            i += ch.len_utf8();
-        }
-    }
-    None
-}
-
-fn find_closing_underscore(rest: &str) -> Option<usize> {
-    let mut i = 0usize;
-    while i < rest.len() {
-        let ch = rest[i..].chars().next().unwrap();
-        if let Some(next_i) = skip_escaped_or_backtick(rest, i, ch) {
-            i = next_i;
-            continue;
-        }
-        if ch == '_' {
-            if i > 0 {
-                let before = rest[..i].chars().next_back();
-                let after = rest[i + 1..].chars().next();
-                let valid_before = before.is_some_and(|c| !c.is_whitespace() && c != '_');
-                let valid_after = after.is_none_or(|c| !c.is_alphanumeric() && c != '_');
-                if valid_before && valid_after {
-                    return Some(i);
-                }
-            }
-            i += 1;
         } else {
             i += ch.len_utf8();
         }

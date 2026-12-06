@@ -1,5 +1,6 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[allow(unused_imports)]
 pub use super::table_meta::{TableCellMeta, TableRowMeta};
@@ -87,24 +88,11 @@ fn begin_continuation_row(
 }
 
 pub(crate) fn char_display_width(ch: char) -> usize {
-    if ch.is_ascii() {
-        if ch.is_control() {
-            0
-        } else {
-            1
-        }
-    } else {
-        let mut buf = [0u8; 4];
-        Span::raw(&*ch.encode_utf8(&mut buf)).width()
-    }
+    ch.width().unwrap_or(0)
 }
 
-fn str_display_width(s: &str) -> usize {
-    if s.is_ascii() {
-        s.bytes().filter(|b| !b.is_ascii_control()).count()
-    } else {
-        Span::raw(s).width()
-    }
+pub(super) fn str_display_width(s: &str) -> usize {
+    s.width()
 }
 
 pub(super) fn spans_display_width(spans: &[Span<'_>]) -> usize {

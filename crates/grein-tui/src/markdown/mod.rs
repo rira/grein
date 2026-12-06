@@ -1,10 +1,11 @@
 mod ansi;
 mod inline;
+mod parser;
 mod table;
 mod table_meta;
 mod wrap;
 
-pub use ansi::render_ansi_text;
+pub use ansi::{default_ansi_renderer, render_ansi_text, AnsiLineRenderer};
 pub use inline::parse_inline_spans;
 pub use table_meta::{TableCellMeta, TableRowMeta};
 pub(crate) use wrap::char_display_width;
@@ -14,16 +15,49 @@ pub use wrap::{
     LineMeta, WrappableLine,
 };
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
+use crate::syntax::{default_highlighter, CodeSyntaxHighlighter};
 use crate::theme::{ThemePalette, ThemePreset};
-use ansi::render_ansi_line;
 pub(crate) use inline::{
     find_closing_backtick_run, find_closing_single_star, find_closing_star_run,
-    find_closing_tilde_run, parse_inline_spans_with_theme_and_arrow,
+    find_closing_tilde_run,
 };
-use table::{render_table, try_parse_table};
+use parser::PulldownMarkdownParser;
+
+/// Narrow outbound port for parsing and rendering markdown documents and inline spans.
+pub trait MarkdownDocumentParser: Send + Sync {
+    /// Renders a markdown document into tagged, wrappable terminal lines.
+    #[allow(clippy::too_many_arguments)]
+    fn render_document(
+        &self,
+        markdown: &str,
+        max_width: Option<usize>,
+        theme: &ThemePalette,
+        base_style: Style,
+        allow_role_markers: bool,
+        highlighter: &dyn CodeSyntaxHighlighter,
+        ansi_renderer: &dyn AnsiLineRenderer,
+    ) -> Vec<WrappableLine>;
+
+    /// Parses inline markdown formatting into styled spans.
+    fn parse_inline_spans(
+        &self,
+        text: &str,
+        base: Style,
+        inline_code_color: Color,
+        link_color: Color,
+        arrow_color: Option<Color>,
+    ) -> Vec<Span<'static>>;
+}
+
+static DEFAULT_MARKDOWN_PARSER: PulldownMarkdownParser = PulldownMarkdownParser;
+
+/// Returns the default `MarkdownDocumentParser` implementation backed by `pulldown-cmark`.
+pub fn default_markdown_parser() -> &'static dyn MarkdownDocumentParser {
+    &DEFAULT_MARKDOWN_PARSER
+}
 
 pub fn render_markdown_lines(markdown: &str) -> Vec<Line<'static>> {
     let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
@@ -79,7 +113,7 @@ pub(crate) fn render_user_markdown_lines_with_width_and_theme(
     .collect()
 }
 
-fn open_fence_header(lang: &str, theme: &ThemePalette) -> Line<'static> {
+pub(super) fn open_fence_header(lang: &str, theme: &ThemePalette) -> Line<'static> {
     let header = if lang.is_empty() {
         "╭───".to_string()
     } else {
@@ -88,7 +122,7 @@ fn open_fence_header(lang: &str, theme: &ThemePalette) -> Line<'static> {
     Line::from(Span::styled(header, Style::default().fg(theme.muted)))
 }
 
-fn render_plain_fence_line(line: &str, theme: &ThemePalette) -> Line<'static> {
+pub(super) fn render_plain_fence_line(line: &str, theme: &ThemePalette) -> Line<'static> {
     let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
     if !line.is_empty() {
         spans.push(Span::styled(
@@ -99,54 +133,6 @@ fn render_plain_fence_line(line: &str, theme: &ThemePalette) -> Line<'static> {
     Line::from(spans)
 }
 
-#[derive(Debug, Clone)]
-struct ActiveFence {
-    fence_char: char,
-    fence_len: usize,
-    parsed_lang: crate::syntax::Lang,
-    is_ansi: bool,
-    in_block_comment: bool,
-    ansi_style: Style,
-}
-
-fn push_plain(out: &mut Vec<WrappableLine>, line: Line<'static>) {
-    out.push(WrappableLine {
-        line,
-        is_list_item: false,
-        table_row: None,
-    });
-}
-
-fn flush_pending_accent(
-    out: &mut Vec<WrappableLine>,
-    pending_assistant_accent: &mut bool,
-    accent_style: Style,
-) {
-    if std::mem::take(pending_assistant_accent) {
-        push_plain(out, Line::from(Span::styled("✦", accent_style)));
-    }
-}
-
-fn push_with_pending_accent(
-    out: &mut Vec<WrappableLine>,
-    mut line: Line<'static>,
-    is_list_item: bool,
-    pending_assistant_accent: &mut bool,
-    accent_style: Style,
-) {
-    if std::mem::take(pending_assistant_accent) {
-        let mut spans = Vec::with_capacity(line.spans.len() + 1);
-        spans.push(Span::styled("✦ ", accent_style));
-        spans.extend(line.spans);
-        line.spans = spans;
-    }
-    out.push(WrappableLine {
-        line,
-        is_list_item,
-        table_row: None,
-    });
-}
-
 fn render_markdown_internal(
     markdown: &str,
     max_width: Option<usize>,
@@ -154,293 +140,15 @@ fn render_markdown_internal(
     base_style: Style,
     allow_role_markers: bool,
 ) -> Vec<WrappableLine> {
-    let raw_lines: Vec<&str> = markdown.lines().collect();
-    let mut out = Vec::new();
-    let mut active_fence: Option<ActiveFence> = None;
-    let mut in_user_block = false;
-    let mut pending_assistant_accent = false;
-    let accent_style = Style::default()
-        .fg(theme.accent)
-        .add_modifier(Modifier::BOLD);
-    let arrow_color = Some(theme.accent_secondary);
-    let mut idx = 0usize;
-
-    while idx < raw_lines.len() {
-        let line = raw_lines[idx];
-        let trimmed = line.trim();
-
-        if let Some(ref mut fence) = active_fence {
-            if is_closing_fence_for(trimmed, fence.fence_char, fence.fence_len) {
-                if !fence.is_ansi {
-                    push_plain(
-                        &mut out,
-                        Line::from(Span::styled(
-                            "╰───".to_string(),
-                            Style::default().fg(theme.muted),
-                        )),
-                    );
-                }
-                active_fence = None;
-            } else if fence.is_ansi {
-                push_plain(&mut out, render_ansi_line(line, &mut fence.ansi_style));
-            } else if fence.parsed_lang == crate::syntax::Lang::Plain {
-                push_plain(&mut out, render_plain_fence_line(line, theme));
-            } else {
-                let mut code_line = crate::syntax::highlight_code_line_with_comment_color(
-                    fence.parsed_lang,
-                    line,
-                    &mut fence.in_block_comment,
-                    theme.code_comment,
-                );
-                if let Some(base_fg) = base_style.fg {
-                    for span in &mut code_line.spans {
-                        if span.style.fg == Some(Color::Reset) {
-                            span.style.fg = Some(base_fg);
-                        }
-                    }
-                }
-                push_plain(&mut out, code_line);
-            }
-            idx += 1;
-            continue;
-        }
-
-        if let Some((fence_char, fence_len, lang)) = parse_opening_fence(line) {
-            flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-            let is_ansi = lang.eq_ignore_ascii_case("ansi");
-            if !is_ansi {
-                push_plain(&mut out, open_fence_header(&lang, theme));
-            }
-            active_fence = Some(ActiveFence {
-                fence_char,
-                fence_len,
-                parsed_lang: crate::syntax::Lang::from_fence_tag(&lang),
-                is_ansi,
-                in_block_comment: false,
-                ansi_style: Style::default(),
-            });
-            idx += 1;
-            continue;
-        }
-
-        if allow_role_markers {
-            if let Some(user_prompt) = trimmed
-                .strip_prefix("# User: ")
-                .or_else(|| (trimmed == "# User:").then_some(""))
-            {
-                flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-                in_user_block = true;
-                let user_text_style = Style::default().fg(theme.user_text);
-                let user_accent_style = Style::default()
-                    .fg(theme.user_accent)
-                    .add_modifier(Modifier::BOLD);
-                if let Some((fence_char, fence_len, lang)) = parse_opening_fence(user_prompt) {
-                    push_plain(&mut out, Line::from(Span::styled("❯", user_accent_style)));
-                    let is_ansi = lang.eq_ignore_ascii_case("ansi");
-                    if !is_ansi {
-                        push_plain(&mut out, open_fence_header(&lang, theme));
-                    }
-                    active_fence = Some(ActiveFence {
-                        fence_char,
-                        fence_len,
-                        parsed_lang: crate::syntax::Lang::from_fence_tag(&lang),
-                        is_ansi,
-                        in_block_comment: false,
-                        ansi_style: Style::default(),
-                    });
-                } else if user_prompt.is_empty()
-                    && raw_lines
-                        .get(idx + 1)
-                        .and_then(|next| parse_opening_fence(next))
-                        .is_some()
-                {
-                    push_plain(&mut out, Line::from(Span::styled("❯", user_accent_style)));
-                } else {
-                    let mut spans = vec![Span::styled("❯ ", user_accent_style)];
-                    if !user_prompt.is_empty() {
-                        spans.extend(parse_inline_spans_with_theme_and_arrow(
-                            user_prompt,
-                            user_text_style,
-                            theme.inline_code,
-                            theme.accent,
-                            arrow_color,
-                        ));
-                    }
-                    push_plain(&mut out, Line::from(spans));
-                }
-                idx += 1;
-                continue;
-            }
-
-            if trimmed == "## Assistant" || trimmed == "## Agent (agy)" {
-                in_user_block = false;
-                flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-                pending_assistant_accent = true;
-                idx += 1;
-                continue;
-            }
-
-            if in_user_block {
-                if trimmed.is_empty() || trimmed.starts_with('#') {
-                    in_user_block = false;
-                } else {
-                    let user_text_style = Style::default().fg(theme.user_text);
-                    let mut spans = vec![Span::styled("  ", user_text_style)];
-                    spans.extend(parse_inline_spans_with_theme_and_arrow(
-                        line,
-                        user_text_style,
-                        theme.inline_code,
-                        theme.accent,
-                        arrow_color,
-                    ));
-                    push_plain(&mut out, Line::from(spans));
-                    idx += 1;
-                    continue;
-                }
-            }
-        }
-
-        if pending_assistant_accent && trimmed.is_empty() {
-            idx += 1;
-            continue;
-        }
-
-        if idx + 1 < raw_lines.len() {
-            if let Some((table, next_idx)) = try_parse_table(&raw_lines, idx) {
-                flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-                out.extend(render_table(&table, max_width, theme, base_style));
-                idx = next_idx;
-                continue;
-            }
-        }
-
-        if let Some((cmd, exit_code)) = parse_shell_header_line(trimmed) {
-            let exit_color = if exit_code == 0 {
-                theme.success
-            } else {
-                theme.error
-            };
-            let rendered_line = Line::from(vec![
-                Span::styled(
-                    format!("$ {cmd} "),
-                    base_style.add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    format!("(exit {exit_code})"),
-                    Style::default().fg(exit_color),
-                ),
-            ]);
-            push_with_pending_accent(
-                &mut out,
-                rendered_line,
-                false,
-                &mut pending_assistant_accent,
-                accent_style,
-            );
-        } else if let Some(heading_text) = strip_heading_prefix(trimmed) {
-            let heading_style = Style::default()
-                .fg(theme.heading)
-                .add_modifier(Modifier::BOLD);
-            let spans = parse_inline_spans_with_theme_and_arrow(
-                heading_text,
-                heading_style,
-                theme.inline_code,
-                theme.accent,
-                arrow_color,
-            );
-            let rendered_line = Line::from(if spans.is_empty() {
-                vec![Span::styled(String::new(), heading_style)]
-            } else {
-                spans
-            });
-            push_with_pending_accent(
-                &mut out,
-                rendered_line,
-                false,
-                &mut pending_assistant_accent,
-                accent_style,
-            );
-        } else if is_horizontal_rule(trimmed) {
-            flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-            let rule_len = match max_width {
-                Some(w) => w.clamp(3, 60),
-                None => 32,
-            };
-            push_plain(
-                &mut out,
-                Line::from(Span::styled(
-                    "─".repeat(rule_len),
-                    Style::default().fg(theme.table_border),
-                )),
-            );
-        } else if let Some(quote) = strip_blockquote_prefix(trimmed) {
-            let quote_base = Style::default()
-                .fg(theme.muted)
-                .add_modifier(Modifier::ITALIC);
-            let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
-            spans.extend(parse_inline_spans_with_theme_and_arrow(
-                quote,
-                quote_base,
-                theme.inline_code,
-                theme.accent,
-                arrow_color,
-            ));
-            push_with_pending_accent(
-                &mut out,
-                Line::from(spans),
-                false,
-                &mut pending_assistant_accent,
-                accent_style,
-            );
-        } else if let Some((indent, marker, item)) = split_list_prefix(line) {
-            let mut spans = vec![Span::styled(
-                format!("{indent}{marker}"),
-                Style::default().fg(theme.accent_secondary),
-            )];
-            spans.extend(parse_inline_spans_with_theme_and_arrow(
-                item,
-                base_style,
-                theme.inline_code,
-                theme.accent,
-                arrow_color,
-            ));
-            push_with_pending_accent(
-                &mut out,
-                Line::from(spans),
-                true,
-                &mut pending_assistant_accent,
-                accent_style,
-            );
-        } else if trimmed.is_empty() {
-            push_plain(&mut out, Line::raw(""));
-        } else {
-            push_with_pending_accent(
-                &mut out,
-                Line::from(parse_inline_spans_with_theme_and_arrow(
-                    line,
-                    base_style,
-                    theme.inline_code,
-                    theme.accent,
-                    arrow_color,
-                )),
-                false,
-                &mut pending_assistant_accent,
-                accent_style,
-            );
-        }
-
-        idx += 1;
-    }
-
-    flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-
-    if out.is_empty() && !markdown.is_empty() {
-        push_plain(
-            &mut out,
-            Line::from(Span::styled(markdown.to_string(), base_style)),
-        );
-    }
-    out
+    default_markdown_parser().render_document(
+        markdown,
+        max_width,
+        theme,
+        base_style,
+        allow_role_markers,
+        default_highlighter(),
+        default_ansi_renderer(),
+    )
 }
 
 pub(crate) fn parse_opening_fence(line: &str) -> Option<(char, usize, String)> {
@@ -466,7 +174,7 @@ pub(crate) fn is_closing_fence_for(trimmed: &str, fence_char: char, min_len: usi
     count >= min_len && trimmed[count..].trim().is_empty()
 }
 
-fn parse_shell_header_line(trimmed: &str) -> Option<(&str, i32)> {
+pub(super) fn parse_shell_header_line(trimmed: &str) -> Option<(&str, i32)> {
     let rest = trimmed.strip_prefix("$ ")?;
     let inner = rest.strip_suffix(')')?;
     let (cmd, code_str) = inner.rsplit_once(" (exit ")?;
@@ -496,22 +204,6 @@ pub(super) fn strip_blockquote_prefix(trimmed: &str) -> Option<&str> {
     }
 }
 
-fn split_list_prefix(line: &str) -> Option<(String, &str, &str)> {
-    let indent_len = line.len() - line.trim_start().len();
-    let indent = line[..indent_len].replace('\t', "  ");
-    let rest = &line[indent_len..];
-    if let Some(body) = rest.strip_prefix("- ").or_else(|| rest.strip_prefix("* ")) {
-        return Some((indent, "• ", body));
-    }
-    let digits_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
-    if (1..=9).contains(&digits_len) {
-        if let Some(body) = rest[digits_len..].strip_prefix(". ") {
-            return Some((indent, &rest[..digits_len + 2], body));
-        }
-    }
-    None
-}
-
 pub(crate) fn is_horizontal_rule(trimmed: &str) -> bool {
     let mut marker: Option<char> = None;
     let mut count = 0usize;
@@ -537,6 +229,7 @@ pub(crate) fn is_horizontal_rule(trimmed: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Modifier;
 
     #[test]
     fn test_render_markdown_renders_links_with_theme_accent_and_underline() {
@@ -563,5 +256,79 @@ mod tests {
             .find(|s| s.content == "[a](b)")
             .expect("backtick link literal span missing");
         assert_eq!(code_span.style.fg, Some(palette.inline_code));
+    }
+
+    struct StubHighlighter;
+
+    impl CodeSyntaxHighlighter for StubHighlighter {
+        fn supports_language(&self, _lang_tag: &str) -> bool {
+            true
+        }
+
+        fn highlight_line_with_comment_color(
+            &self,
+            _lang: crate::syntax::Lang,
+            line: &str,
+            _in_block_comment: &mut bool,
+            comment_color: Color,
+        ) -> Line<'static> {
+            Line::from(Span::styled(
+                format!("hl:{line}"),
+                Style::default().fg(comment_color),
+            ))
+        }
+
+        fn highlight_block(
+            &self,
+            lang_tag: &str,
+            code: &str,
+            comment_color: Color,
+        ) -> Vec<Line<'static>> {
+            code.lines()
+                .map(|l| {
+                    Line::from(Span::styled(
+                        format!("{lang_tag}>{l}"),
+                        Style::default().fg(comment_color),
+                    ))
+                })
+                .collect()
+        }
+    }
+
+    struct StubAnsiRenderer;
+
+    impl AnsiLineRenderer for StubAnsiRenderer {
+        fn render_ansi_line(&self, line: &str, _active_style: &mut Style) -> Line<'static> {
+            Line::from(Span::styled(
+                format!("ansi>{line}"),
+                Style::default().fg(Color::Green),
+            ))
+        }
+    }
+
+    #[test]
+    fn test_markdown_document_parser_dispatches_to_injected_isp_ports() {
+        let parser: &dyn MarkdownDocumentParser = default_markdown_parser();
+        let palette = ThemePalette::from_preset(ThemePreset::Ansi);
+        let md = "```rust\nlet a = 1;\n```\n\n```ansi\nraw\n```";
+        let lines = parser.render_document(
+            md,
+            Some(80),
+            &palette,
+            Style::default(),
+            true,
+            &StubHighlighter,
+            &StubAnsiRenderer,
+        );
+        let texts: Vec<String> = lines
+            .iter()
+            .map(|w| w.line.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert_eq!(
+            texts,
+            vec!["╭─ rust ─", "rust>let a = 1;", "╰───", "", "ansi>raw"]
+        );
+        assert_eq!(lines[1].line.spans[0].style.fg, Some(palette.code_comment));
+        assert_eq!(lines[4].line.spans[0].style.fg, Some(Color::Green));
     }
 }
