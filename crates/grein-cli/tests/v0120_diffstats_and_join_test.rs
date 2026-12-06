@@ -1,7 +1,8 @@
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -80,12 +81,13 @@ fn clean_repo_skips_git_diff_numstat_and_dirty_repo_parses_line_counts() {
     let temp = tempfile::tempdir().expect("tempdir");
     let repo = init_git_repo(&temp.path().join("repo"));
 
-    let real_git = Command::new("which")
-        .arg("git")
-        .output()
-        .expect("locate real git");
-    assert!(real_git.status.success(), "which git failed");
-    let real_git_path = String::from_utf8_lossy(&real_git.stdout).trim().to_string();
+    let path_var = std::env::var_os("PATH").expect("PATH env var");
+    let real_git_path = std::env::split_paths(&path_var)
+        .map(|dir| dir.join("git"))
+        .find(|p| p.is_file())
+        .expect("locate real git on PATH")
+        .to_string_lossy()
+        .into_owned();
 
     let shim_dir = temp.path().join("shim");
     fs::create_dir_all(&shim_dir).expect("mkdir shim");
@@ -96,14 +98,20 @@ fn clean_repo_skips_git_diff_numstat_and_dirty_repo_parses_line_counts() {
         log_file.display(),
         real_git_path
     );
-    fs::write(&shim_git, script).expect("write git shim");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&shim_git).expect("meta").permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&shim_git, perms).expect("chmod shim");
-    }
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh"])
+        .arg(&shim_git)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn git shim writer");
+    writer
+        .stdin
+        .take()
+        .expect("shim writer stdin")
+        .write_all(script.as_bytes())
+        .expect("write git shim");
+    let writer_status = writer.wait().expect("wait git shim writer");
+    assert!(writer_status.success(), "git shim writer failed");
 
     let _path_guard = PathGuard::prepend(&shim_dir);
 
