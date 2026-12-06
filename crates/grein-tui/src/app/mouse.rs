@@ -732,12 +732,22 @@ impl App {
         if self.has_active_modal()
             && !matches!(
                 top_modal,
-                Some(super::types::ActiveModal::Help | super::types::ActiveModal::Permission)
+                Some(
+                    super::types::ActiveModal::Help
+                        | super::types::ActiveModal::Permission
+                        | super::types::ActiveModal::SessionPicker
+                )
             )
         {
             self.clear_pane_selection_dragging();
             self.sync_focus_out();
             return false;
+        }
+        if top_modal == Some(super::types::ActiveModal::SessionPicker) {
+            let handled = self.handle_mouse_session_picker(mouse);
+            self.clear_pane_selection_dragging();
+            self.sync_focus_out();
+            return handled;
         }
         if top_modal == Some(super::types::ActiveModal::Permission) {
             let handled = match mouse.kind {

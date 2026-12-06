@@ -10,7 +10,9 @@ mod palette;
 mod permissions;
 mod pickers;
 mod profiles;
+mod session_picker;
 mod settings_modal;
+mod slash_popup;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -42,6 +44,8 @@ pub use threads::{
 #[allow(unused_imports)]
 pub(crate) use transcript_ops::CopyMode;
 pub use profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
+pub use session_picker::SessionPickerModal;
+pub use slash_popup::SlashPopupCandidate;
 pub use types::{
     ActiveModal, ActiveToolActivity, AgentPickerModal, AnchorItem, App, AppAction, AppConfig,
     AppEvent, AppState, ConfigPickerModal, FocusDirection, FocusPane, FocusedPane, PaneFocus,
@@ -117,6 +121,8 @@ impl App {
             Some(ActiveModal::ProfilePicker)
         } else if self.config_picker.is_some() {
             Some(ActiveModal::ConfigPicker)
+        } else if self.session_picker.is_some() {
+            Some(ActiveModal::SessionPicker)
         } else if self.show_help_modal {
             Some(ActiveModal::Help)
         } else {
@@ -147,6 +153,7 @@ impl App {
         self.agent_picker = None;
         self.profile_picker = None;
         self.config_picker = None;
+        self.session_picker = None;
         self.show_help_modal = false;
         self.help_scroll_offset = 0;
         self.help_filter_active = false;

@@ -21,6 +21,7 @@ use crate::theme::{ThemePalette, ThemePickerModal, ThemePreset};
 use crate::transcript::{ThreadTranscript, TranscriptViewport};
 
 use super::profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
+use super::session_picker::SessionPickerModal;
 use super::threads::is_generic_agent_placeholder;
 
 struct NoopPreferencesPort;
@@ -214,6 +215,7 @@ pub enum ActiveModal {
     AgentPicker,
     ProfilePicker,
     ConfigPicker,
+    SessionPicker,
     Help,
 }
 
@@ -470,6 +472,19 @@ pub enum AppAction {
     },
     FetchAgentCommands {
         thread_id: String,
+    },
+    FetchAgentOptions {
+        thread_id: String,
+    },
+    ListAgentSessions {
+        thread_id: String,
+        cwd: Option<String>,
+    },
+    ResumeAgentSession {
+        thread_id: String,
+        session_id: String,
+        cwd: Option<String>,
+        title: Option<String>,
     },
     CreateTerminal {
         parent_thread_id: Option<String>,
@@ -776,6 +791,7 @@ pub struct App {
     pub default_agent_provider: Option<String>,
     pub profiles: Vec<ProfileSummary>,
     pub profile_picker: Option<ProfilePickerModal>,
+    pub session_picker: Option<SessionPickerModal>,
     pub pending_profile_enter: Option<PendingProfileEnterConfirm>,
     pub default_profile: String,
     pub keymap: Keymap,
@@ -803,6 +819,8 @@ pub struct App {
     pub last_autocomplete_cwd: Option<String>,
     pub composer_completion: Option<crate::autocomplete::ActiveCompletion>,
     pub composer_completion_dismissed: bool,
+    pub slash_popup_idx: usize,
+    pub slash_popup_dismissed: bool,
     pub pending_attachments: Vec<grein_core::ImageAttachment>,
     pub thread_pending_attachments: HashMap<String, Vec<grein_core::ImageAttachment>>,
     pub pane_rects: PaneRects,
@@ -909,6 +927,7 @@ impl Default for App {
             default_agent_provider: None,
             profiles: Vec::new(),
             profile_picker: None,
+            session_picker: None,
             pending_profile_enter: None,
             default_profile: "default".to_string(),
             keymap: Keymap::default(),
@@ -936,6 +955,8 @@ impl Default for App {
             last_autocomplete_cwd: None,
             composer_completion: None,
             composer_completion_dismissed: false,
+            slash_popup_idx: 0,
+            slash_popup_dismissed: false,
             pending_attachments: Vec::new(),
             thread_pending_attachments: HashMap::new(),
             pane_rects: PaneRects::default(),

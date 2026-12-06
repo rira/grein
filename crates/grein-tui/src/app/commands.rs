@@ -522,6 +522,10 @@ impl App {
                 self.execute_clear_command(from_palette);
                 true
             }
+            "/resume" | "/conversation" | "/conversations" => {
+                self.open_session_picker(rest, from_palette);
+                true
+            }
             "/cd" => {
                 self.execute_cd_command(rest, from_palette);
                 true

@@ -1,7 +1,7 @@
 use grein_core::model::AuthorRole;
 
-use crate::app::{normalize_custom_name, App, SidebarView, ThreadItem};
-use crate::engine_port::{HydratedSession, HydratedTurn, ThreadMeta};
+use crate::app::{normalize_custom_name, App, FocusedPane, SidebarView, ThreadItem};
+use crate::engine_port::{HydratedSession, HydratedThread, HydratedTurn, ThreadMeta};
 
 use crate::runner::transcript_sync::{
     build_blocks_from_turns, parse_anchors_for_transcript, render_node,
@@ -47,6 +47,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.theme_picker = None;
     app.agent_picker = None;
     app.profile_picker = None;
+    app.session_picker = None;
     app.pending_profile_enter = None;
     app.pending_worktree_delete = None;
     app.pending_thread_delete = None;
@@ -77,6 +78,8 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.help_filter_query.clear();
     app.composer_completion = None;
     app.composer_completion_dismissed = false;
+    app.slash_popup_idx = 0;
+    app.slash_popup_dismissed = false;
     app.pending_attachments.clear();
     app.thread_pending_attachments.clear();
     app.status_notice = None;
@@ -137,4 +140,81 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
 
     app.sync_anchors();
     app.select_active_thread_in_tree();
+}
+
+pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThread, cwd: Option<String>) {
+    let transcript = render_turns_md(&thread.turns);
+    let blocks = build_blocks_from_turns(&thread.turns);
+    let anchors = parse_anchors_for_transcript(&transcript);
+    let incoming_custom = normalize_custom_name(thread.custom_name.as_deref());
+    let tid = thread.id.clone();
+
+    app.thread_blocks_synced_md
+        .insert(tid.clone(), transcript.clone());
+    app.thread_blocks.insert(tid.clone(), blocks);
+    app.thread_transcripts.insert(tid.clone(), transcript.clone());
+    app.thread_statuses
+        .entry(tid.clone())
+        .or_insert_with(|| "idle".to_string());
+    app.streaming_assistant_threads.remove(&tid);
+    app.thread_thoughts.remove(&tid);
+    app.thread_active_tool.remove(&tid);
+    app.thread_active_tools.remove(&tid);
+    app.thread_turn_started_ms.remove(&tid);
+
+    if thread.agent_provider.is_some() || cwd.is_some() {
+        app.thread_meta
+            .entry(tid.clone())
+            .and_modify(|m| {
+                if thread.agent_provider.is_some() {
+                    m.agent_provider = thread.agent_provider.clone();
+                }
+                if m.cwd.is_none() && cwd.is_some() {
+                    m.cwd = cwd.clone();
+                }
+            })
+            .or_insert_with(|| ThreadMeta {
+                thread_id: tid.clone(),
+                kind: grein_core::ThreadKind::Agent,
+                cwd,
+                custom_name: incoming_custom.clone(),
+                agent_provider: thread.agent_provider.clone(),
+                ..ThreadMeta::default()
+            });
+    }
+
+    if let Some(existing) = app.threads.iter_mut().find(|t| t.id == tid) {
+        if !thread.title.trim().is_empty() {
+            existing.title = thread.title.clone();
+        }
+        if incoming_custom.is_some() {
+            existing.custom_name = incoming_custom;
+        }
+        existing.anchors = anchors;
+    } else {
+        app.threads.push(ThreadItem {
+            id: tid.clone(),
+            title: thread.title.clone(),
+            custom_name: incoming_custom,
+            anchors,
+        });
+    }
+
+    if app.active_thread_id != tid {
+        app.switch_thread(&tid);
+    } else {
+        app.active_transcript_md = transcript;
+        app.unfold_ancestors_for(&tid);
+        app.sync_anchors();
+        app.select_active_thread_in_tree();
+    }
+    app.transcript_viewport_mut(&tid).scroll_to_bottom();
+    app.sidebar_view = SidebarView::Grein;
+    app.set_focus(FocusedPane::Composer);
+    let display = if thread.title.trim().is_empty() {
+        tid
+    } else {
+        thread.title.trim().to_string()
+    };
+    app.status_notice = Some(format!("Resumed: {display}"));
 }

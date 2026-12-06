@@ -269,6 +269,8 @@ impl App {
         self.worktree_autocomplete_idx = 0;
         self.composer_completion = None;
         self.composer_completion_dismissed = false;
+        self.slash_popup_idx = 0;
+        self.slash_popup_dismissed = false;
         let prompt = prompt.into();
         let trimmed = prompt.trim();
         if trimmed.is_empty() && self.pending_attachments.is_empty() {
@@ -321,13 +323,18 @@ impl App {
             return;
         }
 
-        if trimmed
-            .split_whitespace()
-            .next()
-            .is_some_and(|head| head.eq_ignore_ascii_case("/clear"))
-        {
-            let _ = self.execute_slash_command("/clear", false);
-            return;
+        if let Some(head) = trimmed.split_whitespace().next() {
+            if head.eq_ignore_ascii_case("/clear") {
+                let _ = self.execute_slash_command("/clear", false);
+                return;
+            }
+            if head.eq_ignore_ascii_case("/resume")
+                || head.eq_ignore_ascii_case("/conversation")
+                || head.eq_ignore_ascii_case("/conversations")
+            {
+                let _ = self.execute_slash_command(trimmed, false);
+                return;
+            }
         }
 
         let attachments = std::mem::take(&mut self.pending_attachments);

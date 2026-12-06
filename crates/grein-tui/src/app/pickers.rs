@@ -625,6 +625,13 @@ impl App {
             return true;
         }
 
+        if self.session_picker.is_some() {
+            self.pending_g_prefix = false;
+            self.handle_key_session_picker(key);
+            self.sync_focus_out();
+            return true;
+        }
+
         if self.show_help_modal {
             self.pending_g_prefix = false;
             let clamp_help = |app: &App, val: u16| -> u16 {

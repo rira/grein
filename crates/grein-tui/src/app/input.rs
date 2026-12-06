@@ -222,6 +222,7 @@ impl App {
                         && p.color_input.is_some()
                 });
             let in_palette = self.top_modal() == Some(ActiveModal::Palette);
+            let in_session_picker = self.top_modal() == Some(ActiveModal::SessionPicker);
             let in_search = !self.has_active_modal() && self.transcript_search.editing;
             let in_rename = !self.has_active_modal()
                 && self.focused_pane == FocusedPane::Tree
@@ -236,6 +237,7 @@ impl App {
                 && self.focused_pane == FocusedPane::Composer;
             if in_color_input
                 || in_palette
+                || in_session_picker
                 || in_search
                 || in_rename
                 || in_wt_filter
@@ -358,6 +360,8 @@ impl App {
                     self.worktree_autocomplete_idx = 0;
                     self.composer_completion = None;
                     self.composer_completion_dismissed = false;
+                    self.slash_popup_idx = 0;
+                    self.slash_popup_dismissed = false;
                     self.status_notice = Some(if had_text {
                         "Cleared input".to_string()
                     } else {
@@ -374,6 +378,10 @@ impl App {
             if no_ctrl_alt && key.code == KeyCode::Esc {
                 if self.worktree_autocomplete_open {
                     self.worktree_autocomplete_open = false;
+                } else if self.has_visible_slash_popup() {
+                    self.slash_popup_dismissed = true;
+                    self.composer_completion = None;
+                    self.composer_completion_dismissed = true;
                 } else if self.active_thread_is_busy() {
                     self.status_notice = Some("Cancelling active turn...".to_string());
                     self.pending_actions.push_back(AppAction::CancelTurn {
@@ -382,6 +390,13 @@ impl App {
                 } else {
                     self.clear_pane_selection();
                 }
+                self.sync_focus_out();
+                return true;
+            }
+            if !self.has_active_modal()
+                && self.has_visible_slash_popup()
+                && self.handle_key_slash_popup(key)
+            {
                 self.sync_focus_out();
                 return true;
             }

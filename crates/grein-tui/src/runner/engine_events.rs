@@ -2,6 +2,7 @@
 mod hydrate;
 
 pub use hydrate::apply_hydrated_session;
+pub(in crate::runner) use hydrate::apply_resumed_thread;
 
 use crate::app::{
     find_config_option, normalize_custom_name, ActiveToolActivity, App, AppAction, FocusedPane,
@@ -487,6 +488,13 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 .is_some_and(|p| p.target_thread_id == thread_id)
             {
                 app.agent_picker = None;
+            }
+            if app
+                .session_picker
+                .as_ref()
+                .is_some_and(|p| p.thread_id == thread_id)
+            {
+                app.session_picker = None;
             }
             app.status_notice = None;
 

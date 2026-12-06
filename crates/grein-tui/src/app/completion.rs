@@ -19,7 +19,9 @@ impl App {
                     .map(|&s| format!("/:{s}")),
             );
         } else {
-            slash_commands.push("/clear".to_string());
+            for cmd in ["/clear", "/resume", "/conversation", "/conversations"] {
+                slash_commands.push(cmd.to_string());
+            }
             if let Some(cmds) = self.thread_commands.get(&self.active_thread_id) {
                 for cmd in cmds {
                     let name = cmd.name.trim();
@@ -101,6 +103,7 @@ impl App {
 
     pub(crate) fn has_visible_completion(&self) -> bool {
         self.worktree_autocomplete_open
+            || self.has_visible_slash_popup()
             || self
                 .composer_completion
                 .as_ref()

@@ -10,8 +10,10 @@ mod palette_modal;
 mod panes;
 mod permission_modal;
 mod profile_modal;
+mod session_picker;
 mod settings_modal;
 mod sidebar;
+mod slash_popup;
 #[cfg(test)]
 mod tests;
 
@@ -57,7 +59,9 @@ use modals::{
 };
 use panes::{recompute_search_for_render, render_terminal_pane, render_worktree_diff_pane};
 use permission_modal::render_permission_modal;
+use session_picker::render_session_picker_modal;
 use sidebar::{render_tree_view_inner, selected_tree_thread, TreeRenderResult};
+use slash_popup::render_slash_popup;
 
 fn resolve_runtime_truecolor() -> bool {
     let is_interactive_tty = std::io::stdout().is_terminal()
@@ -512,6 +516,11 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
 
         if composer_focused && state.worktree_autocomplete_open && !state.has_active_modal() {
             render_worktree_autocomplete_popup(f, layout.composer_area, state);
+        } else if composer_focused
+            && !state.has_active_modal()
+            && !state.transcript_search.editing
+        {
+            render_slash_popup(f, layout.composer_area, state);
         }
     }
 
@@ -608,6 +617,8 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         profile_modal::render_profile_picker_modal(f, f.area(), picker, state);
     } else if let Some(ref picker) = state.config_picker {
         render_config_picker_modal(f, f.area(), picker, theme);
+    } else if let Some(ref picker) = state.session_picker {
+        render_session_picker_modal(f, f.area(), picker, state);
     } else if state.show_help_modal {
         let (scroll, max_s) = render_help_modal(f, f.area(), state);
         rendered_help_scroll = scroll;

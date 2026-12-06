@@ -487,6 +487,8 @@ impl App {
         self.select_active_thread_in_tree();
         self.sync_focus_for_active_thread();
         self.composer_completion_dismissed = false;
+        self.slash_popup_dismissed = false;
+        self.slash_popup_idx = 0;
         self.sync_worktree_autocomplete(true);
         self.sync_composer_completion();
         self.maybe_request_pty_snapshot(&active_id);

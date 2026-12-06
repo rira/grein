@@ -242,6 +242,14 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: None,
     },
     CommandSpec {
+        name: "resume",
+        aliases: &["conversation", "conversations"],
+        category: "Session",
+        arg_hint: "[query]",
+        description: "Resume an existing agent conversation",
+        bindable_action: None,
+    },
+    CommandSpec {
         name: "cd",
         aliases: &[],
         category: "Workspace",

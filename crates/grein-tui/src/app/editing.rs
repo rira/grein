@@ -424,6 +424,12 @@ impl App {
             self.sync_focus_out();
             return true;
         }
+        if self.top_modal() == Some(super::types::ActiveModal::SessionPicker)
+            && self.paste_into_session_picker(text)
+        {
+            self.sync_focus_out();
+            return true;
+        }
         if self.has_active_modal() {
             return false;
         }
@@ -519,6 +525,8 @@ impl App {
             self.cursor_position = pos + normalized.len();
             self.composer_desired_col = None;
             self.composer_completion_dismissed = false;
+            self.slash_popup_dismissed = false;
+            self.slash_popup_idx = 0;
             self.sync_worktree_autocomplete(true);
             self.sync_composer_completion();
             self.sync_focus_out();
@@ -792,6 +800,8 @@ impl App {
                 self.status_notice = None;
             }
             self.composer_completion_dismissed = false;
+            self.slash_popup_dismissed = false;
+            self.slash_popup_idx = 0;
             self.sync_worktree_autocomplete(true);
             self.sync_composer_completion();
         } else if handled && !self.composer_completion_dismissed {

@@ -8,7 +8,8 @@ pub mod reconnect;
 mod transcript_sync;
 mod tree_order;
 
-pub use engine_events::{apply_engine_event, apply_hydrated_session};
+pub use engine_events::{apply_hydrated_session, apply_engine_event};
+use engine_events::apply_resumed_thread;
 pub use reconnect::{handle_daemon_disconnected, handle_daemon_reconnected};
 pub use key_inspector::{run_key_inspector, KeyInspectorOptions};
 pub use transcript_sync::{collect_turns, now_epoch_ms, render_node, sync_thread_blocks_md};
@@ -243,6 +244,27 @@ pub async fn run_with_engine_events<B: Backend>(
         .map(|_| ())
 }
 
+fn maybe_queue_active_agent_options(app: &mut App, state: &mut RunnerDispatchState) {
+    let tid = app.active_thread_id.clone();
+    if tid.is_empty()
+        || !app.threads.iter().any(|t| t.id == tid)
+        || app.is_terminal_thread(&tid)
+        || app.is_group_thread(&tid)
+        || app.thread_commands.contains_key(&tid)
+        || !state.requested_agent_options.insert(tid.clone())
+    {
+        return;
+    }
+    if !app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::FetchAgentOptions { thread_id } if thread_id == &tid))
+    {
+        app.pending_actions
+            .push_back(AppAction::FetchAgentOptions { thread_id: tid });
+    }
+}
+
 pub async fn run_with_engine_events_exit<B: Backend>(
     terminal: &mut Terminal<B>,
     mut app: App,
@@ -305,14 +327,17 @@ pub async fn run_with_engine_events_exit<B: Backend>(
             app.bang_interactive_shell = interactive;
         }
     }
-    match engine.thread_metadata().await {
-        Ok(meta) => {
-            if !meta.is_empty() {
-                apply_engine_event(&mut app, TuiEngineEvent::ThreadMetadataUpdated { meta });
+    let startup_meta_populated = !app.thread_meta.is_empty();
+    if !startup_meta_populated {
+        match engine.thread_metadata().await {
+            Ok(meta) => {
+                if !meta.is_empty() {
+                    apply_engine_event(&mut app, TuiEngineEvent::ThreadMetadataUpdated { meta });
+                }
             }
-        }
-        Err(err) => {
-            app.status_notice = Some(format!("Metadata sync failed: {err}"));
+            Err(err) => {
+                app.status_notice = Some(format!("Metadata sync failed: {err}"));
+            }
         }
     }
     match engine.list_agent_providers().await {
@@ -330,6 +355,13 @@ pub async fn run_with_engine_events_exit<B: Backend>(
     }
 
     let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel::<RunnerLocalEvent>();
+    if startup_meta_populated {
+        let meta_engine = Arc::clone(&engine);
+        let meta_tx = local_ev_tx.clone();
+        tokio::spawn(async move {
+            dispatch::poll_metadata_to_local(meta_engine.as_ref(), &meta_tx).await;
+        });
+    }
     let (err_tx, mut err_rx) = mpsc::unbounded_channel::<(Option<String>, String)>();
     let (pty_write_tx, mut pty_write_rx) = mpsc::unbounded_channel::<(String, Vec<u8>)>();
     let pty_engine = Arc::clone(&engine);
@@ -369,10 +401,12 @@ pub async fn run_with_engine_events_exit<B: Backend>(
         err_tx: err_tx.clone(),
         pty_write_tx: pty_write_tx.clone(),
     };
+    maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
     drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
 
     loop {
         draw_frame_mut(terminal, &mut app)?;
+        maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
         drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
         if app.should_quit() {
             break;
@@ -385,6 +419,7 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                     break;
                 };
                 handle_event(&mut app, ev)?;
+                maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
                 drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
             }
             _ = async {
@@ -395,11 +430,16 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                 dispatch_state.paste_deadline = None;
             }
             Some(event) = engine_events.recv() => {
+                if let TuiEngineEvent::ThreadDeleted { ref thread_id, .. } = event {
+                    dispatch_state.requested_agent_options.remove(thread_id);
+                }
                 handle_streamed_engine_event(
                     &mut app,
                     event,
                     &mut dispatch_state.pending_local_merges,
                 );
+                maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
+                drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
             }
             Some(local_event) = local_ev_rx.recv() => {
                 match local_event {
@@ -555,6 +595,7 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                         );
                     }
                     RunnerLocalEvent::SessionHydrated { session, meta } => {
+                        dispatch_state.requested_agent_options.clear();
                         reconnect::apply_reconnected_session(&mut app, &session, meta);
                     }
                     RunnerLocalEvent::ClipboardPasted {
@@ -640,6 +681,18 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                         let tid = snapshot.thread_id.clone();
                         app.record_agent_commands_note(&tid, &snapshot.available_commands);
                     }
+                    RunnerLocalEvent::AgentOptionsHydrated { snapshot } => {
+                        cache_snapshot_options(&mut app, &snapshot);
+                    }
+                    RunnerLocalEvent::AgentSessionsListed { thread_id, result } => {
+                        app.apply_agent_sessions_listed(&thread_id, result);
+                    }
+                    RunnerLocalEvent::AgentSessionsListFailed { thread_id, err } => {
+                        app.apply_agent_sessions_list_failed(&thread_id, err);
+                    }
+                    RunnerLocalEvent::AgentSessionResumed { thread, cwd } => {
+                        apply_resumed_thread(&mut app, thread, cwd);
+                    }
                     RunnerLocalEvent::MergeFallback {
                         thread_id,
                         target_thread_id,
@@ -674,6 +727,7 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                         }
                     }
                 }
+                maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
                 drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
             }
             Some((thread_id_opt, message)) = err_rx.recv() => {

@@ -539,7 +539,7 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
         "{slash_c_matches:?}"
     );
 
-    // Typing /r suggests /review (ACP advertised)
+    // Typing /r suggests /resume (built-in) and /review (ACP advertised)
     app.input_buffer.clear();
     app.cursor_position = 0;
     type_str(&mut app, "/r");
@@ -548,7 +548,10 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
-    assert_eq!(slash_r_matches, vec!["/review".to_string()]);
+    assert_eq!(
+        slash_r_matches,
+        vec!["/resume".to_string(), "/review".to_string()]
+    );
 
     // All newly added static aliases complete under /:
     for (prefix, expected) in [

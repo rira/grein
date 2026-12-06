@@ -1,12 +1,13 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
 use crate::app::{normalize_custom_name, App, AppAction};
 use crate::engine_port::{
-    AgentOptionsSnapshot, AgentProviderInfo, HydratedSession, PreferencesPort, ProfileSummary,
-    PtyScreenSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, HydratedSession,
+    HydratedThread, PreferencesPort, ProfileSummary, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent,
+    TuiEnginePort, WorktreeEntry,
 };
 
 use super::dispatch_prefs::try_dispatch_pref_action;
@@ -41,6 +42,21 @@ pub(super) enum RunnerLocalEvent {
     },
     CommandsFetched {
         snapshot: AgentOptionsSnapshot,
+    },
+    AgentOptionsHydrated {
+        snapshot: AgentOptionsSnapshot,
+    },
+    AgentSessionsListed {
+        thread_id: String,
+        result: AgentSessionListResult,
+    },
+    AgentSessionsListFailed {
+        thread_id: String,
+        err: String,
+    },
+    AgentSessionResumed {
+        thread: HydratedThread,
+        cwd: Option<String>,
     },
     MergeFallback {
         thread_id: String,
@@ -510,6 +526,57 @@ fn dispatch_action(
                 }
             });
         }
+        AppAction::FetchAgentOptions { thread_id } => {
+            tokio::spawn(async move {
+                if let Ok(snapshot) = engine.agent_options(&thread_id).await {
+                    let _ = local_ev_tx.send(RunnerLocalEvent::AgentOptionsHydrated { snapshot });
+                }
+            });
+        }
+        AppAction::ListAgentSessions { thread_id, cwd } => {
+            tokio::spawn(async move {
+                match engine.list_agent_sessions(&thread_id, cwd.as_deref()).await {
+                    Ok(result) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::AgentSessionsListed {
+                            thread_id,
+                            result,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::AgentSessionsListFailed {
+                            thread_id,
+                            err: err.to_string(),
+                        });
+                    }
+                }
+            });
+        }
+        AppAction::ResumeAgentSession {
+            thread_id,
+            session_id,
+            cwd,
+            title,
+        } => {
+            tokio::spawn(async move {
+                match engine
+                    .resume_agent_session(&thread_id, &session_id, cwd.as_deref(), title.as_deref())
+                    .await
+                {
+                    Ok(thread) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::AgentSessionResumed {
+                            thread,
+                            cwd,
+                        });
+                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Resume session failed: {err}"
+                        )));
+                    }
+                }
+            });
+        }
         AppAction::FetchAutocompleteContext { cwd } => {
             super::reconnect::dispatch_fetch_autocomplete_context(engine, cwd, local_ev_tx);
         }
@@ -588,6 +655,7 @@ pub(super) struct RunnerDispatchState {
     pub(super) pending_local_merges: HashMap<String, usize>,
     pub(super) clipboard_tasks: Vec<tokio::task::JoinHandle<()>>,
     pub(super) paste_deadline: Option<tokio::time::Instant>,
+    pub(super) requested_agent_options: HashSet<String>,
 }
 
 pub(super) fn drain_pending_actions(
@@ -653,6 +721,9 @@ pub(super) fn drain_pending_actions(
                 ports.err_tx.clone(),
             );
             continue;
+        }
+        if let AppAction::ResetThreadSession { ref thread_id } = action {
+            state.requested_agent_options.remove(thread_id);
         }
         if let AppAction::MergeBranch {
             ref source_thread_id,

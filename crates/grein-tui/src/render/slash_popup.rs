@@ -1,0 +1,111 @@
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Clear, Paragraph};
+use ratatui::Frame;
+
+use crate::app::{AppState, SlashPopupCandidate};
+use crate::theme::ThemePalette;
+use crate::ui::tree::compute_tree_scroll_offset;
+
+use super::chrome::truncate_single_line;
+use super::layout::rounded_block;
+
+fn format_slash_popup_row(
+    cand: &SlashPopupCandidate,
+    is_sel: bool,
+    width: usize,
+    theme: &ThemePalette,
+) -> Line<'static> {
+    let bg = if is_sel {
+        theme.selection_bg
+    } else {
+        Color::Reset
+    };
+    let with_bg = |s: Style| if is_sel { s.bg(bg) } else { s };
+    let marker = if is_sel {
+        Span::styled("▌ ", with_bg(Style::default().fg(theme.selection_bar)))
+    } else {
+        Span::raw("  ")
+    };
+    let cmd_style = with_bg(
+        Style::default()
+            .fg(if is_sel { theme.accent } else { theme.text })
+            .add_modifier(Modifier::BOLD),
+    );
+    let muted_style = with_bg(Style::default().fg(theme.muted));
+
+    let cmd_text = truncate_single_line(&cand.command, width.saturating_sub(2));
+    let mut used = 2 + cmd_text.chars().count();
+    let mut spans = vec![marker, Span::styled(cmd_text, cmd_style)];
+
+    if !cand.arg_hint.is_empty() && width > used + cand.arg_hint.len() + 6 {
+        spans.push(Span::styled(format!(" {}", cand.arg_hint), muted_style));
+        used += 1 + cand.arg_hint.chars().count();
+    }
+
+    if !cand.description.is_empty() && width > used + 4 {
+        let sep = " — ";
+        let avail = width.saturating_sub(used + sep.len());
+        if avail > 0 {
+            let desc_text = truncate_single_line(&cand.description, avail);
+            used += sep.len() + desc_text.chars().count();
+            spans.push(Span::styled(sep, muted_style));
+            spans.push(Span::styled(desc_text, muted_style));
+        }
+    }
+
+    if is_sel && width > used {
+        spans.push(Span::styled(
+            " ".repeat(width - used),
+            with_bg(Style::default()),
+        ));
+    }
+
+    Line::from(spans)
+}
+
+pub(super) fn render_slash_popup(f: &mut Frame, composer_area: Rect, state: &AppState) {
+    if composer_area.y < 3 || composer_area.width < 20 {
+        return;
+    }
+    let candidates = state.slash_popup_candidates();
+    if candidates.is_empty() {
+        return;
+    }
+    let max_visible = candidates.len().min(8);
+    let popup_height = (max_visible as u16 + 2).min(composer_area.y);
+    if popup_height < 3 {
+        return;
+    }
+    let popup_y = composer_area.y.saturating_sub(popup_height);
+    let popup_area = Rect::new(composer_area.x, popup_y, composer_area.width, popup_height);
+    let theme = &state.theme_palette;
+
+    let title = if popup_area.width >= 54 {
+        " Commands (↑/↓ · Tab/→ complete · Enter run · Esc hide) "
+    } else {
+        " Commands "
+    };
+
+    f.render_widget(Clear, popup_area);
+    let block = rounded_block(theme, true).title(title);
+    let inner = block.inner(popup_area);
+    f.render_widget(block, popup_area);
+
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let selected = state.selected_slash_popup_index(candidates.len());
+    let scroll = compute_tree_scroll_offset(0, Some(selected), candidates.len(), inner.height);
+    let lines: Vec<Line<'static>> = candidates
+        .iter()
+        .enumerate()
+        .map(|(idx, cand)| {
+            format_slash_popup_row(cand, idx == selected, inner.width as usize, theme)
+        })
+        .collect();
+
+    f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
+}

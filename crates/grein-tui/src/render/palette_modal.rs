@@ -187,7 +187,7 @@ fn render_palette_arg_row(
     Line::from(spans)
 }
 
-fn visible_input_window(input: &str, cursor_bytes: usize, max_w: usize) -> (&str, u16) {
+pub(super) fn visible_input_window(input: &str, cursor_bytes: usize, max_w: usize) -> (&str, u16) {
     let pos = clamp_char_boundary(input, cursor_bytes);
     let prefix = &input[..pos];
     let prefix_w = Span::raw(prefix).width();
