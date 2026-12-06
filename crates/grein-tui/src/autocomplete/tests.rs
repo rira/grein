@@ -343,6 +343,14 @@ fn dictionary_invariants_and_required_vocabulary() {
     assert_eq!(dictionary_words().count(), COMMON_WORDS.len());
 
     let mut seen = HashSet::with_capacity(COMMON_WORDS.len());
+    for pair in COMMON_WORDS.windows(2) {
+        assert!(
+            pair[0] < pair[1],
+            "COMMON_WORDS must be strictly sorted for binary search: {:?} >= {:?}",
+            pair[0],
+            pair[1]
+        );
+    }
     for &word in COMMON_WORDS {
         assert!(word.len() >= 4, "word too short: {word}");
         assert!(

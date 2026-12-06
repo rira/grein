@@ -1,16 +1,17 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::autocomplete::{extract_active_token, AutocompleteFactory, PopupCacheKey};
 use crate::keymap::BindableAction;
 
 use super::command_registry::{CommandSpec, COMMAND_SPECS};
+use super::editing::clamp_char_boundary;
 use super::types::{App, FocusedPane};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SlashPopupCandidate {
-    pub command: String,
-    pub arg_hint: &'static str,
-    pub description: String,
-}
+pub type SlashPopupCandidate = crate::autocomplete::PopupCandidate;
 
 fn find_spec(name: &str) -> Option<&'static CommandSpec> {
     COMMAND_SPECS.iter().find(|s| {
@@ -34,7 +35,10 @@ fn rank_command_match(cmd: &str, trimmed: &str, query_low: &str) -> Option<u8> {
     let name_part = cmd.trim_start_matches(['/', ':']).to_ascii_lowercase();
     if cmd.starts_with(trimmed) {
         Some(0)
-    } else if cmd.to_ascii_lowercase().starts_with(&trimmed.to_ascii_lowercase()) {
+    } else if cmd
+        .to_ascii_lowercase()
+        .starts_with(&trimmed.to_ascii_lowercase())
+    {
         Some(1)
     } else if name_part.contains(query_low) {
         Some(2)
@@ -43,26 +47,37 @@ fn rank_command_match(cmd: &str, trimmed: &str, query_low: &str) -> Option<u8> {
     }
 }
 
-impl App {
-    pub fn slash_popup_candidates(&self) -> Vec<SlashPopupCandidate> {
-        if self.focused_pane != FocusedPane::Composer
-            || self.has_active_modal()
-            || self.transcript_search.editing
-            || self.worktree_autocomplete_open
-            || self.slash_popup_dismissed
-            || self.active_is_group()
-            || self.active_is_terminal()
-        {
-            return Vec::new();
+fn fingerprint_thread_commands(app: &App) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    if let Some(cmds) = app.thread_commands.get(&app.active_thread_id) {
+        cmds.len().hash(&mut hasher);
+        for cmd in cmds {
+            cmd.name.hash(&mut hasher);
+            cmd.description.hash(&mut hasher);
         }
-        if self.input_buffer.contains('\n') || self.input_buffer.contains('\r') {
-            return Vec::new();
-        }
-        let trimmed = self.input_buffer.trim_start();
-        if !trimmed.starts_with('/') || trimmed.chars().any(char::is_whitespace) {
-            return Vec::new();
-        }
+    }
+    hasher.finish()
+}
 
+fn fingerprint_recent_shell_prompts(app: &App) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for prompt in &app.autocomplete_recent_prompts {
+        if prompt.trim_start().starts_with('!') {
+            prompt.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn fingerprint_shell_env() -> u64 {
+    let mut hasher = DefaultHasher::new();
+    std::env::var_os("HOME").hash(&mut hasher);
+    std::env::var_os("PATH").hash(&mut hasher);
+    hasher.finish()
+}
+
+impl App {
+    fn compute_slash_or_colon_popup_candidates(&self, trimmed: &str) -> Vec<SlashPopupCandidate> {
         let mut ranked: Vec<(u8, usize, SlashPopupCandidate)> = Vec::new();
 
         if let Some(after_colon) = trimmed.strip_prefix("/:") {
@@ -146,6 +161,75 @@ impl App {
         ranked.into_iter().map(|(_, _, c)| c).collect()
     }
 
+    pub fn slash_popup_candidates(&self) -> Vec<SlashPopupCandidate> {
+        if self.focused_pane != FocusedPane::Composer
+            || self.has_active_modal()
+            || self.transcript_search.editing
+            || self.worktree_autocomplete_open
+            || self.slash_popup_dismissed
+            || self.active_is_group()
+            || self.active_is_terminal()
+        {
+            return Vec::new();
+        }
+        if self.input_buffer.contains('\n') || self.input_buffer.contains('\r') {
+            return Vec::new();
+        }
+        let trimmed = self.input_buffer.trim_start();
+        let is_shell = trimmed.starts_with('!');
+        let is_slash = trimmed.starts_with('/');
+        if !is_shell && !is_slash {
+            return Vec::new();
+        }
+        if is_slash && trimmed.chars().any(char::is_whitespace) {
+            return Vec::new();
+        }
+
+        let cwd = if is_shell {
+            self.effective_thread_cwd(&self.active_thread_id)
+        } else {
+            None
+        };
+        let key = PopupCacheKey {
+            input: self.input_buffer.clone(),
+            cursor_position: self.cursor_position,
+            thread_id: self.active_thread_id.clone(),
+            commands_fingerprint: if is_slash && !trimmed.starts_with("/:") {
+                fingerprint_thread_commands(self)
+            } else {
+                0
+            },
+            cwd: cwd.clone(),
+            recent_prompts_fingerprint: if is_shell {
+                fingerprint_recent_shell_prompts(self)
+            } else {
+                0
+            },
+            env_fingerprint: if is_shell { fingerprint_shell_env() } else { 0 },
+        };
+
+        self.autocomplete_cache.get_or_compute_popup(key, || {
+            if is_shell {
+                let cursor = clamp_char_boundary(&self.input_buffer, self.cursor_position);
+                let cwd_path = cwd.as_deref().map(PathBuf::from);
+                let home = std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from);
+                let path_env = std::env::var_os("PATH");
+                AutocompleteFactory::shell_popup_candidates(
+                    &self.input_buffer,
+                    cursor,
+                    cwd_path.as_deref(),
+                    home.as_deref(),
+                    path_env.as_deref(),
+                    &self.autocomplete_recent_prompts,
+                )
+            } else {
+                self.compute_slash_or_colon_popup_candidates(trimmed)
+            }
+        })
+    }
+
     pub fn has_visible_slash_popup(&self) -> bool {
         !self.slash_popup_candidates().is_empty()
     }
@@ -167,13 +251,41 @@ impl App {
     }
 
     fn apply_slash_popup_completion(&mut self, command: &str, with_trailing_space: bool) {
-        let next = if with_trailing_space {
-            format!("{command} ")
+        let is_shell = self.input_buffer.trim_start().starts_with('!');
+        if is_shell {
+            let is_full_line_recent =
+                command.trim_start().starts_with('!') && command.contains(char::is_whitespace);
+            if is_full_line_recent {
+                self.input_buffer = if with_trailing_space {
+                    format!("{command} ")
+                } else {
+                    command.to_string()
+                };
+                self.cursor_position = self.input_buffer.len();
+            } else if let Some(tok) = extract_active_token(&self.input_buffer, self.cursor_position)
+            {
+                let start = tok.token_start;
+                let end = tok.token_end;
+                let replacement = if with_trailing_space {
+                    format!("{command} ")
+                } else {
+                    command.to_string()
+                };
+                self.input_buffer.replace_range(start..end, &replacement);
+                self.cursor_position = start + replacement.len();
+            } else {
+                self.input_buffer = command.to_string();
+                self.cursor_position = self.input_buffer.len();
+            }
         } else {
-            command.to_string()
-        };
-        self.input_buffer = next;
-        self.cursor_position = self.input_buffer.len();
+            let next = if with_trailing_space {
+                format!("{command} ")
+            } else {
+                command.to_string()
+            };
+            self.input_buffer = next;
+            self.cursor_position = self.input_buffer.len();
+        }
         self.composer_desired_col = None;
         self.composer_completion_dismissed = false;
         self.slash_popup_dismissed = false;
@@ -188,6 +300,7 @@ impl App {
         if candidates.is_empty() {
             return false;
         }
+        let is_shell = self.input_buffer.trim_start().starts_with('!');
         let len = candidates.len();
         let idx = self.selected_slash_popup_index(len);
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -199,6 +312,16 @@ impl App {
             match action {
                 BindableAction::AcceptCompletion => {
                     let chosen = candidates[idx].command.clone();
+                    if is_shell {
+                        let same_non_dir = extract_active_token(
+                            &self.input_buffer,
+                            self.cursor_position,
+                        )
+                        .is_some_and(|tok| tok.prefix == chosen && !chosen.ends_with('/'));
+                        if same_non_dir {
+                            return true;
+                        }
+                    }
                     self.apply_slash_popup_completion(&chosen, false);
                     return true;
                 }
@@ -244,7 +367,13 @@ impl App {
                 }
                 KeyCode::Right if self.cursor_position == self.input_buffer.len() => {
                     let chosen = &candidates[idx].command;
-                    if !self.input_buffer.trim().eq_ignore_ascii_case(chosen) {
+                    let already_matches = if is_shell {
+                        extract_active_token(&self.input_buffer, self.cursor_position)
+                            .is_some_and(|tok| tok.prefix.eq_ignore_ascii_case(chosen))
+                    } else {
+                        self.input_buffer.trim().eq_ignore_ascii_case(chosen)
+                    };
+                    if !already_matches {
                         let cmd = chosen.clone();
                         self.apply_slash_popup_completion(&cmd, false);
                         return true;
@@ -252,8 +381,15 @@ impl App {
                     return false;
                 }
                 KeyCode::Enter => {
+                    if is_shell {
+                        return false;
+                    }
                     let selected = &candidates[idx];
-                    if self.input_buffer.trim().eq_ignore_ascii_case(&selected.command) {
+                    if self
+                        .input_buffer
+                        .trim()
+                        .eq_ignore_ascii_case(&selected.command)
+                    {
                         return false;
                     }
                     if selected.arg_hint.starts_with('<') {

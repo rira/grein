@@ -1,5 +1,8 @@
+use std::path::PathBuf;
+
 use crate::autocomplete::{
-    compute_completions, extract_history_words, extract_transcript_identifiers, AutocompleteContext,
+    extract_history_words, extract_transcript_identifiers, is_token_char, AutocompleteContext,
+    AutocompleteFactory, BorrowedAutocompleteContext, CompletionMode,
 };
 
 use super::command_registry::{resolve_composer_arg_candidates, static_grein_command_names};
@@ -7,18 +10,15 @@ use super::editing::clamp_char_boundary;
 use super::types::{App, AppAction, FocusedPane};
 
 impl App {
-    pub(crate) fn build_autocomplete_context(&self) -> AutocompleteContext {
-        let mut slash_commands: Vec<String> = Vec::new();
-        let cursor = clamp_char_boundary(&self.input_buffer, self.cursor_position);
-        let before_cursor = &self.input_buffer[..cursor];
-        let trimmed_input = self.input_buffer.trim_start();
+    fn build_slash_commands_for_input(&self, trimmed_input: &str) -> Vec<String> {
+        let mut slash_commands = Vec::new();
         if trimmed_input.starts_with("/:") {
             slash_commands.extend(
                 static_grein_command_names()
                     .iter()
                     .map(|&s| format!("/:{s}")),
             );
-        } else {
+        } else if trimmed_input.starts_with('/') {
             for cmd in ["/clear", "/resume", "/conversation", "/conversations"] {
                 slash_commands.push(cmd.to_string());
             }
@@ -38,7 +38,10 @@ impl App {
                 }
             }
         }
+        slash_commands
+    }
 
+    fn build_git_branches_for_completion(&self) -> Vec<String> {
         let mut git_branches: Vec<String> = self
             .worktrees
             .iter()
@@ -56,6 +59,16 @@ impl App {
                 git_branches.push(branch.to_string());
             }
         }
+        git_branches
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn build_autocomplete_context(&self) -> AutocompleteContext {
+        let cursor = clamp_char_boundary(&self.input_buffer, self.cursor_position);
+        let before_cursor = &self.input_buffer[..cursor];
+        let trimmed_input = self.input_buffer.trim_start();
+        let slash_commands = self.build_slash_commands_for_input(trimmed_input);
+        let git_branches = self.build_git_branches_for_completion();
 
         let transcript_text = if !self.active_transcript_md.is_empty() {
             self.active_transcript_md.as_str()
@@ -87,7 +100,6 @@ impl App {
             .cloned()
             .collect();
         let history_words = extract_history_words(&chronological_prompts, 200);
-
         let command_arg_candidates = resolve_composer_arg_candidates(self, before_cursor);
 
         AutocompleteContext {
@@ -117,27 +129,153 @@ impl App {
             || self.worktree_autocomplete_open
             || self.focused_pane != FocusedPane::Composer
             || self.has_active_modal()
+            || self.input_buffer.is_empty()
         {
             self.composer_completion = None;
             return;
         }
-        let ctx = self.build_autocomplete_context();
-        self.composer_completion =
-            compute_completions(&self.input_buffer, self.cursor_position, &ctx);
+
+        let cursor = clamp_char_boundary(&self.input_buffer, self.cursor_position);
+        let trimmed_input = self.input_buffer.trim_start();
+        if let Some(next_ch) = self.input_buffer[cursor..].chars().next() {
+            if is_token_char(next_ch)
+                && !trimmed_input.starts_with('/')
+                && !trimmed_input.starts_with('!')
+            {
+                self.composer_completion = None;
+                return;
+            }
+        }
+
+        let mode = if trimmed_input.starts_with("/:") {
+            CompletionMode::GreinCommand
+        } else if trimmed_input.starts_with('!') {
+            CompletionMode::Shell
+        } else {
+            CompletionMode::LlmPlusShell
+        };
+
+        let before_cursor = &self.input_buffer[..cursor];
+        let slash_commands = if matches!(mode, CompletionMode::GreinCommand)
+            || trimmed_input.starts_with('/')
+        {
+            self.build_slash_commands_for_input(trimmed_input)
+        } else {
+            Vec::new()
+        };
+        let command_arg_candidates = if mode == CompletionMode::GreinCommand {
+            resolve_composer_arg_candidates(self, before_cursor)
+        } else {
+            Vec::new()
+        };
+        let git_branches = if mode == CompletionMode::LlmPlusShell && !trimmed_input.starts_with('/')
+        {
+            self.build_git_branches_for_completion()
+        } else {
+            Vec::new()
+        };
+
+        let cwd = self
+            .effective_thread_cwd(&self.active_thread_id)
+            .map(PathBuf::from);
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let path_env = if mode == CompletionMode::Shell {
+            std::env::var_os("PATH")
+        } else {
+            None
+        };
+
+        let host = AutocompleteFactory::for_mode(mode);
+        let need_transcript =
+            mode == CompletionMode::LlmPlusShell && !trimmed_input.starts_with('/');
+
+        self.composer_completion = if need_transcript {
+            let active_thread_id = &self.active_thread_id;
+            let transcript_text = if !self.active_transcript_md.is_empty() {
+                self.active_transcript_md.as_str()
+            } else {
+                self.thread_transcripts
+                    .get(active_thread_id)
+                    .map(String::as_str)
+                    .unwrap_or("")
+            };
+            let input_buffer = &self.input_buffer;
+            let workspace_files = &self.autocomplete_workspace_files;
+            let recent_prompts = &self.autocomplete_recent_prompts;
+
+            self.autocomplete_cache.transcript_tokens_with(
+                active_thread_id,
+                transcript_text,
+                |transcript_tokens| {
+                    host.complete(
+                        mode,
+                        input_buffer,
+                        cursor,
+                        BorrowedAutocompleteContext {
+                            cwd: cwd.as_deref(),
+                            home: home.as_deref(),
+                            path_env: path_env.as_deref(),
+                            slash_commands: &slash_commands,
+                            command_arg_candidates: &command_arg_candidates,
+                            workspace_files,
+                            git_branches: &git_branches,
+                            transcript_tokens,
+                            recent_prompts,
+                            history_words: &[],
+                        },
+                    )
+                },
+            )
+        } else {
+            host.complete(
+                mode,
+                &self.input_buffer,
+                cursor,
+                BorrowedAutocompleteContext {
+                    cwd: cwd.as_deref(),
+                    home: home.as_deref(),
+                    path_env: path_env.as_deref(),
+                    slash_commands: &slash_commands,
+                    command_arg_candidates: &command_arg_candidates,
+                    workspace_files: &self.autocomplete_workspace_files,
+                    git_branches: &git_branches,
+                    transcript_tokens: &[],
+                    recent_prompts: &self.autocomplete_recent_prompts,
+                    history_words: &[],
+                },
+            )
+        };
     }
 
     pub fn accept_composer_completion(&mut self) -> bool {
-        let Some(suffix) = self
+        let Some((token_start, prefix, full_text, suffix, is_full_line)) = self
             .composer_completion
             .as_ref()
-            .and_then(|ac| ac.active())
-            .map(|s| s.insert_suffix.clone())
+            .and_then(|ac| {
+                ac.active().map(|s| {
+                    (
+                        ac.token_start,
+                        ac.prefix.clone(),
+                        s.full_text.clone(),
+                        s.insert_suffix.clone(),
+                        s.is_full_line,
+                    )
+                })
+            })
         else {
             return false;
         };
         let pos = clamp_char_boundary(&self.input_buffer, self.cursor_position);
-        self.input_buffer.insert_str(pos, &suffix);
-        self.cursor_position = pos + suffix.len();
+        if !is_full_line && !full_text.starts_with(&prefix) && prefix.starts_with(['~', '.', '/']) {
+            let start = clamp_char_boundary(&self.input_buffer, token_start);
+            self.input_buffer.replace_range(start..pos, &full_text);
+            self.cursor_position = start + full_text.len();
+        } else {
+            self.input_buffer.insert_str(pos, &suffix);
+            self.cursor_position = pos + suffix.len();
+        }
         self.composer_desired_col = None;
         self.composer_completion_dismissed = false;
         self.status_notice = None;
