@@ -3,15 +3,17 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use grein_core::ImageAttachment;
-use grein_tui::app::{App, FocusedPane, TuiServices};
+use grein_tui::app::{App, AppAction, FocusedPane, TuiServices};
 use grein_tui::clipboard::{
     detect_image_mime_type, encode_base64, encode_image_attachment, is_wsl_from_env,
     is_wsl_from_env_and_kernel, native_image_readers_for_env, normalize_image_mime_type,
     read_image_with_backends, ChainedClipboardDriver, ClipboardImageReaderBackend, ClipboardPort,
-    CommandOutput, CommandRunner, MacOsOsascriptBackend, WaylandImageReaderBackend,
+    ClipboardReaderBackend, ClipboardWriterBackend, CommandClipboardBackend, CommandOutput,
+    CommandRunner, MacOsOsascriptBackend, Osc52Backend, WaylandImageReaderBackend,
     WslPowershellImageReaderBackend, X11ImageReaderBackend,
 };
 
@@ -608,4 +610,276 @@ fn handle_paste_event_attaches_local_image_paths_and_leaves_text_and_non_images_
     assert!(app_multi.handle_paste_event(&multi));
     assert!(app_multi.pending_attachments.is_empty());
     assert_eq!(app_multi.composer_input(), multi);
+}
+
+#[test]
+fn command_clipboard_backend_read_write_and_daemonized_grandchild_no_hang() {
+    let missing =
+        CommandClipboardBackend::new("/nonexistent/grein-missing-clipboard-tool", ["--flag"]);
+    assert!(missing.read().is_err());
+    assert!(missing.write("payload").is_err());
+
+    let failing = CommandClipboardBackend::new("false", std::iter::empty::<&str>());
+    assert!(failing.read().unwrap_err().contains("exited with"));
+    assert!(failing.write("payload").is_err());
+
+    let empty_ok = CommandClipboardBackend::new("true", std::iter::empty::<&str>());
+    assert_eq!(empty_ok.read(), Ok(String::new()));
+
+    let text_ok = CommandClipboardBackend::new("sh", ["-c", "printf 'line1\\nline2'"]);
+    assert_eq!(text_ok.read(), Ok("line1\nline2".to_string()));
+
+    let bad_utf8 = CommandClipboardBackend::new("sh", ["-c", "printf '\\377'"]);
+    assert!(bad_utf8.read().unwrap_err().contains("utf8"));
+
+    let cat_ok = CommandClipboardBackend::new("cat", std::iter::empty::<&str>());
+    assert!(cat_ok.write("payload").is_ok());
+
+    let all_bytes: Vec<u8> = (0u8..=255).collect();
+    let encoded = encode_base64(&all_bytes);
+    assert_eq!(encoded.len(), 344);
+    assert!(encoded
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'='));
+    assert!(encoded.ends_with('='));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let backend = CommandClipboardBackend::new("/bin/sh", ["-c", "(sleep 60) & exit 0"]);
+        let res = backend.write("copied text");
+        let _ = tx.send((start.elapsed(), res));
+    });
+    let (elapsed, res) = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("clipboard write hung on daemonized grandchild");
+    res.expect("write should succeed");
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "expected < 1s return, took {elapsed:?}"
+    );
+}
+
+struct RecordingNativeWriter {
+    name: &'static str,
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl ClipboardWriterBackend for RecordingNativeWriter {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn write(&self, text: &str) -> Result<(), String> {
+        self.calls
+            .lock()
+            .expect("lock calls")
+            .push(format!("{}:{text}", self.name));
+        Ok(())
+    }
+}
+
+#[test]
+fn chained_driver_splits_osc52_only_and_native_only_cleanly() {
+    let osc_sink = Arc::new(Mutex::new(Vec::new()));
+    let native_calls = Arc::new(Mutex::new(Vec::new()));
+    let driver = ChainedClipboardDriver::new(
+        vec![
+            Arc::new(Osc52Backend::with_sink(false, Arc::clone(&osc_sink)))
+                as Arc<dyn ClipboardWriterBackend>,
+            Arc::new(RecordingNativeWriter {
+                name: "wl-copy",
+                calls: Arc::clone(&native_calls),
+            }),
+        ],
+        vec![],
+        vec![],
+    );
+
+    assert!(driver.copy_osc52_only("hello"));
+    assert_eq!(*osc_sink.lock().unwrap(), b"\x1b]52;c;aGVsbG8=\x07");
+    assert!(native_calls.lock().unwrap().is_empty());
+
+    osc_sink.lock().unwrap().clear();
+    assert_eq!(driver.copy_native_only("hello"), Ok("wl-copy".to_string()));
+    assert!(osc_sink.lock().unwrap().is_empty());
+    assert_eq!(
+        *native_calls.lock().unwrap(),
+        vec!["wl-copy:hello".to_string()]
+    );
+}
+
+struct BlockingCopyClipboard {
+    copy_called: AtomicBool,
+    release_rx: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl BlockingCopyClipboard {
+    fn new(release_rx: std::sync::mpsc::Receiver<()>) -> Self {
+        Self {
+            copy_called: AtomicBool::new(false),
+            release_rx: Mutex::new(Some(release_rx)),
+        }
+    }
+}
+
+impl ClipboardPort for BlockingCopyClipboard {
+    fn copy(&self, _text: &str) -> Result<String, String> {
+        self.copy_called.store(true, Ordering::SeqCst);
+        if let Some(rx) = self.release_rx.lock().unwrap().take() {
+            let _ = rx.recv_timeout(Duration::from_secs(2));
+        }
+        Ok("blocking-mock".to_string())
+    }
+
+    fn read_clipboard(&self) -> Result<String, String> {
+        Ok("async-pasted".to_string())
+    }
+
+    fn read_primary(&self) -> Result<String, String> {
+        Ok(String::new())
+    }
+}
+
+#[test]
+fn async_clipboard_flag_queues_actions_without_blocking_while_default_stays_sync() {
+    let (_tx, rx) = std::sync::mpsc::channel();
+    let blocked = Arc::new(BlockingCopyClipboard::new(rx));
+    let mut async_app =
+        App::with_services(TuiServices::default().with_clipboard(Arc::clone(&blocked) as Arc<dyn ClipboardPort>));
+    async_app.async_clipboard = true;
+    async_app.active_transcript_md = "## Assistant\nhello async".to_string();
+
+    let start = Instant::now();
+    async_app.submit_composer_prompt("/:copy");
+    assert!(start.elapsed() < Duration::from_millis(100));
+    assert!(!blocked.copy_called.load(Ordering::SeqCst));
+    assert_eq!(async_app.last_copied_text.as_deref(), Some("hello async"));
+    assert!(async_app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(
+            a,
+            AppAction::CopyToClipboard { kind, text, osc52_copied: false }
+                if kind == "last reply" && text == "hello async"
+        )));
+
+    async_app.pending_actions.clear();
+    assert!(async_app.handle_key_event(ctrl('v')));
+    assert!(async_app.composer_input().is_empty());
+    assert!(async_app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(
+            a,
+            AppAction::PasteClipboard {
+                prefer_image: true,
+                primary: false
+            }
+        )));
+
+    let (sync_tx, sync_rx) = std::sync::mpsc::channel();
+    sync_tx.send(()).unwrap();
+    let sync_clip = Arc::new(BlockingCopyClipboard::new(sync_rx));
+    let mut sync_app =
+        App::with_services(TuiServices::default().with_clipboard(Arc::clone(&sync_clip) as Arc<dyn ClipboardPort>));
+    assert!(!sync_app.async_clipboard);
+    sync_app.active_transcript_md = "## Assistant\nhello sync".to_string();
+    sync_app.submit_composer_prompt("/:copy");
+    assert!(sync_clip.copy_called.load(Ordering::SeqCst));
+    assert_eq!(
+        sync_app.status_notice.as_deref(),
+        Some("Copied last reply (10 chars) via blocking-mock")
+    );
+    assert!(!sync_app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::CopyToClipboard { .. })));
+}
+
+#[tokio::test]
+async fn runner_executes_clipboard_copy_off_main_ui_loop_without_blocking_input() {
+    use grein_tui::engine_port::{
+        HydratedSession, HydratedThread, HydratedTurn, TuiEngineEvent, TuiEnginePort,
+    };
+    use grein_tui::runner::run_with_engine_events_and_services;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+    use tokio::sync::mpsc;
+
+    struct MinimalEngine;
+    #[async_trait::async_trait]
+    impl TuiEnginePort for MinimalEngine {
+        async fn hydrate_session(&self) -> std::io::Result<HydratedSession> {
+            Ok(HydratedSession {
+                active_thread_id: "t-1".to_string(),
+                threads: vec![HydratedThread {
+                    id: "t-1".to_string(),
+                    title: "Main".to_string(),
+                    custom_name: None,
+                    turns: vec![HydratedTurn {
+                        id: "turn-1".to_string(),
+                        role: "Assistant".to_string(),
+                        content: "non-blocking-payload".to_string(),
+                    }],
+                    agent_provider: None,
+                }],
+            })
+        }
+
+        async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        async fn fork_thread(&self, _thread_id: &str, _anchor_id: &str) -> std::io::Result<String> {
+            Ok("t-2".to_string())
+        }
+
+        async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        async fn subscribe_events(&self) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            Ok(rx)
+        }
+    }
+
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let clip = Arc::new(BlockingCopyClipboard::new(release_rx));
+    let services = TuiServices::default().with_clipboard(Arc::clone(&clip) as Arc<dyn ClipboardPort>);
+    let engine: Arc<dyn TuiEnginePort> = Arc::new(MinimalEngine);
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let (key_tx, key_rx) = mpsc::unbounded_channel();
+
+    for ch in "/:copy".chars() {
+        key_tx
+            .send(Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)))
+            .unwrap();
+    }
+    key_tx
+        .send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .unwrap();
+    key_tx
+        .send(Event::Key(ctrl('g')))
+        .unwrap();
+    key_tx
+        .send(Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)))
+        .unwrap();
+    drop(key_tx);
+
+    let start = Instant::now();
+    let _ = release_tx;
+    run_with_engine_events_and_services(&mut terminal, App::new(), engine, services, key_rx)
+        .await
+        .unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "runner must not hang on blocked clipboard copy, took {:?}",
+        start.elapsed()
+    );
 }

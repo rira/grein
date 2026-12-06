@@ -560,6 +560,15 @@ pub enum AppAction {
         path: String,
     },
     HydrateSession,
+    CopyToClipboard {
+        kind: String,
+        text: String,
+        osc52_copied: bool,
+    },
+    PasteClipboard {
+        prefer_image: bool,
+        primary: bool,
+    },
 }
 
 #[allow(non_upper_case_globals)]
@@ -802,6 +811,7 @@ pub struct App {
     pub last_click_info: Option<(u64, u16, u16, u8)>,
     pub frozen_pty_snapshot: Option<(String, PtyScreenSnapshot)>,
     pub terminal_focused: bool,
+    pub async_clipboard: bool,
 }
 
 pub type AppState = App;
@@ -932,6 +942,7 @@ impl Default for App {
             last_click_info: None,
             frozen_pty_snapshot: None,
             terminal_focused: true,
+            async_clipboard: false,
         }
     }
 }

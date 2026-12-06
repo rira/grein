@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::clipboard::is_image_validation_error;
+
 use super::transcript_ops::TranscriptScroll;
 use super::types::{App, AppAction, FocusedPane, SidebarView};
 
@@ -111,12 +113,6 @@ fn attachment_size_kb(att: &grein_core::ImageAttachment) -> usize {
     } else {
         decoded.div_ceil(1024).max(1)
     }
-}
-
-fn is_fatal_image_paste_error(err: &str) -> bool {
-    err.starts_with("clipboard image exceeds 10 MiB limit")
-        || err == "unsupported or invalid clipboard image bytes"
-        || err.starts_with("invalid clipboard base64")
 }
 
 fn decode_percent_encoded_path(raw: &str) -> Option<String> {
@@ -303,11 +299,19 @@ impl App {
     }
 
     pub(super) fn paste_from_clipboard(&mut self) -> bool {
+        if self.async_clipboard {
+            let prefer_image = self.can_attach_image_in_composer();
+            self.pending_actions.push_back(AppAction::PasteClipboard {
+                prefer_image,
+                primary: false,
+            });
+            return true;
+        }
         if self.can_attach_image_in_composer() {
             match self.try_paste_clipboard_image() {
                 Some(Ok(())) => return true,
                 Some(Err(img_err)) => {
-                    if is_fatal_image_paste_error(&img_err) {
+                    if is_image_validation_error(&img_err) {
                         self.status_notice = Some(format!("Paste failed: {img_err}"));
                         return false;
                     }
@@ -330,6 +334,60 @@ impl App {
             }
             Err(err) => {
                 self.status_notice = Some(format!("Paste failed: {err}"));
+                false
+            }
+        }
+    }
+
+    pub(super) fn paste_primary_or_clipboard(&mut self) -> bool {
+        if self.async_clipboard {
+            self.pending_actions.push_back(AppAction::PasteClipboard {
+                prefer_image: false,
+                primary: true,
+            });
+            return true;
+        }
+        match self.read_primary_or_clipboard() {
+            Ok(text) if !text.is_empty() => self.handle_paste_event(&text),
+            Ok(_) => true,
+            Err(err) => {
+                self.status_notice = Some(format!("Paste failed: {err}"));
+                false
+            }
+        }
+    }
+
+    pub(crate) fn apply_clipboard_pasted(
+        &mut self,
+        prefer_image: bool,
+        primary: bool,
+        image: Option<grein_core::ImageAttachment>,
+        text: Option<String>,
+        err: Option<String>,
+    ) -> bool {
+        if let Some(att) = image {
+            if self.can_attach_image_in_composer() {
+                self.push_attached_image(att);
+                return true;
+            }
+            return false;
+        }
+        if let Some(err_msg) = err {
+            self.status_notice = Some(format!("Paste failed: {err_msg}"));
+            return false;
+        }
+        match text {
+            Some(t) if !t.is_empty() => self.handle_paste_event(&t),
+            Some(_) => {
+                if !primary {
+                    self.status_notice = Some("Clipboard is empty".to_string());
+                }
+                false
+            }
+            None => {
+                if prefer_image && !primary {
+                    self.status_notice = Some("Clipboard is empty".to_string());
+                }
                 false
             }
         }
@@ -421,6 +479,13 @@ impl App {
         if self.focused_pane == FocusedPane::Composer {
             if text.is_empty() {
                 if self.can_attach_image_in_composer() {
+                    if self.async_clipboard {
+                        self.pending_actions.push_back(AppAction::PasteClipboard {
+                            prefer_image: true,
+                            primary: false,
+                        });
+                        return true;
+                    }
                     return match self.try_paste_clipboard_image() {
                         Some(Ok(())) => true,
                         Some(Err(err)) => {

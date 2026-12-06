@@ -7,6 +7,7 @@ use crate::terminal::{TerminalAdapter, TerminalEnv};
 
 #[path = "clipboard_image.rs"]
 mod clipboard_image;
+pub(crate) use clipboard_image::is_image_validation_error;
 pub use clipboard_image::{
     detect_image_mime_type, encode_image_attachment, is_wsl_env, is_wsl_from_env,
     is_wsl_from_env_and_kernel, native_image_readers, native_image_readers_for_env,
@@ -63,6 +64,12 @@ fn write_osc52_seq<W: Write>(writer: &mut W, seq: &str) -> Result<(), String> {
 
 pub trait ClipboardPort: Send + Sync {
     fn copy(&self, text: &str) -> Result<String, String>;
+    fn copy_osc52_only(&self, _text: &str) -> bool {
+        false
+    }
+    fn copy_native_only(&self, text: &str) -> Result<String, String> {
+        self.copy(text)
+    }
     fn read_clipboard(&self) -> Result<String, String>;
     fn read_primary(&self) -> Result<String, String>;
     fn read_image(&self) -> Result<Option<grein_core::ImageAttachment>, String> {
@@ -73,6 +80,14 @@ pub trait ClipboardPort: Send + Sync {
 impl<T: ClipboardPort + ?Sized> ClipboardPort for Arc<T> {
     fn copy(&self, text: &str) -> Result<String, String> {
         (**self).copy(text)
+    }
+
+    fn copy_osc52_only(&self, text: &str) -> bool {
+        (**self).copy_osc52_only(text)
+    }
+
+    fn copy_native_only(&self, text: &str) -> Result<String, String> {
+        (**self).copy_native_only(text)
     }
 
     fn read_clipboard(&self) -> Result<String, String> {
@@ -91,6 +106,14 @@ impl<T: ClipboardPort + ?Sized> ClipboardPort for Arc<T> {
 impl<T: ClipboardPort + ?Sized> ClipboardPort for Box<T> {
     fn copy(&self, text: &str) -> Result<String, String> {
         (**self).copy(text)
+    }
+
+    fn copy_osc52_only(&self, text: &str) -> bool {
+        (**self).copy_osc52_only(text)
+    }
+
+    fn copy_native_only(&self, text: &str) -> Result<String, String> {
+        (**self).copy_native_only(text)
     }
 
     fn read_clipboard(&self) -> Result<String, String> {
@@ -422,6 +445,31 @@ impl ClipboardPort for ChainedClipboardDriver {
         }
     }
 
+    fn copy_osc52_only(&self, text: &str) -> bool {
+        let mut any_ok = false;
+        for writer in self.writers.iter().filter(|w| w.is_fallback()) {
+            if writer.write(text).is_ok() {
+                any_ok = true;
+            }
+        }
+        any_ok
+    }
+
+    fn copy_native_only(&self, text: &str) -> Result<String, String> {
+        let mut errors = Vec::new();
+        for writer in self.writers.iter().filter(|w| !w.is_fallback()) {
+            match writer.write(text) {
+                Ok(()) => return Ok(writer.name().to_string()),
+                Err(err) => errors.push(err),
+            }
+        }
+        if !errors.is_empty() {
+            Err(errors.join("; "))
+        } else {
+            Err("no clipboard backend available".to_string())
+        }
+    }
+
     fn read_clipboard(&self) -> Result<String, String> {
         read_with_backends(&self.clipboard_readers)
     }
@@ -598,6 +646,32 @@ fn encode_utf16le_with_bom(text: &str) -> Vec<u8> {
     bytes
 }
 
+fn run_write_command_with_fallback(
+    program: &str,
+    fallback_program: Option<&str>,
+    args: &[&str],
+    stdin_bytes: Option<&[u8]>,
+) -> Result<std::process::ExitStatus, String> {
+    let timeout = text_command_timeout(program);
+    match clipboard_image::run_write_command_with_timeout(program, args, stdin_bytes, timeout) {
+        Ok(status) => Ok(status),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            if let Some(fallback) = fallback_program {
+                clipboard_image::run_write_command_with_timeout(
+                    fallback,
+                    args,
+                    stdin_bytes,
+                    text_command_timeout(fallback),
+                )
+                .map_err(|fb_err| format!("{program}: {fb_err}"))
+            } else {
+                Err(format!("{program}: {err}"))
+            }
+        }
+        Err(err) => Err(format!("{program}: {err}")),
+    }
+}
+
 fn try_clipboard_command_with_fallback(
     program: &str,
     fallback_program: Option<&str>,
@@ -611,12 +685,15 @@ fn try_clipboard_command_with_fallback(
     } else {
         text.as_bytes()
     };
-    let output =
-        run_text_command_with_fallback(program, fallback_program, args, Some(stdin_bytes))?;
-    if output.status_success {
+    let status =
+        run_write_command_with_fallback(program, fallback_program, args, Some(stdin_bytes))?;
+    if status.success() {
         Ok(())
     } else {
-        Err(format_text_command_exit_error(program, &output))
+        let code = status
+            .code()
+            .map_or_else(|| "signal".to_string(), |c| format!("exit status: {c}"));
+        Err(format!("{program} exited with {code}"))
     }
 }
 
@@ -864,38 +941,6 @@ mod tests {
             driver.read_primary(),
             Err("wl-paste: absent; xclip: empty".to_string())
         );
-    }
-
-    #[test]
-    fn test_command_clipboard_backend_read_and_write() {
-        let missing =
-            CommandClipboardBackend::new("/nonexistent/grein-missing-clipboard-tool", ["--flag"]);
-        assert!(missing.read().is_err());
-        assert!(missing.write("payload").is_err());
-
-        let failing = CommandClipboardBackend::new("false", std::iter::empty::<&str>());
-        assert!(failing.read().unwrap_err().contains("exited with"));
-        assert!(failing.write("payload").is_err());
-
-        let empty_ok = CommandClipboardBackend::new("true", std::iter::empty::<&str>());
-        assert_eq!(empty_ok.read(), Ok(String::new()));
-
-        let text_ok = CommandClipboardBackend::new("sh", ["-c", "printf 'line1\\nline2'"]);
-        assert_eq!(text_ok.read(), Ok("line1\nline2".to_string()));
-
-        let bad_utf8 = CommandClipboardBackend::new("sh", ["-c", "printf '\\377'"]);
-        assert!(bad_utf8.read().unwrap_err().contains("utf8"));
-
-        let cat_ok = CommandClipboardBackend::new("cat", std::iter::empty::<&str>());
-        assert!(cat_ok.write("payload").is_ok());
-
-        let all_bytes: Vec<u8> = (0u8..=255).collect();
-        let encoded = encode_base64(&all_bytes);
-        assert_eq!(encoded.len(), 344);
-        assert!(encoded
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'='));
-        assert!(encoded.ends_with('='));
     }
 
     #[test]

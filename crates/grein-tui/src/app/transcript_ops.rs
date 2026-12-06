@@ -303,6 +303,20 @@ impl App {
     pub(super) fn finish_copy_to_clipboard(&mut self, kind: &str, text: String) {
         let char_count = text.chars().count();
         self.last_copied_text = Some(text.clone());
+        if self.async_clipboard {
+            let osc52_copied = self.services.clipboard.copy_osc52_only(&text);
+            self.status_notice = Some(if osc52_copied {
+                format!("Copied {kind} ({char_count} chars) via osc52")
+            } else {
+                format!("Copying {kind} ({char_count} chars)...")
+            });
+            self.pending_actions.push_back(AppAction::CopyToClipboard {
+                kind: kind.to_string(),
+                text,
+                osc52_copied,
+            });
+            return;
+        }
         match self.services.clipboard.copy(&text) {
             Ok(backend) => {
                 self.status_notice =

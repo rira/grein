@@ -1,6 +1,6 @@
-use std::io::{self, Read};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::io::{self, Read, Write};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use grein_core::ImageAttachment;
@@ -48,6 +48,107 @@ fn command_timeout_for(program: &str) -> Duration {
     }
 }
 
+fn spawn_stdin_writer(
+    stdin: Option<ChildStdin>,
+    stdin_bytes: Option<&[u8]>,
+) -> Option<mpsc::Receiver<io::Result<()>>> {
+    let bytes = stdin_bytes?.to_vec();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = if let Some(mut pipe) = stdin {
+            pipe.write_all(&bytes).and_then(|()| pipe.flush())
+        } else {
+            Ok(())
+        };
+        let _ = tx.send(result);
+    });
+    Some(rx)
+}
+
+fn spawn_pipe_reader<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut reader) = pipe {
+            let _ = reader.read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    rx
+}
+
+fn recv_pipe_until(rx: mpsc::Receiver<Vec<u8>>, deadline: Instant) -> Vec<u8> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return rx.try_recv().unwrap_or_default();
+    }
+    rx.recv_timeout(remaining).unwrap_or_default()
+}
+
+fn wait_child_until(
+    child: &mut Child,
+    deadline: Instant,
+    timeout: Duration,
+) -> io::Result<ExitStatus> {
+    loop {
+        match child.try_wait()? {
+            Some(status) => return Ok(status),
+            None => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!("timed out after {}s", timeout.as_secs()),
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+fn check_stdin_result(
+    stdin_rx: Option<mpsc::Receiver<io::Result<()>>>,
+    status: ExitStatus,
+) -> io::Result<()> {
+    if !status.success() {
+        return Ok(());
+    }
+    if let Some(rx) = stdin_rx {
+        if let Ok(Err(err)) = rx.recv_timeout(Duration::from_millis(50)) {
+            if err.kind() != io::ErrorKind::BrokenPipe {
+                return Err(err);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_write_command_with_timeout(
+    program: &str,
+    args: &[&str],
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+) -> io::Result<ExitStatus> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    let mut child = cmd.spawn()?;
+    let deadline = Instant::now() + timeout;
+    let stdin_rx = spawn_stdin_writer(child.stdin.take(), stdin_bytes);
+    let status = wait_child_until(&mut child, deadline, timeout)?;
+    check_stdin_result(stdin_rx, status)?;
+    Ok(status)
+}
+
 pub(crate) fn run_command_with_timeout(
     program: &str,
     args: &[&str],
@@ -65,54 +166,17 @@ pub(crate) fn run_command_with_timeout(
         .stderr(Stdio::piped());
 
     let mut child = cmd.spawn()?;
-
-    if let Some(bytes) = stdin_bytes {
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            stdin.write_all(bytes)?;
-        }
-    }
-
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-
-    let stdout_handle = std::thread::spawn(move || -> Vec<u8> {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stdout_pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let stderr_handle = std::thread::spawn(move || -> Vec<u8> {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
-        buf
-    });
-
     let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait()? {
-            Some(status) => break status,
-            None => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = stdout_handle.join();
-                    let _ = stderr_handle.join();
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("timed out after {}s", timeout.as_secs()),
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-    };
+    let stdin_rx = spawn_stdin_writer(child.stdin.take(), stdin_bytes);
+    let stdout_rx = spawn_pipe_reader(child.stdout.take());
+    let stderr_rx = spawn_pipe_reader(child.stderr.take());
 
-    let stdout = stdout_handle.join().unwrap_or_default();
-    let stderr = stderr_handle.join().unwrap_or_default();
+    let status = wait_child_until(&mut child, deadline, timeout)?;
+    check_stdin_result(stdin_rx, status)?;
+
+    let drain_deadline = Instant::now() + Duration::from_millis(100);
+    let stdout = recv_pipe_until(stdout_rx, drain_deadline);
+    let stderr = recv_pipe_until(stderr_rx, drain_deadline);
 
     Ok(CommandOutput {
         status_success: status.success(),
@@ -567,7 +631,7 @@ fn is_missing_binary_error(err: &str) -> bool {
         || lower.contains("os error 2")
 }
 
-fn is_image_validation_error(err: &str) -> bool {
+pub(crate) fn is_image_validation_error(err: &str) -> bool {
     err.starts_with("clipboard image exceeds 10 MiB limit")
         || err == "unsupported or invalid clipboard image bytes"
         || err.starts_with("invalid clipboard base64")
@@ -707,5 +771,78 @@ mod tests {
     fn macos_osascript_accesses_tiff_representation_as_property_not_call() {
         assert!(MacOsOsascriptBackend::SCRIPT.contains("img.TIFFRepresentation"));
         assert!(!MacOsOsascriptBackend::SCRIPT.contains("img.TIFFRepresentation()"));
+    }
+
+    #[test]
+    fn run_command_with_timeout_does_not_hang_on_daemonized_grandchild_holding_pipes() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            let res = run_command_with_timeout(
+                "/bin/sh",
+                &["-c", "(sleep 60) & exit 0"],
+                None,
+                Duration::from_secs(2),
+            );
+            let _ = tx.send((start.elapsed(), res));
+        });
+        let (elapsed, res) = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("run_command_with_timeout hung on daemonized grandchild");
+        let output = res.expect("shell command should exit 0");
+        assert!(output.status_success);
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "expected < 1s return, took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn run_write_command_with_timeout_does_not_hang_on_daemonized_grandchild() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            let res = run_write_command_with_timeout(
+                "/bin/sh",
+                &["-c", "(sleep 60) & exit 0"],
+                Some(b"clipboard payload"),
+                Duration::from_secs(2),
+            );
+            let _ = tx.send((start.elapsed(), res));
+        });
+        let (elapsed, res) = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("run_write_command_with_timeout hung on daemonized grandchild");
+        let status = res.expect("shell command should exit 0");
+        assert!(status.success());
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "expected < 1s return, took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn run_command_with_timeout_times_out_on_large_stalled_stdin() {
+        let payload = vec![b'x'; 256 * 1024];
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            let res = run_command_with_timeout(
+                "/bin/sh",
+                &["-c", "sleep 10"],
+                Some(&payload),
+                Duration::from_millis(150),
+            );
+            let _ = tx.send((start.elapsed(), res));
+        });
+        let (elapsed, res) = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("run_command_with_timeout hung writing >128 KiB stdin");
+        let err = res.expect_err("stalled stdin reader must time out");
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "expected < 1s timeout, took {elapsed:?}"
+        );
     }
 }

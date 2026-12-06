@@ -83,6 +83,13 @@ pub(super) enum RunnerLocalEvent {
         session: HydratedSession,
         meta: Vec<ThreadMeta>,
     },
+    ClipboardPasted {
+        prefer_image: bool,
+        primary: bool,
+        image: Option<grein_core::ImageAttachment>,
+        text: Option<String>,
+        err: Option<String>,
+    },
 }
 
 pub(super) async fn poll_metadata_to_local(
@@ -561,22 +568,70 @@ fn dispatch_action(
         | AppAction::SaveChromeVisibility { .. }
         | AppAction::SaveKeymapProfile { .. }
         | AppAction::SaveBangInteractiveShell { .. }
+        | AppAction::CopyToClipboard { .. }
+        | AppAction::PasteClipboard { .. }
         | AppAction::Scrolled { .. }
         | AppAction::None => {}
     }
 }
 
+pub(super) struct RunnerDispatchPorts {
+    pub(super) engine: Arc<dyn TuiEnginePort>,
+    pub(super) preferences: Arc<dyn PreferencesPort>,
+    pub(super) local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+    pub(super) err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
+    pub(super) pty_write_tx: mpsc::UnboundedSender<(String, Vec<u8>)>,
+}
+
+#[derive(Default)]
+pub(super) struct RunnerDispatchState {
+    pub(super) pending_local_merges: HashMap<String, usize>,
+    pub(super) clipboard_tasks: Vec<tokio::task::JoinHandle<()>>,
+    pub(super) paste_deadline: Option<tokio::time::Instant>,
+}
+
 pub(super) fn drain_pending_actions(
     app: &mut App,
-    engine: &Arc<dyn TuiEnginePort>,
-    preferences: &Arc<dyn PreferencesPort>,
-    local_ev_tx: &mpsc::UnboundedSender<RunnerLocalEvent>,
-    err_tx: &mpsc::UnboundedSender<(Option<String>, String)>,
-    pty_write_tx: &mpsc::UnboundedSender<(String, Vec<u8>)>,
-    pending_local_merges: &mut HashMap<String, usize>,
+    ports: &RunnerDispatchPorts,
+    state: &mut RunnerDispatchState,
 ) {
+    state.clipboard_tasks.retain(|h| !h.is_finished());
     let preference_repo = app.services.preference_repo.clone();
     while let Some(action) = app.pending_actions.pop_front() {
+        if let AppAction::CopyToClipboard {
+            kind,
+            text,
+            osc52_copied,
+        } = action
+        {
+            state
+                .clipboard_tasks
+                .push(super::dispatch_clipboard::spawn_copy_to_clipboard(
+                    Arc::clone(&app.services.clipboard),
+                    kind,
+                    text,
+                    osc52_copied,
+                    ports.local_ev_tx.clone(),
+                ));
+            continue;
+        }
+        if let AppAction::PasteClipboard {
+            prefer_image,
+            primary,
+        } = action
+        {
+            state
+                .clipboard_tasks
+                .push(super::dispatch_clipboard::spawn_paste_clipboard(
+                    Arc::clone(&app.services.clipboard),
+                    prefer_image,
+                    primary,
+                    ports.local_ev_tx.clone(),
+                ));
+            state.paste_deadline =
+                Some(tokio::time::Instant::now() + std::time::Duration::from_millis(50));
+            continue;
+        }
         if let AppAction::ForkBranch {
             source_thread_id,
             title,
@@ -589,13 +644,13 @@ pub(super) fn drain_pending_actions(
                 .and_then(|m| m.workspace_root.clone())
                 .or_else(|| parent_cwd.clone());
             super::reconnect::dispatch_fork_branch(
-                Arc::clone(engine),
+                Arc::clone(&ports.engine),
                 source_thread_id,
                 title,
                 parent_cwd,
                 parent_workspace_root,
-                local_ev_tx.clone(),
-                err_tx.clone(),
+                ports.local_ev_tx.clone(),
+                ports.err_tx.clone(),
             );
             continue;
         }
@@ -604,18 +659,19 @@ pub(super) fn drain_pending_actions(
             ..
         } = action
         {
-            *pending_local_merges
+            *state
+                .pending_local_merges
                 .entry(source_thread_id.clone())
                 .or_default() += 1;
         }
         dispatch_action(
-            Arc::clone(engine),
-            Arc::clone(preferences),
+            Arc::clone(&ports.engine),
+            Arc::clone(&ports.preferences),
             preference_repo.clone(),
             action,
-            local_ev_tx.clone(),
-            err_tx.clone(),
-            pty_write_tx,
+            ports.local_ev_tx.clone(),
+            ports.err_tx.clone(),
+            &ports.pty_write_tx,
         );
     }
 }

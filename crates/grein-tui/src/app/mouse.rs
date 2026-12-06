@@ -515,14 +515,7 @@ impl App {
             }
         }
 
-        match self.read_primary_or_clipboard() {
-            Ok(text) if !text.is_empty() => self.handle_paste_event(&text),
-            Ok(_) => true,
-            Err(err) => {
-                self.status_notice = Some(format!("Paste failed: {err}"));
-                false
-            }
-        }
+        self.paste_primary_or_clipboard()
     }
 
     fn handle_mouse_scroll(&mut self, pos: Position, rects: PaneRects, is_up: bool) -> bool {

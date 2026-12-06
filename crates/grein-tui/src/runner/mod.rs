@@ -1,4 +1,5 @@
 mod dispatch;
+mod dispatch_clipboard;
 mod dispatch_prefs;
 mod dispatch_workspace;
 mod engine_events;
@@ -16,7 +17,6 @@ pub use tree_order::{
     compute_ordered_thread_indices, rebuild_tree_nodes, FoldedThreadEntry, OrderedThreadEntry,
 };
 
-use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -39,7 +39,8 @@ use crate::terminal::{
 };
 
 use dispatch::{
-    cache_snapshot_options, drain_pending_actions, handle_streamed_engine_event, RunnerLocalEvent,
+    cache_snapshot_options, drain_pending_actions, handle_streamed_engine_event,
+    RunnerDispatchPorts, RunnerDispatchState, RunnerLocalEvent,
 };
 
 struct EnginePreferencesBridge(Arc<dyn TuiEnginePort>);
@@ -250,6 +251,7 @@ pub async fn run_with_engine_events_exit<B: Backend>(
 ) -> io::Result<TuiExitReason> {
     app.sandbox_mode = app.services.sandbox_mode;
     app.attached_to_daemon = app.services.attached_to_daemon;
+    app.async_clipboard = true;
     let mut engine_events = engine.subscribe_events().await?;
     let session = engine.hydrate_session().await?;
     apply_hydrated_session(&mut app, &session);
@@ -341,9 +343,13 @@ pub async fn run_with_engine_events_exit<B: Backend>(
             }
         }
     });
-    let mut pending_local_merges: HashMap<String, usize> = HashMap::new();
+    let mut dispatch_state = RunnerDispatchState::default();
     while let Ok(event) = engine_events.try_recv() {
-        handle_streamed_engine_event(&mut app, event, &mut pending_local_merges);
+        handle_streamed_engine_event(
+            &mut app,
+            event,
+            &mut dispatch_state.pending_local_merges,
+        );
     }
     let initial_cwd = app.effective_thread_cwd(&app.active_thread_id);
     app.last_autocomplete_cwd = initial_cwd.clone();
@@ -356,49 +362,44 @@ pub async fn run_with_engine_events_exit<B: Backend>(
             .push_back(AppAction::FetchAutocompleteContext { cwd: initial_cwd });
     }
     let mut tick = tokio::time::interval(Duration::from_millis(50));
-    drain_pending_actions(
-        &mut app,
-        &engine,
-        &prefs_port,
-        &local_ev_tx,
-        &err_tx,
-        &pty_write_tx,
-        &mut pending_local_merges,
-    );
+    let dispatch_ports = RunnerDispatchPorts {
+        engine: Arc::clone(&engine),
+        preferences: Arc::clone(&prefs_port),
+        local_ev_tx: local_ev_tx.clone(),
+        err_tx: err_tx.clone(),
+        pty_write_tx: pty_write_tx.clone(),
+    };
+    drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
 
     loop {
         draw_frame_mut(terminal, &mut app)?;
-        drain_pending_actions(
-            &mut app,
-            &engine,
-            &prefs_port,
-            &local_ev_tx,
-            &err_tx,
-            &pty_write_tx,
-            &mut pending_local_merges,
-        );
+        drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
         if app.should_quit() {
             break;
         }
 
+        let paste_gated = dispatch_state.paste_deadline.is_some();
         tokio::select! {
-            ev_opt = key_rx.recv() => {
+            ev_opt = key_rx.recv(), if !paste_gated => {
                 let Some(ev) = ev_opt else {
                     break;
                 };
                 handle_event(&mut app, ev)?;
-                drain_pending_actions(
-                    &mut app,
-                    &engine,
-                    &prefs_port,
-                    &local_ev_tx,
-                    &err_tx,
-                    &pty_write_tx,
-                    &mut pending_local_merges,
-                );
+                drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
+            }
+            _ = async {
+                if let Some(deadline) = dispatch_state.paste_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if paste_gated => {
+                dispatch_state.paste_deadline = None;
             }
             Some(event) = engine_events.recv() => {
-                handle_streamed_engine_event(&mut app, event, &mut pending_local_merges);
+                handle_streamed_engine_event(
+                    &mut app,
+                    event,
+                    &mut dispatch_state.pending_local_merges,
+                );
             }
             Some(local_event) = local_ev_rx.recv() => {
                 match local_event {
@@ -556,6 +557,16 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                     RunnerLocalEvent::SessionHydrated { session, meta } => {
                         reconnect::apply_reconnected_session(&mut app, &session, meta);
                     }
+                    RunnerLocalEvent::ClipboardPasted {
+                        prefer_image,
+                        primary,
+                        image,
+                        text,
+                        err,
+                    } => {
+                        dispatch_state.paste_deadline = None;
+                        app.apply_clipboard_pasted(prefer_image, primary, image, text, err);
+                    }
                     RunnerLocalEvent::OpenConfigPicker {
                         snapshot,
                         config_id,
@@ -635,9 +646,13 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                         summary,
                     } => {
                         while let Ok(ev) = engine_events.try_recv() {
-                            handle_streamed_engine_event(&mut app, ev, &mut pending_local_merges);
+                            handle_streamed_engine_event(
+                                &mut app,
+                                ev,
+                                &mut dispatch_state.pending_local_merges,
+                            );
                         }
-                        if let Some(cnt) = pending_local_merges.get_mut(&thread_id) {
+                        if let Some(cnt) = dispatch_state.pending_local_merges.get_mut(&thread_id) {
                             if *cnt > 0 {
                                 *cnt -= 1;
                                 apply_engine_event(
@@ -652,22 +667,14 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                         }
                     }
                     RunnerLocalEvent::MergeAborted(thread_id) => {
-                        if let Some(cnt) = pending_local_merges.get_mut(&thread_id) {
+                        if let Some(cnt) = dispatch_state.pending_local_merges.get_mut(&thread_id) {
                             if *cnt > 0 {
                                 *cnt -= 1;
                             }
                         }
                     }
                 }
-                drain_pending_actions(
-                    &mut app,
-                    &engine,
-                    &prefs_port,
-                    &local_ev_tx,
-                    &err_tx,
-                    &pty_write_tx,
-                    &mut pending_local_merges,
-                );
+                drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);
             }
             Some((thread_id_opt, message)) = err_rx.recv() => {
                 let target_thread = thread_id_opt.unwrap_or_else(|| app.active_thread_id.clone());
@@ -698,8 +705,19 @@ pub async fn run_with_engine_events_exit<B: Backend>(
         }
     }
 
+    drop(dispatch_ports);
     drop(pty_write_tx);
     let _ = pty_writer_handle.await;
+
+    dispatch_state.clipboard_tasks.retain(|h| !h.is_finished());
+    if !dispatch_state.clipboard_tasks.is_empty() {
+        let _ = tokio::time::timeout(Duration::from_millis(250), async {
+            for handle in dispatch_state.clipboard_tasks {
+                let _ = handle.await;
+            }
+        })
+        .await;
+    }
 
     Ok(app.exit_reason)
 }
