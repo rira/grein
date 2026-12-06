@@ -411,12 +411,23 @@ pub fn wrap_styled_line_with_meta(
     wrap_styled_line_with_meta_opt(line, max_width, true)
 }
 
+fn can_fast_path_line(line: &Line<'_>, max_width: usize) -> bool {
+    if line
+        .spans
+        .iter()
+        .any(|s| s.content.bytes().any(|b| b < 0x20 || b == 0x7f))
+    {
+        return false;
+    }
+    spans_display_width(&line.spans) <= max_width
+}
+
 fn wrap_styled_line_with_meta_opt(
     line: Line<'static>,
     max_width: usize,
     allow_list_format: bool,
 ) -> (Vec<Line<'static>>, Vec<LineMeta>) {
-    if max_width == 0 {
+    if max_width == 0 || can_fast_path_line(&line, max_width) {
         return (vec![line], vec![LineMeta::default()]);
     }
 

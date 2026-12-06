@@ -10,6 +10,7 @@ mod palette;
 mod permissions;
 mod pickers;
 mod profiles;
+pub mod render_cache;
 mod session_picker;
 mod settings_modal;
 mod slash_popup;
@@ -44,6 +45,11 @@ pub use threads::{
 #[allow(unused_imports)]
 pub(crate) use transcript_ops::CopyMode;
 pub use profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
+pub use render_cache::{
+    compute_transcript_cache_key, format_done_toast, search_matches_fingerprint,
+    theme_fingerprint, SearchHighlightCacheKey, ToastState, TranscriptCacheKey,
+    TranscriptRenderCache, DEFAULT_TOAST_TTL,
+};
 pub use session_picker::SessionPickerModal;
 pub use slash_popup::SlashPopupCandidate;
 pub use types::{

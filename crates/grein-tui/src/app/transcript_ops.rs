@@ -175,12 +175,12 @@ impl App {
             None
         };
 
-        self.status_notice = Some(match (cards_action, plan_expanded) {
-            (Some(true), _) => "Expanded tool/shell cards".to_string(),
-            (Some(false), _) => "Collapsed tool/shell cards".to_string(),
-            (None, Some(true)) => "Expanded plan checklist".to_string(),
-            (None, Some(false)) => "Collapsed plan checklist".to_string(),
-            (None, None) => "No collapsible tool/shell cards".to_string(),
+        self.set_positive_toast(match (cards_action, plan_expanded) {
+            (Some(true), _) => "Expanded tool/shell cards",
+            (Some(false), _) => "Collapsed tool/shell cards",
+            (None, Some(true)) => "Expanded plan checklist",
+            (None, Some(false)) => "Collapsed plan checklist",
+            (None, None) => "No collapsible tool/shell cards",
         });
     }
 
@@ -201,10 +201,10 @@ impl App {
             };
             self.sync_focus_out();
         }
-        self.status_notice = Some(if self.sidebar_hidden {
-            "Sidebar hidden (copy zoom)".to_string()
+        self.set_positive_toast(if self.sidebar_hidden {
+            "Sidebar hidden (copy zoom)"
         } else {
-            "Sidebar shown".to_string()
+            "Sidebar shown"
         });
         self.maybe_queue_terminal_resize();
     }
@@ -213,7 +213,7 @@ impl App {
         if self.sidebar_unhidden_by_manage {
             self.sidebar_unhidden_by_manage = false;
             self.toggle_composer_tree_focus();
-            self.status_notice = Some("Sidebar shown".to_string());
+            self.set_positive_toast("Sidebar shown");
         } else {
             self.toggle_sidebar_zoom();
         }
@@ -305,11 +305,11 @@ impl App {
         self.last_copied_text = Some(text.clone());
         if self.async_clipboard {
             let osc52_copied = self.services.clipboard.copy_osc52_only(&text);
-            self.status_notice = Some(if osc52_copied {
-                format!("Copied {kind} ({char_count} chars) via osc52")
+            if osc52_copied {
+                self.set_positive_toast(format!("Copied {kind} ({char_count} chars) via osc52"));
             } else {
-                format!("Copying {kind} ({char_count} chars)...")
-            });
+                self.set_persistent_notice(format!("Copying {kind} ({char_count} chars)..."));
+            }
             self.pending_actions.push_back(AppAction::CopyToClipboard {
                 kind: kind.to_string(),
                 text,
@@ -319,11 +319,10 @@ impl App {
         }
         match self.services.clipboard.copy(&text) {
             Ok(backend) => {
-                self.status_notice =
-                    Some(format!("Copied {kind} ({char_count} chars) via {backend}"));
+                self.set_positive_toast(format!("Copied {kind} ({char_count} chars) via {backend}"));
             }
             Err(err) => {
-                self.status_notice = Some(format!(
+                self.set_persistent_notice(format!(
                     "Copy failed for {kind} ({char_count} chars): {err}"
                 ));
             }

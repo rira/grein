@@ -1,4 +1,9 @@
-use crate::app::{shorten_terminal_cwd, worktree_display_label, AppState};
+use std::sync::Arc;
+
+use crate::app::{
+    compute_transcript_cache_key, shorten_terminal_cwd, worktree_display_label, AppState,
+    TranscriptCacheKey, TranscriptRenderCache,
+};
 use crate::engine_port::{PtyCell, PtyColor};
 use crate::markdown::{LineMeta, WrappableLine};
 use crate::search::{SearchDirection, TranscriptSearchState};
@@ -15,8 +20,8 @@ pub(super) struct WorktreeDiffRenderResult {
     pub(super) scroll_y: u16,
     pub(super) max_scroll: u16,
     pub(super) inner_rect: Option<Rect>,
-    pub(super) lines: Vec<Line<'static>>,
-    pub(super) meta: Vec<LineMeta>,
+    pub(super) lines: Arc<Vec<Line<'static>>>,
+    pub(super) meta: Arc<Vec<LineMeta>>,
 }
 
 fn map_pty_color(color: PtyColor) -> Color {
@@ -275,8 +280,8 @@ pub(super) fn render_worktree_diff_pane(
             scroll_y: 0,
             max_scroll: 0,
             inner_rect: None,
-            lines: Vec::new(),
-            meta: Vec::new(),
+            lines: Arc::new(Vec::new()),
+            meta: Arc::new(Vec::new()),
         };
     }
     let theme = &state.theme_palette;
@@ -399,8 +404,8 @@ pub(super) fn render_worktree_diff_pane(
             scroll_y: 0,
             max_scroll: 0,
             inner_rect: None,
-            lines: Vec::new(),
-            meta: Vec::new(),
+            lines: Arc::new(Vec::new()),
+            meta: Arc::new(Vec::new()),
         };
     }
 
@@ -413,13 +418,22 @@ pub(super) fn render_worktree_diff_pane(
         .saturating_sub(inner.height as usize)
         .min(u16::MAX as usize) as u16;
     let scroll_y = state.worktree_diff_scroll.min(max_scroll);
+    let start = (scroll_y as usize).min(wrapped.len());
+    let end = start
+        .saturating_add(inner.height as usize)
+        .min(wrapped.len());
+    let visible_lines = wrapped[start..end].to_vec();
     let cached_lines = if capture_lines {
-        wrapped.clone()
+        Arc::new(wrapped)
     } else {
-        Vec::new()
+        Arc::new(Vec::new())
     };
-    let cached_meta = if capture_lines { meta } else { Vec::new() };
-    f.render_widget(Paragraph::new(wrapped).scroll((scroll_y, 0)), inner);
+    let cached_meta = if capture_lines {
+        Arc::new(meta)
+    } else {
+        Arc::new(Vec::new())
+    };
+    f.render_widget(Paragraph::new(visible_lines).scroll((0, 0)), inner);
     if let Some(ref sel) = state.pane_selection {
         if sel.pane == SelectionPane::WorktreeDiff {
             apply_selection_highlight(
@@ -439,6 +453,34 @@ pub(super) fn render_worktree_diff_pane(
         lines: cached_lines,
         meta: cached_meta,
     }
+}
+
+pub(super) fn cached_transcript_wrapped_lines_with_meta(
+    state: &AppState,
+    display_thread_id: &str,
+    inner_width: usize,
+    truecolor: bool,
+    cache: Option<&mut TranscriptRenderCache>,
+) -> (TranscriptCacheKey, Arc<Vec<Line<'static>>>, Arc<Vec<LineMeta>>) {
+    let key = compute_transcript_cache_key(
+        state,
+        display_thread_id,
+        inner_width,
+        truecolor,
+        crate::runner::now_epoch_ms(),
+    );
+    if let Some(c) = cache {
+        if let Some((lines, meta)) = c.get_base(&key) {
+            return (key, lines, meta);
+        }
+        let (lines, meta) =
+            build_transcript_wrapped_lines_with_meta(state, display_thread_id, inner_width);
+        let (lines_arc, meta_arc) = c.insert_base(key.clone(), lines, meta);
+        return (key, lines_arc, meta_arc);
+    }
+    let (lines, meta) =
+        build_transcript_wrapped_lines_with_meta(state, display_thread_id, inner_width);
+    (key, Arc::new(lines), Arc::new(meta))
 }
 
 /// Builds the pre-wrapped styled transcript lines for `display_thread_id` at `inner_width`.

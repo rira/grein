@@ -825,13 +825,15 @@ pub struct App {
     pub thread_pending_attachments: HashMap<String, Vec<grein_core::ImageAttachment>>,
     pub pane_rects: PaneRects,
     pub last_transcript_scroll_y: usize,
-    pub last_rendered_lines: Vec<Line<'static>>,
-    pub last_rendered_meta: Vec<LineMeta>,
+    pub last_rendered_lines: Arc<Vec<Line<'static>>>,
+    pub last_rendered_meta: Arc<Vec<LineMeta>>,
     pub pane_selection: Option<PaneSelection>,
     pub last_click_info: Option<(u64, u16, u16, u8)>,
     pub frozen_pty_snapshot: Option<(String, PtyScreenSnapshot)>,
     pub terminal_focused: bool,
     pub async_clipboard: bool,
+    pub render_cache: super::render_cache::TranscriptRenderCache,
+    pub toast: super::render_cache::ToastState,
 }
 
 pub type AppState = App;
@@ -961,13 +963,15 @@ impl Default for App {
             thread_pending_attachments: HashMap::new(),
             pane_rects: PaneRects::default(),
             last_transcript_scroll_y: 0,
-            last_rendered_lines: Vec::new(),
-            last_rendered_meta: Vec::new(),
+            last_rendered_lines: Arc::new(Vec::new()),
+            last_rendered_meta: Arc::new(Vec::new()),
             pane_selection: None,
             last_click_info: None,
             frozen_pty_snapshot: None,
             terminal_focused: true,
             async_clipboard: false,
+            render_cache: super::render_cache::TranscriptRenderCache::default(),
+            toast: super::render_cache::ToastState::default(),
         }
     }
 }

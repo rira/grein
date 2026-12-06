@@ -34,8 +34,12 @@ pub use settings_modal::SettingsModalHitMap;
 pub use sidebar::render_tree_view;
 
 use std::io::IsTerminal;
+use std::sync::{Arc, OnceLock};
 
-use crate::app::{AppAction, AppState, FocusedPane, PaneFocus, SidebarView};
+use crate::app::{
+    search_matches_fingerprint, AppAction, AppState, FocusedPane, PaneFocus,
+    SearchHighlightCacheKey, SidebarView, TranscriptRenderCache,
+};
 use crate::engine_port::SubagentSnapshot;
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
@@ -52,36 +56,42 @@ use chrome::{render_status_bar, render_subagent_strip};
 use composer::{render_composer_attachment_chips, render_composer_ghost_suffix};
 use group_pane::{format_agent_pane_title, render_group_pane};
 use help_modal::render_help_modal;
-use layout::themed_border_style;
+use layout::{compute_app_layout_with_home, themed_border_style};
 use modals::{
     render_config_picker_modal, render_quit_confirm_modal, render_theme_picker_modal,
     render_thread_delete_modal, render_worktree_autocomplete_popup, render_worktree_delete_modal,
 };
-use panes::{recompute_search_for_render, render_terminal_pane, render_worktree_diff_pane};
+use panes::{
+    cached_transcript_wrapped_lines_with_meta, recompute_search_for_render, render_terminal_pane,
+    render_worktree_diff_pane,
+};
 use permission_modal::render_permission_modal;
 use session_picker::render_session_picker_modal;
-use sidebar::{render_tree_view_inner, selected_tree_thread, TreeRenderResult};
+use sidebar::{render_tree_view_inner_with_home, selected_tree_thread, TreeRenderResult};
 use slash_popup::render_slash_popup;
 
 fn resolve_runtime_truecolor() -> bool {
-    let is_interactive_tty = std::io::stdout().is_terminal()
-        && !matches!(std::env::var("TERM").ok().as_deref(), Some("dumb"))
-        && crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
-    if is_interactive_tty {
-        crate::theme::detect_terminal_truecolor()
-    } else {
-        true
-    }
+    static TRUECOLOR_CACHE: OnceLock<bool> = OnceLock::new();
+    *TRUECOLOR_CACHE.get_or_init(|| {
+        let is_interactive_tty = std::io::stdout().is_terminal()
+            && !matches!(std::env::var("TERM").ok().as_deref(), Some("dumb"))
+            && crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
+        if is_interactive_tty {
+            crate::theme::detect_terminal_truecolor()
+        } else {
+            true
+        }
+    })
 }
 
 /// Renders the application state into the terminal frame with explicit color support control.
 pub fn render_with_color_support(f: &mut Frame, state: &AppState, truecolor: bool) {
     if truecolor {
-        let _ = render_app_inner(f, state, false);
+        let _ = render_app_inner(f, state, false, true, None);
     } else {
         let mut adapted = state.clone();
         adapted.theme_palette = state.theme_palette.adapt_for_color_support(false);
-        let _ = render_app_inner(f, &adapted, false);
+        let _ = render_app_inner(f, &adapted, false, false, None);
     }
 }
 
@@ -120,8 +130,8 @@ struct RenderMetrics {
     updated_search: Option<TranscriptSearchState>,
     pane_rects: PaneRects,
     transcript_scroll_y: usize,
-    rendered_lines: Vec<Line<'static>>,
-    rendered_meta: Vec<LineMeta>,
+    rendered_lines: Arc<Vec<Line<'static>>>,
+    rendered_meta: Arc<Vec<LineMeta>>,
     settings_modal_hit_map: Option<SettingsModalHitMap>,
 }
 
@@ -148,6 +158,7 @@ pub fn render_app_mut_with_color_support(
         }
     }
 
+    let mut cache = std::mem::take(&mut state.render_cache);
     let restore = PaletteRestore {
         original: (!truecolor).then(|| {
             let adapted = state.theme_palette.adapt_for_color_support(false);
@@ -155,8 +166,9 @@ pub fn render_app_mut_with_color_support(
         }),
         state,
     };
-    let metrics = render_app_inner(f, restore.state, true);
+    let metrics = render_app_inner(f, restore.state, true, truecolor, Some(&mut cache));
     drop(restore);
+    state.render_cache = cache;
     state
         .transcript_viewport_mut(&metrics.thread_id)
         .set_max_scroll(metrics.max_scroll as usize);
@@ -207,7 +219,13 @@ pub fn render_app_mut_with_color_support(
     }
 }
 
-fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> RenderMetrics {
+fn render_app_inner(
+    f: &mut Frame,
+    state: &AppState,
+    capture_lines: bool,
+    truecolor: bool,
+    mut cache: Option<&mut TranscriptRenderCache>,
+) -> RenderMetrics {
     let theme = &state.theme_palette;
     if theme.bg != Color::Reset {
         f.render_widget(
@@ -216,6 +234,8 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         );
     }
 
+    let home_os = std::env::var_os("HOME");
+    let home_dir = home_os.as_deref().and_then(|s| s.to_str());
     let active_id = state.active_thread_id();
     let active_is_terminal = state.is_terminal_thread(active_id);
     let tree_focused = state.active_focus == PaneFocus::Tree
@@ -240,7 +260,8 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let strip_h = subagent_strip_height(active_subagents.len());
-    let mut layout = compute_app_layout(state, f.area(), strip_h, !show_composer);
+    let mut layout =
+        compute_app_layout_with_home(state, f.area(), strip_h, !show_composer, home_dir);
 
     let mut composer_inner_width = 0u16;
     let (composer_layout, visual_line_count) = if show_composer && layout.composer_area.height > 0
@@ -280,7 +301,7 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
             tree_inner: None,
         }
     } else {
-        render_tree_view_inner(f, layout.tree_area, state)
+        render_tree_view_inner_with_home(f, layout.tree_area, state, home_dir)
     };
 
     let mut max_scroll_u16 = 0u16;
@@ -291,8 +312,8 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
     let mut worktree_diff_max_scroll = state.worktree_diff_max_scroll;
     let right_inner: Option<Rect>;
     let mut transcript_scroll_y_usize = 0usize;
-    let mut rendered_lines: Vec<Line<'static>> = Vec::new();
-    let mut rendered_meta: Vec<LineMeta> = Vec::new();
+    let mut rendered_lines: Arc<Vec<Line<'static>>> = Arc::new(Vec::new());
+    let mut rendered_meta: Arc<Vec<LineMeta>> = Arc::new(Vec::new());
 
     if showing_worktrees_diff {
         let diff_res =
@@ -334,30 +355,74 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         };
         transcript_inner_height = layout.transcript_area.height.saturating_sub(2);
 
-        let (wrapped_lines, wrapped_meta) = build_transcript_wrapped_lines_with_meta(
+        let (base_key, base_lines, base_meta) = cached_transcript_wrapped_lines_with_meta(
             state,
             display_thread_id,
             transcript_inner_width as usize,
+            truecolor,
+            cache.as_deref_mut(),
         );
-        updated_search = recompute_search_for_render(
-            state,
-            display_thread_id,
-            &wrapped_lines,
-            transcript_inner_height,
-        );
-        let wrapped_lines = if let Some(ref s) = updated_search {
-            highlight_lines_with_matches(wrapped_lines, &s.matches, s.current_index)
-        } else if state.transcript_search.is_visible() {
-            highlight_lines_with_matches(
-                wrapped_lines,
-                &state.transcript_search.matches,
-                state.transcript_search.current_index,
-            )
-        } else {
-            wrapped_lines
-        };
+        if state.transcript_search.is_visible() && !state.transcript_search.query.is_empty() {
+            let search_already_fresh = cache.as_deref().is_some_and(|c| {
+                c.has_fresh_search(
+                    &base_key,
+                    &state.transcript_search.query,
+                    state.transcript_search.direction,
+                    state.transcript_search.matches.len(),
+                )
+            });
+            if !search_already_fresh {
+                updated_search = recompute_search_for_render(
+                    state,
+                    display_thread_id,
+                    &base_lines,
+                    transcript_inner_height,
+                );
+                if let Some(ref mut c) = cache {
+                    let count = updated_search
+                        .as_ref()
+                        .map_or(state.transcript_search.matches.len(), |s| s.matches.len());
+                    c.record_search_computed(
+                        base_key.clone(),
+                        state.transcript_search.query.clone(),
+                        state.transcript_search.direction,
+                        count,
+                    );
+                }
+            }
+        }
 
-        let visual_lines = wrapped_lines.len();
+        let effective_for_hl = updated_search.as_ref().unwrap_or(&state.transcript_search);
+        let display_lines: Arc<Vec<Line<'static>>> =
+            if effective_for_hl.is_visible() && !effective_for_hl.matches.is_empty() {
+                let hl_key = SearchHighlightCacheKey {
+                    base_key,
+                    editing: effective_for_hl.editing,
+                    direction: effective_for_hl.direction,
+                    query: effective_for_hl.query.clone(),
+                    current_index: effective_for_hl.current_index,
+                    matches_fp: search_matches_fingerprint(&effective_for_hl.matches),
+                    matches_len: effective_for_hl.matches.len(),
+                };
+                if let Some(cached_hl) = cache.as_deref().and_then(|c| c.get_highlighted(&hl_key)) {
+                    cached_hl
+                } else {
+                    let highlighted = highlight_lines_with_matches(
+                        (*base_lines).clone(),
+                        &effective_for_hl.matches,
+                        effective_for_hl.current_index,
+                    );
+                    if let Some(ref mut c) = cache {
+                        c.insert_highlighted(hl_key, highlighted)
+                    } else {
+                        Arc::new(highlighted)
+                    }
+                }
+            } else {
+                Arc::clone(&base_lines)
+            };
+
+        let visual_lines = display_lines.len();
         max_scroll_u16 = visual_lines
             .saturating_sub(transcript_inner_height as usize)
             .min(u16::MAX as usize) as u16;
@@ -391,13 +456,18 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         let transcript_inner = transcript_block.inner(layout.transcript_area);
         right_inner = (transcript_inner.width > 0 && transcript_inner.height > 0)
             .then_some(transcript_inner);
+        let start = transcript_scroll_y_usize.min(display_lines.len());
+        let end = start
+            .saturating_add(transcript_inner.height as usize)
+            .min(display_lines.len());
+        let visible_lines: Vec<Line<'static>> = display_lines[start..end].to_vec();
         if capture_lines {
-            rendered_lines = wrapped_lines.clone();
-            rendered_meta = wrapped_meta;
+            rendered_lines = display_lines;
+            rendered_meta = base_meta;
         }
-        let transcript_widget = Paragraph::new(wrapped_lines)
+        let transcript_widget = Paragraph::new(visible_lines)
             .block(transcript_block)
-            .scroll((transcript_scroll_y, 0));
+            .scroll((0, 0));
         f.render_widget(transcript_widget, layout.transcript_area);
         if let Some(inner) = right_inner {
             if let Some(ref sel) = state.pane_selection {

@@ -82,7 +82,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.slash_popup_dismissed = false;
     app.pending_attachments.clear();
     app.thread_pending_attachments.clear();
-    app.status_notice = None;
+    app.clear_status_notice();
     app.transcript_search.clear();
     app.pending_g_prefix = false;
     app.collapsed_threads.clear();
@@ -216,5 +216,5 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
     } else {
         thread.title.trim().to_string()
     };
-    app.status_notice = Some(format!("Resumed: {display}"));
+    app.set_positive_toast(format!("Resumed: {display}"));
 }

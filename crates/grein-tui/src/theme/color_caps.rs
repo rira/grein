@@ -32,10 +32,13 @@ pub fn supports_truecolor_from_env(
 }
 
 pub fn detect_terminal_truecolor() -> bool {
-    let env = TerminalEnv::from_env();
-    default_registry()
-        .resolve(&env)
-        .is_some_and(|adapter| adapter.capabilities(&env).color == ColorCapability::TrueColor)
+    static DETECTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DETECTED.get_or_init(|| {
+        let env = TerminalEnv::from_env();
+        default_registry()
+            .resolve(&env)
+            .is_some_and(|adapter| adapter.capabilities(&env).color == ColorCapability::TrueColor)
+    })
 }
 
 fn sq_dist(r1: u8, g1: u8, b1: u8, r2: u8, g2: u8, b2: u8) -> u32 {

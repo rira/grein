@@ -1,4 +1,7 @@
-use crate::app::{AppState, SidebarMode};
+use std::collections::HashMap;
+use std::path::Path;
+
+use crate::app::{AppState, SidebarMode, ThreadItem};
 use crate::layout::{compute_layout_with_plan_and_composer_options, ChromeLayout};
 use crate::runner::compute_ordered_thread_entries_with_folds;
 use crate::theme::{ThemePalette, ThemePreset};
@@ -44,7 +47,12 @@ pub(crate) fn rounded_block(theme: &ThemePalette, is_focused: bool) -> Block<'st
     block
 }
 
-fn sidebar_row_badges_width(state: &AppState, thread_id: &str, hidden_descendants: usize) -> usize {
+fn sidebar_row_badges_width(
+    state: &AppState,
+    thread_id: &str,
+    thread_item: Option<&ThreadItem>,
+    hidden_descendants: usize,
+) -> usize {
     let fold_w = if hidden_descendants > 0 {
         format!("▸  (+{hidden_descendants})").chars().count()
     } else {
@@ -69,17 +77,19 @@ fn sidebar_row_badges_width(state: &AppState, thread_id: &str, hidden_descendant
         })
         .flatten()
         .unwrap_or(0);
-    let profile_w = state
-        .threads
-        .iter()
-        .find(|t| t.id == thread_id)
+    let profile_w = thread_item
         .and_then(|t| super::profile_modal::format_root_profile_badge(state, t))
         .map_or(0, |(b, _)| b.chars().count() + 1);
     fold_w + merged_w + provider_w + profile_w
 }
 
-fn max_grein_sidebar_row_width(state: &AppState) -> usize {
+fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usize {
     let mut max_w = 26usize;
+    let thread_by_id: HashMap<&str, &ThreadItem> = state
+        .threads
+        .iter()
+        .map(|t| (t.id.as_str(), t))
+        .collect();
     if !state.tree.nodes.is_empty() {
         let mut root_count = 0usize;
         for node in &state.tree.nodes {
@@ -92,9 +102,20 @@ fn max_grein_sidebar_row_width(state: &AppState) -> usize {
                     0
                 };
                 let prefix_w = state.tree.prefix_for(&t.id).chars().count();
-                let title_w = state.sidebar_row_label_width(&t.id, &t.title, depth);
+                let item_opt = thread_by_id.get(t.id.as_str()).copied();
+                let title_w = if let Some(item) = item_opt {
+                    state.sidebar_row_label_width_with_home(item, depth, home_dir)
+                } else {
+                    let synth = ThreadItem {
+                        id: t.id.clone(),
+                        title: t.title.clone(),
+                        custom_name: None,
+                        anchors: Vec::new(),
+                    };
+                    state.sidebar_row_label_width_with_home(&synth, depth, home_dir)
+                };
                 let hidden = state.tree_hidden_counts.get(&t.id).copied().unwrap_or(0);
-                let badges_w = sidebar_row_badges_width(state, &t.id, hidden);
+                let badges_w = sidebar_row_badges_width(state, &t.id, item_opt, hidden);
                 max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
             }
         }
@@ -114,23 +135,93 @@ fn max_grein_sidebar_row_width(state: &AppState) -> usize {
                 0
             };
             let prefix_w = e.prefix.chars().count();
-            let title_w = state.sidebar_row_label_width(&t.id, &t.title, e.depth);
-            let badges_w = sidebar_row_badges_width(state, &t.id, e.hidden_descendants);
+            let title_w = state.sidebar_row_label_width_with_home(t, e.depth, home_dir);
+            let badges_w = sidebar_row_badges_width(state, &t.id, Some(t), e.hidden_descendants);
             max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
         }
     }
     max_w + 2
 }
 
+fn digit_count(n: usize) -> usize {
+    if n < 10 {
+        1
+    } else {
+        n.ilog10() as usize + 1
+    }
+}
+
+fn worktree_display_label_char_len(entry: &crate::engine_port::WorktreeEntry) -> usize {
+    if let Some(branch) = entry
+        .branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+    {
+        branch.chars().count()
+    } else if let Some(sha) = entry
+        .head_short
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        9 + sha.chars().count()
+    } else if entry.is_detached {
+        13
+    } else {
+        Path::new(&entry.path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&entry.path)
+            .chars()
+            .count()
+    }
+}
+
+fn entry_matches_sidebar_filter(entry: &crate::engine_port::WorktreeEntry, query_lower: &str) -> bool {
+    entry.repo_name.to_ascii_lowercase().contains(query_lower)
+        || entry
+            .branch
+            .as_deref()
+            .is_some_and(|b| b.to_ascii_lowercase().contains(query_lower))
+        || entry.path.to_ascii_lowercase().contains(query_lower)
+        || entry
+            .head_short
+            .as_deref()
+            .is_some_and(|h| h.to_ascii_lowercase().contains(query_lower))
+}
+
 fn max_worktree_sidebar_row_width(state: &AppState) -> usize {
     let mut max_w = 26usize;
-    for row in state.visible_worktree_rows() {
-        let row_w = match row {
-            crate::app::WorktreeRow::RepoHeader {
-                repo_name, count, ..
-            } => repo_name.chars().count() + format!(" ({count})").len() + 4,
-            crate::app::WorktreeRow::Entry(entry) => {
-                let label_w = crate::app::worktree_display_label(&entry).chars().count();
+    if state.worktrees.is_empty() {
+        return max_w + 2;
+    }
+    let trimmed_q = state.worktree_filter_query.trim();
+    let q_lower = if trimmed_q.is_empty() {
+        String::new()
+    } else {
+        trimmed_q.to_ascii_lowercase()
+    };
+
+    let mut idx = 0usize;
+    while idx < state.worktrees.len() {
+        let repo_root = &state.worktrees[idx].repo_root;
+        let repo_name = &state.worktrees[idx].repo_name;
+        let mut end = idx + 1;
+        while end < state.worktrees.len() && state.worktrees[end].repo_root == *repo_root {
+            end += 1;
+        }
+        let group = &state.worktrees[idx..end];
+        let repo_matches = !q_lower.is_empty() && repo_name.to_ascii_lowercase().contains(&q_lower);
+        let collapsed = state.collapsed_worktree_repos.contains(repo_root);
+        let mut count = 0usize;
+        for entry in group {
+            if !q_lower.is_empty() && !repo_matches && !entry_matches_sidebar_filter(entry, &q_lower) {
+                continue;
+            }
+            count += 1;
+            if !collapsed {
+                let label_w = worktree_display_label_char_len(entry);
                 let primary_w = if entry.is_primary { 10 } else { 0 };
                 let dirty_w = if entry.dirty_count > 0 { 4 } else { 0 };
                 let attached_w = if entry.attached_thread_ids.is_empty() {
@@ -138,15 +229,29 @@ fn max_worktree_sidebar_row_width(state: &AppState) -> usize {
                 } else {
                     4
                 };
-                5 + label_w + primary_w + dirty_w + attached_w
+                max_w = max_w.max(5 + label_w + primary_w + dirty_w + attached_w);
             }
-        };
-        max_w = max_w.max(row_w);
+        }
+        if count > 0 {
+            let header_w = repo_name.chars().count() + 3 + digit_count(count) + 4;
+            max_w = max_w.max(header_w);
+        }
+        idx = end;
     }
     max_w + 2
 }
 
 pub fn compute_sidebar_width(state: &AppState, total_w: u16) -> u16 {
+    let home_os = std::env::var_os("HOME");
+    let home_dir = home_os.as_deref().and_then(|s| s.to_str());
+    compute_sidebar_width_with_home(state, total_w, home_dir)
+}
+
+pub(super) fn compute_sidebar_width_with_home(
+    state: &AppState,
+    total_w: u16,
+    home_dir: Option<&str>,
+) -> u16 {
     if state.sidebar_hidden || total_w < 20 {
         return 0;
     }
@@ -167,7 +272,7 @@ pub fn compute_sidebar_width(state: &AppState, total_w: u16) -> u16 {
                 .clamp(min_floor, max_allowed);
             let max_cols = (((total_w as u32 * state.sidebar_layout.max_pct as u32) / 100) as u16)
                 .clamp(min_cols, max_allowed);
-            let content_w = max_grein_sidebar_row_width(state)
+            let content_w = max_grein_sidebar_row_width(state, home_dir)
                 .max(max_worktree_sidebar_row_width(state))
                 .min(u16::MAX as usize) as u16;
             content_w.clamp(min_cols, max_cols)
@@ -181,6 +286,18 @@ pub fn compute_app_layout(
     subagent_rows: u16,
     composer_hidden: bool,
 ) -> ChromeLayout {
+    let home_os = std::env::var_os("HOME");
+    let home_dir = home_os.as_deref().and_then(|s| s.to_str());
+    compute_app_layout_with_home(state, area, subagent_rows, composer_hidden, home_dir)
+}
+
+pub(super) fn compute_app_layout_with_home(
+    state: &AppState,
+    area: Rect,
+    subagent_rows: u16,
+    composer_hidden: bool,
+    home_dir: Option<&str>,
+) -> ChromeLayout {
     let plan_rows = crate::render::checklist::plan_strip_height(state, composer_hidden);
     let composer_extra_rows = u16::from(!composer_hidden && !state.pending_attachments.is_empty());
     let mut layout = compute_layout_with_plan_and_composer_options(
@@ -192,7 +309,8 @@ pub fn compute_app_layout(
         composer_hidden,
     );
     if !state.sidebar_hidden && area.width >= 20 {
-        let tree_w = compute_sidebar_width(state, area.width).min(area.width.saturating_sub(10));
+        let tree_w =
+            compute_sidebar_width_with_home(state, area.width, home_dir).min(area.width.saturating_sub(10));
         let right_w = area.width.saturating_sub(tree_w);
         let right_x = area.x + tree_w;
         layout.tree_area.width = tree_w;

@@ -662,10 +662,34 @@ pub(super) fn render_status_bar(
                 if !clamped_notice.is_empty() {
                     let notice_text = format!(" {clamped_notice} ");
                     left_len += notice_text.chars().count();
+                    let notice_fg = if clamped_notice.starts_with("✓ ")
+                        || clamped_notice.starts_with("Copied ")
+                        || clamped_notice.starts_with("Joined ")
+                        || clamped_notice.starts_with("Resumed:")
+                        || clamped_notice.starts_with("Expanded ")
+                        || clamped_notice.starts_with("Collapsed ")
+                        || clamped_notice.starts_with("Sidebar ")
+                        || clamped_notice.starts_with("Switched ")
+                        || clamped_notice.starts_with("Worktree ready:")
+                        || clamped_notice.starts_with("Deleted worktree:")
+                        || clamped_notice.starts_with("Set ")
+                        || clamped_notice.starts_with("Reconnected ")
+                    {
+                        theme.success
+                    } else if clamped_notice.starts_with("Error:")
+                        || clamped_notice.starts_with("✖ ")
+                        || clamped_notice.contains("failed")
+                        || clamped_notice.starts_with("Unknown ")
+                        || clamped_notice.starts_with("Cannot ")
+                    {
+                        theme.error
+                    } else {
+                        theme.warning
+                    };
                     spans.push(Span::styled(
                         notice_text,
                         Style::default()
-                            .fg(theme.warning)
+                            .fg(notice_fg)
                             .bg(bar_bg)
                             .add_modifier(Modifier::BOLD),
                     ));

@@ -395,9 +395,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     app.sync_anchors();
                 }
                 let target_title = app.display_title_for(&target_thread_id, &target_thread_id);
-                app.status_notice = Some(format!("Joined {source_title} → {target_title}"));
+                app.set_positive_toast(format!("Joined {source_title} → {target_title}"));
             } else {
-                app.status_notice = Some(format!("Joined {source_title} to Shared Context"));
+                app.set_positive_toast(format!("Joined {source_title} to Shared Context"));
             }
             rebuild_tree_nodes(app);
         }
@@ -496,7 +496,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             {
                 app.session_picker = None;
             }
-            app.status_notice = None;
+            app.clear_status_notice();
 
             if app.active_thread_id == thread_id
                 || !app.threads.iter().any(|t| t.id == app.active_thread_id)
@@ -650,7 +650,19 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_thoughts.remove(&thread_id);
             app.thread_active_tool.remove(&thread_id);
             app.thread_active_tools.remove(&thread_id);
-            app.thread_turn_started_ms.remove(&thread_id);
+            let started_ms = app.thread_turn_started_ms.remove(&thread_id);
+            let is_background = thread_id != app.active_thread_id;
+            if let Some(start) = started_ms.filter(|&s| s > 0) {
+                let elapsed_ms = now_epoch_ms().saturating_sub(start);
+                if elapsed_ms >= 500
+                    && (app.status_notice.is_none() || app.toast.expires_at.is_some())
+                {
+                    app.set_positive_toast(crate::app::format_done_toast(elapsed_ms));
+                }
+            }
+            if is_background {
+                crate::app::render_cache::ring_terminal_bell_if_tty();
+            }
             if let Some(entries) = app.thread_plans.get(&thread_id) {
                 let has_active_step = entries.iter().any(|e| {
                     matches!(
@@ -687,6 +699,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             tool_name,
             options,
         } => {
+            let is_background = thread_id
+                .as_deref()
+                .is_some_and(|tid| tid != app.active_thread_id);
             app.push_permission(PendingPermission {
                 request_id,
                 description,
@@ -695,6 +710,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 options,
                 selected_idx: 0,
             });
+            if is_background {
+                crate::app::render_cache::ring_terminal_bell_if_tty();
+            }
         }
         TuiEngineEvent::ThreadStatusChanged { thread_id, status } => {
             if matches!(status.as_str(), "idle" | "error") {
@@ -770,7 +788,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         }
         TuiEngineEvent::Error { message } => {
             let active = app.active_thread_id.clone();
-            app.status_notice = Some(format!("Error: {message}"));
+            app.set_persistent_notice(format!("Error: {message}"));
             app.streaming_assistant_threads.remove(&active);
             app.thread_thoughts.remove(&active);
             app.thread_active_tool.remove(&active);

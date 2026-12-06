@@ -1,8 +1,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::app::{
-    is_generic_agent_placeholder, worktree_display_label, AppState, PaneFocus, SidebarView,
-    ThreadDisplayParts, WorktreeRow,
+    compute_root_agent_sidebar_labels, is_generic_agent_placeholder, worktree_display_label,
+    AppState, PaneFocus, SidebarView, ThreadDisplayParts, ThreadItem, WorktreeRow,
 };
 use crate::runner::{compute_ordered_thread_entries_with_folds, compute_ordered_thread_indices};
 use crate::theme::ThemePalette;
@@ -59,10 +59,16 @@ fn push_thread_label_spans(
     is_group: bool,
     title_style: Style,
     muted_style: Style,
+    home_dir: Option<&str>,
     state: &AppState,
 ) {
     if !is_terminal && !is_group && depth == 0 {
-        let labels = state.sidebar_agent_row_labels(id, &parts, depth);
+        let labels = compute_root_agent_sidebar_labels(
+            &parts,
+            state.thread_meta.get(id),
+            depth,
+            home_dir,
+        );
         spans.push(Span::styled(labels.primary, title_style));
         if let Some(sec) = labels.secondary_title {
             spans.push(Span::styled(sec, muted_style));
@@ -84,12 +90,14 @@ fn push_thread_label_spans(
 fn render_thread_row(
     id: &str,
     title: &str,
+    thread_item: Option<&ThreadItem>,
     depth: usize,
     root_number: Option<usize>,
     prefix: &str,
     hidden_descendants: usize,
     is_selected: bool,
     elide_sidebar: bool,
+    home_dir: Option<&str>,
     state: &AppState,
 ) -> Line<'static> {
     let theme = &state.theme_palette;
@@ -98,7 +106,10 @@ fn render_thread_row(
     let is_merged = !is_group && state.thread_meta.get(id).is_some_and(|m| m.merged);
     let is_terminal = !is_group && state.is_terminal_thread(id);
     let exit_code_opt = state.terminal_exit_code(id);
-    let parts = state.display_parts_for_elided(id, title, elide_sidebar);
+    let parts = match thread_item {
+        Some(item) => state.display_parts_for_item_with_home(item, home_dir, elide_sidebar),
+        None => state.display_parts_for_with_home(id, title, home_dir, elide_sidebar),
+    };
     let root_badge = if depth == 0 {
         root_number
             .filter(|n| (1..=9).contains(n))
@@ -154,11 +165,7 @@ fn render_thread_row(
         .flatten();
     let profile_badge = (depth == 0)
         .then(|| {
-            state
-                .threads
-                .iter()
-                .find(|t| t.id == id)
-                .and_then(|t| super::profile_modal::format_root_profile_badge(state, t))
+            thread_item.and_then(|t| super::profile_modal::format_root_profile_badge(state, t))
         })
         .flatten();
 
@@ -200,6 +207,7 @@ fn render_thread_row(
             is_group,
             sel_title,
             sel_muted,
+            home_dir,
             state,
         );
         if let Some(badge) = fold_badge {
@@ -262,6 +270,7 @@ fn render_thread_row(
             is_group,
             title_style,
             muted_style,
+            home_dir,
             state,
         );
         if let Some(badge) = fold_badge {
@@ -445,6 +454,7 @@ fn render_sidebar_bottom_panel(
     inner: Rect,
     state: &AppState,
     tree_focused: bool,
+    home_dir: Option<&str>,
 ) -> (u16, Option<Position>) {
     let theme = &state.theme_palette;
     if inner.height < 2 || inner.width == 0 {
@@ -502,7 +512,7 @@ fn render_sidebar_bottom_panel(
                 .find(|t| t.id == target_id)
                 .map(|t| t.title.as_str())
                 .unwrap_or(target_id);
-            let target_title = state.display_title_for(target_id, raw_title);
+            let target_title = state.display_title_for_with_home(target_id, raw_title, home_dir);
             let counts = format!(" · {} repos · {} wt", repos.len(), state.worktrees.len());
             let max_title = (inner.width as usize)
                 .saturating_sub(8 + counts.chars().count())
@@ -528,6 +538,7 @@ fn render_worktrees_view(
     area: Rect,
     state: &AppState,
     tree_focused: bool,
+    home_dir: Option<&str>,
 ) -> TreeRenderResult {
     let theme = &state.theme_palette;
     let block = rounded_block(theme, tree_focused).title(render_sidebar_title(state));
@@ -585,7 +596,7 @@ fn render_worktrees_view(
     let avail_for_bottom = inner.height.saturating_sub(filter_h);
     let bottom_area = Rect::new(inner.x, inner.y + filter_h, inner.width, avail_for_bottom);
     let (bottom_h, prompt_cursor) =
-        render_sidebar_bottom_panel(f, bottom_area, state, tree_focused);
+        render_sidebar_bottom_panel(f, bottom_area, state, tree_focused, home_dir);
     if let Some(pc) = prompt_cursor {
         cursor_pos = Some(pc);
     }
@@ -688,11 +699,13 @@ fn push_thread_row(
     selected_full_line: &mut Option<Line<'static>>,
     id: &str,
     title: &str,
+    thread_item: Option<&ThreadItem>,
     depth: usize,
     root_number: Option<usize>,
     prefix: &str,
     hidden_descendants: usize,
     is_selected: bool,
+    home_dir: Option<&str>,
     state: &AppState,
 ) {
     if is_selected {
@@ -701,12 +714,14 @@ fn push_thread_row(
             *selected_full_line = Some(render_thread_row(
                 id,
                 title,
+                thread_item,
                 depth,
                 root_number,
                 prefix,
                 hidden_descendants,
                 true,
                 false,
+                home_dir,
                 state,
             ));
         }
@@ -714,12 +729,14 @@ fn push_thread_row(
     lines.push(render_thread_row(
         id,
         title,
+        thread_item,
         depth,
         root_number,
         prefix,
         hidden_descendants,
         is_selected,
         true,
+        home_dir,
         state,
     ));
 }
@@ -729,19 +746,35 @@ pub(super) fn render_tree_view_inner(
     area: Rect,
     state: &AppState,
 ) -> TreeRenderResult {
+    let home_os = std::env::var_os("HOME");
+    let home_dir = home_os.as_deref().and_then(|s| s.to_str());
+    render_tree_view_inner_with_home(f, area, state, home_dir)
+}
+
+pub(super) fn render_tree_view_inner_with_home(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    home_dir: Option<&str>,
+) -> TreeRenderResult {
     let tree_focused = state.active_focus == PaneFocus::Tree
         || state.focused_pane == PaneFocus::Tree
         || state.focus == PaneFocus::Tree;
     let theme = &state.theme_palette;
 
     if state.sidebar_view == SidebarView::Worktrees {
-        return render_worktrees_view(f, area, state, tree_focused);
+        return render_worktrees_view(f, area, state, tree_focused, home_dir);
     }
 
     let mut lines = Vec::new();
     let selected = state.tree.selected_index();
     let mut selected_line_idx: Option<usize> = None;
     let mut selected_full_line: Option<Line<'static>> = None;
+    let thread_by_id: HashMap<&str, &ThreadItem> = state
+        .threads
+        .iter()
+        .map(|t| (t.id.as_str(), t))
+        .collect();
 
     if !state.tree.nodes.is_empty() {
         let fallback_layout: Option<HashMap<&str, (usize, String, usize)>> =
@@ -790,17 +823,20 @@ pub(super) fn render_tree_view_inner(
                 } else {
                     None
                 };
+                let item = thread_by_id.get(t.id.as_str()).copied();
                 push_thread_row(
                     &mut lines,
                     &mut selected_line_idx,
                     &mut selected_full_line,
                     &t.id,
                     &t.title,
+                    item,
                     depth,
                     root_number,
                     prefix,
                     hidden_descendants,
                     is_selected,
+                    home_dir,
                     state,
                 );
             }
@@ -827,11 +863,13 @@ pub(super) fn render_tree_view_inner(
                 &mut selected_full_line,
                 &thread.id,
                 &thread.title,
+                Some(thread),
                 entry.depth,
                 root_number,
                 &entry.prefix,
                 entry.hidden_descendants,
                 is_selected,
+                home_dir,
                 state,
             );
         }
@@ -851,7 +889,8 @@ pub(super) fn render_tree_view_inner(
         };
     }
 
-    let (bottom_h, cursor_pos) = render_sidebar_bottom_panel(f, inner, state, tree_focused);
+    let (bottom_h, cursor_pos) =
+        render_sidebar_bottom_panel(f, inner, state, tree_focused, home_dir);
     let list_area = Rect::new(
         inner.x,
         inner.y,

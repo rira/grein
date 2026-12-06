@@ -101,7 +101,8 @@ fn render_plain_fence_line(line: &str, theme: &ThemePalette) -> Line<'static> {
 struct ActiveFence {
     fence_char: char,
     fence_len: usize,
-    lang: String,
+    parsed_lang: crate::syntax::Lang,
+    is_ansi: bool,
     in_block_comment: bool,
     ansi_style: Style,
 }
@@ -163,7 +164,7 @@ fn render_markdown_internal(
 
         if let Some(ref mut fence) = active_fence {
             if is_closing_fence_for(trimmed, fence.fence_char, fence.fence_len) {
-                if !fence.lang.eq_ignore_ascii_case("ansi") {
+                if !fence.is_ansi {
                     push_plain(
                         &mut out,
                         Line::from(Span::styled(
@@ -173,28 +174,25 @@ fn render_markdown_internal(
                     );
                 }
                 active_fence = None;
-            } else if fence.lang.eq_ignore_ascii_case("ansi") {
+            } else if fence.is_ansi {
                 push_plain(&mut out, render_ansi_line(line, &mut fence.ansi_style));
+            } else if fence.parsed_lang == crate::syntax::Lang::Plain {
+                push_plain(&mut out, render_plain_fence_line(line, theme));
             } else {
-                let lang = crate::syntax::Lang::from_fence_tag(&fence.lang);
-                if lang == crate::syntax::Lang::Plain {
-                    push_plain(&mut out, render_plain_fence_line(line, theme));
-                } else {
-                    let mut code_line = crate::syntax::highlight_code_line_with_comment_color(
-                        lang,
-                        line,
-                        &mut fence.in_block_comment,
-                        theme.code_comment,
-                    );
-                    if let Some(base_fg) = base_style.fg {
-                        for span in &mut code_line.spans {
-                            if span.style.fg == Some(Color::Reset) {
-                                span.style.fg = Some(base_fg);
-                            }
+                let mut code_line = crate::syntax::highlight_code_line_with_comment_color(
+                    fence.parsed_lang,
+                    line,
+                    &mut fence.in_block_comment,
+                    theme.code_comment,
+                );
+                if let Some(base_fg) = base_style.fg {
+                    for span in &mut code_line.spans {
+                        if span.style.fg == Some(Color::Reset) {
+                            span.style.fg = Some(base_fg);
                         }
                     }
-                    push_plain(&mut out, code_line);
                 }
+                push_plain(&mut out, code_line);
             }
             idx += 1;
             continue;
@@ -202,13 +200,15 @@ fn render_markdown_internal(
 
         if let Some((fence_char, fence_len, lang)) = parse_opening_fence(line) {
             flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-            if !lang.eq_ignore_ascii_case("ansi") {
+            let is_ansi = lang.eq_ignore_ascii_case("ansi");
+            if !is_ansi {
                 push_plain(&mut out, open_fence_header(&lang, theme));
             }
             active_fence = Some(ActiveFence {
                 fence_char,
                 fence_len,
-                lang,
+                parsed_lang: crate::syntax::Lang::from_fence_tag(&lang),
+                is_ansi,
                 in_block_comment: false,
                 ansi_style: Style::default(),
             });
@@ -229,13 +229,15 @@ fn render_markdown_internal(
                     .add_modifier(Modifier::BOLD);
                 if let Some((fence_char, fence_len, lang)) = parse_opening_fence(user_prompt) {
                     push_plain(&mut out, Line::from(Span::styled("❯", user_accent_style)));
-                    if !lang.eq_ignore_ascii_case("ansi") {
+                    let is_ansi = lang.eq_ignore_ascii_case("ansi");
+                    if !is_ansi {
                         push_plain(&mut out, open_fence_header(&lang, theme));
                     }
                     active_fence = Some(ActiveFence {
                         fence_char,
                         fence_len,
-                        lang,
+                        parsed_lang: crate::syntax::Lang::from_fence_tag(&lang),
+                        is_ansi,
                         in_block_comment: false,
                         ansi_style: Style::default(),
                     });
