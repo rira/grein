@@ -39,15 +39,15 @@ fn policy_decision_to_record(decision: &PermissionDecisionPayload) -> Option<Per
         (true, Some(PermissionDecisionScope::Always | PermissionDecisionScope::Session)) => {
             Some(PermissionDecision::AlwaysSession)
         }
+        (false, Some(PermissionDecisionScope::Thread)) => Some(PermissionDecision::DenyThread),
         (
             false,
             Some(
                 PermissionDecisionScope::Always
                 | PermissionDecisionScope::Session
-                | PermissionDecisionScope::Thread
                 | PermissionDecisionScope::Deny,
             ),
-        ) => Some(PermissionDecision::Deny),
+        ) => Some(PermissionDecision::DenySession),
         _ => None,
     }
 }
