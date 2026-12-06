@@ -206,7 +206,7 @@ impl ScopedWorkspaceIsolator {
 
         let allocator =
             WorktreeAllocator::with_worktrees_base(GitRepository::new(primary_root), worktrees_base);
-        let mut session = allocator.open_session_auto_named(ThreadId::from(thread_id));
+        let mut session = allocator.open_session_auto_named(ThreadId::from(thread_id))?;
         session.transition_to_isolated_worktree()?;
         let dir = session.working_directory().to_path_buf();
         Ok(fs::canonicalize(&dir).unwrap_or(dir))
