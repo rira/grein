@@ -173,6 +173,14 @@ impl From<std::io::Error> for TerminalError {
     }
 }
 
+pub fn sanitize_notification_text(text: &str) -> String {
+    text.chars()
+        .filter(|&ch| !ch.is_control() && ch != ';')
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 pub trait TerminalAdapter: Send + Sync {
     fn kind(&self) -> TerminalKind;
     fn display_name(&self) -> &'static str;
@@ -180,5 +188,8 @@ pub trait TerminalAdapter: Send + Sync {
     fn capabilities(&self, env: &TerminalEnv) -> TerminalCapabilities;
     fn protocol_plan(&self, env: &TerminalEnv, opts: &TerminalSessionOptions) -> TerminalProtocolPlan;
     fn encode_osc52(&self, payload_b64: &str) -> String;
+    fn encode_notification(&self, _title: &str, _body: &str) -> Option<String> {
+        None
+    }
     fn diagnostic_hints(&self, env: &TerminalEnv) -> Vec<TerminalHint>;
 }

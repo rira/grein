@@ -5,8 +5,8 @@ pub use hydrate::apply_hydrated_session;
 pub(in crate::runner) use hydrate::apply_resumed_thread;
 
 use crate::app::{
-    find_config_option, normalize_custom_name, ActiveToolActivity, App, AppAction, FocusedPane,
-    PendingPermission, SidebarView, ThreadItem,
+    find_config_option, normalize_custom_name, write_terminal_escape_if_tty, ActiveToolActivity,
+    App, AppAction, FocusedPane, PendingPermission, SidebarView, ThreadItem, UnreadBadge,
 };
 use crate::engine_port::{PlanEntryStatus, ThreadMeta, TuiEngineEvent};
 
@@ -83,6 +83,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 .entry(thread_id.clone())
                 .or_default();
             if let Some(ref call_id) = tool_call_id {
+                app.dopamine
+                    .turn_metrics
+                    .record_tool_started(&thread_id, call_id);
                 if let Some(existing) = tools
                     .iter_mut()
                     .find(|t| t.tool_call_id.as_deref() == Some(call_id.as_str()))
@@ -113,6 +116,11 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             output,
             ..
         } => {
+            if let Some(ref call_id) = tool_call_id {
+                app.dopamine
+                    .turn_metrics
+                    .record_tool_finished(&thread_id, call_id);
+            }
             if let Some(tools) = app.thread_active_tools.get_mut(&thread_id) {
                 let idx = match tool_call_id.as_deref() {
                     Some(call_id) => tools
@@ -159,6 +167,11 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             completed_at_ms,
         } => {
             app.thread_thoughts.remove(&thread_id);
+            if let Some(ref call_id) = tool_call_id {
+                app.dopamine
+                    .turn_metrics
+                    .record_tool_finished(&thread_id, call_id);
+            }
             if let Some(tools) = app.thread_active_tools.get_mut(&thread_id) {
                 let idx = match tool_call_id.as_deref() {
                     Some(call_id) => tools
@@ -462,6 +475,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.tree_hidden_counts.remove(&thread_id);
             app.last_visited_child.remove(&thread_id);
             app.last_visited_child.retain(|_, v| v != &thread_id);
+            app.clear_unread_badge(&thread_id);
+            app.dopamine.turn_metrics.clear_thread(&thread_id);
             if app
                 .config_picker
                 .as_ref()
@@ -513,6 +528,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                         .unwrap_or_default()
                 };
                 app.active_thread_id = target;
+                let active_after_delete = app.active_thread_id.clone();
+                app.clear_unread_badge(&active_after_delete);
                 app.input_buffer = app
                     .thread_drafts
                     .get(&app.active_thread_id)
@@ -609,6 +626,11 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::ContextUsageUpdated { thread_id, usage } => {
+            if app.thread_turn_started_ms.contains_key(&thread_id) {
+                app.dopamine
+                    .turn_metrics
+                    .record_turn_start_ctx(&thread_id, usage.used_tokens);
+            }
             if usage.window_tokens > 0 {
                 app.thread_context_usage.insert(thread_id, usage);
             } else if usage.used_tokens > 0 {
@@ -651,10 +673,13 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_thoughts.remove(&thread_id);
             app.thread_active_tool.remove(&thread_id);
             app.thread_active_tools.remove(&thread_id);
+            let _ = app.dopamine.turn_metrics.finish_turn(&thread_id);
             let started_ms = app.thread_turn_started_ms.remove(&thread_id);
             let is_background = thread_id != app.active_thread_id;
-            if let Some(start) = started_ms.filter(|&s| s > 0) {
-                let elapsed_ms = now_epoch_ms().saturating_sub(start);
+            let elapsed_ms_opt = started_ms
+                .filter(|&s| s > 0)
+                .map(|start| now_epoch_ms().saturating_sub(start));
+            if let Some(elapsed_ms) = elapsed_ms_opt {
                 if elapsed_ms >= 500
                     && (app.status_notice.is_none() || app.toast.expires_at.is_some())
                 {
@@ -663,6 +688,18 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
             if is_background {
                 crate::app::render_cache::ring_terminal_bell_if_tty();
+                app.mark_unread_badge(&thread_id, UnreadBadge::Completed);
+            }
+            if app.dopamine.desktop_notifications
+                && !app.terminal_focused
+                && elapsed_ms_opt.is_some_and(|ms| ms >= 10_000)
+            {
+                let elapsed_s = elapsed_ms_opt.unwrap_or(0) / 1000;
+                let thread_label = app.display_title_for(&thread_id, &thread_id);
+                let body = format!("{thread_label} finished ({elapsed_s}s)");
+                if let Some(seq) = app.services.terminal.encode_notification("Grein", &body) {
+                    write_terminal_escape_if_tty(&seq);
+                }
             }
             if let Some(entries) = app.thread_plans.get(&thread_id) {
                 let has_active_step = entries.iter().any(|e| {
@@ -703,6 +740,24 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             let is_background = thread_id
                 .as_deref()
                 .is_some_and(|tid| tid != app.active_thread_id);
+            if is_background {
+                if let Some(ref tid) = thread_id {
+                    app.mark_unread_badge(tid, UnreadBadge::Attention);
+                }
+            }
+            let notify_body = if app.dopamine.desktop_notifications && !app.terminal_focused {
+                let target = thread_id
+                    .as_deref()
+                    .map(|tid| app.display_title_for(tid, tid))
+                    .unwrap_or_else(|| "Agent".to_string());
+                let detail = tool_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(description.as_str());
+                Some(format!("{target}: {detail}"))
+            } else {
+                None
+            };
             app.push_permission(PendingPermission {
                 request_id,
                 description,
@@ -714,6 +769,15 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             if is_background {
                 crate::app::render_cache::ring_terminal_bell_if_tty();
             }
+            if let Some(body) = notify_body {
+                if let Some(seq) = app
+                    .services
+                    .terminal
+                    .encode_notification("Grein · Permission", &body)
+                {
+                    write_terminal_escape_if_tty(&seq);
+                }
+            }
         }
         TuiEngineEvent::ThreadStatusChanged { thread_id, status } => {
             if matches!(status.as_str(), "idle" | "error") {
@@ -721,10 +785,19 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 app.thread_active_tools.remove(&thread_id);
                 app.thread_turn_started_ms.remove(&thread_id);
                 app.thread_thoughts.remove(&thread_id);
+                app.dopamine.turn_metrics.clear_thread(&thread_id);
             } else if matches!(status.as_str(), "streaming" | "executing" | "thinking") {
                 app.thread_turn_started_ms
                     .entry(thread_id.clone())
                     .or_insert_with(now_epoch_ms);
+            }
+            if thread_id != app.active_thread_id
+                && matches!(
+                    status.as_str(),
+                    "error" | "permission" | "permission_required"
+                )
+            {
+                app.mark_unread_badge(&thread_id, UnreadBadge::Attention);
             }
             app.thread_statuses.insert(thread_id, status);
         }

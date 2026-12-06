@@ -473,6 +473,8 @@ impl App {
             .entry(self.active_thread_id.clone())
             .or_default();
         let active_id = self.active_thread_id.clone();
+        self.clear_unread_badge(&active_id);
+        self.clear_copy_flash();
         let active_is_agent =
             !self.is_terminal_thread(&active_id) && !self.is_group_thread(&active_id);
         if active_is_agent {

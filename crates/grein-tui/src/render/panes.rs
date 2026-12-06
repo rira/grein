@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::app::{
     compute_transcript_cache_key, shorten_terminal_cwd, worktree_display_label, AppState,
-    TranscriptCacheKey, TranscriptRenderCache,
+    FocusedPane, TranscriptCacheKey, TranscriptRenderCache,
 };
 use crate::engine_port::{PtyCell, PtyColor};
 use crate::markdown::{LineMeta, WrappableLine};
@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
-use super::layout::{rounded_block, themed_border_style};
+use super::layout::{right_pane_border_style, right_pane_selection_colors, rounded_block};
 
 pub(super) struct WorktreeDiffRenderResult {
     pub(super) scroll_y: u16,
@@ -111,7 +111,11 @@ pub(super) fn render_terminal_pane(
         .title(left_title)
         .borders(borders)
         .border_type(BorderType::Rounded)
-        .border_style(themed_border_style(theme, terminal_focused));
+        .border_style(right_pane_border_style(
+            state,
+            FocusedPane::Terminal,
+            terminal_focused,
+        ));
     if let Some((pill, status_color)) = status_pill {
         block = block.title_top(
             Line::from(Span::styled(
@@ -228,14 +232,8 @@ pub(super) fn render_terminal_pane(
 
         if let Some(ref sel) = state.pane_selection {
             if sel.pane == SelectionPane::Terminal {
-                apply_selection_highlight(
-                    buf,
-                    inner,
-                    0,
-                    sel,
-                    theme.selection_bg,
-                    theme.selection_fg,
-                );
+                let (sel_bg, sel_fg) = right_pane_selection_colors(state, FocusedPane::Terminal);
+                apply_selection_highlight(buf, inner, 0, sel, sel_bg, sel_fg);
             }
         }
 
@@ -387,7 +385,14 @@ pub(super) fn render_worktree_diff_pane(
         )
     };
 
-    let block = rounded_block(theme, false).title(title).title_top(
+    let block = rounded_block(theme, false)
+        .border_style(right_pane_border_style(
+            state,
+            FocusedPane::Transcript,
+            false,
+        ))
+        .title(title)
+        .title_top(
         Line::from(Span::styled(
             right_badge.0,
             Style::default()
@@ -436,14 +441,8 @@ pub(super) fn render_worktree_diff_pane(
     f.render_widget(Paragraph::new(visible_lines).scroll((0, 0)), inner);
     if let Some(ref sel) = state.pane_selection {
         if sel.pane == SelectionPane::WorktreeDiff {
-            apply_selection_highlight(
-                f.buffer_mut(),
-                inner,
-                scroll_y as usize,
-                sel,
-                theme.selection_bg,
-                theme.selection_fg,
-            );
+            let (sel_bg, sel_fg) = right_pane_selection_colors(state, FocusedPane::Transcript);
+            apply_selection_highlight(f.buffer_mut(), inner, scroll_y as usize, sel, sel_bg, sel_fg);
         }
     }
     WorktreeDiffRenderResult {

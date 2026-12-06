@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::app::{AppState, SidebarMode, ThreadItem};
+use crate::app::{AppState, FocusedPane, SidebarMode, ThreadItem};
 use crate::layout::{compute_layout_with_plan_and_composer_options, ChromeLayout};
 use crate::runner::compute_ordered_thread_entries_with_folds;
 use crate::theme::{ThemePalette, ThemePreset};
@@ -23,6 +23,39 @@ pub(super) fn themed_border_style(theme: &ThemePalette, is_focused: bool) -> Sty
             .add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme.border_unfocused)
+    }
+}
+
+pub(super) fn right_pane_border_style(
+    state: &AppState,
+    pane: FocusedPane,
+    is_focused: bool,
+) -> Style {
+    if state
+        .dopamine
+        .copy_flash
+        .as_ref()
+        .is_some_and(|f| f.pane == pane && f.border_only)
+    {
+        Style::default()
+            .fg(state.theme_palette.success)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        themed_border_style(&state.theme_palette, is_focused)
+    }
+}
+
+pub(super) fn right_pane_selection_colors(state: &AppState, pane: FocusedPane) -> (Color, Color) {
+    let theme = &state.theme_palette;
+    if state
+        .dopamine
+        .copy_flash
+        .as_ref()
+        .is_some_and(|f| f.pane == pane && !f.border_only)
+    {
+        (theme.success, theme.bg)
+    } else {
+        (theme.selection_bg, theme.selection_fg)
     }
 }
 
@@ -80,7 +113,8 @@ fn sidebar_row_badges_width(
     let profile_w = thread_item
         .and_then(|t| super::profile_modal::format_root_profile_badge(state, t))
         .map_or(0, |(b, _)| b.chars().count() + 1);
-    fold_w + merged_w + provider_w + profile_w
+    let unread_w = state.unread_badge_width(thread_id);
+    fold_w + merged_w + provider_w + profile_w + unread_w
 }
 
 fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usize {

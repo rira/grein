@@ -1,7 +1,8 @@
 use crate::terminal::env::TerminalEnv;
 use crate::terminal::port::{
-    ColorCapability, HintLevel, KeyboardProtocolPolicy, TerminalAdapter, TerminalCapabilities,
-    TerminalHint, TerminalKind, TerminalProtocolPlan, TerminalSessionOptions,
+    sanitize_notification_text, ColorCapability, HintLevel, KeyboardProtocolPolicy,
+    TerminalAdapter, TerminalCapabilities, TerminalHint, TerminalKind, TerminalProtocolPlan,
+    TerminalSessionOptions,
 };
 use crate::terminal::providers::{
     has_non_empty, kitty_disambiguate_plan, matches_term_program, standard_osc52, term_contains,
@@ -47,6 +48,14 @@ impl TerminalAdapter for KittyProvider {
 
     fn encode_osc52(&self, payload_b64: &str) -> String {
         standard_osc52(payload_b64)
+    }
+
+    fn encode_notification(&self, title: &str, body: &str) -> Option<String> {
+        let clean_title = sanitize_notification_text(title);
+        let clean_body = sanitize_notification_text(body);
+        Some(format!(
+            "\x1b]99;i=grein:d=0:p=title;{clean_title}\x1b\\\x1b]99;i=grein:d=1:p=body;{clean_body}\x1b\\"
+        ))
     }
 
     fn diagnostic_hints(&self, _env: &TerminalEnv) -> Vec<TerminalHint> {

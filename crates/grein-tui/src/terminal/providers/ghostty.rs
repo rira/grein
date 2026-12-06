@@ -4,7 +4,7 @@ use crate::terminal::port::{
     TerminalHint, TerminalKind, TerminalProtocolPlan, TerminalSessionOptions,
 };
 use crate::terminal::providers::{
-    has_non_empty, kitty_disambiguate_plan, matches_term_program, standard_osc52,
+    has_non_empty, kitty_disambiguate_plan, matches_term_program, standard_osc52, standard_osc9,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -45,6 +45,10 @@ impl TerminalAdapter for GhosttyProvider {
 
     fn encode_osc52(&self, payload_b64: &str) -> String {
         standard_osc52(payload_b64)
+    }
+
+    fn encode_notification(&self, title: &str, body: &str) -> Option<String> {
+        Some(standard_osc9(title, body))
     }
 
     fn diagnostic_hints(&self, _env: &TerminalEnv) -> Vec<TerminalHint> {

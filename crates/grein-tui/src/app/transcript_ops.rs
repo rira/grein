@@ -303,6 +303,23 @@ impl App {
     pub(super) fn finish_copy_to_clipboard(&mut self, kind: &str, text: String) {
         let char_count = text.chars().count();
         self.last_copied_text = Some(text.clone());
+        let flash_pane = match self.pane_selection.as_ref().map(|s| s.pane) {
+            Some(crate::selection::SelectionPane::Terminal) => FocusedPane::Terminal,
+            Some(
+                crate::selection::SelectionPane::Transcript
+                | crate::selection::SelectionPane::WorktreeDiff,
+            ) => FocusedPane::Transcript,
+            None => {
+                let target_id = self.transcript_scroll_target_id();
+                if self.is_terminal_thread(&target_id) {
+                    FocusedPane::Terminal
+                } else {
+                    FocusedPane::Transcript
+                }
+            }
+        };
+        let border_only = self.pane_selection.is_none() || kind != "selection";
+        self.trigger_copy_flash(flash_pane, border_only);
         if self.async_clipboard {
             let osc52_copied = self.services.clipboard.copy_osc52_only(&text);
             if osc52_copied {

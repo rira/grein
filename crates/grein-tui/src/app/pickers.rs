@@ -333,6 +333,13 @@ impl App {
                 _ => {}
             }
         }
+        if let Some(val) = prefs.ui.get("desktop_notifications") {
+            match val.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" => self.dopamine.desktop_notifications = true,
+                "false" | "0" | "no" | "off" => self.dopamine.desktop_notifications = false,
+                _ => {}
+            }
+        }
         self.sidebar_layout.apply_ui_prefs(&prefs.ui);
         if let Some(val) = prefs.ui.get("composer_autocomplete") {
             match val.trim().to_ascii_lowercase().as_str() {

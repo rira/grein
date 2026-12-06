@@ -99,7 +99,14 @@ pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
         ),
     ];
 
-    for &(label, tag, getter, _) in CHROME_TOGGLE_ROWS {
+    if let Some(&(label, tag, getter, _)) = CHROME_TOGGLE_ROWS.first() {
+        rows.push((label, checkbox_value(getter(&app.chrome_visibility), tag)));
+    }
+    rows.push((
+        "Desktop notifications",
+        checkbox_value(app.dopamine.desktop_notifications, ""),
+    ));
+    for &(label, tag, getter, _) in CHROME_TOGGLE_ROWS.iter().skip(1) {
         rows.push((label, checkbox_value(getter(&app.chrome_visibility), tag)));
     }
 
@@ -481,8 +488,8 @@ impl App {
                 };
                 self.status_notice = Some(format!("Interactive zsh for ! commands: {state_label}"));
             }
-            idx if (5..5 + CHROME_TOGGLE_ROWS.len()).contains(&idx) => {
-                let (label, tag, _, slot) = CHROME_TOGGLE_ROWS[idx - 5];
+            5 => {
+                let (label, tag, _, slot) = CHROME_TOGGLE_ROWS[0];
                 let field = slot(&mut self.chrome_visibility);
                 *field = !*field;
                 let enabled = *field;
@@ -493,7 +500,37 @@ impl App {
                 let state_label = if enabled { "shown" } else { "hidden" };
                 self.status_notice = Some(format!("{tag} · {label}: {state_label}"));
             }
-            idx if idx == 5 + CHROME_TOGGLE_ROWS.len() => {
+            6 => {
+                self.dopamine.desktop_notifications = !self.dopamine.desktop_notifications;
+                let val = if self.dopamine.desktop_notifications {
+                    "true"
+                } else {
+                    "false"
+                };
+                self.pending_actions.push_back(AppAction::SaveUiPreference {
+                    key: "desktop_notifications".to_string(),
+                    value: val.to_string(),
+                });
+                let state_label = if self.dopamine.desktop_notifications {
+                    "on"
+                } else {
+                    "off"
+                };
+                self.status_notice = Some(format!("Desktop notifications: {state_label}"));
+            }
+            idx if (7..6 + CHROME_TOGGLE_ROWS.len()).contains(&idx) => {
+                let (label, tag, _, slot) = CHROME_TOGGLE_ROWS[idx - 6];
+                let field = slot(&mut self.chrome_visibility);
+                *field = !*field;
+                let enabled = *field;
+                self.pending_actions
+                    .push_back(AppAction::SaveChromeVisibility {
+                        prefs: self.chrome_visibility.clone(),
+                    });
+                let state_label = if enabled { "shown" } else { "hidden" };
+                self.status_notice = Some(format!("{tag} · {label}: {state_label}"));
+            }
+            idx if idx == 6 + CHROME_TOGGLE_ROWS.len() => {
                 let next = match grein_core::prefs::normalize_tool_approval_policy_lossy(
                     &self.tool_approval_policy,
                 ) {
@@ -509,7 +546,7 @@ impl App {
                 self.status_notice =
                     Some(format!("Tool approvals: {}", tool_approval_policy_label(next)));
             }
-            idx if idx == 6 + CHROME_TOGGLE_ROWS.len() && self.agent_providers.len() > 1 => {
+            idx if idx == 7 + CHROME_TOGGLE_ROWS.len() && self.agent_providers.len() > 1 => {
                 let available: Vec<(String, String, bool)> = self
                     .agent_providers
                     .iter()
@@ -538,7 +575,7 @@ impl App {
                 self.pending_actions
                     .push_back(AppAction::SaveDefaultAgentProvider { provider: id });
             }
-            idx if idx == 6 + CHROME_TOGGLE_ROWS.len() + usize::from(self.agent_providers.len() > 1)
+            idx if idx == 7 + CHROME_TOGGLE_ROWS.len() + usize::from(self.agent_providers.len() > 1)
                 && self.profiles.len() > 1 =>
             {
                 let current_pos = self.profiles.iter().position(|p| {

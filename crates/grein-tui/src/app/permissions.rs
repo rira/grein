@@ -141,12 +141,17 @@ impl App {
     }
 
     pub fn resolve_active_permission_payload(&mut self, payload: PermissionDecisionPayload) {
-        if self.pending_permission.take().is_some() {
+        if let Some(resolved) = self.pending_permission.take() {
             self.pending_actions
                 .push_back(AppAction::ResolvePermissionDecision(payload));
             self.pending_permission = self.pending_permissions.pop_front();
             self.permission_scroll_offset = 0;
             self.permission_max_scroll = 0;
+            if let Some(ref tid) = resolved.thread_id {
+                if !self.thread_has_pending_permission(tid) {
+                    self.clear_unread_badge(tid);
+                }
+            }
         }
     }
 

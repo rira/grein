@@ -22,6 +22,7 @@ impl App {
         self.pane_selection = None;
         self.frozen_pty_snapshot = None;
         self.last_click_info = None;
+        self.clear_copy_flash();
     }
 
     pub fn read_primary_or_clipboard(&self) -> Result<String, String> {

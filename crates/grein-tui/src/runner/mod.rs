@@ -30,7 +30,7 @@ use tokio::sync::mpsc;
 
 use crate::app::{
     find_config_option, match_config_choice, App, AppAction, FocusedPane, TreeAction, TuiError,
-    TuiExitReason, TuiServices,
+    TuiExitReason, TuiServices, UnreadBadge,
 };
 use crate::engine_port::{
     PreferencesPort, ThreadMeta, TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot,
@@ -133,6 +133,8 @@ pub fn handle_event(app: &mut App, event: Event) -> io::Result<bool> {
         }
         Event::FocusGained => {
             app.terminal_focused = true;
+            let active_id = app.active_thread_id.clone();
+            app.clear_unread_badge(&active_id);
         }
         Event::FocusLost => {
             app.terminal_focused = false;
@@ -527,7 +529,11 @@ pub async fn run_with_engine_events_exit<B: Backend>(
                 needs_redraw = true;
             }
             _ = tick.tick() => {
-                if app.expire_toast_if_needed(std::time::Instant::now()) {
+                let now = std::time::Instant::now();
+                if app.expire_toast_if_needed(now) {
+                    needs_redraw = true;
+                }
+                if app.expire_copy_flash_if_needed(now) {
                     needs_redraw = true;
                 }
                 if app.has_active_animation() {
@@ -575,6 +581,10 @@ fn apply_runner_error(app: &mut App, thread_id_opt: Option<String>, message: Str
     app.thread_turn_started_ms.remove(&target_thread);
     app.thread_statuses
         .insert(target_thread.clone(), "error".to_string());
+    app.dopamine.turn_metrics.clear_thread(&target_thread);
+    if target_thread != app.active_thread_id {
+        app.mark_unread_badge(&target_thread, UnreadBadge::Attention);
+    }
     app.set_persistent_notice(format!("Error: {message}"));
     with_thread_transcript_mut(app, &target_thread, |buf| {
         ensure_paragraph_break(buf);

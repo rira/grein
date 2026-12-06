@@ -58,7 +58,7 @@ use composer::{
 };
 use group_pane::{format_agent_pane_title, render_group_pane};
 use help_modal::render_help_modal;
-use layout::{compute_app_layout_with_home, themed_border_style};
+use layout::{compute_app_layout_with_home, right_pane_border_style, right_pane_selection_colors};
 use modals::{
     render_config_picker_modal, render_quit_confirm_modal, render_theme_picker_modal,
     render_thread_delete_modal, render_worktree_autocomplete_popup, render_worktree_delete_modal,
@@ -441,7 +441,11 @@ fn render_app_inner(
             .title(transcript_title)
             .borders(transcript_borders)
             .border_type(BorderType::Rounded)
-            .border_style(themed_border_style(theme, transcript_focused));
+            .border_style(right_pane_border_style(
+                state,
+                FocusedPane::Transcript,
+                transcript_focused,
+            ));
         let mut block_style = Style::default();
         let mut has_block_style = false;
         if theme.panel_bg != Color::Reset {
@@ -474,13 +478,15 @@ fn render_app_inner(
         if let Some(inner) = right_inner {
             if let Some(ref sel) = state.pane_selection {
                 if sel.pane == SelectionPane::Transcript {
+                    let (sel_bg, sel_fg) =
+                        right_pane_selection_colors(state, FocusedPane::Transcript);
                     apply_selection_highlight(
                         f.buffer_mut(),
                         inner,
                         transcript_scroll_y_usize,
                         sel,
-                        theme.selection_bg,
-                        theme.selection_fg,
+                        sel_bg,
+                        sel_fg,
                     );
                 }
             }

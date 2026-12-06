@@ -11,7 +11,9 @@ pub mod zellij;
 use std::sync::Arc;
 
 use crate::terminal::env::TerminalEnv;
-use crate::terminal::port::{TerminalAdapter, TerminalProtocolPlan, TerminalSessionOptions};
+use crate::terminal::port::{
+    sanitize_notification_text, TerminalAdapter, TerminalProtocolPlan, TerminalSessionOptions,
+};
 use crate::terminal::registry::TerminalRegistry;
 
 pub use alacritty::AlacrittyProvider;
@@ -45,6 +47,12 @@ pub(super) fn term_contains(env: &TerminalEnv, needle: &str) -> bool {
 
 pub(super) fn standard_osc52(payload_b64: &str) -> String {
     format!("\x1b]52;c;{payload_b64}\x07")
+}
+
+pub(super) fn standard_osc9(title: &str, body: &str) -> String {
+    let clean_title = sanitize_notification_text(title);
+    let clean_body = sanitize_notification_text(body);
+    format!("\x1b]9;{clean_title}: {clean_body}\x07")
 }
 
 pub(super) fn kitty_disambiguate_plan(opts: &TerminalSessionOptions) -> TerminalProtocolPlan {

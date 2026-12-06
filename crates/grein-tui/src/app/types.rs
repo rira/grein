@@ -836,6 +836,7 @@ pub struct App {
     pub async_clipboard: bool,
     pub render_cache: super::render_cache::TranscriptRenderCache,
     pub toast: super::render_cache::ToastState,
+    pub dopamine: super::dopamine::DopamineState,
 }
 
 pub type AppState = App;
@@ -976,6 +977,7 @@ impl Default for App {
             async_clipboard: false,
             render_cache: super::render_cache::TranscriptRenderCache::default(),
             toast: super::render_cache::ToastState::default(),
+            dopamine: super::dopamine::DopamineState::default(),
         }
     }
 }

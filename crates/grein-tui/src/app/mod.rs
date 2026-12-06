@@ -2,6 +2,7 @@ mod agent_picker;
 mod command_registry;
 mod commands;
 mod completion;
+mod dopamine;
 mod editing;
 mod history;
 mod input;
@@ -30,6 +31,10 @@ pub(crate) use commands::{parse_config_arg, parse_term_cwd};
 pub use command_registry::{
     resolve_arg_candidates, resolve_composer_arg_candidates, CommandSpec, COMMAND_SPECS,
 };
+pub use dopamine::{
+    CopyFlashState, DopamineState, TurnMetricsTracker, UnreadBadge, DEFAULT_COPY_FLASH_TTL,
+};
+pub(crate) use dopamine::write_terminal_escape_if_tty;
 pub use palette::{palette_command_specs, PaletteEntry};
 #[allow(unused_imports)]
 pub(crate) use editing::is_altgr_char;

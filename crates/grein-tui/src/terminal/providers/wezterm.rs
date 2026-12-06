@@ -4,7 +4,7 @@ use crate::terminal::port::{
     TerminalHint, TerminalKind, TerminalProtocolPlan, TerminalSessionOptions,
 };
 use crate::terminal::providers::{
-    bounded_probe_kitty_plan, has_non_empty, matches_term_program, standard_osc52,
+    bounded_probe_kitty_plan, has_non_empty, matches_term_program, standard_osc52, standard_osc9,
     WEZTERM_KITTY_PROBE_TIMEOUT_MS,
 };
 
@@ -50,6 +50,10 @@ impl TerminalAdapter for WezTermProvider {
 
     fn encode_osc52(&self, payload_b64: &str) -> String {
         standard_osc52(payload_b64)
+    }
+
+    fn encode_notification(&self, title: &str, body: &str) -> Option<String> {
+        Some(standard_osc9(title, body))
     }
 
     fn diagnostic_hints(&self, _env: &TerminalEnv) -> Vec<TerminalHint> {

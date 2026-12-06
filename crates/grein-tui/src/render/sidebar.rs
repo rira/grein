@@ -228,6 +228,9 @@ fn render_thread_row(
                 Style::default().fg(color).bg(bg).add_modifier(Modifier::BOLD),
             ));
         }
+        if let Some(span) = state.unread_badge_span(id, Some(bg)) {
+            spans.push(span);
+        }
         Line::from(spans)
     } else {
         let title_style = if is_active {
@@ -290,6 +293,9 @@ fn render_thread_row(
                 format!(" {badge}"),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
             ));
+        }
+        if let Some(span) = state.unread_badge_span(id, None) {
+            spans.push(span);
         }
         Line::from(spans)
     }

@@ -90,6 +90,9 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.tree_has_children.clear();
     app.tree_hidden_counts.clear();
     app.last_visited_child.clear();
+    app.dopamine.unread_badges.clear();
+    app.dopamine.copy_flash = None;
+    app.dopamine.turn_metrics.clear();
 
     for t in &session.threads {
         let transcript = render_turns_md(&t.turns);
