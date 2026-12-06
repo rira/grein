@@ -728,10 +728,36 @@ impl App {
             self.sync_focus_out();
             return handled;
         }
-        if self.has_active_modal() && self.top_modal() != Some(super::types::ActiveModal::Help) {
+        let top_modal = self.top_modal();
+        if self.has_active_modal()
+            && !matches!(
+                top_modal,
+                Some(super::types::ActiveModal::Help | super::types::ActiveModal::Permission)
+            )
+        {
             self.clear_pane_selection_dragging();
             self.sync_focus_out();
             return false;
+        }
+        if top_modal == Some(super::types::ActiveModal::Permission) {
+            let handled = match mouse.kind {
+                MouseEventKind::ScrollUp => {
+                    self.permission_scroll_offset =
+                        self.permission_scroll_offset.saturating_sub(3);
+                    true
+                }
+                MouseEventKind::ScrollDown => {
+                    self.permission_scroll_offset = self
+                        .permission_scroll_offset
+                        .saturating_add(3)
+                        .min(self.permission_max_scroll);
+                    true
+                }
+                _ => false,
+            };
+            self.clear_pane_selection_dragging();
+            self.sync_focus_out();
+            return handled;
         }
         if self.show_help_modal {
             let handled = match mouse.kind {

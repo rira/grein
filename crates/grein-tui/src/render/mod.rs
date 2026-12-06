@@ -108,6 +108,8 @@ struct RenderMetrics {
     composer_inner_width: u16,
     help_scroll_offset: u16,
     help_max_scroll: u16,
+    permission_scroll_offset: u16,
+    permission_max_scroll: u16,
     frame_area: Rect,
     terminal_inner_size: Option<(u16, u16)>,
     display_is_preview: bool,
@@ -191,6 +193,13 @@ pub fn render_app_mut_with_color_support(
         state.help_max_scroll = metrics.help_max_scroll;
     } else {
         state.help_max_scroll = 0;
+    }
+    if state.pending_permission.is_some() {
+        state.permission_scroll_offset = metrics.permission_scroll_offset;
+        state.permission_max_scroll = metrics.permission_max_scroll;
+    } else {
+        state.permission_scroll_offset = 0;
+        state.permission_max_scroll = 0;
     }
 }
 
@@ -567,9 +576,20 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
 
     let mut rendered_help_scroll = state.help_scroll_offset;
     let mut help_max_scroll = state.help_max_scroll;
+    let mut rendered_permission_scroll = state.permission_scroll_offset;
+    let mut permission_max_scroll = state.permission_max_scroll;
     let mut settings_modal_hit_map = None;
     if let Some(ref perm) = state.pending_permission {
-        render_permission_modal(f, f.area(), perm, state.pending_permissions.len(), theme);
+        let (scroll, max_s) = render_permission_modal(
+            f,
+            f.area(),
+            perm,
+            state.pending_permissions.len(),
+            state.permission_scroll_offset,
+            theme,
+        );
+        rendered_permission_scroll = scroll;
+        permission_max_scroll = max_s;
     } else if let Some(ref pending) = state.pending_profile_enter {
         profile_modal::render_profile_enter_confirm_modal(f, f.area(), pending, theme);
     } else if let Some(ref pending) = state.pending_worktree_delete {
@@ -606,6 +626,8 @@ fn render_app_inner(f: &mut Frame, state: &AppState, capture_lines: bool) -> Ren
         composer_inner_width,
         help_scroll_offset: rendered_help_scroll,
         help_max_scroll,
+        permission_scroll_offset: rendered_permission_scroll,
+        permission_max_scroll,
         frame_area: f.area(),
         terminal_inner_size,
         display_is_preview: preview.is_some(),

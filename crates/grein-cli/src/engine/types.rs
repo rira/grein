@@ -342,7 +342,16 @@ pub(super) fn select_permission_option_for_payload(
 }
 
 pub(super) fn format_permission_description(tool_name: &str, title: &str, args: &Value) -> String {
-    match (tool_name.trim().is_empty(), title.trim().is_empty()) {
+    let tool_trimmed = tool_name.trim();
+    let title_trimmed = title.trim();
+    match (tool_trimmed.is_empty(), title_trimmed.is_empty()) {
+        (false, false) if tool_trimmed == title_trimmed => {
+            if !args.is_null() {
+                format!("{tool_name} {args}")
+            } else {
+                title_trimmed.to_string()
+            }
+        }
         (false, false) => format!("{tool_name}: {title}"),
         (false, true) if !args.is_null() => format!("{tool_name} {args}"),
         (false, true) => tool_name.to_string(),
