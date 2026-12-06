@@ -5,10 +5,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+#[cfg(test)]
+use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 use tokio::process::Command;
 use tokio::sync::{mpsc, Notify};
 use tokio::task::JoinHandle;
+use tokio_util::bytes::BytesMut;
+use tokio_util::codec::Decoder;
 
 use super::lock;
 use super::protocol::{AgentDriverError, JsonRpcMessage, JsonRpcNotification, StdioRunnerError};
@@ -100,6 +104,142 @@ pub struct StdioProcessRunner {
     task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
+#[derive(Default)]
+struct LossyBoundedLineCodec {
+    next_index: usize,
+    discarding: bool,
+}
+
+impl LossyBoundedLineCodec {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn shrink_oversized_bytes(buf: &mut BytesMut) {
+        if buf.capacity() > SHRINK_BUF_CAPACITY && buf.len() <= SHRINK_BUF_CAPACITY {
+            let mut next = BytesMut::with_capacity(SHRINK_BUF_CAPACITY);
+            next.extend_from_slice(buf);
+            *buf = next;
+        }
+    }
+
+    fn decode_frame(frame: &[u8]) -> String {
+        String::from_utf8_lossy(frame)
+            .trim_end_matches(['\r', '\n'])
+            .to_string()
+    }
+}
+
+impl Decoder for LossyBoundedLineCodec {
+    type Item = String;
+    type Error = std::io::Error;
+
+    fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, Self::Error> {
+        loop {
+            if self.discarding {
+                if let Some(pos) = src.iter().position(|&b| b == b'\n') {
+                    let _ = src.split_to(pos + 1);
+                    self.discarding = false;
+                    self.next_index = 0;
+                    Self::shrink_oversized_bytes(src);
+                    continue;
+                }
+                src.clear();
+                self.next_index = 0;
+                Self::shrink_oversized_bytes(src);
+                return Ok(None);
+            }
+
+            if let Some(rel_pos) = src[self.next_index..].iter().position(|&b| b == b'\n') {
+                let segment_len = self.next_index + rel_pos + 1;
+                if segment_len > MAX_FRAME_BYTES {
+                    tracing::warn!(
+                        "dropping oversized stdio frame exceeding {MAX_FRAME_BYTES} bytes"
+                    );
+                    let _ = src.split_to(segment_len);
+                    self.next_index = 0;
+                    Self::shrink_oversized_bytes(src);
+                    continue;
+                }
+                let frame = src.split_to(segment_len);
+                self.next_index = 0;
+                let line = Self::decode_frame(&frame);
+                drop(frame);
+                Self::shrink_oversized_bytes(src);
+                return Ok(Some(line));
+            }
+
+            if src.len() > MAX_FRAME_BYTES {
+                tracing::warn!("dropping oversized stdio frame exceeding {MAX_FRAME_BYTES} bytes");
+                self.discarding = true;
+                self.next_index = 0;
+                src.clear();
+                Self::shrink_oversized_bytes(src);
+                return Ok(None);
+            }
+
+            self.next_index = src.len();
+            return Ok(None);
+        }
+    }
+
+    fn decode_eof(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, Self::Error> {
+        if let Some(line) = self.decode(src)? {
+            return Ok(Some(line));
+        }
+        if self.discarding || src.is_empty() {
+            self.discarding = false;
+            self.next_index = 0;
+            src.clear();
+            Self::shrink_oversized_bytes(src);
+            return Ok(None);
+        }
+        let frame = src.split();
+        self.next_index = 0;
+        let line = Self::decode_frame(&frame);
+        drop(frame);
+        Self::shrink_oversized_bytes(src);
+        Ok(Some(line))
+    }
+}
+
+struct LossyLineReader<R> {
+    reader: R,
+    buf: BytesMut,
+    codec: LossyBoundedLineCodec,
+    eof: bool,
+}
+
+impl<R: AsyncRead + Unpin> LossyLineReader<R> {
+    fn new(reader: R) -> Self {
+        Self {
+            reader,
+            buf: BytesMut::with_capacity(8 * 1024),
+            codec: LossyBoundedLineCodec::new(),
+            eof: false,
+        }
+    }
+
+    async fn next_line(&mut self) -> Option<String> {
+        loop {
+            if self.eof {
+                return self.codec.decode_eof(&mut self.buf).ok().flatten();
+            }
+            match self.codec.decode(&mut self.buf) {
+                Ok(Some(line)) => return Some(line),
+                Ok(None) => {}
+                Err(_) => return None,
+            }
+            match self.reader.read_buf(&mut self.buf).await {
+                Ok(0) => self.eof = true,
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 fn shrink_oversized_buf(buf: &mut Vec<u8>) {
     buf.clear();
     if buf.capacity() > SHRINK_BUF_CAPACITY {
@@ -107,12 +247,14 @@ fn shrink_oversized_buf(buf: &mut Vec<u8>) {
     }
 }
 
+#[cfg(test)]
 pub(super) async fn read_lossy_line<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     buf: &mut Vec<u8>,
 ) -> Option<String> {
     shrink_oversized_buf(buf);
-    let mut oversized = false;
+    let mut codec = LossyBoundedLineCodec::new();
+    let mut bytes = BytesMut::new();
 
     loop {
         let available = match reader.fill_buf().await {
@@ -124,56 +266,22 @@ pub(super) async fn read_lossy_line<R: AsyncBufRead + Unpin>(
         };
 
         if available.is_empty() {
-            if oversized || buf.is_empty() {
-                shrink_oversized_buf(buf);
-                return None;
-            }
-            let line = String::from_utf8_lossy(buf)
-                .trim_end_matches(['\r', '\n'])
-                .to_string();
+            let res = codec.decode_eof(&mut bytes).ok().flatten();
+            shrink_oversized_buf(buf);
+            return res;
+        }
+
+        let consume_len = available
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(available.len(), |pos| pos + 1);
+        bytes.extend_from_slice(&available[..consume_len]);
+        reader.consume(consume_len);
+
+        if let Ok(Some(line)) = codec.decode(&mut bytes) {
             shrink_oversized_buf(buf);
             return Some(line);
         }
-
-        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
-            if oversized {
-                reader.consume(pos + 1);
-                oversized = false;
-                shrink_oversized_buf(buf);
-                continue;
-            }
-            let segment_len = pos + 1;
-            if buf.len().saturating_add(segment_len) > MAX_FRAME_BYTES {
-                tracing::warn!(
-                    "dropping oversized stdio frame exceeding {MAX_FRAME_BYTES} bytes"
-                );
-                reader.consume(segment_len);
-                shrink_oversized_buf(buf);
-                continue;
-            }
-            buf.extend_from_slice(&available[..segment_len]);
-            reader.consume(segment_len);
-            let line = String::from_utf8_lossy(buf)
-                .trim_end_matches(['\r', '\n'])
-                .to_string();
-            shrink_oversized_buf(buf);
-            return Some(line);
-        }
-
-        let chunk_len = available.len();
-        if oversized {
-            reader.consume(chunk_len);
-            continue;
-        }
-        if buf.len().saturating_add(chunk_len) > MAX_FRAME_BYTES {
-            tracing::warn!("dropping oversized stdio frame exceeding {MAX_FRAME_BYTES} bytes");
-            oversized = true;
-            shrink_oversized_buf(buf);
-            reader.consume(chunk_len);
-            continue;
-        }
-        buf.extend_from_slice(available);
-        reader.consume(chunk_len);
     }
 }
 
@@ -284,9 +392,8 @@ impl StdioProcessRunner {
         // Reader: decode and validate frames in strict arrival order.
         let flag_clone = Arc::clone(&is_running_flag);
         let reader_handle = tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout);
-            let mut buf = Vec::new();
-            while let Some(line) = read_lossy_line(&mut reader, &mut buf).await {
+            let mut reader = LossyLineReader::new(stdout);
+            while let Some(line) = reader.next_line().await {
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -315,9 +422,8 @@ impl StdioProcessRunner {
         let stderr_done_clone = Arc::clone(&stderr_done);
         let stderr_finished_clone = Arc::clone(&stderr_finished);
         let stderr_handle = tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr);
-            let mut buf = Vec::new();
-            while let Some(line) = read_lossy_line(&mut reader, &mut buf).await {
+            let mut reader = LossyLineReader::new(stderr);
+            while let Some(line) = reader.next_line().await {
                 tracing::debug!(target: "grein_acp::stderr", "{line}");
                 let mut guard = lock(&buffer);
                 if guard.len() >= STDERR_BUFFER_LINES {

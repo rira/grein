@@ -43,6 +43,25 @@ async fn read_lossy_line_caps_oversized_frames_and_shrinks_buffer() {
 }
 
 #[tokio::test]
+async fn read_lossy_line_preserves_invalid_utf8_and_multiline_boundaries() {
+    let payload = b"first \xff\xfe line\r\nsecond line\n";
+    let mut reader = BufReader::new(&payload[..]);
+    let mut buf = Vec::new();
+
+    let first = read_lossy_line(&mut reader, &mut buf)
+        .await
+        .expect("first line");
+    assert_eq!(first, "first \u{FFFD}\u{FFFD} line");
+
+    let second = read_lossy_line(&mut reader, &mut buf)
+        .await
+        .expect("second line");
+    assert_eq!(second, "second line");
+
+    assert_eq!(read_lossy_line(&mut reader, &mut buf).await, None);
+}
+
+#[tokio::test]
 async fn submit_prompt_buffers_prompt_completed_when_subscribed_late() {
     let runner = StdioProcessRunner::spawn(StdioProcessConfig::new(
         "/bin/sh",

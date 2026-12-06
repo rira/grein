@@ -1,4 +1,3 @@
-use super::toml::TomlQuoteState;
 use super::SecurityPolicy;
 
 pub(super) const DEFAULT_SAFE_COMMAND_PREFIXES: &[&str] = &[
@@ -113,8 +112,47 @@ pub(super) fn has_forbidden_shell_operator(cmd: &str) -> bool {
         || cmd.contains("$(")
 }
 
+#[derive(Default)]
+struct PipeQuoteState {
+    in_double: bool,
+    in_single: bool,
+    escaped: bool,
+}
+
+impl PipeQuoteState {
+    fn step_is_unquoted(&mut self, ch: char) -> bool {
+        if self.in_double {
+            if self.escaped {
+                self.escaped = false;
+            } else if ch == '\\' {
+                self.escaped = true;
+            } else if ch == '"' {
+                self.in_double = false;
+            }
+            false
+        } else if self.in_single {
+            if ch == '\'' {
+                self.in_single = false;
+            }
+            false
+        } else {
+            match ch {
+                '"' => {
+                    self.in_double = true;
+                    false
+                }
+                '\'' => {
+                    self.in_single = true;
+                    false
+                }
+                _ => true,
+            }
+        }
+    }
+}
+
 pub(super) fn split_top_level_pipes(cmd: &str) -> Option<Vec<&str>> {
-    let mut state = TomlQuoteState::default();
+    let mut state = PipeQuoteState::default();
     let mut segments = Vec::new();
     let mut start = 0;
 
@@ -571,73 +609,20 @@ fn is_unsafe_git_branch(pattern: &str, words: &[String]) -> bool {
     false
 }
 
-fn shell_words_checked(input: &str) -> Option<Vec<String>> {
-    let mut words = Vec::new();
-    let mut current = String::new();
-    let mut in_word = false;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
+trait ShellWordTokenizer {
+    fn tokenize(&self, input: &str) -> Option<Vec<String>>;
+}
 
-    for ch in input.chars() {
-        if escaped {
-            current.push(ch);
-            escaped = false;
-            in_word = true;
-            continue;
-        }
-        if in_single {
-            if ch == '\'' {
-                in_single = false;
-            } else {
-                current.push(ch);
-            }
-            in_word = true;
-            continue;
-        }
-        if in_double {
-            if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_double = false;
-            } else {
-                current.push(ch);
-            }
-            in_word = true;
-            continue;
-        }
-        match ch {
-            '\\' => {
-                escaped = true;
-                in_word = true;
-            }
-            '\'' => {
-                in_single = true;
-                in_word = true;
-            }
-            '"' => {
-                in_double = true;
-                in_word = true;
-            }
-            c if c.is_whitespace() => {
-                if in_word {
-                    words.push(std::mem::take(&mut current));
-                    in_word = false;
-                }
-            }
-            c => {
-                current.push(c);
-                in_word = true;
-            }
-        }
+struct ShellWordsTokenizer;
+
+impl ShellWordTokenizer for ShellWordsTokenizer {
+    fn tokenize(&self, input: &str) -> Option<Vec<String>> {
+        shell_words::split(input).ok()
     }
-    if in_single || in_double || escaped {
-        return None;
-    }
-    if in_word {
-        words.push(current);
-    }
-    Some(words)
+}
+
+fn shell_words_checked(input: &str) -> Option<Vec<String>> {
+    ShellWordsTokenizer.tokenize(input)
 }
 
 /// Matches a command against a pattern. Supports `*` wildcards (internal or trailing);

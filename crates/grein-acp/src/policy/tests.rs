@@ -235,3 +235,39 @@ fn toml_override_false_unescape_wildcards_and_trim_merge() {
         PolicyDecision::Deny
     );
 }
+
+#[test]
+fn policy_config_decoder_port_works_without_toml_types() {
+    struct StubDecoder;
+    impl PolicyConfigDecoder for StubDecoder {
+        fn decode(&self, content: &str) -> Result<SecurityPolicyPatch, PolicyError> {
+            Ok(SecurityPolicyPatch {
+                allow_read_tools: Some(content.contains("read")),
+                allow_commands: vec!["cargo check".into()],
+                ..SecurityPolicyPatch::default()
+            })
+        }
+    }
+
+    let policy =
+        SecurityPolicy::from_configs_with_decoder(&StubDecoder, Some("read"), None).expect("decode");
+    assert!(policy.allow_read_tools());
+    assert_eq!(policy.allow_commands(), &["cargo check"]);
+}
+
+#[test]
+fn shell_word_tokenizer_handles_inline_hash_and_unclosed_single_quote() {
+    let policy = SecurityPolicy::builder()
+        .deny_commands(vec!["echo foo#bar".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    assert_eq!(
+        gate.evaluate(&cmd_req("sudo echo foo#bar")),
+        PolicyDecision::Deny
+    );
+    assert_eq!(
+        gate.evaluate(&cmd_req("echo 'unclosed single quote")),
+        PolicyDecision::Deny
+    );
+}

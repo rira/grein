@@ -5,7 +5,7 @@ pub use crate::driver::{
 };
 pub use crate::mcp::AcpMcpCapabilities;
 
-pub(super) const JSONRPC_VERSION: &str = "2.0";
+pub(super) use crate::framing::JSONRPC_VERSION;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JsonRpcRequest {

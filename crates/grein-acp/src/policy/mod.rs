@@ -12,7 +12,11 @@ use command::{
     extract_base_command, has_forbidden_shell_operator, is_command_allowed, is_command_denied,
     split_top_level_pipes, wildcard_matches_ci, DEFAULT_SAFE_COMMAND_PREFIXES,
 };
-use toml::parse_toml_policy;
+
+/// Outbound port for decoding serialized policy configuration into a patch.
+pub trait PolicyConfigDecoder: Send + Sync {
+    fn decode(&self, content: &str) -> Result<SecurityPolicyPatch, PolicyError>;
+}
 
 /// Outbound policy port for evaluating and recording tool permission decisions.
 pub trait PermissionPolicyPort: Send + Sync {
@@ -173,15 +177,23 @@ impl SecurityPolicy {
         global_toml: Option<&str>,
         local_toml: Option<&str>,
     ) -> Result<Self, PolicyError> {
+        Self::from_configs_with_decoder(toml::decoder(), global_toml, local_toml)
+    }
+
+    pub fn from_configs_with_decoder(
+        decoder: &dyn PolicyConfigDecoder,
+        global_config: Option<&str>,
+        local_config: Option<&str>,
+    ) -> Result<Self, PolicyError> {
         let mut policy = Self::default();
 
-        if let Some(global) = global_toml {
-            let patch = parse_toml_policy(global)?;
+        if let Some(global) = global_config {
+            let patch = decoder.decode(global)?;
             policy = policy.apply_patch(&patch);
         }
 
-        if let Some(local) = local_toml {
-            let patch = parse_toml_policy(local)?;
+        if let Some(local) = local_config {
+            let patch = decoder.decode(local)?;
             policy = policy.apply_patch(&patch);
         }
 

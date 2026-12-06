@@ -61,7 +61,6 @@ fn policy_parses_multiline_arrays_and_deduplicates_on_merge() {
             "sudo*",
         ]
         unrecognized_key = "ignored"
-        line_without_equals
     "#;
 
     let policy =
@@ -100,20 +99,22 @@ fn policy_parses_multiline_arrays_and_deduplicates_on_merge() {
 #[test]
 fn policy_rejects_malformed_toml_inputs_and_formats_errors() {
     let cases = [
-        ("allow_read_tools = yes", "Invalid boolean"),
+        ("allow_read_tools = yes", "TOML parse error"),
         ("auto_allow_writes_in_worktrees = 123", "Invalid boolean"),
         ("allow_commands = \"cargo test\"", "Expected array"),
         ("deny_commands = true", "Expected array"),
-        ("allowed_command_prefixes = nope", "Expected array"),
-        ("allow_commands = [cargo test]", "Malformed string element"),
+        ("allowed_command_prefixes = nope", "TOML parse error"),
+        ("allow_commands = [cargo test]", "TOML parse error"),
+        ("allow_commands = [123]", "Malformed string element"),
         (
             "allow_commands = [\n  \"cargo test\",\n  unquoted\n]",
-            "Malformed string element",
+            "TOML parse error",
         ),
         (
             "deny_commands = [\n  \"rm -rf\"\n] trailing",
-            "Malformed array",
+            "TOML parse error",
         ),
+        ("line_without_equals", "TOML parse error"),
     ];
 
     for (toml, expected_substr) in cases {

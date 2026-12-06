@@ -15,8 +15,8 @@ pub use mcp::{
 };
 pub use permissions::{PermissionDecision, ToolInvocationRequest};
 pub use policy::{
-    PermissionPolicyPort, PolicyDecision, PolicyError, PolicyGate, SecurityPolicy,
-    SecurityPolicyBuilder, SecurityPolicyPatch,
+    PermissionPolicyPort, PolicyConfigDecoder, PolicyDecision, PolicyError, PolicyGate,
+    SecurityPolicy, SecurityPolicyBuilder, SecurityPolicyPatch,
 };
 pub use runner::{SubprocessConfig, SubprocessRunner};
 pub use session::{Session, SessionError, SessionId, SessionManager, ThreadId};

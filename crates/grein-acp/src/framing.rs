@@ -1,6 +1,17 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub(crate) const JSONRPC_VERSION: &str = "2.0";
+
+fn jsonrpc_envelope_map() -> serde_json::Map<String, serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    map.insert(
+        "jsonrpc".to_string(),
+        serde_json::Value::String(JSONRPC_VERSION.to_string()),
+    );
+    map
+}
+
 /// Error hierarchy for ACP domain operations.
 #[derive(Debug)]
 pub enum AcpError {
@@ -239,13 +250,9 @@ impl StdioFrameCodec {
 
 impl MessageEncoder for StdioFrameCodec {
     fn encode_message(&self, message: &JsonRpcMessage) -> Result<Vec<u8>, AcpError> {
-        let mut bytes = match message {
+        let mut map = jsonrpc_envelope_map();
+        match message {
             JsonRpcMessage::Request(req) => {
-                let mut map = serde_json::Map::new();
-                map.insert(
-                    "jsonrpc".to_string(),
-                    serde_json::Value::String("2.0".to_string()),
-                );
                 map.insert("id".to_string(), serde_json::to_value(req.id())?);
                 map.insert(
                     "method".to_string(),
@@ -254,14 +261,8 @@ impl MessageEncoder for StdioFrameCodec {
                 if let Some(params) = req.params() {
                     map.insert("params".to_string(), params.clone());
                 }
-                serde_json::to_vec(&serde_json::Value::Object(map))?
             }
             JsonRpcMessage::Notification(notif) => {
-                let mut map = serde_json::Map::new();
-                map.insert(
-                    "jsonrpc".to_string(),
-                    serde_json::Value::String("2.0".to_string()),
-                );
                 map.insert(
                     "method".to_string(),
                     serde_json::Value::String(notif.method().to_string()),
@@ -269,14 +270,8 @@ impl MessageEncoder for StdioFrameCodec {
                 if let Some(params) = notif.params() {
                     map.insert("params".to_string(), params.clone());
                 }
-                serde_json::to_vec(&serde_json::Value::Object(map))?
             }
             JsonRpcMessage::Response(res) => {
-                let mut map = serde_json::Map::new();
-                map.insert(
-                    "jsonrpc".to_string(),
-                    serde_json::Value::String("2.0".to_string()),
-                );
                 map.insert("id".to_string(), serde_json::to_value(res.id())?);
                 if let Some(result) = res.result() {
                     map.insert("result".to_string(), result.clone());
@@ -284,9 +279,9 @@ impl MessageEncoder for StdioFrameCodec {
                 if let Some(err) = res.error() {
                     map.insert("error".to_string(), serde_json::to_value(err)?);
                 }
-                serde_json::to_vec(&serde_json::Value::Object(map))?
             }
-        };
+        }
+        let mut bytes = serde_json::to_vec(&serde_json::Value::Object(map))?;
         bytes.push(b'\n');
         Ok(bytes)
     }
@@ -304,7 +299,7 @@ impl MessageDecoder for StdioFrameCodec {
         })?;
 
         match obj.get("jsonrpc").and_then(|v| v.as_str()) {
-            Some("2.0") => {}
+            Some(JSONRPC_VERSION) => {}
             _ => {
                 return Err(AcpError::Framing(FramingError::ProtocolViolation(
                     "Missing or invalid 'jsonrpc' envelope version (expected '2.0')".to_string(),
