@@ -64,17 +64,17 @@ Sleep 350ms
 Type "s"
 Sleep 800ms
 
-# 3. Navigate in WRITE mode (Shift+Up/Down/Left/Right), jump to root 1 (Ctrl+G 1), and toggle symmetric copy zoom (Ctrl+G z)
-Shift+Up
-Sleep 450ms
-Shift+Down
-Sleep 450ms
-Shift+Left
-Sleep 450ms
-Shift+Right
-Sleep 450ms
+# 3. Navigate the sidebar tree in MANAGE (Ctrl+G -> ↑/↓/←/→), jump to root 1 (1), and toggle symmetric copy zoom (Ctrl+G z)
 Ctrl+G
-Sleep 350ms
+Sleep 450ms
+Up
+Sleep 450ms
+Down
+Sleep 450ms
+Left
+Sleep 450ms
+Right
+Sleep 450ms
 Type "1"
 Sleep 450ms
 Enter
