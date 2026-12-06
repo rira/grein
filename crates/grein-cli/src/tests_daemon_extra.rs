@@ -153,7 +153,6 @@ fn test_resolve_workspace_anchor_resolves_shadow_workspace_to_primary_root() {
 #[tokio::test]
 async fn test_daemon_socket_cross_thread_rpcs_do_not_block_behind_in_flight_turn() {
     use crate::engine::{AcpBackendConfig, InProcessEngine};
-    use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().expect("tempdir");
     let marker = temp.path().join("prompt_started");
@@ -194,8 +193,7 @@ wait
 "#
     .replace("__MARKER__", &marker.to_string_lossy())
     .replace("__RELEASE__", &release.to_string_lossy());
-    std::fs::write(&script_path, script).expect("write slow script");
-    std::fs::set_permissions(&script_path, PermissionsExt::from_mode(0o755)).expect("chmod");
+    crate::test_env::write_executable_script(&script_path, &script);
 
     let socket_path = temp.path().join("dedicated_cross_thread.sock");
     let cfg = AcpBackendConfig {

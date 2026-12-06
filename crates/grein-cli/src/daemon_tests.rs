@@ -556,7 +556,6 @@ async fn test_daemon_socket_worktree_rpc_round_trip() {
 #[tokio::test]
 async fn test_daemon_socket_rename_thread_dedicated_and_blank_clear() {
     use crate::engine::{AcpBackendConfig, InProcessEngine};
-    use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().expect("tempdir");
     let script_path = temp.path().join("slow_acp.sh");
@@ -578,10 +577,7 @@ while IFS= read -r line; do
     esac
 done
 "#;
-    std::fs::write(&script_path, script).expect("write slow script");
-    let mut perms = std::fs::metadata(&script_path).expect("meta").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&script_path, perms).expect("chmod");
+    crate::test_env::write_executable_script(&script_path, script);
 
     let socket_path = temp.path().join("dedicated_rename.sock");
     let db_path = temp.path().join("dedicated_rename.db");

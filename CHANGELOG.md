@@ -4,6 +4,16 @@ All notable changes to **grein** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.4] - 2026-12-06
+
+### Changed
+- **Release CI Gate (`.github/workflows/release.yml`):**
+  - Gated `.github/workflows/release.yml` (`x86_64-unknown-linux-gnu`) on `cargo test --workspace --locked` before packaging and publishing releases.
+
+### Fixed
+- **Linux `ETXTBSY` Parallel Test & Spawn Hardening (`grein-acp`, `grein-workspace` & `grein-cli`):**
+  - Eliminated Linux `ETXTBSY` (`Text file busy`, OS error 26) parallel test and spawn flakes across `grein-acp`, `grein-workspace`, and `grein-cli` by executing temporary test scripts via `/bin/sh`, creating executable test shims out-of-process (`cat > "$1" && chmod 0755 "$1"`), and adding bounded transient `ETXTBSY` spawn retries in `StdioProcessRunner::spawn` and `ensure_background_daemon_running_with_exe`.
+
 ## [0.10.3] - 2026-12-06
 
 ### Added

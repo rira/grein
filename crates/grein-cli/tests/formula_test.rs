@@ -138,6 +138,24 @@ fn test_release_workflow_hardening_and_tap_formula() {
     );
 
     assert!(
+        content.contains("Run Linux workspace test suite"),
+        "release.yml must run Linux workspace test suite before packaging"
+    );
+    let linux_test_start = content
+        .find("Run Linux workspace test suite")
+        .expect("release.yml must have Run Linux workspace test suite step");
+    let linux_test_end = content[linux_test_start..]
+        .find("Run Apple Silicon macOS PTY tests")
+        .map(|offset| linux_test_start + offset)
+        .unwrap_or(content.len());
+    let linux_test_step = &content[linux_test_start..linux_test_end];
+    assert!(
+        linux_test_step.contains("matrix.target == 'x86_64-unknown-linux-gnu'")
+            && linux_test_step.contains("cargo test --workspace --locked"),
+        "Linux workspace test suite step must target x86_64-unknown-linux-gnu and run cargo test --workspace --locked, got:\n{linux_test_step}"
+    );
+
+    assert!(
         content.contains("Run Apple Silicon macOS PTY tests"),
         "release.yml must run Apple Silicon macOS PTY tests before packaging"
     );

@@ -88,7 +88,6 @@ async fn test_engine_client_port_hydrates_main_thread_and_no_duplicate_errors() 
 
 #[tokio::test]
 async fn test_engine_client_port_live_acp_streams_permissions_and_rehydrates() {
-    use std::os::unix::fs::PermissionsExt;
     use tokio::time::timeout;
 
     let temp = tempfile::tempdir().expect("tempdir");
@@ -111,12 +110,7 @@ while IFS= read -r line; do
     esac
 done
 "#;
-    std::fs::write(&script_path, script).expect("write");
-    let mut perms = std::fs::metadata(&script_path)
-        .expect("meta")
-        .permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&script_path, perms).expect("chmod");
+    crate::test_env::write_executable_script(&script_path, script);
 
     let cfg = AcpBackendConfig {
         command: script_path.to_string_lossy().into_owned(),

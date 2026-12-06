@@ -229,6 +229,25 @@ pub fn ensure_background_daemon_running(
     ensure_background_daemon_running_with_exe(&exe, socket_path, db_path, log_path)
 }
 
+fn spawn_with_etxtbsy_retry(cmd: &mut Command) -> io::Result<std::process::Child> {
+    #[cfg(unix)]
+    {
+        const ETXTBSY_RAW: i32 = 26;
+        // Work around multi-threaded Linux fork()/execve() ETXTBSY races when
+        // another thread briefly holds a writable descriptor before CLOEXEC exec.
+        for _ in 0..10 {
+            match cmd.spawn() {
+                Ok(child) => return Ok(child),
+                Err(err) if err.raw_os_error() == Some(ETXTBSY_RAW) => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+    cmd.spawn()
+}
+
 pub(crate) fn ensure_background_daemon_running_with_exe(
     exe: &Path,
     socket_path: &Path,
@@ -281,7 +300,7 @@ pub(crate) fn ensure_background_daemon_running_with_exe(
         }
     }
 
-    let mut child = cmd.spawn()?;
+    let mut child = spawn_with_etxtbsy_retry(&mut cmd)?;
     let deadline = Instant::now() + SPAWN_READY_TIMEOUT;
     loop {
         if UnixStream::connect(socket_path).is_ok() {
@@ -407,9 +426,10 @@ mod tests {
         fs::write(&lock_path, "999999999\n").expect("write stale lock");
 
         let script = temp.path().join("fail_daemon.sh");
-        fs::write(&script, "#!/bin/sh\necho 'simulated boot failure' >&2\nexit 1\n")
-            .expect("write script");
-        fs::set_permissions(&script, PermissionsExt::from_mode(0o755)).expect("chmod");
+        crate::test_env::write_executable_script(
+            &script,
+            "#!/bin/sh\necho 'simulated boot failure' >&2\nexit 1\n",
+        );
 
         let err = ensure_background_daemon_running_with_exe(
             &script,
@@ -446,8 +466,7 @@ mod tests {
         assert_eq!(lock_mode, 0o600);
 
         let fail_script = temp.path().join("should_not_run.sh");
-        fs::write(&fail_script, "#!/bin/sh\nexit 42\n").expect("write script");
-        fs::set_permissions(&fail_script, PermissionsExt::from_mode(0o755)).expect("chmod");
+        crate::test_env::write_executable_script(&fail_script, "#!/bin/sh\nexit 42\n");
 
         let sock_clone = socket_path.clone();
         let db_clone = db_path.clone();
@@ -523,8 +542,7 @@ mod tests {
             "#!/bin/sh\nprintf '%s\\n%s\\n' \"$$\" \"$*\" > \"{}\"\nsleep 5\n",
             info_path.display()
         );
-        fs::write(&script, body).expect("write ok script");
-        fs::set_permissions(&script, PermissionsExt::from_mode(0o755)).expect("chmod");
+        crate::test_env::write_executable_script(&script, &body);
 
         let sock_for_thread = socket_path.clone();
         let info_for_thread = info_path.clone();

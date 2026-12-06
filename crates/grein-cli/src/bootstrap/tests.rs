@@ -17,14 +17,10 @@ async fn bootstrap_composes_registry_dependencies_and_command_adapters() {
     let bin_dir = temp.path().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
     let fake_agy = bin_dir.join("agy");
-    std::fs::write(&fake_agy, "#!/bin/sh\n").expect("write fake agy");
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&fake_agy).expect("meta").permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&fake_agy, perms).expect("chmod");
-    }
+    crate::test_env::write_executable_script(&fake_agy, "#!/bin/sh\n");
+    #[cfg(not(unix))]
+    std::fs::write(&fake_agy, "#!/bin/sh\n").expect("write fake agy");
 
     let config = BootstrapConfig {
         cwd: temp.path().to_path_buf(),
@@ -209,7 +205,6 @@ fn bootstrap_config_from_env_uses_global_paths() {
 #[tokio::test]
 async fn standalone_and_daemon_sessions_await_engine_shutdown_on_exit() {
     use grein_tui::engine_port::TuiEnginePort;
-    use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().expect("tempdir");
     let marker_standalone = temp.path().join("acp_stopped_standalone.txt");
@@ -237,10 +232,7 @@ printf "EOF\n" > "{}"
 "#,
             marker.display()
         );
-        std::fs::write(script_path, script).expect("write script");
-        let mut perms = std::fs::metadata(script_path).expect("meta").permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(script_path, perms).expect("chmod");
+        crate::test_env::write_executable_script(script_path, &script);
     };
 
     let script_standalone = temp.path().join("acp_standalone.sh");

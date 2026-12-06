@@ -39,11 +39,24 @@ fn grein_cmd(xdg_root: &Path) -> Command {
 }
 
 fn write_exec_script(path: &Path, body: &str) {
+    use std::io::Write;
+
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create script parent dir");
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).expect("create script parent dir");
+        }
     }
-    fs::write(path, body).expect("write script");
-    fs::set_permissions(path, PermissionsExt::from_mode(0o755)).expect("chmod script");
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn script writer");
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(body.as_bytes()).expect("write script");
+    }
+    let status = child.wait().expect("wait script writer");
+    assert!(status.success(), "script writer failed: {status}");
 }
 
 fn run_in_mem(

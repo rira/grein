@@ -99,4 +99,43 @@ pub(crate) mod test_env {
         let lock = XDG_ENV_LOCK.blocking_lock();
         XdgEnvGuard::apply(base, lock)
     }
+
+    #[cfg(unix)]
+    pub(crate) fn write_executable_script(path: &Path, body: &str) {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).expect("create script parent dir");
+            }
+        }
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh"])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("spawn out-of-process script writer");
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(body.as_bytes())
+                .expect("write script body to child");
+        }
+        let status = child.wait().expect("wait for script writer");
+        assert!(status.success(), "script writer failed with {status}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_executable_script_creates_runnable_file_cleanly() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let script = temp.path().join("nested/hello.sh");
+        write_executable_script(&script, "#!/bin/sh\nprintf 'ok:%s' \"$1\"\n");
+        let out = std::process::Command::new(&script)
+            .arg("42")
+            .output()
+            .expect("execute script");
+        assert!(out.status.success(), "script failed: {:?}", out.status);
+        assert_eq!(out.stdout, b"ok:42");
+    }
 }
