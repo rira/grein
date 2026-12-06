@@ -86,8 +86,10 @@ pub fn extract_created_subagent(text: &str) -> Option<DiscoveredSubagent> {
     let idx = text.find(MARKER)?;
     let rest = &text[idx + MARKER.len()..];
     let brace_start = rest.find('{')?;
-    let json_candidate = extract_balanced_json_object(&rest[brace_start..])?;
-    let val: Value = serde_json::from_str(json_candidate).ok()?;
+    let val: Value = serde_json::Deserializer::from_str(&rest[brace_start..])
+        .into_iter::<Value>()
+        .next()?
+        .ok()?;
     let conversation_id = val
         .get("conversationId")
         .or_else(|| val.get("conversation_id"))
@@ -117,36 +119,6 @@ pub fn extract_created_subagent(text: &str) -> Option<DiscoveredSubagent> {
         role,
         agent_type,
     })
-}
-
-fn extract_balanced_json_object(s: &str) -> Option<&str> {
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let mut escaped = false;
-    for (idx, ch) in s.char_indices() {
-        if in_str {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_str = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_str = true,
-            '{' => depth += 1,
-            '}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(&s[..=idx]);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 pub(super) fn extract_message_senders(content: &str) -> Vec<String> {

@@ -1,11 +1,8 @@
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::terminal::port::{ConfigFsPort, OsFamily, TerminalSetupError};
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Default)]
 pub struct RealConfigFs;
@@ -79,22 +76,19 @@ impl ConfigFsPort for RealConfigFs {
             .unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(parent).map_err(|err| map_io_err(parent, err))?;
 
-        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let file_name = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("config");
-        let temp_path = parent.join(format!(".{file_name}.grein-tmp-{}-{seq}", std::process::id()));
+        let mut tmp = tempfile::Builder::new()
+            .prefix(&format!(".{file_name}.grein-tmp-"))
+            .tempfile_in(parent)
+            .map_err(|err| map_io_err(parent, err))?;
 
-        if let Err(err) = std::fs::write(&temp_path, bytes) {
-            let _ = std::fs::remove_file(&temp_path);
-            return Err(map_io_err(&temp_path, err));
-        }
-
-        if let Err(err) = std::fs::rename(&temp_path, path) {
-            let _ = std::fs::remove_file(&temp_path);
-            return Err(map_io_err(path, err));
-        }
+        tmp.write_all(bytes)
+            .and_then(|_| tmp.flush())
+            .map_err(|err| map_io_err(tmp.path(), err))?;
+        tmp.persist(path).map_err(|err| map_io_err(path, err.error))?;
         Ok(())
     }
 

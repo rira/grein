@@ -1,38 +1,17 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use grein_core::model::{Thread, ThreadId, ThreadKind};
 use grein_core::port::ServerInfo;
 use serde_json::Value;
 
+use super::super::ports::UtcClockPort;
+use super::super::types::ChronoUtcClock;
 use super::super::EngineError;
 use super::{EngineRuntime, InProcessEngine};
 
 pub(super) fn format_utc_timestamp_now() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
-    let secs_of_day = secs.rem_euclid(86_400);
-    let hour = secs_of_day / 3_600;
-    let minute = (secs_of_day % 3_600) / 60;
-    let second = secs_of_day % 60;
-
-    // Howard Hinnant's civil-from-days algorithm in UTC.
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(month <= 2);
-
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+    ChronoUtcClock.now_rfc3339()
 }
 
 pub(super) fn read_shadow_primary_root_from_ancestors(path: &Path) -> Option<PathBuf> {

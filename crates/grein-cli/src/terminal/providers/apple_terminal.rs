@@ -1,6 +1,5 @@
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use grein_tui::terminal::{TerminalEnv, TerminalKind};
 use plist::{Dictionary, Value};
@@ -20,8 +19,6 @@ const TERMINAL_DOMAIN: &str = "com.apple.Terminal";
 const PROCESS_RUNNING_GUIDANCE: &str = "Quit Terminal.app (Cmd+Q) before running --apply/--revert, or run from another terminal/SSH so Terminal.app does not overwrite profile caches on exit.";
 const LEGACY_ESCAPED_SHIFT_PREFIX: &str = "\\033[1;2";
 const BARE_STALE_KEYS: [&str; 4] = ["F700", "F701", "F702", "F703"];
-
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 // Optional human-importable `.terminal` XML snippet (uses `\033` because raw 0x1B is invalid in XML 1.0).
 const GREIN_TERMINAL_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -65,12 +62,14 @@ fn plist_path(fs: &dyn ConfigFsPort) -> Result<PathBuf, TerminalSetupError> {
     Ok(home_dir(fs)?.join("Library/Preferences/com.apple.Terminal.plist"))
 }
 
-fn temp_plist_path(label: &str) -> PathBuf {
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "grein-apple-terminal-{label}-{}-{seq}.plist",
-        std::process::id()
-    ))
+fn create_temp_plist_dir(label: &str) -> Result<tempfile::TempDir, TerminalSetupError> {
+    tempfile::Builder::new()
+        .prefix(&format!("grein-apple-terminal-{label}-"))
+        .tempdir()
+        .map_err(|err| TerminalSetupError::Io {
+            path: std::env::temp_dir(),
+            message: err.to_string(),
+        })
 }
 
 fn push_unique_profile(profiles: &mut Vec<String>, candidate: &str) {
@@ -117,7 +116,8 @@ fn read_live_plist_bytes(
     fs: &dyn ConfigFsPort,
     plist: &Path,
 ) -> Result<Option<Vec<u8>>, TerminalSetupError> {
-    let tmp_export = temp_plist_path("export");
+    let tmp_dir = create_temp_plist_dir("export")?;
+    let tmp_export = tmp_dir.path().join("export.plist");
     let tmp_export_str = tmp_export.to_string_lossy().to_string();
     let export_ok = fs
         .run_command("defaults", &["export", TERMINAL_DOMAIN, &tmp_export_str])
@@ -139,7 +139,8 @@ fn commit_plist_via_defaults(
     fs: &dyn ConfigFsPort,
     bytes: &[u8],
 ) -> Result<(), TerminalSetupError> {
-    let tmp_import = temp_plist_path("import");
+    let tmp_dir = create_temp_plist_dir("import")?;
+    let tmp_import = tmp_dir.path().join("import.plist");
     let tmp_import_str = tmp_import.to_string_lossy().to_string();
     fs.write_bytes_atomic(&tmp_import, bytes)?;
     let res = fs.run_command("defaults", &["import", TERMINAL_DOMAIN, &tmp_import_str]);

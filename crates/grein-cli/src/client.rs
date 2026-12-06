@@ -1,17 +1,24 @@
 use std::path::Path;
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::UnixStream;
 
 pub struct DaemonClient {
-    stream: UnixStream,
+    reader: BufReader<OwnedReadHalf>,
+    writer: OwnedWriteHalf,
     next_id: u64,
 }
 
 impl DaemonClient {
     pub fn new(stream: UnixStream) -> Self {
-        Self { stream, next_id: 1 }
+        let (read, writer) = stream.into_split();
+        Self {
+            reader: BufReader::new(read),
+            writer,
+            next_id: 1,
+        }
     }
 
     pub async fn ping(&mut self) -> Result<String, std::io::Error> {
@@ -31,22 +38,14 @@ impl DaemonClient {
         let id = self.next_id;
         self.next_id += 1;
         let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        self.stream
+        self.writer
             .write_all(format!("{request}\n").as_bytes())
             .await?;
-        self.stream.flush().await?;
+        self.writer.flush().await?;
 
-        let mut collected: Vec<u8> = Vec::new();
-        let mut buf = [0u8; 1024];
-        while !collected.contains(&b'\n') {
-            let n = self.stream.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            collected.extend_from_slice(&buf[..n]);
-        }
-        let text = String::from_utf8_lossy(&collected);
-        serde_json::from_str(text.trim())
+        let mut line = String::new();
+        let _ = self.reader.read_line(&mut line).await?;
+        serde_json::from_str(line.trim())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 
@@ -422,13 +421,14 @@ impl DaemonClient {
     }
 
     async fn send_command(&mut self, cmd: &str) -> Result<String, std::io::Error> {
-        self.stream.write_all(format!("{cmd}\n").as_bytes()).await?;
-        self.stream.flush().await?;
+        self.writer
+            .write_all(format!("{cmd}\n").as_bytes())
+            .await?;
+        self.writer.flush().await?;
 
-        let mut buf = [0u8; 1024];
-        let n = self.stream.read(&mut buf).await?;
-        let response = String::from_utf8_lossy(&buf[..n]).trim().to_string();
-        Ok(response)
+        let mut line = String::new();
+        let _ = self.reader.read_line(&mut line).await?;
+        Ok(line.trim().to_string())
     }
 }
 
@@ -437,4 +437,37 @@ pub async fn connect_to_daemon<P: AsRef<Path>>(
 ) -> Result<DaemonClient, std::io::Error> {
     let stream = UnixStream::connect(socket_path.as_ref()).await?;
     Ok(DaemonClient::new(stream))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn json_rpc_handles_coalesced_ndjson_responses_cleanly() {
+        let (client_stream, mut server_stream) = UnixStream::pair().expect("unix stream pair");
+        let mut client = DaemonClient::new(client_stream);
+
+        server_stream
+            .write_all(
+                b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"first\":true}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"second\":true}}\n",
+            )
+            .await
+            .expect("write coalesced responses");
+        server_stream.flush().await.expect("flush");
+
+        let first = client
+            .json_rpc("test.first", json!({}))
+            .await
+            .expect("first coalesced response");
+        let second = client
+            .json_rpc("test.second", json!({}))
+            .await
+            .expect("second coalesced response");
+
+        assert_eq!(first["id"], 1);
+        assert_eq!(first["result"]["first"], true);
+        assert_eq!(second["id"], 2);
+        assert_eq!(second["result"]["second"], true);
+    }
 }

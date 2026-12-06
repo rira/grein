@@ -13,15 +13,57 @@ const SPAWN_READY_TIMEOUT: Duration = Duration::from_secs(3);
 const LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 const LOG_TAIL_MAX_BYTES: usize = 2048;
 
-#[cfg(unix)]
-mod sys {
-    pub const LOCK_EX: std::ffi::c_int = 2;
-    pub const LOCK_NB: std::ffi::c_int = 4;
-    pub const LOCK_UN: std::ffi::c_int = 8;
+trait AdvisoryFileLock: Send + Sync {
+    fn try_lock_exclusive(&self, file: &File) -> io::Result<bool>;
+    fn unlock(&self, file: &File) -> io::Result<()>;
+}
 
-    extern "C" {
-        pub fn setsid() -> std::ffi::c_int;
-        pub fn flock(fd: std::ffi::c_int, operation: std::ffi::c_int) -> std::ffi::c_int;
+#[derive(Debug, Clone, Copy, Default)]
+struct LibcAdvisoryFileLock;
+
+impl AdvisoryFileLock for LibcAdvisoryFileLock {
+    fn try_lock_exclusive(&self, file: &File) -> io::Result<bool> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            loop {
+                // SAFETY: `file.as_raw_fd()` is an open descriptor owned by `file`.
+                let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+                if rc == 0 {
+                    return Ok(true);
+                }
+                let err = io::Error::last_os_error();
+                match err.kind() {
+                    io::ErrorKind::Interrupted => continue,
+                    io::ErrorKind::WouldBlock => return Ok(false),
+                    _ => return Err(err),
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = file;
+            Ok(true)
+        }
+    }
+
+    fn unlock(&self, file: &File) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            // SAFETY: `file.as_raw_fd()` stays open while `file` is borrowed by `unlock`.
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = file;
+            Ok(())
+        }
     }
 }
 
@@ -42,13 +84,9 @@ struct SpawnLockGuard {
 #[cfg(unix)]
 impl Drop for SpawnLockGuard {
     fn drop(&mut self) {
-        use std::os::unix::io::AsRawFd;
-        // SAFETY: `self.file.as_raw_fd()` stays open until `self.file` drops after `drop` returns;
-        // explicit `LOCK_UN` releases the open-file-description lock even if a concurrent fork
+        // Explicit `LOCK_UN` releases the open-file-description lock even if a concurrent fork
         // momentarily duplicated the descriptor before `execve`.
-        unsafe {
-            let _ = sys::flock(self.file.as_raw_fd(), sys::LOCK_UN);
-        }
+        let _ = LibcAdvisoryFileLock.unlock(&self.file);
     }
 }
 
@@ -126,27 +164,8 @@ fn open_spawn_lock_file(lock_path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-#[cfg(unix)]
 fn try_flock_exclusive(file: &File) -> io::Result<bool> {
-    use std::os::unix::io::AsRawFd;
-    loop {
-        // SAFETY: `file.as_raw_fd()` is an open descriptor owned by `file`.
-        let rc = unsafe { sys::flock(file.as_raw_fd(), sys::LOCK_EX | sys::LOCK_NB) };
-        if rc == 0 {
-            return Ok(true);
-        }
-        let err = io::Error::last_os_error();
-        match err.kind() {
-            io::ErrorKind::Interrupted => continue,
-            io::ErrorKind::WouldBlock => return Ok(false),
-            _ => return Err(err),
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn try_flock_exclusive(_file: &File) -> io::Result<bool> {
-    Ok(true)
+    LibcAdvisoryFileLock.try_lock_exclusive(file)
 }
 
 fn acquire_spawn_lock(socket_path: &Path, lock_path: &Path) -> io::Result<LockOutcome> {
@@ -232,13 +251,12 @@ pub fn ensure_background_daemon_running(
 fn spawn_with_etxtbsy_retry(cmd: &mut Command) -> io::Result<std::process::Child> {
     #[cfg(unix)]
     {
-        const ETXTBSY_RAW: i32 = 26;
         // Work around multi-threaded Linux fork()/execve() ETXTBSY races when
         // another thread briefly holds a writable descriptor before CLOEXEC exec.
         for _ in 0..10 {
             match cmd.spawn() {
                 Ok(child) => return Ok(child),
-                Err(err) if err.raw_os_error() == Some(ETXTBSY_RAW) => {
+                Err(err) if err.raw_os_error() == Some(libc::ETXTBSY) => {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 Err(err) => return Err(err),
@@ -288,15 +306,9 @@ pub(crate) fn ensure_background_daemon_running_with_exe(
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // SAFETY: `setsid` is async-signal-safe per POSIX.1-2008 and detaches the
-        // spawned daemon into a new session without a controlling terminal.
+        // SAFETY: `detach_session` invokes `setsid`, which is async-signal-safe per POSIX.1-2008.
         unsafe {
-            cmd.pre_exec(|| {
-                if sys::setsid() == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
+            cmd.pre_exec(crate::daemon_ctl::detach_session);
         }
     }
 
@@ -582,9 +594,7 @@ mod tests {
             .expect("reopen persistent lock");
         assert!(try_flock_exclusive(&probe).expect("flock released after ready"));
 
-        let _ = Command::new("kill")
-            .args(["-TERM", &child_pid.to_string()])
-            .status();
+        let _ = crate::daemon_ctl::terminate_pid(child_pid);
     }
 
     #[test]

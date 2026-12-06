@@ -14,14 +14,24 @@ grein-acp = { path = "../grein-acp" }
 grein-workspace = { path = "../grein-workspace" }
 grein-tui = { path = "../grein-tui" }
 async-trait = "0.1"
+base64 = "0.23"
+chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
 plist = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+toml = "0.8"
+toml_edit = "0.22"
 tracing = "0.1"
 tracing-subscriber = "0.3"
+which = "7"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [[bin]]
 name = "grein"
@@ -31,4 +41,3 @@ path = "src/main.rs"
 assert_cmd = "2"
 predicates = "3"
 serde_json = "1"
-tempfile = "3"

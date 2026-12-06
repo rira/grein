@@ -1,8 +1,7 @@
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
-use std::iter::Peekable;
 use std::path::{Path, PathBuf};
-use std::str::Chars;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AcpAgentKind {
@@ -40,56 +39,70 @@ pub enum DiscoveryError {
     IoError(String),
 }
 
-fn is_executable_file(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = fs::metadata(path) {
-            meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
-        } else {
-            false
+pub(crate) trait ExecutableLocator: Send + Sync {
+    fn locate_in_path(&self, name: &OsStr, search_path: Option<&OsStr>) -> Option<PathBuf>;
+    fn is_executable(&self, path: &Path) -> bool;
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct WhichExecutableLocator;
+
+impl ExecutableLocator for WhichExecutableLocator {
+    fn locate_in_path(&self, name: &OsStr, search_path: Option<&OsStr>) -> Option<PathBuf> {
+        if name.is_empty() {
+            return None;
         }
+        let raw_paths = search_path?;
+        let non_empty: Vec<PathBuf> = std::env::split_paths(raw_paths)
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .collect();
+        if non_empty.is_empty() {
+            return None;
+        }
+        let joined = std::env::join_paths(&non_empty).ok()?;
+        which::which_in(name, Some(joined), ".").ok()
     }
-    #[cfg(not(unix))]
-    {
-        if let Ok(meta) = fs::metadata(path) {
-            meta.is_file()
-        } else {
-            false
-        }
+
+    fn is_executable(&self, path: &Path) -> bool {
+        let Some(file_name) = path.file_name() else {
+            return false;
+        };
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        which::which_in(file_name, Some(parent.as_os_str()), ".").is_ok()
     }
 }
 
 fn find_kind_executable(
+    locator: &dyn ExecutableLocator,
     kind: AcpAgentKind,
     candidate_names: &[&str],
-    dirs: &[PathBuf],
+    search_path: Option<&OsStr>,
 ) -> Option<AcpAgent> {
     for name in candidate_names {
-        for dir in dirs {
-            if dir.as_os_str().is_empty() {
-                continue;
-            }
-            let candidate_path = dir.join(name);
-            if is_executable_file(&candidate_path) {
-                return Some(AcpAgent {
-                    kind,
-                    executable_path: candidate_path,
-                    args: Vec::new(),
-                });
-            }
+        if let Some(executable_path) = locator.locate_in_path(OsStr::new(name), search_path) {
+            return Some(AcpAgent {
+                kind,
+                executable_path,
+                args: Vec::new(),
+            });
         }
     }
     None
 }
 
 pub fn discover_acp_agents(search_path: Option<&str>) -> Vec<AcpAgent> {
-    let dirs: Vec<PathBuf> = match search_path {
-        Some(p) => std::env::split_paths(p).collect(),
-        None => std::env::var_os("PATH")
-            .map(|p| std::env::split_paths(&p).collect())
-            .unwrap_or_default(),
+    let env_path;
+    let effective_path = match search_path {
+        Some(p) => Some(OsStr::new(p)),
+        None => {
+            env_path = std::env::var_os("PATH");
+            env_path.as_deref()
+        }
     };
+    let locator = WhichExecutableLocator;
 
     let mut discovered = Vec::new();
     let mut seen_kinds = HashSet::new();
@@ -98,7 +111,7 @@ pub fn discover_acp_agents(search_path: Option<&str>) -> Vec<AcpAgent> {
         if !seen_kinds.insert(kind) {
             continue;
         }
-        if let Some(agent) = find_kind_executable(kind, candidate_names, &dirs) {
+        if let Some(agent) = find_kind_executable(&locator, kind, candidate_names, effective_path) {
             discovered.push(agent);
         }
     }
@@ -110,13 +123,6 @@ pub(crate) fn claude_acp_args(_executable: &Path) -> Vec<String> {
     Vec::new()
 }
 
-/// A parsed TOML value (only the shapes relevant to agent declarations).
-enum Value {
-    Str(String),
-    Array(Vec<String>),
-    Other,
-}
-
 /// Raw agent declaration collected from `[[agents]]` or `[agent]`.
 #[derive(Default)]
 struct RawAgent {
@@ -126,171 +132,55 @@ struct RawAgent {
     executable: Option<String>,
 }
 
-enum Section {
-    Other,
-    Agent,
+trait AgentManifestDecoder {
+    fn decode(&self, contents: &str) -> Result<Vec<RawAgent>, String>;
 }
 
-fn strip_comment(line: &str) -> &str {
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for (idx, ch) in line.char_indices() {
-        match quote {
-            Some(q) => {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' && q == '"' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-            }
-            None => {
-                if ch == '"' || ch == '\'' {
-                    quote = Some(ch);
-                } else if ch == '#' {
-                    return &line[..idx];
-                }
-            }
-        }
-    }
-    line
-}
+struct TomlAgentManifestDecoder;
 
-fn skip_ws(chars: &mut Peekable<Chars<'_>>) {
-    while chars.peek().is_some_and(|c| c.is_whitespace()) {
-        chars.next();
+impl TomlAgentManifestDecoder {
+    fn decode_table(table: &toml::Table) -> Result<RawAgent, String> {
+        let command = match table.get("command") {
+            Some(toml::Value::Array(items)) => items
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| "expected string in `command` array".to_string())
+                })
+                .collect::<Result<Vec<String>, String>>()?,
+            Some(toml::Value::String(s)) => vec![s.clone()],
+            _ => Vec::new(),
+        };
+        Ok(RawAgent {
+            name: table.get("name").and_then(|v| v.as_str()).map(str::to_string),
+            kind: table.get("kind").and_then(|v| v.as_str()).map(str::to_string),
+            command,
+            executable: table
+                .get("executable")
+                .or_else(|| table.get("path"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+        })
     }
 }
 
-fn parse_string(chars: &mut Peekable<Chars<'_>>) -> Result<String, String> {
-    let quote = match chars.next() {
-        Some(q @ ('"' | '\'')) => q,
-        _ => return Err("expected quoted string".to_string()),
-    };
-    let mut out = String::new();
-    loop {
-        match chars.next() {
-            None => return Err("unterminated string".to_string()),
-            Some(c) if c == quote => return Ok(out),
-            Some('\\') if quote == '"' => match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some('r') => out.push('\r'),
-                Some('"') => out.push('"'),
-                Some('\\') => out.push('\\'),
-                _ => return Err("invalid escape sequence".to_string()),
-            },
-            Some(c) => out.push(c),
+impl AgentManifestDecoder for TomlAgentManifestDecoder {
+    fn decode(&self, contents: &str) -> Result<Vec<RawAgent>, String> {
+        let root: toml::Table = toml::from_str(contents).map_err(|e| e.to_string())?;
+        let mut agents = Vec::new();
+        if let Some(toml::Value::Array(entries)) = root.get("agents") {
+            for entry in entries {
+                if let Some(table) = entry.as_table() {
+                    agents.push(Self::decode_table(table)?);
+                }
+            }
         }
+        if let Some(toml::Value::Table(table)) = root.get("agent") {
+            agents.push(Self::decode_table(table)?);
+        }
+        Ok(agents)
     }
-}
-
-fn parse_value(raw: &str) -> Result<Value, String> {
-    let mut chars = raw.trim().chars().peekable();
-    match chars.peek() {
-        None => Err("missing value".to_string()),
-        Some('"') | Some('\'') => {
-            let s = parse_string(&mut chars)?;
-            skip_ws(&mut chars);
-            if chars.peek().is_some() {
-                return Err("unexpected trailing characters after string".to_string());
-            }
-            Ok(Value::Str(s))
-        }
-        Some('[') => {
-            chars.next();
-            let mut items = Vec::new();
-            loop {
-                skip_ws(&mut chars);
-                match chars.peek() {
-                    None => return Err("unterminated array".to_string()),
-                    Some(']') => {
-                        chars.next();
-                        break;
-                    }
-                    Some(_) => {}
-                }
-                items.push(parse_string(&mut chars)?);
-                skip_ws(&mut chars);
-                match chars.next() {
-                    Some(',') => {}
-                    Some(']') => break,
-                    _ => return Err("expected ',' or ']' in array".to_string()),
-                }
-            }
-            skip_ws(&mut chars);
-            if chars.peek().is_some() {
-                return Err("unexpected trailing characters after array".to_string());
-            }
-            Ok(Value::Array(items))
-        }
-        Some(_) => Ok(Value::Other),
-    }
-}
-
-fn parse_agents(contents: &str) -> Result<Vec<RawAgent>, String> {
-    let mut agents: Vec<RawAgent> = Vec::new();
-    let mut section = Section::Other;
-
-    for (idx, original) in contents.lines().enumerate() {
-        let lineno = idx + 1;
-        let line = strip_comment(original).trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        if line.starts_with('[') {
-            let name = if let Some(rest) = line.strip_prefix("[[") {
-                let inner = rest
-                    .strip_suffix("]]")
-                    .ok_or_else(|| format!("line {lineno}: malformed array-of-tables header"))?;
-                (true, inner.trim())
-            } else {
-                let inner = line
-                    .strip_prefix('[')
-                    .and_then(|r| r.strip_suffix(']'))
-                    .ok_or_else(|| format!("line {lineno}: malformed table header"))?;
-                (false, inner.trim())
-            };
-            let (is_array, table) = name;
-            if table.is_empty() || table.contains('[') || table.contains(']') {
-                return Err(format!("line {lineno}: malformed table header"));
-            }
-            section = match (is_array, table) {
-                (true, "agents") | (false, "agent") => {
-                    agents.push(RawAgent::default());
-                    Section::Agent
-                }
-                _ => Section::Other,
-            };
-            continue;
-        }
-
-        let (key, value) = line
-            .split_once('=')
-            .ok_or_else(|| format!("line {lineno}: expected key = value"))?;
-        let key = key.trim();
-        if key.is_empty() {
-            return Err(format!("line {lineno}: missing key"));
-        }
-        let value = parse_value(value).map_err(|e| format!("line {lineno}: {e}"))?;
-
-        if let Section::Agent = section {
-            if let Some(agent) = agents.last_mut() {
-                match (key, value) {
-                    ("name", Value::Str(s)) => agent.name = Some(s),
-                    ("kind", Value::Str(s)) => agent.kind = Some(s),
-                    ("executable" | "path", Value::Str(s)) => agent.executable = Some(s),
-                    ("command", Value::Array(items)) => agent.command = items,
-                    ("command", Value::Str(s)) => agent.command = vec![s],
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    Ok(agents)
 }
 
 pub(crate) fn kind_from_label(label: &str) -> AcpAgentKind {
@@ -334,7 +224,9 @@ pub fn resolve_agents_configuration<P: AsRef<Path>>(
 
     let contents = fs::read_to_string(path)
         .map_err(|e| DiscoveryError::IoError(format!("{}: {e}", path.display())))?;
-    let raw_agents = parse_agents(&contents)
+    let decoder = TomlAgentManifestDecoder;
+    let raw_agents = decoder
+        .decode(&contents)
         .map_err(|e| DiscoveryError::IoError(format!("{}: {e}", path.display())))?;
 
     let agents: Vec<AcpAgent> = raw_agents.into_iter().filter_map(into_agent).collect();

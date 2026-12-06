@@ -739,76 +739,70 @@ pub(super) fn strip_base64_data_prefix(raw: &str) -> &str {
     trimmed
 }
 
-pub(super) fn decode_base64(input: &str) -> Result<Vec<u8>, EngineError> {
-    let cleaned: Vec<u8> = strip_base64_data_prefix(input)
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
-    if cleaned.is_empty() {
-        return Err(EngineError::InvalidParams(
-            "image attachment base64 payload must not be empty".to_string(),
-        ));
-    }
+pub(super) trait AttachmentPayloadDecoder {
+    fn decode(&self, input: &str) -> Result<Vec<u8>, EngineError>;
+}
 
-    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
-    let mut chunk_idx = 0usize;
-    let mut buf = [0u8; 4];
-    let mut pad = 0usize;
+struct Base64AttachmentPayloadDecoder;
 
-    for &b in &cleaned {
-        if pad > 0 && b != b'=' {
+impl AttachmentPayloadDecoder for Base64AttachmentPayloadDecoder {
+    fn decode(&self, input: &str) -> Result<Vec<u8>, EngineError> {
+        use base64::Engine as _;
+
+        let mut cleaned: Vec<u8> = strip_base64_data_prefix(input)
+            .bytes()
+            .filter(|b| !b.is_ascii_whitespace())
+            .collect();
+        if cleaned.is_empty() {
             return Err(EngineError::InvalidParams(
-                "invalid base64 padding in image attachment".to_string(),
+                "image attachment base64 payload must not be empty".to_string(),
             ));
         }
-        let val = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            b'=' => {
-                pad += 1;
-                0
+
+        if !cleaned.contains(&b'=') {
+            match cleaned.len() % 4 {
+                2 => {
+                    cleaned.push(b'=');
+                    cleaned.push(b'=');
+                }
+                3 => {
+                    cleaned.push(b'=');
+                }
+                _ => {}
             }
-            _ => {
-                return Err(EngineError::InvalidParams(
-                    "invalid base64 character in image attachment".to_string(),
-                ));
-            }
-        };
-        buf[chunk_idx] = val;
-        chunk_idx += 1;
-        if chunk_idx == 4 {
-            if pad > 2 {
-                return Err(EngineError::InvalidParams(
-                    "invalid base64 padding in image attachment".to_string(),
-                ));
-            }
-            out.push((buf[0] << 2) | (buf[1] >> 4));
-            if pad < 2 {
-                out.push((buf[1] << 4) | (buf[2] >> 2));
-            }
-            if pad == 0 {
-                out.push((buf[2] << 6) | buf[3]);
-            }
-            chunk_idx = 0;
-            pad = 0;
         }
-    }
 
-    if chunk_idx == 1 {
-        return Err(EngineError::InvalidParams(
-            "truncated base64 payload in image attachment".to_string(),
-        ));
-    } else if chunk_idx == 2 {
-        out.push((buf[0] << 2) | (buf[1] >> 4));
-    } else if chunk_idx == 3 {
-        out.push((buf[0] << 2) | (buf[1] >> 4));
-        out.push((buf[1] << 4) | (buf[2] >> 2));
+        base64::engine::general_purpose::STANDARD
+            .decode(&cleaned)
+            .map_err(|err| {
+                EngineError::InvalidParams(format!(
+                    "invalid base64 payload in image attachment: {err}"
+                ))
+            })
     }
+}
 
-    Ok(out)
+pub(super) fn decode_base64(input: &str) -> Result<Vec<u8>, EngineError> {
+    Base64AttachmentPayloadDecoder.decode(input)
+}
+
+pub(super) struct ChronoUtcClock;
+
+impl super::ports::UtcClockPort for ChronoUtcClock {
+    fn now_rfc3339(&self) -> String {
+        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    }
+}
+
+#[cfg(test)]
+impl ChronoUtcClock {
+    pub(super) fn format_unix_secs_rfc3339(secs: u64) -> String {
+        i64::try_from(secs)
+            .ok()
+            .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+            .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string())
+    }
 }
 
 pub(super) fn image_extension_for_mime(mime_type: &str) -> &str {

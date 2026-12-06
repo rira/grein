@@ -1,6 +1,7 @@
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+#[cfg(all(unix, not(target_os = "linux")))]
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -69,31 +70,120 @@ fn is_zombie_pid(_pid: u32) -> bool {
     false
 }
 
-pub fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 || is_zombie_pid(pid) {
-        return false;
+pub(crate) trait ProcessControlPort: Send + Sync {
+    fn current_euid(&self) -> u32;
+    fn is_pid_alive(&self, pid: u32) -> bool;
+    fn terminate(&self, pid: u32) -> io::Result<()>;
+    fn detach_session(&self) -> io::Result<()>;
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct LibcProcessControl;
+
+impl ProcessControlPort for LibcProcessControl {
+    fn current_euid(&self) -> u32 {
+        #[cfg(unix)]
+        {
+            // SAFETY: `geteuid` has no preconditions and cannot fail.
+            unsafe { libc::geteuid() as u32 }
+        }
+        #[cfg(not(unix))]
+        {
+            0
+        }
     }
-    Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+
+    fn is_pid_alive(&self, pid: u32) -> bool {
+        if pid == 0 || is_zombie_pid(pid) {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            let Ok(raw_pid) = libc::pid_t::try_from(pid) else {
+                return false;
+            };
+            if raw_pid <= 0 {
+                return false;
+            }
+            // SAFETY: `raw_pid > 0` targets a single process with null signal `0` for existence check.
+            unsafe { libc::kill(raw_pid, 0) == 0 }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = pid;
+            false
+        }
+    }
+
+    fn terminate(&self, pid: u32) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            let raw_pid = libc::pid_t::try_from(pid)
+                .ok()
+                .filter(|&p| p > 0)
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, format!("invalid pid {pid}"))
+                })?;
+            // SAFETY: `raw_pid > 0` sends `SIGTERM` to a single target process.
+            let rc = unsafe { libc::kill(raw_pid, libc::SIGTERM) };
+            if rc == 0 {
+                Ok(())
+            } else {
+                let err = io::Error::last_os_error();
+                Err(io::Error::new(
+                    err.kind(),
+                    format!("failed to send SIGTERM to pid {pid}: {err}"),
+                ))
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = pid;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "process signaling is only supported on Unix",
+            ))
+        }
+    }
+
+    fn detach_session(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            // SAFETY: `setsid` is async-signal-safe per POSIX.1-2008 and detaches into a new session.
+            if unsafe { libc::setsid() } == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "session detachment is only supported on Unix",
+            ))
+        }
+    }
+}
+
+pub(crate) fn current_euid() -> u32 {
+    LibcProcessControl.current_euid()
+}
+
+pub(crate) fn detach_session() -> io::Result<()> {
+    LibcProcessControl.detach_session()
+}
+
+#[cfg(test)]
+pub(crate) fn terminate_pid(pid: u32) -> io::Result<()> {
+    LibcProcessControl.terminate(pid)
+}
+
+pub fn is_pid_alive(pid: u32) -> bool {
+    LibcProcessControl.is_pid_alive(pid)
 }
 
 fn send_sigterm(pid: u32) -> io::Result<()> {
-    let status = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "failed to send SIGTERM to pid {pid} (exit {status})"
-        )))
-    }
+    LibcProcessControl.terminate(pid)
 }
 
 fn path_exists_or_symlink(path: &Path) -> bool {

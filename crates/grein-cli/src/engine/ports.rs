@@ -747,6 +747,10 @@ impl<T: EngineEventPort + ?Sized> EngineEventPort for Arc<T> {
     }
 }
 
+pub trait UtcClockPort: Send + Sync {
+    fn now_rfc3339(&self) -> String;
+}
+
 /// Composed inbound engine port combining all 7 segregated use-case ports.
 pub trait GreinEngine:
     ThreadUseCasePort

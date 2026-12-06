@@ -1,10 +1,9 @@
 use std::collections::BTreeMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 use grein_core::error::Result as CoreResult;
-use grein_core::model::NodeId;
 use grein_core::port::outbound::PreferenceRepository;
 use grein_core::prefs::{
     validate_tool_approval_policy, ChromeVisibilityPrefs, ImportReport, SettingsFormat,
@@ -16,27 +15,26 @@ use grein_core::profiles::{ProfileConfig, ProfileSummary};
 ///
 /// Created in the system temporary directory and removed on drop.
 pub struct SandboxTempDir {
-    path: PathBuf,
+    dir: tempfile::TempDir,
 }
 
 impl SandboxTempDir {
     pub fn create() -> io::Result<Self> {
-        let unique = NodeId::new().0;
-        let dir = std::env::temp_dir().join(format!("grein-sandbox-{}-{unique}", std::process::id()));
-        grein_core::paths::ensure_private_dir(&dir)?;
-        let state_dir = dir.join("state");
+        let dir = tempfile::Builder::new()
+            .prefix("grein-sandbox-")
+            .tempdir()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
+        }
+        let state_dir = dir.path().join("state");
         grein_core::paths::ensure_private_dir(&state_dir)?;
-        Ok(Self { path: dir })
+        Ok(Self { dir })
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for SandboxTempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
+        self.dir.path()
     }
 }
 

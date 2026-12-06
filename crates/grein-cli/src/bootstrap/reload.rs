@@ -18,6 +18,7 @@ use crate::args::{
     SettingsCommand, TerminalCommand, ThemeCommand,
 };
 use crate::daemon::default_daemon_log_path;
+use crate::discovery::{ExecutableLocator, WhichExecutableLocator};
 use crate::doctor::handle_doctor_with;
 use crate::engine::{GreinEngine, UnixSocketEngineClient};
 use crate::headless::{handle_agents_with, handle_status_with, handle_threads_with};
@@ -37,32 +38,17 @@ fn has_path_separator(raw: &OsStr) -> bool {
     text.contains('/') || text.contains('\\')
 }
 
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
-fn path_executable_candidates(raw_path: &Path, path_env: &OsStr) -> Vec<PathBuf> {
-    std::env::split_paths(path_env)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .map(|dir| dir.join(raw_path))
-        .collect()
-}
-
 pub(crate) fn resolve_reload_executable_with(
+    argv0: Option<&OsStr>,
+    path_env: Option<&OsStr>,
+    current_exe: Option<PathBuf>,
+) -> PathBuf {
+    let locator = WhichExecutableLocator;
+    resolve_reload_executable_with_locator(&locator, argv0, path_env, current_exe)
+}
+
+fn resolve_reload_executable_with_locator(
+    locator: &dyn ExecutableLocator,
     argv0: Option<&OsStr>,
     path_env: Option<&OsStr>,
     current_exe: Option<PathBuf>,
@@ -70,15 +56,11 @@ pub(crate) fn resolve_reload_executable_with(
     if let Some(raw) = argv0.filter(|s| !s.is_empty()) {
         let raw_path = Path::new(raw);
         if has_path_separator(raw) {
-            if is_executable_file(raw_path) {
+            if locator.is_executable(raw_path) {
                 return raw_path.to_path_buf();
             }
-        } else if let Some(paths) = path_env {
-            for candidate in path_executable_candidates(raw_path, paths) {
-                if is_executable_file(&candidate) {
-                    return candidate;
-                }
-            }
+        } else if let Some(found) = locator.locate_in_path(raw, path_env) {
+            return found;
         }
     }
 
@@ -86,11 +68,11 @@ pub(crate) fn resolve_reload_executable_with(
         let exe_lossy = exe.to_string_lossy();
         if let Some(stripped) = exe_lossy.strip_suffix(" (deleted)") {
             let candidate = PathBuf::from(stripped);
-            if is_executable_file(&candidate) {
+            if locator.is_executable(&candidate) {
                 return candidate;
             }
         }
-        if is_executable_file(&exe) {
+        if locator.is_executable(&exe) {
             return exe;
         }
     }
@@ -623,9 +605,10 @@ mod tests {
         write_exec(&bin_b);
 
         let path_with_empty = format!(":{dir_a}::{dir_b}:", dir_a = dir_a.display(), dir_b = dir_b.display());
-        let candidates = path_executable_candidates(Path::new("grein"), OsStr::new(&path_with_empty));
-        assert_eq!(candidates, vec![dir_a.join("grein"), dir_b.join("grein")]);
-        assert!(path_executable_candidates(Path::new("grein"), OsStr::new("")).is_empty());
+        assert_eq!(
+            WhichExecutableLocator.locate_in_path(OsStr::new("grein"), Some(OsStr::new(""))),
+            None
+        );
 
         let resolved = resolve_reload_executable_with(
             Some(OsStr::new("grein")),

@@ -10,11 +10,7 @@ use crate::engine::{dispatch_json_rpc, GreinEngine, InProcessEngine};
 
 #[cfg(unix)]
 pub(crate) fn current_euid() -> u32 {
-    extern "C" {
-        fn geteuid() -> u32;
-    }
-    // SAFETY: `geteuid` has no preconditions and cannot fail.
-    unsafe { geteuid() }
+    crate::daemon_ctl::current_euid()
 }
 
 #[cfg(unix)]

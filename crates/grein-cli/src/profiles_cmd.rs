@@ -1,9 +1,8 @@
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use grein_core::model::NodeId;
 use grein_core::port::outbound::PreferenceRepository;
 use grein_core::profiles::{
     parse_profile_json, parse_profile_toml, render_profile_json, render_profile_template_toml,
@@ -271,32 +270,42 @@ fn handle_create(
 }
 
 struct TempEditDir {
-    path: PathBuf,
+    dir: Option<tempfile::TempDir>,
     preserve: bool,
 }
 
 impl TempEditDir {
     fn create(normalized_name: &str) -> Result<Self, String> {
-        let unique = NodeId::new().0;
-        let path = std::env::temp_dir().join(format!(
-            "grein-profile-{}-{}-{}",
-            normalized_name,
-            std::process::id(),
-            unique
-        ));
-        grein_core::paths::ensure_private_dir(&path)
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("grein-profile-{normalized_name}-"))
+            .tempdir()
             .map_err(|e| format!("failed to create temporary directory: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))
+                .map_err(|e| format!("failed to chmod temporary directory: {e}"))?;
+        }
         Ok(Self {
-            path,
+            dir: Some(dir),
             preserve: false,
         })
+    }
+
+    fn path(&self) -> &Path {
+        self.dir
+            .as_ref()
+            .expect("temp edit dir present before drop")
+            .path()
     }
 }
 
 impl Drop for TempEditDir {
     fn drop(&mut self) {
-        if !self.preserve {
-            let _ = fs::remove_dir_all(&self.path);
+        if self.preserve {
+            if let Some(dir) = self.dir.take() {
+                let _ = dir.keep();
+            }
         }
     }
 }
@@ -319,7 +328,7 @@ fn handle_edit(
     let template = render_profile_template_toml(&starter).map_err(|e| e.to_string())?;
     let mut temp_dir = TempEditDir::create(&normalized)?;
     let temp_file = temp_dir
-        .path
+        .path()
         .join(format!("grein-profile-{normalized}.toml"));
     {
         let mut opts = fs::OpenOptions::new();

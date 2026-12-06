@@ -23,189 +23,182 @@ fn resolve_paths(fs: &dyn ConfigFsPort) -> Result<(PathBuf, PathBuf), TerminalSe
     Ok((dir.join("alacritty.toml"), dir.join("grein.toml")))
 }
 
-fn toml_escaped_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-}
-
 fn target_import_entries(home_dir: Option<&Path>, snippet_path: &Path) -> Vec<String> {
-    let mut entries = vec![format!("\"{}\"", toml_escaped_path(snippet_path))];
+    let mut entries = vec![snippet_path.to_string_lossy().into_owned()];
     if let Some(home) = home_dir {
         if let Ok(rel) = snippet_path.strip_prefix(home) {
             let tilde = PathBuf::from("~").join(rel);
-            entries.push(format!("\"{}\"", toml_escaped_path(&tilde)));
+            entries.push(tilde.to_string_lossy().into_owned());
         }
     }
-    entries.push("\"grein.toml\"".to_string());
+    entries.push("grein.toml".to_string());
     entries
 }
 
+trait TomlImportEditor {
+    fn has_import(&self, content: &str, targets: &[String]) -> bool;
+    fn add_import(
+        &self,
+        existing: Option<&str>,
+        main_path: &Path,
+        targets: &[String],
+        preferred: &str,
+    ) -> Result<String, TerminalSetupError>;
+    fn remove_import(&self, content: &str, targets: &[String]) -> String;
+}
+
+struct TomlEditImportEditor;
+
+impl TomlImportEditor for TomlEditImportEditor {
+    fn has_import(&self, content: &str, targets: &[String]) -> bool {
+        let Ok(doc) = content.parse::<toml_edit::DocumentMut>() else {
+            return false;
+        };
+        let Some(general) = doc.get("general").and_then(|item| item.as_table_like()) else {
+            return false;
+        };
+        let Some(import_item) = general.get("import") else {
+            return false;
+        };
+        if let Some(arr) = import_item.as_array() {
+            return arr
+                .iter()
+                .any(|val| val.as_str().is_some_and(|s| targets.iter().any(|t| t == s)));
+        }
+        import_item
+            .as_str()
+            .is_some_and(|s| targets.iter().any(|t| t == s))
+    }
+
+    fn add_import(
+        &self,
+        existing: Option<&str>,
+        main_path: &Path,
+        targets: &[String],
+        preferred: &str,
+    ) -> Result<String, TerminalSetupError> {
+        let Some(prev) = existing else {
+            let mut doc = toml_edit::DocumentMut::new();
+            let mut arr = toml_edit::Array::new();
+            arr.push(preferred);
+            let mut general = toml_edit::Table::new();
+            general.insert("import", toml_edit::value(arr));
+            doc.insert("general", toml_edit::Item::Table(general));
+            return Ok(doc.to_string());
+        };
+
+        if self.has_import(prev, targets) {
+            return Ok(prev.to_string());
+        }
+
+        let mut doc = prev.parse::<toml_edit::DocumentMut>().map_err(|err| {
+            TerminalSetupError::InvalidConfig {
+                path: main_path.to_path_buf(),
+                message: err.to_string(),
+            }
+        })?;
+
+        if let Some(general_item) = doc.get_mut("general") {
+            let general = general_item.as_table_like_mut().ok_or_else(|| {
+                TerminalSetupError::InvalidConfig {
+                    path: main_path.to_path_buf(),
+                    message: "`general` must be a TOML table".to_string(),
+                }
+            })?;
+            match general.get_mut("import") {
+                Some(import_item) => {
+                    let arr = import_item.as_array_mut().ok_or_else(|| {
+                        TerminalSetupError::InvalidConfig {
+                            path: main_path.to_path_buf(),
+                            message: "`general.import` must be a TOML array".to_string(),
+                        }
+                    })?;
+                    arr.push(preferred);
+                }
+                None => {
+                    let mut arr = toml_edit::Array::new();
+                    arr.push(preferred);
+                    general.insert("import", toml_edit::value(arr));
+                }
+            }
+        } else {
+            let mut arr = toml_edit::Array::new();
+            arr.push(preferred);
+            let mut general = toml_edit::Table::new();
+            general.insert("import", toml_edit::value(arr));
+            if !doc.is_empty() {
+                general.decor_mut().set_prefix("\n");
+            }
+            doc.insert("general", toml_edit::Item::Table(general));
+        }
+
+        Ok(doc.to_string())
+    }
+
+    fn remove_import(&self, content: &str, targets: &[String]) -> String {
+        let Ok(mut doc) = content.parse::<toml_edit::DocumentMut>() else {
+            return content.to_string();
+        };
+
+        let mut changed = false;
+        let mut remove_general = false;
+        if let Some(general) = doc
+            .get_mut("general")
+            .and_then(|item| item.as_table_like_mut())
+        {
+            if let Some(import_item) = general.get_mut("import") {
+                if let Some(arr) = import_item.as_array_mut() {
+                    let orig_len = arr.len();
+                    arr.retain(|val| {
+                        !val.as_str()
+                            .is_some_and(|s| targets.iter().any(|t| t == s))
+                    });
+                    if arr.len() != orig_len {
+                        changed = true;
+                        if let Some(first) = arr.get_mut(0) {
+                            if first
+                                .decor()
+                                .prefix()
+                                .and_then(|p| p.as_str())
+                                .is_some_and(|s| s.chars().all(|c| c == ' '))
+                            {
+                                first.decor_mut().set_prefix("");
+                            }
+                        }
+                    }
+                    if arr.is_empty() {
+                        general.remove("import");
+                    }
+                }
+            }
+            if changed && general.is_empty() {
+                remove_general = true;
+            }
+        }
+        if remove_general {
+            doc.remove("general");
+        }
+        if !changed {
+            return content.to_string();
+        }
+        doc.to_string()
+    }
+}
+
 fn has_import_entry(content: &str, home_dir: Option<&Path>, snippet_path: &Path) -> bool {
-    target_import_entries(home_dir, snippet_path)
-        .iter()
-        .any(|entry| content.contains(entry))
+    let targets = target_import_entries(home_dir, snippet_path);
+    TomlEditImportEditor.has_import(content, &targets)
 }
 
 fn add_import_to_alacritty_toml(
     existing: Option<&str>,
+    main_path: &Path,
     home_dir: Option<&Path>,
     snippet_path: &Path,
-) -> String {
-    let escaped = toml_escaped_path(snippet_path);
-    let entry = format!("\"{escaped}\"");
-
-    let Some(prev) = existing else {
-        return format!("[general]\nimport = [{entry}]\n");
-    };
-
-    if has_import_entry(prev, home_dir, snippet_path) {
-        return prev.to_string();
-    }
-
-    let lines: Vec<String> = prev.lines().map(ToString::to_string).collect();
-    let mut general_idx: Option<usize> = None;
-    let mut section_end = lines.len();
-
-    for (idx, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-        if trimmed == "[general]" {
-            general_idx = Some(idx);
-            continue;
-        }
-        if general_idx.is_some() && trimmed.starts_with('[') && !trimmed.starts_with("[[") {
-            section_end = idx;
-            break;
-        }
-        if general_idx.is_some() && trimmed.starts_with("[[") {
-            section_end = idx;
-            break;
-        }
-    }
-
-    let Some(gen_idx) = general_idx else {
-        let mut out = prev.trim_end_matches('\n').to_string();
-        if !out.is_empty() {
-            out.push_str("\n\n");
-        }
-        out.push_str(&format!("[general]\nimport = [{entry}]\n"));
-        return out;
-    };
-
-    let mut out = lines.clone();
-    for idx in (gen_idx + 1)..section_end {
-        let trimmed = out[idx].trim();
-        if trimmed.starts_with("import") && trimmed.contains('=') {
-            if let Some(bracket_end) = out[idx].rfind(']') {
-                let before = out[idx][..bracket_end].trim_end();
-                let sep = if before.ends_with('[') || before.ends_with(',') {
-                    ""
-                } else {
-                    ", "
-                };
-                let replacement = format!("{before}{sep}{entry}{}", &out[idx][bracket_end..]);
-                out[idx] = replacement;
-                return format!("{}\n", out.join("\n"));
-            }
-            // Multi-line import array: find closing `]` within section
-            for close_idx in (idx + 1)..section_end {
-                if let Some(pos) = out[close_idx].find(']') {
-                    let indent = "  ";
-                    out.insert(close_idx, format!("{indent}{entry},"));
-                    let _ = pos;
-                    return format!("{}\n", out.join("\n"));
-                }
-            }
-        }
-    }
-
-    out.insert(gen_idx + 1, format!("import = [{entry}]"));
-    format!("{}\n", out.join("\n"))
-}
-
-fn find_inline_array_bounds(line: &str) -> Option<(usize, usize)> {
-    let trimmed = line.trim_start();
-    let after_key = trimmed.strip_prefix("import")?;
-    if !after_key.starts_with(|c: char| c.is_ascii_whitespace() || c == '=') {
-        return None;
-    }
-    let eq_pos = line.find('=')?;
-    let open_rel = line[eq_pos + 1..].find('[')?;
-    let open_pos = eq_pos + 1 + open_rel;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for (rel_idx, ch) in line[open_pos + 1..].char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if let Some(q) = quote {
-            if q == '"' && ch == '\\' {
-                escaped = true;
-            } else if ch == q {
-                quote = None;
-            }
-            continue;
-        }
-        match ch {
-            '"' | '\'' => quote = Some(ch),
-            ']' => return Some((open_pos, open_pos + 1 + rel_idx)),
-            _ => {}
-        }
-    }
-    None
-}
-
-fn split_toml_array_items(inner: &str) -> Vec<&str> {
-    let mut items = Vec::new();
-    let mut start = 0usize;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for (idx, ch) in inner.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if let Some(q) = quote {
-            if q == '"' && ch == '\\' {
-                escaped = true;
-            } else if ch == q {
-                quote = None;
-            }
-            continue;
-        }
-        match ch {
-            '"' | '\'' => quote = Some(ch),
-            ',' => {
-                items.push(&inner[start..idx]);
-                start = idx + 1;
-            }
-            _ => {}
-        }
-    }
-    items.push(&inner[start..]);
-    items
-}
-
-fn remove_import_from_inline_line(line: &str, targets: &[String]) -> Option<Option<String>> {
-    let (open_pos, close_pos) = find_inline_array_bounds(line)?;
-    let inner = &line[open_pos + 1..close_pos];
-    let kept: Vec<&str> = split_toml_array_items(inner)
-        .into_iter()
-        .map(str::trim)
-        .filter(|item| !item.is_empty() && !targets.iter().any(|t| t == item))
-        .collect();
-    if kept.is_empty() {
-        return Some(None);
-    }
-    let sep = if inner.contains(", ") { ", " } else { "," };
-    let rebuilt = format!(
-        "{}{}{}",
-        &line[..=open_pos],
-        kept.join(sep),
-        &line[close_pos..]
-    );
-    Some(Some(rebuilt))
+) -> Result<String, TerminalSetupError> {
+    let targets = target_import_entries(home_dir, snippet_path);
+    let preferred = snippet_path.to_string_lossy();
+    TomlEditImportEditor.add_import(existing, main_path, &targets, &preferred)
 }
 
 fn remove_import_from_alacritty_toml(
@@ -214,25 +207,7 @@ fn remove_import_from_alacritty_toml(
     snippet_path: &Path,
 ) -> String {
     let targets = target_import_entries(home_dir, snippet_path);
-    let mut out = Vec::new();
-    for line in content.lines() {
-        if let Some(maybe_line) = remove_import_from_inline_line(line, &targets) {
-            if let Some(rebuilt) = maybe_line {
-                out.push(rebuilt);
-            }
-            continue;
-        }
-        let item_trimmed = line.trim().trim_end_matches(',').trim();
-        if targets.iter().any(|t| t == item_trimmed) {
-            continue;
-        }
-        out.push(line.to_string());
-    }
-    if out.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", out.join("\n"))
-    }
+    TomlEditImportEditor.remove_import(content, &targets)
 }
 
 impl TerminalSetupProvider for AlacrittySetupProvider {
@@ -316,9 +291,10 @@ impl TerminalSetupProvider for AlacrittySetupProvider {
         {
             let updated = add_import_to_alacritty_toml(
                 existing_main.as_deref(),
+                &main_path,
                 home.as_deref(),
                 &snippet_path,
-            );
+            )?;
             changes.push(PlannedChange {
                 path: main_path,
                 action: if existing_main.is_some() {
@@ -366,9 +342,10 @@ impl TerminalSetupProvider for AlacrittySetupProvider {
             ensure_backup_if_needed(fs, &main_path, &mut backup_paths)?;
             let updated = add_import_to_alacritty_toml(
                 existing_main.as_deref(),
+                &main_path,
                 home.as_deref(),
                 &snippet_path,
-            );
+            )?;
             fs.write_atomic(&main_path, &updated)?;
             changed_paths.push(main_path);
         }
@@ -398,5 +375,28 @@ impl TerminalSetupProvider for AlacrittySetupProvider {
             fs,
             |content| remove_import_from_alacritty_toml(content, home.as_deref(), &snippet_path),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toml_import_editor_preserves_comments_and_formatting_on_add_and_remove() {
+        let initial = "# User Alacritty config\n[general]\n# keep theme first\nimport = [\"~/.config/alacritty/theme.toml\"]\n\n[window]\n# keep opacity\nopacity = 0.95\n";
+        let home = Path::new("/home/alice");
+        let main_path = Path::new("/home/alice/.config/alacritty/alacritty.toml");
+        let snippet_path = Path::new("/home/alice/.config/alacritty/grein.toml");
+
+        let added = add_import_to_alacritty_toml(Some(initial), main_path, Some(home), snippet_path)
+            .expect("add import");
+        assert!(added.contains("# User Alacritty config"));
+        assert!(added.contains("# keep theme first"));
+        assert!(added.contains("# keep opacity"));
+        assert!(has_import_entry(&added, Some(home), snippet_path));
+
+        let reverted = remove_import_from_alacritty_toml(&added, Some(home), snippet_path);
+        assert_eq!(reverted, initial);
     }
 }

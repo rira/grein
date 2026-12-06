@@ -148,46 +148,25 @@ fn write_mcp_json_file(path: &Path, json: &str) -> Result<(), String> {
     grein_core::paths::ensure_private_dir(parent)
         .map_err(|e| format!("failed to prepare private dir {}: {e}", parent.display()))?;
 
-    let tmp_name = format!(
-        ".mcp-{}-{}.tmp",
-        std::process::id(),
-        grein_core::model::NodeId::new().0
-    );
-    let tmp_path = parent.join(tmp_name);
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut file = opts
-        .open(&tmp_path)
-        .map_err(|e| format!("failed to create temp file {}: {e}", tmp_path.display()))?;
-    if let Err(err) = file
-        .write_all(json.as_bytes())
-        .and_then(|_| file.sync_all())
-    {
-        drop(file);
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!("failed to write {}: {err}", tmp_path.display()));
-    }
-    drop(file);
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".mcp-")
+        .suffix(".tmp")
+        .tempfile_in(parent)
+        .map_err(|e| format!("failed to create temp file in {}: {e}", parent.display()))?;
+    tmp.write_all(json.as_bytes())
+        .and_then(|_| tmp.as_file().sync_all())
+        .map_err(|e| format!("failed to write {}: {e}", tmp.path().display()))?;
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Err(err) = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600))
-        {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("failed to chmod {}: {err}", tmp_path.display()));
-        }
+        tmp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("failed to chmod {}: {e}", tmp.path().display()))?;
     }
 
-    if let Err(err) = std::fs::rename(&tmp_path, path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!("failed to rename {} to {}: {err}", tmp_path.display(), path.display()));
-    }
+    tmp.persist(path)
+        .map_err(|e| format!("failed to persist {}: {}", path.display(), e.error))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
