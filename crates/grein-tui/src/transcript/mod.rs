@@ -1,3 +1,4 @@
+mod cards;
 mod pane;
 mod render;
 
@@ -109,6 +110,16 @@ pub enum TranscriptBlock {
     },
     JoinNote {
         text: String,
+    },
+    JoinLandmark {
+        source: String,
+        diff_stats: Option<(usize, usize)>,
+        summary: String,
+    },
+    TurnReceipt {
+        elapsed_ms: u64,
+        tool_count: usize,
+        ctx_delta_tokens: Option<u64>,
     },
     ErrorNotice {
         message: String,
@@ -355,6 +366,32 @@ impl ThreadTranscript {
         self.blocks.push(TranscriptBlock::JoinNote { text: text.into() });
     }
 
+    pub fn push_join_landmark(
+        &mut self,
+        source: impl Into<String>,
+        diff_stats: Option<(usize, usize)>,
+        summary: impl Into<String>,
+    ) {
+        self.blocks.push(TranscriptBlock::JoinLandmark {
+            source: source.into(),
+            diff_stats,
+            summary: summary.into(),
+        });
+    }
+
+    pub fn push_turn_receipt(
+        &mut self,
+        elapsed_ms: u64,
+        tool_count: usize,
+        ctx_delta_tokens: Option<u64>,
+    ) {
+        self.blocks.push(TranscriptBlock::TurnReceipt {
+            elapsed_ms,
+            tool_count,
+            ctx_delta_tokens,
+        });
+    }
+
     pub fn push_error(&mut self, message: impl Into<String>) {
         self.blocks.push(TranscriptBlock::ErrorNotice {
             message: message.into(),
@@ -540,6 +577,28 @@ impl ThreadTranscript {
                 TranscriptBlock::JoinNote { text } => {
                     parts.push(format!("↳ {}", trim_trailing_newlines(text)));
                 }
+                TranscriptBlock::JoinLandmark {
+                    source,
+                    diff_stats,
+                    summary,
+                } => {
+                    parts.push(cards::format_join_landmark_plain(
+                        source,
+                        *diff_stats,
+                        summary,
+                    ));
+                }
+                TranscriptBlock::TurnReceipt {
+                    elapsed_ms,
+                    tool_count,
+                    ctx_delta_tokens,
+                } => {
+                    parts.push(cards::format_turn_receipt_text(
+                        *elapsed_ms,
+                        *tool_count,
+                        *ctx_delta_tokens,
+                    ));
+                }
                 TranscriptBlock::ErrorNotice { message } => {
                     parts.push(format!("✖ Error: {}", trim_trailing_newlines(message)));
                 }
@@ -558,31 +617,49 @@ impl ThreadTranscript {
         width: usize,
         theme: &ThemePalette,
     ) -> Vec<Line<'static>> {
-        self.render_tagged_lines_with_theme(width, theme)
+        self.render_lines_with_options(width, theme, true)
+    }
+
+    pub fn render_lines_with_options(
+        &self,
+        width: usize,
+        theme: &ThemePalette,
+        show_turn_receipts: bool,
+    ) -> Vec<Line<'static>> {
+        self.render_tagged_lines_with_options(width, theme, show_turn_receipts)
             .into_iter()
             .map(|w| w.line)
             .collect()
     }
 
-    pub(crate) fn render_tagged_lines_with_theme(
+    pub(crate) fn render_tagged_lines_with_options(
         &self,
         width: usize,
         theme: &ThemePalette,
+        show_turn_receipts: bool,
     ) -> Vec<WrappableLine> {
         let mut out = Vec::new();
+        let mut prev_visible: Option<&TranscriptBlock> = None;
         let mut idx = 0usize;
         while idx < self.blocks.len() {
-            if idx > 0 {
+            if !show_turn_receipts && matches!(self.blocks[idx], TranscriptBlock::TurnReceipt { .. })
+            {
+                idx += 1;
+                continue;
+            }
+            if let Some(prev) = prev_visible {
                 let prev_compact_tool = matches!(
-                    self.blocks[idx - 1],
+                    prev,
                     TranscriptBlock::ToolCall {
                         completed,
                         collapsed,
                         ..
-                    } if !completed || collapsed
+                    } if !*completed || *collapsed
                 );
                 let cur_is_tool = matches!(self.blocks[idx], TranscriptBlock::ToolCall { .. });
-                if !(prev_compact_tool && cur_is_tool) {
+                let cur_is_receipt =
+                    matches!(self.blocks[idx], TranscriptBlock::TurnReceipt { .. });
+                if !(prev_compact_tool && cur_is_tool) && !cur_is_receipt {
                     out.push(WrappableLine {
                         line: Line::raw(""),
                         is_list_item: false,
@@ -620,12 +697,14 @@ impl ThreadTranscript {
                         is_list_item: false,
                         table_row: None,
                     }));
+                    prev_visible = Some(&self.blocks[end - 1]);
                     idx = end;
                     continue;
                 }
             }
 
             render_block_with_theme_tagged(&self.blocks[idx], width, theme, &mut out);
+            prev_visible = Some(&self.blocks[idx]);
             idx += 1;
         }
         out

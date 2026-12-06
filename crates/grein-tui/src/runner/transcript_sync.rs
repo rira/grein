@@ -192,6 +192,18 @@ pub(super) fn build_blocks_from_turns(turns: &[HydratedTurn]) -> ThreadTranscrip
     for turn in turns {
         if turn.role.eq_ignore_ascii_case("user") {
             blocks.push_user(&turn.content);
+        } else if turn.role.eq_ignore_ascii_case("system") {
+            if let Some(landmark) = grein_core::DecisionLandmark::parse(&turn.content) {
+                blocks.push_join_landmark(
+                    landmark.source_topic,
+                    landmark.diff_stats,
+                    landmark.summary,
+                );
+                continue;
+            }
+            blocks.blocks.push(TranscriptBlock::AssistantMarkdown {
+                content: turn.content.clone(),
+            });
         } else {
             blocks.blocks.push(TranscriptBlock::AssistantMarkdown {
                 content: turn.content.clone(),
@@ -381,6 +393,14 @@ impl App {
         self.status_notice = None;
         self.thread_active_tool.remove(&active_id);
         self.thread_active_tools.remove(&active_id);
+        self.dopamine.turn_metrics.clear_thread(&active_id);
+        let start_ctx = self
+            .thread_context_usage
+            .get(&active_id)
+            .map_or(0, |u| u.used_tokens);
+        self.dopamine
+            .turn_metrics
+            .record_turn_start_ctx(&active_id, start_ctx);
         self.thread_turn_started_ms
             .insert(active_id.clone(), now_epoch_ms());
         self.thread_statuses

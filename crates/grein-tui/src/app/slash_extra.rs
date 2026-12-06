@@ -210,6 +210,7 @@ impl App {
         self.thread_active_tools.remove(&target_id);
         self.streaming_assistant_threads.remove(&target_id);
         self.thread_turn_started_ms.remove(&target_id);
+        self.dopamine.turn_metrics.clear_thread(&target_id);
         self.thread_agent_meta.remove(&target_id);
         self.thread_config_options.remove(&target_id);
         self.thread_commands.remove(&target_id);

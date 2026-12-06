@@ -407,6 +407,15 @@ fn render_worktree_row(
                         Style::default().fg(theme.dirty).bg(bg),
                     ));
                 }
+                super::group_pane::push_diff_stat_spans(
+                    &mut spans,
+                    " ",
+                    entry.added_lines,
+                    entry.deleted_lines,
+                    Some(bg),
+                    false,
+                    theme,
+                );
                 if !entry.attached_thread_ids.is_empty() {
                     spans.push(Span::styled(
                         format!(" [{}]", entry.attached_thread_ids.len()),
@@ -443,6 +452,15 @@ fn render_worktree_row(
                         Style::default().fg(theme.dirty),
                     ));
                 }
+                super::group_pane::push_diff_stat_spans(
+                    &mut spans,
+                    " ",
+                    entry.added_lines,
+                    entry.deleted_lines,
+                    None,
+                    false,
+                    theme,
+                );
                 if !entry.attached_thread_ids.is_empty() {
                     spans.push(Span::styled(
                         format!(" [{}]", entry.attached_thread_ids.len()),

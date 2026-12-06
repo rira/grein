@@ -87,7 +87,7 @@ fn truncate_to_display_width(text: &str, max_width: usize) -> String {
     out
 }
 
-fn truncate_spans_to_width(spans: Vec<Span<'static>>, max_width: usize) -> Line<'static> {
+pub(super) fn truncate_spans_to_width(spans: Vec<Span<'static>>, max_width: usize) -> Line<'static> {
     if max_width == 0 {
         return Line::from(spans);
     }
@@ -338,6 +338,27 @@ pub(super) fn render_block_with_theme_tagged(
                     table_row: None,
                 });
             }
+        }
+        TranscriptBlock::JoinLandmark {
+            source,
+            diff_stats,
+            summary,
+        } => {
+            super::cards::render_join_landmark(source, *diff_stats, summary, width, theme, out);
+        }
+        TranscriptBlock::TurnReceipt {
+            elapsed_ms,
+            tool_count,
+            ctx_delta_tokens,
+        } => {
+            super::cards::render_turn_receipt(
+                *elapsed_ms,
+                *tool_count,
+                *ctx_delta_tokens,
+                width,
+                theme,
+                out,
+            );
         }
         TranscriptBlock::ErrorNotice { message } => {
             let style = Style::default()
@@ -872,7 +893,7 @@ mod tests {
         let mut tr = ThreadTranscript::new();
         tr.append_assistant_chunk("- alpha beta gamma delta\n- second item");
         let palette = ThemePalette::default();
-        let raw_lines = tr.render_tagged_lines_with_theme(18, &palette);
+        let raw_lines = tr.render_tagged_lines_with_options(18, &palette, true);
         let (wrapped, meta) = wrap_tagged_lines_with_meta(raw_lines, 18);
 
         assert_eq!(
@@ -909,7 +930,7 @@ mod tests {
 
         let mut tr3 = ThreadTranscript::new();
         tr3.append_assistant_chunk("- alpha beta gamma delta epsilon zeta\n- second item");
-        let raw3 = tr3.render_tagged_lines_with_theme(18, &palette);
+        let raw3 = tr3.render_tagged_lines_with_options(18, &palette, true);
         let (wrapped3, meta3) = wrap_tagged_lines_with_meta(raw3, 18);
         assert_eq!(
             plain(&wrapped3),

@@ -2120,8 +2120,9 @@ async fn test_e2e_root_create_rename_shortcuts_and_join_workflow() {
     assert!(!tree_text.contains("ᛉ Auth Spike"), "{tree_text}");
     assert!(tree_text.contains("2 ᛉ [Docs Root]"), "{tree_text}");
     assert!(
-        transcript_text.contains("Joined from [Auth Spike] temp-name: Token rotation verified"),
-        "Expected joined summary blockquote in Main transcript:\n{transcript_text}"
+        transcript_text.contains("━━ ᛇ Joined [Auth Spike] temp-name ━━")
+            && transcript_text.contains("Token rotation verified"),
+        "Expected joined landmark card in Main transcript:\n{transcript_text}"
     );
 }
 

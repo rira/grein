@@ -25,6 +25,16 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_turn_started_ms
                 .entry(thread_id.clone())
                 .or_insert_with(now_epoch_ms);
+            let base_ctx = app
+                .thread_context_usage
+                .get(&thread_id)
+                .map_or(0, |u| u.used_tokens);
+            app.dopamine
+                .turn_metrics
+                .record_turn_start_ctx(&thread_id, base_ctx);
+            if !content.is_empty() {
+                app.dopamine.turn_metrics.record_assistant_output(&thread_id);
+            }
             app.thread_statuses
                 .insert(thread_id.clone(), "streaming".to_string());
             let is_first = app.streaming_assistant_threads.insert(thread_id.clone());
@@ -71,6 +81,13 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_turn_started_ms
                 .entry(thread_id.clone())
                 .or_insert_with(now_epoch_ms);
+            let base_ctx = app
+                .thread_context_usage
+                .get(&thread_id)
+                .map_or(0, |u| u.used_tokens);
+            app.dopamine
+                .turn_metrics
+                .record_turn_start_ctx(&thread_id, base_ctx);
             let effective_started_at = started_at_ms.unwrap_or_else(now_epoch_ms);
             let activity = ActiveToolActivity {
                 tool_call_id: tool_call_id.clone(),
@@ -95,6 +112,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     tools.push(activity);
                 }
             } else {
+                app.dopamine
+                    .turn_metrics
+                    .record_unnamed_tool_started(&thread_id);
                 tools.push(activity);
             }
             app.thread_active_tool
@@ -366,7 +386,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             target_thread_id,
             summary,
-            ..
+            source_title,
+            git_branch,
+            diff_stats,
         } => {
             let has_target = !target_thread_id.is_empty() && target_thread_id != thread_id;
             app.thread_meta
@@ -387,13 +409,43 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                     workspace_root: None,
                     ..ThreadMeta::default()
                 });
-            let source_title = app.display_title_for(&thread_id, &thread_id);
+            let display_source = app.display_title_for(
+                &thread_id,
+                source_title.as_deref().unwrap_or(&thread_id),
+            );
             if has_target {
+                let landmark_source = git_branch
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        source_title
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| {
+                        app.thread_meta
+                            .get(&thread_id)
+                            .and_then(|m| m.git_branch.as_deref())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| display_source.clone())
+                    });
+                let resolved_diff_stats = diff_stats.or_else(|| {
+                    app.thread_meta
+                        .get(&thread_id)
+                        .filter(|m| m.git_added > 0 || m.git_deleted > 0)
+                        .map(|m| (m.git_added, m.git_deleted))
+                });
                 let clean_summary = summary.trim();
                 let join_note = if clean_summary.is_empty() {
-                    format!("Joined from {source_title}")
+                    format!("Joined from {display_source}")
                 } else {
-                    format!("Joined from {source_title}: {clean_summary}")
+                    format!("Joined from {display_source}: {clean_summary}")
                 };
                 let note = format!("> ↳ {join_note}\n\n");
                 with_thread_transcript_mut(app, &target_thread_id, |buf| {
@@ -403,15 +455,18 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 app.thread_blocks
                     .entry(target_thread_id.clone())
                     .or_default()
-                    .push_join_note(join_note);
+                    .push_join_landmark(landmark_source, resolved_diff_stats, clean_summary);
                 sync_thread_blocks_md(app, &target_thread_id);
+                app.render_cache.invalidate();
+                app.transcript_viewport_mut(&target_thread_id)
+                    .scroll_to_bottom();
                 if target_thread_id == app.active_thread_id {
                     app.sync_anchors();
                 }
                 let target_title = app.display_title_for(&target_thread_id, &target_thread_id);
-                app.set_positive_toast(format!("Joined {source_title} → {target_title}"));
+                app.set_positive_toast(format!("Joined {display_source} → {target_title}"));
             } else {
-                app.set_positive_toast(format!("Joined {source_title} to Shared Context"));
+                app.set_positive_toast(format!("Joined {display_source} to Shared Context"));
             }
             rebuild_tree_nodes(app);
         }
@@ -626,11 +681,6 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
         }
         TuiEngineEvent::ContextUsageUpdated { thread_id, usage } => {
-            if app.thread_turn_started_ms.contains_key(&thread_id) {
-                app.dopamine
-                    .turn_metrics
-                    .record_turn_start_ctx(&thread_id, usage.used_tokens);
-            }
             if usage.window_tokens > 0 {
                 app.thread_context_usage.insert(thread_id, usage);
             } else if usage.used_tokens > 0 {
@@ -673,12 +723,28 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_thoughts.remove(&thread_id);
             app.thread_active_tool.remove(&thread_id);
             app.thread_active_tools.remove(&thread_id);
-            let _ = app.dopamine.turn_metrics.finish_turn(&thread_id);
+            let (tool_count, start_ctx_opt, has_assistant_or_tools) =
+                app.dopamine.turn_metrics.finish_turn(&thread_id);
+            let end_ctx = app
+                .thread_context_usage
+                .get(&thread_id)
+                .map(|u| u.used_tokens);
+            let ctx_delta_tokens = match (start_ctx_opt, end_ctx) {
+                (Some(start), Some(end)) if end > start => Some(end - start),
+                _ => None,
+            };
             let started_ms = app.thread_turn_started_ms.remove(&thread_id);
             let is_background = thread_id != app.active_thread_id;
             let elapsed_ms_opt = started_ms
                 .filter(|&s| s > 0)
                 .map(|start| now_epoch_ms().saturating_sub(start));
+            let elapsed_ms = elapsed_ms_opt.unwrap_or(0);
+            if has_assistant_or_tools && (elapsed_ms >= 500 || tool_count > 0) {
+                app.thread_blocks
+                    .entry(thread_id.clone())
+                    .or_default()
+                    .push_turn_receipt(elapsed_ms, tool_count, ctx_delta_tokens);
+            }
             if let Some(elapsed_ms) = elapsed_ms_opt {
                 if elapsed_ms >= 500
                     && (app.status_notice.is_none() || app.toast.expires_at.is_some())
@@ -868,6 +934,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_active_tool.remove(&active);
             app.thread_active_tools.remove(&active);
             app.thread_turn_started_ms.remove(&active);
+            app.dopamine.turn_metrics.clear_thread(&active);
             app.thread_statuses
                 .insert(active.clone(), "error".to_string());
             with_thread_transcript_mut(app, &active, |buf| {

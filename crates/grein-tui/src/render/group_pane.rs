@@ -7,11 +7,49 @@ use ratatui::Frame;
 
 use super::layout::themed_border_style;
 
+pub(super) fn push_diff_stat_spans(
+    spans: &mut Vec<Span<'static>>,
+    prefix: &str,
+    added: usize,
+    deleted: usize,
+    bg: Option<Color>,
+    bold: bool,
+    theme: &crate::theme::ThemePalette,
+) {
+    if added == 0 && deleted == 0 {
+        return;
+    }
+    let apply_style = |mut style: Style| -> Style {
+        if let Some(bg_color) = bg {
+            style = style.bg(bg_color);
+        }
+        if bold {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        style
+    };
+    if !prefix.is_empty() {
+        spans.push(Span::styled(
+            prefix.to_string(),
+            apply_style(Style::default().fg(theme.muted)),
+        ));
+    }
+    spans.push(Span::styled(
+        format!("+{added}"),
+        apply_style(Style::default().fg(theme.diff_add)),
+    ));
+    spans.push(Span::styled(" ", apply_style(Style::default())));
+    spans.push(Span::styled(
+        format!("-{deleted}"),
+        apply_style(Style::default().fg(theme.diff_del)),
+    ));
+}
+
 pub(super) fn format_agent_pane_title(
     state: &AppState,
     display_thread_id: &str,
     is_preview: bool,
-) -> String {
+) -> Line<'static> {
     let vis = &state.chrome_visibility;
     let raw_title = state
         .threads
@@ -93,11 +131,25 @@ pub(super) fn format_agent_pane_title(
         }
     }
 
-    if is_preview {
-        format!(" ✦ {label} (Preview) ")
+    let head = if is_preview {
+        format!(" ✦ {label} (Preview)")
     } else {
-        format!(" ✦ {label} ")
+        format!(" ✦ {label}")
+    };
+    let mut spans = vec![Span::raw(head)];
+    if let Some(m) = meta.filter(|m| m.git_added > 0 || m.git_deleted > 0) {
+        push_diff_stat_spans(
+            &mut spans,
+            " · ",
+            m.git_added,
+            m.git_deleted,
+            None,
+            false,
+            &state.theme_palette,
+        );
     }
+    spans.push(Span::raw(" "));
+    Line::from(spans)
 }
 
 pub(super) fn format_grein_sidebar_footer(state: &AppState) -> String {

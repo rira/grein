@@ -29,6 +29,7 @@ const CHROME_TOGGLE_ROWS: &[ChromeToggleRow] = &[
     ("Project / repo", "header", |p| p.header_show_project, |p| &mut p.header_show_project),
     ("Git branch", "header", |p| p.header_show_branch, |p| &mut p.header_show_branch),
     ("Model / mode", "header", |p| p.header_show_model_mode, |p| &mut p.header_show_model_mode),
+    ("Turn completion receipt", "transcript", |p| p.show_turn_receipts, |p| &mut p.show_turn_receipts),
 ];
 
 fn checkbox_value(checked: bool, tag: &str) -> String {

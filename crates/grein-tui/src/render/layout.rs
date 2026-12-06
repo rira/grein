@@ -257,13 +257,22 @@ fn max_worktree_sidebar_row_width(state: &AppState) -> usize {
             if !collapsed {
                 let label_w = worktree_display_label_char_len(entry);
                 let primary_w = if entry.is_primary { 10 } else { 0 };
-                let dirty_w = if entry.dirty_count > 0 { 4 } else { 0 };
+                let dirty_w = if entry.dirty_count > 0 {
+                    (2 + digit_count(entry.dirty_count)).max(4)
+                } else {
+                    0
+                };
+                let diff_w = if entry.added_lines > 0 || entry.deleted_lines > 0 {
+                    4 + digit_count(entry.added_lines) + digit_count(entry.deleted_lines)
+                } else {
+                    0
+                };
                 let attached_w = if entry.attached_thread_ids.is_empty() {
                     0
                 } else {
                     4
                 };
-                max_w = max_w.max(5 + label_w + primary_w + dirty_w + attached_w);
+                max_w = max_w.max(5 + label_w + primary_w + dirty_w + diff_w + attached_w);
             }
         }
         if count > 0 {

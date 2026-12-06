@@ -165,6 +165,7 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
     app.thread_active_tool.remove(&tid);
     app.thread_active_tools.remove(&tid);
     app.thread_turn_started_ms.remove(&tid);
+    app.dopamine.turn_metrics.clear_thread(&tid);
 
     if thread.agent_provider.is_some() || cwd.is_some() {
         app.thread_meta

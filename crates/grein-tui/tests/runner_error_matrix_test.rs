@@ -886,8 +886,8 @@ async fn test_merge_failure_aborts_and_merge_fallback_completes_when_event_omitt
         "MergeFallback must mark child [joined]:\n{screen}"
     );
     assert!(
-        screen.contains("Joined from Child: fallback summary"),
-        "MergeFallback must append join summary to Main:\n{screen}"
+        screen.contains("━━ ᛇ Joined Child ━━") && screen.contains("fallback summary"),
+        "MergeFallback must append join landmark to Main:\n{screen}"
     );
     assert!(
         screen.contains("Joined Child → Main"),

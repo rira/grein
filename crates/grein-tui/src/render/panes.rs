@@ -284,12 +284,33 @@ pub(super) fn render_worktree_diff_pane(
     }
     let theme = &state.theme_palette;
     let selected = state.selected_worktree_entry();
-    let (title, right_badge, mut raw_lines) = if let Some(entry) = selected {
+    let (title, right_badge_line, mut raw_lines) = if let Some(entry) = selected {
         let label = worktree_display_label(&entry);
         let right = if entry.dirty_count > 0 {
-            (format!(" *{} modified ", entry.dirty_count), theme.dirty)
+            let mut spans = vec![Span::styled(
+                format!(" *{} modified", entry.dirty_count),
+                Style::default()
+                    .fg(theme.dirty)
+                    .add_modifier(Modifier::BOLD),
+            )];
+            super::group_pane::push_diff_stat_spans(
+                &mut spans,
+                " · ",
+                entry.added_lines,
+                entry.deleted_lines,
+                None,
+                true,
+                theme,
+            );
+            spans.push(Span::raw(" "));
+            Line::from(spans)
         } else {
-            (" ✓ clean ".to_string(), theme.success)
+            Line::from(Span::styled(
+                " ✓ clean ".to_string(),
+                Style::default()
+                    .fg(theme.success)
+                    .add_modifier(Modifier::BOLD),
+            ))
         };
         let mut lines = vec![
             Line::from(vec![
@@ -367,10 +388,12 @@ pub(super) fn render_worktree_diff_pane(
     } else {
         (
             " ⎇ Worktree Preview ".to_string(),
-            (
+            Line::from(Span::styled(
                 format!(" {} worktrees ", state.worktrees.len()),
-                theme.muted,
-            ),
+                Style::default()
+                    .fg(theme.muted)
+                    .add_modifier(Modifier::BOLD),
+            )),
             vec![
                 Line::raw(""),
                 Line::from(Span::styled(
@@ -392,15 +415,7 @@ pub(super) fn render_worktree_diff_pane(
             false,
         ))
         .title(title)
-        .title_top(
-        Line::from(Span::styled(
-            right_badge.0,
-            Style::default()
-                .fg(right_badge.1)
-                .add_modifier(Modifier::BOLD),
-        ))
-        .right_aligned(),
-    );
+        .title_top(right_badge_line.right_aligned());
     let inner = block.inner(area);
     f.render_widget(block, area);
 
@@ -558,9 +573,11 @@ pub fn build_transcript_wrapped_lines_with_meta(
 
     if use_blocks {
         if let Some(blocks) = state.thread_blocks.get(display_thread_id) {
-            transcript_lines.extend(
-                blocks.render_tagged_lines_with_theme(inner_width, &state.theme_palette),
-            );
+            transcript_lines.extend(blocks.render_tagged_lines_with_options(
+                inner_width,
+                &state.theme_palette,
+                state.chrome_visibility.show_turn_receipts,
+            ));
         }
     } else {
         transcript_lines.extend(

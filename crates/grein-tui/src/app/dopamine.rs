@@ -25,18 +25,31 @@ pub struct CopyFlashState {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnMetricsTracker {
     pub active_tool_ids: HashMap<String, HashSet<String>>,
+    pub turn_tool_ids: HashMap<String, HashSet<String>>,
+    pub unnamed_tool_counts: HashMap<String, usize>,
     pub start_ctx_tokens: HashMap<String, u64>,
+    pub has_assistant_output: HashSet<String>,
 }
 
 impl TurnMetricsTracker {
     pub fn clear(&mut self) {
         self.active_tool_ids.clear();
+        self.turn_tool_ids.clear();
+        self.unnamed_tool_counts.clear();
         self.start_ctx_tokens.clear();
+        self.has_assistant_output.clear();
     }
 
     pub fn clear_thread(&mut self, thread_id: &str) {
         self.active_tool_ids.remove(thread_id);
+        self.turn_tool_ids.remove(thread_id);
+        self.unnamed_tool_counts.remove(thread_id);
         self.start_ctx_tokens.remove(thread_id);
+        self.has_assistant_output.remove(thread_id);
+    }
+
+    pub fn record_assistant_output(&mut self, thread_id: &str) {
+        self.has_assistant_output.insert(thread_id.to_string());
     }
 
     pub fn record_tool_started(&mut self, thread_id: &str, tool_id: &str) {
@@ -44,6 +57,17 @@ impl TurnMetricsTracker {
             .entry(thread_id.to_string())
             .or_default()
             .insert(tool_id.to_string());
+        self.turn_tool_ids
+            .entry(thread_id.to_string())
+            .or_default()
+            .insert(tool_id.to_string());
+    }
+
+    pub fn record_unnamed_tool_started(&mut self, thread_id: &str) {
+        *self
+            .unnamed_tool_counts
+            .entry(thread_id.to_string())
+            .or_insert(0) += 1;
     }
 
     pub fn record_tool_finished(&mut self, thread_id: &str, tool_id: &str) {
@@ -61,13 +85,17 @@ impl TurnMetricsTracker {
             .or_insert(used_tokens);
     }
 
-    pub fn finish_turn(&mut self, thread_id: &str) -> (usize, Option<u64>) {
-        let active_count = self
-            .active_tool_ids
+    pub fn finish_turn(&mut self, thread_id: &str) -> (usize, Option<u64>, bool) {
+        self.active_tool_ids.remove(thread_id);
+        let id_count = self
+            .turn_tool_ids
             .remove(thread_id)
             .map_or(0, |ids| ids.len());
+        let unnamed = self.unnamed_tool_counts.remove(thread_id).unwrap_or(0);
+        let total_tools = id_count + unnamed;
         let start_ctx = self.start_ctx_tokens.remove(thread_id);
-        (active_count, start_ctx)
+        let has_assistant = self.has_assistant_output.remove(thread_id);
+        (total_tools, start_ctx, has_assistant || total_tools > 0)
     }
 }
 

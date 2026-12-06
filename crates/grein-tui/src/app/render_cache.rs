@@ -33,6 +33,7 @@ pub struct TranscriptCacheKey {
     pub content_len: usize,
     pub use_blocks: bool,
     pub blocks_count: usize,
+    pub show_turn_receipts: bool,
     pub running_tool_elapsed_sec: Option<u64>,
 }
 
@@ -401,6 +402,33 @@ pub fn compute_transcript_cache_key(
                         h.write_u64(5);
                         h.write_str(message);
                     }
+                    TranscriptBlock::JoinLandmark {
+                        source,
+                        diff_stats,
+                        summary,
+                    } => {
+                        h.write_u64(6);
+                        h.write_str(source);
+                        match diff_stats {
+                            Some((add, del)) => {
+                                h.write_bool(true);
+                                h.write_usize(*add);
+                                h.write_usize(*del);
+                            }
+                            None => h.write_bool(false),
+                        }
+                        h.write_str(summary);
+                    }
+                    TranscriptBlock::TurnReceipt {
+                        elapsed_ms,
+                        tool_count,
+                        ctx_delta_tokens,
+                    } => {
+                        h.write_u64(7);
+                        h.write_u64(*elapsed_ms);
+                        h.write_usize(*tool_count);
+                        h.write_u64(ctx_delta_tokens.unwrap_or(u64::MAX));
+                    }
                 }
             }
             if has_running {
@@ -420,6 +448,7 @@ pub fn compute_transcript_cache_key(
         content_len: display_md.len(),
         use_blocks,
         blocks_count,
+        show_turn_receipts: state.chrome_visibility.show_turn_receipts,
         running_tool_elapsed_sec,
     }
 }
