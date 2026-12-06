@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex as StdMutex;
 
-use grein_core::port::dto::ContextUsage;
+use grein_core::port::dto::{AgentSessionListResult, ContextUsage};
 use grein_tui::engine_port::{HydratedThread, TuiEngineEvent};
 use tokio::sync::mpsc;
 
@@ -259,5 +259,67 @@ impl<E: GreinEngine> EngineClientPort<E> {
                 .await
         })
         .await
+    }
+
+    pub(super) async fn list_agent_sessions_impl(
+        &self,
+        thread_id: &str,
+        cwd: Option<&str>,
+    ) -> io::Result<AgentSessionListResult> {
+        let effective_cwd = cwd
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|_| self.resolve_effective_cwd(cwd))
+            .unwrap_or(None);
+        self.client
+            .list_agent_sessions(thread_id, effective_cwd.as_deref())
+            .await
+            .map_err(|err| {
+                if is_unsupported_engine_error(&err) {
+                    io::Error::new(io::ErrorKind::Unsupported, err.to_string())
+                } else {
+                    to_io(err)
+                }
+            })
+    }
+
+    pub(super) async fn resume_agent_session_impl(
+        &self,
+        thread_id: &str,
+        session_id: &str,
+        cwd: Option<&str>,
+        title: Option<&str>,
+    ) -> io::Result<HydratedThread> {
+        let effective_cwd = cwd
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|_| self.resolve_effective_cwd(cwd))
+            .unwrap_or(None);
+        let summary = self
+            .client
+            .resume_agent_session(thread_id, session_id, effective_cwd.as_deref(), title)
+            .await
+            .map_err(|err| {
+                if is_unsupported_engine_error(&err) {
+                    io::Error::new(io::ErrorKind::Unsupported, err.to_string())
+                } else {
+                    to_io(err)
+                }
+            })?;
+        let turns = self.load_hydrated_turns(&summary.thread_id).await?;
+        let hydrated = HydratedThread {
+            id: summary.thread_id,
+            title: summary.title,
+            custom_name: summary.custom_name,
+            agent_provider: summary.agent_provider,
+            turns,
+        };
+        if !self.has_live_stream.load(Ordering::SeqCst) {
+            self.emit(TuiEngineEvent::ThreadCreated {
+                thread: hydrated.clone(),
+            });
+            let _ = self.fetch_and_emit_thread_metadata().await;
+        }
+        Ok(hydrated)
     }
 }

@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use grein_acp::{AcpMcpServer, AcpSpawnConfig};
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, ProfileSummary, PtyScreenSnapshot,
-    ServerInfo, ThreadMeta, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
+    ProfileSummary, PtyScreenSnapshot, ServerInfo, ThreadMeta, WorktreeEntry,
 };
 use grein_core::profiles::ProfileConfig;
 use std::path::Path;
@@ -185,6 +185,26 @@ pub trait ThreadUseCasePort: Send + Sync {
     }
     async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
         Ok(None)
+    }
+    async fn list_agent_sessions(
+        &self,
+        _thread_id: &str,
+        _cwd: Option<&str>,
+    ) -> Result<AgentSessionListResult, EngineError> {
+        Err(EngineError::Protocol(
+            "list_agent_sessions not supported".to_string(),
+        ))
+    }
+    async fn resume_agent_session(
+        &self,
+        _thread_id: &str,
+        _session_id: &str,
+        _cwd: Option<&str>,
+        _title: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        Err(EngineError::Protocol(
+            "resume_agent_session not supported".to_string(),
+        ))
     }
 }
 
@@ -537,6 +557,24 @@ impl<T: ThreadUseCasePort + ?Sized> ThreadUseCasePort for Arc<T> {
     }
     async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
         (**self).server_info().await
+    }
+    async fn list_agent_sessions(
+        &self,
+        thread_id: &str,
+        cwd: Option<&str>,
+    ) -> Result<AgentSessionListResult, EngineError> {
+        (**self).list_agent_sessions(thread_id, cwd).await
+    }
+    async fn resume_agent_session(
+        &self,
+        thread_id: &str,
+        session_id: &str,
+        cwd: Option<&str>,
+        title: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        (**self)
+            .resume_agent_session(thread_id, session_id, cwd, title)
+            .await
     }
 }
 

@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, ProfileSummary, PtyScreenSnapshot,
-    ThreadMeta, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
+    ProfileSummary, PtyScreenSnapshot, ThreadMeta, WorktreeEntry,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -296,6 +296,40 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         &self,
     ) -> Result<Option<grein_core::port::dto::ServerInfo>, EngineError> {
         self.fetch_server_info().await.map(Some)
+    }
+
+    async fn list_agent_sessions(
+        &self,
+        thread_id: &str,
+        cwd: Option<&str>,
+    ) -> Result<AgentSessionListResult, EngineError> {
+        let mut params = serde_json::Map::new();
+        params.insert("thread_id".to_string(), json!(thread_id));
+        if let Some(cwd) = cwd {
+            params.insert("cwd".to_string(), json!(cwd));
+        }
+        self.call_dedicated_typed("session.list_agent_sessions", Value::Object(params))
+            .await
+    }
+
+    async fn resume_agent_session(
+        &self,
+        thread_id: &str,
+        session_id: &str,
+        cwd: Option<&str>,
+        title: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        let mut params = serde_json::Map::new();
+        params.insert("thread_id".to_string(), json!(thread_id));
+        params.insert("session_id".to_string(), json!(session_id));
+        if let Some(cwd) = cwd {
+            params.insert("cwd".to_string(), json!(cwd));
+        }
+        if let Some(title) = title {
+            params.insert("title".to_string(), json!(title));
+        }
+        self.call_dedicated_typed("session.resume_agent_session", Value::Object(params))
+            .await
     }
 }
 

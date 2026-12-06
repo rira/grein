@@ -230,6 +230,7 @@ pub(super) fn spawn_session_listener_with_observer(
                     };
 
                     match ev {
+                        DriverEvent::UserMessageChunk { .. } => {}
                         DriverEvent::StreamChunk { text, .. } => {
                             if !solicited_in_flight {
                                 if !wakeup_active {
@@ -408,11 +409,17 @@ pub(super) fn spawn_session_listener_with_observer(
                             if !solicited_in_flight {
                                 quiet_deadline = None;
                             }
+                            let isolated = {
+                                let rt_for_wt = Arc::clone(&runtime);
+                                tokio::task::spawn_blocking(move || {
+                                    is_thread_in_isolated_worktree(&rt_for_wt, tid)
+                                })
+                                .await
+                                .unwrap_or(false)
+                            };
                             let mut tool_request =
                                 ToolInvocationRequest::new(&tool_name, args.clone())
-                                    .with_isolated_worktree(is_thread_in_isolated_worktree(
-                                        &runtime, tid,
-                                    ))
+                                    .with_isolated_worktree(isolated)
                                     .with_title(&title);
                             if let Some(ref k) = kind {
                                 tool_request = tool_request.with_kind(k);

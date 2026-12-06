@@ -857,6 +857,8 @@ impl AgentDriver for StubAgentDriver {
             agent_version: Some("0.1".into()),
             supports_system_prompt_append: true,
             supports_image_prompts: false,
+            load_session: false,
+            session_capabilities: Default::default(),
             mcp_capabilities: None,
             auth_method_ids: Vec::new(),
         })

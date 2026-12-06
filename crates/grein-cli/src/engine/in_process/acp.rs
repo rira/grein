@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
-use grein_acp::{filter_supported_mcp_servers, AgentDriver};
+use grein_acp::{filter_supported_mcp_servers, AcpSessionInfo, AgentDriver, DriverEvent};
 use grein_core::model::{NodeId, ThreadId, ThreadKind};
-use grein_core::port::dto::{AgentConfigOption, AgentOptionsSnapshot, EngineStreamEvent};
+use grein_core::port::dto::{
+    AgentConfigOption, AgentOptionsSnapshot, AgentSlashCommand, ContextUsage, EngineStreamEvent,
+    PlanEntry,
+};
 use grein_core::sync::ContextCompiler;
 use tokio::sync::mpsc;
 
@@ -25,6 +28,17 @@ pub(super) struct AppliedConfigUpdate {
     pub(super) model: Option<String>,
     pub(super) mode: Option<String>,
     pub(super) effort: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct ReplaySessionSeed {
+    pub(super) model: Option<String>,
+    pub(super) mode: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) config_options: Vec<AgentConfigOption>,
+    pub(super) available_commands: Vec<AgentSlashCommand>,
+    pub(super) plan_entries: Vec<PlanEntry>,
+    pub(super) context_usage: Option<ContextUsage>,
 }
 
 impl EngineRuntime {
@@ -142,87 +156,22 @@ impl EngineRuntime {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn ensure_acp_session_for_thread(
+    pub(super) async fn activate_session_for_thread(
         self: &Arc<Self>,
         provider: &Arc<AcpProviderRuntime>,
-        cfg: &AcpBackendConfig,
+        driver: Arc<dyn AgentDriver>,
         driver_scope_key: &str,
-        prepared: &PreparedSpawn,
+        driver_gen: u64,
+        supports_image_prompts: bool,
         tid: ThreadId,
         thread_id: &str,
         initial_leaf_id: NodeId,
-        exclude_node_id: Option<NodeId>,
+        info: &AcpSessionInfo,
+        events_rx: Option<mpsc::UnboundedReceiver<DriverEvent>>,
+        seed: Option<ReplaySessionSeed>,
         emit_initial_meta: bool,
-    ) -> Result<(Arc<dyn AgentDriver>, ActiveSessionHandle), EngineError> {
-        let (driver, driver_gen, supports_image_prompts, mcp_capabilities) = provider
-            .ensure_driver(driver_scope_key, &prepared.spawn_config, &self.driver_gen_seq)
-            .await?;
-
-        {
-            let mut state = self.lock()?;
-            let stale = state.active_acp_sessions.get(thread_id).is_some_and(|s| {
-                s.provider_id != provider.id
-                    || s.driver_scope_key != driver_scope_key
-                    || s.driver_gen != driver_gen
-                    || s.cmd_tx.is_closed()
-            });
-            if stale {
-                state.active_acp_sessions.remove(thread_id);
-            }
-            if let Some(existing) = state.active_acp_sessions.get(thread_id) {
-                return Ok((
-                    driver,
-                    ActiveSessionHandle {
-                        session_id: existing.session_id.clone(),
-                        driver_gen: existing.driver_gen,
-                        supports_image_prompts: existing.supports_image_prompts,
-                        cmd_tx: existing.cmd_tx.clone(),
-                    },
-                ));
-            }
-        }
-
-        let mut payload = ContextCompiler::new("")
-            .compile_thread_context(self.storage.as_ref(), tid)
-            .map_err(storage_err)?;
-        payload.trunk_path.retain(|n| !is_internal_root_node(n));
-        if let Some(ex_id) = exclude_node_id {
-            payload.branch_turns.retain(|n| n.id != ex_id);
-        }
-        let include_branch_turns = !payload.branch_turns.is_empty();
-        let append =
-            payload.build_acp_system_prompt_append(include_branch_turns, ACP_SYSTEM_PROMPT_MAX_CHARS);
-        let append_opt = (!append.trim().is_empty()).then_some(append.as_str());
-
-        let session_cwd = self
-            .storage
-            .get_thread(&tid)
-            .map_err(storage_err)?
-            .map(|t| self.resolve_thread_cwd(&t))
-            .filter(|p| p.is_dir())
-            .unwrap_or_else(|| cfg.cwd.clone());
-
-        let filtered_mcp =
-            filter_supported_mcp_servers(&prepared.mcp_servers, mcp_capabilities.as_ref());
-        let info = match driver
-            .new_session_with_mcp(&session_cwd, append_opt, &filtered_mcp)
-            .await
-        {
-            Ok(info) => info,
-            Err(err) => {
-                let msg = format_driver_failure("ACP new_session failed", &err, driver.as_ref());
-                provider
-                    .invalidate_driver_if_dead(driver_scope_key, &driver, driver_gen, &self.state)
-                    .await;
-                return Err(EngineError::Transport(msg));
-            }
-        };
-
-        self.storage
-            .update_thread_acp_session_id(&tid, Some(&info.session_id))
-            .map_err(storage_err)?;
-
-        let config_options = normalize_session_config_options(&info);
+    ) -> Result<ActiveSessionHandle, EngineError> {
+        let mut config_options = normalize_session_config_options(info);
         let has_legacy_model = !info
             .config_options
             .iter()
@@ -233,11 +182,27 @@ impl EngineRuntime {
             .iter()
             .any(|o| o.id == "mode" || o.category.as_deref() == Some("mode"))
             && !info.available_modes.is_empty();
+
+        let seed = seed.unwrap_or_default();
+        let mut next_legacy_model = has_legacy_model;
+        let mut next_legacy_mode = has_legacy_mode;
+        if !seed.config_options.is_empty() {
+            let (merged, nlm, nlm_mode) = merge_updated_config_options(
+                &config_options,
+                seed.config_options,
+                next_legacy_model,
+                next_legacy_mode,
+            );
+            config_options = merged;
+            next_legacy_model = nlm;
+            next_legacy_mode = nlm_mode;
+        }
+
         let (model, mode, effort) = extract_model_mode_effort_from_options(
             &config_options,
-            info.current_model_id.clone(),
-            info.current_mode_id.clone(),
-            None,
+            seed.model.or_else(|| info.current_model_id.clone()),
+            seed.mode.or_else(|| info.current_mode_id.clone()),
+            seed.effort,
         );
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -274,12 +239,12 @@ impl EngineRuntime {
                     mode: mode.clone(),
                     effort: effort.clone(),
                     config_options: config_options.clone(),
-                    available_commands: Vec::new(),
-                    has_legacy_model,
-                    has_legacy_mode,
+                    available_commands: seed.available_commands.clone(),
+                    has_legacy_model: next_legacy_model,
+                    has_legacy_mode: next_legacy_mode,
                     pending_landmarks: Vec::new(),
-                    plan_entries: Vec::new(),
-                    context_usage: None,
+                    plan_entries: seed.plan_entries.clone(),
+                    context_usage: seed.context_usage,
                     cmd_tx,
                     listener_handle: None,
                 },
@@ -287,7 +252,7 @@ impl EngineRuntime {
             merged.into_iter().collect()
         };
 
-        let events_rx = driver.subscribe_session(&info.session_id);
+        let events_rx = events_rx.unwrap_or_else(|| driver.subscribe_session(&info.session_id));
         let listener_handle = spawn_session_listener_with_observer(
             Arc::clone(self),
             Arc::clone(&provider.subagent_observer),
@@ -370,7 +335,7 @@ impl EngineRuntime {
         }
 
         if emit_initial_meta {
-            let (final_model, final_mode, final_effort, final_opts) = {
+            let (final_model, final_mode, final_effort, final_opts, final_cmds, final_plan) = {
                 let state = self.lock()?;
                 state
                     .active_acp_sessions
@@ -381,9 +346,18 @@ impl EngineRuntime {
                             e.mode.clone(),
                             e.effort.clone(),
                             e.config_options.clone(),
+                            e.available_commands.clone(),
+                            e.plan_entries.clone(),
                         )
                     })
-                    .unwrap_or((model, mode, effort, config_options))
+                    .unwrap_or((
+                        model,
+                        mode,
+                        effort,
+                        config_options,
+                        seed.available_commands,
+                        seed.plan_entries,
+                    ))
             };
             if final_model.is_some() || final_mode.is_some() || final_effort.is_some() {
                 self.emit_tui(EngineStreamEvent::AgentMetaUpdated {
@@ -399,7 +373,173 @@ impl EngineRuntime {
                     config_options: final_opts,
                 });
             }
+            if !final_cmds.is_empty() {
+                self.emit_tui(EngineStreamEvent::AgentCommandsUpdated {
+                    thread_id: thread_id.to_string(),
+                    commands: final_cmds,
+                });
+            }
+            if !final_plan.is_empty() {
+                self.emit_tui(EngineStreamEvent::PlanUpdated {
+                    thread_id: thread_id.to_string(),
+                    entries: final_plan,
+                });
+            }
         }
+
+        Ok(handle)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn ensure_acp_session_for_thread(
+        self: &Arc<Self>,
+        provider: &Arc<AcpProviderRuntime>,
+        cfg: &AcpBackendConfig,
+        driver_scope_key: &str,
+        prepared: &PreparedSpawn,
+        tid: ThreadId,
+        thread_id: &str,
+        initial_leaf_id: NodeId,
+        exclude_node_id: Option<NodeId>,
+        emit_initial_meta: bool,
+    ) -> Result<(Arc<dyn AgentDriver>, ActiveSessionHandle), EngineError> {
+        let (driver, driver_gen, caps) = provider
+            .ensure_driver_with_caps(driver_scope_key, &prepared.spawn_config, &self.driver_gen_seq)
+            .await?;
+
+        {
+            let mut state = self.lock()?;
+            let stale = state.active_acp_sessions.get(thread_id).is_some_and(|s| {
+                s.provider_id != provider.id
+                    || s.driver_scope_key != driver_scope_key
+                    || s.driver_gen != driver_gen
+                    || s.cmd_tx.is_closed()
+            });
+            if stale {
+                state.active_acp_sessions.remove(thread_id);
+            }
+            if let Some(existing) = state.active_acp_sessions.get(thread_id) {
+                return Ok((
+                    driver,
+                    ActiveSessionHandle {
+                        session_id: existing.session_id.clone(),
+                        driver_gen: existing.driver_gen,
+                        supports_image_prompts: existing.supports_image_prompts,
+                        cmd_tx: existing.cmd_tx.clone(),
+                    },
+                ));
+            }
+        }
+
+        let mut payload = ContextCompiler::new("")
+            .compile_thread_context(self.storage.as_ref(), tid)
+            .map_err(storage_err)?;
+        payload.trunk_path.retain(|n| !is_internal_root_node(n));
+        if let Some(ex_id) = exclude_node_id {
+            payload.branch_turns.retain(|n| n.id != ex_id);
+        }
+        let include_branch_turns = !payload.branch_turns.is_empty();
+        let append =
+            payload.build_acp_system_prompt_append(include_branch_turns, ACP_SYSTEM_PROMPT_MAX_CHARS);
+        let append_opt = (!append.trim().is_empty()).then_some(append.as_str());
+
+        let thread_opt = self.storage.get_thread(&tid).map_err(storage_err)?;
+        let session_cwd = thread_opt
+            .as_ref()
+            .map(|t| self.resolve_thread_cwd(t))
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(|| cfg.cwd.clone());
+
+        let filtered_mcp =
+            filter_supported_mcp_servers(&prepared.mcp_servers, caps.mcp_capabilities.as_ref());
+        let previous_acp_sid = thread_opt
+            .as_ref()
+            .and_then(|t| t.acp_session_id.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let resumed_info = if caps.session_capabilities.resume {
+            if let Some(prev_sid) = previous_acp_sid {
+                match driver
+                    .resume_session(prev_sid, &session_cwd, &filtered_mcp)
+                    .await
+                {
+                    Ok(info) => Some(info),
+                    Err(err) => {
+                        if !driver.is_running() {
+                            let msg = format_driver_failure(
+                                "ACP resume_session failed",
+                                &err,
+                                driver.as_ref(),
+                            );
+                            provider
+                                .invalidate_driver_if_dead(
+                                    driver_scope_key,
+                                    &driver,
+                                    driver_gen,
+                                    &self.state,
+                                )
+                                .await;
+                            return Err(EngineError::Transport(msg));
+                        }
+                        tracing::debug!(
+                            thread_id,
+                            session_id = prev_sid,
+                            error = %err,
+                            "ACP resume_session failed on live driver; falling back to new_session"
+                        );
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let info = match resumed_info {
+            Some(info) => info,
+            None => match driver
+                .new_session_with_mcp(&session_cwd, append_opt, &filtered_mcp)
+                .await
+            {
+                Ok(info) => info,
+                Err(err) => {
+                    let msg = format_driver_failure("ACP new_session failed", &err, driver.as_ref());
+                    provider
+                        .invalidate_driver_if_dead(
+                            driver_scope_key,
+                            &driver,
+                            driver_gen,
+                            &self.state,
+                        )
+                        .await;
+                    return Err(EngineError::Transport(msg));
+                }
+            },
+        };
+
+        self.storage
+            .update_thread_acp_session_id(&tid, Some(&info.session_id))
+            .map_err(storage_err)?;
+
+        let handle = self
+            .activate_session_for_thread(
+                provider,
+                Arc::clone(&driver),
+                driver_scope_key,
+                driver_gen,
+                caps.supports_image_prompts,
+                tid,
+                thread_id,
+                initial_leaf_id,
+                &info,
+                None,
+                None,
+                emit_initial_meta,
+            )
+            .await?;
 
         Ok((driver, handle))
     }
@@ -578,6 +718,21 @@ impl InProcessEngine {
                 true,
             )
             .await?;
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
+        loop {
+            let done = {
+                let state = self.runtime.lock()?;
+                state
+                    .active_acp_sessions
+                    .get(thread_id)
+                    .is_none_or(|s| !s.available_commands.is_empty() || s.cmd_tx.is_closed())
+            };
+            if done || tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        }
 
         self.runtime.agent_options_snapshot(thread_id)
     }

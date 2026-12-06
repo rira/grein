@@ -53,6 +53,8 @@ impl AgentDriver for ChecklistDriver {
             agent_version: Some("1.0".into()),
             supports_system_prompt_append: true,
             supports_image_prompts: false,
+            load_session: false,
+            session_capabilities: Default::default(),
             mcp_capabilities: None,
             auth_method_ids: Vec::new(),
         })

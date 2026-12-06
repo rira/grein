@@ -1,4 +1,5 @@
 mod driver;
+mod driver_sessions;
 mod parser;
 mod process;
 mod protocol;
@@ -9,6 +10,8 @@ mod tests_claude_acp;
 #[cfg(test)]
 mod tests_v0102;
 #[cfg(test)]
+mod tests_v0103;
+#[cfg(test)]
 mod tests_v08;
 
 use std::sync::{Mutex, MutexGuard};
@@ -17,10 +20,10 @@ pub use driver::{AcpStdioDriver, StdioAgentDriverFactory};
 pub use process::{StdioProcessConfig, StdioProcessRunner};
 pub use protocol::{
     AcpConfigChoice, AcpConfigOption, AcpImageAttachment, AcpInitializeResult, AcpMcpCapabilities,
-    AcpModeOption, AcpModelOption, AcpPermissionOption, AcpPlanEntry, AcpSessionInfo,
-    AcpSlashCommand, AcpSpawnConfig, AcpUsage, AgentDriver, AgentDriverError, AgentDriverFactory,
-    DriverEvent, JsonRpcError, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest,
-    JsonRpcResponse, StdioRunnerError,
+    AcpModeOption, AcpModelOption, AcpPermissionOption, AcpPlanEntry, AcpSessionCapabilities,
+    AcpSessionInfo, AcpSessionSummary, AcpSlashCommand, AcpSpawnConfig, AcpUsage, AgentDriver,
+    AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcError, JsonRpcMessage,
+    JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, StdioRunnerError,
 };
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

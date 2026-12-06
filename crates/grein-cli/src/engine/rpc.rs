@@ -337,6 +337,22 @@ async fn route(
         "session.list_agent_providers" | "list_agent_providers" => {
             to_json(&engine.list_agent_providers().await?)?
         }
+        "session.list_agent_sessions" | "list_agent_sessions" => {
+            let thread_id = required_str(params, "thread_id")?;
+            let cwd = optional_str(params, "cwd")?;
+            to_json(&engine.list_agent_sessions(thread_id, cwd).await?)?
+        }
+        "session.resume_agent_session" | "resume_agent_session" => {
+            let thread_id = required_str(params, "thread_id")?;
+            let session_id = required_str(params, "session_id")?;
+            let cwd = optional_str(params, "cwd")?;
+            let title = optional_str(params, "title")?;
+            to_json(
+                &engine
+                    .resume_agent_session(thread_id, session_id, cwd, title)
+                    .await?,
+            )?
+        }
         "session.switch_thread_provider" | "switch_thread_provider" => {
             let thread_id = required_str(params, "thread_id")?;
             let provider = optional_str_alias(params, "provider", "agent_provider")?

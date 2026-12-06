@@ -4,11 +4,12 @@ use tokio::sync::mpsc;
 
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentProviderInfo,
-    AgentSlashCommand, HydratedSession, HydratedThread, HydratedTurn, ImageAttachment,
-    PermissionDecisionPayload, PermissionDecisionScope, PermissionOption, PlanEntry,
-    PlanEntryStatus, ProfileSummary, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode,
-    PtyScreenSnapshot, SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadStatus, TuiEngineEvent,
-    UserPreferencesSnapshot, WorktreeEntry,
+    AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, HydratedSession,
+    HydratedThread, HydratedTurn, ImageAttachment, PermissionDecisionPayload,
+    PermissionDecisionScope, PermissionOption, PlanEntry, PlanEntryStatus, ProfileSummary,
+    PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SubagentSnapshot,
+    SubagentStatus, ThreadMeta, ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot,
+    WorktreeEntry,
 };
 
 /// Service provider interface for loading and persisting user preferences.
@@ -321,6 +322,30 @@ pub trait TuiEnginePort: Send + Sync {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "switch_thread_provider not supported",
+        ))
+    }
+
+    async fn list_agent_sessions(
+        &self,
+        _thread_id: &str,
+        _cwd: Option<&str>,
+    ) -> io::Result<AgentSessionListResult> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "list_agent_sessions not supported",
+        ))
+    }
+
+    async fn resume_agent_session(
+        &self,
+        _thread_id: &str,
+        _session_id: &str,
+        _cwd: Option<&str>,
+        _title: Option<&str>,
+    ) -> io::Result<HydratedThread> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "resume_agent_session not supported",
         ))
     }
 

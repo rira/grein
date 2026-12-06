@@ -5,7 +5,9 @@ use async_trait::async_trait;
 use tokio::sync::mpsc;
 
 use crate::mcp::AcpMcpServer;
-use crate::stdio::{AcpConfigOption, AcpInitializeResult, AcpSessionInfo, DriverEvent};
+use crate::stdio::{
+    AcpConfigOption, AcpInitializeResult, AcpSessionInfo, AcpSessionSummary, DriverEvent,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +109,37 @@ pub trait AgentDriver: Send + Sync {
     ) -> Result<AcpSessionInfo, AgentDriverError> {
         let _ = mcp_servers;
         self.new_session(cwd, system_prompt_append).await
+    }
+
+    async fn list_sessions(
+        &self,
+        _cwd: Option<&Path>,
+    ) -> Result<Vec<AcpSessionSummary>, AgentDriverError> {
+        Err(AgentDriverError::Unsupported(
+            "list_sessions not supported by this driver".into(),
+        ))
+    }
+
+    async fn load_session(
+        &self,
+        _session_id: &str,
+        _cwd: &Path,
+        _mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Err(AgentDriverError::Unsupported(
+            "load_session not supported by this driver".into(),
+        ))
+    }
+
+    async fn resume_session(
+        &self,
+        _session_id: &str,
+        _cwd: &Path,
+        _mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Err(AgentDriverError::Unsupported(
+            "resume_session not supported by this driver".into(),
+        ))
     }
 
     async fn send_prompt(

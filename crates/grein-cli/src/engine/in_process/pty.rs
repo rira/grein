@@ -115,7 +115,7 @@ impl EngineRuntime {
         }
     }
 
-    fn flush_dirty_pty_threads(&self, dirty: HashSet<String>) {
+    fn flush_dirty_pty_threads(self: &Arc<Self>, dirty: HashSet<String>) {
         let mut cwd_updated = false;
         for thread_id in dirty {
             let session = self
@@ -162,9 +162,12 @@ impl EngineRuntime {
             }
         }
         if cwd_updated {
-            if let Ok(meta) = self.compute_thread_metadata() {
-                self.emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
-            }
+            let rt = Arc::clone(self);
+            tokio::spawn(async move {
+                if let Ok(meta) = rt.compute_thread_metadata_async().await {
+                    rt.emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
+                }
+            });
         }
     }
 
@@ -592,7 +595,7 @@ impl InProcessEngine {
         }
 
         let summary = thread_to_summary(&created, false);
-        let meta = self.runtime.compute_thread_metadata()?;
+        let meta = self.runtime.compute_thread_metadata_async().await?;
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
         self.runtime.emit_tui(EngineStreamEvent::ThreadCreated {
@@ -697,7 +700,7 @@ impl InProcessEngine {
             .runtime
             .sync_pty_cwd_to_storage(thread_id, &session, final_snap.cwd.as_deref())
         {
-            if let Ok(meta) = self.runtime.compute_thread_metadata() {
+            if let Ok(meta) = self.runtime.compute_thread_metadata_async().await {
                 self.runtime
                     .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
             }
@@ -740,7 +743,7 @@ impl InProcessEngine {
             .runtime
             .respawn_terminal_pty(tid, thread_id, cwd, rows, cols)
             .await?;
-        let meta = self.runtime.compute_thread_metadata()?;
+        let meta = self.runtime.compute_thread_metadata_async().await?;
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
         Ok(snap)

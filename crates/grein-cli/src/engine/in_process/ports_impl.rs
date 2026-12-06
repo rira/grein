@@ -3,8 +3,8 @@ use std::path::Path;
 use async_trait::async_trait;
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, ProfileSummary, PtyScreenSnapshot,
-    ServerInfo, ThreadMeta, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
+    ProfileSummary, PtyScreenSnapshot, ServerInfo, ThreadMeta, WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
@@ -160,7 +160,7 @@ impl ThreadUseCasePort for InProcessEngine {
     }
 
     async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, EngineError> {
-        self.runtime.compute_thread_metadata()
+        self.runtime.compute_thread_metadata_async().await
     }
 
     async fn delete_thread(&self, thread_id: &str) -> Result<String, EngineError> {
@@ -207,6 +207,25 @@ impl ThreadUseCasePort for InProcessEngine {
 
     async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
         self.server_info_impl().await
+    }
+
+    async fn list_agent_sessions(
+        &self,
+        thread_id: &str,
+        cwd: Option<&str>,
+    ) -> Result<AgentSessionListResult, EngineError> {
+        self.list_agent_sessions_impl(thread_id, cwd).await
+    }
+
+    async fn resume_agent_session(
+        &self,
+        thread_id: &str,
+        session_id: &str,
+        cwd: Option<&str>,
+        title: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.resume_agent_session_impl(thread_id, session_id, cwd, title)
+            .await
     }
 }
 

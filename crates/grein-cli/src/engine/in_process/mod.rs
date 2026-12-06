@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use grein_acp::{
-    AcpMcpCapabilities, AcpMcpServer, AcpPermissionOption, AcpSpawnConfig, AgentDriver,
-    AgentDriverFactory, PermissionPolicyPort, PolicyGate, StdioAgentDriverFactory,
+    AcpMcpCapabilities, AcpMcpServer, AcpPermissionOption, AcpSessionCapabilities, AcpSpawnConfig,
+    AgentDriver, AgentDriverFactory, PermissionPolicyPort, PolicyGate, StdioAgentDriverFactory,
     ToolInvocationRequest,
 };
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind};
@@ -42,6 +42,7 @@ mod listener;
 mod listener_tools;
 mod ports_impl;
 mod profile_delete;
+mod profile_sessions;
 mod profile_spawn;
 mod profiles;
 mod providers;
@@ -183,11 +184,18 @@ pub(super) struct PendingPermissionRecord {
     pub(super) policy_gate: Option<Arc<dyn PermissionPolicyPort>>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct DriverCapabilities {
+    pub(super) supports_image_prompts: bool,
+    pub(super) load_session: bool,
+    pub(super) session_capabilities: AcpSessionCapabilities,
+    pub(super) mcp_capabilities: Option<AcpMcpCapabilities>,
+}
+
 pub(super) struct DriverSlot {
     pub(super) driver: Arc<dyn AgentDriver>,
     pub(super) generation: u64,
-    pub(super) supports_image_prompts: bool,
-    pub(super) mcp_capabilities: Option<AcpMcpCapabilities>,
+    pub(super) caps: DriverCapabilities,
 }
 
 #[derive(Default)]
@@ -332,27 +340,32 @@ impl EngineRuntime {
         });
     }
 
+    pub(super) fn persist_node_and_advance_leaf(
+        &self,
+        tid: ThreadId,
+        parent_leaf: NodeId,
+        role: AuthorRole,
+        content: String,
+    ) -> Result<NodeId, EngineError> {
+        let node_id = NodeId::new();
+        let node = ConversationNode::new(node_id, Some(parent_leaf), role, content);
+        self.storage.insert_node(&node).map_err(storage_err)?;
+        self.storage
+            .update_thread_leaf(&tid, &node_id)
+            .map_err(storage_err)?;
+        if let Ok(mut state) = self.state.lock() {
+            state.last_node = Some(node_id);
+        }
+        Ok(node_id)
+    }
+
     pub(super) fn persist_assistant_node(
         &self,
         tid: ThreadId,
         parent_leaf: NodeId,
         content: String,
     ) -> Result<NodeId, EngineError> {
-        let asst_node_id = NodeId::new();
-        let asst_node = ConversationNode::new(
-            asst_node_id,
-            Some(parent_leaf),
-            AuthorRole::Assistant,
-            content,
-        );
-        self.storage.insert_node(&asst_node).map_err(storage_err)?;
-        self.storage
-            .update_thread_leaf(&tid, &asst_node_id)
-            .map_err(storage_err)?;
-        if let Ok(mut state) = self.state.lock() {
-            state.last_node = Some(asst_node_id);
-        }
-        Ok(asst_node_id)
+        self.persist_node_and_advance_leaf(tid, parent_leaf, AuthorRole::Assistant, content)
     }
 }
 

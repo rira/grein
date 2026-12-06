@@ -1,5 +1,12 @@
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const GIT_READONLY_TIMEOUT: Duration = Duration::from_secs(3);
+const GIT_POLL_INTERVAL: Duration = Duration::from_millis(15);
+const GIT_PIPE_READ_GRACE: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitRepository {
@@ -51,26 +58,117 @@ impl std::fmt::Display for GitError {
 
 impl std::error::Error for GitError {}
 
-pub(crate) fn run_git_readonly(path: &Path, args: &[&str]) -> Option<String> {
-    if !path.is_dir() {
-        return None;
+fn spawn_pipe_reader<R: Read + Send + 'static>(
+    mut reader: R,
+) -> mpsc::Receiver<io::Result<Vec<u8>>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let res = reader.read_to_end(&mut buf).map(|_| buf);
+        let _ = tx.send(res);
+    });
+    rx
+}
+
+fn read_pipe_bounded(
+    rx: Option<mpsc::Receiver<io::Result<Vec<u8>>>>,
+    timeout: Duration,
+) -> Result<Vec<u8>, GitError> {
+    let Some(rx) = rx else {
+        return Ok(Vec::new());
+    };
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(err)) => Err(GitError::CommandFailed(err.to_string())),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(GitError::CommandFailed(format!(
+            "timed out draining command output after {}ms",
+            timeout.as_millis()
+        ))),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+    }
+}
+
+pub(crate) fn run_command_with_timeout(
+    mut cmd: Command,
+    timeout: Duration,
+) -> Result<String, GitError> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| GitError::CommandFailed(e.to_string()))?;
+    let stdout_rx = child.stdout.take().map(spawn_pipe_reader);
+    let stderr_rx = child.stderr.take().map(spawn_pipe_reader);
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    let _ = child.kill();
+                    let reap_deadline = Instant::now() + GIT_PIPE_READ_GRACE;
+                    while Instant::now() < reap_deadline {
+                        match child.try_wait() {
+                            Ok(Some(_)) | Err(_) => break,
+                            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                        }
+                    }
+                    return Err(GitError::CommandFailed(format!(
+                        "git command timed out after {}ms",
+                        timeout.as_millis()
+                    )));
+                }
+                std::thread::sleep(GIT_POLL_INTERVAL.min(deadline.saturating_duration_since(now)));
+            }
+            Err(err) => {
+                let _ = child.kill();
+                return Err(GitError::CommandFailed(err.to_string()));
+            }
+        }
+    };
+
+    let stderr_bytes = read_pipe_bounded(stderr_rx, Duration::from_millis(50)).unwrap_or_default();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+        let detail = if stderr.is_empty() {
+            format!("exit status: {status}")
+        } else {
+            stderr
+        };
+        return Err(GitError::CommandFailed(detail));
     }
 
-    let output = Command::new("git")
-        .arg("-C")
+    let stdout_bytes = read_pipe_bounded(stdout_rx, GIT_PIPE_READ_GRACE)?;
+    Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
+}
+
+pub(crate) fn run_git_readonly_with_timeout(
+    path: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<String, GitError> {
+    if !path.is_dir() {
+        return Err(GitError::CommandFailed(format!(
+            "not a directory: {}",
+            path.display()
+        )));
+    }
+
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
         .arg(path)
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
+        .env("GIT_TERMINAL_PROMPT", "0");
+    run_command_with_timeout(cmd, timeout)
+}
 
-    if !output.status.success() {
-        return None;
-    }
-
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+pub(crate) fn run_git_readonly(path: &Path, args: &[&str]) -> Option<String> {
+    run_git_readonly_with_timeout(path, args, GIT_READONLY_TIMEOUT).ok()
 }
 
 const SUPPORTED_REMOTE_SCHEMES: &[&str] = &["https://", "http://", "ssh://", "git://"];
@@ -203,9 +301,13 @@ fn normalize_org_repo_path(raw_path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{inspect_git_remote_org_repo, parse_remote_org_repo};
+    use super::{
+        inspect_git_remote_org_repo, parse_remote_org_repo, run_command_with_timeout,
+        run_git_readonly_with_timeout, GitError,
+    };
     use std::path::Path;
     use std::process::Command;
+    use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
     fn run_git(dir: &Path, args: &[&str]) {
@@ -371,5 +473,62 @@ mod tests {
             inspect_git_remote_org_repo(repo.path()).as_deref(),
             Some("acme/platform/grein")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_with_timeout_kills_slow_script_cleanly() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().expect("tempdir");
+        let script = dir.path().join("slow.sh");
+        std::fs::write(&script, "#!/bin/sh\nsleep 5\necho done\n").expect("write script");
+        let mut perms = std::fs::metadata(&script).expect("meta").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).expect("chmod");
+
+        let started = Instant::now();
+        let err = run_command_with_timeout(Command::new(&script), Duration::from_millis(80))
+            .expect_err("slow script must time out");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "timeout took too long: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            matches!(err, GitError::CommandFailed(ref msg) if msg.contains("timed out")),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_with_timeout_bounds_pipe_drain_when_grandchild_holds_stdout() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().expect("tempdir");
+        let script = dir.path().join("orphan.sh");
+        std::fs::write(&script, "#!/bin/sh\nsleep 5 &\necho ok\nexit 0\n").expect("write script");
+        let mut perms = std::fs::metadata(&script).expect("meta").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).expect("chmod");
+
+        let started = Instant::now();
+        let res = run_command_with_timeout(Command::new(&script), Duration::from_secs(2));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "pipe drain must not block indefinitely: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            res.is_ok() || matches!(res, Err(GitError::CommandFailed(_))),
+            "unexpected result: {res:?}"
+        );
+
+        let missing = dir.path().join("missing");
+        assert!(matches!(
+            run_git_readonly_with_timeout(&missing, &["status"], Duration::from_millis(50)),
+            Err(GitError::CommandFailed(_))
+        ));
     }
 }

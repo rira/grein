@@ -75,6 +75,8 @@ pub(super) fn is_idempotent_rpc(method: &str) -> bool {
             | "session.agent_options"
             | "session.list_agent_providers"
             | "list_agent_providers"
+            | "session.list_agent_sessions"
+            | "list_agent_sessions"
             | "session.list_worktrees"
             | "list_worktrees"
             | "session.worktree_diff_preview"

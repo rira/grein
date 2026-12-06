@@ -36,6 +36,8 @@ fn parses_initialize_result_with_capabilities_and_auth_methods() {
             agent_version: Some("1.5.14".into()),
             supports_system_prompt_append: true,
             supports_image_prompts: false,
+            load_session: false,
+            session_capabilities: Default::default(),
             mcp_capabilities: None,
             auth_method_ids: vec!["oauth-personal".into(), "vertex".into()],
         }

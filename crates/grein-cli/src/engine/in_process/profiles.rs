@@ -602,6 +602,7 @@ impl InProcessEngine {
         }
         self.runtime
             .emit_thread_created_with_turns(&created, false, Vec::new())
+            .await
     }
 
     pub(super) async fn focus_or_create_workspace_profile_impl(
@@ -738,7 +739,8 @@ impl InProcessEngine {
         }
         let _ = self
             .runtime
-            .emit_thread_created_with_turns(&created, false, Vec::new())?;
+            .emit_thread_created_with_turns(&created, false, Vec::new())
+            .await?;
         Ok(created.id)
     }
 

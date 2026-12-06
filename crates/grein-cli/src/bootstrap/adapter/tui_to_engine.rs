@@ -10,9 +10,9 @@ use crate::engine::{
 };
 use grein_core::port::outbound::PreferenceRepository;
 use grein_tui::engine_port::{
-    AgentOptionsSnapshot, AgentProviderInfo, HydratedSession, HydratedThread, HydratedTurn,
-    ProfileSummary, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort,
-    UserPreferencesSnapshot, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, HydratedSession,
+    HydratedThread, HydratedTurn, ProfileSummary, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent,
+    TuiEnginePort, UserPreferencesSnapshot, WorktreeEntry,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -487,6 +487,25 @@ where
 
     async fn switch_thread_provider(&self, thread_id: &str, provider: &str) -> io::Result<String> {
         self.switch_thread_provider_impl(thread_id, provider).await
+    }
+
+    async fn list_agent_sessions(
+        &self,
+        thread_id: &str,
+        cwd: Option<&str>,
+    ) -> io::Result<AgentSessionListResult> {
+        self.list_agent_sessions_impl(thread_id, cwd).await
+    }
+
+    async fn resume_agent_session(
+        &self,
+        thread_id: &str,
+        session_id: &str,
+        cwd: Option<&str>,
+        title: Option<&str>,
+    ) -> io::Result<HydratedThread> {
+        self.resume_agent_session_impl(thread_id, session_id, cwd, title)
+            .await
     }
 
     async fn reset_thread_session(&self, thread_id: &str) -> io::Result<()> {

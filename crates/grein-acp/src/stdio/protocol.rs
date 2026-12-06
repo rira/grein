@@ -331,6 +331,32 @@ pub struct AcpPlanEntry {
     pub priority: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpSessionCapabilities {
+    #[serde(default)]
+    pub list: bool,
+    #[serde(default)]
+    pub load: bool,
+    #[serde(default)]
+    pub resume: bool,
+    #[serde(default)]
+    pub fork: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpSessionSummary {
+    #[serde(alias = "session_id")]
+    pub session_id: String,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default, alias = "updated_at")]
+    pub updated_at: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AcpSessionInfo {
     pub session_id: String,
@@ -350,6 +376,10 @@ pub struct AcpInitializeResult {
     #[serde(default)]
     pub supports_image_prompts: bool,
     #[serde(default)]
+    pub load_session: bool,
+    #[serde(default)]
+    pub session_capabilities: AcpSessionCapabilities,
+    #[serde(default)]
     pub mcp_capabilities: Option<AcpMcpCapabilities>,
     pub auth_method_ids: Vec<String>,
 }
@@ -357,6 +387,10 @@ pub struct AcpInitializeResult {
 /// Structured events emitted by an ACP v1 agent driver for a session turn.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DriverEvent {
+    UserMessageChunk {
+        session_id: String,
+        text: String,
+    },
     StreamChunk {
         session_id: String,
         text: String,

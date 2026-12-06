@@ -1,6 +1,7 @@
 use super::protocol::{
     AcpConfigOption, AcpInitializeResult, AcpMcpCapabilities, AcpPermissionOption, AcpPlanEntry,
-    AcpSessionInfo, AcpUsage, DriverEvent, JsonRpcNotification, JsonRpcRequest, StdioRunnerError,
+    AcpSessionCapabilities, AcpSessionInfo, AcpSessionSummary, AcpUsage, DriverEvent,
+    JsonRpcNotification, JsonRpcRequest, StdioRunnerError,
 };
 
 pub(super) fn format_rpc_error(err: &serde_json::Value) -> String {
@@ -11,6 +12,17 @@ pub(super) fn format_rpc_error(err: &serde_json::Value) -> String {
         return msg.to_string();
     }
     err.to_string()
+}
+
+fn parse_capability_flag(val: Option<&serde_json::Value>) -> bool {
+    match val {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::Object(map)) => map
+            .get("supported")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        _ => false,
+    }
 }
 
 pub(super) fn parse_initialize_result(
@@ -40,6 +52,20 @@ pub(super) fn parse_initialize_result(
         .pointer("/agentCapabilities/promptCapabilities/image")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let load_session = result
+        .pointer("/agentCapabilities/loadSession")
+        .or_else(|| result.pointer("/agentCapabilities/load_session"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let session_caps_val = result
+        .pointer("/agentCapabilities/sessionCapabilities")
+        .or_else(|| result.pointer("/agentCapabilities/session_capabilities"));
+    let session_capabilities = AcpSessionCapabilities {
+        list: parse_capability_flag(session_caps_val.and_then(|v| v.get("list"))),
+        load: parse_capability_flag(session_caps_val.and_then(|v| v.get("load"))),
+        resume: parse_capability_flag(session_caps_val.and_then(|v| v.get("resume"))),
+        fork: parse_capability_flag(session_caps_val.and_then(|v| v.get("fork"))),
+    };
     let mcp_capabilities = result
         .pointer("/agentCapabilities/mcpCapabilities")
         .filter(|v| v.is_object())
@@ -60,6 +86,8 @@ pub(super) fn parse_initialize_result(
         agent_version,
         supports_system_prompt_append,
         supports_image_prompts,
+        load_session,
+        session_capabilities,
         mcp_capabilities,
         auth_method_ids,
     })
@@ -98,15 +126,40 @@ pub(super) fn parse_config_options_result(
     }
 }
 
+pub(super) fn parse_session_list_result(
+    result: &serde_json::Value,
+) -> Result<Vec<AcpSessionSummary>, StdioRunnerError> {
+    match result.get("sessions") {
+        None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+        Some(v) if v.is_array() => Ok(parse_json_vec::<AcpSessionSummary>(Some(v))
+            .into_iter()
+            .filter(|s| !s.session_id.trim().is_empty())
+            .collect()),
+        Some(_) => Err(StdioRunnerError::CommunicationError(
+            "session/list response sessions must be an array".into(),
+        )),
+    }
+}
+
 pub(super) fn parse_session_info(
     result: &serde_json::Value,
 ) -> Result<AcpSessionInfo, StdioRunnerError> {
+    parse_session_info_with_fallback(result, None)
+}
+
+pub(super) fn parse_session_info_with_fallback(
+    result: &serde_json::Value,
+    fallback_session_id: Option<&str>,
+) -> Result<AcpSessionInfo, StdioRunnerError> {
     let session_id = result
         .get("sessionId")
+        .or_else(|| result.get("session_id"))
         .and_then(|v| v.as_str())
+        .map(str::trim)
         .filter(|s| !s.is_empty())
+        .or_else(|| fallback_session_id.map(str::trim).filter(|s| !s.is_empty()))
         .ok_or_else(|| {
-            StdioRunnerError::CommunicationError("session/new response missing sessionId".into())
+            StdioRunnerError::CommunicationError("session response missing sessionId".into())
         })?
         .to_string();
     let current_model_id = result
@@ -283,6 +336,14 @@ pub(super) fn parse_plan_entries(update: &serde_json::Value) -> Option<Vec<AcpPl
     }
 }
 
+fn extract_chunk_text(update: &serde_json::Value) -> String {
+    update
+        .pointer("/content/text")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
 pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(String, DriverEvent)> {
     if n.method != "session/update" {
         tracing::debug!("ignoring unmapped notification: {}", n.method);
@@ -297,21 +358,17 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
     let kind = update.get("sessionUpdate").and_then(|v| v.as_str())?;
 
     let event = match kind {
+        "user_message_chunk" => DriverEvent::UserMessageChunk {
+            session_id: session_id.clone(),
+            text: extract_chunk_text(update),
+        },
         "agent_message_chunk" => DriverEvent::StreamChunk {
             session_id: session_id.clone(),
-            text: update
-                .pointer("/content/text")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
+            text: extract_chunk_text(update),
         },
         "agent_thought_chunk" => DriverEvent::ThoughtChunk {
             session_id: session_id.clone(),
-            text: update
-                .pointer("/content/text")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
+            text: extract_chunk_text(update),
         },
         "tool_call" => DriverEvent::ToolCall {
             session_id: session_id.clone(),

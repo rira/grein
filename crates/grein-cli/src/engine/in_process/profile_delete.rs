@@ -78,7 +78,7 @@ impl InProcessEngine {
             ));
         }
 
-        let meta_before = self.runtime.compute_thread_metadata()?;
+        let meta_before = self.runtime.compute_thread_metadata_async().await?;
         let parent_thread_id = meta_before
             .into_iter()
             .find(|m| m.thread_id == canonical_id)
@@ -186,7 +186,7 @@ impl InProcessEngine {
             .or_else(|| remaining.first().map(|t| t.id.0.to_string()))
             .unwrap_or_default();
 
-        let meta_after = self.runtime.compute_thread_metadata()?;
+        let meta_after = self.runtime.compute_thread_metadata_async().await?;
         for victim in &delete_order {
             self.runtime.emit_tui(EngineStreamEvent::ThreadDeleted {
                 thread_id: victim.id.0.to_string(),

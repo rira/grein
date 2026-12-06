@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 mod acp;
 mod acp_session;
+mod acp_sessions;
 mod hardening;
 mod in_process_hardening;
 mod pty;

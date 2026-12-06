@@ -186,7 +186,7 @@ impl InProcessEngine {
             }
         }
 
-        let meta = self.runtime.compute_thread_metadata()?;
+        let meta = self.runtime.compute_thread_metadata_async().await?;
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
         Ok(path_str)
@@ -369,7 +369,7 @@ impl InProcessEngine {
             }
         }
 
-        let meta = self.runtime.compute_thread_metadata()?;
+        let meta = self.runtime.compute_thread_metadata_async().await?;
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
         Ok(target_str)
@@ -530,7 +530,7 @@ impl InProcessEngine {
         }
 
         drop(turn_guards);
-        let meta = self.runtime.compute_thread_metadata()?;
+        let meta = self.runtime.compute_thread_metadata_async().await?;
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
         Ok(())

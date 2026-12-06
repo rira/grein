@@ -173,8 +173,17 @@ impl EngineRuntime {
         Ok(meta)
     }
 
-    pub(super) fn emit_thread_created_with_turns(
-        &self,
+    pub(super) async fn compute_thread_metadata_async(
+        self: &Arc<Self>,
+    ) -> Result<Vec<ThreadMeta>, EngineError> {
+        let rt = Arc::clone(self);
+        tokio::task::spawn_blocking(move || rt.compute_thread_metadata())
+            .await
+            .map_err(|e| EngineError::Transport(format!("thread metadata task panicked: {e}")))?
+    }
+
+    pub(super) async fn emit_thread_created_with_turns(
+        self: &Arc<Self>,
         created: &Thread,
         is_first: bool,
         turns: Vec<HydratedTurn>,
@@ -189,7 +198,7 @@ impl EngineRuntime {
                 turns,
             },
         });
-        let meta = self.compute_thread_metadata()?;
+        let meta = self.compute_thread_metadata_async().await?;
         self.emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
         Ok(summary)
     }
@@ -338,6 +347,7 @@ impl InProcessEngine {
 
         self.runtime
             .emit_thread_created_with_turns(&created, false, turns)
+            .await
     }
 
     pub(super) async fn create_root_thread_in_cwd_impl(
@@ -426,7 +436,7 @@ impl InProcessEngine {
 
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let explicit_custom = normalize_custom_name(title);
-        let meta_before = self.runtime.compute_thread_metadata()?;
+        let meta_before = self.runtime.compute_thread_metadata_async().await?;
         let mut n = meta_before
             .iter()
             .filter(|m| m.parent_thread_id.is_some())
@@ -464,6 +474,7 @@ impl InProcessEngine {
 
         self.runtime
             .emit_thread_created_with_turns(&created, false, Vec::new())
+            .await
     }
 
     pub(super) async fn create_group_impl(
@@ -561,6 +572,7 @@ impl InProcessEngine {
         )?;
         self.runtime
             .emit_thread_created_with_turns(&created, false, Vec::new())
+            .await
     }
 
     pub(super) async fn list_recent_user_prompts_impl(
@@ -703,7 +715,7 @@ impl InProcessEngine {
         let target_thread = match explicit_target {
             Some(t) => Some(t),
             None => {
-                let meta = self.runtime.compute_thread_metadata()?;
+                let meta = self.runtime.compute_thread_metadata_async().await?;
                 let parent_tid = meta
                     .into_iter()
                     .find(|m| m.thread_id == source.id.0.to_string())
@@ -824,7 +836,7 @@ impl InProcessEngine {
             target_thread_id: target_id_str,
             summary: resolved_summary,
         });
-        let meta = self.runtime.compute_thread_metadata()?;
+        let meta = self.runtime.compute_thread_metadata_async().await?;
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
 

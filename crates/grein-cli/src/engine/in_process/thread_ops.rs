@@ -149,7 +149,7 @@ impl InProcessEngine {
                 thread_id: thread_id.to_string(),
                 status: "idle".to_string(),
             });
-        let meta = self.runtime.compute_thread_metadata()?;
+        let meta = self.runtime.compute_thread_metadata_async().await?;
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
 
@@ -269,7 +269,7 @@ impl InProcessEngine {
             }
         }
 
-        let meta = self.runtime.compute_thread_metadata()?;
+        let meta = self.runtime.compute_thread_metadata_async().await?;
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
         Ok(resolved_str)

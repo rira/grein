@@ -5,8 +5,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, ProfileSummary, PtyScreenSnapshot,
-    ServerInfo, ThreadMeta, WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
+    ProfileSummary, PtyScreenSnapshot, ServerInfo, ThreadMeta, WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
@@ -227,6 +227,24 @@ impl ThreadUseCasePort for EngineClient {
     }
     async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
         self.inner.server_info().await
+    }
+    async fn list_agent_sessions(
+        &self,
+        thread_id: &str,
+        cwd: Option<&str>,
+    ) -> Result<AgentSessionListResult, EngineError> {
+        self.inner.list_agent_sessions(thread_id, cwd).await
+    }
+    async fn resume_agent_session(
+        &self,
+        thread_id: &str,
+        session_id: &str,
+        cwd: Option<&str>,
+        title: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.inner
+            .resume_agent_session(thread_id, session_id, cwd, title)
+            .await
     }
 }
 

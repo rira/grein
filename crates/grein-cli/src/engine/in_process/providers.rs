@@ -12,7 +12,9 @@ use super::super::types::{
     format_driver_failure, parse_typed_id, storage_err, AcpBackendConfig, EngineError,
     RegisteredAgentProvider, CLOSE_SESSION_TIMEOUT,
 };
-use super::{DriverSlot, EngineDependencies, EngineRuntime, EngineState, InProcessEngine};
+use super::{
+    DriverCapabilities, DriverSlot, EngineDependencies, EngineRuntime, EngineState, InProcessEngine,
+};
 use crate::subagent_watch::SubagentObserverPort;
 
 pub(super) struct AcpProviderRuntime {
@@ -107,15 +109,27 @@ impl AcpProviderRuntime {
         spawn_cfg: &AcpSpawnConfig,
         gen_seq: &AtomicU64,
     ) -> Result<(Arc<dyn AgentDriver>, u64, bool, Option<AcpMcpCapabilities>), EngineError> {
+        let (driver, generation, caps) = self
+            .ensure_driver_with_caps(scope_key, spawn_cfg, gen_seq)
+            .await?;
+        Ok((
+            driver,
+            generation,
+            caps.supports_image_prompts,
+            caps.mcp_capabilities,
+        ))
+    }
+
+    pub(super) async fn ensure_driver_with_caps(
+        &self,
+        scope_key: &str,
+        spawn_cfg: &AcpSpawnConfig,
+        gen_seq: &AtomicU64,
+    ) -> Result<(Arc<dyn AgentDriver>, u64, DriverCapabilities), EngineError> {
         let mut guard = self.acp_drivers.lock().await;
         if let Some(slot) = guard.get(scope_key) {
             if slot.driver.is_running() {
-                return Ok((
-                    Arc::clone(&slot.driver),
-                    slot.generation,
-                    slot.supports_image_prompts,
-                    slot.mcp_capabilities,
-                ));
+                return Ok((Arc::clone(&slot.driver), slot.generation, slot.caps));
             }
             guard.remove(scope_key);
         }
@@ -143,23 +157,21 @@ impl AcpProviderRuntime {
             }
         }
         let generation = gen_seq.fetch_add(1, Ordering::Relaxed);
-        let supports_image_prompts = init_res.supports_image_prompts;
-        let mcp_capabilities = init_res.mcp_capabilities;
+        let caps = DriverCapabilities {
+            supports_image_prompts: init_res.supports_image_prompts,
+            load_session: init_res.load_session,
+            session_capabilities: init_res.session_capabilities,
+            mcp_capabilities: init_res.mcp_capabilities,
+        };
         guard.insert(
             scope_key.to_string(),
             DriverSlot {
                 driver: Arc::clone(&driver),
                 generation,
-                supports_image_prompts,
-                mcp_capabilities,
+                caps,
             },
         );
-        Ok((
-            driver,
-            generation,
-            supports_image_prompts,
-            mcp_capabilities,
-        ))
+        Ok((driver, generation, caps))
     }
 
     pub(super) async fn invalidate_driver_if_dead(
@@ -581,7 +593,7 @@ impl InProcessEngine {
             });
         }
 
-        let meta = self.runtime.compute_thread_metadata()?;
+        let meta = self.runtime.compute_thread_metadata_async().await?;
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
 

@@ -8,18 +8,18 @@ use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::mcp::AcpMcpServer;
+use crate::mcp::{AcpMcpCapabilities, AcpMcpServer};
 
 use super::lock;
 use super::parser::{
-    build_prompt_completed, format_rpc_error, parse_config_options_result, parse_initialize_result,
-    parse_permission_request, parse_session_info, translate_session_update,
+    build_prompt_completed, format_rpc_error, parse_initialize_result, parse_permission_request,
+    translate_session_update,
 };
 use super::process::{StdioProcessConfig, StdioProcessRunner};
 use super::protocol::{
-    AcpConfigOption, AcpImageAttachment, AcpInitializeResult, AcpSessionInfo, AcpSpawnConfig,
-    AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcMessage,
-    JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, StdioRunnerError, JSONRPC_VERSION,
+    AcpConfigOption, AcpImageAttachment, AcpInitializeResult, AcpSessionInfo, AcpSessionSummary,
+    AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcMessage,
+    JsonRpcRequest, JsonRpcResponse, StdioRunnerError, JSONRPC_VERSION,
 };
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -35,9 +35,9 @@ struct PendingRpc {
 }
 
 #[derive(Default)]
-struct PersistentSinkState {
-    sinks: HashMap<String, mpsc::UnboundedSender<DriverEvent>>,
-    early_events: HashMap<String, VecDeque<DriverEvent>>,
+pub(super) struct PersistentSinkState {
+    pub(super) sinks: HashMap<String, mpsc::UnboundedSender<DriverEvent>>,
+    pub(super) early_events: HashMap<String, VecDeque<DriverEvent>>,
 }
 
 type PendingRpcMap = Arc<Mutex<HashMap<u64, PendingRpc>>>;
@@ -48,10 +48,11 @@ type PersistentSinkStateMap = Arc<Mutex<PersistentSinkState>>;
 /// Must be constructed inside a tokio runtime.
 pub struct AcpStdioDriver {
     runner: StdioProcessRunner,
-    sender: Arc<Mutex<Option<mpsc::Sender<JsonRpcMessage>>>>,
+    pub(super) sender: Arc<Mutex<Option<mpsc::Sender<JsonRpcMessage>>>>,
     pending_rpc: PendingRpcMap,
     session_sinks: SessionSinkMap,
-    persistent_state: PersistentSinkStateMap,
+    pub(super) persistent_state: PersistentSinkStateMap,
+    pub(super) mcp_capabilities: Mutex<Option<AcpMcpCapabilities>>,
     pump_handle: Mutex<Option<JoinHandle<()>>>,
     next_id: AtomicU64,
     shut_down: AtomicBool,
@@ -82,6 +83,7 @@ impl AcpStdioDriver {
             pending_rpc,
             session_sinks,
             persistent_state,
+            mcp_capabilities: Mutex::new(None),
             pump_handle: Mutex::new(Some(pump_handle)),
             next_id: AtomicU64::new(1),
             shut_down: AtomicBool::new(false),
@@ -151,7 +153,9 @@ impl AcpStdioDriver {
         ))
     }
 
-    async fn current_sender(&self) -> Result<mpsc::Sender<JsonRpcMessage>, StdioRunnerError> {
+    pub(super) async fn current_sender(
+        &self,
+    ) -> Result<mpsc::Sender<JsonRpcMessage>, StdioRunnerError> {
         let maybe_sender = lock(&self.sender).clone();
         match maybe_sender {
             Some(sender) => Ok(sender),
@@ -235,7 +239,7 @@ impl AcpStdioDriver {
         }
     }
 
-    async fn rpc_call(
+    pub(super) async fn rpc_call(
         &self,
         method: &str,
         params: Option<serde_json::Value>,
@@ -253,74 +257,15 @@ impl AcpStdioDriver {
             }
         });
         let result = self.rpc_call("initialize", Some(params)).await?;
-        parse_initialize_result(&result)
+        let parsed = parse_initialize_result(&result)?;
+        *lock(&self.mcp_capabilities) = parsed.mcp_capabilities;
+        Ok(parsed)
     }
 
     pub async fn authenticate(&self, method_id: &str) -> Result<(), StdioRunnerError> {
         let params = serde_json::json!({ "methodId": method_id });
         self.rpc_call("authenticate", Some(params)).await?;
         Ok(())
-    }
-
-    pub async fn new_session(
-        &self,
-        cwd: impl AsRef<Path>,
-        system_prompt_append: Option<&str>,
-    ) -> Result<AcpSessionInfo, StdioRunnerError> {
-        self.new_session_with_mcp(cwd, system_prompt_append, &[])
-            .await
-    }
-
-    pub async fn new_session_with_mcp(
-        &self,
-        cwd: impl AsRef<Path>,
-        system_prompt_append: Option<&str>,
-        mcp_servers: &[AcpMcpServer],
-    ) -> Result<AcpSessionInfo, StdioRunnerError> {
-        let cwd_str = cwd.as_ref().to_string_lossy().into_owned();
-        let mut params = serde_json::json!({
-            "cwd": cwd_str,
-            "mcpServers": mcp_servers,
-        });
-        if let Some(append) = system_prompt_append.filter(|s| !s.is_empty()) {
-            if let Some(obj) = params.as_object_mut() {
-                obj.insert(
-                    "_meta".to_string(),
-                    serde_json::json!({
-                        "antigravity": {
-                            "systemPrompt": {
-                                "append": append,
-                            }
-                        }
-                    }),
-                );
-            }
-        }
-        let result = self.rpc_call("session/new", Some(params)).await?;
-        parse_session_info(&result)
-    }
-
-    pub fn subscribe_session(&self, session_id: &str) -> mpsc::UnboundedReceiver<DriverEvent> {
-        let (tx, rx) = mpsc::unbounded_channel();
-        loop {
-            let buffered = {
-                let sender_guard = lock(&self.sender);
-                if sender_guard.is_none() {
-                    return rx;
-                }
-                let mut state = lock(&self.persistent_state);
-                match state.early_events.remove(session_id) {
-                    Some(events) if !events.is_empty() => events,
-                    _ => {
-                        state.sinks.insert(session_id.to_string(), tx);
-                        return rx;
-                    }
-                }
-            };
-            for event in buffered {
-                let _ = tx.send(event);
-            }
-        }
     }
 
     pub async fn submit_prompt(
@@ -436,74 +381,6 @@ impl AcpStdioDriver {
             .map_err(|_| StdioRunnerError::CommunicationError("agent input channel closed".into()))
     }
 
-    pub async fn cancel_session(&self, session_id: &str) -> Result<(), StdioRunnerError> {
-        let sender = self.current_sender().await?;
-        let notification = JsonRpcMessage::Notification(JsonRpcNotification {
-            jsonrpc: JSONRPC_VERSION.to_string(),
-            method: "session/cancel".to_string(),
-            params: Some(serde_json::json!({ "sessionId": session_id })),
-        });
-        sender
-            .send(notification)
-            .await
-            .map_err(|_| StdioRunnerError::CommunicationError("agent input channel closed".into()))
-    }
-
-    pub async fn close_session(&self, session_id: &str) -> Result<(), StdioRunnerError> {
-        let params = serde_json::json!({ "sessionId": session_id });
-        let res = self.rpc_call("session/close", Some(params)).await;
-        {
-            let mut state = lock(&self.persistent_state);
-            state.sinks.remove(session_id);
-            state.early_events.remove(session_id);
-        }
-        res?;
-        Ok(())
-    }
-
-    pub async fn set_session_model(
-        &self,
-        session_id: &str,
-        model_id: &str,
-    ) -> Result<(), StdioRunnerError> {
-        let params = serde_json::json!({
-            "sessionId": session_id,
-            "modelId": model_id,
-        });
-        self.rpc_call("session/set_model", Some(params)).await?;
-        Ok(())
-    }
-
-    pub async fn set_session_mode(
-        &self,
-        session_id: &str,
-        mode_id: &str,
-    ) -> Result<(), StdioRunnerError> {
-        let params = serde_json::json!({
-            "sessionId": session_id,
-            "modeId": mode_id,
-        });
-        self.rpc_call("session/set_mode", Some(params)).await?;
-        Ok(())
-    }
-
-    pub async fn set_config_option(
-        &self,
-        session_id: &str,
-        config_id: &str,
-        value: &str,
-    ) -> Result<Vec<AcpConfigOption>, StdioRunnerError> {
-        let params = serde_json::json!({
-            "sessionId": session_id,
-            "configId": config_id,
-            "value": value,
-        });
-        let result = self
-            .rpc_call("session/set_config_option", Some(params))
-            .await?;
-        parse_config_options_result(&result)
-    }
-
     pub async fn shutdown(&self) -> Result<(), StdioRunnerError> {
         self.shut_down.store(true, Ordering::SeqCst);
         {
@@ -571,6 +448,31 @@ impl AgentDriver for AcpStdioDriver {
             AcpStdioDriver::new_session_with_mcp(self, cwd, system_prompt_append, mcp_servers)
                 .await?,
         )
+    }
+
+    async fn list_sessions(
+        &self,
+        cwd: Option<&Path>,
+    ) -> Result<Vec<AcpSessionSummary>, AgentDriverError> {
+        Ok(AcpStdioDriver::list_sessions(self, cwd).await?)
+    }
+
+    async fn load_session(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Ok(AcpStdioDriver::load_session(self, session_id, cwd, mcp_servers).await?)
+    }
+
+    async fn resume_session(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Ok(AcpStdioDriver::resume_session(self, session_id, cwd, mcp_servers).await?)
     }
 
     async fn send_prompt(
