@@ -261,8 +261,18 @@ impl SqliteStorage {
         let mut path = Vec::new();
         let mut current_id = *leaf_id.borrow();
         let mut visited = HashSet::new();
+        let mut expected_parent: Option<Uuid> = None;
 
-        while let Some(node) = query_node_with_stmt(&mut stmt, &current_id)? {
+        loop {
+            let Some(node) = query_node_with_stmt(&mut stmt, &current_id)? else {
+                if path.is_empty() {
+                    return Err(CoreError::NodeNotFound(leaf_id.borrow().to_string()));
+                }
+                if let Some(missing_parent) = expected_parent {
+                    return Err(CoreError::DanglingParent(missing_parent.to_string()));
+                }
+                break;
+            };
             if !visited.insert(node.id.0) {
                 return Err(CoreError::CycleDetected(format!(
                     "cycle detected at node {}",
@@ -272,13 +282,12 @@ impl SqliteStorage {
             let parent = node.parent_id.map(|p| p.0);
             path.push(node);
             match parent {
-                Some(p_id) => current_id = p_id,
+                Some(p_id) => {
+                    expected_parent = Some(p_id);
+                    current_id = p_id;
+                }
                 None => break,
             }
-        }
-
-        if path.is_empty() {
-            return Err(CoreError::NodeNotFound(leaf_id.borrow().to_string()));
         }
 
         path.reverse();

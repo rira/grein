@@ -66,8 +66,8 @@ fn policy_parses_multiline_arrays_and_deduplicates_on_merge() {
 
     let policy =
         SecurityPolicy::from_toml_configs(Some(global), Some(local)).expect("parse multiline");
-    assert!(policy.allow_read_tools());
-    assert!(policy.auto_allow_writes_in_worktrees());
+    assert!(!policy.allow_read_tools());
+    assert!(!policy.auto_allow_writes_in_worktrees());
     assert_eq!(
         policy.allowed_command_prefixes(),
         &["cargo check", "git status", "cargo clippy"]
@@ -82,7 +82,7 @@ fn policy_parses_multiline_arrays_and_deduplicates_on_merge() {
     for read_tool in ["read_file", "read", "list_files", "list_dir", "search"] {
         assert_eq!(
             gate.evaluate(&ToolInvocationRequest::new(read_tool, json!({}))),
-            PolicyDecision::Allow
+            PolicyDecision::PromptUser
         );
     }
     for write_tool in [
@@ -93,7 +93,7 @@ fn policy_parses_multiline_arrays_and_deduplicates_on_merge() {
         "write",
     ] {
         let req = ToolInvocationRequest::new(write_tool, json!({})).with_isolated_worktree(true);
-        assert_eq!(gate.evaluate(&req), PolicyDecision::Allow);
+        assert_eq!(gate.evaluate(&req), PolicyDecision::PromptUser);
     }
 }
 
@@ -181,11 +181,11 @@ fn policy_gate_scoped_always_thread_and_deny_and_param_aliases() {
     gate.record_decision(&s1, &t1, &delete_req, PermissionDecision::Deny);
     assert_eq!(
         gate.evaluate_scoped(&s1, &t1, &delete_req),
-        PolicyDecision::Deny
+        PolicyDecision::PromptUser
     );
     assert_eq!(
         gate.evaluate_scoped(&s1, &t2, &delete_req),
-        PolicyDecision::Deny
+        PolicyDecision::PromptUser
     );
     assert_eq!(
         gate.evaluate_scoped(&s2, &t1, &delete_req),

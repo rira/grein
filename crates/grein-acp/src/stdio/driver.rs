@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 
 use crate::mcp::AcpMcpServer;
 
@@ -51,6 +52,7 @@ pub struct AcpStdioDriver {
     pending_rpc: PendingRpcMap,
     session_sinks: SessionSinkMap,
     persistent_state: PersistentSinkStateMap,
+    pump_handle: Mutex<Option<JoinHandle<()>>>,
     next_id: AtomicU64,
     shut_down: AtomicBool,
 }
@@ -66,7 +68,7 @@ impl AcpStdioDriver {
         let persistent_state: PersistentSinkStateMap =
             Arc::new(Mutex::new(PersistentSinkState::default()));
 
-        tokio::spawn(pump(
+        let pump_handle = tokio::spawn(pump(
             messages,
             Arc::downgrade(&sender),
             Arc::clone(&pending_rpc),
@@ -80,9 +82,17 @@ impl AcpStdioDriver {
             pending_rpc,
             session_sinks,
             persistent_state,
+            pump_handle: Mutex::new(Some(pump_handle)),
             next_id: AtomicU64::new(1),
             shut_down: AtomicBool::new(false),
         }
+    }
+
+    fn abort_background_tasks(&self) {
+        if let Some(handle) = lock(&self.pump_handle).take() {
+            handle.abort();
+        }
+        self.runner.abort_tasks();
     }
 
     pub fn is_running(&self) -> bool {
@@ -499,16 +509,18 @@ impl AcpStdioDriver {
         {
             let mut sender_guard = lock(&self.sender);
             sender_guard.take();
+            lock(&self.session_sinks).clear();
             let mut state = lock(&self.persistent_state);
             state.sinks.clear();
             state.early_events.clear();
         }
+        fail_pending_rpcs(&self.pending_rpc, "driver is shut down");
         let res = match self.runner.terminate(SHUTDOWN_GRACE).await {
             Ok(_) => Ok(()),
             Err(StdioRunnerError::ProcessTerminated(_)) => Ok(()),
             Err(err) => Err(err),
         };
-        fail_pending_rpcs(&self.pending_rpc, "driver is shut down");
+        self.abort_background_tasks();
         res
     }
 }
@@ -523,6 +535,7 @@ impl Drop for AcpStdioDriver {
         state.early_events.clear();
         drop(state);
         fail_pending_rpcs(&self.pending_rpc, "driver dropped");
+        self.abort_background_tasks();
     }
 }
 
@@ -763,15 +776,32 @@ fn send_or_prune_persistent(
     }
 }
 
+fn buffer_early_event(state: &mut PersistentSinkState, session_id: &str, event: DriverEvent) {
+    let queue = state
+        .early_events
+        .entry(session_id.to_string())
+        .or_default();
+    if queue.len() >= MAX_EARLY_EVENTS_PER_SESSION {
+        queue.pop_front();
+    }
+    queue.push_back(event);
+}
+
 fn dispatch_to_persistent_session(
     persistent_state: &PersistentSinkStateMap,
     session_id: &str,
     event: DriverEvent,
 ) {
-    let tx = lock(persistent_state).sinks.get(session_id).cloned();
-    if let Some(tx) = tx {
-        send_or_prune_persistent(persistent_state, session_id, &tx, event);
-    }
+    let tx = {
+        let mut state = lock(persistent_state);
+        if let Some(tx) = state.sinks.get(session_id).cloned() {
+            tx
+        } else {
+            buffer_early_event(&mut state, session_id, event);
+            return;
+        }
+    };
+    send_or_prune_persistent(persistent_state, session_id, &tx, event);
 }
 
 fn dispatch_to_both_sinks(
@@ -786,14 +816,7 @@ fn dispatch_to_both_sinks(
         if let Some(ptx) = state.sinks.get(session_id).cloned() {
             Some(ptx)
         } else if session_tx.is_none() {
-            let queue = state
-                .early_events
-                .entry(session_id.to_string())
-                .or_default();
-            if queue.len() >= MAX_EARLY_EVENTS_PER_SESSION {
-                queue.pop_front();
-            }
-            queue.push_back(event);
+            buffer_early_event(&mut state, session_id, event);
             return;
         } else {
             None

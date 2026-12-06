@@ -295,29 +295,106 @@ pub fn validate_profile_name(raw: &str) -> Result<String> {
 
 fn validate_mounts(context: &str, mounts: &[MountSpec]) -> Result<()> {
     for mount in mounts {
-        if mount.source.trim().is_empty() {
+        let src = mount.source.trim();
+        let dst = mount.target.trim();
+        if src.is_empty() {
             return Err(CoreError::SyncError(format!(
                 "{context}: mount source cannot be empty"
             )));
         }
-        if mount.target.trim().is_empty() {
+        if dst.is_empty() {
             return Err(CoreError::SyncError(format!(
                 "{context}: mount target cannot be empty"
+            )));
+        }
+        if src.contains(':') || src.contains('\0') || src.starts_with('-') {
+            return Err(CoreError::SyncError(format!(
+                "{context}: invalid mount source '{src}'"
+            )));
+        }
+        if dst.contains(':') || dst.contains('\0') || dst.starts_with('-') {
+            return Err(CoreError::SyncError(format!(
+                "{context}: invalid mount target '{dst}'"
             )));
         }
     }
     Ok(())
 }
 
-fn validate_env_keys(context: &str, keys: &[String]) -> Result<()> {
-    for key in keys {
-        if key.trim().is_empty() {
-            return Err(CoreError::SyncError(format!(
-                "{context}: environment variable name cannot be empty"
-            )));
-        }
+fn validate_key_name(context: &str, key: &str) -> Result<()> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::SyncError(format!(
+            "{context}: key name cannot be empty"
+        )));
+    }
+    if trimmed.contains('=') || trimmed.contains('\0') {
+        return Err(CoreError::SyncError(format!(
+            "{context}: key name '{trimmed}' cannot contain '=' or NUL"
+        )));
     }
     Ok(())
+}
+
+fn validate_env_keys(context: &str, keys: &[String]) -> Result<()> {
+    for key in keys {
+        validate_key_name(context, key)?;
+    }
+    Ok(())
+}
+
+fn validate_key_map(context: &str, map: &BTreeMap<String, String>) -> Result<()> {
+    for key in map.keys() {
+        validate_key_name(context, key)?;
+    }
+    Ok(())
+}
+
+fn validate_container_image(context: &str, raw: &str) -> Result<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::SyncError(format!(
+            "{context}: container image cannot be empty"
+        )));
+    }
+    if trimmed.contains('\0') || trimmed.starts_with('-') {
+        return Err(CoreError::SyncError(format!(
+            "{context}: invalid container image '{trimmed}'"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_container_network(context: &str, raw: &str) -> Result<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::SyncError(format!(
+            "{context}: network mode cannot be empty"
+        )));
+    }
+    if trimmed.contains(':') || trimmed.contains('\0') || trimmed.starts_with('-') {
+        return Err(CoreError::SyncError(format!(
+            "{context}: invalid container network '{trimmed}'"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_policy_mode(mode: Option<&str>) -> Result<()> {
+    let Some(raw) = mode else {
+        return Ok(());
+    };
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("safe")
+        || trimmed.eq_ignore_ascii_case("ask")
+        || trimmed.eq_ignore_ascii_case("auto")
+    {
+        Ok(())
+    } else {
+        Err(CoreError::SyncError(format!(
+            "invalid policy.mode '{trimmed}'; expected 'safe', 'ask', or 'auto'"
+        )))
+    }
 }
 
 impl ProfileConfig {
@@ -362,6 +439,7 @@ impl ProfileConfig {
 
     pub fn validate(&self) -> Result<()> {
         validate_profile_name(&self.name)?;
+        validate_policy_mode(self.policy.mode.as_deref())?;
 
         if self.isolation.backend == IsolationBackend::Podman {
             let podman = self.isolation.podman.as_ref().ok_or_else(|| {
@@ -369,18 +447,16 @@ impl ProfileConfig {
                     "podman isolation backend requires [isolation.podman] configuration".to_string(),
                 )
             })?;
-            if podman.image.trim().is_empty() {
-                return Err(CoreError::SyncError(
-                    "podman isolation requires a non-empty container image".to_string(),
-                ));
-            }
-            if podman.network.trim().is_empty() {
-                return Err(CoreError::SyncError(
-                    "podman network mode cannot be empty".to_string(),
-                ));
-            }
+            validate_container_image("podman isolation", &podman.image)?;
+            validate_container_network("podman isolation", &podman.network)?;
             validate_mounts("podman auth_mounts", &podman.auth_mounts)?;
         } else if let Some(podman) = &self.isolation.podman {
+            if !podman.image.trim().is_empty() {
+                validate_container_image("podman isolation", &podman.image)?;
+            }
+            if !podman.network.trim().is_empty() {
+                validate_container_network("podman isolation", &podman.network)?;
+            }
             validate_mounts("podman auth_mounts", &podman.auth_mounts)?;
         }
 
@@ -424,25 +500,23 @@ impl ProfileConfig {
                     }
                 }
                 McpTransport::Container => {
-                    if server
-                        .image
-                        .as_deref()
-                        .map(str::trim)
-                        .is_none_or(str::is_empty)
-                    {
-                        return Err(CoreError::SyncError(format!(
-                            "container MCP server '{server_name}' requires a non-empty image"
-                        )));
+                    let image = server.image.as_deref().unwrap_or("");
+                    validate_container_image(&format!("mcp_servers.{server_name}"), image)?;
+                    if let Some(network) = server.network.as_deref() {
+                        validate_container_network(&format!("mcp_servers.{server_name}"), network)?;
                     }
                 }
             }
             validate_mounts(&format!("mcp_servers.{server_name}"), &server.mounts)?;
+            validate_key_map(&format!("mcp_servers.{server_name}.headers"), &server.headers)?;
+            validate_key_map(&format!("mcp_servers.{server_name}.env"), &server.env)?;
             validate_env_keys(
                 &format!("mcp_servers.{server_name}.env_from_host"),
                 &server.env_from_host,
             )?;
         }
 
+        validate_key_map("profile.env", &self.env)?;
         validate_env_keys("profile.env_from_host", &self.env_from_host)?;
         validate_env_keys("profile.env_remove", &self.env_remove)?;
         Ok(())

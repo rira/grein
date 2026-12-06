@@ -5,9 +5,7 @@ use async_trait::async_trait;
 use tokio::sync::mpsc;
 
 use crate::mcp::AcpMcpServer;
-use crate::stdio::{
-    AcpConfigOption, AcpInitializeResult, AcpSessionInfo, DriverEvent, StdioRunnerError,
-};
+use crate::stdio::{AcpConfigOption, AcpInitializeResult, AcpSessionInfo, DriverEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,32 +34,6 @@ pub enum AgentDriverError {
 impl From<std::io::Error> for AgentDriverError {
     fn from(err: std::io::Error) -> Self {
         Self::SpawnFailed(err.to_string())
-    }
-}
-
-impl From<StdioRunnerError> for AgentDriverError {
-    fn from(err: StdioRunnerError) -> Self {
-        match err {
-            StdioRunnerError::SpawnFailed(io_err) => Self::SpawnFailed(io_err.to_string()),
-            StdioRunnerError::ProcessTerminated(msg) => Self::Terminated(msg),
-            StdioRunnerError::Timeout => Self::Timeout,
-            StdioRunnerError::CommunicationError(msg) => Self::Transport(msg),
-        }
-    }
-}
-
-impl From<AgentDriverError> for StdioRunnerError {
-    fn from(err: AgentDriverError) -> Self {
-        match err {
-            AgentDriverError::SpawnFailed(msg) => {
-                Self::SpawnFailed(std::io::Error::other(msg))
-            }
-            AgentDriverError::Terminated(msg) => Self::ProcessTerminated(msg),
-            AgentDriverError::Timeout => Self::Timeout,
-            AgentDriverError::Transport(msg)
-            | AgentDriverError::Protocol(msg)
-            | AgentDriverError::Unsupported(msg) => Self::CommunicationError(msg),
-        }
     }
 }
 

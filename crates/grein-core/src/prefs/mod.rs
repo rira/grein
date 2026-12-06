@@ -1,3 +1,4 @@
+mod helpers;
 mod json;
 mod profiles;
 mod store;
@@ -9,10 +10,11 @@ use std::collections::BTreeMap;
 use crate::error::{CoreError, Result};
 use crate::port::outbound::SettingsCodec;
 
+pub use helpers::{normalize_tool_approval_policy_lossy, validate_tool_approval_policy};
 pub use json::JsonSettingsCodec;
 pub use store::{
-    default_prefs_db_path, normalize_tool_approval_policy_lossy, resolve_prefs_db_path_from_env,
-    validate_theme_color_override, validate_tool_approval_policy, UserPrefsStore,
+    default_prefs_db_path, resolve_prefs_db_path_from_env, validate_theme_color_override,
+    UserPrefsStore,
 };
 pub use toml::TomlSettingsCodec;
 

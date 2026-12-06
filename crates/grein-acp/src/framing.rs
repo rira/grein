@@ -332,6 +332,10 @@ impl MessageDecoder for StdioFrameCodec {
                 Ok(JsonRpcMessage::Request(JsonRpcRequest::new(
                     id, method, params,
                 )))
+            } else if obj.contains_key("result") && obj.contains_key("error") {
+                Err(AcpError::Framing(FramingError::ProtocolViolation(
+                    "Response cannot contain both 'result' and 'error'".to_string(),
+                )))
             } else if obj.contains_key("result") || obj.contains_key("error") {
                 let result = obj.get("result").cloned();
                 let error = if let Some(err_val) = obj.get("error") {

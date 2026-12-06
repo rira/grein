@@ -1,4 +1,4 @@
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
 use crate::error::{CoreError, Result};
 use crate::paths::non_empty_trimmed;
@@ -6,21 +6,35 @@ use crate::profiles::{
     validate_profile_name, ProfileConfig, ProfileSummary, DEFAULT_PROFILE_NAME,
 };
 
-use super::store::{upsert_preference, UserPrefsStore, UI_NAMESPACE};
+use super::helpers::upsert_preference;
+use super::store::{UserPrefsStore, UI_NAMESPACE};
 
 pub(super) const DEFAULT_PROFILE_KEY: &str = "default_profile";
 
 impl UserPrefsStore {
     pub fn list_profiles(&self) -> Result<Vec<ProfileConfig>> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare("SELECT config_json FROM profiles ORDER BY name ASC")?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut stmt = conn.prepare("SELECT name, config_json FROM profiles ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
 
         let mut custom_profiles = Vec::new();
         let mut default_override = None;
         for row in rows {
-            let json = row?;
-            let cfg: ProfileConfig = serde_json::from_str(&json)?;
+            let (name, json) = row?;
+            let cfg: ProfileConfig = match serde_json::from_str(&json) {
+                Ok(cfg) => cfg,
+                Err(err) => {
+                    if name == DEFAULT_PROFILE_NAME {
+                        return Err(err.into());
+                    }
+                    tracing::warn!(
+                        profile = %name,
+                        error = %err,
+                        "skipping corrupted non-default profile row"
+                    );
+                    continue;
+                }
+            };
             if cfg.name == DEFAULT_PROFILE_NAME {
                 default_override = Some(cfg);
             } else {
@@ -123,12 +137,24 @@ impl UserPrefsStore {
 
     pub fn set_default_profile(&self, name: &str) -> Result<()> {
         let normalized = validate_profile_name(name)?;
-        if normalized != DEFAULT_PROFILE_NAME && self.get_profile(&normalized)?.is_none() {
-            return Err(CoreError::SyncError(format!(
-                "cannot set default profile to unknown profile '{normalized}'"
-            )));
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if normalized != DEFAULT_PROFILE_NAME {
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM profiles WHERE name = ?1",
+                    params![normalized],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                return Err(CoreError::SyncError(format!(
+                    "cannot set default profile to unknown profile '{normalized}'"
+                )));
+            }
         }
-        let conn = self.lock()?;
-        upsert_preference(&conn, UI_NAMESPACE, DEFAULT_PROFILE_KEY, &normalized)
+        upsert_preference(&tx, UI_NAMESPACE, DEFAULT_PROFILE_KEY, &normalized)?;
+        tx.commit()?;
+        Ok(())
     }
 }

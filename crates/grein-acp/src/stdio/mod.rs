@@ -7,6 +7,8 @@ mod tests;
 #[cfg(test)]
 mod tests_claude_acp;
 #[cfg(test)]
+mod tests_v0102;
+#[cfg(test)]
 mod tests_v08;
 
 use std::sync::{Mutex, MutexGuard};

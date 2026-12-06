@@ -330,18 +330,6 @@ impl SqliteStorage {
             return Ok(0);
         }
 
-        {
-            let conn = self.lock()?;
-            let already_migrated: i64 = conn.query_row(
-                "SELECT count(*) FROM migrated_workspaces WHERE legacy_key = ?1",
-                params![legacy_key],
-                |row| row.get(0),
-            )?;
-            if already_migrated > 0 {
-                return Ok(0);
-            }
-        }
-
         let mut snapshot = match read_legacy_snapshot(legacy_db_path) {
             Ok(Some(snap)) => snap,
             Ok(None) => {
@@ -391,7 +379,8 @@ impl SqliteStorage {
         }
 
         let mut conn = self.lock()?;
-        let already_migrated: i64 = conn.query_row(
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let already_migrated: i64 = tx.query_row(
             "SELECT count(*) FROM migrated_workspaces WHERE legacy_key = ?1",
             params![legacy_key],
             |row| row.get(0),
@@ -400,7 +389,58 @@ impl SqliteStorage {
             return Ok(0);
         }
 
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut valid_nodes: HashSet<String> = {
+            let mut stmt = tx.prepare("SELECT id FROM nodes")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            let mut set = HashSet::new();
+            for row in rows {
+                set.insert(row?);
+            }
+            set
+        };
+        let mut valid_anchors: HashSet<String> = {
+            let mut stmt = tx.prepare("SELECT id FROM anchors")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            let mut set = HashSet::new();
+            for row in rows {
+                set.insert(row?);
+            }
+            set
+        };
+
+        let mut valid_snapshot_nodes = Vec::with_capacity(snapshot.nodes.len());
+        let mut remaining_nodes: Vec<&LegacyNodeRow> = snapshot.nodes.iter().collect();
+        loop {
+            let mut progressed = false;
+            let mut next_remaining = Vec::new();
+            for node in remaining_nodes {
+                let parent_ok = node
+                    .parent_id
+                    .as_deref()
+                    .is_none_or(|pid| valid_nodes.contains(pid));
+                if parent_ok {
+                    valid_nodes.insert(node.id.clone());
+                    valid_snapshot_nodes.push(node);
+                    progressed = true;
+                } else {
+                    next_remaining.push(node);
+                }
+            }
+            remaining_nodes = next_remaining;
+            if !progressed || remaining_nodes.is_empty() {
+                break;
+            }
+        }
+        let mut skipped_orphans = 0usize;
+        for orphan in &remaining_nodes {
+            skipped_orphans += 1;
+            tracing::warn!(
+                node_id = %orphan.id,
+                parent_id = ?orphan.parent_id,
+                "skipping orphan legacy node with missing parent"
+            );
+        }
+
         tx.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
 
         let mut inserted = 0usize;
@@ -409,7 +449,7 @@ impl SqliteStorage {
                 "INSERT OR IGNORE INTO nodes (id, parent_id, role, content, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
-            for node in &snapshot.nodes {
+            for node in &valid_snapshot_nodes {
                 inserted += stmt.execute(params![
                     node.id,
                     node.parent_id,
@@ -426,6 +466,7 @@ impl SqliteStorage {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for anchor in &snapshot.anchors {
+                valid_anchors.insert(anchor.id.clone());
                 inserted += stmt.execute(params![
                     anchor.id,
                     anchor.level,
@@ -442,6 +483,15 @@ impl SqliteStorage {
                 "INSERT OR IGNORE INTO node_anchors (node_id, anchor_id) VALUES (?1, ?2)",
             )?;
             for link in &snapshot.node_anchors {
+                if !valid_nodes.contains(&link.node_id) || !valid_anchors.contains(&link.anchor_id) {
+                    skipped_orphans += 1;
+                    tracing::warn!(
+                        node_id = %link.node_id,
+                        anchor_id = %link.anchor_id,
+                        "skipping orphan legacy node_anchor row"
+                    );
+                    continue;
+                }
                 inserted += stmt.execute(params![link.node_id, link.anchor_id])?;
             }
         }
@@ -455,6 +505,18 @@ impl SqliteStorage {
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             )?;
             for thread in &snapshot.threads {
+                if !valid_nodes.contains(&thread.parent_node_id)
+                    || !valid_nodes.contains(&thread.active_leaf_id)
+                {
+                    skipped_orphans += 1;
+                    tracing::warn!(
+                        thread_id = %thread.id,
+                        parent_node_id = %thread.parent_node_id,
+                        active_leaf_id = %thread.active_leaf_id,
+                        "skipping orphan legacy thread row"
+                    );
+                    continue;
+                }
                 inserted += stmt.execute(params![
                     thread.id,
                     thread.parent_node_id,
@@ -490,6 +552,10 @@ impl SqliteStorage {
                     entry.created_at,
                 ])?;
             }
+        }
+
+        if skipped_orphans > 0 && inserted == 0 {
+            return Ok(0);
         }
 
         let now = chrono::Utc::now().to_rfc3339();

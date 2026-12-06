@@ -7,10 +7,11 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use uuid::Uuid;
 
 use crate::blackboard::BlackboardEntry;
+use crate::dag::DagStorage;
 use crate::error::{CoreError, Result};
 use crate::model::{
     Anchor, AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus,
@@ -96,7 +97,7 @@ impl SqliteStorage {
     }
 
     fn apply_migrations(conn: &mut Connection) -> Result<()> {
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS nodes (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -425,5 +426,51 @@ impl SessionRepository for SqliteStorage {
         default_profile_id: &str,
     ) -> Result<usize> {
         SqliteStorage::migrate_legacy_root_threads_to_profile_roots(self, default_profile_id)
+    }
+}
+
+impl DagStorage for SqliteStorage {
+    fn insert_node(&self, node: &ConversationNode) -> Result<()> {
+        SqliteStorage::insert_node(self, node)
+    }
+
+    fn get_node(&self, id: &Uuid) -> Result<Option<ConversationNode>> {
+        SqliteStorage::get_node(self, id)
+    }
+
+    fn get_children(&self, parent_id: &Uuid) -> Result<Vec<ConversationNode>> {
+        SqliteStorage::get_children(self, parent_id)
+    }
+
+    fn get_trunk_path(&self, leaf_id: &Uuid) -> Result<Vec<ConversationNode>> {
+        SqliteStorage::get_trunk_path(self, leaf_id)
+    }
+
+    fn create_thread(&self, parent_node_id: &Uuid, anchor_id: &Uuid) -> Result<Uuid> {
+        SqliteStorage::create_thread(self, parent_node_id, anchor_id).map(|id| id.0)
+    }
+
+    fn get_thread(&self, thread_id: &Uuid) -> Result<Option<Thread>> {
+        SqliteStorage::get_thread(self, thread_id)
+    }
+
+    fn list_threads(&self) -> Result<Vec<Thread>> {
+        SqliteStorage::list_threads(self)
+    }
+
+    fn list_nodes(&self) -> Result<Vec<ConversationNode>> {
+        SqliteStorage::list_nodes(self)
+    }
+
+    fn get_anchor(&self, anchor_id: &Uuid) -> Result<Option<Anchor>> {
+        SqliteStorage::get_anchor(self, anchor_id)
+    }
+
+    fn update_thread_leaf(&self, thread_id: &Uuid, leaf_id: &Uuid) -> Result<()> {
+        SqliteStorage::update_thread_leaf(self, thread_id, leaf_id)
+    }
+
+    fn update_thread_status(&self, thread_id: &Uuid, status: ThreadStatus) -> Result<()> {
+        SqliteStorage::update_thread_status(self, thread_id, status)
     }
 }

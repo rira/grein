@@ -63,7 +63,8 @@ pub(super) fn parse_json_theme(raw: &str) -> Result<SettingsPatch, CoreError> {
 }
 
 fn parse_json_root(raw: &str) -> Result<serde_json::Map<String, Value>, CoreError> {
-    let value: Value = serde_json::from_str(raw)?;
+    let cleaned = raw.trim_start_matches('\u{feff}');
+    let value: Value = serde_json::from_str(cleaned)?;
     match value {
         Value::Object(map) => Ok(map),
         _ => Err(CoreError::SyncError(

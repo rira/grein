@@ -6,6 +6,8 @@ pub enum PermissionDecision {
     Deny,
     AlwaysThread,
     AlwaysSession,
+    DenyThread,
+    DenySession,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,24 +139,21 @@ impl ToolInvocationRequest {
     }
 
     pub fn command_line(&self) -> Option<&str> {
-        let from_args = self
-            .parameters
+        self.parameters
             .get("CommandLine")
             .or_else(|| self.parameters.get("command"))
             .or_else(|| self.parameters.get("cmd"))
             .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty());
-        if from_args.is_some() {
-            return from_args;
-        }
-        if self.is_command_tool() {
-            return self
-                .title
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    pub fn command_line_for_deny(&self) -> Option<&str> {
+        self.command_line().or_else(|| {
+            self.title
                 .as_deref()
                 .map(str::trim)
-                .filter(|s| !s.is_empty());
-        }
-        None
+                .filter(|s| !s.is_empty())
+        })
     }
 
     pub fn path(&self) -> Option<&str> {

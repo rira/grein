@@ -8,13 +8,40 @@ use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{mpsc, Notify};
+use tokio::task::JoinHandle;
 
 use super::lock;
-use super::protocol::{JsonRpcMessage, JsonRpcNotification, StdioRunnerError};
+use super::protocol::{AgentDriverError, JsonRpcMessage, JsonRpcNotification, StdioRunnerError};
 
 const CHANNEL_CAPACITY: usize = 100;
 const NOTIFICATION_CAPACITY: usize = 256;
 const STDERR_BUFFER_LINES: usize = 256;
+pub(super) const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const SHRINK_BUF_CAPACITY: usize = 64 * 1024;
+
+impl From<StdioRunnerError> for AgentDriverError {
+    fn from(err: StdioRunnerError) -> Self {
+        match err {
+            StdioRunnerError::SpawnFailed(io_err) => Self::SpawnFailed(io_err.to_string()),
+            StdioRunnerError::ProcessTerminated(msg) => Self::Terminated(msg),
+            StdioRunnerError::Timeout => Self::Timeout,
+            StdioRunnerError::CommunicationError(msg) => Self::Transport(msg),
+        }
+    }
+}
+
+impl From<AgentDriverError> for StdioRunnerError {
+    fn from(err: AgentDriverError) -> Self {
+        match err {
+            AgentDriverError::SpawnFailed(msg) => Self::SpawnFailed(std::io::Error::other(msg)),
+            AgentDriverError::Terminated(msg) => Self::ProcessTerminated(msg),
+            AgentDriverError::Timeout => Self::Timeout,
+            AgentDriverError::Transport(msg)
+            | AgentDriverError::Protocol(msg)
+            | AgentDriverError::Unsupported(msg) => Self::CommunicationError(msg),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StdioProcessConfig {
@@ -70,25 +97,83 @@ pub struct StdioProcessRunner {
     stderr_finished: Arc<AtomicBool>,
     last_exit_status: Arc<Mutex<Option<std::process::ExitStatus>>>,
     is_running_flag: Arc<AtomicBool>,
+    task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
-async fn read_lossy_line<R: AsyncBufRead + Unpin>(
+fn shrink_oversized_buf(buf: &mut Vec<u8>) {
+    buf.clear();
+    if buf.capacity() > SHRINK_BUF_CAPACITY {
+        buf.shrink_to(SHRINK_BUF_CAPACITY);
+    }
+}
+
+pub(super) async fn read_lossy_line<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     buf: &mut Vec<u8>,
 ) -> Option<String> {
-    buf.clear();
-    match reader.read_until(b'\n', buf).await {
-        Ok(0) | Err(_) => {
-            buf.clear();
-            None
-        }
-        Ok(_) => {
+    shrink_oversized_buf(buf);
+    let mut oversized = false;
+
+    loop {
+        let available = match reader.fill_buf().await {
+            Ok(chunk) => chunk,
+            Err(_) => {
+                shrink_oversized_buf(buf);
+                return None;
+            }
+        };
+
+        if available.is_empty() {
+            if oversized || buf.is_empty() {
+                shrink_oversized_buf(buf);
+                return None;
+            }
             let line = String::from_utf8_lossy(buf)
                 .trim_end_matches(['\r', '\n'])
                 .to_string();
-            buf.clear();
-            Some(line)
+            shrink_oversized_buf(buf);
+            return Some(line);
         }
+
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            if oversized {
+                reader.consume(pos + 1);
+                oversized = false;
+                shrink_oversized_buf(buf);
+                continue;
+            }
+            let segment_len = pos + 1;
+            if buf.len().saturating_add(segment_len) > MAX_FRAME_BYTES {
+                tracing::warn!(
+                    "dropping oversized stdio frame exceeding {MAX_FRAME_BYTES} bytes"
+                );
+                reader.consume(segment_len);
+                shrink_oversized_buf(buf);
+                continue;
+            }
+            buf.extend_from_slice(&available[..segment_len]);
+            reader.consume(segment_len);
+            let line = String::from_utf8_lossy(buf)
+                .trim_end_matches(['\r', '\n'])
+                .to_string();
+            shrink_oversized_buf(buf);
+            return Some(line);
+        }
+
+        let chunk_len = available.len();
+        if oversized {
+            reader.consume(chunk_len);
+            continue;
+        }
+        if buf.len().saturating_add(chunk_len) > MAX_FRAME_BYTES {
+            tracing::warn!("dropping oversized stdio frame exceeding {MAX_FRAME_BYTES} bytes");
+            oversized = true;
+            shrink_oversized_buf(buf);
+            reader.consume(chunk_len);
+            continue;
+        }
+        buf.extend_from_slice(available);
+        reader.consume(chunk_len);
     }
 }
 
@@ -153,7 +238,7 @@ impl StdioProcessRunner {
         let last_exit_status = Arc::new(Mutex::new(None));
 
         // Writer: newline-delimited JSON-RPC 2.0 envelopes.
-        tokio::spawn(async move {
+        let writer_handle = tokio::spawn(async move {
             while let Some(msg) = stdin_rx.recv().await {
                 if !msg.has_valid_version() {
                     tracing::warn!("dropping outgoing frame without jsonrpc 2.0 version");
@@ -176,7 +261,7 @@ impl StdioProcessRunner {
 
         // Reader: decode and validate frames in strict arrival order.
         let flag_clone = Arc::clone(&is_running_flag);
-        tokio::spawn(async move {
+        let reader_handle = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
             let mut buf = Vec::new();
             while let Some(line) = read_lossy_line(&mut reader, &mut buf).await {
@@ -207,7 +292,7 @@ impl StdioProcessRunner {
         let buffer = Arc::clone(&stderr_lines);
         let stderr_done_clone = Arc::clone(&stderr_done);
         let stderr_finished_clone = Arc::clone(&stderr_finished);
-        tokio::spawn(async move {
+        let stderr_handle = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             let mut buf = Vec::new();
             while let Some(line) = read_lossy_line(&mut reader, &mut buf).await {
@@ -237,6 +322,11 @@ impl StdioProcessRunner {
             stderr_finished,
             last_exit_status,
             is_running_flag,
+            task_handles: Arc::new(Mutex::new(vec![
+                writer_handle,
+                reader_handle,
+                stderr_handle,
+            ])),
         })
     }
 
@@ -253,7 +343,7 @@ impl StdioProcessRunner {
         let Some(stdout_tx) = self.stdout_tx.take() else {
             return;
         };
-        tokio::spawn(async move {
+        let splitter_handle = tokio::spawn(async move {
             while let Some(msg) = raw_rx.recv().await {
                 match msg {
                     JsonRpcMessage::Notification(notification) => {
@@ -269,6 +359,13 @@ impl StdioProcessRunner {
                 }
             }
         });
+        lock(&self.task_handles).push(splitter_handle);
+    }
+
+    pub(super) fn abort_tasks(&self) {
+        for handle in lock(&self.task_handles).drain(..) {
+            handle.abort();
+        }
     }
 
     pub(super) fn take_raw_rx(&mut self) -> Option<mpsc::UnboundedReceiver<JsonRpcMessage>> {
@@ -392,6 +489,7 @@ impl StdioProcessRunner {
         mut self,
     ) -> (mpsc::Sender<JsonRpcMessage>, mpsc::Receiver<JsonRpcMessage>) {
         self.ensure_splitter_started();
+        lock(&self.task_handles).clear();
         let stdin_tx = lock(&self.stdin_tx)
             .take()
             .unwrap_or_else(|| mpsc::channel(1).0);

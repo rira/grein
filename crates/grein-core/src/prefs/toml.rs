@@ -217,6 +217,7 @@ impl TomlVal {
 }
 
 fn parse_toml_document(raw: &str) -> Result<ParsedToml, CoreError> {
+    let raw = raw.trim_start_matches('\u{feff}');
     let mut doc = ParsedToml {
         version: None,
         root_entries: BTreeMap::new(),

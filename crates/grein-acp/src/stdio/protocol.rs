@@ -33,24 +33,77 @@ pub struct JsonRpcResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JsonRpcError {
-    #[serde(default = "default_jsonrpc")]
     pub jsonrpc: String,
     #[serde(default)]
     pub id: Option<serde_json::Value>,
     pub error: serde_json::Value,
 }
 
-fn default_jsonrpc() -> String {
-    JSONRPC_VERSION.to_string()
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum JsonRpcMessage {
     Request(JsonRpcRequest),
     Notification(JsonRpcNotification),
     Response(JsonRpcResponse),
     Error(JsonRpcError),
+}
+
+impl<'de> serde::Deserialize<'de> for JsonRpcMessage {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let obj = value
+            .as_object()
+            .ok_or_else(|| serde::de::Error::custom("expected JSON-RPC object"))?;
+
+        if obj.contains_key("method") {
+            if let Some(id) = obj.get("id") {
+                if id.is_null() {
+                    return Err(serde::de::Error::custom(
+                        "JSON-RPC request 'id' must not be null",
+                    ));
+                }
+                let req: JsonRpcRequest =
+                    serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+                return Ok(Self::Request(req));
+            }
+            let notif: JsonRpcNotification =
+                serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+            return Ok(Self::Notification(notif));
+        }
+
+        let has_non_null_error = obj.get("error").is_some_and(|v| !v.is_null());
+        let has_non_null_result = obj.get("result").is_some_and(|v| !v.is_null());
+        if has_non_null_error && has_non_null_result {
+            return Err(serde::de::Error::custom(
+                "JSON-RPC message cannot contain both non-null 'result' and 'error'",
+            ));
+        }
+
+        if has_non_null_error {
+            let err: JsonRpcError =
+                serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+            return Ok(Self::Error(err));
+        }
+
+        if obj.contains_key("result") {
+            let resp: JsonRpcResponse =
+                serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+            return Ok(Self::Response(resp));
+        }
+
+        if obj.contains_key("error") {
+            return Err(serde::de::Error::custom(
+                "JSON-RPC error envelope cannot have null 'error' without 'result'",
+            ));
+        }
+
+        Err(serde::de::Error::custom(
+            "JSON-RPC message must contain 'method', 'result', or 'error'",
+        ))
+    }
 }
 
 impl JsonRpcMessage {

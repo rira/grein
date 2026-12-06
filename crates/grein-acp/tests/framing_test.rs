@@ -119,4 +119,14 @@ fn test_framing_error_on_invalid_or_incomplete_payload() {
         AcpError::Framing(FramingError::ProtocolViolation(_)) => {}
         other => panic!("expected AcpError::Framing(ProtocolViolation), got: {other:?}"),
     }
+
+    let both_result_and_error =
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true},\"error\":{\"code\":-1,\"message\":\"bad\"}}\n";
+    let both_err = codec
+        .decode_message(both_result_and_error)
+        .expect_err("response with both result and error must fail");
+    assert!(matches!(
+        both_err,
+        AcpError::Framing(FramingError::ProtocolViolation(_))
+    ));
 }

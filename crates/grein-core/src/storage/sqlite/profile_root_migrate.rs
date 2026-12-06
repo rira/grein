@@ -7,6 +7,7 @@ use crate::error::Result;
 use crate::model::{
     Anchor, AnchorId, AuthorRole, ConversationNode, Thread, ThreadId, ThreadKind, ThreadStatus,
 };
+use crate::profiles::validate_profile_name;
 
 use super::nodes::insert_node_with_conn;
 use super::threads::insert_thread_with_conn;
@@ -21,6 +22,22 @@ struct LegacyRootRow {
 
 fn normalized_opt(raw: Option<String>) -> Option<String> {
     raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn normalize_ws_key(ws: Option<&str>) -> String {
+    let Some(raw) = ws.map(str::trim).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    if raw == "/" {
+        "/".to_string()
+    } else {
+        let trimmed = raw.trim_end_matches('/');
+        if trimmed.is_empty() {
+            "/".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
 }
 
 fn slugify_title(title: &str) -> String {
@@ -59,11 +76,7 @@ impl SqliteStorage {
         &self,
         default_profile_id: &str,
     ) -> Result<usize> {
-        let fallback_profile = if default_profile_id.trim().is_empty() {
-            "default".to_string()
-        } else {
-            default_profile_id.trim().to_ascii_lowercase()
-        };
+        let fallback_profile = validate_profile_name(default_profile_id)?;
 
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -114,13 +127,12 @@ impl SqliteStorage {
             let mut map = HashMap::new();
             for row in mapped {
                 let (id, cwd, ws_root, prof) = row?;
-                let effective_ws = normalized_opt(ws_root)
-                    .or_else(|| normalized_opt(cwd))
-                    .unwrap_or_default();
+                let effective_ws = normalized_opt(ws_root).or_else(|| normalized_opt(cwd));
+                let ws_key = normalize_ws_key(effective_ws.as_deref());
                 let effective_prof = normalized_opt(prof)
                     .map(|p| p.to_ascii_lowercase())
                     .unwrap_or_else(|| fallback_profile.clone());
-                map.entry((effective_ws, effective_prof)).or_insert(id);
+                map.entry((ws_key, effective_prof)).or_insert(id);
             }
             map
         };
@@ -128,13 +140,22 @@ impl SqliteStorage {
         let mut migrated = 0usize;
         for row in legacy_rows {
             let ws_root = normalized_opt(row.workspace_root).or_else(|| normalized_opt(row.cwd));
-            let ws_key = ws_root.clone().unwrap_or_default();
+            let ws_key = normalize_ws_key(ws_root.as_deref());
             let prof = normalized_opt(row.profile_id)
                 .map(|p| p.to_ascii_lowercase())
                 .unwrap_or_else(|| fallback_profile.clone());
 
             let group_id = match existing_groups.get(&(ws_key.clone(), prof.clone())) {
-                Some(id) => id.clone(),
+                Some(id) => {
+                    tx.execute(
+                        "UPDATE threads
+                         SET workspace_root = COALESCE(NULLIF(trim(workspace_root), ''), ?2),
+                             profile_id = ?3
+                         WHERE id = ?1",
+                        params![id, ws_root, prof],
+                    )?;
+                    id.clone()
+                }
                 None => {
                     let root_node = ConversationNode::new_root(AuthorRole::System, "");
                     insert_node_with_conn(&tx, &root_node)?;
@@ -185,9 +206,21 @@ impl SqliteStorage {
                 "UPDATE threads
                  SET parent_thread_id = ?2,
                      workspace_root = COALESCE(NULLIF(trim(workspace_root), ''), ?3),
-                     profile_id = COALESCE(NULLIF(trim(profile_id), ''), ?4)
+                     profile_id = ?4
                  WHERE id = ?1",
                 params![row.id, group_id, ws_root, prof],
+            )?;
+            tx.execute(
+                "WITH RECURSIVE desc(id) AS (
+                    SELECT id FROM threads WHERE parent_thread_id = ?1
+                    UNION ALL
+                    SELECT t.id FROM threads t JOIN desc d ON t.parent_thread_id = d.id
+                 )
+                 UPDATE threads
+                 SET workspace_root = COALESCE(NULLIF(trim(workspace_root), ''), ?2),
+                     profile_id = COALESCE(NULLIF(lower(trim(profile_id)), ''), ?3)
+                 WHERE id IN (SELECT id FROM desc)",
+                params![row.id, ws_root, prof],
             )?;
             migrated += 1;
         }

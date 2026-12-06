@@ -57,7 +57,25 @@ enum TaggedMcpServer {
     },
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
+struct StdioFields {
+    name: String,
+    command: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: Vec<AcpEnvVar>,
+}
+
+#[derive(Deserialize)]
+struct HttpSseFields {
+    name: String,
+    url: String,
+    #[serde(default)]
+    headers: Vec<AcpHttpHeader>,
+}
+
+#[derive(Serialize)]
 #[serde(untagged)]
 enum AcpMcpServerWire {
     Tagged(TaggedMcpServer),
@@ -102,26 +120,59 @@ impl Serialize for AcpMcpServer {
 
 impl<'de> Deserialize<'de> for AcpMcpServer {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = AcpMcpServerWire::deserialize(deserializer)?;
-        Ok(match wire {
-            AcpMcpServerWire::Stdio {
-                name,
-                command,
-                args,
-                env,
-            } => Self::Stdio {
-                name,
-                command,
-                args,
-                env,
+        let val = serde_json::Value::deserialize(deserializer)?;
+        let obj = val
+            .as_object()
+            .ok_or_else(|| serde::de::Error::custom("expected MCP server object"))?;
+
+        match obj.get("type") {
+            None | Some(serde_json::Value::Null) => {
+                let s: StdioFields =
+                    serde_json::from_value(val).map_err(serde::de::Error::custom)?;
+                Ok(Self::Stdio {
+                    name: s.name,
+                    command: s.command,
+                    args: s.args,
+                    env: s.env,
+                })
+            }
+            Some(serde_json::Value::String(tag)) => match tag.as_str() {
+                "stdio" => {
+                    let s: StdioFields =
+                        serde_json::from_value(val).map_err(serde::de::Error::custom)?;
+                    Ok(Self::Stdio {
+                        name: s.name,
+                        command: s.command,
+                        args: s.args,
+                        env: s.env,
+                    })
+                }
+                "http" => {
+                    let h: HttpSseFields =
+                        serde_json::from_value(val).map_err(serde::de::Error::custom)?;
+                    Ok(Self::Http {
+                        name: h.name,
+                        url: h.url,
+                        headers: h.headers,
+                    })
+                }
+                "sse" => {
+                    let h: HttpSseFields =
+                        serde_json::from_value(val).map_err(serde::de::Error::custom)?;
+                    Ok(Self::Sse {
+                        name: h.name,
+                        url: h.url,
+                        headers: h.headers,
+                    })
+                }
+                other => Err(serde::de::Error::custom(format!(
+                    "unsupported MCP server type '{other}'"
+                ))),
             },
-            AcpMcpServerWire::Tagged(TaggedMcpServer::Http { name, url, headers }) => {
-                Self::Http { name, url, headers }
-            }
-            AcpMcpServerWire::Tagged(TaggedMcpServer::Sse { name, url, headers }) => {
-                Self::Sse { name, url, headers }
-            }
-        })
+            Some(_) => Err(serde::de::Error::custom(
+                "MCP server 'type' must be a string",
+            )),
+        }
     }
 }
 

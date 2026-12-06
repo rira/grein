@@ -173,7 +173,7 @@ fn test_shell_metacharacters_are_never_auto_allowed() {
     let gate = PolicyGate::new(policy);
 
     let injections = [
-        "cargo test && rm -rf /",
+        "cargo test && echo hi",
         "cargo test; ls",
         "cargo test || ls",
         "cargo test | cat",
@@ -192,6 +192,10 @@ fn test_shell_metacharacters_are_never_auto_allowed() {
         );
     }
 
+    assert_eq!(
+        gate.evaluate(&run_command("cargo test && rm -rf /")),
+        PolicyDecision::Deny
+    );
     assert_eq!(
         gate.evaluate(&run_command("rm -rf / && echo hi")),
         PolicyDecision::Deny
@@ -342,8 +346,8 @@ fn test_preserves_quoted_hashes_and_strips_unquoted_comments() {
         &[
             "echo #danger",
             "printf #literal",
-            r##"echo \"#escaped\""##,
-            r"echo \\",
+            r##"echo "#escaped""##,
+            r"echo \",
         ]
     );
 
@@ -417,7 +421,11 @@ fn test_tool_invocation_request_builders_and_title_command_fallback() {
     assert_eq!(enriched.claude_tool_name(), Some("Bash"));
     assert_eq!(enriched.kind.as_deref(), Some("execute"));
     assert_eq!(enriched.claude_tool_name.as_deref(), Some("Bash"));
-    assert_eq!(enriched.command_line(), Some("sed -n '1,80p' src/lib.rs"));
+    assert_eq!(enriched.command_line(), None);
+    assert_eq!(
+        enriched.command_line_for_deny(),
+        Some("sed -n '1,80p' src/lib.rs")
+    );
 
     let with_args = ToolInvocationRequest::new(
         "shell",
@@ -477,12 +485,12 @@ fn test_default_safe_preset_broad_matching_pipelines_and_find_guards() {
     for safe_cmd in [
         ToolInvocationRequest::new(
             "Bash",
-            serde_json::json!({ "command": "sed -n '1,80p' foo" }),
+            serde_json::json!({ "command": "head -n 20 foo" }),
         )
         .with_kind("execute"),
         ToolInvocationRequest::new(
             "run_command",
-            serde_json::json!({ "CommandLine": "sed -n '1,80p' foo | head -n 20" }),
+            serde_json::json!({ "CommandLine": "cat foo | head -n 20" }),
         ),
         ToolInvocationRequest::new(
             "terminal",
@@ -492,9 +500,12 @@ fn test_default_safe_preset_broad_matching_pipelines_and_find_guards() {
             "shell",
             serde_json::json!({ "command": "find . -name '*.rs' | wc -l" }),
         ),
-        ToolInvocationRequest::new("Bash", serde_json::json!({}))
-            .with_kind("execute")
-            .with_title("git status -s"),
+        ToolInvocationRequest::new(
+            "Bash",
+            serde_json::json!({ "command": "git status -s" }),
+        )
+        .with_kind("execute")
+        .with_title("git status -s"),
         ToolInvocationRequest::new(
             "run_command",
             serde_json::json!({ "CommandLine": "nix flake check" }),
@@ -506,6 +517,11 @@ fn test_default_safe_preset_broad_matching_pipelines_and_find_guards() {
             "expected Allow for safe command {safe_cmd:?}"
         );
     }
+
+    let title_only_safe = ToolInvocationRequest::new("Bash", serde_json::json!({}))
+        .with_kind("execute")
+        .with_title("git status -s");
+    assert_eq!(gate.evaluate(&title_only_safe), PolicyDecision::PromptUser);
 
     for unsafe_cmd in [
         "sed -n '1,80p' foo && rm -f foo",

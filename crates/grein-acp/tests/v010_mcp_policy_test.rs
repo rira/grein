@@ -137,6 +137,25 @@ fn acp_mcp_server_json_serialization_and_roundtrip() {
             env: vec![],
         }
     );
+
+    assert!(
+        serde_json::from_value::<AcpMcpServer>(json!({
+            "type": "websocket",
+            "name": "bad",
+            "command": "mcp-bin"
+        }))
+        .is_err(),
+        "non-stdio type tag must not fall back to Stdio"
+    );
+    assert!(
+        serde_json::from_value::<AcpMcpServer>(json!({
+            "type": "http",
+            "name": "bad-http",
+            "command": "mcp-bin"
+        }))
+        .is_err(),
+        "invalid http payload must not fall back to Stdio"
+    );
 }
 
 #[test]

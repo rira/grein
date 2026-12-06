@@ -121,6 +121,12 @@ impl SqliteStorage {
             return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
         }
         insert_thread_with_conn(&tx, replacement_thread)?;
+        if replacement_thread.id != *old_thread_id {
+            tx.execute(
+                "UPDATE threads SET parent_thread_id = ?1 WHERE parent_thread_id = ?2",
+                params![replacement_thread.id.0.to_string(), old_thread_id.0.to_string()],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }

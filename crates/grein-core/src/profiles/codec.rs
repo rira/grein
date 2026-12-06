@@ -24,18 +24,59 @@ pub fn render_profile_toml(cfg: &ProfileConfig) -> Result<String> {
 /// and env overrides) so new and default profiles serve as self-documenting templates.
 pub fn render_profile_template_toml(cfg: &ProfileConfig) -> Result<String> {
     let base = render_profile_toml(cfg)?;
-    let reference = r#"
-# ── Reference template (uncomment and customize as needed) ───────────────────
-# badge = "PROD-RO"                  # Short tag shown on non-default roots/status bar
-# badge_tone = "info"                # info | warning | error | accent
-# prompt_on_enter = false            # Require y/n confirm when crossing into this root
-# default_agent_provider = "claude"  # Optional preferred ACP provider
-#
-# [isolation]
-# backend = "host"                   # "host" (isolated MCP/env) | "podman" (pod per root)
-# isolate_host_config = true         # Write scoped mcp.json + GREIN_MCP_CONFIG per root
-#
-# [isolation.podman]
+    let (top_raw, tables_raw) = match base.find("\n[") {
+        Some(idx) => (&base[..idx], &base[idx + 1..]),
+        None => (base.as_str(), ""),
+    };
+
+    let top_lines: Vec<&str> = top_raw
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            !(cfg.mcp_servers.is_empty() && trimmed == "mcp_servers = []")
+                && !(cfg.env_from_host.is_empty() && trimmed == "env_from_host = []")
+                && !(cfg.env_remove.is_empty() && trimmed == "env_remove = []")
+        })
+        .collect();
+
+    let mut top_ref = String::from(
+        "# ── Reference template (uncomment and customize as needed) ───────────────────\n",
+    );
+    if cfg.badge.is_none() {
+        top_ref.push_str("# badge = \"PROD-RO\"                  # Short tag shown on non-default roots/status bar\n");
+    }
+    if cfg.default_agent_provider.is_none() {
+        top_ref.push_str("# default_agent_provider = \"claude\"  # Optional preferred ACP provider\n");
+    }
+    if cfg.env_from_host.is_empty() {
+        top_ref.push_str("# env_from_host = [\"API_KEY\"]\n");
+    }
+    if cfg.env_remove.is_empty() {
+        top_ref.push_str("# env_remove = [\"PROD_RW_TOKEN\"]\n");
+    }
+
+    let mut filtered_tables = String::new();
+    let mut skip_empty_section = false;
+    for line in tables_raw.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[policy]" && cfg.policy == Default::default() {
+            skip_empty_section = true;
+            continue;
+        }
+        if trimmed == "[env]" && cfg.env.is_empty() {
+            skip_empty_section = true;
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            skip_empty_section = false;
+        }
+        if !skip_empty_section {
+            filtered_tables.push_str(line);
+            filtered_tables.push('\n');
+        }
+    }
+
+    let section_ref = r#"# [isolation.podman]
 # image = "ghcr.io/your-org/agent:latest"
 # workspace_mount = "rw"             # "ro" | "rw"
 # network = "none"                   # Pod network ("none", "bridge", etc.)
@@ -67,10 +108,19 @@ pub fn render_profile_template_toml(cfg: &ProfileConfig) -> Result<String> {
 #
 # [env]
 # DB_MODE = "readonly"
-# env_from_host = ["API_KEY"]
-# env_remove = ["PROD_RW_TOKEN"]
 "#;
-    Ok(format!("{}\n{}", base.trim_end(), reference.trim_start_matches('\n')))
+
+    let mut out = top_lines.join("\n");
+    out.push('\n');
+    out.push_str(&top_ref);
+    if !filtered_tables.trim().is_empty() {
+        out.push('\n');
+        out.push_str(filtered_tables.trim_end());
+        out.push('\n');
+    }
+    out.push('\n');
+    out.push_str(section_ref);
+    Ok(out)
 }
 
 pub fn parse_profile_json(raw: &str) -> Result<ProfileConfig> {
@@ -104,14 +154,31 @@ fn resolve_server_env(
     resolved
 }
 
-fn render_container_args(server: &McpServerConfig, resolved_env: &BTreeMap<String, String>) -> Vec<String> {
-    let mut args = vec!["run".to_string(), "--rm".to_string(), "-i".to_string()];
+fn render_container_args(
+    server: &McpServerConfig,
+    resolved_env: &BTreeMap<String, String>,
+) -> Option<Vec<String>> {
+    let image = server
+        .image
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('-') && !s.contains('\0'))?;
+
+    let mut args = vec![
+        "run".to_string(),
+        "--rm".to_string(),
+        "-i".to_string(),
+        "--cap-drop=ALL".to_string(),
+    ];
     if let Some(network) = server
         .network
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        if network.contains(':') || network.contains('\0') || network.starts_with('-') {
+            return None;
+        }
         args.push("--network".to_string());
         args.push(network.to_string());
     }
@@ -119,10 +186,23 @@ fn render_container_args(server: &McpServerConfig, resolved_env: &BTreeMap<Strin
         args.push("--read-only".to_string());
     }
     for mount in &server.mounts {
+        let src = mount.source.trim();
+        let dst = mount.target.trim();
+        if src.is_empty()
+            || dst.is_empty()
+            || src.contains(':')
+            || dst.contains(':')
+            || src.contains('\0')
+            || dst.contains('\0')
+            || src.starts_with('-')
+            || dst.starts_with('-')
+        {
+            return None;
+        }
         let spec = if mount.read_only {
-            format!("{}:{}:ro", mount.source, mount.target)
+            format!("{src}:{dst}:ro")
         } else {
-            format!("{}:{}", mount.source, mount.target)
+            format!("{src}:{dst}")
         };
         args.push("-v".to_string());
         args.push(spec);
@@ -131,16 +211,17 @@ fn render_container_args(server: &McpServerConfig, resolved_env: &BTreeMap<Strin
         args.push("-e".to_string());
         args.push(key.clone());
     }
-    if let Some(image) = server
-        .image
+    args.push(image.to_string());
+    if let Some(cmd) = server
+        .command
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        args.push(image.to_string());
+        args.push(cmd.to_string());
     }
     args.extend(server.args.iter().cloned());
-    args
+    Some(args)
 }
 
 pub fn render_mcp_servers_json(
@@ -195,16 +276,14 @@ pub fn render_mcp_servers_json(
                 }
             }
             McpTransport::Container => {
-                let (cmd, args) = match server
-                    .command
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    Some(custom_cmd) => (custom_cmd.to_string(), server.args.clone()),
-                    None => ("podman".to_string(), render_container_args(server, &resolved_env)),
+                let Some(args) = render_container_args(server, &resolved_env) else {
+                    tracing::warn!(
+                        server = %server.name,
+                        "skipping invalid container MCP server configuration"
+                    );
+                    continue;
                 };
-                obj.insert("command".to_string(), Value::String(cmd));
+                obj.insert("command".to_string(), Value::String("podman".to_string()));
                 obj.insert(
                     "args".to_string(),
                     Value::Array(args.into_iter().map(Value::String).collect()),
