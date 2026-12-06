@@ -4,6 +4,29 @@ All notable changes to **grein** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.2] - 2026-12-06
+
+### Fixed
+- **Security & Policy Hardening (`grein-acp` & `grein-workspace`):**
+  - Tokenize all shell separators (`&&`, `||`, `;`, `|`, `&`, newlines, subshells) and strip wrappers/paths in `deny_commands` with fail-closed quoting checks; removed unsafe `sed -n` and restricted `rg --pre`, `find -fprint*`/`-fls`, `git diff`/`show --output`/`--ext-diff`, and mutating `git branch` flags from `default_safe()`.
+  - Prevented untrusted display `title` from matching allow rules (while keeping `deny_commands` checks across all tools), prevented broad interpreter/wrapper scoping (`sh`/`bash`/`python*`/`sudo`/`env`), separated one-off `Deny` from explicit `DenyThread`/`DenySession` persistence, and honored explicit `false` overrides in `policy.toml`.
+  - Hardened Podman `extra_args` (blocking privilege/namespace/mount/device escalations) and `validate_mount` / `render_container_args` (absolute sources, traversal guards, `--cap-drop=ALL`), redacted `-e` values from error strings, enforced single-component `thread_id` validation in worktree/shadow allocators, required `git status` success in `AutoPruneClean`, guarded `diff.rs` against symlinks & oversized LCS matrices, and capped `ShellVtCapture` scrollback memory.
+- **PTY Reliability & macOS CI Hang Fix (`grein-workspace`):**
+  - Fixed infinite `write_all_to_fd` stalls and bidirectional reader/writer deadlocks by adding child-exit signaling (`exited`), finite write timeouts, bounded terminal query replies, non-blocking `Drop` child reaping with bounded deadlines, Linux `pipe2(O_CLOEXEC | O_NONBLOCK)`, and `PTY_SPAWN_LOCK` serialization around macOS `lsof` lookups.
+- **CLI, Engine, Daemon & Profile Isolation (`grein-cli` & `grein-core`):**
+  - Wired `tool_approval_policy` through `LazyPrefsRepository` and `SandboxPreferenceRepository` so persisted `safe`/`ask`/`auto` modes load cleanly on startup.
+  - Propagated explicit `-p`/`--profile` resolution errors instead of silently falling back to `default`, eliminated Unix-socket head-of-line blocking on `send_turn*` via dedicated RPC connections, and isolated `--sandbox` worktree/shadow paths and temp directories (`0o700`/`0o600`).
+  - Secured Podman `mcp.json` files (`0o700` dir, atomic `0o600` temp-file rename, deletion on teardown), added pod/sidecar RAII rollback and engine `Drop` teardown, serialized Profile Root deletion across descendants with `DriverSlot` cleanup, fixed `PolicyGate` mode-refresh races and multi-workspace `.grein/policy.toml` resolution, and ordered daemon PID cleanup after `on_shutdown()`.
+  - Fixed `ProfileConfig` template key ordering (`env_from_host`/`env_remove` above `[env]`), `policy.mode`/env-key validation, JSON-RPC error-before-result decoding, bounded `read_lossy_line` frames, SQLite `Immediate` transactions, and migration/trunk integrity checks.
+- **TUI, Modals, Keymap & Clipboard (`grein-tui`):**
+  - Fixed UTF-8 byte-slice paste panics (`.get(..N)`), modal mouse leaks into Settings and Help modals (unified `top_modal()` priority, wheel scroll clamp, `pane_selection` reset), and macOS JXA `TIFFRepresentation` property access.
+  - Fixed WSL/WSLg text clipboard encoding (`clip.exe` UTF-16LE BOM, PowerShell UTF-8 `OutputEncoding`, empty `wl-paste` fallback), unified `:keymap` persistence with `Settings` via `resolve_provider`, cleared stale `pending_profile_enter` on `ThreadDeleted`, enforced `prompt_on_enter` across cross-profile switches, and fixed Command Palette row-0 `Enter`, `from_palette` rename context, Composer `/:<provider>`, `/quit` confirmation, and `launch_menu.rs` `Tab+Shift`/small-screen layout.
+- **Packaging, Demo Tape & Docs:**
+  - Updated `docs/demo.tape` to v0.10.1+ keybindings & `GREIN_CONFIG_DIR`, pinned `.github/workflows/release.yml` `demo` runner to `ubuntu-24.04`, inherited workspace package metadata across all 5 crate manifests (zero Cargo warnings), and synced `SPECIFICATION.md` and `docs/{ARCHITECTURE,FEATURES,KEYBINDINGS}.md`.
+
+### Changed
+- **Two-Tier Architecture & Modularity (`ArchUnit`):** Extracted `AgentIsolationPort` into `grein-cli::engine::ports`, injected `AgentIsolationPort` and `ContainerRuntimePort` via `EngineDependencies` / `DoctorDeps`, moved `DagStorage for SqliteStorage` into `grein-core::storage::sqlite`, added ArchUnit Rule 8 forbidding bootstrap/concrete isolation leakage inside `engine/`, expanded Rule 2, and split oversized modules cleanly beneath the 1,000-line ceiling.
+
 ## [0.10.1] - 2026-12-06
 
 ### Added
