@@ -79,6 +79,17 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         cwd: Option<&str>,
         profile_id: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
+        self.create_root_with_profile_and_provider(title, cwd, profile_id, None)
+            .await
+    }
+
+    async fn create_root_with_profile_and_provider(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+        agent_provider: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
         let mut params = serde_json::Map::new();
         if let Some(title) = title {
             params.insert("title".to_string(), json!(title));
@@ -88,6 +99,9 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         }
         if let Some(pid) = profile_id {
             params.insert("profile_id".to_string(), json!(pid));
+        }
+        if let Some(provider) = agent_provider {
+            params.insert("agent_provider".to_string(), json!(provider));
         }
         self.call_dedicated_typed("session.create_root_thread", Value::Object(params))
             .await
@@ -288,7 +302,7 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
 #[async_trait]
 impl AgentTurnPort for UnixSocketEngineClient {
     async fn send_turn(&self, prompt: &str) -> Result<TurnDispatchResult, EngineError> {
-        self.call_typed("session.send_turn", json!({"prompt": prompt}))
+        self.call_dedicated_typed("session.send_turn", json!({"prompt": prompt}))
             .await
     }
 
@@ -297,7 +311,7 @@ impl AgentTurnPort for UnixSocketEngineClient {
         thread_id: &str,
         prompt: &str,
     ) -> Result<TurnDispatchResult, EngineError> {
-        self.call_typed(
+        self.call_dedicated_typed(
             "session.send_thread_turn",
             json!({"thread_id": thread_id, "prompt": prompt}),
         )
@@ -310,7 +324,7 @@ impl AgentTurnPort for UnixSocketEngineClient {
         prompt: &str,
         attachments: &[ImageAttachment],
     ) -> Result<(), EngineError> {
-        self.call(
+        self.call_dedicated(
             "session.send_thread_turn",
             json!({
                 "thread_id": thread_id,

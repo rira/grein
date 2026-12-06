@@ -1453,7 +1453,12 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         }),
         providers: Vec::new(),
         prefs: None,
-        container_runtime: None,
+        host_isolation: Arc::new(
+            grein_cli::bootstrap::profile_runtime::HostIsolatedConfigProvider::new(),
+        ),
+        podman_isolation: Arc::new(
+            grein_cli::bootstrap::profile_runtime::PodmanPodIsolationProvider::default(),
+        ),
         profile_name: None,
     };
 

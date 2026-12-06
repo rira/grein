@@ -606,8 +606,10 @@ fn rule_2_core_domain_purity_no_rusqlite() {
         core_src.join("anchor.rs"),
         core_src.join("blackboard.rs"),
         core_src.join("error.rs"),
+        core_src.join("paths.rs"),
     ];
     collect_rs_files(&core_src.join("port"), &mut targets);
+    collect_rs_files(&core_src.join("profiles"), &mut targets);
 
     assert!(
         targets.iter().all(|p| p.is_file()),
@@ -819,6 +821,49 @@ fn rule_7_ttc_005_keymap_tier1_no_target_os() {
     assert!(
         violations.is_empty(),
         "Rule 7 (TTC-005 Keymap Tier 1 No target_os) violated:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn rule_8_ttc_006_engine_no_bootstrap_or_concrete_isolation_providers() {
+    let root = workspace_root();
+    let engine_dir = root.join("crates/grein-cli/src/engine");
+    let mut targets = Vec::new();
+    collect_rs_files(&engine_dir, &mut targets);
+    assert!(
+        targets.len() >= 10,
+        "expected engine files to scan, found {}",
+        targets.len()
+    );
+
+    let forbidden = [
+        "PodmanCliRuntime",
+        "HostIsolatedConfigProvider",
+        "PodmanPodIsolationProvider",
+        "profile_runtime",
+    ];
+    let mut violations = Vec::new();
+    for path in targets {
+        if is_dedicated_test_submodule(&path) {
+            verify_dedicated_test_file_is_cfg_test_gated(&path);
+            continue;
+        }
+        let src =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let tokens = production_tokens(&src);
+        for (line, ident) in find_forbidden_idents(&tokens, &forbidden) {
+            violations.push(format!(
+                "{}:{}: forbidden `{ident}` reference inside engine/",
+                path.display(),
+                line
+            ));
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Rule 8 (TTC-006 Engine No Bootstrap or Concrete Isolation Providers) violated:\n{}",
         violations.join("\n")
     );
 }

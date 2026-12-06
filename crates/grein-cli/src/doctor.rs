@@ -8,6 +8,7 @@ use grein_core::storage::sqlite::SqliteStorage;
 use grein_core::{default_prefs_db_path, UserPrefsStore};
 use grein_tui::terminal::providers::default_registry;
 use grein_tui::terminal::{ColorCapability, TerminalEnv, TerminalKind};
+use grein_workspace::{ContainerRuntimePort, PodmanCliRuntime};
 use serde::{Deserialize, Serialize};
 
 use crate::args::DoctorArgs;
@@ -47,6 +48,7 @@ pub struct DoctorDeps {
     pub session_db_probe: DbProbe,
     pub prefs_db_probe: DbProbe,
     pub agent_discoverer: AgentDiscoverer,
+    pub container_runtime: Arc<dyn ContainerRuntimePort>,
 }
 
 impl DoctorDeps {
@@ -69,6 +71,7 @@ impl DoctorDeps {
                     .map_err(|e| e.to_string())
             }),
             agent_discoverer: Arc::new(|| resolve_agents_configuration(None::<&Path>, None)),
+            container_runtime: Arc::new(PodmanCliRuntime::new()),
         }
     }
 }
@@ -390,40 +393,28 @@ fn check_preferences_db(prefs_path: Option<&Path>, probe: &DbProbe) -> DoctorChe
     }
 }
 
-fn check_container_runtime_with(program: &str) -> DoctorCheck {
-    match Command::new(program).arg("--version").output() {
-        Ok(out) if out.status.success() => {
-            let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            let detail = if version.is_empty() {
-                "podman available".to_string()
-            } else {
-                format!("podman available ({version})")
-            };
-            DoctorCheck {
-                name: "container_runtime".to_string(),
-                status: CheckStatus::Ok,
-                detail,
-            }
+fn check_container_runtime(runtime: &dyn ContainerRuntimePort) -> DoctorCheck {
+    let status = runtime.check_availability();
+    if status.available {
+        let detail = match status.version.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(version) => format!("{} available ({version})", status.runtime_name),
+            None => format!("{} available", status.runtime_name),
+        };
+        DoctorCheck {
+            name: "container_runtime".to_string(),
+            status: CheckStatus::Ok,
+            detail,
         }
-        Ok(out) => DoctorCheck {
+    } else {
+        DoctorCheck {
             name: "container_runtime".to_string(),
             status: CheckStatus::Ok,
             detail: format!(
-                "podman not ready (exited with status {}; optional — host profiles work without podman)",
-                out.status
+                "{} not ready ({}; optional — host profiles work without podman)",
+                status.runtime_name, status.detail
             ),
-        },
-        Err(_) => DoctorCheck {
-            name: "container_runtime".to_string(),
-            status: CheckStatus::Ok,
-            detail: "podman not found on PATH (optional — host profiles work without podman)"
-                .to_string(),
-        },
+        }
     }
-}
-
-fn check_container_runtime() -> DoctorCheck {
-    check_container_runtime_with("podman")
 }
 
 pub fn collect_doctor_report_with(deps: &DoctorDeps) -> DoctorReport {
@@ -439,7 +430,7 @@ pub fn collect_doctor_report_with(deps: &DoctorDeps) -> DoctorReport {
             &deps.session_db_probe,
         ),
         check_preferences_db(deps.prefs_db_path.as_deref(), &deps.prefs_db_probe),
-        check_container_runtime(),
+        check_container_runtime(deps.container_runtime.as_ref()),
     ];
     let ok = !checks.iter().any(|c| c.status == CheckStatus::Error);
     DoctorReport { ok, checks }
@@ -512,22 +503,70 @@ mod tests {
 
     #[test]
     fn test_check_container_runtime_reports_available_and_missing_as_ok() {
-        let missing = check_container_runtime_with("/nonexistent/podman-missing");
+        use grein_workspace::ContainerRuntimeStatus;
+        use grein_workspace::{
+            ContainerError, ContainerExecSpec, ContainerRunSpec, PodInfo, PodSpec,
+        };
+
+        struct StubRuntime(ContainerRuntimeStatus);
+        impl ContainerRuntimePort for StubRuntime {
+            fn runtime_name(&self) -> &str {
+                &self.0.runtime_name
+            }
+            fn check_availability(&self) -> ContainerRuntimeStatus {
+                self.0.clone()
+            }
+            fn ensure_pod(&self, _: &PodSpec) -> Result<String, ContainerError> {
+                unreachable!()
+            }
+            fn start_sidecar(&self, _: &ContainerRunSpec) -> Result<String, ContainerError> {
+                unreachable!()
+            }
+            fn build_stdio_command(
+                &self,
+                _: &ContainerRunSpec,
+            ) -> Result<(String, Vec<String>), ContainerError> {
+                unreachable!()
+            }
+            fn build_exec_command(
+                &self,
+                _: &ContainerExecSpec,
+            ) -> Result<(String, Vec<String>), ContainerError> {
+                unreachable!()
+            }
+            fn remove_pod(&self, _: &str, _: bool) -> Result<(), ContainerError> {
+                unreachable!()
+            }
+            fn list_managed_pods(&self) -> Result<Vec<PodInfo>, ContainerError> {
+                unreachable!()
+            }
+        }
+
+        let missing = check_container_runtime(&StubRuntime(ContainerRuntimeStatus {
+            available: false,
+            runtime_name: "podman".to_string(),
+            version: None,
+            detail: "podman binary not found".to_string(),
+        }));
         assert_eq!(missing.name, "container_runtime");
         assert_eq!(missing.status, CheckStatus::Ok);
         assert!(missing.detail.contains("optional"));
 
-        let temp = tempfile::tempdir().expect("tempdir");
-        let fake_podman = temp.path().join("podman");
-        std::fs::write(&fake_podman, "#!/bin/sh\necho 'podman version 5.2.0'\n")
-            .expect("write fake podman");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&fake_podman, PermissionsExt::from_mode(0o755))
-                .expect("chmod fake podman");
-        }
-        let available = check_container_runtime_with(fake_podman.to_str().unwrap());
+        let failed = check_container_runtime(&StubRuntime(ContainerRuntimeStatus {
+            available: false,
+            runtime_name: "podman".to_string(),
+            version: None,
+            detail: "podman --version exited with code 1".to_string(),
+        }));
+        assert_eq!(failed.status, CheckStatus::Ok);
+        assert!(failed.detail.contains("exited with code 1"));
+
+        let available = check_container_runtime(&StubRuntime(ContainerRuntimeStatus {
+            available: true,
+            runtime_name: "podman".to_string(),
+            version: Some("podman version 5.2.0".to_string()),
+            detail: "podman version 5.2.0".to_string(),
+        }));
         assert_eq!(available.name, "container_runtime");
         assert_eq!(available.status, CheckStatus::Ok);
         assert_eq!(available.detail, "podman available (podman version 5.2.0)");

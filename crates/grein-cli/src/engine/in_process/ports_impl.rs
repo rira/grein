@@ -72,6 +72,17 @@ impl ThreadUseCasePort for InProcessEngine {
             .await
     }
 
+    async fn create_root_with_profile_and_provider(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+        agent_provider: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        self.create_root_with_profile_and_provider_impl(title, cwd, profile_id, agent_provider)
+            .await
+    }
+
     async fn create_agent_thread(
         &self,
         title: Option<&str>,

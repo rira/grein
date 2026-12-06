@@ -165,8 +165,12 @@ fn hydrate_launch_menu_options_reads_profiles_lazily_and_detects_server_socket()
 fn build_reload_tail_args_strips_menu_and_forwards_resolved_profile() {
     let raw: Vec<OsString> = vec!["--menu".into(), "--sandbox".into()];
     assert_eq!(
-        build_reload_tail_args(&raw, Some("prod-ro")),
+        build_reload_tail_args(&raw, true, Some("prod-ro")),
         vec![OsString::from("--sandbox"), OsString::from("-p"), OsString::from("prod-ro")]
+    );
+    assert_eq!(
+        build_reload_tail_args(&raw, false, None),
+        Vec::<OsString>::new()
     );
 
     let with_old_prof: Vec<OsString> = vec![
@@ -177,16 +181,20 @@ fn build_reload_tail_args_strips_menu_and_forwards_resolved_profile() {
         "--profile=old3".into(),
     ];
     assert_eq!(
-        build_reload_tail_args(&with_old_prof, Some("work")),
+        build_reload_tail_args(&with_old_prof, false, Some("work")),
         vec![OsString::from("-p"), OsString::from("work")]
+    );
+    assert_eq!(
+        build_reload_tail_args(&with_old_prof, true, None),
+        vec![OsString::from("--sandbox")]
     );
 
     assert_eq!(
-        build_reload_tail_args(&["--menu".into()], None),
+        build_reload_tail_args(&["--menu".into()], false, None),
         Vec::<OsString>::new()
     );
     assert_eq!(
-        build_reload_tail_args(&["--menu".into()], Some("  ")),
+        build_reload_tail_args(&["--menu".into()], false, Some("  ")),
         Vec::<OsString>::new()
     );
 }
@@ -205,6 +213,10 @@ fn cli_binary_help_and_menu_error_paths_do_not_create_db_or_socket() {
         .expect("run --help");
     assert!(help.status.success());
     let help_out = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        help_out.contains("Terminal-native DAG workspace for parallel ACP AI coding agents"),
+        "{help_out}"
+    );
     assert!(help_out.contains("--menu"), "{help_out}");
     assert!(help_out.contains("--sandbox"), "{help_out}");
     assert!(!help_out.contains("--standalone"), "{help_out}");

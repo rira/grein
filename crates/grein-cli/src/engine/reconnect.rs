@@ -16,6 +16,7 @@ const DEFAULT_MAX_BACKOFF: Duration = Duration::from_millis(500);
 const DEFAULT_MAX_ELAPSED: Duration = Duration::from_secs(30);
 const DEDICATED_TRANSIENT_RETRIES: usize = 2;
 const DEDICATED_RETRY_DELAY: Duration = Duration::from_millis(50);
+const EVENT_STREAM_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Exponential backoff schedule for daemon socket reconnection.
 pub(super) struct ReconnectBackoff {
@@ -86,6 +87,10 @@ pub(super) fn is_idempotent_rpc(method: &str) -> bool {
             | "pty_snapshot"
             | "session.focus_workspace"
             | "focus_workspace"
+            | "profiles.list"
+            | "session.list_profiles"
+            | "profiles.set_default"
+            | "policy.set_approval_mode"
     )
 }
 
@@ -131,8 +136,16 @@ pub(super) async fn connect_dedicated_with_retry(
 pub(super) async fn connect_event_stream(
     socket_path: &Path,
 ) -> Result<Option<(BufReader<OwnedReadHalf>, OwnedWriteHalf)>, EngineError> {
-    let stream = UnixStream::connect(socket_path)
+    connect_event_stream_with_timeout(socket_path, EVENT_STREAM_ATTEMPT_TIMEOUT).await
+}
+
+pub(super) async fn connect_event_stream_with_timeout(
+    socket_path: &Path,
+    attempt_timeout: Duration,
+) -> Result<Option<(BufReader<OwnedReadHalf>, OwnedWriteHalf)>, EngineError> {
+    let stream = tokio::time::timeout(attempt_timeout, UnixStream::connect(socket_path))
         .await
+        .map_err(|_| EngineError::Transport("event stream connect timed out".to_string()))?
         .map_err(|e| EngineError::Transport(e.to_string()))?;
     let (read, mut writer) = stream.into_split();
     let req = json!({
@@ -152,9 +165,9 @@ pub(super) async fn connect_event_stream(
 
     let mut reader = BufReader::new(read);
     let mut ack = String::new();
-    let n = reader
-        .read_line(&mut ack)
+    let n = tokio::time::timeout(attempt_timeout, reader.read_line(&mut ack))
         .await
+        .map_err(|_| EngineError::Transport("event stream subscribe ack timed out".to_string()))?
         .map_err(|e| EngineError::Transport(e.to_string()))?;
     if n == 0 {
         return Ok(None);
@@ -287,11 +300,38 @@ mod tests {
         assert!(is_idempotent_rpc("session.ping"));
         assert!(is_idempotent_rpc("session.list_threads"));
         assert!(is_idempotent_rpc("session.focus_workspace"));
+        assert!(is_idempotent_rpc("profiles.list"));
+        assert!(is_idempotent_rpc("session.list_profiles"));
+        assert!(is_idempotent_rpc("profiles.set_default"));
+        assert!(is_idempotent_rpc("policy.set_approval_mode"));
         assert!(!is_idempotent_rpc("session.send_turn"));
         assert!(!is_idempotent_rpc("session.send_thread_turn"));
         assert!(!is_idempotent_rpc("session.create_root_thread"));
         assert!(!is_idempotent_rpc("session.fork_thread"));
         assert!(!is_idempotent_rpc("session.shell"));
+    }
+
+    #[tokio::test]
+    async fn connect_event_stream_times_out_when_ack_stalls() {
+        use tokio::net::UnixListener;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("stall_ack.sock");
+        let listener = UnixListener::bind(&sock).expect("bind");
+
+        let accept_task = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.expect("accept");
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        });
+
+        let err = connect_event_stream_with_timeout(&sock, Duration::from_millis(80))
+            .await
+            .expect_err("stalled subscribe ack must time out");
+        assert!(
+            err.to_string().contains("timed out"),
+            "expected timeout error, got: {err}"
+        );
+        accept_task.abort();
     }
 
     #[tokio::test]

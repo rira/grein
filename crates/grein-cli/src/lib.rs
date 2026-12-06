@@ -15,6 +15,9 @@ pub mod standalone;
 pub mod subagent_watch;
 pub mod terminal;
 
+#[cfg(test)]
+mod tests_daemon_extra;
+
 pub use args::{
     AgentsArgs, AttachArgs, Cli, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, DoctorArgs,
     InputFormatArg, OutputFormatArg, ProfileArgs, ProfileCommand, ProfileFormatArg, SettingsArgs,

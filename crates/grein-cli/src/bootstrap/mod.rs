@@ -5,6 +5,7 @@ pub mod policy;
 pub mod profile_runtime;
 pub mod registry;
 pub mod reload;
+mod scoped_workspace;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,8 @@ pub struct BootstrapConfig {
     pub initial_mode: InitialSessionMode,
     pub sandbox: bool,
     pub profile_name: Option<String>,
+    pub worktrees_base_dir: Option<PathBuf>,
+    pub shadow_base_dir: Option<PathBuf>,
 }
 
 impl BootstrapConfig {
@@ -73,6 +76,8 @@ impl BootstrapConfig {
             initial_mode,
             sandbox: false,
             profile_name: None,
+            worktrees_base_dir: None,
+            shadow_base_dir: None,
         }
     }
 
@@ -92,8 +97,14 @@ impl BootstrapConfig {
 
 pub fn build_registry(config: &BootstrapConfig) -> Result<FrozenPluginRegistry, RegistryError> {
     let mut builder = PluginRegistryBuilder::new();
-    builder.register_workspace_plugin(Arc::new(GitWorktreePlugin::new()))?;
-    builder.register_workspace_plugin(Arc::new(ShadowCopyPlugin::new()))?;
+    builder.register_workspace_plugin(Arc::new(GitWorktreePlugin::with_bases(
+        config.worktrees_base_dir.clone(),
+        config.shadow_base_dir.clone(),
+    )))?;
+    builder.register_workspace_plugin(Arc::new(ShadowCopyPlugin::with_bases(
+        config.worktrees_base_dir.clone(),
+        config.shadow_base_dir.clone(),
+    )))?;
 
     let disabled = config.acp_explicitly_disabled();
     let auth_override = config.auth_override();
@@ -146,6 +157,15 @@ pub fn build_registry(config: &BootstrapConfig) -> Result<FrozenPluginRegistry, 
 }
 
 pub fn build_prefs_repository(config: &BootstrapConfig) -> Arc<dyn PreferenceRepository> {
+    if config.sandbox {
+        if let Ok(repo) = SandboxPreferenceRepository::from_path(config.prefs_db_path.as_deref())
+        {
+            return Arc::new(repo);
+        }
+        if let Ok(empty) = SandboxPreferenceRepository::empty() {
+            return Arc::new(empty);
+        }
+    }
     Arc::new(LazyPrefsRepository::for_path(config.prefs_db_path.clone()))
 }
 
@@ -236,6 +256,14 @@ pub fn build_engine_dependencies_with_prefs(
         .unwrap_or_else(|_| "safe".to_string());
     let runtime_policy = policy::build_runtime_policy(&policy_mode, &config.cwd);
     let policy_gate: Arc<dyn PermissionPolicyPort> = Arc::new(PolicyGate::new(runtime_policy));
+    let container_runtime: Arc<dyn grein_workspace::ContainerRuntimePort> =
+        Arc::new(grein_workspace::PodmanCliRuntime::new());
+    let host_isolation = Arc::new(profile_runtime::HostIsolatedConfigProvider::with_container_runtime(
+        Arc::clone(&container_runtime),
+    ));
+    let podman_isolation = Arc::new(profile_runtime::PodmanPodIsolationProvider::new(
+        container_runtime,
+    ));
 
     EngineDependencies {
         storage,
@@ -250,7 +278,8 @@ pub fn build_engine_dependencies_with_prefs(
         acp_config,
         providers,
         prefs: Some(prefs),
-        container_runtime: Some(Arc::new(grein_workspace::PodmanCliRuntime::new())),
+        host_isolation,
+        podman_isolation,
         profile_name: config.profile_name.clone(),
     }
 }
@@ -321,6 +350,7 @@ pub fn build_doctor_deps(config: &BootstrapConfig, registry: &FrozenPluginRegist
     let discovered = registry.discovered_agents();
     let cfg_path = config.acp_config_path.clone();
     let search_path = config.search_path.clone();
+    let sandbox = config.sandbox;
     DoctorDeps {
         cwd: config.cwd.clone(),
         state_dir: config.state_dir.clone(),
@@ -332,15 +362,22 @@ pub fn build_doctor_deps(config: &BootstrapConfig, registry: &FrozenPluginRegist
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         }),
-        prefs_db_probe: Arc::new(|path| {
-            UserPrefsStore::open(path)
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+        prefs_db_probe: Arc::new(move |path| {
+            if sandbox {
+                UserPrefsStore::open_read_only_snapshot(path)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            } else {
+                UserPrefsStore::open(path)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            }
         }),
         agent_discoverer: Arc::new(move || match cfg_path.as_deref() {
             Some(path) => resolve_agents_configuration(Some(path), search_path.as_deref()),
             None => Ok(discovered.clone()),
         }),
+        container_runtime: Arc::new(grein_workspace::PodmanCliRuntime::new()),
     }
 }
 
@@ -380,7 +417,8 @@ pub fn build_headless_deps(
                 acp_config: None,
                 providers: Vec::new(),
                 prefs: None,
-                container_runtime: None,
+                host_isolation: Arc::new(profile_runtime::HostIsolatedConfigProvider::new()),
+                podman_isolation: Arc::new(profile_runtime::PodmanPodIsolationProvider::default()),
                 profile_name: None,
             };
             let engine = InProcessEngine::with_dependencies(deps)?;
@@ -403,6 +441,18 @@ pub(super) fn build_settings_deps_with_prefs(
     sandbox_prefs: Option<Arc<dyn PreferenceRepository>>,
 ) -> Result<SettingsDeps, Box<dyn std::error::Error + Send + Sync>> {
     if let Some(repo) = sandbox_prefs {
+        let write_repo = if read_only { None } else { Some(Arc::clone(&repo)) };
+        return Ok(SettingsDeps {
+            read_repo: repo,
+            write_repo,
+            toml_codec: Arc::new(TomlSettingsCodec),
+            json_codec: Arc::new(JsonSettingsCodec),
+        });
+    }
+    if config.sandbox {
+        let repo: Arc<dyn PreferenceRepository> = Arc::new(
+            SandboxPreferenceRepository::from_path(config.prefs_db_path.as_deref())?,
+        );
         let write_repo = if read_only { None } else { Some(Arc::clone(&repo)) };
         return Ok(SettingsDeps {
             read_repo: repo,
@@ -473,15 +523,21 @@ where
             .map(|threads| !threads.is_empty())
             .unwrap_or(false)
     {
-        ThreadUseCasePort::focus_or_create_workspace_for_mode_and_profile(
+        match ThreadUseCasePort::focus_or_create_workspace_for_mode_and_profile(
             &*engine,
             &config.cwd,
             target_kind,
             config.profile_name.as_deref(),
         )
-            .await
-            .ok()
-            .map(|tid| tid.0.to_string())
+        .await
+        {
+            Ok(tid) => Some(tid.0.to_string()),
+            Err(err) if config.profile_name.is_some() => {
+                engine.shutdown().await;
+                return Err(Box::new(err));
+            }
+            Err(_) => None,
+        }
     } else {
         None
     };
@@ -512,6 +568,8 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
         config.state_dir = sb.path().join("state");
         config.default_db_path = config.state_dir.join("session.db");
         config.default_socket_path = sb.path().join("daemon.sock");
+        config.worktrees_base_dir = Some(sb.path().join("worktrees"));
+        config.shadow_base_dir = Some(sb.path().join("shadow"));
         Arc::new(SandboxPreferenceRepository::from_path(
             config.prefs_db_path.as_deref(),
         )?)
@@ -536,8 +594,10 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
             let raw_tail: Vec<OsString> = args.collect();
             let tail = launch_menu::build_reload_tail_args(
                 &raw_tail,
+                config.sandbox,
                 config.profile_name.as_deref(),
             );
+            drop(_sandbox_guard);
             let err = exec_reload_process(argv0.as_deref(), &tail);
             Err(Box::new(err))
         }
@@ -549,352 +609,15 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
             let raw_tail: Vec<OsString> = args.collect();
             let tail = launch_menu::build_reload_tail_args(
                 &raw_tail,
+                config.sandbox,
                 config.profile_name.as_deref(),
             );
+            drop(_sandbox_guard);
             let err = exec_reload_process(argv0.as_deref(), &tail);
             Err(Box::new(err))
         }
     }
 }
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::args::{
-        AttachArgs, Command, DaemonArgs, SettingsCommand, SettingsExportArgs, StatusArgs,
-        ThreadsArgs,
-    };
-    use crate::doctor::collect_doctor_report_with;
-    use crate::engine::UnixSocketEngineClient;
-    use crate::headless::{collect_status_output_with, collect_threads_output_with};
-    use crate::settings_cmd::handle_settings_with;
-    use crate::standalone::spawn_standalone_pair_with_engine;
-    use reload::{resolve_daemon_paths, run_daemon_session};
+mod tests;
 
-    #[tokio::test]
-    async fn bootstrap_composes_registry_dependencies_and_command_adapters() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let prefs_db = temp.path().join("prefs.db");
-        let db_path = temp.path().join("session.db");
-        let bin_dir = temp.path().join("bin");
-        std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
-        let fake_agy = bin_dir.join("agy");
-        std::fs::write(&fake_agy, "#!/bin/sh\n").expect("write fake agy");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&fake_agy).expect("meta").permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(&fake_agy, perms).expect("chmod");
-        }
-
-        let config = BootstrapConfig {
-            cwd: temp.path().to_path_buf(),
-            search_path: Some(bin_dir.to_string_lossy().into_owned()),
-            acp_config_path: None,
-            agent_bin_env: None,
-            agent_args_env: None,
-            agent_auth_env: None,
-            prefs_db_path: Some(prefs_db.clone()),
-            state_dir: temp.path().join("state"),
-            default_db_path: db_path.clone(),
-            default_socket_path: temp.path().join("daemon.sock"),
-            initial_mode: InitialSessionMode::Terminal,
-            sandbox: false,
-            profile_name: None,
-        };
-
-        let registry = build_registry(&config).expect("build_registry");
-        assert!(registry.plugin_ids().contains(&"agent.agy"));
-        assert!(registry.plugin_ids().contains(&"agent.claude"));
-        assert!(registry.plugin_ids().contains(&"workspace.git_worktree"));
-        assert!(registry.plugin_ids().contains(&"workspace.shadow_copy"));
-        assert_eq!(
-            registry.select_workspace_plugin(&config.cwd).map(|p| p.isolation_mode()),
-            Some("shadow_copy")
-        );
-        assert_eq!(registry.active_agent().map(|p| p.kind()), Some(AcpAgentKind::Agy));
-
-        registry.start_all().await.expect("start_all");
-
-        let engine = Arc::new(build_engine_for_db(&db_path, &config, &registry).expect("engine"));
-        engine.ensure_main_thread().await.expect("ensure main");
-
-        let headless_deps = build_headless_deps(&config, &registry);
-        let threads = collect_threads_output_with(
-            &ThreadsArgs {
-                json: true,
-                db: Some(db_path.clone()),
-            },
-            &headless_deps,
-        )
-        .await
-        .expect("threads");
-        assert_eq!(threads.len(), 2);
-        let status = collect_status_output_with(
-            &StatusArgs {
-                json: true,
-                socket: None,
-                db: Some(db_path.clone()),
-            },
-            &headless_deps,
-        )
-        .await;
-        assert_eq!(status.thread_count, 2);
-
-        let doctor_deps = build_doctor_deps(&config, &registry);
-        let report = collect_doctor_report_with(&doctor_deps);
-        assert!(report
-            .checks
-            .iter()
-            .any(|c| c.name == "acp_agents" && c.detail.contains("agy")));
-
-        let settings_deps = build_settings_deps(&config, true).expect("settings deps");
-        handle_settings_with(
-            &crate::args::SettingsArgs {
-                command: SettingsCommand::Export(SettingsExportArgs::default()),
-            },
-            &settings_deps,
-        )
-        .expect("settings export");
-
-        let standalone_engine = build_in_memory_engine(&config, &registry).expect("in_memory");
-        let (mut client, shutdown_tx, handle) =
-            spawn_standalone_pair_with_engine(standalone_engine);
-        client.ping().await.expect("standalone ping");
-        let _ = shutdown_tx.send(());
-        handle.await.unwrap().expect("standalone exit");
-
-        registry.shutdown_all().await.expect("shutdown_all");
-    }
-
-    #[test]
-    fn resolve_daemon_paths_decouples_defaults_and_preserves_explicit_socket_isolation() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let default_db = temp.path().join("xdg-state/session.db");
-        let default_socket = temp.path().join("xdg-runtime/daemon.sock");
-        let config = BootstrapConfig {
-            cwd: temp.path().to_path_buf(),
-            search_path: None,
-            acp_config_path: None,
-            agent_bin_env: None,
-            agent_args_env: None,
-            agent_auth_env: None,
-            prefs_db_path: None,
-            state_dir: temp.path().join("xdg-state"),
-            default_db_path: default_db.clone(),
-            default_socket_path: default_socket.clone(),
-            initial_mode: InitialSessionMode::Terminal,
-            sandbox: false,
-            profile_name: None,
-        };
-
-        assert_eq!(
-            resolve_daemon_paths(None, None, &config),
-            (default_socket.clone(), default_db)
-        );
-
-        let explicit_sock = temp.path().join("custom/daemon.sock");
-        assert_eq!(
-            resolve_daemon_paths(Some(explicit_sock.clone()), None, &config),
-            (explicit_sock.clone(), temp.path().join("custom/session.db"))
-        );
-
-        let explicit_db = temp.path().join("custom/override.db");
-        assert_eq!(
-            resolve_daemon_paths(Some(explicit_sock.clone()), Some(explicit_db.clone()), &config),
-            (explicit_sock, explicit_db.clone())
-        );
-        assert_eq!(
-            resolve_daemon_paths(None, Some(explicit_db.clone()), &config),
-            (default_socket, explicit_db)
-        );
-    }
-
-    #[tokio::test]
-    async fn sandbox_rejects_daemon_and_attach_subcommands() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let mut config = BootstrapConfig::from_env(InitialSessionMode::Terminal);
-        config.cwd = temp.path().to_path_buf();
-        config.state_dir = temp.path().join("state");
-        config.default_db_path = config.state_dir.join("session.db");
-        config.default_socket_path = temp.path().join("daemon.sock");
-        config.sandbox = true;
-
-        let registry = build_registry(&config).expect("registry");
-        let prefs: Arc<dyn PreferenceRepository> =
-            Arc::new(UserPrefsStore::in_memory().expect("in_memory prefs"));
-
-        let daemon_err = dispatch_cli(
-            Some(Command::Daemon(DaemonArgs::default())),
-            &config,
-            &registry,
-            Arc::clone(&prefs),
-        )
-        .await
-        .expect_err("sandbox daemon must fail");
-        assert!(daemon_err.to_string().contains("--sandbox"));
-
-        let attach_err = dispatch_cli(
-            Some(Command::Attach(AttachArgs::default())),
-            &config,
-            &registry,
-            prefs,
-        )
-        .await
-        .expect_err("sandbox attach must fail");
-        assert!(attach_err.to_string().contains("--sandbox"));
-    }
-
-    #[test]
-    fn bootstrap_config_from_env_uses_global_paths() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
-
-        let config = BootstrapConfig::from_env(InitialSessionMode::Terminal);
-        assert_eq!(config.state_dir, grein_core::paths::global_state_dir());
-        assert_eq!(
-            config.default_db_path,
-            grein_core::paths::global_session_db_path()
-        );
-        assert_eq!(
-            config.default_socket_path,
-            grein_core::paths::global_daemon_socket_path()
-        );
-        assert!(!config.sandbox);
-    }
-
-    #[tokio::test]
-    async fn standalone_and_daemon_sessions_await_engine_shutdown_on_exit() {
-        use grein_tui::engine_port::TuiEnginePort;
-        use std::os::unix::fs::PermissionsExt;
-
-        let temp = tempfile::tempdir().expect("tempdir");
-        let marker_standalone = temp.path().join("acp_stopped_standalone.txt");
-        let marker_daemon = temp.path().join("acp_stopped_daemon.txt");
-
-        let write_acp_script = |script_path: &Path, marker: &Path| {
-            let script = format!(
-                r#"#!/bin/sh
-while IFS= read -r line; do
-    rest=${{line#*\"id\":}}; id=${{rest%%,*}}; id=${{id%%\}}*}}
-    case "$line" in
-        *'"method":"initialize"'*)
-            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1,"agentInfo":{{"name":"spy","version":"1.0"}},"authMethods":[],"agentCapabilities":{{}}}}}}\n' "$id"
-            ;;
-        *'"method":"session/new"'*)
-            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sess-spy"}}}}\n' "$id"
-            ;;
-        *'"method":"session/prompt"'*)
-            printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"sess-spy","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"ok"}}}}}}}}\n'
-            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id"
-            ;;
-    esac
-done
-printf "EOF\n" > "{}"
-"#,
-                marker.display()
-            );
-            std::fs::write(script_path, script).expect("write script");
-            let mut perms = std::fs::metadata(script_path).expect("meta").permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(script_path, perms).expect("chmod");
-        };
-
-        let script_standalone = temp.path().join("acp_standalone.sh");
-        let script_daemon = temp.path().join("acp_daemon.sh");
-        write_acp_script(&script_standalone, &marker_standalone);
-        write_acp_script(&script_daemon, &marker_daemon);
-
-        let config_standalone = BootstrapConfig {
-            cwd: temp.path().to_path_buf(),
-            search_path: None,
-            acp_config_path: None,
-            agent_bin_env: Some(script_standalone.to_string_lossy().into_owned()),
-            agent_args_env: None,
-            agent_auth_env: None,
-            prefs_db_path: None,
-            state_dir: temp.path().join("state_s"),
-            default_db_path: temp.path().join("standalone.db"),
-            default_socket_path: temp.path().join("standalone.sock"),
-            initial_mode: InitialSessionMode::Agent,
-            sandbox: false,
-            profile_name: None,
-        };
-        let registry_s = build_registry(&config_standalone).expect("registry standalone");
-        registry_s.start_all().await.expect("start_all");
-
-        let retained = Arc::new(std::sync::Mutex::new(None));
-        let retained_clone = Arc::clone(&retained);
-        let run_res = run_standalone_tui_session(&config_standalone, &registry_s, |port| async move {
-            let session = port.hydrate_session().await?;
-            port.send_turn(&session.active_thread_id, "hello").await?;
-            *retained_clone.lock().unwrap() = Some(port);
-            Err(std::io::Error::other("simulated tui exit").into())
-        })
-        .await;
-        assert!(run_res.is_err());
-        assert!(
-            marker_standalone.exists(),
-            "standalone exit must await engine.shutdown() even when Arc<EngineClientPort> is retained or runner errors"
-        );
-        drop(retained);
-        registry_s.shutdown_all().await.expect("shutdown_all");
-
-        let sock_path = temp.path().join("daemon_shutdown.sock");
-        let config_daemon = BootstrapConfig {
-            cwd: temp.path().to_path_buf(),
-            search_path: None,
-            acp_config_path: None,
-            agent_bin_env: Some(script_daemon.to_string_lossy().into_owned()),
-            agent_args_env: None,
-            agent_auth_env: None,
-            prefs_db_path: None,
-            state_dir: temp.path().join("state_d"),
-            default_db_path: temp.path().join("daemon.db"),
-            default_socket_path: sock_path.clone(),
-            initial_mode: InitialSessionMode::Agent,
-            sandbox: false,
-            profile_name: None,
-        };
-        let registry_d = Arc::new(build_registry(&config_daemon).expect("registry daemon"));
-        registry_d.start_all().await.expect("start_all");
-
-        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-        let sock_for_task = sock_path.clone();
-        let cfg_for_task = config_daemon.clone();
-        let reg_for_task = Arc::clone(&registry_d);
-        let daemon_handle = tokio::spawn(async move {
-            run_daemon_session(Some(sock_for_task), &cfg_for_task, &reg_for_task, async move {
-                let _ = shutdown_rx.await;
-            })
-            .await
-        });
-
-        for _ in 0..50 {
-            if sock_path.exists() && tokio::net::UnixStream::connect(&sock_path).await.is_ok() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let client = UnixSocketEngineClient::connect(&sock_path)
-            .await
-            .expect("connect");
-        let main = client.ensure_main_thread().await.expect("ensure main");
-        client
-            .send_turn_for_thread(&main.thread_id, "hello daemon")
-            .await
-            .expect("send turn");
-
-        let _ = shutdown_tx.send(());
-        daemon_handle
-            .await
-            .expect("join")
-            .expect("daemon exit");
-        assert!(
-            marker_daemon.exists(),
-            "daemon exit must await engine.shutdown() before returning"
-        );
-        registry_d.shutdown_all().await.expect("shutdown_all");
-    }
-}

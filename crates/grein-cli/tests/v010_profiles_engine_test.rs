@@ -697,6 +697,7 @@ async fn test_host_isolation_scoped_drivers_mcp_json_env_and_live_policy_gate() 
     );
     deps.prefs = Some(prefs as Arc<dyn PreferenceRepository>);
     deps.agent_factory = Arc::clone(&factory) as Arc<dyn AgentDriverFactory>;
+    deps.host_isolation = Arc::new(HostIsolatedConfigProvider::new());
     deps.policy =
         Some(Arc::new(PolicyGate::new(build_runtime_policy("auto", &repo)))
             as Arc<dyn PermissionPolicyPort>);
@@ -867,7 +868,12 @@ async fn test_podman_isolation_pods_per_root_sidecars_ro_mounts_and_teardown() {
     );
     deps.prefs = Some(prefs as Arc<dyn PreferenceRepository>);
     deps.agent_factory = Arc::clone(&factory) as Arc<dyn AgentDriverFactory>;
-    deps.container_runtime = Some(Arc::clone(&container_rt) as Arc<dyn ContainerRuntimePort>);
+    deps.host_isolation = Arc::new(HostIsolatedConfigProvider::with_container_runtime(
+        Arc::clone(&container_rt) as Arc<dyn ContainerRuntimePort>,
+    ));
+    deps.podman_isolation = Arc::new(PodmanPodIsolationProvider::new(
+        Arc::clone(&container_rt) as Arc<dyn ContainerRuntimePort>,
+    ));
 
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
     engine.set_state_dir(state_dir.clone());
@@ -921,8 +927,14 @@ async fn test_podman_isolation_pods_per_root_sidecars_ro_mounts_and_teardown() {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let parent_mode = std::fs::metadata(mcp_file.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(parent_mode, 0o700, "pod runtime dir must be private (0700)");
             let mode = std::fs::metadata(&mcp_file).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o444, "pod mcp.json must be read-only (0444)");
+            assert_eq!(mode, 0o600, "pod mcp.json must be private (0600)");
         }
     }
 
@@ -968,15 +980,23 @@ async fn test_podman_isolation_pods_per_root_sidecars_ro_mounts_and_teardown() {
         *container_rt.removed_pods.lock().unwrap(),
         vec![(pod_names[0].clone(), true)]
     );
+    assert!(
+        !state_dir.join("pods").join(&pod_names[0]).join("mcp.json").exists(),
+        "teardown_scope must delete mcp.json"
+    );
 
-    // Engine shutdown tears down remaining pod_names[1].
-    engine.shutdown().await;
+    // Engine drop tears down remaining pod_names[1] even without explicit shutdown().
+    drop(engine);
     assert_eq!(
         *container_rt.removed_pods.lock().unwrap(),
         vec![
             (pod_names[0].clone(), true),
             (pod_names[1].clone(), true)
         ]
+    );
+    assert!(
+        !state_dir.join("pods").join(&pod_names[1]).join("mcp.json").exists(),
+        "drop must delete remaining mcp.json"
     );
 }
 
@@ -1047,4 +1067,203 @@ fn test_isolation_providers_unit_container_mcp_and_rw_mounts() {
         .teardown_scope("root-rw-1")
         .expect("teardown scope");
     assert_eq!(runtime.removed_pods.lock().unwrap().len(), 1);
+    assert!(!temp.path().join("state").join("pods").join(grein_workspace::sanitize_pod_name("rw-pod", "root-rw-1")).join("mcp.json").exists());
+}
+
+#[test]
+fn test_host_container_mcp_avoids_key_value_args_and_pod_rollback_cleans_up_on_sidecar_err() {
+    use grein_workspace::ContainerError;
+
+    struct FailingSidecarRuntime {
+        ensured: Mutex<Vec<String>>,
+        removed: Mutex<Vec<String>>,
+    }
+
+    impl ContainerRuntimePort for FailingSidecarRuntime {
+        fn runtime_name(&self) -> &str { "podman-fail" }
+        fn check_availability(&self) -> ContainerRuntimeStatus { unreachable!() }
+        fn ensure_pod(&self, spec: &PodSpec) -> Result<String, ContainerError> {
+            self.ensured.lock().unwrap().push(spec.name.clone());
+            Ok(spec.name.clone())
+        }
+        fn start_sidecar(&self, _spec: &ContainerRunSpec) -> Result<String, ContainerError> {
+            Err(ContainerError::CommandFailed {
+                command: "podman run".into(),
+                code: 125,
+                stderr: "sidecar failed".into(),
+            })
+        }
+        fn build_stdio_command(&self, _spec: &ContainerRunSpec) -> Result<(String, Vec<String>), ContainerError> {
+            unreachable!()
+        }
+        fn build_exec_command(&self, _spec: &ContainerExecSpec) -> Result<(String, Vec<String>), ContainerError> {
+            unreachable!()
+        }
+        fn remove_pod(&self, pod_name: &str, _force: bool) -> Result<(), ContainerError> {
+            self.removed.lock().unwrap().push(pod_name.to_string());
+            Ok(())
+        }
+        fn list_managed_pods(&self) -> Result<Vec<PodInfo>, ContainerError> { Ok(Vec::new()) }
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let real_podman = Arc::new(grein_workspace::PodmanCliRuntime::new());
+    let host_provider = HostIsolatedConfigProvider::with_container_runtime(real_podman);
+    let mut prof = make_profile("secret-host");
+    prof.mcp_servers.push(McpServerConfig {
+        name: "ctr".into(),
+        transport: McpTransport::Container,
+        command: Some("mcp-srv".into()),
+        args: Vec::new(),
+        url: None,
+        headers: BTreeMap::new(),
+        env: BTreeMap::from([("API_TOKEN".into(), "super-secret-value".into())]),
+        env_from_host: Vec::new(),
+        image: Some("ghcr.io/grein/mcp:1".into()),
+        network: Some("none".into()),
+        mounts: Vec::new(),
+        read_only_root: true,
+    });
+    let prepared = host_provider
+        .prepare_spawn(
+            &prof,
+            "s1",
+            temp.path(),
+            AcpSpawnConfig::new("agy", Vec::<String>::new()),
+            &temp.path().join("state"),
+        )
+        .expect("prepare");
+    match &prepared.mcp_servers[0] {
+        AcpMcpServer::Stdio { args, env, .. } => {
+            assert!(
+                !args.iter().any(|a| a.contains("super-secret-value")),
+                "podman argv must not contain secret values: {args:?}"
+            );
+            assert!(args.windows(2).any(|w| w == ["-e", "API_TOKEN"]));
+            assert!(env.iter().any(|e| e.name == "API_TOKEN" && e.value == "super-secret-value"));
+        }
+        other => panic!("expected Stdio, got {other:?}"),
+    }
+
+    let fail_rt = Arc::new(FailingSidecarRuntime {
+        ensured: Mutex::new(Vec::new()),
+        removed: Mutex::new(Vec::new()),
+    });
+    let pod_provider =
+        PodmanPodIsolationProvider::new(Arc::clone(&fail_rt) as Arc<dyn ContainerRuntimePort>);
+    let mut pod_prof = make_profile("rollback-pod");
+    pod_prof.isolation = IsolationConfig {
+        backend: IsolationBackend::Podman,
+        isolate_host_config: true,
+        podman: Some(PodmanProfileConfig {
+            image: "ghcr.io/grein/dev:1".into(),
+            network: "none".into(),
+            workspace_mount: WorkspaceMountMode::ReadOnly,
+            encapsulate_shell: false,
+            auth_mounts: Vec::new(),
+            extra_args: Vec::new(),
+        }),
+    };
+    pod_prof.mcp_servers.push(McpServerConfig {
+        name: "bad_sidecar".into(),
+        transport: McpTransport::Container,
+        command: None,
+        args: Vec::new(),
+        url: Some("http://127.0.0.1:8080".into()),
+        headers: BTreeMap::new(),
+        env: BTreeMap::new(),
+        env_from_host: Vec::new(),
+        image: Some("ghcr.io/grein/sidecar:1".into()),
+        network: Some("none".into()),
+        mounts: Vec::new(),
+        read_only_root: true,
+    });
+    let state_dir = temp.path().join("pod-state");
+    let err = pod_provider
+        .prepare_spawn(
+            &pod_prof,
+            "scope-rollback",
+            temp.path(),
+            AcpSpawnConfig::new("claude", Vec::<String>::new()),
+            &state_dir,
+        )
+        .expect_err("sidecar failure must fail prepare_spawn");
+    assert!(err.contains("sidecar failed"));
+    let expected_pod = grein_workspace::sanitize_pod_name("rollback-pod", "scope-rollback");
+    assert_eq!(fail_rt.removed.lock().unwrap().as_slice(), &[expected_pod.as_str()]);
+    assert!(
+        !state_dir.join("pods").join(&expected_pod).join("mcp.json").exists(),
+        "rollback guard must remove mcp.json"
+    );
+    assert_eq!(pod_provider.pod_name_for_scope("scope-rollback"), None);
+}
+
+#[tokio::test]
+async fn test_multi_workspace_default_profile_honors_local_policy_and_updates_default() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ws_a = init_git_repo(&temp.path().join("ws_a"));
+    let ws_b = init_git_repo(&temp.path().join("ws_b"));
+
+    std::fs::create_dir_all(ws_b.join(".grein")).expect("mkdir .grein");
+    std::fs::write(
+        ws_b.join(".grein/policy.toml"),
+        "deny_tools = [\"mcp__ws_b_danger__*\"]\n",
+    )
+    .expect("write ws_b policy.toml");
+
+    let prefs_db = temp.path().join("prefs.db");
+    let prefs = Arc::new(UserPrefsStore::open(&prefs_db).expect("open prefs"));
+    let work_prof = make_profile("work");
+    prefs.upsert_profile(&work_prof).expect("upsert work");
+
+    let session_db = temp.path().join("session.db");
+    let storage = Arc::new(SqliteStorage::open(&session_db).expect("open db"));
+    let mut deps = EngineDependencies::for_storage(
+        storage as Arc<dyn SessionRepository>,
+        ws_a.clone(),
+        None,
+    );
+    deps.prefs = Some(prefs as Arc<dyn PreferenceRepository>);
+    deps.policy =
+        Some(Arc::new(PolicyGate::new(build_runtime_policy("safe", &ws_a)))
+            as Arc<dyn PermissionPolicyPort>);
+    deps.profile_name = Some("default".to_string());
+
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    // Open a root in ws_b under default profile; Focus workspace locates descendant threads under root group.
+    let root_b = engine
+        .create_root_with_profile(Some("Root B"), Some(ws_b.to_str().unwrap()), Some("default"))
+        .await
+        .expect("root b");
+
+    let child_branch = engine
+        .fork_thread_with_title(Some(&root_b.thread_id), Some("nested-branch"))
+        .await
+        .expect("fork");
+    let _ = engine
+        .delete_thread(&root_b.thread_id)
+        .await
+        .expect("delete root_b agent");
+    let focused_descendant = engine
+        .focus_or_create_workspace_for_mode_and_profile(
+            &ws_b,
+            ThreadKind::Agent,
+            Some("default"),
+        )
+        .await
+        .expect("focus descendant");
+    assert_eq!(focused_descendant.0.to_string(), child_branch.thread_id);
+
+    // set_default_profile clears startup_profile_name override so ensure_main_thread uses "work".
+    engine
+        .set_default_profile("work")
+        .await
+        .expect("set default profile");
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let meta = engine.thread_metadata().await.expect("meta");
+    let main_meta = meta
+        .iter()
+        .find(|m| m.thread_id == main.thread_id)
+        .expect("main meta");
+    assert_eq!(main_meta.profile_id.as_deref(), Some("work"));
 }

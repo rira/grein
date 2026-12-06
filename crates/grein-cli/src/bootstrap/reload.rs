@@ -15,7 +15,7 @@ use super::{
 };
 use crate::args::{
     AttachArgs, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, KeysArgs, ProfileCommand,
-    SettingsCommand, ThemeCommand,
+    SettingsCommand, TerminalCommand, ThemeCommand,
 };
 use crate::daemon::default_daemon_log_path;
 use crate::doctor::handle_doctor_with;
@@ -172,11 +172,14 @@ pub(crate) async fn run_attached_tui_session(
     };
     let profile_id = config.profile_name.as_deref();
     let focused_id = if config.initial_mode == InitialSessionMode::Agent || profile_id.is_some() {
-        transport
+        match transport
             .focus_workspace_for_mode_and_profile(&config.cwd, target_kind, profile_id)
             .await
-            .ok()
-            .map(|tid| tid.0.to_string())
+        {
+            Ok(tid) => Some(tid.0.to_string()),
+            Err(err) if profile_id.is_some() => return Err(Box::new(err)),
+            Err(_) => None,
+        }
     } else {
         focus_workspace_root_if_supported(&transport, &config.cwd, target_kind, None).await
     };
@@ -314,14 +317,23 @@ where
     }
 }
 
+pub(super) fn in_process_exit_disposition(reason: TuiExitReason) -> ExitDisposition {
+    match reason {
+        TuiExitReason::Quit => ExitDisposition::Exit,
+        TuiExitReason::Reload | TuiExitReason::ReloadServer => ExitDisposition::Reload,
+    }
+}
+
 async fn run_in_process_tui(
     config: &BootstrapConfig,
     registry: &FrozenPluginRegistry,
     prefs: Arc<dyn PreferenceRepository>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<TuiExitReason, Box<dyn std::error::Error + Send + Sync>> {
     if std::io::stdout().is_terminal() {
         let sandbox = config.sandbox;
         let tui_prefs = Arc::clone(&prefs);
+        let reason_slot = Arc::new(std::sync::Mutex::new(TuiExitReason::Quit));
+        let reason_out = Arc::clone(&reason_slot);
         run_standalone_tui_session_with_prefs(config, registry, prefs, |port| async move {
             let services = grein_tui::TuiServices::default()
                 .with_terminal(grein_tui::terminal::providers::default_adapter(
@@ -330,12 +342,15 @@ async fn run_in_process_tui(
                 .with_sandbox_mode(sandbox)
                 .with_attached_to_daemon(false)
                 .with_preference_repo(tui_prefs);
-            grein_tui::run_with_engine_and_services(port, services).await?;
+            let reason = grein_tui::run_with_engine_and_services_exit(port, services).await?;
+            *reason_out.lock().unwrap_or_else(|p| p.into_inner()) = reason;
             Ok(())
         })
         .await?;
+        let resolved = *reason_slot.lock().unwrap_or_else(|p| p.into_inner());
+        return Ok(resolved);
     }
-    Ok(())
+    Ok(TuiExitReason::Quit)
 }
 
 pub(super) async fn dispatch_cli(
@@ -359,7 +374,8 @@ pub(super) async fn dispatch_cli(
                     run_attached_tui_session(&config.default_socket_path, config, prefs).await?;
                 return Ok(exit_disposition_for(reason, &config.default_socket_path));
             }
-            run_in_process_tui(config, registry, prefs).await?;
+            let reason = run_in_process_tui(config, registry, prefs).await?;
+            return Ok(in_process_exit_disposition(reason));
         }
         Some(Command::Daemon(DaemonArgs {
             socket,
@@ -464,6 +480,18 @@ pub(super) async fn dispatch_cli(
             })?;
         }
         Some(Command::Terminal(args)) => {
+            if sandbox
+                && matches!(
+                    &args.command,
+                    TerminalCommand::Setup(setup) if setup.apply || setup.revert
+                )
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--sandbox cannot modify host terminal config via `terminal setup --apply` or `--revert`",
+                )
+                .into());
+            }
             handle_terminal_command(&args)?;
         }
         Some(Command::Settings(args)) => {
@@ -627,6 +655,8 @@ mod tests {
             initial_mode: InitialSessionMode::Agent,
             sandbox: false,
             profile_name: None,
+            worktrees_base_dir: None,
+            shadow_base_dir: None,
         };
 
         std::fs::create_dir_all(default_sock.parent().unwrap()).expect("mkdir run");

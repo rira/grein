@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use grein_acp::{
-    AcpMcpCapabilities, AcpPermissionOption, AgentDriver, AgentDriverFactory, PermissionPolicyPort,
-    PolicyGate, StdioAgentDriverFactory, ToolInvocationRequest,
+    AcpMcpCapabilities, AcpMcpServer, AcpPermissionOption, AcpSpawnConfig, AgentDriver,
+    AgentDriverFactory, PermissionPolicyPort, PolicyGate, StdioAgentDriverFactory,
+    ToolInvocationRequest,
 };
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
@@ -15,27 +16,23 @@ use grein_core::port::dto::{
     WorktreeEntry,
 };
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
-use grein_core::profiles::{ProfilePolicyConfig, DEFAULT_PROFILE_NAME};
+use grein_core::profiles::{ProfileConfig, ProfilePolicyConfig, DEFAULT_PROFILE_NAME};
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::port::{
     GitCliInspector, GitInspectorPort, GitWorktreeDriver, PtyShellExecutor, PtySpawnerPort,
     ShellExecutorPort, TerminalPtyHandle, UnixPtySpawner, WorkspaceIsolationPort,
 };
-use grein_workspace::{ContainerRuntimePort, PodmanCliRuntime};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
 
 use super::ports::{
-    AgentTurnPort, AutocompleteContextPort, EngineEventPort, ShellUseCasePort,
-    TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
+    AgentIsolationPort, AgentTurnPort, AutocompleteContextPort, EngineEventPort, PreparedSpawn,
+    ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
 };
 use super::types::{
     storage_err, AcpBackendConfig, EngineError, EngineEvent, ImageAttachment,
     PermissionDecisionPayload, RegisteredAgentProvider, SessionSnapshot, ShellCommandResult,
     ThreadSummary, TranscriptEntry, TurnDispatchResult, UNSOLICITED_QUIET_TIMEOUT,
-};
-use crate::bootstrap::profile_runtime::{
-    AgentIsolationPort, HostIsolatedConfigProvider, PodmanPodIsolationProvider,
 };
 use crate::subagent_watch::{SubagentObserverPort, SubagentWatcher};
 
@@ -44,6 +41,7 @@ mod acp_turns;
 mod listener;
 mod listener_tools;
 mod ports_impl;
+mod profile_delete;
 mod profile_spawn;
 mod profiles;
 mod providers;
@@ -58,6 +56,25 @@ mod worktree;
 
 use providers::{build_provider_registry, AcpProviderRuntime};
 
+struct PassthroughAgentIsolation;
+
+impl AgentIsolationPort for PassthroughAgentIsolation {
+    fn prepare_spawn(
+        &self,
+        _profile: &ProfileConfig,
+        _scope_key: &str,
+        _workspace_dir: &Path,
+        base_spawn: AcpSpawnConfig,
+        _state_dir: &Path,
+    ) -> Result<PreparedSpawn, String> {
+        Ok(PreparedSpawn {
+            spawn_config: base_spawn,
+            mcp_servers: Vec::<AcpMcpServer>::new(),
+            pod_name: None,
+        })
+    }
+}
+
 pub struct EngineDependencies {
     pub storage: Arc<dyn SessionRepository>,
     pub agent_factory: Arc<dyn AgentDriverFactory>,
@@ -71,7 +88,8 @@ pub struct EngineDependencies {
     pub acp_config: Option<AcpBackendConfig>,
     pub providers: Vec<RegisteredAgentProvider>,
     pub prefs: Option<Arc<dyn PreferenceRepository>>,
-    pub container_runtime: Option<Arc<dyn ContainerRuntimePort>>,
+    pub host_isolation: Arc<dyn AgentIsolationPort>,
+    pub podman_isolation: Arc<dyn AgentIsolationPort>,
     pub profile_name: Option<String>,
 }
 
@@ -83,6 +101,7 @@ impl EngineDependencies {
     ) -> Self {
         let brain_root = SubagentWatcher::default_brain_root()
             .unwrap_or_else(|| grein_core::paths::state_base_dir().join("brain_missing"));
+        let passthrough: Arc<dyn AgentIsolationPort> = Arc::new(PassthroughAgentIsolation);
         Self {
             storage,
             agent_factory: Arc::new(StdioAgentDriverFactory::new()),
@@ -96,7 +115,8 @@ impl EngineDependencies {
             acp_config,
             providers: Vec::new(),
             prefs: None,
-            container_runtime: None,
+            host_isolation: Arc::clone(&passthrough),
+            podman_isolation: passthrough,
             profile_name: None,
         }
     }
@@ -243,7 +263,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) active_pod_scopes: Mutex<HashSet<String>>,
     pub(super) profile_policy_gates: Mutex<ProfilePolicyGateMap>,
     pub(super) policy_mode: Mutex<String>,
-    pub(super) startup_profile_name: Option<String>,
+    pub(super) startup_profile_name: Mutex<Option<String>>,
 }
 
 impl EngineRuntime {
@@ -360,6 +380,7 @@ impl Drop for InProcessEngine {
         drop(sessions);
         self.runtime.shutdown_all_observers();
         self.runtime.shutdown_all_drivers_on_drop();
+        self.runtime.teardown_all_pod_scopes();
     }
 }
 
@@ -408,14 +429,8 @@ impl InProcessEngine {
         let default_state_dir = crate::daemon::resolve_state_dir(&deps.cwd);
         let started_at = workspace_roots::format_utc_timestamp_now();
         let (pty_notify_tx, pty_notify_rx) = mpsc::unbounded_channel();
-        let container_runtime = deps
-            .container_runtime
-            .unwrap_or_else(|| Arc::new(PodmanCliRuntime::new()));
-        let host_isolation: Arc<dyn AgentIsolationPort> = Arc::new(
-            HostIsolatedConfigProvider::with_container_runtime(Arc::clone(&container_runtime)),
-        );
-        let podman_isolation: Arc<dyn AgentIsolationPort> =
-            Arc::new(PodmanPodIsolationProvider::new(container_runtime));
+        let host_isolation = deps.host_isolation;
+        let podman_isolation = deps.podman_isolation;
         let policy_mode = deps
             .prefs
             .as_ref()
@@ -460,7 +475,7 @@ impl InProcessEngine {
                 active_pod_scopes: Mutex::new(HashSet::new()),
                 profile_policy_gates: Mutex::new(HashMap::new()),
                 policy_mode: Mutex::new(policy_mode),
-                startup_profile_name: deps.profile_name,
+                startup_profile_name: Mutex::new(deps.profile_name),
             }),
         })
     }
@@ -792,9 +807,12 @@ impl InProcessEngine {
         if let Ok(mut state) = self.runtime.state.lock() {
             state.active_acp_sessions.clear();
         }
+        if let Ok(mut subs) = self.runtime.tui_subscribers.lock() {
+            subs.clear();
+        }
         self.runtime.shutdown_all_drivers().await;
         self.runtime.shutdown_all_observers();
-        self.runtime.teardown_all_pod_scopes();
+        self.runtime.teardown_all_pod_scopes_async().await;
     }
 
     pub async fn create_terminal(

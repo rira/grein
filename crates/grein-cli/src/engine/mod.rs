@@ -15,8 +15,9 @@ mod tests_types;
 pub use client::EngineClient;
 pub use in_process::{EngineDependencies, InProcessEngine};
 pub use ports::{
-    AgentTurnPort, AutocompleteContextPort, DaemonEngine, EngineEventPort, GreinEngine,
-    ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
+    AgentIsolationPort, AgentTurnPort, AutocompleteContextPort, DaemonEngine, EngineEventPort,
+    GreinEngine, PreparedSpawn, ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
+    WorktreeUseCasePort,
 };
 pub use rpc::dispatch_json_rpc;
 pub use socket_client::UnixSocketEngineClient;

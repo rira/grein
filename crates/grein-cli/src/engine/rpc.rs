@@ -201,16 +201,56 @@ async fn route(
             let parent_thread_id = optional_str(params, "parent_thread_id")?;
             let provider = optional_provider(params)?;
             let profile_id = optional_str(params, "profile_id")?;
-            if parent_thread_id.is_some() || (provider.is_some() && profile_id.is_none()) {
+            let kind = optional_str(params, "kind")?;
+            if let Some(raw_kind) = kind {
+                match raw_kind.trim().to_ascii_lowercase().as_str() {
+                    "terminal" => {
+                        let rows = parse_opt_u16(params, "rows", 24)?;
+                        let cols = parse_opt_u16(params, "cols", 80)?;
+                        to_json(
+                            &engine
+                                .create_terminal(parent_thread_id, title, cwd, rows, cols)
+                                .await?,
+                        )?
+                    }
+                    "group" => to_json(
+                        &engine
+                            .create_group_in_cwd(title, parent_thread_id, cwd)
+                            .await?,
+                    )?,
+                    "agent" => {
+                        if parent_thread_id.is_some() {
+                            to_json(
+                                &engine
+                                    .create_agent_thread(title, cwd, parent_thread_id, provider)
+                                    .await?,
+                            )?
+                        } else {
+                            to_json(
+                                &engine
+                                    .create_root_with_profile_and_provider(
+                                        title, cwd, profile_id, provider,
+                                    )
+                                    .await?,
+                            )?
+                        }
+                    }
+                    other => {
+                        return Err(EngineError::InvalidParams(format!(
+                            "invalid thread kind `{other}`; expected `agent`, `terminal`, or `group`"
+                        )));
+                    }
+                }
+            } else if parent_thread_id.is_some() {
                 to_json(
                     &engine
                         .create_agent_thread(title, cwd, parent_thread_id, provider)
                         .await?,
                 )?
-            } else if profile_id.is_some() {
+            } else if profile_id.is_some() || provider.is_some() {
                 to_json(
                     &engine
-                        .create_root_with_profile(title, cwd, profile_id)
+                        .create_root_with_profile_and_provider(title, cwd, profile_id, provider)
                         .await?,
                 )?
             } else {
@@ -561,6 +601,84 @@ mod tests {
         assert!(transcript_val.get("result").is_some(), "expected result: {transcript_val}");
 
         let _ = temp;
+    }
+
+    #[tokio::test]
+    async fn create_root_thread_preserves_optional_kind_and_agent_provider_with_profile() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let engine = InProcessEngine::in_memory().expect("in-memory engine");
+
+        let term_resp: Value = serde_json::from_str(
+            &dispatch_json_rpc(
+                &engine,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "session.create_root_thread",
+                    "params": {
+                        "title": "Term Root",
+                        "cwd": temp.path().to_str().unwrap(),
+                        "kind": "terminal"
+                    }
+                })
+                .to_string(),
+            )
+            .await,
+        )
+        .expect("json");
+        assert!(term_resp.get("result").is_some(), "expected terminal result: {term_resp}");
+        let created_id = term_resp["result"]["thread_id"]
+            .as_str()
+            .expect("terminal thread_id")
+            .to_string();
+        let meta_resp: Value = serde_json::from_str(
+            &dispatch_json_rpc(
+                &engine,
+                r#"{"jsonrpc":"2.0","id":100,"method":"session.thread_metadata","params":{}}"#,
+            )
+            .await,
+        )
+        .expect("json");
+        let created_meta = meta_resp["result"]
+            .as_array()
+            .expect("meta array")
+            .iter()
+            .find(|entry| entry["thread_id"] == created_id)
+            .expect("created terminal thread in metadata");
+        assert_eq!(created_meta["kind"], "terminal");
+
+        let bad_kind: Value = serde_json::from_str(
+            &dispatch_json_rpc(
+                &engine,
+                r#"{"jsonrpc":"2.0","id":11,"method":"session.create_root_thread","params":{"kind":"bogus"}}"#,
+            )
+            .await,
+        )
+        .expect("json");
+        assert_eq!(bad_kind["error"]["code"], -32602);
+
+        let unknown_provider: Value = serde_json::from_str(
+            &dispatch_json_rpc(
+                &engine,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 12,
+                    "method": "session.create_root_thread",
+                    "params": {
+                        "cwd": temp.path().to_str().unwrap(),
+                        "profile_id": "default",
+                        "agent_provider": "nonexistent-provider"
+                    }
+                })
+                .to_string(),
+            )
+            .await,
+        )
+        .expect("json");
+        assert_eq!(
+            unknown_provider["error"]["code"], -32602,
+            "agent_provider must not be dropped when profile_id is also set: {unknown_provider}"
+        );
     }
 
     #[test]

@@ -249,6 +249,7 @@ impl InProcessEngine {
         let (driver_scope_key, prepared) = match self
             .runtime
             .prepare_profile_spawn_for_thread(&thread, &cfg)
+            .await
         {
             Ok(res) => res,
             Err(err) => {

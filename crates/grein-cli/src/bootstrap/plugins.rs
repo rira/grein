@@ -10,6 +10,7 @@ use grein_workspace::port::{
 use grein_workspace::RoutingWorkspaceIsolator;
 
 use super::registry::{AgentPlugin, LifecyclePlugin, RegistryError, WorkspacePlugin};
+use super::scoped_workspace::ScopedWorkspaceIsolator;
 use crate::discovery::{
     claude_acp_args, discover_acp_agents, resolve_agents_configuration, AcpAgent, AcpAgentKind,
     DiscoveryError,
@@ -361,7 +362,7 @@ impl AgentPlugin for CustomAcpAgentPlugin {
 
 pub struct GitWorktreePlugin {
     id: String,
-    isolator: Arc<RoutingWorkspaceIsolator>,
+    isolator: Arc<dyn WorkspaceIsolationPort>,
     inspector: Arc<GitCliInspector>,
 }
 
@@ -373,9 +374,19 @@ impl Default for GitWorktreePlugin {
 
 impl GitWorktreePlugin {
     pub fn new() -> Self {
+        Self::with_bases(None, None)
+    }
+
+    pub fn with_bases(worktrees_base: Option<PathBuf>, shadow_base: Option<PathBuf>) -> Self {
+        let isolator: Arc<dyn WorkspaceIsolationPort> =
+            if worktrees_base.is_some() || shadow_base.is_some() {
+                Arc::new(ScopedWorkspaceIsolator::new(worktrees_base, shadow_base))
+            } else {
+                Arc::new(RoutingWorkspaceIsolator::new())
+            };
         Self {
             id: "workspace.git_worktree".to_string(),
-            isolator: Arc::new(RoutingWorkspaceIsolator::new()),
+            isolator,
             inspector: Arc::new(GitCliInspector::new()),
         }
     }
@@ -398,7 +409,7 @@ impl WorkspacePlugin for GitWorktreePlugin {
     }
 
     fn workspace_isolator(&self) -> Arc<dyn WorkspaceIsolationPort> {
-        Arc::clone(&self.isolator) as Arc<dyn WorkspaceIsolationPort>
+        Arc::clone(&self.isolator)
     }
 
     fn git_inspector(&self) -> Arc<dyn GitInspectorPort> {
@@ -408,7 +419,7 @@ impl WorkspacePlugin for GitWorktreePlugin {
 
 pub struct ShadowCopyPlugin {
     id: String,
-    isolator: Arc<RoutingWorkspaceIsolator>,
+    isolator: Arc<dyn WorkspaceIsolationPort>,
     inspector: Arc<GitCliInspector>,
 }
 
@@ -420,9 +431,19 @@ impl Default for ShadowCopyPlugin {
 
 impl ShadowCopyPlugin {
     pub fn new() -> Self {
+        Self::with_bases(None, None)
+    }
+
+    pub fn with_bases(worktrees_base: Option<PathBuf>, shadow_base: Option<PathBuf>) -> Self {
+        let isolator: Arc<dyn WorkspaceIsolationPort> =
+            if worktrees_base.is_some() || shadow_base.is_some() {
+                Arc::new(ScopedWorkspaceIsolator::new(worktrees_base, shadow_base))
+            } else {
+                Arc::new(RoutingWorkspaceIsolator::new())
+            };
         Self {
             id: "workspace.shadow_copy".to_string(),
-            isolator: Arc::new(RoutingWorkspaceIsolator::new()),
+            isolator,
             inspector: Arc::new(GitCliInspector::new()),
         }
     }
@@ -446,7 +467,7 @@ impl WorkspacePlugin for ShadowCopyPlugin {
     }
 
     fn workspace_isolator(&self) -> Arc<dyn WorkspaceIsolationPort> {
-        Arc::clone(&self.isolator) as Arc<dyn WorkspaceIsolationPort>
+        Arc::clone(&self.isolator)
     }
 
     fn git_inspector(&self) -> Arc<dyn GitInspectorPort> {

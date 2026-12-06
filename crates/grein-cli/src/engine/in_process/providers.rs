@@ -225,6 +225,18 @@ impl AcpProviderRuntime {
         Ok(())
     }
 
+    pub(super) async fn shutdown_driver_for_scope(&self, scope_key: &str) {
+        let slot = {
+            let mut guard = self.acp_drivers.lock().await;
+            guard.remove(scope_key)
+        };
+        if let Some(slot) = slot {
+            if slot.driver.is_running() {
+                let _ = tokio::time::timeout(CLOSE_SESSION_TIMEOUT, slot.driver.shutdown()).await;
+            }
+        }
+    }
+
     pub(super) async fn shutdown_driver(&self) {
         let slots: Vec<DriverSlot> = {
             let mut guard = self.acp_drivers.lock().await;
@@ -439,6 +451,14 @@ impl EngineRuntime {
             }
         }
         self.subagent_observer.shutdown();
+    }
+
+    pub(super) async fn shutdown_drivers_for_scope(&self, scope_key: &str) {
+        for id in &self.provider_order {
+            if let Some(p) = self.providers.get(id) {
+                p.shutdown_driver_for_scope(scope_key).await;
+            }
+        }
     }
 
     pub(super) async fn shutdown_all_drivers(&self) {

@@ -1,0 +1,64 @@
+use std::time::Duration;
+
+use crate::engine::{
+    AgentTurnPort, AutocompleteContextPort, EngineError, EngineEvent, EngineEventPort,
+    PermissionDecisionPayload, SessionSnapshot, ShellCommandResult, ShellUseCasePort,
+    TerminalPtyUseCasePort, ThreadSummary, ThreadUseCasePort, TranscriptEntry,
+    TurnDispatchResult, WorktreeUseCasePort,
+};
+use grein_core::port::dto::EngineStreamEvent;
+use grein_tui::engine_port::{TuiEngineEvent, TuiEnginePort};
+use tokio::sync::{mpsc, Mutex};
+
+use super::EngineClientPort;
+
+struct StreamOnlyEngine(Mutex<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>>);
+#[async_trait::async_trait]
+impl ThreadUseCasePort for StreamOnlyEngine {
+    async fn ensure_main_thread(&self) -> Result<ThreadSummary, EngineError> { unreachable!() }
+    async fn fork_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
+    async fn fork_thread_with_title(&self, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
+    async fn create_root_thread(&self, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
+    async fn rename_thread(&self, _: &str, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
+    async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> { Ok(Vec::new()) }
+    async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> { Ok(Vec::new()) }
+    async fn get_thread_transcript(&self, _: &str) -> Result<Vec<TranscriptEntry>, EngineError> { Ok(Vec::new()) }
+    async fn merge_thread(&self, _: &str) -> Result<ThreadSummary, EngineError> { unreachable!() }
+    async fn merge_thread_with_summary(&self, _: &str, _: Option<&str>, _: Option<&str>) -> Result<ThreadSummary, EngineError> { unreachable!() }
+    async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> { unreachable!() }
+}
+#[async_trait::async_trait]
+impl AgentTurnPort for StreamOnlyEngine {
+    async fn send_turn(&self, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
+    async fn send_turn_for_thread(&self, _: &str, _: &str) -> Result<TurnDispatchResult, EngineError> { unreachable!() }
+    async fn resolve_permission(&self, _: PermissionDecisionPayload) -> Result<EngineEvent, EngineError> { unreachable!() }
+    async fn cancel_turn(&self, _: &str) -> Result<(), EngineError> { Ok(()) }
+}
+#[async_trait::async_trait]
+impl ShellUseCasePort for StreamOnlyEngine {
+    async fn run_shell_command(&self, _: &str, _: &str) -> Result<ShellCommandResult, EngineError> { unreachable!() }
+}
+impl TerminalPtyUseCasePort for StreamOnlyEngine {}
+impl WorktreeUseCasePort for StreamOnlyEngine {}
+impl AutocompleteContextPort for StreamOnlyEngine {}
+#[async_trait::async_trait]
+impl EngineEventPort for StreamOnlyEngine {
+    async fn ping(&self) -> Result<(), EngineError> { Ok(()) }
+    async fn subscribe_events(&self) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
+        Ok(self.0.lock().await.take())
+    }
+}
+
+#[tokio::test]
+async fn subscribe_events_forwards_reconnect_and_emits_disconnect_on_unexpected_close() {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let port = EngineClientPort::new(StreamOnlyEngine(Mutex::new(Some(rx))));
+    let mut sub_rx = port.subscribe_events().await.expect("subscribe");
+    tx.send(EngineStreamEvent::DaemonDisconnected { reason: "restarting".into() }).unwrap();
+    tx.send(EngineStreamEvent::DaemonReconnected).unwrap();
+    assert!(matches!(tokio::time::timeout(Duration::from_millis(150), sub_rx.recv()).await.unwrap().unwrap(), TuiEngineEvent::DaemonDisconnected { reason } if reason == "restarting"));
+    assert!(matches!(tokio::time::timeout(Duration::from_millis(150), sub_rx.recv()).await.unwrap().unwrap(), TuiEngineEvent::DaemonReconnected));
+    drop(tx);
+    let ev3 = tokio::time::timeout(Duration::from_millis(150), sub_rx.recv()).await.expect("timeout").expect("disconnect");
+    assert!(matches!(ev3, TuiEngineEvent::DaemonDisconnected { reason } if reason == "event stream closed"));
+}

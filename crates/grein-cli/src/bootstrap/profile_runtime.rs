@@ -12,27 +12,7 @@ use grein_workspace::{
     PodmanCliRuntime,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PreparedSpawn {
-    pub spawn_config: AcpSpawnConfig,
-    pub mcp_servers: Vec<AcpMcpServer>,
-    pub pod_name: Option<String>,
-}
-
-pub trait AgentIsolationPort: Send + Sync {
-    fn prepare_spawn(
-        &self,
-        profile: &ProfileConfig,
-        scope_key: &str,
-        workspace_dir: &Path,
-        base_spawn: AcpSpawnConfig,
-        state_dir: &Path,
-    ) -> Result<PreparedSpawn, String>;
-
-    fn teardown_scope(&self, _scope_key: &str) -> Result<(), String> {
-        Ok(())
-    }
-}
+pub use crate::engine::{AgentIsolationPort, PreparedSpawn};
 
 fn expand_tilde(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
@@ -75,13 +55,22 @@ fn sanitize_path_segment(raw: &str) -> String {
 }
 
 fn sanitize_sidecar_name(pod_name: &str, server_name: &str) -> String {
-    let pod_slug = sanitize_path_segment(pod_name);
-    let srv_slug = sanitize_path_segment(server_name);
-    let combined = format!("{pod_slug}-{srv_slug}");
-    if combined.starts_with(|c: char| c.is_ascii_alphanumeric()) {
-        combined
+    let pod_slug = sanitize_path_segment(pod_name).to_ascii_lowercase();
+    let srv_slug = sanitize_path_segment(server_name).to_ascii_lowercase();
+    let mut combined = format!("{pod_slug}-{srv_slug}");
+    if !combined.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        combined = format!("c-{combined}");
+    }
+    if combined.len() > 63 {
+        combined.truncate(63);
+    }
+    while combined.ends_with(['-', '_']) && combined.len() > 1 {
+        combined.pop();
+    }
+    if combined.is_empty() {
+        "c-sidecar".to_string()
     } else {
-        format!("c-{combined}")
+        combined
     }
 }
 
@@ -149,28 +138,70 @@ fn apply_profile_env(
     }
 }
 
-fn write_mcp_json_file(path: &Path, json: &str, read_only: bool) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create dir {}: {e}", parent.display()))?;
-        }
-    }
+fn write_mcp_json_file(path: &Path, json: &str) -> Result<(), String> {
+    use std::io::Write;
+
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    grein_core::paths::ensure_private_dir(parent)
+        .map_err(|e| format!("failed to prepare private dir {}: {e}", parent.display()))?;
+
+    let tmp_name = format!(
+        ".mcp-{}-{}.tmp",
+        std::process::id(),
+        grein_core::model::NodeId::new().0
+    );
+    let tmp_path = parent.join(tmp_name);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
     #[cfg(unix)]
-    if path.exists() {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
-    std::fs::write(path, json)
-        .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    let mut file = opts
+        .open(&tmp_path)
+        .map_err(|e| format!("failed to create temp file {}: {e}", tmp_path.display()))?;
+    if let Err(err) = file
+        .write_all(json.as_bytes())
+        .and_then(|_| file.sync_all())
+    {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("failed to write {}: {err}", tmp_path.display()));
+    }
+    drop(file);
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = if read_only { 0o444 } else { 0o600 };
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        if let Err(err) = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600))
+        {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("failed to chmod {}: {err}", tmp_path.display()));
+        }
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("failed to rename {} to {}: {err}", tmp_path.display(), path.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
             .map_err(|e| format!("failed to chmod {}: {e}", path.display()))?;
     }
     Ok(())
+}
+
+fn remove_mcp_json_and_empty_dir(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
 }
 
 fn container_spec_from_mcp(
@@ -292,8 +323,11 @@ impl AgentIsolationPort for HostIsolatedConfigProvider {
                     });
                 }
                 McpTransport::Container => {
-                    let run_spec =
-                        container_spec_from_mcp(server, None, None, resolved_env.clone());
+                    let mut run_spec = container_spec_from_mcp(server, None, None, Vec::new());
+                    for (key, _) in &resolved_env {
+                        run_spec.extra_args.push("-e".to_string());
+                        run_spec.extra_args.push(key.clone());
+                    }
                     let (cmd, args) = self
                         .container_runtime
                         .build_stdio_command(&run_spec)
@@ -315,7 +349,7 @@ impl AgentIsolationPort for HostIsolatedConfigProvider {
                 .join(sanitize_path_segment(scope_key))
                 .join("mcp.json");
             let rendered = render_mcp_servers_json(&profile.mcp_servers, &host_env);
-            write_mcp_json_file(&mcp_json_path, &rendered, false)?;
+            write_mcp_json_file(&mcp_json_path, &rendered)?;
             set_spawn_env(&mut base_spawn, "GREIN_PROFILE", &profile.name);
             set_spawn_env(
                 &mut base_spawn,
@@ -332,9 +366,45 @@ impl AgentIsolationPort for HostIsolatedConfigProvider {
     }
 }
 
+#[derive(Debug, Clone)]
+struct ManagedPodScope {
+    pod_name: String,
+    mcp_json_path: Option<PathBuf>,
+}
+
+struct PodSpawnRollbackGuard<'a> {
+    runtime: &'a dyn ContainerRuntimePort,
+    managed_pods: &'a Mutex<HashMap<String, ManagedPodScope>>,
+    scope_key: String,
+    pod_name: String,
+    mcp_json_path: Option<PathBuf>,
+    armed: bool,
+}
+
+impl<'a> PodSpawnRollbackGuard<'a> {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PodSpawnRollbackGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Ok(mut pods) = self.managed_pods.lock() {
+            pods.remove(&self.scope_key);
+        }
+        if let Some(ref path) = self.mcp_json_path {
+            remove_mcp_json_and_empty_dir(path);
+        }
+        let _ = self.runtime.remove_pod(&self.pod_name, true);
+    }
+}
+
 pub struct PodmanPodIsolationProvider {
     runtime: Arc<dyn ContainerRuntimePort>,
-    managed_pods: Mutex<HashMap<String, String>>,
+    managed_pods: Mutex<HashMap<String, ManagedPodScope>>,
 }
 
 impl Default for PodmanPodIsolationProvider {
@@ -355,7 +425,7 @@ impl PodmanPodIsolationProvider {
         self.managed_pods
             .lock()
             .ok()
-            .and_then(|map| map.get(scope_key).cloned())
+            .and_then(|map| map.get(scope_key).map(|s| s.pod_name.clone()))
     }
 }
 
@@ -387,14 +457,29 @@ impl AgentIsolationPort for PodmanPodIsolationProvider {
             })
             .map_err(|e| e.to_string())?;
 
+        let mcp_json_path = state_dir.join("pods").join(&pod_name).join("mcp.json");
+        let mut rollback = PodSpawnRollbackGuard {
+            runtime: self.runtime.as_ref(),
+            managed_pods: &self.managed_pods,
+            scope_key: scope_key.to_string(),
+            pod_name: pod_name.clone(),
+            mcp_json_path: Some(mcp_json_path.clone()),
+            armed: true,
+        };
+
         if let Ok(mut pods) = self.managed_pods.lock() {
-            pods.insert(scope_key.to_string(), pod_name.clone());
+            pods.insert(
+                scope_key.to_string(),
+                ManagedPodScope {
+                    pod_name: pod_name.clone(),
+                    mcp_json_path: Some(mcp_json_path.clone()),
+                },
+            );
         }
 
         let host_env = process_host_env();
-        let mcp_json_path = state_dir.join("pods").join(&pod_name).join("mcp.json");
         let rendered = render_mcp_servers_json(&profile.mcp_servers, &host_env);
-        write_mcp_json_file(&mcp_json_path, &rendered, true)?;
+        write_mcp_json_file(&mcp_json_path, &rendered)?;
 
         let mut mcp_servers = Vec::new();
         for server in &profile.mcp_servers {
@@ -509,6 +594,7 @@ impl AgentIsolationPort for PodmanPodIsolationProvider {
         base_spawn.command = program;
         base_spawn.args = args;
         base_spawn.cwd = Some(workspace_dir.to_path_buf());
+        rollback.disarm();
 
         Ok(PreparedSpawn {
             spawn_config: base_spawn,
@@ -518,7 +604,7 @@ impl AgentIsolationPort for PodmanPodIsolationProvider {
     }
 
     fn teardown_scope(&self, scope_key: &str) -> Result<(), String> {
-        let pod_name = self
+        let scope = self
             .managed_pods
             .lock()
             .map_err(|_| "managed pods lock poisoned".to_string())?
@@ -526,13 +612,35 @@ impl AgentIsolationPort for PodmanPodIsolationProvider {
             .or_else(|| {
                 scope_key
                     .starts_with("grein-pod-")
-                    .then(|| scope_key.to_string())
+                    .then(|| ManagedPodScope {
+                        pod_name: scope_key.to_string(),
+                        mcp_json_path: None,
+                    })
             });
-        let Some(pod_name) = pod_name else {
+        let Some(scope) = scope else {
             return Ok(());
         };
+        if let Some(ref mcp_path) = scope.mcp_json_path {
+            remove_mcp_json_and_empty_dir(mcp_path);
+        }
         self.runtime
-            .remove_pod(&pod_name, true)
+            .remove_pod(&scope.pod_name, true)
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_sidecar_name_lowercases_and_caps_at_63_chars() {
+        let name = sanitize_sidecar_name(
+            "grein-pod-UpperCase-Very-Long-Profile-Name-1234567890",
+            "Sidecar_Server_With_Very_Long_Name_Exceeding_Limit",
+        );
+        assert!(name.len() <= 63, "len {} > 63: {name}", name.len());
+        assert_eq!(name, name.to_ascii_lowercase());
+        assert!(name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()));
     }
 }

@@ -222,9 +222,7 @@ pub async fn stop_daemon(
     send_sigterm(pid)?;
     let deadline = Instant::now() + STOP_TIMEOUT;
     loop {
-        let exited = !is_pid_alive(pid)
-            || (!path_exists_or_symlink(&pid_path) && UnixStream::connect(socket_path).is_err());
-        if exited {
+        if !is_pid_alive(pid) {
             break;
         }
         if Instant::now() >= deadline {

@@ -11,6 +11,10 @@ mod tests_autocomplete;
 mod tests_hardening;
 #[cfg(test)]
 mod tests_session_prefs;
+#[cfg(test)]
+mod tests_terminals;
+#[cfg(test)]
+mod tests_tui_to_engine;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,8 +23,9 @@ use std::sync::{Arc, Mutex};
 use grein_core::error::Result as CoreResult;
 use grein_core::port::outbound::PreferenceRepository;
 use grein_core::prefs::{
-    default_prefs_db_path, validate_theme_color_override, ChromeVisibilityPrefs, ImportReport,
-    SettingsFormat, SettingsPatch, SettingsSnapshot, UserPrefsStore,
+    default_prefs_db_path, validate_theme_color_override, validate_tool_approval_policy,
+    ChromeVisibilityPrefs, ImportReport, SettingsFormat, SettingsPatch, SettingsSnapshot,
+    UserPrefsStore,
 };
 use grein_core::profiles::{
     validate_profile_name, ProfileConfig, ProfileSummary, DEFAULT_PROFILE_NAME,
@@ -279,6 +284,21 @@ impl PreferenceRepository for LazyPrefsRepository {
     fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> CoreResult<()> {
         if let Some(store) = self.store_for_write()? {
             store.set_bang_shell_rc(rc_path)?;
+        }
+        Ok(())
+    }
+
+    fn tool_approval_policy(&self) -> CoreResult<String> {
+        match self.store_if_exists()? {
+            Some(store) => store.tool_approval_policy(),
+            None => Ok("safe".to_string()),
+        }
+    }
+
+    fn set_tool_approval_policy(&self, policy: &str) -> CoreResult<()> {
+        let normalized = validate_tool_approval_policy(policy)?;
+        if let Some(store) = self.store_for_write()? {
+            store.set_tool_approval_policy(normalized)?;
         }
         Ok(())
     }

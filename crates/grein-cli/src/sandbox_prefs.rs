@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use grein_core::error::Result as CoreResult;
 use grein_core::model::NodeId;
 use grein_core::port::outbound::PreferenceRepository;
 use grein_core::prefs::{
-    ChromeVisibilityPrefs, ImportReport, SettingsFormat, SettingsPatch, SettingsSnapshot,
-    UserPrefsStore,
+    validate_tool_approval_policy, ChromeVisibilityPrefs, ImportReport, SettingsFormat,
+    SettingsPatch, SettingsSnapshot, UserPrefsStore,
 };
 use grein_core::profiles::{ProfileConfig, ProfileSummary};
 
@@ -22,9 +23,9 @@ impl SandboxTempDir {
     pub fn create() -> io::Result<Self> {
         let unique = NodeId::new().0;
         let dir = std::env::temp_dir().join(format!("grein-sandbox-{}-{unique}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        grein_core::paths::ensure_private_dir(&dir)?;
         let state_dir = dir.join("state");
-        std::fs::create_dir_all(&state_dir)?;
+        grein_core::paths::ensure_private_dir(&state_dir)?;
         Ok(Self { path: dir })
     }
 
@@ -45,6 +46,7 @@ impl Drop for SandboxTempDir {
 /// (if present on disk) and absorbs all subsequent writes in memory only.
 pub struct SandboxPreferenceRepository {
     overlay: UserPrefsStore,
+    tool_approval_policy: Mutex<String>,
 }
 
 impl SandboxPreferenceRepository {
@@ -53,13 +55,29 @@ impl SandboxPreferenceRepository {
             Some(prefs_path) => UserPrefsStore::open_read_only_snapshot(prefs_path)?,
             None => UserPrefsStore::in_memory()?,
         };
-        Ok(Self { overlay })
+        let initial_policy = overlay.tool_approval_policy()?;
+        Ok(Self {
+            overlay,
+            tool_approval_policy: Mutex::new(initial_policy),
+        })
     }
 
     pub fn empty() -> CoreResult<Self> {
+        let overlay = UserPrefsStore::in_memory()?;
+        let initial_policy = overlay.tool_approval_policy()?;
         Ok(Self {
-            overlay: UserPrefsStore::in_memory()?,
+            overlay,
+            tool_approval_policy: Mutex::new(initial_policy),
         })
+    }
+
+    fn sync_tool_approval_policy(&self) {
+        if let Ok(policy) = self.overlay.tool_approval_policy() {
+            *self
+                .tool_approval_policy
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = policy;
+        }
     }
 }
 
@@ -125,7 +143,9 @@ impl PreferenceRepository for SandboxPreferenceRepository {
     }
 
     fn set_ui_pref(&self, key: &str, value: &str) -> CoreResult<()> {
-        self.overlay.set_ui_pref(key, value)
+        self.overlay.set_ui_pref(key, value)?;
+        self.sync_tool_approval_policy();
+        Ok(())
     }
 
     fn clear_ui_prefs(&self) -> CoreResult<usize> {
@@ -166,6 +186,24 @@ impl PreferenceRepository for SandboxPreferenceRepository {
 
     fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> CoreResult<()> {
         self.overlay.set_bang_shell_rc(rc_path)
+    }
+
+    fn tool_approval_policy(&self) -> CoreResult<String> {
+        Ok(self
+            .tool_approval_policy
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone())
+    }
+
+    fn set_tool_approval_policy(&self, policy: &str) -> CoreResult<()> {
+        let normalized = validate_tool_approval_policy(policy)?;
+        self.overlay.set_tool_approval_policy(normalized)?;
+        *self
+            .tool_approval_policy
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = normalized.to_string();
+        Ok(())
     }
 
     fn list_profiles(&self) -> CoreResult<Vec<ProfileConfig>> {
@@ -214,7 +252,9 @@ impl PreferenceRepository for SandboxPreferenceRepository {
         only_sections: Option<&[String]>,
         replace_all: bool,
     ) -> CoreResult<ImportReport> {
-        self.overlay.import_patch(patch, only_sections, replace_all)
+        let report = self.overlay.import_patch(patch, only_sections, replace_all)?;
+        self.sync_tool_approval_policy();
+        Ok(report)
     }
 
     fn import_str(
@@ -224,7 +264,9 @@ impl PreferenceRepository for SandboxPreferenceRepository {
         only_sections: Option<&[String]>,
         replace_all: bool,
     ) -> CoreResult<ImportReport> {
-        self.overlay.import_str(raw, format, only_sections, replace_all)
+        let report = self.overlay.import_str(raw, format, only_sections, replace_all)?;
+        self.sync_tool_approval_policy();
+        Ok(report)
     }
 
     fn import_theme_str(
@@ -234,5 +276,27 @@ impl PreferenceRepository for SandboxPreferenceRepository {
         replace_theme: bool,
     ) -> CoreResult<ImportReport> {
         self.overlay.import_theme_str(raw, format, replace_theme)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_temp_dir_uses_0700_permissions_on_unix() {
+        let sb = SandboxTempDir::create().expect("create sandbox temp dir");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(sb.path()).unwrap().permissions().mode() & 0o777;
+            let state_mode = std::fs::metadata(sb.path().join("state"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(state_mode, 0o700);
+        }
     }
 }

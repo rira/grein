@@ -294,6 +294,8 @@ async fn part_a_bootstrap_wires_live_policy_gate_and_hot_reloads_via_engine_and_
         initial_mode: InitialSessionMode::Agent,
         sandbox: false,
         profile_name: None,
+        worktrees_base_dir: None,
+        shadow_base_dir: None,
     };
     let registry = build_registry(&cfg).expect("registry");
     registry.start_all().await.expect("start_all");
@@ -463,6 +465,8 @@ async fn part_a_permission_options_scoped_recording_no_double_grant_and_rpc_roun
         initial_mode: InitialSessionMode::Agent,
         sandbox: false,
         profile_name: None,
+        worktrees_base_dir: None,
+        shadow_base_dir: None,
     };
     let registry = build_registry(&cfg).expect("registry");
     registry.start_all().await.expect("start_all");
@@ -773,6 +777,8 @@ async fn part_b_multi_root_daemon_client_initial_cwd_and_workspace_root_routing(
         initial_mode: InitialSessionMode::Agent,
         sandbox: false,
         profile_name: None,
+        worktrees_base_dir: None,
+        shadow_base_dir: None,
     };
     let registry = build_registry(&daemon_cfg).expect("registry");
     registry.start_all().await.expect("start_all");

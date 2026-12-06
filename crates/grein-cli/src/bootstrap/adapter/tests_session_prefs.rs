@@ -445,3 +445,80 @@ async fn test_engine_client_port_preferences_handle_unset_and_unwritable_home_sa
     assert_eq!(shelter_prefs.default_profile.as_deref(), Some("default"));
     assert_eq!(shelter_prefs.profiles.len(), 1);
 }
+
+#[tokio::test]
+async fn test_tool_approval_policy_round_trip_persists_across_restart_and_sandbox_snapshot() {
+    use super::LazyPrefsRepository;
+    use crate::bootstrap::{build_engine_dependencies_with_prefs, build_registry, BootstrapConfig};
+    use crate::sandbox_prefs::SandboxPreferenceRepository;
+    use grein_core::port::outbound::PreferenceRepository;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let prefs_db = temp.path().join("prefs.db");
+
+    for expected in ["ask", "auto"] {
+        let repo = std::sync::Arc::new(LazyPrefsRepository::for_path(Some(prefs_db.clone())));
+        repo.set_tool_approval_policy(expected)
+            .expect("save tool_approval_policy");
+        drop(repo);
+
+        // Simulate restart with fresh LazyPrefsRepository, EngineClientPort, and engine deps.
+        let reloaded_repo: std::sync::Arc<dyn PreferenceRepository> =
+            std::sync::Arc::new(LazyPrefsRepository::for_path(Some(prefs_db.clone())));
+        assert_eq!(
+            reloaded_repo.tool_approval_policy().expect("read back"),
+            expected
+        );
+
+        let session_db = temp.path().join(format!("session-{expected}.db"));
+        let engine = InProcessEngine::open_with_config(&session_db, temp.path().to_path_buf(), None)
+            .expect("open engine");
+        let port = EngineClientPort::new_with_mode_and_prefs(
+            engine,
+            InitialSessionMode::Agent,
+            std::sync::Arc::clone(&reloaded_repo),
+        );
+        let loaded_prefs = port.load_preferences().await.expect("load_preferences");
+        assert_eq!(loaded_prefs.tool_approval_policy, expected);
+
+        let mut cfg = BootstrapConfig::from_env(InitialSessionMode::Agent);
+        cfg.cwd = temp.path().to_path_buf();
+        cfg.prefs_db_path = Some(prefs_db.clone());
+        let registry = build_registry(&cfg).expect("registry");
+        let storage = std::sync::Arc::new(
+            grein_core::storage::sqlite::SqliteStorage::in_memory().expect("storage"),
+        );
+        let deps = build_engine_dependencies_with_prefs(
+            storage,
+            &cfg,
+            &registry,
+            std::sync::Arc::clone(&reloaded_repo),
+        );
+        let policy = deps.policy.as_ref().expect("policy gate initialized");
+        let decision = policy.evaluate(&grein_acp::ToolInvocationRequest::new(
+            "shell",
+            serde_json::json!({"command": "echo hi"}),
+        ));
+        if expected == "auto" {
+            assert_eq!(decision, grein_acp::PolicyDecision::Allow);
+        } else {
+            assert_eq!(decision, grein_acp::PolicyDecision::PromptUser);
+        }
+        let _startup_engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    }
+
+    // Verify SandboxPreferenceRepository seeds from snapshot and isolates writes in memory.
+    let sandbox_repo =
+        SandboxPreferenceRepository::from_path(Some(&prefs_db)).expect("sandbox from path");
+    assert_eq!(sandbox_repo.tool_approval_policy().expect("seeded"), "auto");
+    sandbox_repo
+        .set_tool_approval_policy("ask")
+        .expect("sandbox override");
+    assert_eq!(sandbox_repo.tool_approval_policy().expect("updated"), "ask");
+
+    let disk_repo = LazyPrefsRepository::for_path(Some(prefs_db));
+    assert_eq!(
+        disk_repo.tool_approval_policy().expect("disk unchanged"),
+        "auto"
+    );
+}

@@ -482,8 +482,13 @@ where
                         });
                     }
                     Err(e) => {
-                        eprintln!("Socket error: {e}");
-                        break;
+                        eprintln!("Socket accept error (retrying): {e}");
+                        tokio::select! {
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => {}
+                            _ = &mut shutdown_signal => {
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -510,16 +515,16 @@ where
     let mut bound = false;
     let res = run_daemon_accept_loop(&socket_path, engine, shutdown_signal, &mut bound).await;
 
+    if bound && std::fs::symlink_metadata(&socket_path).is_ok() {
+        let _ = std::fs::remove_file(&socket_path);
+    }
+    on_shutdown().await;
     if bound {
-        if std::fs::symlink_metadata(&socket_path).is_ok() {
-            let _ = std::fs::remove_file(&socket_path);
-        }
         let pid_path = pid_path_for_socket(&socket_path);
         if crate::daemon_ctl::read_pid_file(&pid_path) == Some(std::process::id()) {
             let _ = std::fs::remove_file(&pid_path);
         }
     }
-    on_shutdown().await;
 
     res
 }

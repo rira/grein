@@ -97,6 +97,12 @@ impl UnixSocketEngineClient {
                 | "worktree_diff_preview"
                 | "session.prune_worktrees"
                 | "prune_worktrees"
+                | "profiles.list"
+                | "session.list_profiles"
+                | "profiles.set_default"
+                | "policy.set_approval_mode"
+                | "session.focus_workspace"
+                | "focus_workspace"
         )
     }
 
@@ -137,29 +143,43 @@ impl UnixSocketEngineClient {
             .ok_or_else(|| EngineError::Protocol("response missing result".into()))
     }
 
-    async fn send_on_locked_io(
+    async fn send_on_locked_io<'a>(
         &self,
-        io_guard: &mut Option<SocketIo>,
+        io_guard: &'a mut Option<SocketIo>,
         payload: &[u8],
-    ) -> Result<(), EngineError> {
+    ) -> Result<&'a mut SocketIo, EngineError> {
         if io_guard.is_none() {
-            *io_guard = Some(SocketIo::connect(&self.socket_path).await?);
+            let mut fresh = SocketIo::connect(&self.socket_path).await?;
+            fresh
+                .write_request(payload)
+                .await
+                .map_err(|e| EngineError::Transport(e.to_string()))?;
+            return Ok(io_guard.insert(fresh));
         }
-        let write_err = match io_guard.as_mut().expect("io initialized").write_request(payload).await {
-            Ok(()) => return Ok(()),
-            Err(err) => err,
+        let write_err = {
+            let io = io_guard
+                .as_mut()
+                .ok_or_else(|| EngineError::Transport("socket io unexpectedly missing".into()))?;
+            match io.write_request(payload).await {
+                Ok(()) => None,
+                Err(err) => Some(err),
+            }
         };
-        *io_guard = None;
-        if !reconnect::is_stale_socket_io_error(&write_err) {
-            return Err(EngineError::Transport(write_err.to_string()));
+        if let Some(err) = write_err {
+            *io_guard = None;
+            if !reconnect::is_stale_socket_io_error(&err) {
+                return Err(EngineError::Transport(err.to_string()));
+            }
+            let mut fresh = SocketIo::connect(&self.socket_path).await?;
+            fresh
+                .write_request(payload)
+                .await
+                .map_err(|e| EngineError::Transport(e.to_string()))?;
+            return Ok(io_guard.insert(fresh));
         }
-        let mut fresh = SocketIo::connect(&self.socket_path).await?;
-        fresh
-            .write_request(payload)
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
-        *io_guard = Some(fresh);
-        Ok(())
+        io_guard
+            .as_mut()
+            .ok_or_else(|| EngineError::Transport("socket io unexpectedly missing".into()))
     }
 
     pub(super) async fn call(&self, method: &str, params: Value) -> Result<Value, EngineError> {
@@ -168,15 +188,13 @@ impl UnixSocketEngineClient {
         let payload = format!("{request}\n");
         let mut io_guard = self.io.lock().await;
 
-        self.send_on_locked_io(&mut io_guard, payload.as_bytes())
-            .await?;
-
         let mut line = String::new();
-        let read_res = io_guard
-            .as_mut()
-            .expect("io initialized")
-            .read_line(&mut line)
-            .await;
+        let read_res = {
+            let io = self
+                .send_on_locked_io(&mut io_guard, payload.as_bytes())
+                .await?;
+            io.read_line(&mut line).await
+        };
         match read_res {
             Ok(0) => {
                 *io_guard = None;
@@ -586,5 +604,31 @@ impl UnixSocketEngineClient {
 
     pub async fn list_workspace_files(&self, root: Option<&str>) -> Result<Vec<String>, EngineError> {
         AutocompleteContextPort::list_workspace_files(self, root).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_rpc_response_flags_missing_v010_methods_as_outdated_daemon() {
+        for method in [
+            "profiles.list",
+            "session.list_profiles",
+            "profiles.set_default",
+            "policy.set_approval_mode",
+            "session.focus_workspace",
+        ] {
+            let line = format!(
+                r#"{{"jsonrpc":"2.0","id":1,"error":{{"code":-32601,"message":"method not found: {method}"}}}}"#
+            );
+            let err = UnixSocketEngineClient::parse_rpc_response(method, &line)
+                .expect_err("missing v0.10.x RPC must error");
+            assert!(
+                err.to_string().contains("outdated and needs to be restarted"),
+                "expected outdated daemon hint for `{method}`, got: {err}"
+            );
+        }
     }
 }

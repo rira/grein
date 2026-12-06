@@ -6,6 +6,7 @@ use grein_core::port::dto::{AgentConfigOption, AgentOptionsSnapshot, EngineStrea
 use grein_core::sync::ContextCompiler;
 use tokio::sync::mpsc;
 
+use super::super::ports::PreparedSpawn;
 use super::super::types::{
     acp_config_option_to_core, driver_err_to_engine, extract_model_mode_effort_from_options,
     format_driver_failure, is_effort_key, is_effort_option, is_internal_root_node, is_mode_option,
@@ -18,7 +19,6 @@ use super::providers::AcpProviderRuntime;
 use super::{
     ActiveAcpSession, ActiveSessionHandle, ConfigTarget, EngineRuntime, InProcessEngine,
 };
-use crate::bootstrap::profile_runtime::PreparedSpawn;
 
 pub(super) struct AppliedConfigUpdate {
     pub(super) snapshot: AgentOptionsSnapshot,
@@ -562,7 +562,8 @@ impl InProcessEngine {
         };
         let (fresh_scope_key, prepared) = self
             .runtime
-            .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)?;
+            .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)
+            .await?;
 
         self.runtime
             .ensure_acp_session_for_thread(
@@ -671,7 +672,8 @@ impl InProcessEngine {
                     })?;
                 let (fresh_scope_key, prepared) = self
                     .runtime
-                    .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)?;
+                    .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)
+                    .await?;
                 let (driver, handle) = self
                     .runtime
                     .ensure_acp_session_for_thread(

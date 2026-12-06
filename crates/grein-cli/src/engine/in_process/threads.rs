@@ -759,6 +759,10 @@ impl InProcessEngine {
         };
 
         let target_id_str = target.id.0.to_string();
+        let _target_turn_guard = self
+            .runtime
+            .acquire_thread_turn_lock(&target_id_str)
+            .await?;
         let target_cmd_tx = {
             let state = self.runtime.lock()?;
             state

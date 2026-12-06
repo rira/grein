@@ -1,9 +1,11 @@
 use async_trait::async_trait;
+use grein_acp::{AcpMcpServer, AcpSpawnConfig};
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, ProfileSummary, PtyScreenSnapshot,
     ServerInfo, ThreadMeta, WorktreeEntry,
 };
+use grein_core::profiles::ProfileConfig;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -12,6 +14,28 @@ use super::types::{
     AgentMetaEntry, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
     SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedSpawn {
+    pub spawn_config: AcpSpawnConfig,
+    pub mcp_servers: Vec<AcpMcpServer>,
+    pub pod_name: Option<String>,
+}
+
+pub trait AgentIsolationPort: Send + Sync {
+    fn prepare_spawn(
+        &self,
+        profile: &ProfileConfig,
+        scope_key: &str,
+        workspace_dir: &Path,
+        base_spawn: AcpSpawnConfig,
+        state_dir: &Path,
+    ) -> Result<PreparedSpawn, String>;
+
+    fn teardown_scope(&self, _scope_key: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 #[async_trait]
 pub trait ThreadUseCasePort: Send + Sync {
@@ -47,6 +71,20 @@ pub trait ThreadUseCasePort: Send + Sync {
         _profile_id: Option<&str>,
     ) -> Result<ThreadSummary, EngineError> {
         self.create_root_thread_in_cwd(title, cwd).await
+    }
+    async fn create_root_with_profile_and_provider(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+        agent_provider: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        if agent_provider.is_some() && profile_id.is_none() {
+            self.create_agent_thread(title, cwd, None, agent_provider)
+                .await
+        } else {
+            self.create_root_with_profile(title, cwd, profile_id).await
+        }
     }
     async fn create_agent_thread(
         &self,
@@ -383,6 +421,17 @@ impl<T: ThreadUseCasePort + ?Sized> ThreadUseCasePort for Arc<T> {
     ) -> Result<ThreadSummary, EngineError> {
         (**self)
             .create_root_with_profile(title, cwd, profile_id)
+            .await
+    }
+    async fn create_root_with_profile_and_provider(
+        &self,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        profile_id: Option<&str>,
+        agent_provider: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        (**self)
+            .create_root_with_profile_and_provider(title, cwd, profile_id, agent_provider)
             .await
     }
     async fn create_agent_thread(

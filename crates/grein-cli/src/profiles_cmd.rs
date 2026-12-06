@@ -272,6 +272,7 @@ fn handle_create(
 
 struct TempEditDir {
     path: PathBuf,
+    preserve: bool,
 }
 
 impl TempEditDir {
@@ -283,15 +284,20 @@ impl TempEditDir {
             std::process::id(),
             unique
         ));
-        fs::create_dir_all(&path)
+        grein_core::paths::ensure_private_dir(&path)
             .map_err(|e| format!("failed to create temporary directory: {e}"))?;
-        Ok(Self { path })
+        Ok(Self {
+            path,
+            preserve: false,
+        })
     }
 }
 
 impl Drop for TempEditDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        if !self.preserve {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }
 
@@ -311,22 +317,45 @@ fn handle_edit(
     };
 
     let template = render_profile_template_toml(&starter).map_err(|e| e.to_string())?;
-    let temp_dir = TempEditDir::create(&normalized)?;
+    let mut temp_dir = TempEditDir::create(&normalized)?;
     let temp_file = temp_dir
         .path
         .join(format!("grein-profile-{normalized}.toml"));
-    fs::write(&temp_file, template.as_bytes())
-        .map_err(|e| format!("failed to write temporary profile file: {e}"))?;
+    {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&temp_file)
+            .map_err(|e| format!("failed to create temporary profile file: {e}"))?;
+        file.write_all(template.as_bytes())
+            .map_err(|e| format!("failed to write temporary profile file: {e}"))?;
+    }
 
     editor_runner(&temp_file).map_err(|e| format!("editor failed: {e}"))?;
 
     let edited = fs::read_to_string(&temp_file)
         .map_err(|e| format!("failed to read edited profile file: {e}"))?;
-    let cfg = parse_profile_toml(&edited).map_err(|e| e.to_string())?;
+    let cfg = match parse_profile_toml(&edited) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            temp_dir.preserve = true;
+            return Err(format!(
+                "{err} (edited file preserved at {})",
+                temp_file.display()
+            ));
+        }
+    };
     if cfg.name != normalized {
+        temp_dir.preserve = true;
         return Err(format!(
-            "edited profile name '{}' does not match target '{normalized}'",
-            cfg.name
+            "edited profile name '{}' does not match target '{normalized}' (edited file preserved at {})",
+            cfg.name,
+            temp_file.display()
         ));
     }
 

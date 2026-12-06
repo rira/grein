@@ -510,6 +510,31 @@ EOF
         !edit_bad.status.success(),
         "invalid TOML from editor must fail"
     );
+    let edit_bad_stderr = String::from_utf8_lossy(&edit_bad.stderr);
+    assert!(
+        edit_bad_stderr.contains("preserved at "),
+        "failed edit must print preserved temp file path: {edit_bad_stderr}"
+    );
+    let preserved_path = edit_bad_stderr
+        .split("preserved at ")
+        .nth(1)
+        .and_then(|s| s.split(')').next())
+        .map(PathBuf::from)
+        .expect("preserved path in stderr");
+    assert!(preserved_path.is_file(), "preserved temp file must exist");
+    let dir_mode = fs::metadata(preserved_path.parent().unwrap())
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(dir_mode, 0o700, "TempEditDir must have 0700 permissions");
+    let file_mode = fs::metadata(&preserved_path)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(file_mode, 0o600, "temp profile edit file must have 0600 permissions");
+    let _ = fs::remove_dir_all(preserved_path.parent().unwrap());
 
     let show_after_bad = grein_cmd(&xdg_root)
         .args(["profile", "show", "prod", "--format", "json"])

@@ -2,7 +2,11 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser, Clone, PartialEq, Eq)]
-#[command(name = "grein", version, about = "Grein autonomous engineering CLI")]
+#[command(
+    name = "grein",
+    version,
+    about = "Terminal-native DAG workspace for parallel ACP AI coding agents"
+)]
 pub struct Cli {
     #[arg(
         long,

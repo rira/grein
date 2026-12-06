@@ -36,7 +36,12 @@ fn canonicalize_lossy(path: &Path) -> PathBuf {
 
 impl EngineRuntime {
     pub(super) fn default_profile_name(&self) -> String {
-        if let Some(startup) = normalized_opt(self.startup_profile_name.as_deref()) {
+        let startup = self
+            .startup_profile_name
+            .lock()
+            .ok()
+            .and_then(|g| normalized_opt(g.as_deref()));
+        if let Some(startup) = startup {
             if let Ok(valid) = validate_profile_name(&startup) {
                 return valid;
             }
@@ -470,15 +475,6 @@ impl InProcessEngine {
                 let is_first = threads.first().is_some_and(|t| t.id == agent.id);
                 return Ok(thread_to_summary(agent, is_first));
             }
-        } else {
-            for g in &matching_groups {
-                if let Some(agent) = threads.iter().find(|t| {
-                    t.kind == ThreadKind::Agent && t.parent_thread_id == Some(g.id)
-                }) {
-                    let is_first = threads.first().is_some_and(|t| t.id == agent.id);
-                    return Ok(thread_to_summary(agent, is_first));
-                }
-            }
         }
 
         // Capture pre-existing offline nodes BEFORE creating a new ProfileRoot Group node.
@@ -646,10 +642,16 @@ impl InProcessEngine {
 
         let (root_group, group_created) = match existing_group {
             Some(group) => {
+                let descendants = self.runtime.collect_descendant_ids(&threads, group.id);
                 let find_child = |kind: ThreadKind| {
                     threads
                         .iter()
                         .find(|t| t.parent_thread_id == Some(group.id) && t.kind == kind)
+                        .or_else(|| {
+                            threads
+                                .iter()
+                                .find(|t| descendants.contains(&t.id) && t.kind == kind)
+                        })
                 };
                 let existing_child = match preferred_kind {
                     None => find_child(ThreadKind::Agent)
@@ -677,7 +679,7 @@ impl InProcessEngine {
             if group_created {
                 self.runtime.emit_group_created(&root_group);
             }
-            let created = self
+            let created = match self
                 .create_terminal_impl(
                     Some(&root_group.id.0.to_string()),
                     None,
@@ -685,10 +687,27 @@ impl InProcessEngine {
                     24,
                     80,
                 )
-                .await?;
-            return parse_typed_id(&created.thread_id).ok_or_else(|| {
-                EngineError::Storage("created terminal thread id invalid".to_string())
-            });
+                .await
+            {
+                Ok(created) => created,
+                Err(err) => {
+                    if group_created {
+                        let _ = self.runtime.storage.delete_thread(&root_group.id);
+                    }
+                    return Err(err);
+                }
+            };
+            return match parse_typed_id(&created.thread_id) {
+                Some(tid) => Ok(tid),
+                None => {
+                    if group_created {
+                        let _ = self.runtime.storage.delete_thread(&root_group.id);
+                    }
+                    Err(EngineError::Storage(
+                        "created terminal thread id invalid".to_string(),
+                    ))
+                }
+            };
         }
 
         if group_created {
@@ -741,6 +760,9 @@ impl InProcessEngine {
                     "unknown profile `{normalized}`"
                 )));
             }
+            if let Ok(mut startup) = self.runtime.startup_profile_name.lock() {
+                *startup = None;
+            }
             return Ok(());
         };
         prefs.set_default_profile(name).map_err(|e| {
@@ -751,163 +773,11 @@ impl InProcessEngine {
             } else {
                 EngineError::Storage(msg)
             }
-        })
-    }
-
-    pub(super) async fn delete_thread_profile_aware_impl(
-        &self,
-        thread_id: &str,
-    ) -> Result<String, EngineError> {
-        let tid: ThreadId = parse_typed_id(thread_id)
-            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        let initial_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        if !initial_threads.iter().any(|t| t.id == tid) {
-            return Err(EngineError::NotFound(format!("thread {thread_id}")));
+        })?;
+        if let Ok(mut startup) = self.runtime.startup_profile_name.lock() {
+            *startup = None;
         }
-
-        let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
-        let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
-        let deleted_thread = threads
-            .iter()
-            .find(|t| t.id == tid)
-            .cloned()
-            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-
-        let is_profile_root = deleted_thread.kind == ThreadKind::Group
-            && deleted_thread.parent_thread_id.is_none();
-        let descendants = if is_profile_root {
-            self.runtime.collect_descendant_ids(&threads, tid)
-        } else {
-            HashSet::new()
-        };
-
-        let remaining_non_group = threads
-            .iter()
-            .filter(|t| {
-                t.kind != ThreadKind::Group && t.id != tid && !descendants.contains(&t.id)
-            })
-            .count();
-        if remaining_non_group == 0 {
-            return Err(EngineError::InvalidParams(
-                "cannot delete the only thread".to_string(),
-            ));
-        }
-
-        let meta_before = self.runtime.compute_thread_metadata()?;
-        let parent_thread_id = meta_before
-            .into_iter()
-            .find(|m| m.thread_id == thread_id)
-            .and_then(|m| m.parent_thread_id);
-
-        let mut delete_order: Vec<Thread> = threads
-            .iter()
-            .filter(|t| descendants.contains(&t.id))
-            .cloned()
-            .collect();
-        delete_order.reverse();
-        delete_order.push(deleted_thread.clone());
-
-        for victim in &delete_order {
-            let victim_id_str = victim.id.0.to_string();
-            let removed_pty = self
-                .runtime
-                .active_pty_sessions
-                .lock()
-                .ok()
-                .and_then(|mut map| map.remove(&victim_id_str));
-            if let Ok(mut pending) = self.runtime.pending_pty_sizes.lock() {
-                pending.remove(&victim_id_str);
-            }
-            if let Ok(mut exited) = self.runtime.pty_exited_threads.lock() {
-                exited.remove(&victim_id_str);
-            }
-            if let Some(pty_session) = removed_pty {
-                let _ = tokio::task::spawn_blocking(move || drop(pty_session)).await;
-            }
-
-            let removed_session = {
-                let mut state = self.runtime.lock()?;
-                state.pending_thread_config.remove(&victim_id_str);
-                let removed = state.active_acp_sessions.remove(&victim_id_str).map(|s| {
-                    (
-                        s.session_id.clone(),
-                        s.driver_gen,
-                        s.provider_id.clone(),
-                        s.driver_scope_key.clone(),
-                    )
-                });
-                let removed_sid = removed.as_ref().map(|(sid, _, _, _)| sid.as_str());
-                EngineRuntime::prune_pending_permissions_locked(
-                    &mut state,
-                    Some(&victim_id_str),
-                    removed_sid,
-                );
-                removed
-            };
-            self.runtime.clear_thread_from_all_observers(&victim_id_str);
-
-            if let Some((session_id, driver_gen, provider_id, driver_scope_key)) = removed_session
-            {
-                if let Some(provider) = self.runtime.providers.get(&provider_id) {
-                    provider
-                        .close_session_if_running(&driver_scope_key, &session_id, driver_gen)
-                        .await;
-                }
-            }
-
-            if !is_profile_root {
-                let reparent_target = victim
-                    .parent_thread_id
-                    .as_ref()
-                    .filter(|pid| **pid != victim.id && threads.iter().any(|t| t.id == **pid));
-                self.runtime
-                    .storage
-                    .reparent_child_threads(&victim.id, reparent_target)
-                    .map_err(storage_err)?;
-            }
-            self.runtime
-                .storage
-                .delete_thread(&victim.id)
-                .map_err(storage_err)?;
-            if let Ok(mut state) = self.runtime.lock() {
-                state.thread_turn_locks.remove(&victim_id_str);
-            }
-        }
-
-        if is_profile_root {
-            self.runtime.teardown_pod_scope(thread_id);
-        }
-
-        let remaining = self.runtime.storage.list_threads().map_err(storage_err)?;
-        if let Ok(mut state) = self.runtime.lock() {
-            state.last_node = remaining.first().map(|t| t.active_leaf_id);
-        }
-
-        let next_active_thread_id = parent_thread_id
-            .filter(|pid| {
-                remaining
-                    .iter()
-                    .any(|t| t.id.0.to_string() == *pid && t.kind != ThreadKind::Group)
-            })
-            .or_else(|| {
-                remaining
-                    .iter()
-                    .find(|t| t.kind != ThreadKind::Group)
-                    .map(|t| t.id.0.to_string())
-            })
-            .or_else(|| remaining.first().map(|t| t.id.0.to_string()))
-            .unwrap_or_default();
-
-        let meta_after = self.runtime.compute_thread_metadata()?;
-        for victim in &delete_order {
-            self.runtime.emit_tui(EngineStreamEvent::ThreadDeleted {
-                thread_id: victim.id.0.to_string(),
-                next_active_thread_id: next_active_thread_id.clone(),
-            });
-        }
-        self.runtime
-            .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta: meta_after });
-        Ok(next_active_thread_id)
+        Ok(())
     }
 
     pub async fn create_root_with_profile(
