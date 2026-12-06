@@ -4,6 +4,26 @@ All notable changes to **grein** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-06
+
+### Added
+- **Dopamine Micro-Feedback Suite (`grein-tui`, `grein-cli`, `grein-workspace`, `grein-core`):**
+  - **Unread Sidebar Badges (`DopamineState`):** Background threads now surface crisp `✓` (completed) and `!` (permission required or error, checking both `unread_badges` and pending permission queues) badges in `ᛇ Grein` and clear cleanly on focus switch, permission resolution, or `FocusGained`.
+  - **150 ms Copy Flash Highlight:** Mouse selection copies and `/:copy` trigger a subtle 150 ms `theme.success` selection/border highlight flash expiring cleanly on the 50 ms UI tick.
+  - **Opt-In `OSC 9` / `OSC 99` Desktop Notifications (`TerminalAdapter`):** Added `TerminalAdapter::encode_notification` with escape-sequence sanitization (`Kitty` `OSC 99`, `Ghostty` / `iTerm2` / `WezTerm` `OSC 9`, and `tmux` DCS passthrough) toggled in `Settings` (`desktop_notifications`) and dispatched on unfocused TTY `TurnCompleted` (>= 10 s) or `PermissionRequested` events.
+  - **Live Git Diff Stats (`+N -M`):** Gated `git diff --numstat HEAD` behind `dirty_count > 0` (`RepoGitStatus`, `ThreadMeta`, `WorktreeEntry`) with background metadata refreshes after agent turns (`PromptCompleted`) and `!cmd` runs, rendering colored `+N -M` stats in Agent headers (`format_agent_pane_title`), Worktrees sidebar rows, and `⎇ Diff` headers.
+  - **Crisp `/:join` Landmark Cards (`transcript/cards.rs`):** Added `TranscriptBlock::JoinLandmark` (`━━ ᛇ Joined <source> · +N/-M ━━`) backed by `DecisionLandmark::parse` so join milestones hydrate identically across restarts without altering `JoinNote` (`/:commands`).
+  - **Toggleable Inline Turn Receipts (`✓ Xs · N tools · +Nk ctx`):** Added ephemeral `TranscriptBlock::TurnReceipt` tracking elapsed duration, deduplicated tool calls, and token context deltas, toggleable via `Turn completion receipt` (`ChromeVisibilityPrefs::show_turn_receipts`) in `Settings`.
+- **Sleek `ᛇ ` Composer Prompt & `↑`/`↓` Sent History (`grein-tui`):**
+  - Replaced the `" Composer "` border title with a crisp `ᛇ ` (`U+16C7`) 2-cell prompt gutter anchored on visual row 0 while preserving full-width attachment chips and cursor alignment.
+  - Added `ComposerHistory` (`↑`/`↓` on row 0 / last row cycles sent prompts, `/:cmd`, `!cmd`, `/clear`, `/resume`, stashes/restores live drafts, suppresses popup hijacking during recall, and keeps normal multiline cursor movement).
+
+### Fixed
+- **Actionable `/resume` Stale-Daemon Recovery (`grein-cli` & `grein-tui`):**
+  - Rewrote all non-optional JSON-RPC `-32601` method-not-found errors in `UnixSocketEngineClient::parse_rpc_response` with outdated-daemon `/:reload --server` guidance and updated `SessionPickerModal` so pressing `R` or `Ctrl+R` restarts an attached stale daemon in place (`TuiExitReason::ReloadServer`).
+- **Table-Cell Scoped Copy & Wrapped UUID Selection (`grein-tui`):**
+  - Attached `TableRowMeta` / `TableCellMeta` (`col_start`, `col_end`, `content_cols`, `joined_by_space`) to Markdown table rows so mouse drag, highlighting, and triple-click selection inside a single table cell isolate strictly to that column and rejoin wrapped tokens (such as UUIDs) cleanly with zero stray spaces or adjacent `│` columns.
+
 ## [0.11.0] - 2026-12-06
 
 ### Added

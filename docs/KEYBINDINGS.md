@@ -54,7 +54,7 @@ When an Agent thread is active and focused, keystrokes first pass through active
 | :--- | :--- |
 | `Enter` | Submit prompt, `/:<cmd>` Grein command, `/clear`, `/resume` / `/conversation`, ACP `/<cmd>`, or `!command` inline shell execution |
 | `Shift+Enter`, `Ctrl+J`, `Alt+Enter`, `Ctrl+Enter` | Insert newline without submitting |
-| `↑` / `↓` | Move cursor up/down across wrapped visual lines while preserving horizontal column (`composer_desired_col`) |
+| `↑` / `↓` | Move cursor up/down across wrapped visual lines inside multiline drafts (`composer_desired_col`); on the top (`↑`) or bottom (`↓`) visual row, cycle sent prompts, `/:cmd`, `!cmd`, and `/resume` history while stashing and restoring your live draft |
 | `PageUp` / `PageDown` | Scroll active thread transcript up/down (`±10` lines, without `Shift`) |
 | `Ctrl+C` | Cancel active turn if busy (`streaming`/`executing`/`thinking`); otherwise clear non-empty input buffer or pending image attachments; if empty, display hint (`Use Ctrl+G then q (or /:quit) to exit`) |
 | `Esc` | Close active `/:worktree ` or `/` command popup if open; else cancel active turn if busy; else clear active right-pane mouse selection |
