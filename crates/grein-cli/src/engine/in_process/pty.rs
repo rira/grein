@@ -8,9 +8,15 @@ use grein_workspace::port::TerminalPtyHandle;
 
 use super::super::types::{
     normalize_custom_name, parse_typed_id, storage_err, thread_to_summary, EngineError,
-    ThreadSummary, PTY_COALESCE_WINDOW,
+    ThreadSummary, INLINE_PTY_WRITE_MAX_BYTES, PTY_COALESCE_WINDOW, PTY_CWD_POLL_INTERVAL,
 };
 use super::{EngineRuntime, InProcessEngine};
+
+pub(in crate::engine) struct PtyCwdTrackState {
+    session_ptr: usize,
+    last_cwd_poll: Option<std::time::Instant>,
+    last_synced_cwd: Option<String>,
+}
 
 pub(super) fn is_isolated_worktree_path_with_bases(
     path: &Path,
@@ -86,28 +92,41 @@ impl EngineRuntime {
         };
         let weak_rt: Weak<EngineRuntime> = Arc::downgrade(self);
         let handle = tokio::spawn(async move {
+            let mut last_flush: Option<tokio::time::Instant> = None;
             while let Some(first_tid) = rx.recv().await {
                 let mut dirty = HashSet::new();
                 dirty.insert(first_tid);
-                let deadline = tokio::time::Instant::now() + PTY_COALESCE_WINDOW;
-                loop {
-                    let remaining =
-                        deadline.saturating_duration_since(tokio::time::Instant::now());
-                    if remaining.is_zero() {
-                        break;
-                    }
-                    match tokio::time::timeout(remaining, rx.recv()).await {
-                        Ok(Some(tid)) => {
-                            dirty.insert(tid);
+                while let Ok(tid) = rx.try_recv() {
+                    dirty.insert(tid);
+                }
+                if let Some(prev_flush) = last_flush {
+                    let elapsed = tokio::time::Instant::now().saturating_duration_since(prev_flush);
+                    if elapsed < PTY_COALESCE_WINDOW {
+                        let deadline = prev_flush + PTY_COALESCE_WINDOW;
+                        loop {
+                            let remaining =
+                                deadline.saturating_duration_since(tokio::time::Instant::now());
+                            if remaining.is_zero() {
+                                break;
+                            }
+                            match tokio::time::timeout(remaining, rx.recv()).await {
+                                Ok(Some(tid)) => {
+                                    dirty.insert(tid);
+                                    while let Ok(more) = rx.try_recv() {
+                                        dirty.insert(more);
+                                    }
+                                }
+                                Ok(None) => return,
+                                Err(_) => break,
+                            }
                         }
-                        Ok(None) => return,
-                        Err(_) => break,
                     }
                 }
                 let Some(rt) = weak_rt.upgrade() else {
                     break;
                 };
                 rt.flush_dirty_pty_threads(dirty);
+                last_flush = Some(tokio::time::Instant::now());
             }
         });
         if let Ok(mut guard) = self.pty_notifier_handle.lock() {
@@ -117,6 +136,7 @@ impl EngineRuntime {
 
     fn flush_dirty_pty_threads(self: &Arc<Self>, dirty: HashSet<String>) {
         let mut cwd_updated = false;
+        let now = std::time::Instant::now();
         for thread_id in dirty {
             let session = self
                 .active_pty_sessions
@@ -124,9 +144,38 @@ impl EngineRuntime {
                 .ok()
                 .and_then(|map| map.get(&thread_id).cloned());
             let Some(session) = session else {
+                if let Ok(mut track) = self.pty_cwd_track.lock() {
+                    track.remove(&thread_id);
+                }
                 continue;
             };
-            let _ = session.poll_os_cwd();
+            let session_ptr = Arc::as_ptr(&session) as *const () as usize;
+            let (should_poll_os, prev_synced_cwd) = self
+                .pty_cwd_track
+                .lock()
+                .map(|mut track| {
+                    let entry = track.entry(thread_id.clone()).or_insert(PtyCwdTrackState {
+                        session_ptr,
+                        last_cwd_poll: None,
+                        last_synced_cwd: None,
+                    });
+                    if entry.session_ptr != session_ptr {
+                        entry.session_ptr = session_ptr;
+                        entry.last_cwd_poll = None;
+                        entry.last_synced_cwd = None;
+                    }
+                    let should_poll = entry
+                        .last_cwd_poll
+                        .is_none_or(|t| now.saturating_duration_since(t) >= PTY_CWD_POLL_INTERVAL);
+                    if should_poll {
+                        entry.last_cwd_poll = Some(now);
+                    }
+                    (should_poll, entry.last_synced_cwd.clone())
+                })
+                .unwrap_or((true, None));
+            if should_poll_os {
+                let _ = session.poll_os_cwd();
+            }
             let snap = session.snapshot();
             let raw_cwd = snap.cwd.clone();
             let exited = snap.exited;
@@ -135,8 +184,17 @@ impl EngineRuntime {
                 thread_id: thread_id.clone(),
                 snapshot: snap,
             });
-            if self.sync_pty_cwd_to_storage(&thread_id, &session, raw_cwd.as_deref()) {
-                cwd_updated = true;
+            if raw_cwd.is_some() && raw_cwd != prev_synced_cwd {
+                if self.sync_pty_cwd_to_storage(&thread_id, &session, raw_cwd.as_deref()) {
+                    cwd_updated = true;
+                }
+                if let Ok(mut track) = self.pty_cwd_track.lock() {
+                    if let Some(entry) = track.get_mut(&thread_id) {
+                        if entry.session_ptr == session_ptr {
+                            entry.last_synced_cwd = raw_cwd;
+                        }
+                    }
+                }
             }
             if exited {
                 let newly_exited = self
@@ -321,6 +379,9 @@ impl EngineRuntime {
         if let Ok(mut exited) = self.pty_exited_threads.lock() {
             exited.remove(thread_id);
         }
+        if let Ok(mut track) = self.pty_cwd_track.lock() {
+            track.remove(thread_id);
+        }
         if let Some(pty_session) = removed_pty {
             let snap = pty_session.snapshot();
             let dims = (snap.rows, snap.cols);
@@ -395,6 +456,9 @@ impl EngineRuntime {
 
         if let Ok(mut exited) = self.pty_exited_threads.lock() {
             exited.remove(thread_id);
+        }
+        if let Ok(mut track) = self.pty_cwd_track.lock() {
+            track.remove(thread_id);
         }
         if let Ok(mut map) = self.active_pty_sessions.lock() {
             map.insert(thread_id.to_string(), Arc::clone(&session));
@@ -615,11 +679,43 @@ impl InProcessEngine {
         thread_id: &str,
         bytes: Vec<u8>,
     ) -> Result<(), EngineError> {
-        let (_, thread) = self.runtime.require_terminal_thread(thread_id)?;
-        let (session, _) = self
-            .runtime
-            .ensure_pty_session(thread_id, &thread, 24, 80)
-            .await?;
+        let existing = {
+            self.runtime
+                .active_pty_sessions
+                .lock()
+                .map_err(|_| EngineError::Storage("pty session map poisoned".to_string()))?
+                .get(thread_id)
+                .cloned()
+        };
+        let session = match existing {
+            Some(session) => session,
+            None => {
+                let (_, thread) = self.runtime.require_terminal_thread(thread_id)?;
+                let (session, _) = self
+                    .runtime
+                    .ensure_pty_session(thread_id, &thread, 24, 80)
+                    .await?;
+                session
+            }
+        };
+
+        if bytes.len() <= INLINE_PTY_WRITE_MAX_BYTES {
+            match session.try_write_bytes(&bytes) {
+                Ok(written) if written == bytes.len() => return Ok(()),
+                Ok(written) => {
+                    let remaining = bytes[written..].to_vec();
+                    return tokio::task::spawn_blocking(move || session.write_bytes(&remaining))
+                        .await
+                        .map_err(|e| EngineError::Transport(format!("PTY write task panicked: {e}")))?
+                        .map_err(|e| EngineError::Transport(format!("PTY write failed: {e}")));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(err) => {
+                    return Err(EngineError::Transport(format!("PTY write failed: {err}")));
+                }
+            }
+        }
+
         tokio::task::spawn_blocking(move || session.write_bytes(&bytes))
             .await
             .map_err(|e| EngineError::Transport(format!("PTY write task panicked: {e}")))?

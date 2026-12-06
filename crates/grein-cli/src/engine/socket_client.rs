@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
@@ -56,6 +57,7 @@ impl SocketIo {
 pub struct UnixSocketEngineClient {
     pub(super) socket_path: PathBuf,
     io: AsyncMutex<Option<SocketIo>>,
+    pty_write_io: Arc<AsyncMutex<Option<SocketIo>>>,
     next_id: AtomicU64,
 }
 
@@ -66,6 +68,7 @@ impl UnixSocketEngineClient {
         Ok(Self {
             socket_path: socket_path_buf,
             io: AsyncMutex::new(Some(io)),
+            pty_write_io: Arc::new(AsyncMutex::new(None)),
             next_id: AtomicU64::new(1),
         })
     }
@@ -272,6 +275,70 @@ impl UnixSocketEngineClient {
     ) -> Result<T, EngineError> {
         let value = self.call_dedicated(method, params).await?;
         serde_json::from_value(value).map_err(|e| EngineError::Protocol(e.to_string()))
+    }
+
+    async fn send_pty_write_once(
+        io: &mut SocketIo,
+        payload: &[u8],
+        line: &mut String,
+    ) -> Result<(), std::io::Error> {
+        io.write_request(payload).await?;
+        line.clear();
+        let bytes = io.read_line(line).await?;
+        if bytes == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "daemon closed connection",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn call_pty_write(
+        &self,
+        thread_id: &str,
+        bytes: &[u8],
+    ) -> Result<(), EngineError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session.pty_write",
+            "params": {"thread_id": thread_id, "bytes": bytes}
+        });
+        let payload = format!("{request}\n");
+        let mut io_guard = self.pty_write_io.lock().await;
+        let mut line = String::new();
+
+        if let Some(existing) = io_guard.as_mut() {
+            match Self::send_pty_write_once(existing, payload.as_bytes(), &mut line).await {
+                Ok(()) => {
+                    Self::parse_rpc_response("session.pty_write", &line)?;
+                    return Ok(());
+                }
+                Err(err) if reconnect::is_stale_socket_io_error(&err) => {
+                    *io_guard = None;
+                }
+                Err(err) => {
+                    *io_guard = None;
+                    return Err(EngineError::Transport(err.to_string()));
+                }
+            }
+        }
+
+        let stream = reconnect::connect_dedicated_with_retry(&self.socket_path).await?;
+        let (read, writer) = stream.into_split();
+        let mut fresh = SocketIo {
+            reader: BufReader::new(read),
+            writer,
+        };
+        if let Err(err) = Self::send_pty_write_once(&mut fresh, payload.as_bytes(), &mut line).await
+        {
+            return Err(EngineError::Transport(err.to_string()));
+        }
+        *io_guard = Some(fresh);
+        Self::parse_rpc_response("session.pty_write", &line)?;
+        Ok(())
     }
 
     pub async fn ping(&self) -> Result<(), EngineError> {
@@ -627,5 +694,94 @@ mod tests {
                 "expected outdated daemon hint for `{method}`, got: {err}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn pty_write_reuses_persistent_socket_and_recovers_from_disconnect() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::net::UnixListener;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("persistent_pty_write.sock");
+        let listener = UnixListener::bind(&sock).expect("bind");
+        let accept_count = Arc::new(AtomicUsize::new(0));
+        let pty_writes_seen = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+
+        let accept_count_srv = Arc::clone(&accept_count);
+        let writes_srv = Arc::clone(&pty_writes_seen);
+        let server = tokio::spawn(async move {
+            let mut dropped_first_pty_conn = false;
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let conn_idx = accept_count_srv.fetch_add(1, Ordering::SeqCst);
+                let writes_conn = Arc::clone(&writes_srv);
+                let should_drop_after_3 = conn_idx == 1 && !dropped_first_pty_conn;
+                if should_drop_after_3 {
+                    dropped_first_pty_conn = true;
+                }
+                tokio::spawn(async move {
+                    let (read, mut write) = stream.into_split();
+                    let mut lines = BufReader::new(read).lines();
+                    let mut count_on_conn = 0usize;
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let req: Value = serde_json::from_str(&line).expect("json rpc");
+                        let id = req.get("id").cloned().unwrap_or(Value::Null);
+                        let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+                        if method == "session.pty_write" {
+                            let bytes: Vec<u8> =
+                                serde_json::from_value(req["params"]["bytes"].clone())
+                                    .expect("bytes");
+                            writes_conn.lock().unwrap().push(bytes);
+                            count_on_conn += 1;
+                        }
+                        let resp = json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}});
+                        if write.write_all(format!("{resp}\n").as_bytes()).await.is_err()
+                            || write.flush().await.is_err()
+                        {
+                            break;
+                        }
+                        if should_drop_after_3 && count_on_conn == 3 {
+                            // Simulate daemon closing/restarting after 3 writes.
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        let client = UnixSocketEngineClient::connect(&sock)
+            .await
+            .expect("connect");
+        // Ensure `self.io` is accepted before counting `pty_write_io` connections.
+        client.ping().await.expect("ping");
+        assert_eq!(accept_count.load(Ordering::SeqCst), 1);
+
+        for b in [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()] {
+            client.pty_write("t-1", b).await.expect("pty_write");
+        }
+        // All 3 writes must reuse the single persistent `pty_write_io` connection (1 + 1 = 2 accepts).
+        assert_eq!(accept_count.load(Ordering::SeqCst), 2);
+
+        // Give server task a moment to drop the connection after the 3rd write.
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+        // 4th and 5th writes must auto-reconnect once on EOF/broken pipe and reuse the new socket.
+        client.pty_write("t-1", b"d".to_vec()).await.expect("reconnect pty_write 4");
+        client.pty_write("t-1", b"e".to_vec()).await.expect("reused pty_write 5");
+        assert_eq!(accept_count.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            *pty_writes_seen.lock().unwrap(),
+            vec![
+                b"a".to_vec(),
+                b"b".to_vec(),
+                b"c".to_vec(),
+                b"d".to_vec(),
+                b"e".to_vec(),
+            ]
+        );
+
+        server.abort();
     }
 }

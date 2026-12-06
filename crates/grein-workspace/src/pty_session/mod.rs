@@ -31,7 +31,7 @@ use self::state::PtyState;
 use self::unix::{
     build_pty_command, create_wake_pipe, lock_pty_spawn, open_pty_pair, reset_child_signals,
     resolve_shell, send_signal_to_process_group, set_nonblocking, set_pty_winsize,
-    write_all_to_fd, ChildProcess,
+    try_write_to_fd, write_all_to_fd, ChildProcess,
 };
 
 pub use state::{PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot};
@@ -304,6 +304,68 @@ impl InteractivePtySession {
                 &self.exited,
                 bytes,
                 WRITE_TIMEOUT,
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = bytes;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "InteractivePtySession is only supported on Unix platforms",
+            ))
+        }
+    }
+
+    /// Attempts a non-blocking inline write to the PTY master without polling or blocking on mutexes.
+    pub fn try_write_bytes(&self, bytes: &[u8]) -> io::Result<usize> {
+        #[cfg(unix)]
+        {
+            if bytes.is_empty() {
+                return Ok(0);
+            }
+            if self.shutdown.load(Ordering::Acquire) {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "pty session is shutting down",
+                ));
+            }
+            if self.exited.load(Ordering::Acquire) {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "pty child has exited",
+                ));
+            }
+            let snapped = match self.state.try_lock() {
+                Ok(mut guard) => {
+                    if guard.scrollback_offset > 0 {
+                        guard.scrollback_offset = 0;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    return Err(io::Error::from(io::ErrorKind::WouldBlock));
+                }
+                Err(std::sync::TryLockError::Poisoned(p)) => {
+                    let mut guard = p.into_inner();
+                    if guard.scrollback_offset > 0 {
+                        guard.scrollback_offset = 0;
+                        true
+                    } else {
+                        false
+                    }
+                }
+            };
+            if snapped {
+                (self.on_update)();
+            }
+            try_write_to_fd(
+                self.master.as_raw_fd(),
+                &self.write_lock,
+                &self.shutdown,
+                &self.exited,
+                bytes,
             )
         }
         #[cfg(not(unix))]

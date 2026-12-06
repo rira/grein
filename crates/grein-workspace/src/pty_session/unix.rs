@@ -408,3 +408,78 @@ pub(super) fn write_all_to_fd(
     }
     Ok(())
 }
+
+pub(super) fn try_write_to_fd(
+    fd: RawFd,
+    write_lock: &Mutex<()>,
+    shutdown: &AtomicBool,
+    exited: &AtomicBool,
+    bytes: &[u8],
+) -> io::Result<usize> {
+    if bytes.is_empty() {
+        return Ok(0);
+    }
+    if shutdown.load(Ordering::Acquire) {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "pty session is shutting down",
+        ));
+    }
+    if exited.load(Ordering::Acquire) {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "pty child has exited",
+        ));
+    }
+    let _guard = match write_lock.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return Err(io::Error::from(io::ErrorKind::WouldBlock));
+        }
+        Err(std::sync::TryLockError::Poisoned(_)) => {
+            return Err(io::Error::other("pty write mutex poisoned"));
+        }
+    };
+    if shutdown.load(Ordering::Acquire) {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "pty session is shutting down",
+        ));
+    }
+    if exited.load(Ordering::Acquire) {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "pty child has exited",
+        ));
+    }
+    let mut offset = 0usize;
+    while offset < bytes.len() {
+        let slice = &bytes[offset..];
+        let written = unsafe { libc::write(fd, slice.as_ptr().cast(), slice.len()) };
+        if written > 0 {
+            offset += written as usize;
+            continue;
+        }
+        if written == 0 {
+            if offset > 0 {
+                return Ok(offset);
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "wrote zero bytes to pty master",
+            ));
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        if err.kind() == io::ErrorKind::WouldBlock {
+            if offset > 0 {
+                return Ok(offset);
+            }
+            return Err(io::Error::from(io::ErrorKind::WouldBlock));
+        }
+        return Err(err);
+    }
+    Ok(offset)
+}

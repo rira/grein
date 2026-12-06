@@ -27,6 +27,8 @@ pub(super) const SHELL_MAX_OUTPUT_BYTES: usize = 65_536;
 pub(super) const UNSOLICITED_QUIET_TIMEOUT: Duration = Duration::from_millis(1500);
 pub(super) const CLOSE_SESSION_TIMEOUT: Duration = Duration::from_millis(250);
 pub(super) const PTY_COALESCE_WINDOW: Duration = Duration::from_millis(16);
+pub(super) const PTY_CWD_POLL_INTERVAL: Duration = Duration::from_millis(500);
+pub(super) const INLINE_PTY_WRITE_MAX_BYTES: usize = 4096;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {

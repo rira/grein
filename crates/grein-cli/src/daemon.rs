@@ -396,14 +396,16 @@ where
     let pid_path = pid_path_for_socket(socket_path);
     write_pid_file(&pid_path, std::process::id())?;
     tokio::pin!(shutdown_signal);
+    let mut conn_tasks = tokio::task::JoinSet::new();
 
     loop {
         tokio::select! {
+            _ = conn_tasks.join_next(), if !conn_tasks.is_empty() => {}
             result = listener.accept() => {
                 match result {
                     Ok((stream, _addr)) => {
                         let engine = Arc::clone(&engine);
-                        tokio::spawn(async move {
+                        conn_tasks.spawn(async move {
                             let (reader, mut writer) = stream.into_split();
                             let mut lines = BufReader::new(reader).lines();
                             while let Ok(Some(line)) = lines.next_line().await {
@@ -497,6 +499,9 @@ where
             }
         }
     }
+
+    conn_tasks.abort_all();
+    while conn_tasks.join_next().await.is_some() {}
 
     Ok(())
 }

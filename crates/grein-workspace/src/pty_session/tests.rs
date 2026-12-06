@@ -762,3 +762,46 @@ fn test_scrubbed_terminal_env_vars_includes_columns_and_lines() {
     assert!(SCRUBBED_TERMINAL_ENV_VARS.contains(&"COLUMNS"));
     assert!(SCRUBBED_TERMINAL_ENV_VARS.contains(&"LINES"));
 }
+
+#[cfg(unix)]
+#[test]
+fn test_try_write_bytes_nonblocking_and_would_block_when_contended() {
+    use std::io::ErrorKind;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let session = InteractivePtySession::spawn(
+        temp.path(),
+        24,
+        80,
+        Some("/bin/sh"),
+        Arc::new(|| {}),
+    )
+    .expect("spawn sh");
+
+    assert_eq!(session.try_write_bytes(b"").expect("empty"), 0);
+    let written = session
+        .try_write_bytes(b"printf 'INLINE_OK\\n'\n")
+        .expect("inline write");
+    assert_eq!(written, b"printf 'INLINE_OK\\n'\n".len());
+
+    // Contended write_lock must return WouldBlock without blocking.
+    {
+        let _guard = session.write_lock.lock().unwrap();
+        let err = session
+            .try_write_bytes(b"x")
+            .expect_err("contended write_lock must return WouldBlock");
+        assert_eq!(err.kind(), ErrorKind::WouldBlock);
+    }
+
+    // Shutdown/exited returns BrokenPipe immediately.
+    session.exited.store(true, Ordering::Release);
+    let err = session
+        .try_write_bytes(b"y")
+        .expect_err("exited session must return BrokenPipe");
+    assert_eq!(err.kind(), ErrorKind::BrokenPipe);
+    session.exited.store(false, Ordering::Release);
+
+    session.write_bytes(b"exit 0\n").expect("clean exit");
+}

@@ -422,6 +422,10 @@ impl GitInspectorPort for GitCliInspector {
 pub trait TerminalPtyHandle: Send + Sync {
     fn write_bytes(&self, bytes: &[u8]) -> io::Result<()>;
 
+    fn try_write_bytes(&self, _bytes: &[u8]) -> io::Result<usize> {
+        Err(io::Error::from(io::ErrorKind::WouldBlock))
+    }
+
     fn resize(&self, rows: u16, cols: u16) -> io::Result<()>;
 
     fn scroll(&self, delta: isize) -> usize;
@@ -446,6 +450,10 @@ pub trait TerminalPtyHandle: Send + Sync {
 impl TerminalPtyHandle for InteractivePtySession {
     fn write_bytes(&self, bytes: &[u8]) -> io::Result<()> {
         InteractivePtySession::write_bytes(self, bytes)
+    }
+
+    fn try_write_bytes(&self, bytes: &[u8]) -> io::Result<usize> {
+        InteractivePtySession::try_write_bytes(self, bytes)
     }
 
     fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {

@@ -477,12 +477,7 @@ impl TerminalPtyUseCasePort for UnixSocketEngineClient {
     }
 
     async fn pty_write(&self, thread_id: &str, bytes: Vec<u8>) -> Result<(), EngineError> {
-        self.call_dedicated(
-            "session.pty_write",
-            json!({"thread_id": thread_id, "bytes": bytes}),
-        )
-        .await
-        .map(|_| ())
+        self.call_pty_write(thread_id, &bytes).await
     }
 
     async fn pty_resize(&self, thread_id: &str, rows: u16, cols: u16) -> Result<(), EngineError> {
