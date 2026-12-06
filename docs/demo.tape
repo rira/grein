@@ -15,7 +15,7 @@ Set Theme "TokyoNight"
 Set TypingSpeed 45ms
 
 Hide
-Type 'unset GREIN_STATE_DIR GREIN_DATA_DIR GREIN_CACHE_DIR GREIN_RUNTIME_DIR GREIN_ACP_BIN'
+Type 'unset GREIN_STATE_DIR GREIN_DATA_DIR GREIN_CACHE_DIR GREIN_RUNTIME_DIR GREIN_CONFIG_DIR GREIN_ACP_BIN'
 Enter
 Type 'DEMO_TMP=$(mktemp -d) && export XDG_CONFIG_HOME="$DEMO_TMP/xdg/config" XDG_STATE_HOME="$DEMO_TMP/xdg/state" XDG_DATA_HOME="$DEMO_TMP/xdg/data" XDG_CACHE_HOME="$DEMO_TMP/xdg/cache" XDG_RUNTIME_DIR="$DEMO_TMP/xdg/run" GREIN_CONFIG_DB="$DEMO_TMP/grein.db"'
 Enter
@@ -32,20 +32,24 @@ Enter
 Sleep 1.5s
 Show
 
-# 1. Terminal-first WRITE mode in live $SHELL (GREIN=1) and Vim-first scrollback (Alt+K / Alt+J)
+# 1. Terminal-first WRITE mode in live $SHELL (GREIN=1) and MANAGE scrollback (PageUp / PageDown)
 Sleep 800ms
 Type 'echo "GREIN=$GREIN" && seq 1 20'
 Enter
 Sleep 1.2s
-Alt+k
+Ctrl+G
+Sleep 450ms
+PageUp
 Sleep 700ms
-Alt+j
+PageDown
 Sleep 700ms
 
-# 2. Enter MANAGE mode (Ctrl+G), create a structural Group (c), child agent (n), and child shells (s)
-Ctrl+G
-Sleep 500ms
-Type "c"
+# 2. In MANAGE mode, create a structural Group (:group), child agent (n), and child shells (s)
+Type ":"
+Sleep 350ms
+Type "group demo"
+Sleep 450ms
+Enter
 Sleep 800ms
 Type "n"
 Sleep 800ms
@@ -60,10 +64,14 @@ Sleep 350ms
 Type "s"
 Sleep 800ms
 
-# 3. Navigate in WRITE mode (Alt+H/L), jump to root 1 (Ctrl+G 1), and toggle symmetric copy zoom (Ctrl+G z)
-Alt+h
+# 3. Navigate in WRITE mode (Shift+Up/Down/Left/Right), jump to root 1 (Ctrl+G 1), and toggle symmetric copy zoom (Ctrl+G z)
+Shift+Up
 Sleep 450ms
-Alt+l
+Shift+Down
+Sleep 450ms
+Shift+Left
+Sleep 450ms
+Shift+Right
 Sleep 450ms
 Ctrl+G
 Sleep 350ms

@@ -1,5 +1,5 @@
 {
-  description = "grein - autonomous engineering workspace CLI";
+  description = "Terminal-native DAG workspace for parallel ACP AI coding agents";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
