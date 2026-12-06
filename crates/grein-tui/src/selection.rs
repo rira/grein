@@ -25,12 +25,38 @@ pub struct PaneSelection {
     pub anchor: (usize, usize),
     pub focus: (usize, usize),
     pub dragging: bool,
+    pub cell_cols: Option<(usize, usize)>,
 }
 
 impl PaneSelection {
     pub fn ordered(&self) -> ((usize, usize), (usize, usize)) {
         normalize_bounds(self.anchor, self.focus)
     }
+}
+
+pub fn resolve_same_table_cell(
+    meta: &[LineMeta],
+    start: (usize, usize),
+    end: (usize, usize),
+) -> Option<(usize, usize, usize)> {
+    let (a, b) = normalize_bounds(start, end);
+    let first_row = meta.get(a.0)?.table_row.as_deref()?;
+    let (cell_idx, cell) = first_row.cells.iter().enumerate().find(|(_, c)| {
+        a.1 >= c.col_start && a.1 <= c.col_end && b.1 >= c.col_start && b.1 <= c.col_end
+    })?;
+
+    for row in (a.0 + 1)..=b.0 {
+        let tr = meta.get(row)?.table_row.as_deref()?;
+        if !tr.is_continuation {
+            return None;
+        }
+        let row_cell = tr.cells.get(cell_idx)?;
+        if row_cell.col_start != cell.col_start || row_cell.col_end != cell.col_end {
+            return None;
+        }
+    }
+
+    Some((cell_idx, cell.col_start, cell.col_end))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -125,6 +151,40 @@ pub fn extract_lines_selection(
 
     let first_row = start.0;
     let last_row = end.0.min(lines.len() - 1);
+
+    if let Some((cell_idx, _, _)) = resolve_same_table_cell(meta, start, (last_row, end.1)) {
+        let mut out = String::new();
+        for (row, line) in lines
+            .iter()
+            .enumerate()
+            .take(last_row + 1)
+            .skip(first_row)
+        {
+            let Some(cell) = meta
+                .get(row)
+                .and_then(|m| m.table_row.as_deref())
+                .and_then(|tr| tr.cells.get(cell_idx))
+            else {
+                continue;
+            };
+            let slice = match cell.content_cols {
+                Some((cs, ce)) => {
+                    let row_start = if row == first_row { start.1.max(cs) } else { cs };
+                    let row_end = if row == end.0 { end.1.min(ce) } else { ce };
+                    extract_single_line_cols(line, row_start, row_end, None)
+                }
+                None => String::new(),
+            };
+            if row > first_row && cell.joined_by_space && !out.is_empty() && !slice.is_empty() {
+                out.push(' ');
+            }
+            if !slice.is_empty() {
+                out.push_str(&slice);
+            }
+        }
+        return out;
+    }
+
     let mut out = String::new();
     let mut logical_line_has_content = false;
 
@@ -134,10 +194,13 @@ pub fn extract_lines_selection(
         .take(last_row + 1)
         .skip(first_row)
     {
-        let row_meta = meta.get(row).copied().unwrap_or_default();
+        let row_meta = meta.get(row);
+        let soft_wrapped = row_meta.is_some_and(|m| m.soft_wrapped);
+        let joined_by_space = row_meta.is_some_and(|m| m.joined_by_space);
+        let hanging_indent_cols = row_meta.map_or(0, |m| m.hanging_indent_cols);
         let base_start = if row == first_row { start.1 } else { 0 };
-        let row_start_col = if row_meta.soft_wrapped {
-            base_start.max(row_meta.hanging_indent_cols)
+        let row_start_col = if soft_wrapped {
+            base_start.max(hanging_indent_cols)
         } else {
             base_start
         };
@@ -147,8 +210,8 @@ pub fn extract_lines_selection(
 
         let slice = extract_single_line_cols(line, row_start_col, row_end_col, char_limit);
         if row > first_row {
-            if row_meta.soft_wrapped {
-                if row_meta.joined_by_space && logical_line_has_content && !slice.is_empty() {
+            if soft_wrapped {
+                if joined_by_space && logical_line_has_content && !slice.is_empty() {
                     out.push(' ');
                 }
             } else {
@@ -340,9 +403,28 @@ pub fn apply_selection_highlight(
 
     for y in visible.top()..visible.bottom() {
         let row = scroll_y + usize::from(y - area.y);
+        if row < start.0 || row > end.0 {
+            continue;
+        }
         for x in visible.left()..visible.right() {
             let col = usize::from(x - area.x);
-            if (row, col) >= start && (row, col) <= end {
+            let selected = match sel.cell_cols {
+                Some((c_start, c_end)) => {
+                    let row_start = if row == start.0 {
+                        start.1.max(c_start)
+                    } else {
+                        c_start
+                    };
+                    let row_end = if row == end.0 {
+                        end.1.min(c_end)
+                    } else {
+                        c_end
+                    };
+                    col >= row_start && col <= row_end
+                }
+                None => (row, col) >= start && (row, col) <= end,
+            };
+            if selected {
                 buf[(x, y)].set_style(highlight_style);
             }
         }

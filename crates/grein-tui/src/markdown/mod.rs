@@ -1,10 +1,12 @@
 mod ansi;
 mod inline;
 mod table;
+mod table_meta;
 mod wrap;
 
 pub use ansi::render_ansi_text;
 pub use inline::parse_inline_spans;
+pub use table_meta::{TableCellMeta, TableRowMeta};
 pub(crate) use wrap::char_display_width;
 pub use wrap::{
     wrap_styled_line, wrap_styled_line_with_meta, wrap_styled_lines,
@@ -111,6 +113,7 @@ fn push_plain(out: &mut Vec<WrappableLine>, line: Line<'static>) {
     out.push(WrappableLine {
         line,
         is_list_item: false,
+        table_row: None,
     });
 }
 
@@ -137,7 +140,11 @@ fn push_with_pending_accent(
         spans.extend(line.spans);
         line.spans = spans;
     }
-    out.push(WrappableLine { line, is_list_item });
+    out.push(WrappableLine {
+        line,
+        is_list_item,
+        table_row: None,
+    });
 }
 
 fn render_markdown_internal(
@@ -301,9 +308,7 @@ fn render_markdown_internal(
         if idx + 1 < raw_lines.len() {
             if let Some((table, next_idx)) = try_parse_table(&raw_lines, idx) {
                 flush_pending_accent(&mut out, &mut pending_assistant_accent, accent_style);
-                for table_line in render_table(&table, max_width, theme, base_style) {
-                    push_plain(&mut out, table_line);
-                }
+                out.extend(render_table(&table, max_width, theme, base_style));
                 idx = next_idx;
                 continue;
             }

@@ -242,8 +242,21 @@ impl App {
             return false;
         };
         let focus = self.clamp_to_right_content(right_inner, pane, pos);
+        let cell_cols = if pane != SelectionPane::Terminal {
+            self.pane_selection.as_ref().and_then(|sel| {
+                crate::selection::resolve_same_table_cell(
+                    &self.last_rendered_meta,
+                    sel.anchor,
+                    focus,
+                )
+                .map(|(_, cs, ce)| (cs, ce))
+            })
+        } else {
+            None
+        };
         if let Some(ref mut sel) = self.pane_selection {
             sel.focus = focus;
+            sel.cell_cols = cell_cols;
         }
         true
     }
@@ -257,6 +270,16 @@ impl App {
             sel.focus = self.clamp_to_right_content(right_inner, sel.pane, pos);
         }
         sel.dragging = false;
+        sel.cell_cols = if sel.pane != SelectionPane::Terminal {
+            crate::selection::resolve_same_table_cell(
+                &self.last_rendered_meta,
+                sel.anchor,
+                sel.focus,
+            )
+            .map(|(_, cs, ce)| (cs, ce))
+        } else {
+            None
+        };
         if sel.anchor == sel.focus {
             self.frozen_pty_snapshot = None;
             return true;
@@ -281,7 +304,7 @@ impl App {
         content_row: usize,
         local_col: usize,
     ) {
-        let bounds = match pane {
+        let resolved = match pane {
             SelectionPane::Terminal => self
                 .frozen_pty_snapshot
                 .as_ref()
@@ -292,7 +315,7 @@ impl App {
                     let row = snap.cells.get(content_row)?;
                     let is_wrapped = snap.row_wrapped.get(content_row).copied().unwrap_or(false);
                     let text = Self::pty_row_text_for_word_bounds(row, is_wrapped);
-                    word_bounds_at(&text, local_col)
+                    word_bounds_at(&text, local_col).map(|b| (b, None))
                 }),
             SelectionPane::Transcript | SelectionPane::WorktreeDiff => self
                 .last_rendered_lines
@@ -308,11 +331,28 @@ impl App {
                     } else {
                         raw.as_str()
                     };
-                    word_bounds_at(effective, local_col)
+                    let table_cell = self
+                        .last_rendered_meta
+                        .get(content_row)
+                        .and_then(|m| m.table_row.as_deref())
+                        .and_then(|tr| {
+                            tr.cells
+                                .iter()
+                                .find(|c| local_col >= c.col_start && local_col <= c.col_end)
+                        });
+                    if let Some(cell) = table_cell {
+                        let (cs, ce) = cell.content_cols?;
+                        let (ws, we) = word_bounds_at(effective, local_col)?;
+                        let ws = ws.max(cs);
+                        let we = we.min(ce);
+                        (ws <= we).then_some(((ws, we), Some((cell.col_start, cell.col_end))))
+                    } else {
+                        word_bounds_at(effective, local_col).map(|b| (b, None))
+                    }
                 }),
         };
 
-        let Some((ws, we)) = bounds else {
+        let Some(((ws, we), cell_cols)) = resolved else {
             self.pane_selection = None;
             self.frozen_pty_snapshot = None;
             return;
@@ -323,6 +363,7 @@ impl App {
             anchor: (content_row, ws),
             focus: (content_row, we),
             dragging: false,
+            cell_cols,
         };
         let text = self.extract_selection_text(&sel, display_thread_id);
         self.frozen_pty_snapshot = None;
@@ -334,7 +375,80 @@ impl App {
         }
     }
 
-    fn select_line_at(&mut self, pane: SelectionPane, display_thread_id: &str, content_row: usize) {
+    fn select_line_at(
+        &mut self,
+        pane: SelectionPane,
+        display_thread_id: &str,
+        content_row: usize,
+        local_col: usize,
+    ) {
+        if pane != SelectionPane::Terminal {
+            if let Some((cell_idx, col_start, col_end)) = self
+                .last_rendered_meta
+                .get(content_row)
+                .and_then(|m| m.table_row.as_deref())
+                .and_then(|tr| {
+                    tr.cells
+                        .iter()
+                        .enumerate()
+                        .find(|(_, c)| local_col >= c.col_start && local_col <= c.col_end)
+                        .map(|(idx, c)| (idx, c.col_start, c.col_end))
+                })
+            {
+                let mut first_row = content_row;
+                while first_row > 0
+                    && self
+                        .last_rendered_meta
+                        .get(first_row)
+                        .and_then(|m| m.table_row.as_deref())
+                        .is_some_and(|tr| tr.is_continuation)
+                {
+                    let prev_matches = self
+                        .last_rendered_meta
+                        .get(first_row - 1)
+                        .and_then(|m| m.table_row.as_deref())
+                        .and_then(|tr| tr.cells.get(cell_idx))
+                        .is_some_and(|c| c.col_start == col_start && c.col_end == col_end);
+                    if !prev_matches {
+                        break;
+                    }
+                    first_row -= 1;
+                }
+                let mut last_row = content_row;
+                while let Some(next_tr) = self
+                    .last_rendered_meta
+                    .get(last_row + 1)
+                    .and_then(|m| m.table_row.as_deref())
+                {
+                    if !next_tr.is_continuation
+                        || !next_tr
+                            .cells
+                            .get(cell_idx)
+                            .is_some_and(|c| c.col_start == col_start && c.col_end == col_end)
+                    {
+                        break;
+                    }
+                    last_row += 1;
+                }
+                let sel = PaneSelection {
+                    pane,
+                    anchor: (first_row, col_start),
+                    focus: (last_row, col_end),
+                    dragging: false,
+                    cell_cols: Some((col_start, col_end)),
+                };
+                let text = self.extract_selection_text(&sel, display_thread_id);
+                self.frozen_pty_snapshot = None;
+                if text.is_empty() {
+                    self.pane_selection = None;
+                } else {
+                    self.pane_selection = Some(sel);
+                    self.finish_copy_to_clipboard("selection", text);
+                }
+                return;
+            }
+        }
+
         let end_col = match pane {
             SelectionPane::Terminal => self
                 .frozen_pty_snapshot
@@ -371,6 +485,7 @@ impl App {
             anchor: (content_row, 0),
             focus: (content_row, line_end),
             dragging: false,
+            cell_cols: None,
         };
         let text = self.extract_selection_text(&sel, display_thread_id);
         self.frozen_pty_snapshot = None;
@@ -425,7 +540,7 @@ impl App {
                 self.select_word_at(pane, &display_thread_id, content_row, local_col);
             }
             3 => {
-                self.select_line_at(pane, &display_thread_id, content_row);
+                self.select_line_at(pane, &display_thread_id, content_row, local_col);
             }
             _ => {
                 self.pane_selection = Some(PaneSelection {
@@ -433,6 +548,7 @@ impl App {
                     anchor: (content_row, local_col),
                     focus: (content_row, local_col),
                     dragging: true,
+                    cell_cols: None,
                 });
             }
         }

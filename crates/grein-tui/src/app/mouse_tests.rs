@@ -194,6 +194,7 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
         anchor: (0, 0),
         focus: (1, 0),
         dragging: true,
+        cell_cols: None,
     });
     app.open_command_palette("help");
     assert!(!app.show_help_modal);

@@ -870,6 +870,7 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
         anchor: (0, 0),
         focus: (0, 5),
         dragging: false,
+        cell_cols: None,
     });
     app.submit_composer_prompt("/clear");
     assert!(app.pending_attachments.is_empty());

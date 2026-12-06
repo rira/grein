@@ -73,42 +73,6 @@ impl UnixSocketEngineClient {
         })
     }
 
-    fn is_stale_daemon_terminal_rpc(method: &str) -> bool {
-        matches!(
-            method,
-            "session.create_terminal"
-                | "create_terminal"
-                | "session.pty_write"
-                | "pty_write"
-                | "session.pty_resize"
-                | "pty_resize"
-                | "session.pty_snapshot"
-                | "pty_snapshot"
-                | "session.pty_scroll"
-                | "pty_scroll"
-                | "session.pty_restart"
-                | "pty_restart"
-                | "session.ensure_thread_worktree"
-                | "ensure_thread_worktree"
-                | "session.list_worktrees"
-                | "list_worktrees"
-                | "session.switch_thread_worktree"
-                | "switch_thread_worktree"
-                | "session.remove_worktree"
-                | "remove_worktree"
-                | "session.worktree_diff_preview"
-                | "worktree_diff_preview"
-                | "session.prune_worktrees"
-                | "prune_worktrees"
-                | "profiles.list"
-                | "session.list_profiles"
-                | "profiles.set_default"
-                | "policy.set_approval_mode"
-                | "session.focus_workspace"
-                | "focus_workspace"
-        )
-    }
-
     fn is_optional_stale_empty_list_rpc(method: &str) -> bool {
         matches!(
             method,
@@ -133,9 +97,9 @@ impl UnixSocketEngineClient {
             if code == Some(-32601) && Self::is_optional_stale_empty_list_rpc(method) {
                 return Ok(json!([]));
             }
-            if code == Some(-32601) && Self::is_stale_daemon_terminal_rpc(method) {
+            if code == Some(-32601) {
                 return Err(EngineError::Protocol(format!(
-                    "running `grein daemon` appears outdated and needs to be restarted (`{method}`: {message})"
+                    "running grein daemon is outdated — run /:reload --server to restart (`{method}`: {message})"
                 )));
             }
             return Err(EngineError::Protocol(message.to_string()));
@@ -690,8 +654,28 @@ mod tests {
             let err = UnixSocketEngineClient::parse_rpc_response(method, &line)
                 .expect_err("missing v0.10.x RPC must error");
             assert!(
-                err.to_string().contains("outdated and needs to be restarted"),
+                err.to_string().contains("running grein daemon is outdated — run /:reload --server to restart"),
                 "expected outdated daemon hint for `{method}`, got: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_rpc_response_flags_missing_session_resume_methods_as_outdated_daemon() {
+        for method in ["session.list_agent_sessions", "session.resume_agent_session"] {
+            let line = format!(
+                r#"{{"jsonrpc":"2.0","id":1,"error":{{"code":-32601,"message":"method not found: {method}"}}}}"#
+            );
+            let err = UnixSocketEngineClient::parse_rpc_response(method, &line)
+                .expect_err("missing resume RPC must error");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("running grein daemon is outdated — run /:reload --server to restart"),
+                "expected outdated daemon guidance for `{method}`, got: {msg}"
+            );
+            assert!(
+                msg.contains(&format!("`{method}`: method not found: {method}")),
+                "expected preserved method and message for `{method}`, got: {msg}"
             );
         }
     }

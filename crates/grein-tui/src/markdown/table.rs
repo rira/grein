@@ -4,10 +4,13 @@ use ratatui::text::{Line, Span};
 use crate::theme::ThemePalette;
 
 use super::inline::parse_inline_spans_with_theme_and_arrow;
-use super::wrap::{spans_display_width, wrap_spans_to_width};
+use super::table_meta::{TableCellMeta, TableRowMeta};
+use super::wrap::{spans_display_width, wrap_spans_to_width_with_meta, WrappableLine};
 use super::{
     is_horizontal_rule, parse_opening_fence, strip_blockquote_prefix, strip_heading_prefix,
 };
+
+type WrappedCell = (Vec<Vec<Span<'static>>>, Vec<bool>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Alignment {
@@ -166,7 +169,7 @@ pub(super) fn render_table(
     max_width: Option<usize>,
     theme: &ThemePalette,
     base_style: Style,
-) -> Vec<Line<'static>> {
+) -> Vec<WrappableLine> {
     let ncols = table.header.len();
     let mut header_style = Style::default()
         .fg(theme.table_header)
@@ -221,26 +224,30 @@ pub(super) fn render_table(
 
     let col_widths = allocate_column_widths(&natural_widths, max_width);
 
-    let wrapped_header: Vec<Vec<Vec<Span<'static>>>> = parsed_header
+    let wrapped_header: Vec<WrappedCell> = parsed_header
         .into_iter()
         .enumerate()
-        .map(|(c, spans)| wrap_spans_to_width(spans, col_widths[c]))
+        .map(|(c, spans)| wrap_spans_to_width_with_meta(spans, col_widths[c]))
         .collect();
 
-    let wrapped_rows: Vec<Vec<Vec<Vec<Span<'static>>>>> = parsed_rows
+    let wrapped_rows: Vec<Vec<WrappedCell>> = parsed_rows
         .into_iter()
         .map(|row| {
             row.into_iter()
                 .enumerate()
-                .map(|(c, spans)| wrap_spans_to_width(spans, col_widths[c]))
+                .map(|(c, spans)| wrap_spans_to_width_with_meta(spans, col_widths[c]))
                 .collect()
         })
         .collect();
 
-    let header_height = wrapped_header.iter().map(Vec::len).max().unwrap_or(1);
+    let header_height = wrapped_header
+        .iter()
+        .map(|(lines, _)| lines.len())
+        .max()
+        .unwrap_or(1);
     let body_heights: Vec<usize> = wrapped_rows
         .iter()
-        .map(|row| row.iter().map(Vec::len).max().unwrap_or(1))
+        .map(|row| row.iter().map(|(lines, _)| lines.len()).max().unwrap_or(1))
         .collect();
     let has_wrapped_rows = header_height > 1 || body_heights.iter().any(|&h| h > 1);
 
@@ -336,7 +343,7 @@ fn build_border_line(
     mid: char,
     right: char,
     style: Style,
-) -> Line<'static> {
+) -> WrappableLine {
     let mut s = String::new();
     s.push(left);
     for (idx, &w) in col_widths.iter().enumerate() {
@@ -348,22 +355,30 @@ fn build_border_line(
         }
     }
     s.push(right);
-    Line::from(Span::styled(s, style))
+    WrappableLine {
+        line: Line::from(Span::styled(s, style)),
+        is_list_item: false,
+        table_row: None,
+    }
 }
 
 fn build_table_content_line(
-    wrapped_row: &[Vec<Vec<Span<'static>>>],
+    wrapped_row: &[WrappedCell],
     subline: usize,
     col_widths: &[usize],
     alignments: &[Alignment],
     border_style: Style,
     cell_pad_style: Style,
-) -> Line<'static> {
+) -> WrappableLine {
     let mut spans = Vec::new();
     spans.push(Span::styled("│", border_style));
+    let mut cur_col = 1usize;
+    let mut cells = Vec::with_capacity(col_widths.len());
 
     for (c, &col_w) in col_widths.iter().enumerate() {
-        let cell_spans = wrapped_row[c].get(subline).map(Vec::as_slice).unwrap_or(&[]);
+        let (cell_lines, cell_joined) = &wrapped_row[c];
+        let cell_spans = cell_lines.get(subline).map(Vec::as_slice).unwrap_or(&[]);
+        let joined_by_space = cell_joined.get(subline).copied().unwrap_or(false);
         let cell_w = spans_display_width(cell_spans);
         let pad_total = col_w.saturating_sub(cell_w);
         let (pad_left, pad_right) = match alignments[c] {
@@ -372,11 +387,36 @@ fn build_table_content_line(
             Alignment::Center => (pad_total / 2, pad_total - pad_total / 2),
         };
 
-        spans.push(Span::styled(" ".repeat(1 + pad_left), cell_pad_style));
+        let left_pad_w = 1 + pad_left;
+        let right_pad_w = pad_right + 1;
+        let col_start = cur_col;
+        let content_cols = (cell_w > 0).then(|| {
+            let cs = cur_col + left_pad_w;
+            (cs, cs + cell_w - 1)
+        });
+        let total_cell_w = left_pad_w + cell_w + right_pad_w;
+        let col_end = cur_col + total_cell_w - 1;
+        cur_col += total_cell_w + 1;
+
+        cells.push(TableCellMeta {
+            col_start,
+            col_end,
+            content_cols,
+            joined_by_space,
+        });
+
+        spans.push(Span::styled(" ".repeat(left_pad_w), cell_pad_style));
         spans.extend(cell_spans.iter().cloned());
-        spans.push(Span::styled(" ".repeat(pad_right + 1), cell_pad_style));
+        spans.push(Span::styled(" ".repeat(right_pad_w), cell_pad_style));
         spans.push(Span::styled("│", border_style));
     }
 
-    Line::from(spans)
+    WrappableLine {
+        line: Line::from(spans),
+        is_list_item: false,
+        table_row: Some(TableRowMeta {
+            is_continuation: subline > 0,
+            cells,
+        }),
+    }
 }

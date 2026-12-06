@@ -535,6 +535,7 @@ pub fn build_transcript_wrapped_lines_with_meta(
                             Style::default().fg(state.theme_palette.muted),
                         )),
                         is_list_item: false,
+                        table_row: None,
                     });
                     let has_body = if use_blocks {
                         state
@@ -548,6 +549,7 @@ pub fn build_transcript_wrapped_lines_with_meta(
                         transcript_lines.push(WrappableLine {
                             line: Line::raw(""),
                             is_list_item: false,
+                            table_row: None,
                         });
                     }
                 }

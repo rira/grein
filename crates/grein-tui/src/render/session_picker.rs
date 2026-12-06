@@ -281,6 +281,33 @@ pub(super) fn render_session_picker_modal(
                 Span::styled("Loading agent sessions...", Style::default().fg(theme.muted)),
             ]);
             f.render_widget(Paragraph::new(msg), Rect::new(inner.x, list_y, inner.width, 1));
+        } else if modal.stale_daemon {
+            let row0 = truncate_single_line(
+                " Running grein daemon is outdated and does not support /resume.",
+                inner.width as usize,
+            );
+            f.render_widget(
+                Paragraph::new(Line::from(Span::styled(
+                    row0,
+                    Style::default().fg(theme.error),
+                ))),
+                Rect::new(inner.x, list_y, inner.width, 1),
+            );
+            if list_h >= 2 {
+                let hint = if state.attached_to_daemon {
+                    " Press R (or Ctrl+R) to restart daemon & reconnect, or run /:reload --server."
+                } else {
+                    " Restart the grein daemon and retry."
+                };
+                let row1 = truncate_single_line(hint, inner.width as usize);
+                f.render_widget(
+                    Paragraph::new(Line::from(Span::styled(
+                        row1,
+                        Style::default().fg(theme.warning),
+                    ))),
+                    Rect::new(inner.x, list_y + 1, inner.width, 1),
+                );
+            }
         } else if let Some(ref err) = modal.error {
             let msg = truncate_single_line(
                 &format!(" Failed to load sessions: {err}"),
@@ -348,10 +375,12 @@ pub(super) fn render_session_picker_modal(
     }
 
     if footer_rows == 1 {
-        let footer = truncate_single_line(
-            " ↑/↓/PgUp/PgDn Select · Enter Resume · Tab/Ctrl+A Scope · Esc Close",
-            inner.width as usize,
-        );
+        let footer_text = if modal.stale_daemon && state.attached_to_daemon {
+            " R / Ctrl+R Restart daemon · Esc Close"
+        } else {
+            " ↑/↓/PgUp/PgDn Select · Enter Resume · Tab/Ctrl+A Scope · Esc Close"
+        };
+        let footer = truncate_single_line(footer_text, inner.width as usize);
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 footer,

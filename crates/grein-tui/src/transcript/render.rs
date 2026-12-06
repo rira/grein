@@ -169,6 +169,7 @@ fn push_plain_lines(out: &mut Vec<WrappableLine>, lines: Vec<Line<'static>>) {
     out.extend(lines.into_iter().map(|line| WrappableLine {
         line,
         is_list_item: false,
+        table_row: None,
     }));
 }
 
@@ -249,6 +250,7 @@ pub(super) fn render_block_with_theme_tagged(
                 out.push(WrappableLine {
                     line: Line::from(Span::styled("✦", accent_style)),
                     is_list_item: false,
+                    table_row: None,
                 });
                 return;
             }
@@ -256,6 +258,7 @@ pub(super) fn render_block_with_theme_tagged(
                 out.push(WrappableLine {
                     line: Line::from(Span::styled("✦", accent_style)),
                     is_list_item: false,
+                    table_row: None,
                 });
                 out.extend(body);
             } else {
@@ -332,6 +335,7 @@ pub(super) fn render_block_with_theme_tagged(
                         style,
                     )),
                     is_list_item: false,
+                    table_row: None,
                 });
             }
         }
@@ -347,6 +351,7 @@ pub(super) fn render_block_with_theme_tagged(
                         style,
                     )),
                     is_list_item: false,
+                    table_row: None,
                 });
             }
         }
@@ -881,16 +886,19 @@ mod tests {
                     soft_wrapped: false,
                     joined_by_space: false,
                     hanging_indent_cols: 0,
+                    table_row: None,
                 },
                 LineMeta {
                     soft_wrapped: true,
                     joined_by_space: true,
                     hanging_indent_cols: 4,
+                    table_row: None,
                 },
                 LineMeta {
                     soft_wrapped: false,
                     joined_by_space: false,
                     hanging_indent_cols: 0,
+                    table_row: None,
                 },
             ]
         );

@@ -56,6 +56,7 @@ fn test_pane_selection_ordered_and_pane_rects_default() {
         anchor: (1, 3),
         focus: (4, 2),
         dragging: true,
+        cell_cols: None,
     };
     assert_eq!(forward.ordered(), ((1, 3), (4, 2)));
 
@@ -64,6 +65,7 @@ fn test_pane_selection_ordered_and_pane_rects_default() {
         anchor: (5, 1),
         focus: (2, 8),
         dragging: false,
+        cell_cols: None,
     };
     assert_eq!(backward_multi.ordered(), ((2, 8), (5, 1)));
 
@@ -72,6 +74,7 @@ fn test_pane_selection_ordered_and_pane_rects_default() {
         anchor: (3, 9),
         focus: (3, 2),
         dragging: false,
+        cell_cols: None,
     };
     assert_eq!(backward_same_row.ordered(), ((3, 2), (3, 9)));
 
@@ -319,6 +322,7 @@ fn test_apply_selection_highlight_isolated_from_sidebar_and_borders() {
         anchor: (2, 7),
         focus: (1, 5),
         dragging: false,
+        cell_cols: None,
     };
     apply_selection_highlight(&mut buf, right_inner, 1, &sel, Color::Blue, Color::White);
 

@@ -586,6 +586,7 @@ impl ThreadTranscript {
                     out.push(WrappableLine {
                         line: Line::raw(""),
                         is_list_item: false,
+                        table_row: None,
                     });
                 }
             }
@@ -617,6 +618,7 @@ impl ThreadTranscript {
                     out.extend(group_lines.into_iter().map(|line| WrappableLine {
                         line,
                         is_list_item: false,
+                        table_row: None,
                     }));
                     idx = end;
                     continue;

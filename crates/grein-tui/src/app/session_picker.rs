@@ -6,7 +6,7 @@ use crate::engine_port::{AgentSessionListResult, AgentSessionSummary};
 use crate::render::fuzzy_match_positions;
 
 use super::editing::{clamp_char_boundary, is_altgr_char, is_paste_key, prev_word_boundary};
-use super::types::{App, AppAction};
+use super::types::{App, AppAction, TuiExitReason};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionPickerModal {
@@ -17,6 +17,7 @@ pub struct SessionPickerModal {
     pub cursor: usize,
     pub loading: bool,
     pub supported: bool,
+    pub stale_daemon: bool,
     pub error: Option<String>,
     pub sessions: Vec<AgentSessionSummary>,
     pub only_this_dir: bool,
@@ -187,6 +188,7 @@ impl App {
             cursor,
             loading: true,
             supported: true,
+            stale_daemon: false,
             error: None,
             sessions: Vec::new(),
             only_this_dir: active_cwd.is_some(),
@@ -212,6 +214,7 @@ impl App {
         }
         modal.loading = false;
         modal.supported = result.supported;
+        modal.stale_daemon = false;
         if result.provider_id.is_some() {
             modal.provider_id = result.provider_id;
         }
@@ -230,7 +233,12 @@ impl App {
         if !modal.thread_id.is_empty() && modal.thread_id != thread_id {
             return;
         }
+        let lower = err.to_ascii_lowercase();
         modal.loading = false;
+        modal.stale_daemon = lower.contains("-32601")
+            || lower.contains("method not found")
+            || lower.contains("outdated")
+            || lower.contains("needs to be restarted");
         modal.error = Some(err);
     }
 
@@ -288,6 +296,17 @@ impl App {
 
         if is_paste_key(key) {
             self.paste_from_clipboard();
+            return;
+        }
+
+        if self.attached_to_daemon
+            && self.session_picker.as_ref().is_some_and(|m| m.stale_daemon)
+            && !alt
+            && matches!(key.code, KeyCode::Char('r' | 'R'))
+        {
+            self.session_picker = None;
+            self.exit_reason = TuiExitReason::ReloadServer;
+            self.should_quit = true;
             return;
         }
 

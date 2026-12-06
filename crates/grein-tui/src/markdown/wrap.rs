@@ -1,17 +1,22 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(unused_imports)]
+pub use super::table_meta::{TableCellMeta, TableRowMeta};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LineMeta {
     pub soft_wrapped: bool,
     pub joined_by_space: bool,
     pub hanging_indent_cols: usize,
+    pub table_row: Option<Box<TableRowMeta>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrappableLine {
     pub line: Line<'static>,
     pub is_list_item: bool,
+    pub table_row: Option<TableRowMeta>,
 }
 
 #[derive(Debug, Clone)]
@@ -216,12 +221,13 @@ fn push_wrapped_line(
 ) {
     out.push(spans);
     if let Some(t) = tracker {
-        t.out_meta.push(t.next_meta);
-        t.next_meta = LineMeta {
+        let next_meta = LineMeta {
             soft_wrapped: true,
             joined_by_space: next_joined_by_space,
             hanging_indent_cols: t.hanging_indent_cols,
+            table_row: None,
         };
+        t.out_meta.push(std::mem::replace(&mut t.next_meta, next_meta));
     }
 }
 
@@ -253,13 +259,27 @@ fn push_spans_char_wrapped(
     }
 }
 
+#[allow(dead_code)]
 pub(super) fn wrap_spans_to_width(
     spans: Vec<Span<'static>>,
     col_width: usize,
 ) -> Vec<Vec<Span<'static>>> {
+    wrap_spans_to_width_with_meta(spans, col_width).0
+}
+
+pub(super) fn wrap_spans_to_width_with_meta(
+    spans: Vec<Span<'static>>,
+    col_width: usize,
+) -> (Vec<Vec<Span<'static>>>, Vec<bool>) {
     let max_w = col_width.max(1);
     let segments = tokenize_spans(spans, true);
     let mut lines: Vec<Vec<Span<'static>>> = Vec::new();
+    let mut out_meta: Vec<LineMeta> = Vec::new();
+    let mut tracker = MetaTracker {
+        out_meta: &mut out_meta,
+        next_meta: LineMeta::default(),
+        hanging_indent_cols: 0,
+    };
     let mut cur_line: Vec<Span<'static>> = Vec::new();
     let mut cur_w = 0usize;
     let mut pending_space: Option<(Vec<Span<'static>>, usize)> = None;
@@ -297,11 +317,16 @@ pub(super) fn wrap_spans_to_width(
                     }
                     cur_w += space_w + word_w;
                 } else {
+                    let broke_on_ws = pending_space.take().is_some();
                     if cur_w > 0 {
-                        lines.push(std::mem::take(&mut cur_line));
+                        push_wrapped_line(
+                            &mut lines,
+                            Some(&mut tracker),
+                            std::mem::take(&mut cur_line),
+                            broke_on_ws,
+                        );
                         cur_w = 0;
                     }
-                    pending_space = None;
 
                     if word_w <= max_w {
                         for sp in word_spans {
@@ -311,7 +336,7 @@ pub(super) fn wrap_spans_to_width(
                     } else {
                         push_spans_char_wrapped(
                             &mut lines,
-                            None,
+                            Some(&mut tracker),
                             &mut cur_line,
                             &mut cur_w,
                             word_spans,
@@ -325,10 +350,11 @@ pub(super) fn wrap_spans_to_width(
     }
 
     if !cur_line.is_empty() || lines.is_empty() {
-        lines.push(cur_line);
+        push_wrapped_line(&mut lines, Some(&mut tracker), cur_line, false);
     }
 
-    lines
+    let joined_by_space = out_meta.into_iter().map(|m| m.joined_by_space).collect();
+    (lines, joined_by_space)
 }
 
 pub fn wrap_tagged_lines_with_meta(
@@ -341,8 +367,13 @@ pub fn wrap_tagged_lines_with_meta(
 
     for item in lines {
         let is_list_item = item.is_list_item && detect_list_hanging_indent(&item.line).is_some();
-        let (fragments, meta) =
+        let (fragments, mut meta) =
             wrap_styled_line_with_meta_opt(item.line, max_width, is_list_item);
+        if fragments.len() == 1 {
+            if let (Some(m), Some(table_row)) = (meta.first_mut(), item.table_row) {
+                m.table_row = Some(Box::new(table_row));
+            }
+        }
         let cur_rows = fragments.len();
 
         if is_list_item {
@@ -374,6 +405,7 @@ pub fn wrap_styled_lines_plain_with_meta(
             .map(|line| WrappableLine {
                 line,
                 is_list_item: false,
+                table_row: None,
             })
             .collect(),
         max_width,
@@ -390,6 +422,7 @@ pub fn wrap_styled_lines_with_meta(
             .map(|line| WrappableLine {
                 line,
                 is_list_item: true,
+                table_row: None,
             })
             .collect(),
         max_width,
@@ -569,6 +602,15 @@ mod tests {
             .collect()
     }
 
+    fn lm(soft_wrapped: bool, joined_by_space: bool, hanging_indent_cols: usize) -> LineMeta {
+        LineMeta {
+            soft_wrapped,
+            joined_by_space,
+            hanging_indent_cols,
+            table_row: None,
+        }
+    }
+
     #[test]
     fn test_wrap_styled_lines_with_meta_space_vs_hard_newline() {
         let input = vec![Line::raw("alpha beta gamma"), Line::raw("second line")];
@@ -577,23 +619,7 @@ mod tests {
         assert_eq!(plain(&lines), vec!["alpha beta", "gamma", "second line"]);
         assert_eq!(
             meta,
-            vec![
-                LineMeta {
-                    soft_wrapped: false,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: true,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: false,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-            ]
+            vec![lm(false, false, 0), lm(true, true, 0), lm(false, false, 0)]
         );
         assert_eq!(wrap_styled_lines(input, 11), lines);
     }
@@ -609,23 +635,7 @@ mod tests {
         );
         assert_eq!(
             meta,
-            vec![
-                LineMeta {
-                    soft_wrapped: false,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-            ]
+            vec![lm(false, false, 0), lm(true, false, 0), lm(true, false, 0)]
         );
 
         let mixed = format!("See {url}");
@@ -638,26 +648,10 @@ mod tests {
         assert_eq!(
             mixed_meta,
             vec![
-                LineMeta {
-                    soft_wrapped: false,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: true,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
+                lm(false, false, 0),
+                lm(true, true, 0),
+                lm(true, false, 0),
+                lm(true, false, 0),
             ]
         );
     }
@@ -679,21 +673,7 @@ mod tests {
         let (wide, wide_meta) = wrap_styled_lines_with_meta(vec![Line::raw("🦀🦀🦀🦀")], 5);
         assert_eq!(wide.len(), wide_meta.len());
         assert_eq!(plain(&wide), vec!["🦀🦀", "🦀🦀"]);
-        assert_eq!(
-            wide_meta,
-            vec![
-                LineMeta {
-                    soft_wrapped: false,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-            ]
-        );
+        assert_eq!(wide_meta, vec![lm(false, false, 0), lm(true, false, 0)]);
     }
 
     #[test]
@@ -701,59 +681,17 @@ mod tests {
         let (lines, meta) =
             wrap_styled_lines_with_meta(vec![Line::raw("• alpha beta gamma")], 12);
         assert_eq!(plain(&lines), vec!["• alpha beta", "  gamma"]);
-        assert_eq!(
-            meta,
-            vec![
-                LineMeta {
-                    soft_wrapped: false,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: true,
-                    hanging_indent_cols: 2,
-                },
-            ]
-        );
+        assert_eq!(meta, vec![lm(false, false, 0), lm(true, true, 2)]);
 
         let (accent_nested, accent_meta) =
             wrap_styled_lines_with_meta(vec![Line::raw("✦   • alpha beta gamma")], 16);
         assert_eq!(plain(&accent_nested), vec!["✦   • alpha beta", "      gamma"]);
-        assert_eq!(
-            accent_meta,
-            vec![
-                LineMeta {
-                    soft_wrapped: false,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: true,
-                    hanging_indent_cols: 6,
-                },
-            ]
-        );
+        assert_eq!(accent_meta, vec![lm(false, false, 0), lm(true, true, 6)]);
 
         let (ordered, ordered_meta) =
             wrap_styled_lines_with_meta(vec![Line::raw("10. alpha beta gamma")], 14);
         assert_eq!(plain(&ordered), vec!["10. alpha beta", "    gamma"]);
-        assert_eq!(
-            ordered_meta,
-            vec![
-                LineMeta {
-                    soft_wrapped: false,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: true,
-                    hanging_indent_cols: 4,
-                },
-            ]
-        );
+        assert_eq!(ordered_meta, vec![lm(false, false, 0), lm(true, true, 4)]);
     }
 
     #[test]
@@ -903,26 +841,10 @@ mod tests {
         assert_eq!(
             meta,
             vec![
-                LineMeta {
-                    soft_wrapped: false,
-                    joined_by_space: false,
-                    hanging_indent_cols: 0,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: true,
-                    hanging_indent_cols: 2,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: false,
-                    hanging_indent_cols: 2,
-                },
-                LineMeta {
-                    soft_wrapped: true,
-                    joined_by_space: false,
-                    hanging_indent_cols: 2,
-                },
+                lm(false, false, 0),
+                lm(true, true, 2),
+                lm(true, false, 2),
+                lm(true, false, 2),
             ]
         );
     }

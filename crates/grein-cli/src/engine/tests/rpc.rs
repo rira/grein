@@ -199,8 +199,10 @@ async fn test_unix_socket_client_stale_daemon_32601_hint() {
     let err_ping = client.ping().await.expect_err("ping -32601");
     let ping_msg = err_ping.to_string().to_ascii_lowercase();
     assert!(
-        !ping_msg.contains("outdated"),
-        "unrelated -32601 method should keep standard protocol error, got: {err_ping}"
+        ping_msg.contains("outdated")
+            && ping_msg.contains("/:reload --server")
+            && ping_msg.contains("method not found: session.ping"),
+        "any non-optional -32601 method should include outdated-daemon guidance and original message, got: {err_ping}"
     );
 
     let prompts = client
