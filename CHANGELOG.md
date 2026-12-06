@@ -4,6 +4,23 @@ All notable changes to **grein** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.3] - 2026-12-06
+
+### Added
+- **ACP Session Resume Picker & Floating Slash Command Popup (`grein-acp`, `grein-cli` & `grein-tui`):**
+  - Intercepted bare `/resume` and `/conversation` (alongside `/:resume`, `/:conversation`, `/:conversations`, `:resume`, and `:conversation`) in Composer and the Command Palette to open a searchable `SessionPickerModal` with substring filtering, `[this dir]` / `[all dirs]` scope toggle with automatic fallback, loading and unsupported-provider states, and mouse wheel scroll.
+  - Wired ACP `session/list`, `session/load`, and `session/resume` across `AgentDriver` (`list_sessions`, `load_session`, `resume_session`), `AcpStdioDriver` (`driver_sessions.rs`), `EngineRuntime` (`profile_sessions.rs` with `session/load` history replay), and daemon RPC (`session.list_agent_sessions`, `session.resume_agent_session`).
+  - Added a floating `/` and `/:` command autocomplete popup above the Composer showing command names and descriptions (`↑`/`↓`/`Ctrl+N`/`Ctrl+P` navigation, `Tab`/`→` completion, `Esc` dismissal, `Enter` submission), and eagerly hydrated ACP `available_commands` in the background on active Agent threads.
+
+### Fixed
+- **TUI Freeze & WSL DrvFs Responsiveness (`grein-tui` & `grein-workspace`):**
+  - Detached native clipboard writer child pipes (`Stdio::null()` stdout/stderr on `wl-copy`, `xclip`, `xsel`, `pbcopy`) and replaced unbounded thread `.join()` waits with bounded `mpsc::channel` pipe drains (`run_write_command_with_timeout` / `run_command_with_timeout`) to eliminate permanent TUI hangs when daemonized Wayland clipboard holders stay resident.
+  - Moved native clipboard copy/paste off the UI event loop onto `tokio::task::spawn_blocking` (`spawn_copy_to_clipboard` / `spawn_paste_clipboard`) while keeping `OSC 52` (`copy_osc52_only`) immediate.
+  - Hardened `grein-workspace` read-only Git metadata commands (`run_git_readonly` / `run_command_with_timeout`) with a 3-second timeout and bounded pipe drain, and offloaded metadata collection onto `spawn_blocking` (`compute_thread_metadata_async`) off Tokio runtime workers on slow mounts such as WSL DrvFs.
+- **Scrollable & Bounded `Permission Required` Modal (`grein-tui`):**
+  - Bounded `Permission Required` modal height and width to terminal dimensions, deduplicated redundant leading `{tool}: ` prefixes (`strip_duplicate_tool_prefix`) in descriptions, and pinned the top `Tool:` header, numbered/hotkeyed ACP approval options, and `[y] Allow once · [a] Always · [t] Thread · [n] Deny` footer.
+  - Added a scrollable description viewport with overflow range indicators (`PageUp`/`PageDown`, `Ctrl+U`/`Ctrl+D`, `Ctrl+B`/`Ctrl+F`, `Shift+↑`/`Shift+↓`, `Home`/`End`, and mouse wheel).
+
 ## [0.10.2] - 2026-12-06
 
 ### Fixed
