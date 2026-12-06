@@ -4,6 +4,16 @@ All notable changes to **grein** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Library-First ISP Refactoring Across All 5 Workspace Crates:** Replaced hand-rolled parsers, encoders, timeout/process shims, file walkers, and custom data structures with vetted permissive open-source crates kept strictly private behind narrow domain ISP ports and helpers (`docs/ARCHITECTURE.md`):
+  - **`grein-core`:** Adopted `toml` behind `SettingsCodec` (preserving `= null` unset semantics), consolidated config base resolution onto `grein-core::paths`, and replaced manual `unsafe extern "C" geteuid` with `libc::geteuid`.
+  - **`grein-acp`:** Adopted `toml` behind `PolicyConfigDecoder`, `shell-words` in `policy/command.rs`, and `tokio-util` (`codec`) bounded lossy NDJSON framing in `stdio/process.rs`.
+  - **`grein-workspace`:** Adopted `similar` (`TextDiffer`), `ignore` (`WorkspaceFileEnumerator`), `walkdir`, `shlex` (`ShellQuoter`), `which` (`ExecutableLocator`), `wait-timeout` (`git.rs`, `container/podman.rs`, `shell.rs`), and `tempfile` (`shadow.rs`).
+  - **`grein-tui`:** Adopted pure-Rust `syntect` (`default-fancy`) + `two-face` (`syntect-fancy`) (`CodeSyntaxHighlighter`), `pulldown-cmark` (`MarkdownDocumentParser` preserving `TableRowMeta`/`TableCellMeta`), `vte` (`AnsiLineRenderer`), `base64` + `wait-timeout` (`clipboard.rs`, `clipboard_image.rs`), `unicode-width` + `unicode-truncate` (`TextDisplayMetrics`, `markdown/wrap.rs`), `lru` + shared `expand_tilde_with_home` (`shell_path.rs`, `editing.rs`), std `DefaultHasher` (`render_cache.rs`), and shared `FuzzyMatcher` (`fuzzy.rs`).
+  - **`grein-cli`:** Adopted `toml` (`discovery.rs`), `toml_edit` (`terminal/providers/alacritty.rs`), `base64` (`engine/types.rs`), `chrono` (`UtcClockPort`), `which`, `tempfile`, `tokio-util` / `serde_json::Deserializer` (`client.rs`, `subagent_watch/parser.rs`), and `libc` (`daemon_ctl.rs`, `daemon_spawn.rs`).
+
 ## [0.12.0] - 2026-12-06
 
 ### Added
