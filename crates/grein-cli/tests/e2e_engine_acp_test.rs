@@ -284,10 +284,17 @@ async fn test_e2e_permissions_approve_deny_cancel_and_shell_command() {
         .expect("run shell");
     assert_eq!(shell_res.exit_code, 0);
     assert_eq!(shell_res.stdout.trim(), "hello-shell");
-    let shell_ev = timeout(Duration::from_secs(2), rx_shell.recv())
-        .await
-        .expect("shell ev timeout")
-        .expect("shell ev");
+    let shell_ev = timeout(Duration::from_secs(2), async {
+        loop {
+            match rx_shell.recv().await.expect("shell ev") {
+                ev @ TuiEngineEvent::ShellOutput { .. } => return ev,
+                TuiEngineEvent::ThreadMetadataUpdated { .. } => continue,
+                other => panic!("unexpected event before ShellOutput: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("shell ev timeout");
     assert!(matches!(
         shell_ev,
         TuiEngineEvent::ShellOutput { ref stdout, exit_code, .. }
