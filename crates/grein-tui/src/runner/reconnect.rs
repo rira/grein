@@ -139,6 +139,7 @@ pub(super) fn apply_autocomplete_context_loaded(
         return;
     }
     app.last_autocomplete_cwd = cwd;
+    app.composer_history.seed_from_recent(&prompts);
     app.autocomplete_recent_prompts = prompts;
     app.autocomplete_workspace_files = files;
     app.sync_composer_completion();

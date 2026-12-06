@@ -756,11 +756,14 @@ fn render_app_displays_composer_attachment_chips_above_prompt_and_offsets_cursor
     let text_row = buffer_row_text(buf, 27, 100);
     let bottom_row = buffer_row_text(buf, 28, 100);
 
-    assert!(title_row.contains("Composer"), "expected Composer title on row 25, got: {title_row}");
+    assert!(
+        title_row.contains('╭') && !title_row.contains(" Composer "),
+        "expected Composer top border without title on row 25, got: {title_row}"
+    );
     assert!(chip_row.contains("[img 1 · PNG"), "expected chip on row 26, got: {chip_row}");
     assert!(
-        text_row.contains("describe screenshot"),
-        "expected typed prompt below chip row on row 27, got: {text_row}"
+        text_row.contains("ᛇ describe screenshot"),
+        "expected typed prompt with grein glyph below chip row on row 27, got: {text_row}"
     );
     assert!(bottom_row.contains('╰'), "expected Composer bottom border on row 28, got: {bottom_row}");
 
@@ -774,7 +777,7 @@ fn render_app_displays_composer_attachment_chips_above_prompt_and_offsets_cursor
     assert_eq!(cursor.y, c_inner.y + 1);
     assert_eq!(
         cursor.x,
-        c_inner.x + "describe screenshot".len() as u16
+        c_inner.x + 2 + "describe screenshot".len() as u16
     );
 
     // Worktree autocomplete popup aligns immediately above expanded Composer without covering chips

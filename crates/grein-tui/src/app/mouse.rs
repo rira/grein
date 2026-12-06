@@ -78,7 +78,7 @@ impl App {
             && pane == SelectionPane::Transcript;
         let mut layout = crate::render::compute_app_layout(self, area, strip_h, !show_composer);
         if show_composer && layout.composer_area.height > 0 {
-            let composer_w = layout.composer_area.width.saturating_sub(2) as usize;
+            let composer_w = crate::render::composer_text_width(layout.composer_area.width) as usize;
             let visual_rows = crate::render::layout_composer_visual_rows(
                 &self.input_buffer,
                 self.cursor_position,
@@ -657,7 +657,9 @@ impl App {
                         let mut layout =
                             crate::render::compute_app_layout(self, area, strip_h, composer_hidden);
                         if !composer_hidden && layout.composer_area.height > 0 {
-                            let composer_w = layout.composer_area.width.saturating_sub(2) as usize;
+                            let composer_w =
+                                crate::render::composer_text_width(layout.composer_area.width)
+                                    as usize;
                             let visual_rows = crate::render::layout_composer_visual_rows(
                                 &self.input_buffer,
                                 self.cursor_position,

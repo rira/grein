@@ -355,6 +355,7 @@ impl App {
                     self.input_buffer.clear();
                     self.pending_attachments.clear();
                     self.cursor_position = 0;
+                    self.composer_history.reset_navigation();
                     self.composer_desired_col = None;
                     self.worktree_autocomplete_open = false;
                     self.worktree_autocomplete_idx = 0;

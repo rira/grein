@@ -523,6 +523,7 @@ impl App {
             let pos = clamp_char_boundary(&self.input_buffer, self.cursor_position);
             self.input_buffer.insert_str(pos, &normalized);
             self.cursor_position = pos + normalized.len();
+            self.composer_history.reset_navigation();
             self.composer_desired_col = None;
             self.composer_completion_dismissed = false;
             self.slash_popup_dismissed = false;
@@ -609,6 +610,7 @@ impl App {
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let is_vertical = matches!(key.code, KeyCode::Up | KeyCode::Down) && !ctrl && !alt && !shift;
         let pos = clamp_char_boundary(&self.input_buffer, self.cursor_position);
+        let mut history_recalled = false;
 
         let handled = match (key.code, ctrl, alt) {
             (KeyCode::Enter, _, _) => {
@@ -780,8 +782,26 @@ impl App {
                     false
                 }
             }
-            (KeyCode::Up, false, false) if !shift => self.move_composer_cursor_vertical(-1),
-            (KeyCode::Down, false, false) if !shift => self.move_composer_cursor_vertical(1),
+            (KeyCode::Up, false, false) if !shift => {
+                if self.move_composer_cursor_vertical(-1) {
+                    true
+                } else if self.recall_composer_history(true) {
+                    history_recalled = true;
+                    true
+                } else {
+                    false
+                }
+            }
+            (KeyCode::Down, false, false) if !shift => {
+                if self.move_composer_cursor_vertical(1) {
+                    true
+                } else if self.recall_composer_history(false) {
+                    history_recalled = true;
+                    true
+                } else {
+                    false
+                }
+            }
             (KeyCode::PageUp, false, false) if !shift => {
                 self.scroll_target_transcript(TranscriptScroll::Up(10));
                 true
@@ -792,10 +812,21 @@ impl App {
             }
             _ => false,
         };
-        if !is_vertical && (handled || self.input_buffer != prev_buf) {
+        if (!is_vertical && (handled || self.input_buffer != prev_buf)) || history_recalled {
             self.composer_desired_col = None;
         }
-        if handled && self.input_buffer != prev_buf {
+        if history_recalled {
+            if !matches!(key.code, KeyCode::Enter) {
+                self.status_notice = None;
+            }
+            self.worktree_autocomplete_open = false;
+            self.worktree_autocomplete_idx = 0;
+            self.composer_completion = None;
+            self.composer_completion_dismissed = true;
+            self.slash_popup_dismissed = true;
+            self.slash_popup_idx = 0;
+        } else if handled && self.input_buffer != prev_buf {
+            self.composer_history.reset_navigation();
             if !matches!(key.code, KeyCode::Enter) {
                 self.status_notice = None;
             }

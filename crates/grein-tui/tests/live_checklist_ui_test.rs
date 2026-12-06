@@ -203,7 +203,8 @@ fn live_plan_and_tool_activity_render_progress_spinner_elapsed_and_step_rows() {
     // Verify strip is docked directly above Composer.
     let tool_row = find_row(&screen0, "● Running (scanning layout.rs)").unwrap();
     let last_step_row = find_row(&screen0, "○ Run cargo test").unwrap();
-    let composer_title_row = find_row(&screen0, "Composer").unwrap();
+    let composer_prompt_row = find_row(&screen0, "│ᛇ ").unwrap();
+    let composer_title_row = composer_prompt_row - 1;
     assert!(tool_row < last_step_row);
     assert_eq!(last_step_row + 1, composer_title_row);
 
@@ -452,12 +453,12 @@ fn multiline_composer_auto_grow_shifts_plan_strip_and_keeps_transcript_min_heigh
 
     // Transcript must still retain >= 3 rows (inner >= 1), and plan strip + Composer must both be visible.
     let plan_summary_row = find_row(&screen, "1/4 steps · Implement renderer").unwrap();
-    let composer_title_row = find_row(&screen, "Composer").unwrap();
+    let composer_inner = app.pane_rects.composer_inner.unwrap();
+    let composer_title_row = (composer_inner.y - 1) as usize;
     assert!(plan_summary_row >= 3, "transcript must keep >= 3 rows");
     assert!(composer_title_row > plan_summary_row);
 
     // Mouse hit-testing in composer_inner must still focus Composer cleanly after auto-grow.
-    let composer_inner = app.pane_rects.composer_inner.unwrap();
     assert!(composer_inner.y >= composer_title_row as u16);
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_mouse_event(MouseEvent {

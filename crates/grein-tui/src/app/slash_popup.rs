@@ -286,6 +286,7 @@ impl App {
             self.input_buffer = next;
             self.cursor_position = self.input_buffer.len();
         }
+        self.composer_history.reset_navigation();
         self.composer_desired_col = None;
         self.composer_completion_dismissed = false;
         self.slash_popup_dismissed = false;

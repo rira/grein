@@ -264,6 +264,15 @@ impl App {
         self.status_notice = Some(format!("Commands: {}", names.join(", ")));
     }
 
+    fn record_autocomplete_recent_prompt(&mut self, entry: &str) {
+        self.autocomplete_recent_prompts.retain(|p| p != entry);
+        self.autocomplete_recent_prompts
+            .insert(0, entry.to_string());
+        if self.autocomplete_recent_prompts.len() > 200 {
+            self.autocomplete_recent_prompts.truncate(200);
+        }
+    }
+
     pub fn submit_composer_prompt(&mut self, prompt: impl Into<String>) {
         self.worktree_autocomplete_open = false;
         self.worktree_autocomplete_idx = 0;
@@ -271,6 +280,7 @@ impl App {
         self.composer_completion_dismissed = false;
         self.slash_popup_idx = 0;
         self.slash_popup_dismissed = false;
+        self.composer_history.reset_navigation();
         let prompt = prompt.into();
         let trimmed = prompt.trim();
         if trimmed.is_empty() && self.pending_attachments.is_empty() {
@@ -280,6 +290,9 @@ impl App {
         if let Some(rest) = trimmed.strip_prefix('!') {
             let command = rest.trim();
             if !command.is_empty() {
+                self.composer_history.record(trimmed);
+                let shell_entry = format!("!{command}");
+                self.record_autocomplete_recent_prompt(&shell_entry);
                 ensure_paragraph_break(&mut self.active_transcript_md);
                 self.active_transcript_md
                     .push_str(&format!("> $ {command}\n\n"));
@@ -312,6 +325,7 @@ impl App {
                 self.status_notice = Some("Unknown grein command: :".to_string());
                 return;
             }
+            self.composer_history.record(trimmed);
             let slash_cmd = format!("/{rest}");
             let cmd = App::normalize_slash_alias(&slash_cmd);
             if !self.execute_slash_command(cmd.as_ref(), false)
@@ -325,6 +339,7 @@ impl App {
 
         if let Some(head) = trimmed.split_whitespace().next() {
             if head.eq_ignore_ascii_case("/clear") {
+                self.composer_history.record(trimmed);
                 let _ = self.execute_slash_command("/clear", false);
                 return;
             }
@@ -332,6 +347,7 @@ impl App {
                 || head.eq_ignore_ascii_case("/conversation")
                 || head.eq_ignore_ascii_case("/conversations")
             {
+                self.composer_history.record(trimmed);
                 let _ = self.execute_slash_command(trimmed, false);
                 return;
             }
@@ -350,12 +366,9 @@ impl App {
         self.active_transcript_md
             .push_str(&render_node(&AuthorRole::User, &display_prompt));
         if !trimmed.is_empty() {
+            self.composer_history.record(trimmed);
             self.last_submitted_prompt = Some(trimmed.to_string());
-            self.autocomplete_recent_prompts.retain(|p| p != trimmed);
-            self.autocomplete_recent_prompts.insert(0, trimmed.to_string());
-            if self.autocomplete_recent_prompts.len() > 200 {
-                self.autocomplete_recent_prompts.truncate(200);
-            }
+            self.record_autocomplete_recent_prompt(trimmed);
         }
         self.sync_anchors();
         let active_id = self.active_thread_id.clone();

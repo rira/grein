@@ -452,6 +452,7 @@ impl App {
                     }
                 }
                 self.cursor_position = self.input_buffer.len();
+                self.composer_history.reset_navigation();
                 self.worktree_autocomplete_open = false;
                 self.worktree_autocomplete_idx = 0;
                 true
@@ -460,6 +461,7 @@ impl App {
                 let selected = candidates[idx].clone();
                 self.input_buffer.clear();
                 self.cursor_position = 0;
+                self.composer_history.reset_navigation();
                 self.worktree_autocomplete_open = false;
                 self.worktree_autocomplete_idx = 0;
                 let active_id = self.active_thread_id.clone();

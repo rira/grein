@@ -10,6 +10,47 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::Frame;
 
+pub(crate) const COMPOSER_PROMPT_GUTTER_WIDTH: u16 = 2;
+const COMPOSER_PROMPT_GLYPH: &str = "ᛇ ";
+
+pub(crate) fn composer_gutter_width(inner_width: u16) -> u16 {
+    if inner_width < 4 {
+        0
+    } else {
+        COMPOSER_PROMPT_GUTTER_WIDTH
+    }
+}
+
+pub(crate) fn composer_text_width(composer_area_width: u16) -> u16 {
+    let inner_width = composer_area_width.saturating_sub(2);
+    inner_width.saturating_sub(composer_gutter_width(inner_width))
+}
+
+pub(super) fn render_composer_prompt_gutter(
+    f: &mut Frame,
+    area: Rect,
+    focused: bool,
+    theme: &ThemePalette,
+) {
+    if area.width < COMPOSER_PROMPT_GUTTER_WIDTH || area.height == 0 {
+        return;
+    }
+    let mut style = if focused {
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme.muted)
+    };
+    if theme.panel_bg != Color::Reset {
+        style = style.bg(theme.panel_bg);
+    }
+    f.render_widget(
+        ratatui::widgets::Paragraph::new(Line::from(Span::styled(COMPOSER_PROMPT_GLYPH, style))),
+        Rect::new(area.x, area.y, COMPOSER_PROMPT_GUTTER_WIDTH, 1),
+    );
+}
+
 pub(crate) struct ComposerVisualRow {
     pub stops: Vec<(usize, usize)>,
 }
@@ -704,5 +745,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_composer_gutter_width_and_prompt_render() {
+        assert_eq!(composer_gutter_width(0), 0);
+        assert_eq!(composer_gutter_width(3), 0);
+        assert_eq!(composer_gutter_width(4), COMPOSER_PROMPT_GUTTER_WIDTH);
+        assert_eq!(composer_text_width(0), 0);
+        assert_eq!(composer_text_width(5), 3);
+        assert_eq!(composer_text_width(6), 2);
+        assert_eq!(composer_text_width(80), 76);
+
+        let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+        let backend = TestBackend::new(10, 2);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                render_composer_prompt_gutter(f, Rect::new(0, 0, 2, 1), true, &theme);
+                render_composer_prompt_gutter(f, Rect::new(0, 1, 2, 1), false, &theme);
+                render_composer_prompt_gutter(f, Rect::new(0, 0, 1, 1), true, &theme);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        assert_eq!(buf[(0, 0)].symbol(), "ᛇ");
+        assert_eq!(buf[(1, 0)].symbol(), " ");
+        assert_eq!(buf[(0, 0)].fg, theme.accent);
+        assert!(buf[(0, 0)].modifier.contains(Modifier::BOLD));
+
+        assert_eq!(buf[(0, 1)].symbol(), "ᛇ");
+        assert_eq!(buf[(0, 1)].fg, theme.muted);
+        assert!(!buf[(0, 1)].modifier.contains(Modifier::BOLD));
     }
 }

@@ -276,6 +276,7 @@ impl App {
             self.input_buffer.insert_str(pos, &suffix);
             self.cursor_position = pos + suffix.len();
         }
+        self.composer_history.reset_navigation();
         self.composer_desired_col = None;
         self.composer_completion_dismissed = false;
         self.status_notice = None;

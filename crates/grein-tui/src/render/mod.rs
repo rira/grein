@@ -21,8 +21,8 @@ pub use checklist::{plan_strip_height, render_plan_strip};
 pub(crate) use chrome::format_elapsed_ms;
 #[allow(unused_imports)]
 pub(crate) use composer::{
-    layout_composer_visual_rows, layout_composer_visual_rows_styled, ComposerVisualLayout,
-    ComposerVisualRow,
+    composer_gutter_width, composer_text_width, layout_composer_visual_rows,
+    layout_composer_visual_rows_styled, ComposerVisualLayout, ComposerVisualRow,
 };
 pub use help_modal::{fuzzy_match_positions, HelpEntry};
 pub(crate) use layout::apply_composer_auto_grow;
@@ -53,7 +53,9 @@ use ratatui::Frame;
 
 use agent_picker::render_agent_picker_modal;
 use chrome::{render_status_bar, render_subagent_strip};
-use composer::{render_composer_attachment_chips, render_composer_ghost_suffix};
+use composer::{
+    render_composer_attachment_chips, render_composer_ghost_suffix, render_composer_prompt_gutter,
+};
 use group_pane::{format_agent_pane_title, render_group_pane};
 use help_modal::render_help_modal;
 use layout::{compute_app_layout_with_home, themed_border_style};
@@ -266,7 +268,7 @@ fn render_app_inner(
     let mut composer_inner_width = 0u16;
     let (composer_layout, visual_line_count) = if show_composer && layout.composer_area.height > 0
     {
-        composer_inner_width = layout.composer_area.width.saturating_sub(2);
+        composer_inner_width = composer_text_width(layout.composer_area.width);
         let composer_layout = layout_composer_visual_rows_styled(
             &state.input_buffer,
             state.cursor_position,
@@ -504,7 +506,7 @@ fn render_app_inner(
         let active_ghost = active_completion
             .and_then(|ac| ac.active())
             .map(|s| s.insert_suffix.as_str());
-        let mut composer_block = rounded_block(theme, composer_focused).title(" Composer ");
+        let mut composer_block = rounded_block(theme, composer_focused);
         if let Some(ac) = active_completion {
             let counter = format!("{}/{}", ac.selected_idx + 1, ac.matches.len());
             let hint = if composer_inner_width >= 34 {
@@ -512,7 +514,7 @@ fn render_app_inner(
             } else {
                 format!(" {counter} ")
             };
-            if composer_inner_width as usize >= hint.len() + 10 {
+            if composer_inner_width as usize >= hint.len() {
                 composer_block = composer_block.title_top(
                     ratatui::text::Line::from(Span::styled(
                         hint,
@@ -548,18 +550,34 @@ fn render_app_inner(
         }
 
         if let Some(inner) = composer_inner {
+            let content_y = inner.y + chips_row_height;
+            let content_h = inner.height.saturating_sub(chips_row_height);
+            let gutter_w = composer_gutter_width(inner.width);
+            if gutter_w > 0 && composer_scroll_y == 0 && content_h > 0 {
+                render_composer_prompt_gutter(
+                    f,
+                    Rect::new(inner.x, content_y, gutter_w, 1),
+                    composer_focused,
+                    theme,
+                );
+            }
             let text_area = Rect::new(
-                inner.x,
-                inner.y + chips_row_height,
-                inner.width,
-                inner.height.saturating_sub(chips_row_height),
+                inner.x + gutter_w,
+                content_y,
+                inner.width.saturating_sub(gutter_w),
+                content_h,
             );
             f.render_widget(
                 Paragraph::new(composer_layout.lines).scroll((composer_scroll_y, 0)),
                 text_area,
             );
 
-            if composer_focused && !state.has_active_modal() && !state.transcript_search.editing {
+            if composer_focused
+                && !state.has_active_modal()
+                && !state.transcript_search.editing
+                && text_area.width > 0
+                && text_area.height > 0
+            {
                 let visible_row = composer_layout.cursor_row.saturating_sub(composer_scroll_y);
                 if let Some(ghost) = active_ghost {
                     if composer_layout.cursor_row >= composer_scroll_y

@@ -80,6 +80,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.composer_completion_dismissed = false;
     app.slash_popup_idx = 0;
     app.slash_popup_dismissed = false;
+    app.composer_history.reset_navigation();
     app.pending_attachments.clear();
     app.thread_pending_attachments.clear();
     app.clear_status_notice();

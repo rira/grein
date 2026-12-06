@@ -157,13 +157,13 @@ fn test_dual_mode_layout_hides_composer_for_terminal_and_preserves_agent() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let agent_screen = render_screen(&terminal);
     assert!(agent_screen.contains(" ✦ "));
-    assert!(agent_screen.contains("Composer"));
+    assert!(agent_screen.contains("│ᛇ "));
 
     app.switch_thread("t-term");
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let term_screen = render_screen(&terminal);
     assert!(
-        !term_screen.contains("Composer"),
+        !term_screen.contains("│ᛇ "),
         "Terminal thread must hide Composer completely:\n{term_screen}"
     );
     assert!(
@@ -175,7 +175,7 @@ fn test_dual_mode_layout_hides_composer_for_terminal_and_preserves_agent() {
     app.switch_thread("t-agent");
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let back_to_agent = render_screen(&terminal);
-    assert!(back_to_agent.contains("Composer"));
+    assert!(back_to_agent.contains("│ᛇ "));
     assert!(back_to_agent.contains(" ✦ "));
 }
 
@@ -1202,7 +1202,7 @@ async fn test_e2e_startup_on_persisted_terminal_loads_snapshot_and_focuses_termi
         .unwrap();
     let screen = render_screen(&terminal);
     assert!(screen.contains("BOOT_TERMINAL_READY"), "{screen}");
-    assert!(!screen.contains("Composer"), "{screen}");
+    assert!(!screen.contains("│ᛇ "), "{screen}");
 
     let g = engine.state.lock().unwrap();
     assert_eq!(g.pty_snapshots[0].0, "t-term-boot");
@@ -1601,7 +1601,7 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
         "{preview_screen}"
     );
     assert!(
-        !preview_screen.contains("Composer"),
+        !preview_screen.contains("│ᛇ "),
         "Terminal preview in Tree must hide Agent Composer:\n{preview_screen}"
     );
 

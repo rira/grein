@@ -229,8 +229,8 @@ fn test_golden_e2e_two_column_integration_and_multiline_sqlite() {
     );
     // Composer pane & status bar assertions
     assert!(
-        screen.contains("Composer")
-            && screen.contains("Draft line 1")
+        !screen.contains(" Composer ")
+            && screen.contains("│ᛇ Draft line 1")
             && screen.contains("Draft line 2")
             && screen.contains("WRITE · AGENT")
             && (screen.contains("Ctrl+G manage · /:help")

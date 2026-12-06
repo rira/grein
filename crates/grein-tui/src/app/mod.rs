@@ -3,6 +3,7 @@ mod command_registry;
 mod commands;
 mod completion;
 mod editing;
+mod history;
 mod input;
 mod mouse;
 mod navigation;
@@ -33,6 +34,7 @@ pub use palette::{palette_command_specs, PaletteEntry};
 #[allow(unused_imports)]
 pub(crate) use editing::is_altgr_char;
 pub use editing::{line_end, line_start, next_word_boundary, prev_word_boundary};
+pub use history::ComposerHistory;
 #[allow(unused_imports)]
 pub(crate) use pickers::{find_config_option, is_config_option_kind, match_config_choice};
 pub(crate) use settings_modal::settings_modal_rows;

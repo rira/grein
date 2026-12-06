@@ -429,6 +429,7 @@ impl App {
             self.last_autocomplete_cwd.clone()
         };
         self.rename_prompt = None;
+        self.composer_history.reset_navigation();
         self.composer_desired_col = None;
         self.pending_g_prefix = false;
         self.clear_pane_selection();

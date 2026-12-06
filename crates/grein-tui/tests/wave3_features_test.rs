@@ -600,7 +600,7 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let write_screen = render_screen(&terminal);
-    assert!(write_screen.contains("Composer"), "{write_screen}");
+    assert!(write_screen.contains("│ᛇ "), "{write_screen}");
     assert!(!write_screen.contains("⎇ Diff ·"), "{write_screen}");
 }
 
