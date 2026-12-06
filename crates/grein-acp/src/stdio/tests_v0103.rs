@@ -40,18 +40,6 @@ impl Drop for TempTestDir {
     }
 }
 
-#[cfg(unix)]
-fn write_script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
-    let path = dir.join(name);
-    std::fs::write(&path, body).expect("write script");
-    let mut perms = std::fs::metadata(&path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&path, perms).expect("chmod");
-    path
-}
-
 #[test]
 fn parses_initialize_load_session_and_session_capabilities_variants() {
     let camel = json!({
@@ -170,10 +158,10 @@ fn translates_user_message_chunk_and_parses_session_list() {
 async fn stdio_driver_list_load_and_resume_session_roundtrip() {
     let dir = TempTestDir::new("grein-acp-v0103");
     let capture = dir.path().join("capture.jsonl");
-    let script = write_script(
-        dir.path(),
-        "acp_sessions.sh",
-        &format!(
+    let script = dir.path().join("acp_sessions.sh");
+    std::fs::write(
+        &script,
+        format!(
             r#"#!/bin/sh
 while IFS= read -r line; do
     printf '%s\n' "$line" >> "{}"
@@ -199,10 +187,11 @@ done
 "#,
             capture.display()
         ),
-    );
+    )
+    .expect("write script");
 
     let factory = StdioAgentDriverFactory::new();
-    let cfg = AcpSpawnConfig::new(script.to_string_lossy().into_owned(), Vec::<String>::new());
+    let cfg = AcpSpawnConfig::new("/bin/sh", [script.to_string_lossy().into_owned()]);
     let driver: Arc<dyn AgentDriver> = factory.spawn(&cfg).await.expect("spawn");
     let init = driver.initialize().await.expect("initialize");
     assert!(init.load_session);

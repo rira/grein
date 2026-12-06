@@ -177,6 +177,16 @@ pub(super) async fn read_lossy_line<R: AsyncBufRead + Unpin>(
     }
 }
 
+#[cfg(unix)]
+fn is_etxtbsy(err: &std::io::Error) -> bool {
+    err.raw_os_error() == Some(26)
+}
+
+#[cfg(not(unix))]
+fn is_etxtbsy(_err: &std::io::Error) -> bool {
+    false
+}
+
 fn format_exit_status(status: std::process::ExitStatus) -> String {
     if let Some(code) = status.code() {
         return format!("exit status {code}");
@@ -210,7 +220,19 @@ impl StdioProcessRunner {
             cmd.env(key, val);
         }
 
-        let mut child = cmd.spawn().map_err(StdioRunnerError::SpawnFailed)?;
+        // Linux multi-threaded processes can hit transient ETXTBSY (errno 26) when another thread
+        // briefly holds a newly written executable fd across concurrent fork()/execve().
+        let mut attempt = 0;
+        let mut child = loop {
+            attempt += 1;
+            match cmd.spawn() {
+                Ok(child) => break child,
+                Err(err) if is_etxtbsy(&err) && attempt < 10 => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(err) => return Err(StdioRunnerError::SpawnFailed(err)),
+            }
+        };
 
         let pid = child.id();
         let mut stdin = child
@@ -502,5 +524,17 @@ impl StdioProcessRunner {
             });
         }
         (stdin_tx, stdout_rx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_etxtbsy;
+
+    #[cfg(unix)]
+    #[test]
+    fn is_etxtbsy_matches_errno_26_and_rejects_enoent() {
+        assert!(is_etxtbsy(&std::io::Error::from_raw_os_error(26)));
+        assert!(!is_etxtbsy(&std::io::Error::from_raw_os_error(2)));
     }
 }

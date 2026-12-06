@@ -478,17 +478,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn run_command_with_timeout_kills_slow_script_cleanly() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = TempDir::new().expect("tempdir");
-        let script = dir.path().join("slow.sh");
-        std::fs::write(&script, "#!/bin/sh\nsleep 5\necho done\n").expect("write script");
-        let mut perms = std::fs::metadata(&script).expect("meta").permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms).expect("chmod");
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 5; echo done"]);
 
         let started = Instant::now();
-        let err = run_command_with_timeout(Command::new(&script), Duration::from_millis(80))
+        let err = run_command_with_timeout(cmd, Duration::from_millis(80))
             .expect_err("slow script must time out");
         assert!(
             started.elapsed() < Duration::from_secs(2),
@@ -504,17 +498,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn run_command_with_timeout_bounds_pipe_drain_when_grandchild_holds_stdout() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = TempDir::new().expect("tempdir");
-        let script = dir.path().join("orphan.sh");
-        std::fs::write(&script, "#!/bin/sh\nsleep 5 &\necho ok\nexit 0\n").expect("write script");
-        let mut perms = std::fs::metadata(&script).expect("meta").permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms).expect("chmod");
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 5 & echo ok; exit 0"]);
 
         let started = Instant::now();
-        let res = run_command_with_timeout(Command::new(&script), Duration::from_secs(2));
+        let res = run_command_with_timeout(cmd, Duration::from_secs(2));
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "pipe drain must not block indefinitely: {:?}",
@@ -525,6 +513,7 @@ mod tests {
             "unexpected result: {res:?}"
         );
 
+        let dir = TempDir::new().expect("tempdir");
         let missing = dir.path().join("missing");
         assert!(matches!(
             run_git_readonly_with_timeout(&missing, &["status"], Duration::from_millis(50)),

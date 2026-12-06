@@ -826,16 +826,25 @@ fn test_pty_home_config_shellrc_and_relative_rc_file_isolated() {
 #[cfg(unix)]
 #[test]
 fn test_pty_sh_eval_handles_leading_dash_command_without_double_dash() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
 
     let dir = tempfile::tempdir().expect("tempdir");
     let bin_dir = dir.path().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
     let dash_cmd = bin_dir.join("-dashcmd");
-    std::fs::write(&dash_cmd, "#!/bin/sh\nprintf -- -ok\n").expect("write -dashcmd");
-    let mut perms = std::fs::metadata(&dash_cmd).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&dash_cmd, perms).expect("chmod -dashcmd");
+    let dash_cmd_str = dash_cmd.to_string_lossy().into_owned();
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh", &dash_cmd_str])
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn helper sh to create -dashcmd");
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    stdin
+        .write_all(b"#!/bin/sh\nprintf -- -ok\n")
+        .expect("write -dashcmd script");
+    drop(stdin);
+    let status = child.wait().expect("wait helper sh");
+    assert!(status.success(), "helper sh failed with {status}");
 
     let rc_path = dir.path().join("dash.rc");
     std::fs::write(

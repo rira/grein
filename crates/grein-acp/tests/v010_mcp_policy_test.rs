@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -31,12 +30,9 @@ impl TempTestDir {
         Self { dir }
     }
 
-    fn write_executable_sh(&self, name: &str, body: &str) -> PathBuf {
+    fn write_sh(&self, name: &str, body: &str) -> PathBuf {
         let path = self.dir.join(name);
         fs::write(&path, body).expect("write script");
-        let mut perms = fs::metadata(&path).expect("metadata").permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms).expect("chmod +x");
         path
     }
 
@@ -223,9 +219,10 @@ done
 "#,
         capture = capture_path.to_string_lossy()
     );
-    let script_path = temp.write_executable_sh("fake_acp.sh", &script);
+    let script_path = temp.write_sh("fake_acp.sh", &script);
 
-    let config = StdioProcessConfig::new(script_path.to_string_lossy().into_owned(), Vec::<String>::new());
+    let config =
+        StdioProcessConfig::new("/bin/sh", [script_path.to_string_lossy().into_owned()]);
     let runner = StdioProcessRunner::spawn(config).await.expect("spawn sh");
     let driver = AcpStdioDriver::new(runner);
 
