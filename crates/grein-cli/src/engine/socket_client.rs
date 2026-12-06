@@ -160,10 +160,7 @@ impl UnixSocketEngineClient {
             let io = io_guard
                 .as_mut()
                 .ok_or_else(|| EngineError::Transport("socket io unexpectedly missing".into()))?;
-            match io.write_request(payload).await {
-                Ok(()) => None,
-                Err(err) => Some(err),
-            }
+            io.write_request(payload).await.err()
         };
         if let Some(err) = write_err {
             *io_guard = None;
