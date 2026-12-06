@@ -98,24 +98,24 @@ Typing `/:wt ` or `/:worktree ` (single-line) opens the floating **Worktrees** s
 | `Enter` | Immediately allocate a new worktree (`EnsureThreadWorktree`) or switch the active thread to the selected worktree (`SwitchThreadWorktree`) |
 | `Esc` | Dismiss the popup |
 
-### Floating `/` & `/:` Command Autocomplete Popup
+### Floating `/`, `/:`, and `!` Autocomplete Popup
 
-Typing `/` or `/:` at the start of Composer opens a floating command autocomplete popup directly above the Composer listing matching command names and descriptions (covering Grein's `/:<cmd>` commands, `/clear`, `/resume`, `/conversation`, and eagerly hydrated ACP `available_commands`):
+Typing `/`, `/:`, or `!` at the start of Composer opens a floating autocomplete popup directly above the Composer listing matching `/` / `/:` commands (Grein `/:<cmd>`, `/clear`, `/resume`, `/conversation`, and ACP `available_commands`) or `!cmd` `$PATH` executables, shell builtins, recent `!` commands, and live `~/` / `./` / `../` / `/` filesystem paths:
 
 | Key | Behavior |
 | :--- | :--- |
-| `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | Move selection up / down through matching slash commands |
-| `Tab` / `→` | Complete the highlighted command into Composer |
-| `Enter` | Submit or execute the highlighted command |
-| `Esc` | Dismiss the floating slash command popup |
+| `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | Move selection up / down through matching commands or paths |
+| `Tab` / `→` | Complete the highlighted item (`/` directories in `!cmd` drill down in place inside the popup) |
+| `Enter` | Execute the highlighted command or submit the `!cmd` input |
+| `Esc` | Dismiss the floating autocomplete popup |
 
-### Tier 1 / 2 / 3 Inline Ghost-Text Autocomplete
+### Two-Tier Context-Aware Inline Ghost-Text Autocomplete (`CompletionMode`)
 
-When `composer_autocomplete` is enabled (default `on`), **grein** computes up to 12 ranked ghost-text suggestions at the cursor:
+When `composer_autocomplete` is enabled (default `on`), **grein** evaluates up to 12 ranked ghost-text suggestions at the cursor via `AutocompleteFactory::for_mode(CompletionMode)`:
 
-1. **Tier 1 (`SlashOrWorkspace`):** Typing `/:` completes Grein's `/:<cmd>` commands exclusively (`/:theme`, `/:colors`, `/:settings`, `/:usage`, `/:group`, `/:cd`, `/:clear`, …); typing `/` completes `/clear` plus ACP-advertised `available_commands_update` commands. Also completes `@file` workspace paths, workspace paths/basenames (`>= 2` chars, up to 5,000 files via `git ls-files` or directory walk), and Git branches/worktrees.
-2. **Tier 2 (`TranscriptOrHistory`):** Col-0 full-line recent prompt recall from SQLite history (`token_start == 0`), plus identifiers extracted from the active transcript (last 256 KB) and recent prompt words (`>= 2` chars).
-3. **Tier 3 (`DictionaryWord`):** Embedded **6,878-word** English & software engineering wordlist (`>= 3` ASCII alphabetic chars, preserving `lowercase`, `Title`, or `UPPERCASE`).
+1. **Tier 1 (`SlashOrWorkspace`):** `/:<cmd>` Grein commands (`GreinCommandProvider`), `/clear`/`/resume`/ACP commands (`AgentSlashProvider`), `!cmd` `$PATH` executables/builtins and `~/...`/`./...`/`../...`/`/` paths (`ShellPathProvider`), plus `@file` / `~/` paths, workspace paths/basenames (`>= 2` chars, up to 5,000 files), and Git branches/worktrees (`WorkspaceAndFsProvider`).
+2. **Tier 2 (`TranscriptOrHistory`):** Col-0 full-line recent prompt recall (`PromptHistoryProvider`, restricting word splitting to `Shell` mode) and cached identifiers from the active transcript (`TranscriptSymbolProvider`, last 256 KB).
+3. **Tier 3 (`DictionaryWord`):** Binary-searched **6,878-word** English & software engineering wordlist (`EnglishDictionaryProvider`, `>= 3` ASCII alphabetic chars, preserving `lowercase`, `Title`, or `UPPERCASE`).
 
 | Default Key | Action Name (`:bind`) | Behavior |
 | :--- | :--- | :--- |

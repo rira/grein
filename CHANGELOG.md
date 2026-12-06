@@ -4,9 +4,21 @@ All notable changes to **grein** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.10.4] - 2026-12-06
+## [0.11.0] - 2026-12-06
+
+### Added
+- **Two-Tier Context-Aware Autocomplete & Shell `$PATH` / Path Completion (`grein-tui`):**
+  - Refactored Composer autocomplete into a Universal Two-Tier Component (`CompletionProvider` SPI, `BorrowedAutocompleteContext`, `AutocompleteHost`, `AutocompleteFactory`, and `CompletionMode::{LlmPlusShell, Shell, GreinCommand}`) backed by zero-copy borrowed slices and `AutocompleteCache` (cached `transcript_tokens`, cached popup candidate lists, `MAX_MATCHES` early-break, and O(log N) binary-searched 6,878-word `COMMON_WORDS`).
+  - Added `$PATH` executable + shell builtin completion and live `~/` / `./` / `../` / `/` filesystem path completion (with `Tab` directory drill-down inside the floating popup) in `!cmd` shell inputs and `Shell` mode, alongside `~/` path completion and `/` / `/:` command autocomplete (`/clear`, `/resume`, ACP commands) in Agent Composer.
+  - Added `ShellPathProvider`, `GreinCommandProvider`, `AgentSlashProvider`, `WorkspaceAndFsProvider`, `PromptHistoryProvider`, `TranscriptSymbolProvider`, and `EnglishDictionaryProvider` leaf providers, isolating noisy prose history word-splitting to `Shell` mode while keeping English dictionary, `@file`/`~/` paths, and transcript symbols crisp in Agent mode.
+- **Snappy Responsiveness & "Dopamine" Micro-Feedback (`grein-tui` & `grein-cli`):**
+  - Added 2-second auto-fading confirmation toast notices (`ToastState` / `set_positive_toast`), `✓ Done in X.Xs` turn completion duration telemetry (`TurnCompleted` >= 0.5s), and non-blocking TTY-only `\x07` terminal bell notifications on background thread `TurnCompleted` / `PermissionRequested` events.
+  - Added `TranscriptRenderCache` (`Arc<Vec<Line<'static>>>` / `Arc<Vec<LineMeta>>`, base wrap cache, search highlight cache, and viewport slicing `.scroll((0, 0))`), short-line markdown wrap fast-path (`can_fast_path_line`), hoisted fence `Lang`, `OnceLock` truecolor capability detection, single per-frame `HOME` resolution, O(N) sidebar map lookup, Kitty `KeyEventKind::Release` double-redraw skip, idle tick gating, and channel burst coalescing.
 
 ### Changed
+- **Zero-Latency PTY I/O & Compact Wire Serialization (`grein-core`, `grein-workspace`, `grein-cli`):**
+  - Compacted `PtyCell` JSON wire encoding via `#[serde(default, skip_serializing_if = ...)]` so blank terminal cells serialize to `{}`.
+  - Replaced `EngineRuntime`'s fixed 16ms PTY coalesce delay with leading-edge immediate flush when idle (`last_flush`), throttled `poll_os_cwd()` to 500ms intervals with change-only SQLite `sync_pty_cwd_to_storage()`, added inline non-blocking `try_write_bytes` (for payloads <= 4 KiB) with memory-first session lookup, and gave `UnixSocketEngineClient` a persistent `pty_write_io` socket connection (`call_pty_write`) alongside `JoinSet`-tracked daemon accept connections.
 - **Release CI Gate (`.github/workflows/release.yml`):**
   - Gated `.github/workflows/release.yml` (`x86_64-unknown-linux-gnu`) on `cargo test --workspace --locked` before packaging and publishing releases.
 
