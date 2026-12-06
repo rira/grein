@@ -62,6 +62,8 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
             is_detached: false,
             is_grein_managed: false,
             dirty_count: 0,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: vec!["t-main".to_string()],
         },
         WorktreeEntry {
@@ -74,6 +76,8 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
             is_detached: false,
             is_grein_managed: true,
             dirty_count: 2,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: vec!["t-agent".to_string(), "t-term".to_string()],
         },
     ]
@@ -717,6 +721,8 @@ async fn test_runner_hydrates_autocomplete_context_and_creates_root_in_cwd() {
                 is_detached: false,
                 is_grein_managed: true,
                 dirty_count: 0,
+                added_lines: 0,
+                deleted_lines: 0,
                 attached_thread_ids: Vec::new(),
             }])
         }

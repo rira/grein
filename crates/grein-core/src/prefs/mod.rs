@@ -88,6 +88,11 @@ const CHROME_VISIBILITY_FIELDS: &[ChromeFieldAccessor] = &[
         |p| p.header_show_model_mode,
         |p| &mut p.header_show_model_mode,
     ),
+    (
+        "show_turn_receipts",
+        |p| p.show_turn_receipts,
+        |p| &mut p.show_turn_receipts,
+    ),
 ];
 
 /// Visibility toggles for status bar and header chrome elements.
@@ -117,6 +122,8 @@ pub struct ChromeVisibilityPrefs {
     pub header_show_branch: bool,
     #[serde(default)]
     pub header_show_model_mode: bool,
+    #[serde(default = "default_true")]
+    pub show_turn_receipts: bool,
 }
 
 impl Default for ChromeVisibilityPrefs {
@@ -134,6 +141,7 @@ impl Default for ChromeVisibilityPrefs {
             header_show_project: true,
             header_show_branch: false,
             header_show_model_mode: false,
+            show_turn_receipts: true,
         }
     }
 }

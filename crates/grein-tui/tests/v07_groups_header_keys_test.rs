@@ -519,6 +519,8 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
         is_detached: false,
         is_grein_managed: true,
         dirty_count: 0,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: Vec::new(),
     }];
     app.set_focus(FocusedPane::Tree);

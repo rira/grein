@@ -861,6 +861,9 @@ fn process_runner_local_event(
                             thread_id,
                             target_thread_id,
                             summary: summary.unwrap_or_default(),
+                            source_title: None,
+                            git_branch: None,
+                            diff_stats: None,
                         },
                     );
                 }

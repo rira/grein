@@ -1422,6 +1422,9 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
             thread_id: "t-child".to_string(),
             target_thread_id: "t-root".to_string(),
             summary: "JWT check works".to_string(),
+            source_title: None,
+            git_branch: None,
+            diff_stats: None,
         },
     );
     assert!(app.thread_meta.get("t-child").is_some_and(|m| m.merged));
@@ -1441,6 +1444,9 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
             thread_id: "t-root".to_string(),
             target_thread_id: String::new(),
             summary: "Promoted summary".to_string(),
+            source_title: None,
+            git_branch: None,
+            diff_stats: None,
         },
     );
     assert!(app.thread_meta.get("t-root").is_some_and(|m| m.merged));

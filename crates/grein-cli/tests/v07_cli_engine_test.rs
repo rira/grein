@@ -514,6 +514,8 @@ impl GitInspectorPort for CountingGitInspector {
             branch: Some("main".to_string()),
             dirty_count: 1,
             is_worktree: false,
+            added_lines: 0,
+            deleted_lines: 0,
         })
     }
     fn list_workspace_files(&self, _root: &Path, _max_entries: usize) -> Vec<String> {

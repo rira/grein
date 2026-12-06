@@ -612,6 +612,8 @@ async fn test_e2e_preferences_load_palette_diff_preview_and_prune() {
                 is_primary: true,
                 is_grein_managed: false,
                 dirty_count: 0,
+                added_lines: 0,
+                deleted_lines: 0,
                 attached_thread_ids: Vec::new(),
             },
             WorktreeEntry {
@@ -624,6 +626,8 @@ async fn test_e2e_preferences_load_palette_diff_preview_and_prune() {
                 is_primary: false,
                 is_grein_managed: true,
                 dirty_count: 2,
+                added_lines: 0,
+                deleted_lines: 0,
                 attached_thread_ids: Vec::new(),
             },
         ]),
@@ -728,6 +732,8 @@ fn test_sidebar_width_stays_identical_across_grein_and_worktrees_tabs() {
         is_primary: false,
         is_grein_managed: true,
         dirty_count: 1,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: vec!["t-agent".to_string()],
     }];
 

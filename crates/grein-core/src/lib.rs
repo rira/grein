@@ -14,7 +14,7 @@ pub mod sync;
 
 pub use blackboard::{
     Blackboard, BlackboardCategory, BlackboardEntry, BlackboardEntryId, BlackboardEntryKind,
-    BoundedScratchpad, DecisionLandmark, KnowledgeImport,
+    BoundedScratchpad, DecisionLandmark, KnowledgeImport, ParsedDecisionLandmark,
 };
 pub use error::{CoreError, Result};
 pub use model::ThreadKind;
@@ -27,4 +27,6 @@ pub use profiles::{
     BadgeTone, IsolationBackend, IsolationConfig, McpServerConfig, McpTransport, MountSpec,
     PodmanProfileConfig, ProfileConfig, ProfilePolicyConfig, ProfileSummary, WorkspaceMountMode,
 };
-pub use sync::{build_context_prompt, ContextCompiler, ContextPayload};
+pub use sync::{
+    build_context_prompt, synthesize_thread_merge_with_diff_stats, ContextCompiler, ContextPayload,
+};

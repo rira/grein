@@ -450,12 +450,16 @@ async fn test_compute_thread_metadata_deduplicates_git_status_per_unique_path() 
                     branch: Some("main".to_string()),
                     dirty_count: 2,
                     is_worktree: false,
+                    added_lines: 0,
+                    deleted_lines: 0,
                 })
             } else if path == self.canonical_sub.as_path() {
                 Some(RepoGitStatus {
                     branch: Some("feat/sub".to_string()),
                     dirty_count: 5,
                     is_worktree: true,
+                    added_lines: 0,
+                    deleted_lines: 0,
                 })
             } else {
                 None

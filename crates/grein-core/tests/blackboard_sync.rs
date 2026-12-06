@@ -443,5 +443,21 @@ fn test_build_acp_system_prompt_append_preserves_decision_landmarks_across_trunc
     );
     assert!(!truncated.contains("Very long legacy trunk turn"));
 
+    // DecisionLandmark with diff stats preserves DECISION_LANDMARK_MARKER and parses cleanly
+    let stats_node = grein_core::synthesize_thread_merge_with_diff_stats(
+        source_tid,
+        "Diff Stats Feature",
+        "Added gated git numstat",
+        Some((28, 5)),
+        Some(old_turn.id),
+    )?;
+    assert!(stats_node.content.contains("(+28 -5)"));
+    let parsed = grein_core::DecisionLandmark::parse(&stats_node.content)
+        .expect("parse landmark with diff stats");
+    assert_eq!(parsed.source_thread_id, source_tid.to_string());
+    assert_eq!(parsed.source_topic, "Diff Stats Feature");
+    assert_eq!(parsed.diff_stats, Some((28, 5)));
+    assert_eq!(parsed.summary, "Added gated git numstat");
+
     Ok(())
 }

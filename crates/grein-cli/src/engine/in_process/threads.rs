@@ -2,10 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use grein_core::blackboard::DecisionLandmark;
 use grein_core::error::CoreError;
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::{EngineStreamEvent, HydratedThread, HydratedTurn, ThreadMeta};
-use grein_core::sync::synthesize_thread_merge;
 use grein_workspace::git_status::RepoGitStatus;
 use tokio::sync::oneshot;
 
@@ -120,34 +120,37 @@ impl EngineRuntime {
                     .count()
             };
 
-            let (git_branch, git_remote, git_dirty) = if thread.kind == ThreadKind::Group {
-                (None, None, 0)
-            } else {
-                let target_path = thread
-                    .cwd
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|c| !c.is_empty())
-                    .or_else(|| {
-                        thread
-                            .workspace_root
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|c| !c.is_empty())
-                    })
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| self.cwd.clone());
-                let git_remote = self.cached_git_remote(&target_path);
-                let git_status = git_cache
-                    .entry(target_path)
-                    .or_insert_with_key(|path| self.git_inspector.inspect_git_status(path))
-                    .as_ref();
-                (
-                    git_status.and_then(|s| s.branch.clone()),
-                    git_remote,
-                    git_status.map_or(0, |s| s.dirty_count),
-                )
-            };
+            let (git_branch, git_remote, git_dirty, git_added, git_deleted) =
+                if thread.kind == ThreadKind::Group {
+                    (None, None, 0, 0, 0)
+                } else {
+                    let target_path = thread
+                        .cwd
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|c| !c.is_empty())
+                        .or_else(|| {
+                            thread
+                                .workspace_root
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|c| !c.is_empty())
+                        })
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| self.cwd.clone());
+                    let git_remote = self.cached_git_remote(&target_path);
+                    let git_status = git_cache
+                        .entry(target_path)
+                        .or_insert_with_key(|path| self.git_inspector.inspect_git_status(path))
+                        .as_ref();
+                    (
+                        git_status.and_then(|s| s.branch.clone()),
+                        git_remote,
+                        git_status.map_or(0, |s| s.dirty_count),
+                        git_status.map_or(0, |s| s.added_lines),
+                        git_status.map_or(0, |s| s.deleted_lines),
+                    )
+                };
 
             meta.push(ThreadMeta {
                 thread_id: thread.id.0.to_string(),
@@ -159,6 +162,8 @@ impl EngineRuntime {
                 git_branch,
                 git_remote,
                 git_dirty,
+                git_added,
+                git_deleted,
                 custom_name: normalize_custom_name(thread.custom_name.as_deref()),
                 agent_provider: thread.agent_provider.clone(),
                 workspace_root: thread.workspace_root.clone(),
@@ -180,6 +185,15 @@ impl EngineRuntime {
         tokio::task::spawn_blocking(move || rt.compute_thread_metadata())
             .await
             .map_err(|e| EngineError::Transport(format!("thread metadata task panicked: {e}")))?
+    }
+
+    pub(super) fn spawn_background_metadata_refresh(self: &Arc<Self>) {
+        let rt = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Ok(meta) = rt.compute_thread_metadata_async().await {
+                rt.emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
+            }
+        });
     }
 
     pub(super) async fn emit_thread_created_with_turns(
@@ -791,19 +805,41 @@ impl InProcessEngine {
                 let _ = reply_rx.await;
             }
         }
+        let source_path = source
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .or_else(|| {
+                source
+                    .workspace_root
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+            })
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.runtime.cwd.clone());
+        let git_inspector = Arc::clone(&self.runtime.git_inspector);
+        let source_git_status =
+            tokio::task::spawn_blocking(move || git_inspector.inspect_git_status(&source_path))
+                .await
+                .ok()
+                .flatten();
+        let git_branch = source_git_status.as_ref().and_then(|s| s.branch.clone());
+        let diff_stats = source_git_status
+            .as_ref()
+            .filter(|s| s.dirty_count > 0 && (s.added_lines > 0 || s.deleted_lines > 0))
+            .map(|s| (s.added_lines, s.deleted_lines));
+
         let fresh_target = self
             .runtime
             .storage
             .get_thread(&target.id)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {target_id_str}")))?;
-        let landmark_node = synthesize_thread_merge(
-            source_tid,
-            &source_title,
-            &resolved_summary,
-            Some(fresh_target.active_leaf_id),
-        )
-        .map_err(storage_err)?;
+        let landmark = DecisionLandmark::new(source_tid, &source_title, &resolved_summary);
+        let landmark_node =
+            landmark.to_conversation_node_with_diff_stats(Some(fresh_target.active_leaf_id), diff_stats);
         self.runtime
             .storage
             .insert_node(&landmark_node)
@@ -835,6 +871,9 @@ impl InProcessEngine {
             thread_id: updated.id.0.to_string(),
             target_thread_id: target_id_str,
             summary: resolved_summary,
+            source_title: Some(source_title),
+            git_branch,
+            diff_stats,
         });
         let meta = self.runtime.compute_thread_metadata_async().await?;
         self.runtime

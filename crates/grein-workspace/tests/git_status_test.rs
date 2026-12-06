@@ -94,6 +94,8 @@ fn linked_worktree_reports_worktree_flag_and_isolated_dirty_count() {
             branch: Some("wt-branch".to_string()),
             dirty_count: 0,
             is_worktree: true,
+            added_lines: 0,
+            deleted_lines: 0,
         }
     );
 
@@ -106,6 +108,8 @@ fn linked_worktree_reports_worktree_flag_and_isolated_dirty_count() {
             branch: Some("wt-branch".to_string()),
             dirty_count: 1,
             is_worktree: true,
+            added_lines: 0,
+            deleted_lines: 0,
         }
     );
 
@@ -171,8 +175,45 @@ fn repo_git_status_supports_serde_roundtrip() {
         branch: Some("feature/test".to_string()),
         dirty_count: 3,
         is_worktree: true,
+        added_lines: 14,
+        deleted_lines: 6,
     };
     let json = serde_json::to_string(&original).expect("serialize RepoGitStatus");
     let decoded: RepoGitStatus = serde_json::from_str(&json).expect("deserialize RepoGitStatus");
     assert_eq!(decoded, original);
+
+    let legacy: RepoGitStatus =
+        serde_json::from_str(r#"{"branch":"main","dirty_count":1,"is_worktree":false}"#)
+            .expect("decode legacy RepoGitStatus");
+    assert_eq!(legacy.added_lines, 0);
+    assert_eq!(legacy.deleted_lines, 0);
+}
+
+#[test]
+fn dirty_tracked_and_staged_unborn_repos_report_numstat_line_counts() {
+    let repo = init_git_repo();
+    let clean = inspect_git_status(repo.path()).expect("clean status");
+    assert_eq!(clean.dirty_count, 0);
+    assert_eq!(clean.added_lines, 0);
+    assert_eq!(clean.deleted_lines, 0);
+
+    // Replace 1 line ("hello\n") with 3 lines + binary file
+    fs::write(repo.path().join("README.md"), "line1\nline2\nline3\n").expect("modify tracked");
+    fs::write(repo.path().join("blob.bin"), [0u8, 159, 146, 150, 0]).expect("write binary");
+    run_git(repo.path(), &["add", "blob.bin"]);
+
+    let dirty = inspect_git_status(repo.path()).expect("dirty status");
+    assert_eq!(dirty.dirty_count, 2);
+    assert_eq!(dirty.added_lines, 3);
+    assert_eq!(dirty.deleted_lines, 1);
+
+    // Unborn HEAD fallback to --cached --numstat
+    let unborn = TempDir::new().expect("unborn dir");
+    run_git(unborn.path(), &["init", "-b", "main"]);
+    fs::write(unborn.path().join("init.txt"), "a\nb\n").expect("write unborn file");
+    run_git(unborn.path(), &["add", "init.txt"]);
+    let unborn_status = inspect_git_status(unborn.path()).expect("unborn dirty status");
+    assert_eq!(unborn_status.dirty_count, 1);
+    assert_eq!(unborn_status.added_lines, 2);
+    assert_eq!(unborn_status.deleted_lines, 0);
 }

@@ -143,6 +143,8 @@ fn build_multi_root_app() -> App {
         is_detached: false,
         is_grein_managed: true,
         dirty_count: 0,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: Vec::new(),
     }];
     app

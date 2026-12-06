@@ -393,7 +393,7 @@ async fn test_engine_client_port_offline_fallbacks_and_metadata_error_forwarding
     )));
     assert!(offline_evs.iter().any(|e| matches!(
         e,
-        TuiEngineEvent::ThreadMerged { thread_id, target_thread_id, summary }
+        TuiEngineEvent::ThreadMerged { thread_id, target_thread_id, summary, .. }
             if thread_id == &forked.id
                 && target_thread_id == &main_id
                 && summary == "Offline decision"

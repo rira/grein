@@ -134,7 +134,7 @@ fn test_composer_multiline_up_down_preserves_desired_column_and_respects_autocom
         is_primary: false,
         is_grein_managed: true,
         dirty_count: 0,
-        attached_thread_ids: Vec::new(),
+        ..Default::default()
     }];
     assert!(ac_app.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
     assert!(ac_app

@@ -365,6 +365,17 @@ pub fn synthesize_thread_merge(
     summary: impl Into<String>,
     parent_node_id: Option<NodeId>,
 ) -> Result<ConversationNode, CoreError> {
+    synthesize_thread_merge_with_diff_stats(thread_id, topic, summary, None, parent_node_id)
+}
+
+/// Thread merge synthesizer with optional git diff stats `(added, deleted)` included in the landmark header.
+pub fn synthesize_thread_merge_with_diff_stats(
+    thread_id: ThreadId,
+    topic: impl Into<String>,
+    summary: impl Into<String>,
+    diff_stats: Option<(usize, usize)>,
+    parent_node_id: Option<NodeId>,
+) -> Result<ConversationNode, CoreError> {
     let landmark = DecisionLandmark::new(thread_id, topic, summary);
-    Ok(landmark.to_conversation_node(parent_node_id))
+    Ok(landmark.to_conversation_node_with_diff_stats(parent_node_id, diff_stats))
 }

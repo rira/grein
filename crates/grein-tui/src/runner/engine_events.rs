@@ -353,6 +353,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             target_thread_id,
             summary,
+            ..
         } => {
             let has_target = !target_thread_id.is_empty() && target_thread_id != thread_id;
             app.thread_meta

@@ -919,6 +919,8 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
         is_detached: false,
         is_grein_managed: true,
         dirty_count: 2,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: vec!["term-1".to_string()],
     });
     term_app.sidebar_view = SidebarView::Worktrees;

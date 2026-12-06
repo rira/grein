@@ -506,6 +506,9 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             thread_id: "t-2".into(),
             target_thread_id: "t-1".into(),
             summary: "done".into(),
+            source_title: Some("feat".into()),
+            git_branch: Some("feat/branch".into()),
+            diff_stats: Some((12, 3)),
         },
         EngineStreamEvent::ThreadMetadataUpdated {
             meta: vec![thread_meta.clone()],
@@ -656,6 +659,8 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         is_detached: false,
         is_grein_managed: false,
         dirty_count: 0,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: vec!["t-1".into()],
     };
     let opts_snap = AgentOptionsSnapshot {

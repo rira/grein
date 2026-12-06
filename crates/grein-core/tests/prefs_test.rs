@@ -1296,6 +1296,7 @@ fn test_chrome_visibility_prefs_defaults_and_serde_partial_json() {
     assert!(defaults.header_show_project);
     assert!(!defaults.header_show_branch);
     assert!(!defaults.header_show_model_mode);
+    assert!(defaults.show_turn_receipts);
 
     let from_empty: ChromeVisibilityPrefs =
         serde_json::from_str("{}").expect("empty object uses field defaults");
@@ -1339,6 +1340,7 @@ fn test_chrome_visibility_keymap_and_bang_shell_store_codecs_and_reopen() {
         header_show_project: false,
         header_show_branch: true,
         header_show_model_mode: true,
+        show_turn_receipts: false,
     };
 
     {

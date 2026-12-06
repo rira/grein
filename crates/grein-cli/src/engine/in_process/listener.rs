@@ -573,6 +573,7 @@ pub(super) fn spawn_session_listener_with_observer(
                                 thread_id: thread_id.clone(),
                                 status: "idle".to_string(),
                             });
+                            runtime.spawn_background_metadata_refresh();
                             solicited_in_flight = false;
                             solicited_error_emitted = false;
                             unsolicited_streaming_emitted = false;

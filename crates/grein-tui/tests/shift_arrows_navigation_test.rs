@@ -377,6 +377,8 @@ fn test_composer_popups_single_line_and_unbound_shift_arrow_guards() {
             is_detached: false,
             is_grein_managed: true,
             dirty_count: 0,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: Vec::new(),
         },
         WorktreeEntry {
@@ -389,6 +391,8 @@ fn test_composer_popups_single_line_and_unbound_shift_arrow_guards() {
             is_detached: false,
             is_grein_managed: true,
             dirty_count: 0,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: Vec::new(),
         },
     ];

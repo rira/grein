@@ -389,6 +389,14 @@ impl KnowledgeImport {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParsedDecisionLandmark {
+    pub source_thread_id: String,
+    pub source_topic: String,
+    pub diff_stats: Option<(usize, usize)>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecisionLandmark {
     pub thread_id: ThreadId,
     pub topic: String,
@@ -408,19 +416,126 @@ impl DecisionLandmark {
         }
     }
 
+    pub fn format_with_diff_stats(&self, diff_stats: Option<(usize, usize)>) -> String {
+        match diff_stats {
+            Some((added, deleted)) => format!(
+                "[Decision Landmark (Thread {} - {}) (+{} -{})]:\n{}",
+                self.thread_id, self.topic, added, deleted, self.summary
+            ),
+            None => format!(
+                "[Decision Landmark (Thread {} - {})]:\n{}",
+                self.thread_id, self.topic, self.summary
+            ),
+        }
+    }
+
     pub fn to_turn_content(&self) -> String {
-        format!(
-            "[Decision Landmark (Thread {} - {})]:\n{}",
-            self.thread_id, self.topic, self.summary
-        )
+        self.format_with_diff_stats(None)
     }
 
     pub fn to_conversation_node(&self, parent_id: Option<NodeId>) -> ConversationNode {
+        self.to_conversation_node_with_diff_stats(parent_id, None)
+    }
+
+    pub fn to_conversation_node_with_diff_stats(
+        &self,
+        parent_id: Option<NodeId>,
+        diff_stats: Option<(usize, usize)>,
+    ) -> ConversationNode {
         ConversationNode::new(
             NodeId::new_v7(),
             parent_id,
             AuthorRole::System,
-            self.to_turn_content(),
+            self.format_with_diff_stats(diff_stats),
         )
+    }
+
+    pub fn parse(content: &str) -> Option<ParsedDecisionLandmark> {
+        let prefix = "[Decision Landmark (Thread ";
+        let rest = content.strip_prefix(prefix)?;
+        let (header, summary) = match rest.split_once("]:\n") {
+            Some((h, s)) => (h, s),
+            None => rest.split_once("]:\r\n")?,
+        };
+        let stripped = header.strip_suffix(')')?;
+        let (inner, diff_stats) = match stripped.rsplit_once(") (+") {
+            Some((before_stats, stats_str)) => match parse_diff_stats_pair(stats_str) {
+                Some(parsed) => (before_stats, Some(parsed)),
+                None => (stripped, None),
+            },
+            None => (stripped, None),
+        };
+        let (source_thread_id, source_topic) = inner.split_once(" - ")?;
+        let source_thread_id = source_thread_id.trim();
+        if source_thread_id.is_empty() || source_topic.is_empty() {
+            return None;
+        }
+        Some(ParsedDecisionLandmark {
+            source_thread_id: source_thread_id.to_string(),
+            source_topic: source_topic.to_string(),
+            diff_stats,
+            summary: summary.to_string(),
+        })
+    }
+}
+
+fn parse_diff_stats_pair(raw: &str) -> Option<(usize, usize)> {
+    let (added_str, deleted_str) = raw.split_once(" -")?;
+    if added_str.is_empty()
+        || deleted_str.is_empty()
+        || !added_str.bytes().all(|b| b.is_ascii_digit())
+        || !deleted_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let added = added_str.parse::<usize>().ok()?;
+    let deleted = deleted_str.parse::<usize>().ok()?;
+    Some((added, deleted))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decision_landmark_parse_handles_legacy_diff_stats_and_edge_cases() {
+        let tid = ThreadId::new_v7();
+        let landmark = DecisionLandmark::new(tid, "Auth Flow", "Switched to JWT\nWith refresh.");
+
+        let legacy = landmark.to_turn_content();
+        let parsed_legacy = DecisionLandmark::parse(&legacy).expect("parse legacy");
+        assert_eq!(parsed_legacy.source_thread_id, tid.to_string());
+        assert_eq!(parsed_legacy.source_topic, "Auth Flow");
+        assert_eq!(parsed_legacy.diff_stats, None);
+        assert_eq!(parsed_legacy.summary, "Switched to JWT\nWith refresh.");
+
+        let with_stats = landmark.format_with_diff_stats(Some((42, 7)));
+        let parsed_stats = DecisionLandmark::parse(&with_stats).expect("parse with stats");
+        assert_eq!(parsed_stats.source_thread_id, tid.to_string());
+        assert_eq!(parsed_stats.source_topic, "Auth Flow");
+        assert_eq!(parsed_stats.diff_stats, Some((42, 7)));
+        assert_eq!(parsed_stats.summary, "Switched to JWT\nWith refresh.");
+
+        let topic_parens = DecisionLandmark::new(tid, "Auth (OAuth2) - v2", "Done");
+        let parsed_parens =
+            DecisionLandmark::parse(&topic_parens.format_with_diff_stats(Some((3, 0))))
+                .expect("parse topic with parens");
+        assert_eq!(parsed_parens.source_topic, "Auth (OAuth2) - v2");
+        assert_eq!(parsed_parens.diff_stats, Some((3, 0)));
+
+        let parsed_parens_no_stats =
+            DecisionLandmark::parse(&topic_parens.to_turn_content()).expect("parse parens no stats");
+        assert_eq!(parsed_parens_no_stats.source_topic, "Auth (OAuth2) - v2");
+        assert_eq!(parsed_parens_no_stats.diff_stats, None);
+
+        assert_eq!(DecisionLandmark::parse("plain text"), None);
+        assert_eq!(
+            DecisionLandmark::parse("[Decision Landmark (Thread  - Topic)]:\nbody"),
+            None
+        );
+        assert_eq!(
+            DecisionLandmark::parse("[Decision Landmark (Thread t-1 - )]:\nbody"),
+            None
+        );
     }
 }

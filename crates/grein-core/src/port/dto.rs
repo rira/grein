@@ -182,6 +182,10 @@ pub struct ThreadMeta {
     #[serde(default)]
     pub git_dirty: usize,
     #[serde(default)]
+    pub git_added: usize,
+    #[serde(default)]
+    pub git_deleted: usize,
+    #[serde(default)]
     pub custom_name: Option<String>,
     #[serde(default)]
     pub agent_provider: Option<String>,
@@ -205,7 +209,7 @@ pub struct ServerInfo {
     pub started_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct WorktreeEntry {
     pub repo_root: String,
     pub repo_name: String,
@@ -216,6 +220,10 @@ pub struct WorktreeEntry {
     pub is_detached: bool,
     pub is_grein_managed: bool,
     pub dirty_count: usize,
+    #[serde(default)]
+    pub added_lines: usize,
+    #[serde(default)]
+    pub deleted_lines: usize,
     pub attached_thread_ids: Vec<String>,
 }
 
@@ -596,6 +604,12 @@ pub enum EngineStreamEvent {
         thread_id: String,
         target_thread_id: String,
         summary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git_branch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff_stats: Option<(usize, usize)>,
     },
     ThreadMetadataUpdated {
         meta: Vec<ThreadMeta>,
@@ -735,5 +749,54 @@ mod tests {
         assert_eq!(decoded, snap);
         assert_eq!(decoded.cells.len(), 24);
         assert!(decoded.cells.iter().all(|row| row.len() == 80));
+    }
+
+    #[test]
+    fn v0120_diff_stats_and_thread_merged_serde_backwards_compat() {
+        let legacy_meta: ThreadMeta = serde_json::from_str(
+            r#"{"thread_id":"t-1","parent_thread_id":null,"inherited_turn_count":0}"#,
+        )
+        .expect("decode legacy ThreadMeta");
+        assert_eq!(legacy_meta.git_added, 0);
+        assert_eq!(legacy_meta.git_deleted, 0);
+
+        let legacy_wt: WorktreeEntry = serde_json::from_str(
+            r#"{"repo_root":"/r","repo_name":"r","path":"/r","branch":"main","head_short":null,"is_primary":true,"is_detached":false,"is_grein_managed":false,"dirty_count":1,"attached_thread_ids":[]}"#,
+        )
+        .expect("decode legacy WorktreeEntry");
+        assert_eq!(legacy_wt.added_lines, 0);
+        assert_eq!(legacy_wt.deleted_lines, 0);
+
+        let legacy_merged: EngineStreamEvent = serde_json::from_str(
+            r#"{"ThreadMerged":{"thread_id":"t-2","target_thread_id":"t-1","summary":"done"}}"#,
+        )
+        .expect("decode legacy ThreadMerged");
+        assert_eq!(
+            legacy_merged,
+            EngineStreamEvent::ThreadMerged {
+                thread_id: "t-2".to_string(),
+                target_thread_id: "t-1".to_string(),
+                summary: "done".to_string(),
+                source_title: None,
+                git_branch: None,
+                diff_stats: None,
+            }
+        );
+        let legacy_merged_json = serde_json::to_string(&legacy_merged).expect("encode");
+        assert!(!legacy_merged_json.contains("source_title"));
+        assert!(!legacy_merged_json.contains("git_branch"));
+        assert!(!legacy_merged_json.contains("diff_stats"));
+
+        let enriched = EngineStreamEvent::ThreadMerged {
+            thread_id: "t-2".to_string(),
+            target_thread_id: "t-1".to_string(),
+            summary: "done".to_string(),
+            source_title: Some("feat-auth".to_string()),
+            git_branch: Some("feat/auth".to_string()),
+            diff_stats: Some((15, 3)),
+        };
+        let encoded = serde_json::to_string(&enriched).expect("encode enriched");
+        let decoded: EngineStreamEvent = serde_json::from_str(&encoded).expect("decode enriched");
+        assert_eq!(decoded, enriched);
     }
 }

@@ -75,6 +75,8 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
             is_detached: false,
             is_grein_managed: false,
             dirty_count: 0,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: vec!["t-main".to_string()],
         },
         WorktreeEntry {
@@ -87,6 +89,8 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
             is_detached: false,
             is_grein_managed: true,
             dirty_count: 3,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: vec!["t-auth".to_string(), "t-term".to_string()],
         },
         WorktreeEntry {
@@ -99,6 +103,8 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
             is_detached: true,
             is_grein_managed: true,
             dirty_count: 0,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: Vec::new(),
         },
         WorktreeEntry {
@@ -111,6 +117,8 @@ fn sample_worktrees() -> Vec<WorktreeEntry> {
             is_detached: false,
             is_grein_managed: false,
             dirty_count: 1,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: Vec::new(),
         },
     ]
@@ -860,6 +868,8 @@ impl TuiEnginePort for MockWorktreeEngine {
             is_detached: false,
             is_grein_managed: true,
             dirty_count: 0,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: vec![thread_id.to_string()],
         });
         if let Some(m) = g.meta.iter_mut().find(|m| m.thread_id == thread_id) {

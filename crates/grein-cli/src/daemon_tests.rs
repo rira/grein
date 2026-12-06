@@ -180,7 +180,7 @@ async fn test_daemon_socket_rpc_methods_and_live_event_subscription() {
     )));
     assert!(post_events.iter().any(|e| matches!(
         e,
-        TuiEngineEvent::ThreadMerged { thread_id, target_thread_id, summary }
+        TuiEngineEvent::ThreadMerged { thread_id, target_thread_id, summary, .. }
             if thread_id == &forked2.thread_id
                 && target_thread_id == &main.thread_id
                 && summary == "Decided over JSON-RPC"

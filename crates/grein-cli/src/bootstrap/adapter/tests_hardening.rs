@@ -271,6 +271,8 @@ impl WorktreeUseCasePort for MockPortEngine {
             is_detached: false,
             is_grein_managed: true,
             dirty_count: 0,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: vec!["t-fork".into()],
         }])
     }
@@ -326,6 +328,7 @@ async fn test_fork_thread_uuid_vs_title_heuristic_and_non_live_events() {
         profile_badge: None,
         profile_badge_tone: None,
         profile_prompt_on_enter: false,
+        ..ThreadMeta::default()
     }];
     let port = EngineClientPort::new(engine);
 
@@ -500,6 +503,7 @@ async fn test_non_live_fallbacks_and_merge_truncation_and_target_resolution() {
         profile_badge: None,
         profile_badge_tone: None,
         profile_prompt_on_enter: false,
+        ..ThreadMeta::default()
     }];
     let port = EngineClientPort::new(engine);
 
@@ -586,6 +590,7 @@ async fn test_non_live_fallbacks_and_merge_truncation_and_target_resolution() {
                 thread_id,
                 target_thread_id,
                 summary,
+                ..
             } => Some((thread_id.as_str(), target_thread_id.as_str(), summary.as_str())),
             _ => None,
         })

@@ -111,6 +111,8 @@ fn mf1_commands_group_guards_and_completion_sync() {
         is_detached: false,
         is_grein_managed: true,
         dirty_count: 0,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: Vec::new(),
     }];
 
@@ -454,6 +456,8 @@ fn mf6_worktree_n_on_active_group_does_not_switch_focus_to_composer_prematurely(
         is_detached: false,
         is_grein_managed: true,
         dirty_count: 0,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: Vec::new(),
     }];
     app.switch_thread("g1");

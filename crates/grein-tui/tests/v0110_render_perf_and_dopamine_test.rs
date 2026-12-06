@@ -270,6 +270,8 @@ fn dynamic_sidebar_width_matches_borrowed_worktree_calculation() {
         is_primary: true,
         is_grein_managed: true,
         dirty_count: 2,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: vec!["t-1".to_string()],
     }];
     app.sidebar_view = SidebarView::Grein;

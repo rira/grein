@@ -115,6 +115,8 @@ fn build_diet_app() -> App {
         is_detached: false,
         is_grein_managed: true,
         dirty_count: 0,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: Vec::new(),
     }];
     app.set_agent_providers(vec![

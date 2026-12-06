@@ -19,6 +19,8 @@ pub struct DiscoveredWorktree {
     pub is_detached: bool,
     pub is_grein_managed: bool,
     pub dirty_count: usize,
+    pub added_lines: usize,
+    pub deleted_lines: usize,
 }
 
 #[derive(Default)]
@@ -150,9 +152,9 @@ pub fn list_repo_worktrees_with_base(
         let is_grein_managed = !is_primary
             && canonical_path != grein_worktrees_dir
             && canonical_path.starts_with(&grein_worktrees_dir);
-        let dirty_count = inspect_git_status(&entry_path)
-            .map(|status| status.dirty_count)
-            .unwrap_or(0);
+        let (dirty_count, added_lines, deleted_lines) = inspect_git_status(&entry_path)
+            .map(|status| (status.dirty_count, status.added_lines, status.deleted_lines))
+            .unwrap_or((0, 0, 0));
 
         worktrees.push(DiscoveredWorktree {
             repo_root: repo_root.clone(),
@@ -164,6 +166,8 @@ pub fn list_repo_worktrees_with_base(
             is_detached: block.is_detached,
             is_grein_managed,
             dirty_count,
+            added_lines,
+            deleted_lines,
         });
     }
 

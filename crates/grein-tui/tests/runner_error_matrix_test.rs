@@ -207,6 +207,9 @@ impl TuiEnginePort for FailingMockEngine {
                     thread_id: source_id.to_string(),
                     target_thread_id: target_id.to_string(),
                     summary: summary.unwrap_or_default().to_string(),
+                    source_title: None,
+                    git_branch: None,
+                    diff_stats: None,
                 });
             }
         }
@@ -758,6 +761,8 @@ async fn test_send_turn_shell_fork_and_create_root_failures_recover_cleanly() {
             is_detached: false,
             is_grein_managed: true,
             dirty_count: 0,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: Vec::new(),
         });
     }
@@ -1265,6 +1270,8 @@ async fn test_worktree_dispatch_failures_and_list_recovery() {
         is_detached: false,
         is_grein_managed: true,
         dirty_count: 1,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: Vec::new(),
     };
 
@@ -1852,6 +1859,9 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             thread_id: "t-1".to_string(),
             target_thread_id: String::new(),
             summary: "ignored".to_string(),
+            source_title: None,
+            git_branch: None,
+            diff_stats: None,
         },
     );
     assert!(merge_app.thread_meta.get("t-1").is_some_and(|m| m.merged));
@@ -1867,6 +1877,9 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             thread_id: "t-2".to_string(),
             target_thread_id: "t-2".to_string(),
             summary: "self".to_string(),
+            source_title: None,
+            git_branch: None,
+            diff_stats: None,
         },
     );
     assert!(merge_app.thread_meta.get("t-2").is_some_and(|m| m.merged));

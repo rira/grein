@@ -564,21 +564,29 @@ where
                 .map(|explicit| truncate_chars_with_ellipsis(explicit, 400))
                 .unwrap_or_default();
             let meta_opt = self.fetch_and_emit_thread_metadata().await;
+            let source_meta = meta_opt
+                .as_ref()
+                .and_then(|meta| meta.iter().find(|m| m.thread_id == merged.thread_id));
             let resolved_target = target_opt
                 .filter(|t| *t != merged.thread_id)
                 .map(str::to_string)
-                .or_else(|| {
-                    meta_opt.and_then(|meta| {
-                        meta.into_iter()
-                            .find(|m| m.thread_id == merged.thread_id)
-                            .and_then(|m| m.parent_thread_id)
-                    })
-                })
+                .or_else(|| source_meta.and_then(|m| m.parent_thread_id.clone()))
                 .unwrap_or_default();
+            let source_title = merged
+                .custom_name
+                .clone()
+                .or_else(|| (!merged.title.trim().is_empty()).then_some(merged.title.clone()));
+            let git_branch = source_meta.and_then(|m| m.git_branch.clone());
+            let diff_stats = source_meta
+                .filter(|m| m.git_dirty > 0 && (m.git_added > 0 || m.git_deleted > 0))
+                .map(|m| (m.git_added, m.git_deleted));
             self.emit(TuiEngineEvent::ThreadMerged {
                 thread_id: merged.thread_id,
                 target_thread_id: resolved_target,
                 summary: resolved_summary,
+                source_title,
+                git_branch,
+                diff_stats,
             });
         }
         Ok(())

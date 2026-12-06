@@ -619,6 +619,7 @@ impl InProcessEngine {
             stderr: result.stderr.clone(),
             exit_code: result.exit_code,
         });
+        self.runtime.spawn_background_metadata_refresh();
         Ok(result)
     }
 }

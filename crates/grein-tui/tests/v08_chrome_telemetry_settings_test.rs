@@ -298,6 +298,7 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
         header_show_project: true,
         header_show_branch: false,
         header_show_model_mode: false,
+        ..ChromeVisibilityPrefs::default()
     };
     let hidden_all = render_screen(&mut app, 160, 26);
     let hidden_line = hidden_all.lines().last().unwrap();

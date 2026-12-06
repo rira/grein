@@ -680,6 +680,8 @@ fn worktree_diff_pane_disables_list_hanging_indent_and_spacing() {
         is_detached: false,
         is_grein_managed: true,
         dirty_count: 1,
+        added_lines: 0,
+        deleted_lines: 0,
         attached_thread_ids: Vec::new(),
     }];
     app.worktree_selected_idx = 1;

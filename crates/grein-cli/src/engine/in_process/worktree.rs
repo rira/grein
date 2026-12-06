@@ -240,6 +240,8 @@ impl InProcessEngine {
                     is_detached: wt.is_detached,
                     is_grein_managed: wt.is_grein_managed,
                     dirty_count: wt.dirty_count,
+                    added_lines: wt.added_lines,
+                    deleted_lines: wt.deleted_lines,
                     attached_thread_ids,
                 })
                 .collect()
@@ -658,6 +660,8 @@ mod tests {
                 is_detached: false,
                 is_grein_managed: false,
                 dirty_count: 0,
+                added_lines: 0,
+                deleted_lines: 0,
             },
             DiscoveredWorktree {
                 repo_root: PathBuf::from("/plain"),
@@ -669,6 +673,8 @@ mod tests {
                 is_detached: false,
                 is_grein_managed: true,
                 dirty_count: 0,
+                added_lines: 0,
+                deleted_lines: 0,
             },
         ];
 

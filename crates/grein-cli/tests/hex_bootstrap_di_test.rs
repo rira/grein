@@ -1260,6 +1260,8 @@ impl WorkspaceIsolationPort for StubWorkspaceIsolator {
             is_detached: false,
             is_grein_managed: false,
             dirty_count: 1,
+            added_lines: 0,
+            deleted_lines: 0,
         }];
         if let Some(wt) = self.worktree_dir.clone() {
             out.push(DiscoveredWorktree {
@@ -1272,6 +1274,8 @@ impl WorkspaceIsolationPort for StubWorkspaceIsolator {
                 is_detached: false,
                 is_grein_managed: true,
                 dirty_count: 0,
+                added_lines: 0,
+                deleted_lines: 0,
             });
         }
         out
@@ -1328,6 +1332,8 @@ impl GitInspectorPort for StubGitInspector {
             branch: (!self.branch.is_empty()).then(|| self.branch.clone()),
             dirty_count,
             is_worktree: false,
+            added_lines: 0,
+            deleted_lines: 0,
         })
     }
 

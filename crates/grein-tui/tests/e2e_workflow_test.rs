@@ -322,6 +322,9 @@ impl TuiEnginePort for MockLiveEngine {
                 thread_id: source_id.to_string(),
                 target_thread_id: target_id.to_string(),
                 summary: summary.unwrap_or("merged summary").to_string(),
+                source_title: None,
+                git_branch: None,
+                diff_stats: None,
             });
         }
         Ok(())

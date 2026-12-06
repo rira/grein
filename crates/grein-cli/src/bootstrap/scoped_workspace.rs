@@ -300,6 +300,8 @@ impl WorkspaceIsolationPort for ScopedWorkspaceIsolator {
                 is_detached: false,
                 is_grein_managed: false,
                 dirty_count: 0,
+                added_lines: 0,
+                deleted_lines: 0,
             });
             let shadow_base = self.shadow_dir_for(&repo_root);
             if let Ok(read_dir) = fs::read_dir(&shadow_base) {
@@ -323,6 +325,8 @@ impl WorkspaceIsolationPort for ScopedWorkspaceIsolator {
                         is_detached: false,
                         is_grein_managed: true,
                         dirty_count,
+                        added_lines: 0,
+                        deleted_lines: 0,
                     });
                 }
             }

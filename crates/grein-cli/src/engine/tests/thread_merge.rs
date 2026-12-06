@@ -345,7 +345,7 @@ done
     }
     assert!(evs.iter().any(|e| matches!(
         e,
-        TuiEngineEvent::ThreadMerged { thread_id, target_thread_id, summary }
+        TuiEngineEvent::ThreadMerged { thread_id, target_thread_id, summary, .. }
             if thread_id == &branch_a.thread_id
                 && target_thread_id == &main.thread_id
                 && summary.contains("SQLite WAL mode")

@@ -587,6 +587,8 @@ fn test_worktree_diff_selection_and_worktree_row_click() {
             is_detached: false,
             is_grein_managed: false,
             dirty_count: 0,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: vec!["t1".to_string()],
         },
         WorktreeEntry {
@@ -599,6 +601,8 @@ fn test_worktree_diff_selection_and_worktree_row_click() {
             is_detached: false,
             is_grein_managed: true,
             dirty_count: 1,
+            added_lines: 0,
+            deleted_lines: 0,
             attached_thread_ids: vec![],
         },
     ];

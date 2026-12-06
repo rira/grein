@@ -488,6 +488,9 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
             thread_id: "b1".to_string(),
             target_thread_id: "r1".to_string(),
             summary: "verified auth".to_string(),
+            source_title: None,
+            git_branch: None,
+            diff_stats: None,
         },
     );
     apply_engine_event(
