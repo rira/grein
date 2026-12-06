@@ -39,13 +39,13 @@ impl App {
             };
         if let Some(term_id) = self.find_existing_terminal_for(&target_id) {
             if term_id != self.active_thread_id {
-                self.switch_thread(&term_id);
+                let _ = self.request_activate_thread(&term_id, true);
             } else {
                 self.maybe_request_pty_snapshot(&term_id);
                 self.maybe_queue_terminal_resize();
+                self.focused_pane = FocusedPane::Terminal;
+                self.sync_focus_out();
             }
-            self.focused_pane = FocusedPane::Terminal;
-            self.sync_focus_out();
         } else {
             self.dispatch_create_terminal(Some(target_id), None);
             self.sync_focus_out();
@@ -484,7 +484,8 @@ impl App {
         }
         let next_pos = step_wrapped(active_pos - root_start, subtree.len(), forward);
         let target_id = self.threads[subtree[next_pos].index].id.clone();
-        self.switch_thread(target_id);
+        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let _ = self.request_activate_thread(&target_id, enter_write);
     }
 
     pub fn switch_root(&mut self, forward: bool) {

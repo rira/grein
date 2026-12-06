@@ -483,6 +483,9 @@ fn test_composer_command_parsing_and_root_join_guard() {
     app.input_buffer = "/:quit".to_string();
     app.cursor_position = app.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!app.should_quit());
+    assert!(app.pending_quit_confirm.is_some());
+    app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert!(app.should_quit());
 }
 

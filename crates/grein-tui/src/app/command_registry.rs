@@ -163,7 +163,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "term",
-        aliases: &["terminal"],
+        aliases: &["terminal", "zsh", "sh", "shell", "bash"],
         category: "Threads",
         arg_hint: "[--root] [path]",
         description: "Spawn terminal shell [path]",
@@ -259,7 +259,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "help",
-        aliases: &[],
+        aliases: &["?"],
         category: "Help",
         arg_hint: "",
         description: "Open keybindings help",
@@ -456,7 +456,7 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
                 out.push("--server".to_string());
             }
         }
-        "term" | "terminal" => {
+        "term" | "terminal" | "zsh" | "sh" | "shell" | "bash" => {
             if prior.is_empty() {
                 out.push("--root".to_string());
             }

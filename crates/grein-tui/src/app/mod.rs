@@ -13,6 +13,8 @@ mod profiles;
 mod settings_modal;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_v0102;
 mod threads;
 mod transcript_ops;
 mod types;
@@ -41,8 +43,8 @@ pub use threads::{
 pub(crate) use transcript_ops::CopyMode;
 pub use profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
 pub use types::{
-    ActiveToolActivity, AgentPickerModal, AnchorItem, App, AppAction, AppConfig, AppEvent,
-    AppState, ConfigPickerModal, FocusDirection, FocusPane, FocusedPane, PaneFocus,
+    ActiveModal, ActiveToolActivity, AgentPickerModal, AnchorItem, App, AppAction, AppConfig,
+    AppEvent, AppState, ConfigPickerModal, FocusDirection, FocusPane, FocusedPane, PaneFocus,
     PendingPermission, PendingQuitConfirm, PendingThreadDelete, PendingWorktreeDelete,
     RenamePromptState, SidebarLayoutConfig, SidebarMode, SidebarView, ThreadDisplayParts,
     ThreadItem, TreeAction, TuiError, TuiExitReason, TuiServices, WorktreeAutocompleteItem,
@@ -94,18 +96,66 @@ impl App {
         }
     }
 
+    pub fn top_modal(&self) -> Option<ActiveModal> {
+        if self.pending_permission.is_some() {
+            Some(ActiveModal::Permission)
+        } else if self.pending_profile_enter.is_some() {
+            Some(ActiveModal::ProfileEnterConfirm)
+        } else if self.pending_worktree_delete.is_some() {
+            Some(ActiveModal::WorktreeDelete)
+        } else if self.pending_thread_delete.is_some() {
+            Some(ActiveModal::ThreadDelete)
+        } else if self.pending_quit_confirm.is_some() {
+            Some(ActiveModal::QuitConfirm)
+        } else if self.palette_active {
+            Some(ActiveModal::Palette)
+        } else if self.theme_picker.is_some() {
+            Some(ActiveModal::Settings)
+        } else if self.agent_picker.is_some() {
+            Some(ActiveModal::AgentPicker)
+        } else if self.profile_picker.is_some() {
+            Some(ActiveModal::ProfilePicker)
+        } else if self.config_picker.is_some() {
+            Some(ActiveModal::ConfigPicker)
+        } else if self.show_help_modal {
+            Some(ActiveModal::Help)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn has_active_modal(&self) -> bool {
-        self.pending_permission.is_some()
-            || self.pending_profile_enter.is_some()
-            || self.pending_worktree_delete.is_some()
-            || self.pending_thread_delete.is_some()
-            || self.pending_quit_confirm.is_some()
-            || self.palette_active
-            || self.theme_picker.is_some()
-            || self.agent_picker.is_some()
-            || self.profile_picker.is_some()
-            || self.config_picker.is_some()
-            || self.show_help_modal
+        self.top_modal().is_some()
+    }
+
+    pub(crate) fn clear_pane_selection_dragging(&mut self) {
+        if let Some(ref mut sel) = self.pane_selection {
+            sel.dragging = false;
+        }
+    }
+
+    pub(crate) fn prepare_for_modal(&mut self) {
+        self.clear_pane_selection_dragging();
+        self.pending_g_prefix = false;
+        self.rename_prompt = None;
+        self.worktree_filter_active = false;
+        self.palette_active = false;
+        self.palette_input.clear();
+        self.palette_cursor = 0;
+        self.palette_match_idx = 0;
+        self.close_settings_modal_reverting();
+        self.agent_picker = None;
+        self.profile_picker = None;
+        self.config_picker = None;
+        self.show_help_modal = false;
+        self.help_scroll_offset = 0;
+        self.help_filter_active = false;
+        self.help_filter_query.clear();
+    }
+
+    pub(crate) fn open_help_modal(&mut self) {
+        self.prepare_for_modal();
+        self.show_help_modal = true;
     }
 
     pub fn is_running(&self) -> bool {
@@ -178,6 +228,7 @@ impl App {
             .filter(|s| matches!(s.as_str(), "streaming" | "executing" | "thinking"))
             .count();
         if active_terminals > 0 || busy_agents > 0 {
+            self.clear_pane_selection_dragging();
             self.pending_quit_confirm = Some(PendingQuitConfirm {
                 active_terminals,
                 busy_agents,

@@ -135,7 +135,7 @@ impl App {
         };
         if !self.attached_to_daemon {
             self.status_notice = Some(
-                "Reload requires the background server (standalone agents/shells would terminate)"
+                "Reload requires the background server (sandbox agents/shells would terminate)"
                     .to_string(),
             );
             return;
@@ -150,15 +150,20 @@ impl App {
                 title,
                 cwd,
                 profile_id: Some(profile),
-            }) => {
-                self.status_notice = None;
-                self.pending_actions
-                    .push_back(AppAction::CreateRootWithProfile {
-                        title,
-                        cwd,
-                        profile_id: Some(profile),
-                    });
-            }
+            }) => match self.validate_profile_arg(&profile) {
+                Ok(valid_profile) => {
+                    self.status_notice = None;
+                    self.pending_actions
+                        .push_back(AppAction::CreateRootWithProfile {
+                            title,
+                            cwd,
+                            profile_id: Some(valid_profile),
+                        });
+                }
+                Err(msg) => {
+                    self.status_notice = Some(msg);
+                }
+            },
             Ok(ParsedNewRootArgs {
                 title,
                 cwd,
@@ -277,7 +282,7 @@ mod tests {
         assert_eq!(standalone.exit_reason, TuiExitReason::Quit);
         assert_eq!(
             standalone.status_notice.as_deref(),
-            Some("Reload requires the background server (standalone agents/shells would terminate)")
+            Some("Reload requires the background server (sandbox agents/shells would terminate)")
         );
 
         let services = TuiServices::default().with_attached_to_daemon(true);
@@ -334,6 +339,18 @@ mod tests {
                 title: Some("Feature Brainstorm".to_string()),
                 cwd: None,
             })
+        );
+
+        app.set_profiles(vec![crate::engine_port::ProfileSummary {
+            name: "default".to_string(),
+            is_default: true,
+            ..Default::default()
+        }]);
+        app.execute_slash_command("/new --profile bogus", false);
+        assert!(app.pending_actions.is_empty());
+        assert_eq!(
+            app.status_notice.as_deref(),
+            Some("Unknown profile 'bogus'")
         );
     }
 }

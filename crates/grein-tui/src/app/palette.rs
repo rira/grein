@@ -7,8 +7,8 @@ use crate::render::fuzzy_match_positions;
 use crate::search::clamp_char_boundary;
 
 use super::command_registry::{resolve_arg_candidates, COMMAND_SPECS};
-use super::editing::{is_altgr_char, prev_word_boundary};
-use super::types::{App, FocusedPane};
+use super::editing::{is_altgr_char, is_paste_key, prev_word_boundary};
+use super::types::App;
 
 pub fn palette_command_specs() -> &'static [(&'static str, &'static str)] {
     super::command_registry::palette_command_specs()
@@ -78,10 +78,8 @@ fn score_command_match(
 
 impl App {
     pub fn open_command_palette(&mut self, initial: &str) {
+        self.prepare_for_modal();
         self.status_notice = None;
-        self.pending_g_prefix = false;
-        self.rename_prompt = None;
-        self.worktree_filter_active = false;
         self.palette_active = true;
         self.palette_input = initial.to_string();
         self.palette_cursor = self.palette_input.len();
@@ -286,7 +284,7 @@ impl App {
             }
             (KeyCode::Enter, false, false) => {
                 let raw = std::mem::take(&mut self.palette_input);
-                let from_palette = self.focused_pane == FocusedPane::Tree;
+                let from_palette = true;
                 let match_idx = self.palette_match_idx;
                 self.palette_active = false;
                 self.palette_cursor = 0;
@@ -300,7 +298,7 @@ impl App {
                         trimmed.to_string()
                     };
                     self.execute_palette_command(&cmd_to_run, from_palette);
-                } else if match_idx > 0 && !entries.is_empty() {
+                } else if !entries.is_empty() {
                     let cmd_to_run = entries[match_idx.min(entries.len() - 1)].name.clone();
                     self.execute_palette_command(&cmd_to_run, from_palette);
                 }
@@ -398,7 +396,7 @@ impl App {
                 self.palette_cursor = pos;
                 self.palette_match_idx = 0;
             }
-            (KeyCode::Char('v' | 'V'), true, false) => {
+            _ if is_paste_key(key) => {
                 self.paste_from_clipboard();
             }
             (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {

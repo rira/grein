@@ -202,6 +202,21 @@ pub enum FocusDirection {
     Backward,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActiveModal {
+    Permission,
+    ProfileEnterConfirm,
+    WorktreeDelete,
+    ThreadDelete,
+    QuitConfirm,
+    Palette,
+    Settings,
+    AgentPicker,
+    ProfilePicker,
+    ConfigPicker,
+    Help,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActiveToolActivity {
     pub tool_call_id: Option<String>,

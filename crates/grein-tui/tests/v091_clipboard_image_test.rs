@@ -272,7 +272,8 @@ fn macos_osascript_jxa_script_fixes_broken_nsdictionary_and_supports_nsimage_and
     assert!(script.contains("NSBitmapImageFileTypePNG"));
     assert!(script.contains("file-url"));
     assert!(script.contains("NSPasteboardTypeFileURL"));
-    assert!(script.contains("TIFFRepresentation()"));
+    assert!(script.contains("img.TIFFRepresentation"));
+    assert!(!script.contains("TIFFRepresentation()"));
     assert!(!script.contains("$()"), "broken $() must not appear in JXA script");
 }
 

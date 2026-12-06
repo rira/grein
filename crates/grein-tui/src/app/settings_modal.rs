@@ -6,7 +6,7 @@ use crate::theme::{
     ThemePreset,
 };
 
-use super::editing::is_altgr_char;
+use super::editing::{is_altgr_char, is_paste_key};
 use super::types::{App, AppAction, SidebarMode};
 
 type ChromeToggleRow = (
@@ -139,10 +139,9 @@ pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
 
 impl App {
     pub fn open_theme_picker_on_tab(&mut self, tab: SettingsModalTab) {
+        self.prepare_for_modal();
         let mut modal = ThemePickerModal::new(self.theme_preset, self.theme_overrides.clone());
         modal.active_tab = tab;
-        self.palette_active = false;
-        self.rename_prompt = None;
         self.settings_modal_hit_map = None;
         self.theme_picker = Some(modal);
     }
@@ -592,7 +591,7 @@ impl App {
                         picker.color_error = None;
                     }
                 }
-                (KeyCode::Char('v' | 'V'), true, false) => {
+                _ if is_paste_key(key) => {
                     self.paste_from_clipboard();
                 }
                 (KeyCode::Char(ch), _, _) if is_altgr_char(ch, ctrl, alt) => {

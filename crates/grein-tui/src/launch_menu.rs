@@ -156,7 +156,9 @@ impl LaunchMenuState {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> LaunchMenuAction {
-        if key.kind == KeyEventKind::Release {
+        if key.kind == KeyEventKind::Release
+            || key.modifiers.intersects(crate::keymap::UNSUPPORTED_KEY_MODIFIERS)
+        {
             return LaunchMenuAction::Continue;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -196,16 +198,16 @@ impl LaunchMenuState {
                 self.focus_row = (self.focus_row + 1) % self.row_count().max(1);
                 LaunchMenuAction::Continue
             }
-            (KeyCode::BackTab, _) if no_ctrl_alt => {
+            (KeyCode::BackTab, _) | (KeyCode::Tab, true) if no_ctrl_alt => {
                 let count = self.row_count().max(1);
                 self.focus_row = (self.focus_row + count - 1) % count;
                 LaunchMenuAction::Continue
             }
-            (KeyCode::Left, false) if no_ctrl_alt => {
+            (KeyCode::Left, false) | (KeyCode::Char('h' | 'H'), _) if no_ctrl_alt => {
                 self.apply_horizontal(-1);
                 LaunchMenuAction::Continue
             }
-            (KeyCode::Right, false) if no_ctrl_alt => {
+            (KeyCode::Right, false) | (KeyCode::Char('l' | 'L'), _) if no_ctrl_alt => {
                 self.apply_horizontal(1);
                 LaunchMenuAction::Continue
             }
@@ -225,13 +227,14 @@ impl LaunchMenuState {
             LaunchMenuSection::StartPane => {
                 self.start_in_agent = dir > 0;
             }
-            LaunchMenuSection::Profile(_) => {
+            LaunchMenuSection::Profile(idx) => {
                 let len = self.profiles.len();
                 if len > 0 {
+                    let base = idx.min(len - 1);
                     self.selected_profile_idx = if dir < 0 {
-                        (self.selected_profile_idx + len - 1) % len
+                        (base + len - 1) % len
                     } else {
-                        (self.selected_profile_idx + 1) % len
+                        (base + 1) % len
                     };
                     self.focus_row = 2 + self.selected_profile_idx;
                 }
@@ -296,8 +299,22 @@ fn render_toggle_row(
     } else {
         Span::raw("  ")
     };
+    let compact = width < 54;
+    let label_text = if compact {
+        match label {
+            "Launch Mode" => "Mode: ",
+            "Start Pane" => "Pane: ",
+            _ => label,
+        }
+    } else {
+        label
+    };
     let label_span = Span::styled(
-        format!("{label:<13} "),
+        if compact {
+            label_text.to_string()
+        } else {
+            format!("{label:<13} ")
+        },
         if focused {
             Style::default()
                 .fg(theme.selection_fg)
@@ -307,10 +324,17 @@ fn render_toggle_row(
             Style::default().fg(theme.muted)
         },
     );
-    let left_span = Span::styled(format!("{left_marker} {left_label:<21}"), left_style);
+    let left_span = if compact {
+        Span::styled(format!("{left_marker} {left_label}"), left_style)
+    } else {
+        Span::styled(format!("{left_marker} {left_label:<21}"), left_style)
+    };
     let right_span = Span::styled(format!(" {right_marker} {right_label}"), right_style);
 
-    let used = 2 + 14 + left_span.content.chars().count() + right_span.content.chars().count();
+    let used = 2
+        + label_span.content.chars().count()
+        + left_span.content.chars().count()
+        + right_span.content.chars().count();
     let pad = (width as usize).saturating_sub(used);
 
     Line::from(vec![
@@ -430,6 +454,13 @@ pub fn render_launch_menu(
         return;
     }
 
+    if theme.bg != Color::Reset {
+        f.render_widget(
+            ratatui::widgets::Block::default().style(Style::default().bg(theme.bg)),
+            area,
+        );
+    }
+
     let focused_profile = match state.focused_section() {
         LaunchMenuSection::Profile(idx) => state.profiles.get(idx),
         _ => state.selected_profile(),
@@ -439,7 +470,11 @@ pub fn render_launch_menu(
         .map(str::trim)
         .filter(|d| !d.is_empty());
 
-    let popup_width = area.width.saturating_sub(4).clamp(42, 82).min(area.width);
+    let popup_width = if area.width < 54 {
+        area.width.saturating_sub(2).max(area.width.min(42)).min(area.width)
+    } else {
+        area.width.saturating_sub(4).clamp(42, 82).min(area.width)
+    };
     let desired_inner = 2 + 1 + state.profiles.len().max(1) + usize::from(active_desc.is_some()) + 2;
     let popup_height = (desired_inner as u16 + 2)
         .min(area.height.saturating_sub(2).max(8))
@@ -488,8 +523,10 @@ pub fn render_launch_menu(
     }
 
     let spacer_top = u16::from(inner.height >= 9);
+    let show_header = inner.height >= 5;
+    let footer_rows = u16::from(inner.height >= 5);
     let header_y = inner.y + 2 + spacer_top;
-    if header_y < inner.y + inner.height {
+    if show_header && header_y < inner.y + inner.height {
         let header = Line::from(Span::styled(
             " Profiles:",
             Style::default()
@@ -502,9 +539,8 @@ pub fn render_launch_menu(
         );
     }
 
-    let footer_rows = u16::from(inner.height >= 4);
-    let desc_rows = u16::from(active_desc.is_some() && inner.height >= 6);
-    let list_y = header_y + 1;
+    let desc_rows = u16::from(active_desc.is_some() && inner.height >= 7);
+    let list_y = header_y + u16::from(show_header);
     let bottom_reserved = footer_rows + desc_rows;
     let list_h = (inner.y + inner.height)
         .saturating_sub(list_y)

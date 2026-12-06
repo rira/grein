@@ -140,8 +140,7 @@ impl App {
     }
 
     pub fn open_agent_picker(&mut self) {
-        self.palette_active = false;
-        self.rename_prompt = None;
+        self.prepare_for_modal();
         let target_thread_id = self.selected_or_active_thread_id();
         let selected_idx = self.default_agent_picker_index(&target_thread_id);
         self.agent_picker = Some(AgentPickerModal {
@@ -202,7 +201,7 @@ impl App {
         }
     }
 
-    pub(super) fn try_execute_provider_palette_command(&mut self, trimmed: &str) -> bool {
+    pub(crate) fn try_execute_provider_palette_command(&mut self, trimmed: &str) -> bool {
         let Some((provider, title)) = resolve_provider_and_title(&self.agent_providers, trimmed)
         else {
             return false;
@@ -294,7 +293,9 @@ impl App {
                     self.status_notice = Some(unavailable_provider_notice(&provider));
                     return;
                 }
-                let picker = self.agent_picker.take().expect("checked");
+                let Some(picker) = self.agent_picker.take() else {
+                    return;
+                };
                 let target_id = if picker.target_thread_id.is_empty() {
                     self.active_thread_id.clone()
                 } else {

@@ -304,17 +304,18 @@ impl App {
         }
     }
 
-    fn sync_active_thread_from_grein_selection(&mut self) {
+    fn sync_active_thread_from_grein_selection(&mut self) -> bool {
         if self.sidebar_view != SidebarView::Grein {
-            return;
+            return true;
         }
         let (sel_id, _) = self.selected_tree_thread_info();
         if !sel_id.is_empty()
             && sel_id != self.active_thread_id
             && self.threads.iter().any(|t| t.id == sel_id)
         {
-            self.switch_thread(&sel_id);
+            return self.request_activate_thread(&sel_id, false);
         }
+        true
     }
 
     pub fn toggle_worktrees_sidebar_view(&mut self) {
@@ -323,7 +324,9 @@ impl App {
         self.pending_g_prefix = false;
         self.worktree_filter_active = false;
         if self.sidebar_hidden {
-            self.sync_active_thread_from_grein_selection();
+            if !self.sync_active_thread_from_grein_selection() {
+                return;
+            }
             self.sidebar_hidden = false;
             self.sidebar_view = SidebarView::Worktrees;
             self.focused_pane = FocusedPane::Tree;
@@ -337,7 +340,9 @@ impl App {
         }
         match self.sidebar_view {
             SidebarView::Grein => {
-                self.sync_active_thread_from_grein_selection();
+                if !self.sync_active_thread_from_grein_selection() {
+                    return;
+                }
                 self.sidebar_view = SidebarView::Worktrees;
                 self.focused_pane = FocusedPane::Tree;
                 self.clamp_worktree_selection();
@@ -357,7 +362,9 @@ impl App {
         self.clear_pane_selection();
         self.rename_prompt = None;
         self.pending_g_prefix = false;
-        self.sync_active_thread_from_grein_selection();
+        if !self.sync_active_thread_from_grein_selection() {
+            return;
+        }
         self.sidebar_hidden = false;
         self.sidebar_view = SidebarView::Worktrees;
         self.worktree_filter_active = false;

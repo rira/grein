@@ -90,18 +90,24 @@ impl PriorityScheduler {
     }
 
     pub fn set_focused_thread(&self, thread_id: Option<u64>) {
-        let mut focused = self.focused_thread_id.lock().unwrap();
+        let mut focused = self
+            .focused_thread_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         *focused = thread_id;
     }
 
     pub fn schedule(&self, task: Task) {
-        let mut q = self.queue.lock().unwrap();
+        let mut q = self.queue.lock().unwrap_or_else(|p| p.into_inner());
         q.push(task);
     }
 
     pub fn pop_next(&self) -> Option<Task> {
-        let mut q = self.queue.lock().unwrap();
-        let focused = *self.focused_thread_id.lock().unwrap();
+        let mut q = self.queue.lock().unwrap_or_else(|p| p.into_inner());
+        let focused = *self
+            .focused_thread_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
 
         if let Some(target_thread) = focused {
             if let Some(pos) = q.iter().position(|t| t.thread_id == target_thread) {

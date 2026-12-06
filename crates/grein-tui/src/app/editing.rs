@@ -11,6 +11,23 @@ pub(crate) fn is_altgr_char(c: char, ctrl: bool, alt: bool) -> bool {
     (!ctrl && !alt) || (ctrl && alt && !c.is_ascii_control())
 }
 
+pub(crate) fn is_paste_key(key: KeyEvent) -> bool {
+    if !matches!(key.code, KeyCode::Char('v' | 'V')) {
+        return false;
+    }
+    let mods = key.modifiers;
+    if mods.intersects(KeyModifiers::HYPER | KeyModifiers::META) {
+        return false;
+    }
+    let has_ctrl = mods.contains(KeyModifiers::CONTROL);
+    let has_alt = mods.contains(KeyModifiers::ALT);
+    let has_super = mods.contains(KeyModifiers::SUPER);
+    matches!(
+        (has_ctrl, has_alt, has_super),
+        (true, false, false) | (false, true, false) | (false, false, true)
+    )
+}
+
 fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
@@ -124,7 +141,10 @@ fn decode_percent_encoded_path(raw: &str) -> Option<String> {
 
 fn decode_file_uri(uri: &str) -> Option<String> {
     let rest = uri.get(7..)?;
-    let path_part = if rest.len() >= 10 && rest[..10].eq_ignore_ascii_case("localhost/") {
+    let path_part = if rest
+        .get(..10)
+        .is_some_and(|p| p.eq_ignore_ascii_case("localhost/"))
+    {
         &rest[9..]
     } else if rest.starts_with('/') {
         rest
@@ -205,7 +225,10 @@ fn parse_local_image_path_candidate(text: &str) -> Option<PathBuf> {
         trimmed[1..trimmed.len() - 1].replace("'\\''", "'")
     } else if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
         unescape_double_quoted(&trimmed[1..trimmed.len() - 1])
-    } else if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("file://") {
+    } else if trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
+    {
         decode_file_uri(trimmed)?
     } else {
         unescape_shell_path(trimmed)
@@ -631,7 +654,7 @@ impl App {
                 }
                 true
             }
-            (KeyCode::Char('v' | 'V'), true, false) | (KeyCode::Char('v' | 'V'), false, true) => {
+            _ if is_paste_key(key) => {
                 self.paste_from_clipboard();
                 true
             }

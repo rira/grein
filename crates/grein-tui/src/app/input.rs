@@ -3,9 +3,11 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crate::keymap::{BindableAction, UNSUPPORTED_KEY_MODIFIERS};
 use crate::search::SearchDirection;
 
-use super::editing::is_altgr_char;
+use super::editing::{is_altgr_char, is_paste_key};
 use super::transcript_ops::TranscriptScroll;
-use super::types::{App, AppAction, FocusedPane, PendingThreadDelete, SidebarView, TreeAction};
+use super::types::{
+    ActiveModal, App, AppAction, FocusedPane, PendingThreadDelete, SidebarView, TreeAction,
+};
 
 impl App {
     fn handle_key_transcript_search(&mut self, key: KeyEvent) {
@@ -25,7 +27,7 @@ impl App {
                 self.transcript_search.query.pop();
                 self.recompute_transcript_search_and_scroll();
             }
-            (KeyCode::Char('v' | 'V'), true, false) => {
+            _ if is_paste_key(key) => {
                 self.paste_from_clipboard();
             }
             (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
@@ -212,15 +214,32 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return false;
         }
-        let is_super_paste = (key.modifiers == KeyModifiers::SUPER
-            || key.modifiers == (KeyModifiers::SUPER | KeyModifiers::SHIFT))
-            && matches!(key.code, KeyCode::Char('v' | 'V'));
-        if is_super_paste {
+        if is_paste_key(key) && key.modifiers.contains(KeyModifiers::SUPER) {
             self.sync_focus_in();
-            if !self.has_active_modal()
+            let in_color_input = self.top_modal() == Some(ActiveModal::Settings)
+                && self.theme_picker.as_ref().is_some_and(|p| {
+                    p.active_tab == crate::theme::SettingsModalTab::Colors
+                        && p.color_input.is_some()
+                });
+            let in_palette = self.top_modal() == Some(ActiveModal::Palette);
+            let in_search = !self.has_active_modal() && self.transcript_search.editing;
+            let in_rename = !self.has_active_modal()
+                && self.focused_pane == FocusedPane::Tree
+                && self.rename_prompt.is_some();
+            let in_wt_filter = !self.has_active_modal()
+                && self.focused_pane == FocusedPane::Tree
+                && self.sidebar_view == SidebarView::Worktrees
+                && self.worktree_filter_active;
+            let in_composer = !self.has_active_modal()
                 && !self.active_is_group()
                 && !self.transcript_search.editing
-                && self.focused_pane == FocusedPane::Composer
+                && self.focused_pane == FocusedPane::Composer;
+            if in_color_input
+                || in_palette
+                || in_search
+                || in_rename
+                || in_wt_filter
+                || in_composer
             {
                 self.paste_from_clipboard();
                 self.sync_focus_out();
@@ -454,7 +473,7 @@ impl App {
                         self.clamp_worktree_selection();
                         self.maybe_fetch_selected_worktree_diff(false);
                     }
-                    (KeyCode::Char('v' | 'V'), true, false) => {
+                    _ if is_paste_key(key) => {
                         self.paste_from_clipboard();
                     }
                     (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
@@ -483,10 +502,7 @@ impl App {
             // Help via ?
             if no_ctrl_alt && key.code == KeyCode::Char('?') {
                 self.sidebar_unhidden_by_manage = false;
-                self.help_scroll_offset = 0;
-                self.help_filter_active = false;
-                self.help_filter_query.clear();
-                self.show_help_modal = true;
+                self.open_help_modal();
                 self.sync_focus_out();
                 return true;
             }
@@ -666,10 +682,7 @@ impl App {
             return true;
         }
         if no_ctrl_alt && key.code == KeyCode::Char('?') {
-            self.help_scroll_offset = 0;
-            self.help_filter_active = false;
-            self.help_filter_query.clear();
-            self.show_help_modal = true;
+            self.open_help_modal();
             self.sync_focus_out();
             return true;
         }

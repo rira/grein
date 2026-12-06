@@ -1,4 +1,6 @@
-use crate::keymap::{BindableAction, PRESET_PREF_KEY};
+use std::str::FromStr;
+
+use crate::keymap::{resolve_provider, BindableAction, KeymapPreset};
 use crate::theme::SettingsModalTab;
 
 #[path = "slash_extra.rs"]
@@ -212,10 +214,7 @@ impl App {
                 self.open_command_palette("");
             }
             BindableAction::Help => {
-                self.help_scroll_offset = 0;
-                self.help_filter_active = false;
-                self.help_filter_query.clear();
-                self.show_help_modal = true;
+                self.open_help_modal();
             }
             BindableAction::ToggleCards => {
                 self.toggle_transcript_cards();
@@ -241,10 +240,7 @@ impl App {
 
         match head_lower.as_str() {
             "/?" | "/help" => {
-                self.help_scroll_offset = 0;
-                self.help_filter_active = false;
-                self.help_filter_query.clear();
-                self.show_help_modal = true;
+                self.open_help_modal();
                 true
             }
             "/zoom" => {
@@ -535,7 +531,7 @@ impl App {
                 true
             }
             "/quit" | "/q" | "/exit" => {
-                self.should_quit = true;
+                self.request_quit_with_confirm();
                 true
             }
             _ => false,
@@ -799,8 +795,10 @@ impl App {
             return;
         }
         let Some(action) = BindableAction::from_str(action_str) else {
+            let names: Vec<&str> = BindableAction::all().iter().map(|a| a.as_str()).collect();
             self.status_notice = Some(format!(
-                "Unknown action '{action_str}'. Try: enter_manage_mode, toggle_zoom, toggle_worktrees, scroll_up, scroll_down, prev_sibling, next_sibling, tree_up, tree_down, tree_parent, tree_child, jump_terminal, new_agent, fork_thread, worktree, command_palette, help"
+                "Unknown action '{action_str}'. Try: {}",
+                names.join(", ")
             ));
             return;
         };
@@ -880,21 +878,30 @@ impl App {
     }
 
     fn execute_keymap_command(&mut self, rest: &str) {
-        match self.keymap.apply_keymap_command(rest) {
-            Ok(Some(preset)) => {
-                self.pending_actions
-                    .push_back(AppAction::SaveKeybindingPreference {
-                        action: PRESET_PREF_KEY.to_string(),
-                        binding: preset.as_str().to_string(),
-                    });
-                self.status_notice = Some(preset.status_notice());
-            }
-            Ok(None) => {
-                self.status_notice = Some(self.keymap.preset.current_status_notice());
-            }
-            Err(err) => {
-                self.status_notice = Some(err);
-            }
+        let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            self.status_notice = Some(self.keymap.preset.current_status_notice());
+            return;
         }
+        let next_profile = if trimmed.eq_ignore_ascii_case("auto") {
+            None
+        } else {
+            match KeymapPreset::from_str(trimmed) {
+                Ok(KeymapPreset::MacOs) => Some("macos".to_string()),
+                Ok(KeymapPreset::Standard) => Some("linux".to_string()),
+                Err(err) => {
+                    self.status_notice = Some(err);
+                    return;
+                }
+            }
+        };
+        self.keymap_profile = next_profile.clone();
+        let provider = resolve_provider(self.keymap_profile.as_deref());
+        self.keymap = self.keymap.with_provider_preserving_custom(&*provider);
+        self.pending_actions
+            .push_back(AppAction::SaveKeymapProfile {
+                profile: next_profile,
+            });
+        self.status_notice = Some(self.keymap.preset.status_notice());
     }
 }

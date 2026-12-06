@@ -4,7 +4,7 @@ use crate::engine_port::{AgentConfigChoice, AgentConfigOption, UserPreferencesSn
 use crate::keymap::{resolve_provider, Keymap};
 use crate::theme::{SettingsModalTab, ThemePalette, ThemePreset};
 
-use super::editing::{clamp_char_boundary, is_altgr_char, prev_word_boundary};
+use super::editing::{clamp_char_boundary, is_altgr_char, is_paste_key, prev_word_boundary};
 use super::threads::normalize_custom_name;
 use super::types::{App, AppAction, ConfigPickerModal, FocusedPane, RenamePromptState, SidebarView};
 
@@ -202,7 +202,7 @@ impl App {
         } else {
             opt.name.clone()
         };
-        self.config_picker = Some(ConfigPickerModal {
+        let modal = ConfigPickerModal {
             thread_id: thread_id.to_string(),
             config_id: opt.id.clone(),
             title,
@@ -210,7 +210,9 @@ impl App {
             options: opt.options.clone(),
             selected_index,
             set_default: false,
-        });
+        };
+        self.prepare_for_modal();
+        self.config_picker = Some(modal);
         true
     }
 
@@ -266,12 +268,13 @@ impl App {
     }
 
     pub fn begin_inline_rename(&mut self) {
-        let target_id =
-            if self.focused_pane == FocusedPane::Tree && self.sidebar_view == SidebarView::Grein {
-                self.selected_tree_thread_info().0
-            } else {
-                self.active_thread_id.clone()
-            };
+        let from_grein_tree =
+            self.focused_pane == FocusedPane::Tree && self.sidebar_view == SidebarView::Grein;
+        let target_id = if from_grein_tree {
+            self.selected_tree_thread_info().0
+        } else {
+            self.active_thread_id.clone()
+        };
         if target_id.is_empty() {
             return;
         }
@@ -288,6 +291,12 @@ impl App {
             .unwrap_or_default();
         self.palette_active = false;
         self.worktree_filter_active = false;
+        self.sidebar_view = SidebarView::Grein;
+        self.sidebar_hidden = false;
+        self.focused_pane = FocusedPane::Tree;
+        if !from_grein_tree {
+            self.select_active_thread_in_tree();
+        }
         self.rename_prompt = Some(RenamePromptState {
             thread_id: target_id,
             cursor: existing_custom.len(),
@@ -438,7 +447,9 @@ impl App {
                 self.status_notice = Some("Rename cancelled".to_string());
             }
             (KeyCode::Enter, false, false) => {
-                let prompt = self.rename_prompt.take().expect("checked");
+                let Some(prompt) = self.rename_prompt.take() else {
+                    return;
+                };
                 let new_title = prompt.buffer.trim().to_string();
                 self.status_notice = None;
                 self.pending_actions.push_back(AppAction::RenameThread {
@@ -481,7 +492,7 @@ impl App {
                 prompt.buffer.remove(pos);
                 prompt.cursor = pos;
             }
-            (KeyCode::Char('v' | 'V'), true, false) => {
+            _ if is_paste_key(key) => {
                 self.paste_from_clipboard();
             }
             (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {

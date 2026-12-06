@@ -317,7 +317,7 @@ function writeBytes(data) {\n\
 }\n\
 function writePngFromImage(img, pngType) {\n\
   if (!img || img.isNil()) return false;\n\
-  var tiff = img.TIFFRepresentation();\n\
+  var tiff = img.TIFFRepresentation;\n\
   if (!tiff || tiff.isNil()) return false;\n\
   var rep = $.NSBitmapImageRep.imageRepWithData(tiff);\n\
   if (!rep || rep.isNil()) return false;\n\
@@ -697,4 +697,15 @@ fn select_preferred_image_mime(advertised_types: &str) -> Option<&'static str> {
         .iter()
         .copied()
         .find(|candidate| available.iter().any(|item| item == candidate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_osascript_accesses_tiff_representation_as_property_not_call() {
+        assert!(MacOsOsascriptBackend::SCRIPT.contains("img.TIFFRepresentation"));
+        assert!(!MacOsOsascriptBackend::SCRIPT.contains("img.TIFFRepresentation()"));
+    }
 }

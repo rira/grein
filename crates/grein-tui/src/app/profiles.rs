@@ -246,7 +246,14 @@ impl App {
         }
     }
 
-    pub(crate) fn apply_activated_thread_focus(&mut self, target_id: &str, enter_write: bool) {
+    pub(crate) fn apply_activated_thread_focus(
+        &mut self,
+        target_id: &str,
+        enter_write: bool,
+    ) -> bool {
+        if target_id.is_empty() || !self.threads.iter().any(|t| t.id == target_id) {
+            return false;
+        }
         if target_id != self.active_thread_id {
             self.switch_thread(target_id);
         }
@@ -264,6 +271,7 @@ impl App {
             self.sync_focus_for_active_thread();
         }
         self.sync_focus_out();
+        true
     }
 
     pub fn request_activate_thread(&mut self, target_id: &str, enter_write: bool) -> bool {
@@ -277,6 +285,7 @@ impl App {
                 let (badge, badge_tone, prompt_on_enter) =
                     self.profile_display_meta(target_id, &target_profile);
                 if prompt_on_enter {
+                    self.clear_pane_selection_dragging();
                     self.pending_profile_enter = Some(PendingProfileEnterConfirm {
                         target_thread_id: target_id.to_string(),
                         target_profile,
@@ -288,13 +297,11 @@ impl App {
                 }
             }
         }
-        self.apply_activated_thread_focus(target_id, enter_write);
-        true
+        self.apply_activated_thread_focus(target_id, enter_write)
     }
 
     pub fn open_profile_picker(&mut self, cwd_override: Option<String>) {
-        self.palette_active = false;
-        self.rename_prompt = None;
+        self.prepare_for_modal();
         let profiles = if self.profiles.is_empty() {
             vec![ProfileSummary {
                 name: "default".to_string(),
@@ -373,7 +380,7 @@ impl App {
         first_match
     }
 
-    fn validate_profile_arg(&self, raw: &str) -> Result<String, String> {
+    pub(super) fn validate_profile_arg(&self, raw: &str) -> Result<String, String> {
         let name = normalize_profile_name(Some(raw));
         if !self.profiles.is_empty()
             && !self
@@ -481,11 +488,15 @@ impl App {
         match key.code {
             KeyCode::Char('y' | 'Y') | KeyCode::Enter if no_ctrl_alt => {
                 if let Some(pending) = self.pending_profile_enter.take() {
-                    self.status_notice = None;
-                    self.apply_activated_thread_focus(
+                    if self.apply_activated_thread_focus(
                         &pending.target_thread_id,
                         pending.enter_write,
-                    );
+                    ) {
+                        self.status_notice =
+                            Some(format!("Switched to profile '{}'", pending.target_profile));
+                    } else {
+                        self.status_notice = Some("Target thread no longer exists".to_string());
+                    }
                 }
             }
             KeyCode::Char('n' | 'N') | KeyCode::Esc if no_ctrl_alt => {

@@ -406,16 +406,16 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     app.input_buffer.clear();
     app.cursor_position = 0;
 
-    // Palette :keymap macos -> updates preset, emits SaveKeybindingPreference
+    // Palette :keymap macos -> updates preset & keymap_profile, emits SaveKeymapProfile
     app.set_focus(FocusedPane::Tree);
     app.open_command_palette("keymap macos");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(app.keymap.preset, KeymapPreset::MacOs);
+    assert_eq!(app.keymap_profile.as_deref(), Some("macos"));
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::SaveKeybindingPreference {
-            action: "preset".to_string(),
-            binding: "macos".to_string(),
+        Some(AppAction::SaveKeymapProfile {
+            profile: Some("macos".to_string()),
         })
     );
 
@@ -499,16 +499,16 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     app.keymap.unbind(BindableAction::EnterManageMode);
     app.keymap.unbind(BindableAction::ToggleZoom);
 
-    // Slash command /keymap standard also uses zero-Alt+ hints and saves preference
+    // Slash command /keymap standard also uses zero-Alt+ hints and saves unified keymap profile
     app.switch_thread("r1");
     app.pending_actions.clear();
     app.submit_composer_prompt("/:keymap standard");
     assert_eq!(app.keymap.preset, KeymapPreset::Standard);
+    assert_eq!(app.keymap_profile.as_deref(), Some("linux"));
     assert_eq!(
         app.pending_actions.pop_front(),
-        Some(AppAction::SaveKeybindingPreference {
-            action: "preset".to_string(),
-            binding: "standard".to_string(),
+        Some(AppAction::SaveKeymapProfile {
+            profile: Some("linux".to_string()),
         })
     );
     app.status_notice = None;

@@ -375,7 +375,7 @@ pub(super) fn render_worktree_diff_pane(
                     Style::default().fg(theme.muted),
                 )),
                 Line::from(Span::styled(
-                    " Press Enter to attach · s for shell · p to prune stale worktrees.",
+                    " Press Enter to attach · s for shell · :prune to prune stale worktrees.",
                     Style::default().fg(theme.muted),
                 )),
             ],

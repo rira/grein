@@ -9,6 +9,8 @@ use crate::engine_port::{
     PtyScreenSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort, WorktreeEntry,
 };
 
+use super::dispatch_prefs::try_dispatch_pref_action;
+use super::dispatch_workspace::try_dispatch_workspace_action;
 use super::engine_events::apply_engine_event;
 
 pub(super) enum RunnerLocalEvent {
@@ -83,21 +85,6 @@ pub(super) enum RunnerLocalEvent {
     },
 }
 
-async fn refresh_worktrees_and_metadata(
-    engine: &dyn TuiEnginePort,
-    local_ev_tx: &mpsc::UnboundedSender<RunnerLocalEvent>,
-) {
-    match engine.list_worktrees().await {
-        Ok(entries) => {
-            let _ = local_ev_tx.send(RunnerLocalEvent::WorktreesListed(entries));
-        }
-        Err(err) => {
-            let _ = local_ev_tx.send(RunnerLocalEvent::WorktreesListFailed(err.to_string()));
-        }
-    }
-    poll_metadata_to_local(engine, local_ev_tx).await;
-}
-
 pub(super) async fn poll_metadata_to_local(
     engine: &dyn TuiEnginePort,
     local_ev_tx: &mpsc::UnboundedSender<RunnerLocalEvent>,
@@ -127,6 +114,16 @@ fn dispatch_action(
     err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
     pty_write_tx: &mpsc::UnboundedSender<(String, Vec<u8>)>,
 ) {
+    let action = match try_dispatch_workspace_action(&engine, action, &local_ev_tx, pty_write_tx) {
+        Ok(()) => return,
+        Err(rest) => rest,
+    };
+    let action =
+        match try_dispatch_pref_action(&engine, &preferences, &preference_repo, action, &local_ev_tx)
+        {
+            Ok(()) => return,
+            Err(rest) => rest,
+        };
     match action {
         AppAction::SendPrompt { thread_id, prompt } => {
             tokio::spawn(async move {
@@ -324,29 +321,6 @@ fn dispatch_action(
                 }
             });
         }
-        AppAction::SaveDefaultAgentProvider { provider } => {
-            tokio::spawn(async move {
-                if let Err(err) = preferences
-                    .save_ui_pref("default_agent_provider", &provider)
-                    .await
-                {
-                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                        "Save default agent failed: {err}"
-                    )));
-                }
-                match engine.list_agent_providers().await {
-                    Ok(providers) => {
-                        let _ =
-                            local_ev_tx.send(RunnerLocalEvent::AgentProvidersListed(providers));
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "List agent providers failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
         AppAction::SetDefaultProfile(profile_id) => {
             super::reconnect::dispatch_set_default_profile(engine, profile_id, local_ev_tx);
         }
@@ -529,326 +503,6 @@ fn dispatch_action(
                 }
             });
         }
-        AppAction::CreateTerminal {
-            parent_thread_id,
-            title,
-            cwd,
-            rows,
-            cols,
-        } => {
-            tokio::spawn(async move {
-                match engine
-                    .create_terminal(
-                        parent_thread_id.as_deref(),
-                        title.as_deref(),
-                        cwd.as_deref(),
-                        rows,
-                        cols,
-                    )
-                    .await
-                {
-                    Ok(thread) => {
-                        let optimistic = ThreadMeta {
-                            thread_id: thread.id.clone(),
-                            parent_thread_id,
-                            inherited_turn_count: 0,
-                            merged: false,
-                            kind: grein_core::ThreadKind::Terminal,
-                            cwd,
-                            git_branch: None,
-                            git_remote: None,
-                            git_dirty: 0,
-                            custom_name: None,
-                            agent_provider: None,
-                            workspace_root: None,
-                            ..ThreadMeta::default()
-                        };
-                        let _ =
-                            local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
-                        let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
-                            TuiEngineEvent::ThreadCreated { thread },
-                        ));
-                        poll_metadata_to_local(engine.as_ref(), &local_ev_tx).await;
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Create terminal failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
-        AppAction::PtyWrite { thread_id, bytes } => {
-            let _ = pty_write_tx.send((thread_id, bytes));
-        }
-        AppAction::PtyResize {
-            thread_id,
-            rows,
-            cols,
-        } => {
-            tokio::spawn(async move {
-                if let Err(err) = engine.pty_resize(&thread_id, rows, cols).await {
-                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                        "Terminal resize failed: {err}"
-                    )));
-                }
-            });
-        }
-        AppAction::PtySnapshot {
-            thread_id,
-            rows,
-            cols,
-        } => {
-            tokio::spawn(async move {
-                match engine.pty_snapshot(&thread_id, rows, cols).await {
-                    Ok(snapshot) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::PtySnapshotLoaded {
-                            thread_id,
-                            snapshot,
-                        });
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Terminal snapshot failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
-        AppAction::PtyScroll { thread_id, delta } => {
-            tokio::spawn(async move {
-                match engine.pty_scroll(&thread_id, delta).await {
-                    Ok(snapshot) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::PtySnapshotLoaded {
-                            thread_id,
-                            snapshot,
-                        });
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Terminal scroll failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
-        AppAction::PtyRestart {
-            thread_id,
-            rows,
-            cols,
-        } => {
-            tokio::spawn(async move {
-                match engine.pty_restart(&thread_id, rows, cols).await {
-                    Ok(snapshot) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::PtySnapshotLoaded {
-                            thread_id,
-                            snapshot,
-                        });
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Terminal restart failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
-        AppAction::EnsureThreadWorktree { thread_id } => {
-            tokio::spawn(async move {
-                match engine.ensure_thread_worktree(&thread_id).await {
-                    Ok(path) => {
-                        let _ = local_ev_tx
-                            .send(RunnerLocalEvent::WorktreeReady { thread_id, path });
-                        refresh_worktrees_and_metadata(engine.as_ref(), &local_ev_tx).await;
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Worktree failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
-        AppAction::ListWorktrees => {
-            tokio::spawn(async move {
-                match engine.list_worktrees().await {
-                    Ok(entries) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::WorktreesListed(entries));
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx
-                            .send(RunnerLocalEvent::WorktreesListFailed(err.to_string()));
-                    }
-                }
-            });
-        }
-        AppAction::SwitchThreadWorktree {
-            thread_id,
-            target_path,
-        } => {
-            tokio::spawn(async move {
-                match engine
-                    .switch_thread_worktree(&thread_id, &target_path)
-                    .await
-                {
-                    Ok(path) => {
-                        let _ = local_ev_tx
-                            .send(RunnerLocalEvent::WorktreeSwitched { thread_id, path });
-                        refresh_worktrees_and_metadata(engine.as_ref(), &local_ev_tx).await;
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Worktree switch failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
-        AppAction::RemoveWorktree { path, force } => {
-            tokio::spawn(async move {
-                match engine.remove_worktree(&path, force).await {
-                    Ok(()) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::WorktreeRemoved { path });
-                        refresh_worktrees_and_metadata(engine.as_ref(), &local_ev_tx).await;
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Delete worktree failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
-        AppAction::FetchWorktreeDiff { path } => {
-            tokio::spawn(async move {
-                match engine.worktree_diff_preview(&path).await {
-                    Ok(diff) => {
-                        let _ = local_ev_tx
-                            .send(RunnerLocalEvent::WorktreeDiffLoaded { path, diff });
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::WorktreeDiffFailed {
-                            path,
-                            err: err.to_string(),
-                        });
-                    }
-                }
-            });
-        }
-        AppAction::PruneWorktrees => {
-            tokio::spawn(async move {
-                match engine.prune_worktrees().await {
-                    Ok(summary) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::WorktreesPruned(summary));
-                        refresh_worktrees_and_metadata(engine.as_ref(), &local_ev_tx).await;
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Prune worktrees failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
-        AppAction::SaveThemePreference { theme } => {
-            tokio::spawn(async move {
-                if let Err(err) = preferences.save_theme_preference(&theme).await {
-                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                        "Save theme failed: {err}"
-                    )));
-                }
-            });
-        }
-        AppAction::SaveThemeColorOverride { token, value } => {
-            tokio::spawn(async move {
-                if let Err(err) = preferences
-                    .save_theme_color_override(&token, value.as_deref())
-                    .await
-                {
-                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                        "Save color override failed: {err}"
-                    )));
-                }
-            });
-        }
-        AppAction::SaveKeybindingPreference { action, binding } => {
-            tokio::spawn(async move {
-                if let Err(err) = preferences
-                    .save_keybinding_preference(&action, &binding)
-                    .await
-                {
-                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                        "Save keybinding failed: {err}"
-                    )));
-                }
-            });
-        }
-        AppAction::RemoveKeybindingPreference { action } => {
-            tokio::spawn(async move {
-                if let Err(err) = preferences.remove_keybinding_preference(&action).await {
-                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                        "Remove keybinding failed: {err}"
-                    )));
-                }
-            });
-        }
-        AppAction::SaveUiPreference { key, value } => {
-            tokio::spawn(async move {
-                if let Err(err) = preferences.save_ui_pref(&key, &value).await {
-                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                        "Save UI preference failed: {err}"
-                    )));
-                }
-            });
-        }
-        AppAction::SaveChromeVisibility { prefs } => {
-            tokio::spawn(async move {
-                if let Some(repo) = preference_repo {
-                    if let Err(err) = repo.set_chrome_visibility(&prefs) {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Save chrome visibility failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
-        AppAction::SaveKeymapProfile { profile } => {
-            tokio::spawn(async move {
-                if let Some(repo) = preference_repo {
-                    let arg = profile.as_deref().or(Some("auto"));
-                    if let Err(err) = repo.set_keymap_profile(arg) {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Save keymap profile failed: {err}"
-                        )));
-                    }
-                } else {
-                    let val = profile.as_deref().unwrap_or("auto");
-                    if let Err(err) = preferences.save_ui_pref("keymap_profile", val).await {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Save keymap profile failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
-        AppAction::SaveBangInteractiveShell { interactive } => {
-            tokio::spawn(async move {
-                if let Some(repo) = preference_repo {
-                    if let Err(err) = repo.set_bang_interactive_shell(interactive) {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Save shell preference failed: {err}"
-                        )));
-                    }
-                } else {
-                    let val = if interactive { "true" } else { "false" };
-                    if let Err(err) = preferences.save_ui_pref("bang_interactive_shell", val).await {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Save shell preference failed: {err}"
-                        )));
-                    }
-                }
-            });
-        }
         AppAction::FetchAutocompleteContext { cwd } => {
             super::reconnect::dispatch_fetch_autocomplete_context(engine, cwd, local_ev_tx);
         }
@@ -886,7 +540,29 @@ fn dispatch_action(
         AppAction::HydrateSession => {
             super::reconnect::dispatch_hydrate_session(engine, local_ev_tx);
         }
-        AppAction::Scrolled { .. } | AppAction::None => {}
+        AppAction::CreateTerminal { .. }
+        | AppAction::PtyWrite { .. }
+        | AppAction::PtyResize { .. }
+        | AppAction::PtySnapshot { .. }
+        | AppAction::PtyScroll { .. }
+        | AppAction::PtyRestart { .. }
+        | AppAction::EnsureThreadWorktree { .. }
+        | AppAction::ListWorktrees
+        | AppAction::SwitchThreadWorktree { .. }
+        | AppAction::RemoveWorktree { .. }
+        | AppAction::FetchWorktreeDiff { .. }
+        | AppAction::PruneWorktrees
+        | AppAction::SaveDefaultAgentProvider { .. }
+        | AppAction::SaveThemePreference { .. }
+        | AppAction::SaveThemeColorOverride { .. }
+        | AppAction::SaveKeybindingPreference { .. }
+        | AppAction::RemoveKeybindingPreference { .. }
+        | AppAction::SaveUiPreference { .. }
+        | AppAction::SaveChromeVisibility { .. }
+        | AppAction::SaveKeymapProfile { .. }
+        | AppAction::SaveBangInteractiveShell { .. }
+        | AppAction::Scrolled { .. }
+        | AppAction::None => {}
     }
 }
 

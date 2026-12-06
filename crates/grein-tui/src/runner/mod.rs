@@ -1,4 +1,6 @@
 mod dispatch;
+mod dispatch_prefs;
+mod dispatch_workspace;
 mod engine_events;
 pub mod key_inspector;
 pub mod reconnect;

@@ -621,11 +621,10 @@ impl App {
     }
 
     fn handle_settings_modal_mouse(&mut self, mouse: MouseEvent) -> Option<bool> {
-        if self.theme_picker.is_none()
-            || self.pending_permission.is_some()
-            || self.pending_worktree_delete.is_some()
-            || self.pending_thread_delete.is_some()
-            || self.pending_quit_confirm.is_some()
+        if self.top_modal() != Some(super::types::ActiveModal::Settings)
+            || self.agent_picker.is_some()
+            || self.profile_picker.is_some()
+            || self.config_picker.is_some()
         {
             return None;
         }
@@ -736,6 +735,11 @@ impl App {
             self.sync_focus_out();
             return handled;
         }
+        if self.has_active_modal() && self.top_modal() != Some(super::types::ActiveModal::Help) {
+            self.clear_pane_selection_dragging();
+            self.sync_focus_out();
+            return false;
+        }
         if self.show_help_modal {
             let handled = match mouse.kind {
                 MouseEventKind::ScrollUp => {
@@ -743,17 +747,16 @@ impl App {
                     true
                 }
                 MouseEventKind::ScrollDown => {
-                    self.help_scroll_offset = self.help_scroll_offset.saturating_add(3);
+                    self.help_scroll_offset = self
+                        .help_scroll_offset
+                        .saturating_add(3)
+                        .min(self.help_max_scroll);
                     true
                 }
                 _ => false,
             };
             self.sync_focus_out();
             return handled;
-        }
-        if self.has_active_modal() {
-            self.sync_focus_out();
-            return false;
         }
 
         let rects = self.effective_pane_rects();
@@ -838,118 +841,5 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::app::{App, ThreadItem};
-    use crate::engine_port::ThreadMeta;
-    use ratatui::backend::TestBackend;
-    use ratatui::Terminal;
-
-    #[test]
-    fn mouse_wheel_over_sidebar_tree_scrolls_selection_not_pty_when_terminal_active() {
-        let mut app = App::new();
-        app.threads = vec![
-            ThreadItem {
-                id: "term-1".to_string(),
-                title: "Shell".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-            ThreadItem {
-                id: "agent-2".to_string(),
-                title: "Agent".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-        ];
-        app.thread_meta.insert(
-            "term-1".to_string(),
-            ThreadMeta {
-                thread_id: "term-1".to_string(),
-                parent_thread_id: None,
-                inherited_turn_count: 0,
-                merged: false,
-                kind: grein_core::ThreadKind::Terminal,
-                cwd: None,
-                git_branch: None,
-                git_remote: None,
-                git_dirty: 0,
-                custom_name: None,
-                agent_provider: None,
-                workspace_root: None,
-                ..ThreadMeta::default()
-            },
-        );
-        app.thread_meta.insert(
-            "agent-2".to_string(),
-            ThreadMeta {
-                thread_id: "agent-2".to_string(),
-                parent_thread_id: None,
-                inherited_turn_count: 0,
-                merged: false,
-                kind: grein_core::ThreadKind::Agent,
-                cwd: None,
-                git_branch: None,
-                git_remote: None,
-                git_dirty: 0,
-                custom_name: None,
-                agent_provider: None,
-                workspace_root: None,
-                ..ThreadMeta::default()
-            },
-        );
-        app.active_thread_id = "term-1".to_string();
-        app.sync_anchors();
-        app.tree.select_index(0);
-        app.set_focus(FocusedPane::Tree);
-
-        let mut terminal = Terminal::new(TestBackend::new(110, 24)).unwrap();
-        terminal
-            .draw(|f| crate::render::render_app_mut(f, &mut app))
-            .unwrap();
-        app.pending_actions.clear();
-
-        assert!(app.handle_mouse_event(MouseEvent {
-            kind: MouseEventKind::ScrollDown,
-            column: 2,
-            row: 2,
-            modifiers: KeyModifiers::NONE,
-        }));
-        assert_eq!(app.tree.selected_index(), Some(1));
-        assert!(
-            app.pending_actions.is_empty(),
-            "hovering sidebar tree should not dispatch PtyScroll: {:?}",
-            app.pending_actions
-        );
-
-        assert!(app.handle_mouse_event(MouseEvent {
-            kind: MouseEventKind::ScrollUp,
-            column: 2,
-            row: 2,
-            modifiers: KeyModifiers::NONE,
-        }));
-        assert_eq!(app.tree.selected_index(), Some(0));
-        assert!(
-            !app.pending_actions
-                .iter()
-                .any(|a| matches!(a, AppAction::PtyScroll { .. })),
-            "hovering sidebar tree should not dispatch PtyScroll: {:?}",
-            app.pending_actions
-        );
-        app.pending_actions.clear();
-
-        assert!(app.handle_mouse_event(MouseEvent {
-            kind: MouseEventKind::ScrollUp,
-            column: 60,
-            row: 5,
-            modifiers: KeyModifiers::NONE,
-        }));
-        assert_eq!(
-            app.pending_actions.pop_front(),
-            Some(AppAction::PtyScroll {
-                thread_id: "term-1".to_string(),
-                delta: 3,
-            })
-        );
-    }
-}
+#[path = "mouse_tests.rs"]
+mod tests;

@@ -333,7 +333,12 @@ impl ChainedClipboardDriver {
             clipboard_readers.push(Arc::new(
                 CommandClipboardBackend::new(
                     "powershell.exe",
-                    ["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"],
+                    [
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Get-Clipboard -Raw",
+                    ],
                 )
                 .with_fallback_program(WSL_POWERSHELL_FALLBACK),
             ));
@@ -432,14 +437,26 @@ impl ClipboardPort for ChainedClipboardDriver {
 
 fn read_with_backends(readers: &[Arc<dyn ClipboardReaderBackend>]) -> Result<String, String> {
     let mut errors = Vec::new();
-    for reader in readers {
+    let mut saw_empty = false;
+    for (idx, reader) in readers.iter().enumerate() {
         match reader.read() {
-            Ok(text) => return Ok(text),
+            Ok(text) if !text.is_empty() => return Ok(text),
+            Ok(text) => {
+                let has_wsl_fallback_ahead = readers[idx + 1..]
+                    .iter()
+                    .any(|next| next.name() == "powershell.exe");
+                if !has_wsl_fallback_ahead {
+                    return Ok(text);
+                }
+                saw_empty = true;
+            }
             Err(err) => errors.push(err),
         }
     }
 
-    if errors.is_empty() {
+    if saw_empty {
+        Ok(String::new())
+    } else if errors.is_empty() {
         Err("no clipboard backend available".to_string())
     } else {
         Err(errors.join("; "))
@@ -567,14 +584,35 @@ fn format_text_command_exit_error(program: &str, output: &CommandOutput) -> Stri
     }
 }
 
+fn is_clip_exe(program: &str) -> bool {
+    let lower = program.to_ascii_lowercase();
+    lower == "clip.exe" || lower.ends_with("/clip.exe") || lower.ends_with("\\clip.exe")
+}
+
+fn encode_utf16le_with_bom(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(2 + text.len() * 2);
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
 fn try_clipboard_command_with_fallback(
     program: &str,
     fallback_program: Option<&str>,
     args: &[&str],
     text: &str,
 ) -> Result<(), String> {
+    let utf16_buf;
+    let stdin_bytes = if is_clip_exe(program) || fallback_program.is_some_and(is_clip_exe) {
+        utf16_buf = encode_utf16le_with_bom(text);
+        utf16_buf.as_slice()
+    } else {
+        text.as_bytes()
+    };
     let output =
-        run_text_command_with_fallback(program, fallback_program, args, Some(text.as_bytes()))?;
+        run_text_command_with_fallback(program, fallback_program, args, Some(stdin_bytes))?;
     if output.status_success {
         Ok(())
     } else {
@@ -858,5 +896,44 @@ mod tests {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'='));
         assert!(encoded.ends_with('='));
+    }
+
+    #[test]
+    fn test_wslg_empty_wl_paste_falls_back_to_powershell_and_uses_utf8_encoding() {
+        let driver = ChainedClipboardDriver::new(
+            vec![],
+            vec![
+                StaticReader::ok("wl-paste", ""),
+                StaticReader::ok("powershell.exe", "windows clipboard 🦀"),
+            ],
+            vec![],
+        );
+        assert_eq!(
+            driver.read_clipboard(),
+            Ok("windows clipboard 🦀".to_string())
+        );
+
+        let non_wsl = ChainedClipboardDriver::new(
+            vec![],
+            vec![
+                StaticReader::ok("wl-paste", ""),
+                StaticReader::ok("xclip", "stale xclip"),
+            ],
+            vec![],
+        );
+        assert_eq!(non_wsl.read_clipboard(), Ok(String::new()));
+
+        let wsl_driver = ChainedClipboardDriver::for_platform_with_wsl(false, true, true);
+        assert_eq!(
+            wsl_driver.clipboard_reader_names(),
+            vec!["wl-paste", "xclip", "xsel", "powershell.exe"]
+        );
+
+        assert_eq!(
+            encode_utf16le_with_bom("A🦀"),
+            vec![0xFF, 0xFE, b'A', 0x00, 0x3E, 0xD8, 0x80, 0xDD]
+        );
+        assert!(is_clip_exe("clip.exe"));
+        assert!(is_clip_exe(WSL_CLIP_FALLBACK));
     }
 }

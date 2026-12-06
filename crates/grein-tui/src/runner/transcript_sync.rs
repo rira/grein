@@ -312,7 +312,9 @@ impl App {
             }
             let slash_cmd = format!("/{rest}");
             let cmd = App::normalize_slash_alias(&slash_cmd);
-            if !self.execute_slash_command(cmd.as_ref(), false) {
+            if !self.execute_slash_command(cmd.as_ref(), false)
+                && !self.try_execute_provider_palette_command(rest)
+            {
                 let name = rest.split_whitespace().next().unwrap_or(rest);
                 self.status_notice = Some(format!("Unknown grein command: :{name}"));
             }
