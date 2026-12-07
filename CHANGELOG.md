@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-07
+
+### Added
+- **Split Screen Mode & Pin Slot Picker (`grein-tui`):**
+  - **Pin + Active Stage Layout Engine (`split.rs`, `render/split_panes.rs`):** Pin up to 3 Agent or `>_` Shell panes (`MAX_PINNED_PANES = 3`; `Group` folders excluded) alongside 1 live Active Stage driven by `ᛇ Grein` across five `SplitLayout` presets (`Single`, `TwoEqual` 50/50, `ThreeLeftOneRightTwo` 1+2, `ThreeLeftTwoRightOne` 2+1, and `FourGrid` 2×2), with automatic `4→3→2→1` collapse on unpin and anti-duplication (`sync_active_selection`) when selecting already-pinned threads.
+  - **Visual Pin Slot Picker (`PinSlotPickerModal`, `render/pin_modal.rs`):** Interactive modal with live ASCII layout previews and `1`–`4`, arrow/`hjkl`, `Tab`/`Shift+Tab`, `Enter`, and `Esc`/`q` controls (`p` in `MANAGE · GREIN`, `:pin`, or `/:pin`), plus direct `:pin [thread] 1..4` slot assignment.
+  - **Focused-Only Composer, `📌` Badges & Live Multi-PTY Streaming:** Unfocused pinned Agent panes dedicate 100% of their vertical height to their transcript while only the focused Agent pane renders the `Composer`; pinned panes display `📌 #N` headers (alongside `Stage`) and `📌` sidebar badges; all visible `>_` shell panes receive concurrent PTY snapshots and per-pane `PtyResize` updates; and `app/split_mouse.rs` routes per-pane left clicks, wheel scrolling, and clamped mouse selections.
+  - **Split Focus Cycling & Commands (`app/split_ops.rs`):** Added `:pin [thread|1..4]`, `:unpin [thread|1..4]`, and `:unpin-all` (`/:pin`, `/:unpin`, `/:unpin-all`) commands, `w` / `Ctrl+G w` split focus cycling in `MANAGE · GREIN`, and bindable `focus_next_pane` / `focus_prev_pane` actions (`:bind`).
+
+### Changed
+- **`MANAGE · GREIN` `p` Shortcut Reassigned to Pin/Unpin:** Pressing `p` in `MANAGE · GREIN` now toggles pin/unpin via `PinSlotPickerModal`, while `:` (both sidebar views), `Ctrl+Shift+P` (global), and `p` in `⎇ Worktrees` open the Command Palette.
+
 ## [0.12.1] - 2026-12-07
 
 ### Changed

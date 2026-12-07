@@ -24,8 +24,8 @@ Conversations in **grein** form a Git-like **Pure-Tree Directed Acyclic Graph (D
 - **Subtree Collapsing & Tree Navigation:**
   - Collapse or expand individual subtrees in `MANAGE` mode with `Space`, or use `h`/`←` (fold current node or jump to parent) and `l`/`→` (unfold or step into first child while staying in `MANAGE`). Pressing `Enter` on an already-active `Group` also toggles its fold (`▸ (+N)`).
   - `H` collapses all branches; `L` expands all branches. Collapsed rows render `▸ (+N)` showing hidden descendants.
-  - From `WRITE` mode, `Shift+↑`/`Shift+↓` step between siblings at the current `parent_thread_id` level, `Shift+←` ascends to the parent thread, `Shift+→` descends to the last-visited (or first) child, `Ctrl+Shift+P` (or `Ctrl+G p`) opens the centered fuzzy Command Palette, and `Ctrl+G 1..9` jumps directly to root `1..9`.
-  - **Zero-Config Stock macOS & Nordic/European `MANAGE` Parity:** `Ctrl+G` followed by `1..9` jumps directly to root `1..9` and returns to `WRITE`; `Ctrl+G z` / `Ctrl+G+z` toggles sidebar zoom symmetrically; `Ctrl+G p` opens the Command Palette anywhere; and in `MANAGE · GREIN`, `Ctrl+P`/`Ctrl+N` (or `[`/`]`) step siblings at the current depth. Terminal-colliding `Alt+1..9` and `Alt+Z/K/J/H/L` defaults are removed cleanly (still available via `:bind`).
+  - From `WRITE` mode, `Shift+↑`/`Shift+↓` step between siblings at the current `parent_thread_id` level, `Shift+←` ascends to the parent thread, `Shift+→` descends to the last-visited (or first) child, `Ctrl+Shift+P` (or `Ctrl+G :`) opens the centered fuzzy Command Palette, `Ctrl+G w` cycles split pane focus, and `Ctrl+G 1..9` jumps directly to root `1..9`.
+  - **Zero-Config Stock macOS & Nordic/European `MANAGE` Parity:** `Ctrl+G` followed by `1..9` jumps directly to root `1..9` and returns to `WRITE`; `Ctrl+G z` / `Ctrl+G+z` toggles sidebar zoom symmetrically; `Ctrl+G w` cycles split pane focus; `Ctrl+G :` opens the Command Palette anywhere (`p` pins/unpins in `ᛇ Grein` and opens the Command Palette in `⎇ Worktrees`); and in `MANAGE · GREIN`, `Ctrl+P`/`Ctrl+N` (or `[`/`]`) step siblings at the current depth. Terminal-colliding `Alt+1..9` and `Alt+Z/K/J/H/L` defaults are removed cleanly (still available via `:bind`).
 - **Configurable Transcript Header & Unified `[custom name] auto context` Naming:**
   - Rename any context inline with `r` (`MANAGE`) or `/:rename <title>` (an empty rename clears the custom name back to auto-only).
   - **Agents (`ᛉ`):** In the sidebar, display their ACP session auto-title (`Title`), or `[custom name] Title` when renamed (suppressing generic placeholders such as `Main`, `Root N`, `Branch N`, or `Untitled`). In the right-hand workspace header (`format_agent_pane_title`), active agents render `✦ org/repo` (resolved from `remote.origin.url` via `ThreadMeta.git_remote`) or `✦ ~/path` in non-Git directories—matching `>_ $(pwd)`—and `✦ [custom] · org/repo` when renamed. Toggle header segments in `Settings` via the 3 Transcript Header `[x]` checkboxes (`Project / repo`, `Git branch` → `· ⎇<branch>`, and `Model / mode` → `· <mode>/<model>`).
@@ -41,7 +41,34 @@ Conversations in **grein** form a Git-like **Pure-Tree Directed Acyclic Graph (D
 
 ---
 
-## 2. `⎇ Worktrees` & Non-Git Shadow Fallback
+## 2. Split Screen Mode (`Pin + Active Stage`)
+
+Monitor multiple AI agents and `>_` shells simultaneously using Grein's **Pin + Active Stage** split workspace (`split.rs`, `app/split_ops.rs`, `render/split_panes.rs`):
+
+- **Pin + Active Stage Model (Up to 4 Panes):**
+  - Pin up to **3** Agent or `>_` Shell threads (`MAX_PINNED_PANES = 3`; `Group` folders are excluded) alongside **1 live Active Stage** driven by `ᛇ Grein` sidebar selection.
+  - Selecting an unpinned thread in `ᛇ Grein` swaps it onto the Active Stage without disturbing pinned panes. Selecting a thread that is **already pinned** triggers anti-duplication (`SplitState::sync_active_selection`), moving focus directly to its pinned slot instead of duplicating it onto the Active Stage.
+- **5 Built-In Layout Presets (`SplitLayout`) & Visual Pin Slot Picker (`PinSlotPickerModal`):**
+  - Pressing `p` in `MANAGE · GREIN` (or running `:pin` / `/:pin` with no slot digit) opens the centered **`PinSlotPickerModal`** with live ASCII layout previews across all five presets:
+    - **`1 pane` (`Single`):** Default full-height single Active Stage.
+    - **`2 panes (1+1)` (`TwoEqual`):** 50/50 side-by-side (`Pin | Stage` or `Stage | Pin`).
+    - **`3 panes (1+2)` (`ThreeLeftOneRightTwo`):** 50% left pane + two 50% stacked right panes.
+    - **`3 panes (2+1)` (`ThreeLeftTwoRightOne`):** Two 50% stacked left panes + 50% right pane.
+    - **`4 panes (2×2)` (`FourGrid`):** Symmetrical 2×2 grid for 3 pinned panes + Active Stage.
+  - Navigate options in `PinSlotPickerModal` with `←`/`→`/`↑`/`↓` (`h`/`j`/`k`/`l`), `Tab`/`Shift+Tab`, confirm with `Enter` (or jump immediately via `1`–`4`), and cancel with `Esc`/`q`/`Ctrl+C`. Passing a slot digit (`:pin [thread] 1..4`) pins directly without opening the modal.
+- **Automatic `4→3→2→1` Collapse & Focus Reconciliation:**
+  - Unpinning a pane via `p` on a pinned row in `MANAGE · GREIN`, `:unpin [thread|1..4]` (`/:unpin`), or `:unpin-all` (`/:unpin-all`) automatically collapses the layout (`4→3→2→1`), keeps focus on the previously focused thread if still visible (or falls back to the Active Stage), and restores the Active Stage cleanly if the last pin is removed.
+- **Focused-Only Composer & `📌` Badges:**
+  - In split layouts, **only the currently focused Agent pane** renders the `Composer` input box; unfocused pinned Agent panes dedicate **100% of their vertical height** to their `Transcript`.
+  - Pinned pane headers display `📌 #1`..`📌 #3` (while the Active Stage displays `Stage`), and pinned threads show a `📌` badge on their `ᛇ Grein` sidebar rows.
+- **Live Multi-PTY Streaming, Per-Pane `PtyResize`, Focus Cycling & Mouse Controls:**
+  - All visible `>_` shell panes receive concurrent live `PtyScreenSnapshot` updates and independent per-pane `PtyResize` dimensions matching each split `Rect`.
+  - Cycle focus across split panes via `w` in `MANAGE · GREIN`, `Ctrl+G w`, or custom `:bind` shortcuts for `focus_next_pane` / `focus_prev_pane`.
+  - Left-clicking a split pane switches focus directly to it; mouse wheel scrolling (`±3` lines) and drag/double-click/triple-click selections (`app/split_mouse.rs`) operate strictly inside the targeted split pane.
+
+---
+
+## 3. `⎇ Worktrees` & Non-Git Shadow Fallback
 
 Worktree isolation is opt-in per thread via `/:worktree` (`/:wt`) or `:worktree`.
 
@@ -68,7 +95,7 @@ Worktree isolation is opt-in per thread via `/:worktree` (`/:wt`) or `:worktree`
 
 ---
 
-## 3. Embedded `>_` PTY Terminals
+## 4. Embedded `>_` PTY Terminals
 
 Launching `grein` opens directly into `WRITE · SHELL` inside `$SHELL`:
 
@@ -80,13 +107,13 @@ Launching `grein` opens directly into `WRITE · SHELL` inside `$SHELL`:
 
 ---
 
-## 4. Centered Command Palette, Composer `/:<cmd>`, Clipboard Images, Markdown & Autocomplete
+## 5. Centered Command Palette, Composer `/:<cmd>`, Clipboard Images, Markdown & Autocomplete
 
-- **Centered Fuzzy Command Palette (`Ctrl+Shift+P` / `Ctrl+G p` / `:`) & Multi-Level `Tab` Completion:**
-  - Press `Ctrl+Shift+P` anywhere (`WRITE` or `MANAGE`), `Ctrl+G p`, or `:` (in `MANAGE`) to open the centered VS Code / Zed-style fuzzy **Command Palette** (`palette_modal.rs`) without un-zooming or changing pane focus, displaying categories and live `:bind` shortcuts side-by-side (`command_registry.rs`).
+- **Centered Fuzzy Command Palette (`Ctrl+Shift+P` / `:` / `p` in Worktrees) & Multi-Level `Tab` Completion:**
+  - Press `Ctrl+Shift+P` anywhere (`WRITE` or `MANAGE`), `:` (in `MANAGE`), or `p` (in `⎇ Worktrees`) to open the centered VS Code / Zed-style fuzzy **Command Palette** (`palette_modal.rs`) without un-zooming or changing pane focus, displaying categories and live `:bind` shortcuts side-by-side (`command_registry.rs`). (`p` in `MANAGE · GREIN` pins/unpins split panes.)
   - Both the Command Palette and Composer `/:` support multi-level `Tab` argument completion for 1+ char prefixes (e.g., `/:profile d` + `Tab` -> `/:profile default`, `/:profile default d` + `Tab`, `/:new --profile`, `/:model --default`, `/:theme`, `/:bind`, `/:sidebar`).
 - **Grein `/:<cmd>` vs. ACP `/<cmd>`, `/clear` & `/resume` Routing:**
-  - **Grein Composer Commands (`/:<cmd>`):** Prefixing a Composer command with `/:` invokes Grein's built-in commands directly (`/:theme`, `/:colors`/`/:color`, `/:settings`/`/:setting`, `/:usage`/`/:context`, `/:group`/`/:folder`, `/:new [path]`/`/:new --cwd <path> [title]`, `/:cd <path>`, `/:clear`, `/:resume`/`/:conversation`, `/:reload`/`/:reload --server`, `/:help`/`/:?`, `/:agent`, `/:model`, `/:mode`, `/:thinking`/`/:effort`, `/:worktree`/`/:wt`, `/:term --root`, `/:copy`, `/:zoom`, `/:quit`, etc.). Unknown `/:<cmd>` inputs surface `Unknown grein command: :<name>` locally without leaking to the agent.
+  - **Grein Composer Commands (`/:<cmd>`):** Prefixing a Composer command with `/:` invokes Grein's built-in commands directly (`/:pin`, `/:unpin`, `/:unpin-all`, `/:theme`, `/:colors`/`/:color`, `/:settings`/`/:setting`, `/:usage`/`/:context`, `/:group`/`/:folder`, `/:new [path]`/`/:new --cwd <path> [title]`, `/:cd <path>`, `/:clear`, `/:resume`/`/:conversation`, `/:reload`/`/:reload --server`, `/:help`/`/:?`, `/:agent`, `/:model`, `/:mode`, `/:thinking`/`/:effort`, `/:worktree`/`/:wt`, `/:term --root`, `/:copy`, `/:zoom`, `/:quit`, etc.). Unknown `/:<cmd>` inputs surface `Unknown grein command: :<name>` locally without leaking to the agent.
   - **ACP Pass-Through (`/<cmd>`) & Local Interceptions:** Plain `/<cmd>` submissions (`/help`, `/compact`, `/review`, `/cost`, `/model`, custom agent skills, etc.) pass cleanly to the ACP agent—except `/clear` (and `/:clear`), which resets the thread's ACP session and clears the transcript locally, and bare `/resume` / `/conversation`, which open the ACP `SessionPickerModal`.
 - **Visual Multiline, `ᛇ` Prompt, Sent History & Readline Editing:** `Shift+Enter`, `Ctrl+J`, `Alt+Enter`, or `Ctrl+Enter` inserts a newline; `Enter` submits prompts, `/:<cmd>` / `/clear` commands, ACP `/<cmd>` prompts, or `!command` inline shell commands. Composer renders with a crisp `ᛇ` prompt gutter (`U+16C7`); `↑`/`↓` navigate wrapped visual lines inside multiline text and cycle sent prompts, `/:cmd`, `!cmd`, and `/resume` history at the top/bottom row (stashing and restoring unsent drafts cleanly), while `PageUp`/`PageDown` scroll the active transcript (`±10` lines). Full readline bindings (`Ctrl+A/E/B/F/D/K/U/W`, `Alt+←/→/B/F/D/Backspace`, `Ctrl+Y` kill-ring yank, `Ctrl+V`/`Cmd+V` clipboard paste, `Ctrl+C` cancel/clear) are supported.
 - **Clipboard Image Paste, File Drops & ACP Delivery (`clipboard_image.rs`):**
@@ -120,7 +147,7 @@ Prefixing a `Composer` submission with `!` in `WRITE · AGENT` executes an inlin
 
 ---
 
-## 5. Themes, Tabbed Settings Modal, Two-Tier Keymaps, Fuzzy Help & Copy/Paste
+## 6. Themes, Tabbed Settings Modal, Two-Tier Keymaps, Fuzzy Help & Copy/Paste
 
 - **Tabbed `Themes | Colors | Settings` Modal (`/:theme`, `/:colors`, `/:settings` or `:` palette):**
   - Open directly to a tab via `:theme` / `/:theme` (or pass `/:theme <preset>` to apply immediately), `:colors` / `/:colors` (aliases `:color` / `/:color`), or `:settings` / `/:settings` (aliases `:setting` / `/:setting`). Switch tabs with `Left`/`Right` or `Tab`, and interact with tabs, rows, and scrolling via mouse left/right clicks and wheel scroll.
@@ -138,7 +165,7 @@ Prefixing a `Composer` submission with `!` in `WRITE · AGENT` executes an inlin
 
 ---
 
-## 6. Multi-Provider ACP Agents, Headless CLI & Global Preferences
+## 7. Multi-Provider ACP Agents, Headless CLI & Global Preferences
 
 ### Zero-Bundling Host Discovery Model
 **grein** never bundles proprietary or unfree ACP agent binaries inside the application or `flake.nix`. Users install and upgrade their preferred agent CLIs on `$PATH` (or point to custom servers via config or environment variables) while reusing local OAuth/SSO credentials with zero API key setup:
@@ -163,7 +190,7 @@ Prefixing a `Composer` submission with `!` in `WRITE · AGENT` executes an inlin
 
 ### Sibling Spawning, Concurrent Sessions & Provider Switching
 - **Sibling-in-Current-Tree Spawning (`Select Agent`, `/:agent`, `:<provider>`):**
-  - Open the **`Select Agent`** modal via `:agent` in the Command Palette (`Ctrl+Shift+P` / `Ctrl+G p` / `:`) or bare `/:agent` in Composer (`/:ag` ghost-text autocomplete), or spawn directly via `/:agent <provider> [title]` or `:<provider> [title]`. Providers match case-insensitively by short ID (`agy`, `claude`, custom stem), `plugin_id`, or display name.
+  - Open the **`Select Agent`** modal via `:agent` in the Command Palette (`Ctrl+Shift+P` / `:` / `p` in Worktrees) or bare `/:agent` in Composer (`/:ag` ghost-text autocomplete), or spawn directly via `/:agent <provider> [title]` or `:<provider> [title]`. Providers match case-insensitively by short ID (`agy`, `claude`, custom stem), `plugin_id`, or display name.
   - Spawning inherits the target thread's `cwd` and shares its `parent_thread_id` (`None` at root depth 0—adding a root sibling—or `Some(parent)` inside sub-trees), then focuses the new thread in `WRITE · AGENT` (`Composer`). Unavailable providers refuse creation and surface their install hint (for example `nix shell --impure nixpkgs#claude-agent-acp`).
 - **Concurrent Per-Provider Sessions, Grouped `configOptions` & Startup Buffering:**
   - The engine maintains independent stdio ACP drivers per provider alongside per-thread session bindings, allowing `agy`, `claude`, and custom ACP agents to run concurrently on separate threads in the same workspace.
