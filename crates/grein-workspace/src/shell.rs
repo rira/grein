@@ -421,11 +421,57 @@ fn is_bash_shell(shell: &str) -> bool {
 }
 
 fn shell_command_args(shell: &str, interactive: bool) -> &'static [&'static str] {
-    if interactive && is_zsh_shell(shell) {
-        &["-i", "+m", "-o", "no_zle", "-c"]
-    } else {
-        &["-c"]
+    if !interactive {
+        return &["-c"];
     }
+    match shell_stem_lower(shell).as_deref() {
+        Some("zsh") => &["-i", "+m", "-o", "no_zle", "-c"],
+        Some("bash") => &["-i", "+m", "-c"],
+        Some("fish") => &["-i", "-c"],
+        _ => &["-c"],
+    }
+}
+
+fn is_env_assignment(token: &str) -> bool {
+    let Some((name, _)) = token.split_once('=') else {
+        return false;
+    };
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_shell_builtin_or_keyword(word: &str) -> bool {
+    const BUILTINS: &[&str] = &[
+        "cd", "echo", "export", "unset", "set", "eval", "exec", "exit", "source", ".", "test",
+        "[", "[[", "if", "for", "while", "until", "case", "true", "false", "pwd", "printf", "read",
+        "shift", "trap", "umask", "wait", "type", "command", "builtin", "alias", "unalias", "hash",
+        "jobs", "fg", "bg", "kill", "local", "declare", "typeset", "readonly", "return", "break",
+        "continue", "history", "ulimit", "times", "getopts", "pushd", "popd", "dirs", "shopt",
+        "setopt", "unsetopt", "autoload", "emulate", "zmodload", "functions", "function", "time",
+        "{", "(",
+    ];
+    BUILTINS.contains(&word)
+}
+
+fn should_auto_enable_interactive(command: &str) -> bool {
+    let Some(token) = shlex::Shlex::new(command).find(|tok| !is_env_assignment(tok)) else {
+        return false;
+    };
+    let first_word = token
+        .split([';', '|', '&', '<', '>', '(', ')', '{'])
+        .next()
+        .unwrap_or("");
+    if first_word.is_empty()
+        || first_word.contains('/')
+        || is_shell_builtin_or_keyword(first_word)
+    {
+        return false;
+    }
+    which::which(first_word).is_err()
 }
 
 pub trait ShellQuoter: Send + Sync {
@@ -544,7 +590,7 @@ fn apply_color_env(cmd: &mut Command, is_pty: bool) {
 fn default_color_wrappers(shell: &str) -> &'static str {
     #[cfg(target_os = "linux")]
     {
-        if is_zsh_shell(shell) {
+        if is_zsh_shell(shell) || is_bash_shell(shell) {
             "function ls { command ls --color=auto \"$@\"; }; function grep { command grep --color=auto \"$@\"; }"
         } else {
             "ls() { command ls --color=auto \"$@\"; }; grep() { command grep --color=auto \"$@\"; }"
@@ -552,7 +598,7 @@ fn default_color_wrappers(shell: &str) -> &'static str {
     }
     #[cfg(target_os = "macos")]
     {
-        if is_zsh_shell(shell) {
+        if is_zsh_shell(shell) || is_bash_shell(shell) {
             "function grep { command grep --color=auto \"$@\"; }"
         } else {
             "grep() { command grep --color=auto \"$@\"; }"
@@ -574,6 +620,7 @@ fn build_pty_shell_script_with_options(
     if !is_posix_shell(shell) {
         return command.to_string();
     }
+    let interactive = interactive || should_auto_enable_interactive(command);
     let wrappers = default_color_wrappers(shell);
     if rc_file.is_none() && !interactive {
         if wrappers.is_empty() {
@@ -618,6 +665,19 @@ fn attach_session_isolation(cmd: &mut Command) {
     }
 }
 
+fn strip_bash_job_control_warnings(stderr: String) -> String {
+    let mut out = String::with_capacity(stderr.len());
+    for line in stderr.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        let is_job_control_warn = trimmed.contains(": cannot set terminal process group")
+            || trimmed.contains(": no job control in this shell");
+        if !is_job_control_warn {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 fn wait_and_collect(
     mut child: Child,
     command: &str,
@@ -625,8 +685,16 @@ fn wait_and_collect(
     stderr_reader: PipeReader,
     timeout: Duration,
     normal_drain_wait: Option<Duration>,
+    strip_bash_warnings: bool,
 ) -> io::Result<ShellCommandOutput> {
     let exit_status = child.wait_timeout(timeout)?;
+    let filter_stderr = |stderr: String| {
+        if strip_bash_warnings {
+            strip_bash_job_control_warnings(stderr)
+        } else {
+            stderr
+        }
+    };
 
     if let Some(status) = exit_status {
         stdout_reader.signal_child_exited();
@@ -634,7 +702,7 @@ fn wait_and_collect(
         Ok(ShellCommandOutput {
             command: command.to_string(),
             stdout: stdout_reader.finish_until(drain_deadline),
-            stderr: stderr_reader.finish_until(drain_deadline),
+            stderr: filter_stderr(stderr_reader.finish_until(drain_deadline)),
             exit_code: exit_status_code(status),
             timed_out: false,
         })
@@ -654,11 +722,28 @@ fn wait_and_collect(
         Ok(ShellCommandOutput {
             command: command.to_string(),
             stdout: stdout_reader.finish_until(Some(drain_deadline)),
-            stderr: stderr_reader.finish_until(Some(drain_deadline)),
+            stderr: filter_stderr(stderr_reader.finish_until(Some(drain_deadline))),
             exit_code: -1,
             timed_out: true,
         })
     }
+}
+
+fn prepare_shell_invocation(
+    cwd: &Path,
+    shell: &str,
+    command: &str,
+    options: &ShellExecOptions,
+) -> (&'static [&'static str], String, bool) {
+    let interactive = options.interactive || should_auto_enable_interactive(command);
+    let rc_file = resolve_rc_file(cwd, options);
+    let script =
+        build_pty_shell_script_with_options(shell, command, rc_file.as_deref(), interactive);
+    (
+        shell_command_args(shell, interactive),
+        script,
+        interactive && is_bash_shell(shell),
+    )
 }
 
 fn run_pipe_command_with_options(
@@ -674,19 +759,14 @@ fn run_pipe_command_with_options(
 
     let shell = resolve_shell(shell_override);
     let mut cmd = Command::new(&shell);
-    if let Some(opts) = options {
-        let rc_file = resolve_rc_file(cwd, opts);
-        let script = build_pty_shell_script_with_options(
-            &shell,
-            command,
-            rc_file.as_deref(),
-            opts.interactive,
-        );
-        cmd.args(shell_command_args(&shell, opts.interactive))
-            .arg(&script);
+    let strip_bash_warnings = if let Some(opts) = options {
+        let (args, script, strip) = prepare_shell_invocation(cwd, &shell, command, opts);
+        cmd.args(args).arg(&script);
+        strip
     } else {
         cmd.arg("-c").arg(command);
-    }
+        false
+    };
     cmd.current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -711,6 +791,7 @@ fn run_pipe_command_with_options(
         stderr_reader,
         timeout,
         Some(PTY_EXIT_DRAIN_WAIT),
+        strip_bash_warnings,
     )
 }
 
@@ -756,7 +837,7 @@ pub fn run_shell_command_with_pty_and_options_blocking(
 
     #[cfg(unix)]
     {
-        let (master_fd, slave_keepalive, wake_read, wake_write, mut child) = {
+        let (master_fd, slave_keepalive, wake_read, wake_write, strip_bash_warnings, mut child) = {
             let spawn_guard = crate::pty_session::unix::lock_pty_spawn();
             let (master_fd, slave_fd) = match crate::pty_session::unix::open_pty_pair(
                 shell_vt::BANG_PTY_ROWS,
@@ -781,15 +862,10 @@ pub fn run_shell_command_with_pty_and_options_blocking(
             let slave_file = File::from(slave_fd);
             let slave_keepalive = slave_file.try_clone().ok();
             let shell = resolve_shell(shell_override);
-            let rc_file = resolve_rc_file(cwd, options);
-            let script = build_pty_shell_script_with_options(
-                &shell,
-                command,
-                rc_file.as_deref(),
-                options.interactive,
-            );
+            let (args, script, strip_bash_warnings) =
+                prepare_shell_invocation(cwd, &shell, command, options);
             let mut cmd = Command::new(&shell);
-            cmd.args(shell_command_args(&shell, options.interactive))
+            cmd.args(args)
                 .arg(&script)
                 .current_dir(cwd)
                 .stdin(Stdio::null())
@@ -804,6 +880,7 @@ pub fn run_shell_command_with_pty_and_options_blocking(
                 slave_keepalive,
                 wake_read,
                 wake_write,
+                strip_bash_warnings,
                 spawn_result?,
             )
         };
@@ -823,6 +900,7 @@ pub fn run_shell_command_with_pty_and_options_blocking(
             stderr_reader,
             timeout,
             Some(PTY_EXIT_DRAIN_WAIT),
+            strip_bash_warnings,
         )
     }
 

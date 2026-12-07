@@ -14,8 +14,9 @@ use grein_workspace::git::{GitError, GitRepository, MergeResult};
 use grein_workspace::pty_session::{InteractivePtySession, PtyScreenSnapshot};
 use grein_workspace::shadow::{detect_git_environment, ShadowSnapshot};
 use grein_workspace::shell::{
-    run_shell_command_blocking, run_shell_command_with_pty_and_shell_blocking,
-    run_shell_command_with_pty_blocking,
+    run_shell_command_blocking, run_shell_command_with_pty_and_options_blocking,
+    run_shell_command_with_pty_and_shell_blocking, run_shell_command_with_pty_blocking,
+    ShellExecOptions,
 };
 use grein_workspace::teardown::{TeardownAction, TeardownOutcome};
 use tempfile::{tempdir, TempDir};
@@ -609,6 +610,117 @@ fn shell_respects_user_shell_env_var_isolated() {
     assert!(
         out.status.success(),
         "isolated SHELL test failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_bash_auto_interactive_bashrc_alias_and_unknown_exit_127_isolated() {
+    let Some(bash_bin) = std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .map(|d| d.join("bash"))
+            .find(|c| c.is_file())
+    }) else {
+        return;
+    };
+
+    const FLAG: &str = "GREIN_TEST_BASH_BASHRC_ALIAS";
+    if let Some(bash_path) = std::env::var_os(FLAG) {
+        let bash_path = bash_path.to_string_lossy();
+        let dir = tempdir().expect("tempdir");
+
+        let alias_out = run_shell_command_with_pty_and_options_blocking(
+            dir.path(),
+            "g update",
+            Duration::from_secs(5),
+            4096,
+            Some(bash_path.as_ref()),
+            &ShellExecOptions::default(),
+        )
+        .expect("bash alias command runs");
+        assert_eq!(alias_out.exit_code, 0, "stderr: {}", alias_out.stderr);
+        assert!(!alias_out.timed_out);
+        assert!(
+            alias_out.stdout.contains("GIT_OK"),
+            "expected GIT_OK in stdout: {:?}",
+            alias_out.stdout
+        );
+        assert_eq!(alias_out.stdout.trim(), "GIT_OK update");
+        assert!(
+            !alias_out.stderr.contains("cannot set terminal process group"),
+            "unexpected job control warning: {:?}",
+            alias_out.stderr
+        );
+        assert!(
+            !alias_out.stderr.contains("no job control in this shell"),
+            "unexpected job control warning: {:?}",
+            alias_out.stderr
+        );
+        assert!(
+            alias_out.stderr.trim().is_empty(),
+            "expected empty stderr, got: {:?}",
+            alias_out.stderr
+        );
+
+        let default_bang_out = run_shell_command_with_pty_blocking(
+            dir.path(),
+            "g update",
+            Duration::from_secs(5),
+            4096,
+        )
+        .expect("default !cmd with SHELL=bash runs");
+        assert_eq!(default_bang_out.exit_code, 0, "stderr: {}", default_bang_out.stderr);
+        assert_eq!(default_bang_out.stdout.trim(), "GIT_OK update");
+        assert!(default_bang_out.stderr.trim().is_empty(), "stderr: {:?}", default_bang_out.stderr);
+
+        let unknown_out = run_shell_command_with_pty_and_options_blocking(
+            dir.path(),
+            "grein_nonexistent_command_or_alias_xyz",
+            Duration::from_secs(5),
+            4096,
+            Some(bash_path.as_ref()),
+            &ShellExecOptions::default(),
+        )
+        .expect("unknown command runs");
+        assert_eq!(unknown_out.exit_code, 127, "stderr: {}", unknown_out.stderr);
+        assert!(!unknown_out.timed_out);
+        assert!(
+            !unknown_out.stderr.contains("cannot set terminal process group"),
+            "unexpected job control warning: {:?}",
+            unknown_out.stderr
+        );
+        assert!(
+            !unknown_out.stderr.contains("no job control in this shell"),
+            "unexpected job control warning: {:?}",
+            unknown_out.stderr
+        );
+        return;
+    }
+
+    let home_dir = tempdir().expect("temp home");
+    fs::write(
+        home_dir.path().join(".bashrc"),
+        "case $- in *i*) ;; *) return;; esac\nalias g='echo GIT_OK'\n",
+    )
+    .expect("write .bashrc");
+
+    let exe = std::env::current_exe().expect("test binary");
+    let out = Command::new(exe)
+        .arg("--exact")
+        .arg("shell_bash_auto_interactive_bashrc_alias_and_unknown_exit_127_isolated")
+        .arg("--nocapture")
+        .env(FLAG, &bash_bin)
+        .env("HOME", home_dir.path())
+        .env("SHELL", &bash_bin)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("BASH_ENV")
+        .output()
+        .expect("run isolated bash .bashrc test");
+    assert!(
+        out.status.success(),
+        "isolated bash .bashrc test failed:\n{}\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );

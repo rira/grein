@@ -386,9 +386,13 @@ fn test_is_posix_shell_and_build_pty_shell_script() {
 fn test_build_pty_shell_script_with_options_and_shell_args() {
     assert_eq!(shell_command_args("/bin/zsh", true), &["-i", "+m", "-o", "no_zle", "-c"]);
     assert_eq!(shell_command_args("/bin/zsh", false), &["-c"]);
-    assert_eq!(shell_command_args("/bin/bash", true), &["-c"]);
+    assert_eq!(shell_command_args("/bin/bash", true), &["-i", "+m", "-c"]);
+    assert_eq!(shell_command_args("/bin/bash", false), &["-c"]);
     assert_eq!(shell_command_args("/bin/sh", true), &["-c"]);
-    assert_eq!(shell_command_args("/usr/bin/fish", true), &["-c"]);
+    assert_eq!(shell_command_args("/bin/sh", false), &["-c"]);
+    assert_eq!(shell_command_args("/usr/bin/fish", true), &["-i", "-c"]);
+    assert_eq!(shell_command_args("/usr/bin/fish", false), &["-c"]);
+    assert_eq!(shell_command_args("nushell", true), &["-c"]);
 
     assert_eq!(
         build_pty_shell_script_with_options("/bin/sh", "echo hi", None, false),
@@ -437,6 +441,26 @@ fn test_build_pty_shell_script_with_options_and_shell_args() {
     );
     assert!(leading_dash.ends_with("eval ' -n; printf -- -ok'"));
     assert!(!leading_dash.contains("eval --"));
+
+    let bash_auto = build_pty_shell_script_with_options("/bin/bash", "g update", None, false);
+    assert!(bash_auto.contains("shopt -s expand_aliases"));
+    assert!(!bash_auto.contains("ls() {"));
+    assert!(bash_auto.ends_with("eval ' g update'"));
+}
+
+#[test]
+fn test_should_auto_enable_interactive() {
+    for cmd in ["g update", "  VAR=1 g update", "FOO='a b' BAR=2 g update", "grein_missing_alias_xyz --help"] {
+        assert!(should_auto_enable_interactive(cmd), "expected true for {cmd:?}");
+    }
+    for cmd in [
+        "", "   \t\n ", "VAR=1", "VAR='hello world'", "cd /tmp", "export FOO=1", "echo hi",
+        "printf '%s' ok", "[[ 1 -eq 1 ]]", "[ -f Cargo.toml ]", "( exec < /dev/tty )", "(exec cat)",
+        "{ echo hi; }", "if true; then echo ok; fi", "source ~/.bashrc", ". ./env", "/bin/echo hi",
+        "./foo", "../bin/bar", "ls -la", "sh -c true",
+    ] {
+        assert!(!should_auto_enable_interactive(cmd), "expected false for {cmd:?}");
+    }
 }
 
 #[test]
@@ -929,4 +953,35 @@ fn test_shlex_quoter_quotes_metacharacters_and_sanitizes_nul() {
     assert_eq!(quoter.quote("a b"), "'a b'");
     assert_eq!(quoter.quote("a\0b"), "ab");
     assert_eq!(quoter.quote("\0"), "''");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_bash_auto_interactive_pipe_mode_isolated() {
+    let Some(bash_bin) = std::env::var_os("PATH")
+        .and_then(|p| std::env::split_paths(&p).map(|d| d.join("bash")).find(|c| c.is_file()))
+    else {
+        return;
+    };
+    const FLAG: &str = "GREIN_BASH_AUTO_PIPE_SUBPROCESS";
+    let dir = tempfile::tempdir().expect("tempdir");
+    if std::env::var_os(FLAG).is_none() {
+        let home_dir = dir.path().join("home");
+        std::fs::create_dir_all(&home_dir).expect("mkdir home");
+        std::fs::write(home_dir.join(".bashrc"), "case $- in *i*) ;; *) return;; esac\nalias g='echo GIT_OK'\nalias ls='echo BASHRC_LS'\n").expect("write .bashrc");
+        let out = Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", "shell::tests::test_bash_auto_interactive_pipe_mode_isolated", "--nocapture"])
+            .env(FLAG, &bash_bin).env("HOME", &home_dir).env_remove("XDG_CONFIG_HOME").env_remove("BASH_ENV")
+            .output().expect("run isolated bash pipe test");
+        assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let bash_path = std::env::var(FLAG).expect("bash path");
+    let opts = ShellExecOptions::default();
+    let pipe_out = run_pipe_command_with_options(dir.path(), "g update", Duration::from_secs(5), 4096, Some(&bash_path), true, Some(&opts)).expect("pipe bash alias runs");
+    assert_eq!(pipe_out.exit_code, 0, "pipe stderr: {}", pipe_out.stderr);
+    assert_eq!(pipe_out.stdout.trim(), "GIT_OK update");
+    assert!(pipe_out.stderr.trim().is_empty(), "pipe stderr: {:?}", pipe_out.stderr);
+    let unknown = run_pipe_command_with_options(dir.path(), "grein_unknown_cmd_no_such_alias_9876", Duration::from_secs(5), 4096, Some(&bash_path), true, Some(&opts)).expect("unknown command runs");
+    assert_eq!(unknown.exit_code, 127, "stderr: {}", unknown.stderr);
 }
