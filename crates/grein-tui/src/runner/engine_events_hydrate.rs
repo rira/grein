@@ -48,6 +48,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.agent_picker = None;
     app.profile_picker = None;
     app.session_picker = None;
+    app.pin_slot_picker = None;
     app.pending_profile_enter = None;
     app.pending_worktree_delete = None;
     app.pending_thread_delete = None;
@@ -136,6 +137,11 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     if !active_id.is_empty() {
         app.active_thread_id = active_id;
     }
+    app.split = if app.active_thread_id.is_empty() {
+        crate::split::SplitState::default()
+    } else {
+        crate::split::SplitState::with_active_stage(app.active_thread_id.clone())
+    };
     app.active_transcript_md = app
         .thread_transcripts
         .get(&app.active_thread_id)

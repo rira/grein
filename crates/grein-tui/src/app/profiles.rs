@@ -256,6 +256,8 @@ impl App {
         }
         if target_id != self.active_thread_id {
             self.switch_thread(target_id);
+        } else {
+            self.split.sync_active_selection(target_id);
         }
         self.sidebar_view = SidebarView::Grein;
         if self.is_group_thread(target_id) {

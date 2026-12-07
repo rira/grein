@@ -225,6 +225,12 @@ impl App {
             BindableAction::Quit => {
                 self.request_quit_with_confirm();
             }
+            BindableAction::FocusNextPane => {
+                self.cycle_split_focus(true);
+            }
+            BindableAction::FocusPrevPane => {
+                self.cycle_split_focus(false);
+            }
             BindableAction::AcceptCompletion
             | BindableAction::NextCompletion
             | BindableAction::PrevCompletion
@@ -245,6 +251,18 @@ impl App {
             }
             "/zoom" => {
                 self.toggle_sidebar_zoom();
+                true
+            }
+            "/pin" => {
+                self.execute_pin_command(rest, from_palette);
+                true
+            }
+            "/unpin" => {
+                self.execute_unpin_command(rest, from_palette);
+                true
+            }
+            "/unpin-all" | "/unpinall" => {
+                self.execute_unpin_all_command();
                 true
             }
             "/copy" => {

@@ -473,6 +473,7 @@ impl App {
             .entry(self.active_thread_id.clone())
             .or_default();
         let active_id = self.active_thread_id.clone();
+        self.split.sync_active_selection(active_id.clone());
         self.clear_unread_badge(&active_id);
         self.clear_copy_flash();
         let active_is_agent =

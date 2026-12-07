@@ -111,7 +111,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         .map(KeyChord::display_label)
         .unwrap_or_else(|| "Ctrl+G".to_string());
     let palette_key = if km.chords_for(BindableAction::CommandPalette).is_empty() {
-        format!("{manage_first} p")
+        format!("{manage_first} :")
     } else {
         km.display_for(BindableAction::CommandPalette)
     };
@@ -176,7 +176,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: WRITE_SEC,
             keys: palette_key,
-            description: format!("Command palette (or {manage_first} p)"),
+            description: format!("Command palette (or {manage_first} :)"),
             keywords: "command palette actions commands ctrl+shift+p",
         },
         HelpEntry {
@@ -253,9 +253,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: MANAGE_SEC,
-            keys: "s, p / :, /, ?, z, q".to_string(),
-            description: "Sibling >_, palette, search, ?, zoom, quit".to_string(),
-            keywords: "shell sibling terminal palette command search filter help zoom hide show sidebar quit",
+            keys: "s, p, w, :, /, ?, z, q".to_string(),
+            description: "Shell, pin, pane, cmd, /, ?, zoom, quit".to_string(),
+            keywords: "shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quit",
         },
         HelpEntry {
             section: WT_SEC,
@@ -296,8 +296,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:<cmd> /:clear(/clear) /:copy /:reload".to_string(),
-            description: "/:usage /:commands /:zoom /:quit".to_string(),
-            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands reload server zoom hide show quit exit",
+            description: "/:usage /:commands /:pin /:zoom /:quit".to_string(),
+            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands reload server pin unpin unpin-all split zoom hide show quit exit",
         },
     ]
 }
@@ -425,7 +425,7 @@ pub(super) fn render_help_modal(f: &mut Frame, area: Rect, state: &AppState) -> 
     let show_filter_bar = state.help_filter_active || !state.help_filter_query.is_empty();
     let filter_bar_h = u16::from(show_filter_bar);
 
-    let popup_width = area.width.saturating_sub(6).clamp(30, 76).min(area.width);
+    let popup_width = area.width.saturating_sub(6).clamp(30, 84).min(area.width);
     let inner_width = popup_width.saturating_sub(2) as usize;
     let wrapped_body = crate::markdown::wrap_styled_lines(raw_body, inner_width);
 

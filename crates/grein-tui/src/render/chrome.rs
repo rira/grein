@@ -247,7 +247,7 @@ fn format_write_status_hints(
     };
     let palette_segment = match first_chord(BindableAction::CommandPalette) {
         Some(p) => format!("{p} palette"),
-        None => format!("{manage_key} p palette"),
+        None => format!("{manage_key} : palette"),
     };
     let zoom_segment = match first_chord(BindableAction::ToggleZoom) {
         Some(z) => format!("{z} sidebar"),
@@ -669,7 +669,7 @@ pub(super) fn render_status_bar(
         let left_hint = if tree_focused {
             match state.sidebar_view {
                 SidebarView::Grein => {
-                    "[↵]write [a]gent [f]ork [s]hell [r]ename [d]el [z]oom  p/: cmd  ? help"
+                    "[↵]write [a]gent [f]ork [s]hell [p]in [w]pane [r]ename [d]el [z]oom  : cmd  ? help"
                         .to_string()
                 }
                 SidebarView::Worktrees => {

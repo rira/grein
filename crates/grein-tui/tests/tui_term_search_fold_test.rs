@@ -529,7 +529,7 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
 
     // 1. Bind scroll_up to alt+k, then Alt+K calls engine.pty_scroll(5) and shows [scroll -5]
     key_tx.send(Event::Key(ctrl('g'))).unwrap();
-    key_tx.send(Event::Key(key(KeyCode::Char('p')))).unwrap();
+    key_tx.send(Event::Key(key(KeyCode::Char(':')))).unwrap();
     for ch in "bind scroll_up alt+k".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
@@ -1265,10 +1265,11 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     );
     app.transcript_search.clear();
 
-    // 3. Retired 'w' in Tree is a no-op; :worktree in palette emits AppAction::EnsureThreadWorktree
+    // 3. 'w' in Tree enters WRITE (never EnsureThreadWorktree); :worktree in palette emits AppAction::EnsureThreadWorktree
     app.tree.select_index(1); // t-agent-2 (Agent)
     assert!(app.handle_key_event(key(KeyCode::Char('w'))));
     assert!(app.pending_actions.is_empty());
+    app.set_focus(FocusedPane::Tree);
     app.open_command_palette("worktree");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(
@@ -1278,6 +1279,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
         })
     );
 
+    app.set_focus(FocusedPane::Tree);
     app.tree.select_index(2); // t-term (Terminal)
     app.open_command_palette("worktree");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
@@ -1318,7 +1320,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     for expected in [
         "a / f / r / d",
         "Sibling agent / child fork / rename / delete",
-        "s, p / :, /, ?, z, q",
+        "s, p, w, :, /, ?, z, q",
         "Esc, q, ?, or Enter to close",
     ] {
         assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");

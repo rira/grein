@@ -236,7 +236,7 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
     app.status_notice = None;
     app.last_copied_text = None;
 
-    // Retired MANAGE keys in Grein view: A, c, m, n (no active search), S, w, o, y, P
+    // Retired MANAGE keys in Grein view: A, c, m, n (no active search), S, o, y, P
     for ev in [
         shift_char('A'),
         shift_char('P'),
@@ -244,7 +244,6 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
         key(KeyCode::Char('m')),
         key(KeyCode::Char('n')),
         shift_char('S'),
-        key(KeyCode::Char('w')),
         key(KeyCode::Char('o')),
         key(KeyCode::Char('y')),
     ] {
@@ -306,13 +305,13 @@ fn ctrl_shift_p_and_ctrl_g_p_open_command_palette_from_write_and_manage() {
     assert!(app.pending_actions.is_empty());
     app.handle_key_event(key(KeyCode::Esc));
 
-    // 3. Ctrl+G p from WRITE opens Command Palette in Grein view
+    // 3. Ctrl+G : from WRITE opens Command Palette in Grein view
     app.switch_thread("r1");
     app.set_focus(FocusedPane::Composer);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     assert!(app.handle_key_event(ctrl('g')));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert!(app.handle_key_event(key(KeyCode::Char('p'))));
+    assert!(app.handle_key_event(key(KeyCode::Char(':'))));
     assert!(app.palette_active);
     assert!(app.pending_actions.is_empty());
     app.handle_key_event(key(KeyCode::Esc));
@@ -382,7 +381,7 @@ fn custom_bind_can_rebind_dieted_actions_and_help_modal_fits_110x30() {
             "Help modal must fit 110x30 for {preset:?}:\n{help_screen}"
         );
         assert!(help_screen.contains("Ctrl+Shift+P"), "{help_screen}");
-        assert!(help_screen.contains("Ctrl+G p"), "{help_screen}");
+        assert!(help_screen.contains("Ctrl+G :"), "{help_screen}");
         assert!(help_screen.contains("Shift+↑/↓/←/→"), "{help_screen}");
         assert!(help_screen.contains("Ctrl+G z"), "{help_screen}");
         assert!(!help_screen.contains("Alt+1..9"), "{help_screen}");
@@ -396,7 +395,7 @@ fn custom_bind_can_rebind_dieted_actions_and_help_modal_fits_110x30() {
     default_app.set_focus(FocusedPane::Tree);
     let group_screen = render_screen(&mut default_app, 120, 26);
     assert!(
-        group_screen.contains("[a] Agent · [s] Shell · [p] Palette"),
+        group_screen.contains("[a] Agent · [s] Shell · [:] Palette"),
         "{group_screen}"
     );
     assert!(!group_screen.contains("[n]/[a]"), "{group_screen}");

@@ -216,6 +216,7 @@ pub enum ActiveModal {
     ProfilePicker,
     ConfigPicker,
     SessionPicker,
+    PinSlotPicker,
     Help,
 }
 
@@ -837,6 +838,8 @@ pub struct App {
     pub render_cache: super::render_cache::TranscriptRenderCache,
     pub toast: super::render_cache::ToastState,
     pub dopamine: super::dopamine::DopamineState,
+    pub split: crate::split::SplitState,
+    pub pin_slot_picker: Option<crate::split::PinSlotPickerModal>,
 }
 
 pub type AppState = App;
@@ -978,6 +981,8 @@ impl Default for App {
             render_cache: super::render_cache::TranscriptRenderCache::default(),
             toast: super::render_cache::ToastState::default(),
             dopamine: super::dopamine::DopamineState::default(),
+            split: crate::split::SplitState::default(),
+            pin_slot_picker: None,
         }
     }
 }

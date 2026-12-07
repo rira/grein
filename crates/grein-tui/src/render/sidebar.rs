@@ -168,6 +168,7 @@ fn render_thread_row(
             thread_item.and_then(|t| super::profile_modal::format_root_profile_badge(state, t))
         })
         .flatten();
+    let is_pinned = state.split.is_pinned(id);
 
     if is_selected {
         let bg = theme.selection_bg;
@@ -227,6 +228,9 @@ fn render_thread_row(
                 format!(" {badge}"),
                 Style::default().fg(color).bg(bg).add_modifier(Modifier::BOLD),
             ));
+        }
+        if is_pinned {
+            spans.push(Span::styled(" 📌", Style::default().fg(theme.accent).bg(bg)));
         }
         if let Some(span) = state.unread_badge_span(id, Some(bg)) {
             spans.push(span);
@@ -293,6 +297,9 @@ fn render_thread_row(
                 format!(" {badge}"),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
             ));
+        }
+        if is_pinned {
+            spans.push(Span::styled(" 📌", Style::default().fg(theme.accent)));
         }
         if let Some(span) = state.unread_badge_span(id, None) {
             spans.push(span);

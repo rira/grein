@@ -409,7 +409,7 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     assert!(preview.contains("[Backend]"), "{preview}");
     assert!(preview.contains("API Worker"), "{preview}");
     assert!(preview.contains("[Dev]"), "{preview}");
-    assert!(preview.contains("[a] Agent · [s] Shell · [p] Palette"), "{preview}");
+    assert!(preview.contains("[a] Agent · [s] Shell · [:] Palette"), "{preview}");
     assert!(!preview.contains(" Composer "), "{preview}");
 
     // Enter on Group g1 activates g1 and keeps focus on Tree (never Composer or Terminal)

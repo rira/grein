@@ -476,10 +476,10 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     assert_eq!(cursor_pos.x, expected_x, "cursor misaligned on:\n{search_row}");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
-    // Retired 'P' in MANAGE is a no-op; Ctrl+G p -> profile opens ProfilePickerModal; 'd' is removed; Enter switches to existing root; 'n' creates new root
+    // Retired 'P' in MANAGE is a no-op; Ctrl+G : -> profile opens ProfilePickerModal; 'd' is removed; Enter switches to existing root; 'n' creates new root
     assert!(app.handle_key_event(shift_char('P')));
     assert!(app.profile_picker.is_none());
-    assert!(app.handle_key_event(key(KeyCode::Char('p'))));
+    assert!(app.handle_key_event(key(KeyCode::Char(':'))));
     for ch in "profile".chars() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
@@ -692,9 +692,9 @@ async fn test_runner_profile_picker_and_new_profile_root_roundtrip() {
     let _ = key_tx.send(Event::Key(key(KeyCode::Enter)));
     tokio::time::sleep(Duration::from_millis(80)).await;
 
-    // Open ProfilePicker via Ctrl+G then p -> profile, select prod-ro (Down), press n to create new root
+    // Open ProfilePicker via Ctrl+G then : -> profile, select prod-ro (Down), press n to create new root
     let _ = key_tx.send(Event::Key(ctrl('g')));
-    let _ = key_tx.send(Event::Key(key(KeyCode::Char('p'))));
+    let _ = key_tx.send(Event::Key(key(KeyCode::Char(':'))));
     for ch in "profile".chars() {
         let _ = key_tx.send(Event::Key(key(KeyCode::Char(ch))));
     }

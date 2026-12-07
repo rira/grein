@@ -334,6 +334,8 @@ pub enum BindableAction {
     ToggleCards,
     CopyReply,
     Quit,
+    FocusNextPane,
+    FocusPrevPane,
     AcceptCompletion,
     NextCompletion,
     PrevCompletion,
@@ -365,6 +367,8 @@ impl BindableAction {
             Self::ToggleCards,
             Self::CopyReply,
             Self::Quit,
+            Self::FocusNextPane,
+            Self::FocusPrevPane,
             Self::AcceptCompletion,
             Self::NextCompletion,
             Self::PrevCompletion,
@@ -410,6 +414,8 @@ impl BindableAction {
             Self::ToggleCards => "toggle_cards",
             Self::CopyReply => "copy_reply",
             Self::Quit => "quit",
+            Self::FocusNextPane => "focus_next_pane",
+            Self::FocusPrevPane => "focus_prev_pane",
             Self::AcceptCompletion => "accept_completion",
             Self::NextCompletion => "next_completion",
             Self::PrevCompletion => "prev_completion",
@@ -441,6 +447,8 @@ impl BindableAction {
             Self::ToggleCards => "Toggle tool/shell cards",
             Self::CopyReply => "Copy last reply or terminal screen",
             Self::Quit => "Quit Grein",
+            Self::FocusNextPane => "Cycle focus to next split pane",
+            Self::FocusPrevPane => "Cycle focus to previous split pane",
             Self::AcceptCompletion => "Accept inline Composer completion",
             Self::NextCompletion => "Next inline Composer completion",
             Self::PrevCompletion => "Previous inline Composer completion",
@@ -479,6 +487,10 @@ impl BindableAction {
             "toggle_cards" | "cards" => Some(Self::ToggleCards),
             "copy_reply" | "copy" => Some(Self::CopyReply),
             "quit" | "exit" => Some(Self::Quit),
+            "focus_next_pane" | "next_pane" | "split_next" => Some(Self::FocusNextPane),
+            "focus_prev_pane" | "focus_previous_pane" | "prev_pane" | "split_prev" => {
+                Some(Self::FocusPrevPane)
+            }
             "accept_completion" | "complete" | "completion_accept" => Some(Self::AcceptCompletion),
             "next_completion" | "completion_next" => Some(Self::NextCompletion),
             "prev_completion" | "previous_completion" | "completion_prev" => {

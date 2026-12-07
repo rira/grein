@@ -1226,7 +1226,7 @@ async fn test_pty_write_resize_snapshot_scroll_restart_and_create_terminal_failu
     tokio::time::sleep(Duration::from_millis(30)).await;
     // Bind scroll_up to alt+k via MANAGE palette, return to Terminal, then trigger PtyScroll
     send_key(&key_tx, KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
-    send_key(&key_tx, key(KeyCode::Char('p')));
+    send_key(&key_tx, key(KeyCode::Char(':')));
     submit_line(&key_tx, "bind scroll_up alt+k");
     send_key(&key_tx, key(KeyCode::Esc));
     send_key(&key_tx, alt('k'));

@@ -537,12 +537,30 @@ impl App {
                 return true;
             }
 
-            // Sidebar Command Palette (: or p)
-            if (no_ctrl_alt && key.code == KeyCode::Char(':'))
-                || (no_ctrl_alt && !shift && key.code == KeyCode::Char('p'))
-            {
+            // Sidebar Command Palette (:, or p in Worktrees) and Pin/Unpin (p in Grein)
+            if no_ctrl_alt && key.code == KeyCode::Char(':') {
                 self.sidebar_unhidden_by_manage = false;
                 self.open_command_palette("");
+                self.sync_focus_out();
+                return true;
+            }
+            if no_ctrl_alt && !shift && key.code == KeyCode::Char('p') {
+                self.sidebar_unhidden_by_manage = false;
+                if self.sidebar_view == SidebarView::Worktrees {
+                    self.open_command_palette("");
+                } else {
+                    self.handle_manage_pin_key();
+                }
+                self.sync_focus_out();
+                return true;
+            }
+            if self.sidebar_view == SidebarView::Grein
+                && no_ctrl_alt
+                && !shift
+                && key.code == KeyCode::Char('w')
+            {
+                self.sidebar_unhidden_by_manage = false;
+                self.handle_manage_cycle_split_pane();
                 self.sync_focus_out();
                 return true;
             }

@@ -400,7 +400,7 @@ fn help_modal_documents_v07_shortcuts_and_fits_110x30_in_both_keymaps() {
         for expected in [
             "Ctrl+O",
             "Ctrl+Shift+P",
-            "s, p / :",
+            "s, p, w, :",
             "/:usage",
             "/:group",
             "/:term --root",

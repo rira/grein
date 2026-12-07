@@ -530,6 +530,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.tree_hidden_counts.remove(&thread_id);
             app.last_visited_child.remove(&thread_id);
             app.last_visited_child.retain(|_, v| v != &thread_id);
+            app.split.remove_thread(&thread_id);
             app.clear_unread_badge(&thread_id);
             app.dopamine.turn_metrics.clear_thread(&thread_id);
             if app
@@ -566,6 +567,13 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 .is_some_and(|p| p.thread_id == thread_id)
             {
                 app.session_picker = None;
+            }
+            if app
+                .pin_slot_picker
+                .as_ref()
+                .is_some_and(|p| p.target_thread_id == thread_id)
+            {
+                app.pin_slot_picker = None;
             }
             app.clear_status_notice();
 
@@ -606,6 +614,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             }
 
             let active_for_unfold = app.active_thread_id.clone();
+            if !active_for_unfold.is_empty() {
+                app.split.sync_active_selection(active_for_unfold.clone());
+            }
             app.unfold_ancestors_for(&active_for_unfold);
             rebuild_tree_nodes(app);
             app.select_active_thread_in_tree();

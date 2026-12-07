@@ -16,6 +16,7 @@ pub mod render_cache;
 mod session_picker;
 mod settings_modal;
 mod slash_popup;
+mod split_ops;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -59,6 +60,10 @@ pub use render_cache::{
 };
 pub use session_picker::SessionPickerModal;
 pub use slash_popup::SlashPopupCandidate;
+pub use crate::split::{
+    PinSlotOption, PinSlotPickerModal, SlotAssignment, SlotId, SlotTarget, SplitLayout,
+    SplitPaneSlot, SplitState, MAX_PINNED_PANES,
+};
 pub use types::{
     ActiveModal, ActiveToolActivity, AgentPickerModal, AnchorItem, App, AppAction, AppConfig,
     AppEvent, AppState, ConfigPickerModal, FocusDirection, FocusPane, FocusedPane, PaneFocus,
@@ -136,6 +141,8 @@ impl App {
             Some(ActiveModal::ConfigPicker)
         } else if self.session_picker.is_some() {
             Some(ActiveModal::SessionPicker)
+        } else if self.pin_slot_picker.is_some() {
+            Some(ActiveModal::PinSlotPicker)
         } else if self.show_help_modal {
             Some(ActiveModal::Help)
         } else {
@@ -167,6 +174,7 @@ impl App {
         self.profile_picker = None;
         self.config_picker = None;
         self.session_picker = None;
+        self.pin_slot_picker = None;
         self.show_help_modal = false;
         self.help_scroll_offset = 0;
         self.help_filter_active = false;
