@@ -365,3 +365,96 @@ fn test_apply_selection_highlight_isolated_from_sidebar_and_borders() {
     assert!(!extracted.contains('│'));
     assert!(!extracted.contains("thread"));
 }
+
+#[test]
+fn test_word_bounds_at_uuid_paths_branches_and_trailing_dot() {
+    let line = "ID 0cfa15b3-dd1b-43b4-9b65-51304eac62e2 on feature/triage-1p3b-xpu-train in /mnt/d/projects/ncm, ~/projects/grein, ./foo.rs, .gitignore, status.json.";
+    for token in [
+        "0cfa15b3-dd1b-43b4-9b65-51304eac62e2",
+        "feature/triage-1p3b-xpu-train",
+        "/mnt/d/projects/ncm",
+        "~/projects/grein",
+        "./foo.rs",
+        ".gitignore",
+    ] {
+        let start = line.find(token).unwrap();
+        let end = start + token.len() - 1;
+        assert_eq!(word_bounds_at(line, start + 2), Some((start, end)), "{token}");
+    }
+    let status_dot = line.find("status.json.").unwrap();
+    assert_eq!(
+        word_bounds_at(line, status_dot + 3),
+        Some((status_dot, status_dot + "status.json".len() - 1))
+    );
+}
+
+#[test]
+fn test_double_click_inline_code_wrapped_and_fenced_blocks() {
+    let theme = grein_tui::theme::ThemePalette::from_preset(grein_tui::theme::ThemePreset::Ansi);
+    let md = "Run `git checkout feature/foo` and `bar` now.\n\nWrapped `alpha beta gamma delta` end.\n\n```sh\ngit status --short\n```";
+    let tagged = grein_tui::markdown::default_markdown_parser().render_document(
+        md,
+        Some(24),
+        &theme,
+        Style::default(),
+        true,
+        grein_tui::syntax::default_highlighter(),
+        grein_tui::markdown::default_ansi_renderer(),
+    );
+    let (lines, meta) = grein_tui::markdown::wrap_tagged_lines_with_meta(tagged, 24);
+
+    // 1. Inside inline code with spaces -> whole span "git checkout feature/foo" across wrap if wrapped
+    let row0 = lines
+        .iter()
+        .position(|l| l.spans.iter().any(|s| s.content.contains("git checkout")))
+        .expect("git checkout row");
+    let col0 = lines[row0]
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect::<String>()
+        .find("checkout")
+        .unwrap()
+        + 2;
+    let (s1, e1, cc1) =
+        grein_tui::selection::resolve_double_click_selection(&lines, &meta, row0, col0).unwrap();
+    assert_eq!(cc1, None);
+    assert_eq!(
+        extract_lines_selection(&lines, &meta, s1, e1),
+        "git checkout feature/foo"
+    );
+
+    // 2. Second separate inline span `bar` does not merge with first span
+    let bar_row = lines
+        .iter()
+        .position(|l| l.spans.iter().any(|s| s.content.as_ref() == "bar"))
+        .expect("bar row");
+    let bar_col = lines[bar_row]
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect::<String>()
+        .find("bar")
+        .unwrap();
+    let (s2, e2, _) =
+        grein_tui::selection::resolve_double_click_selection(&lines, &meta, bar_row, bar_col)
+            .unwrap();
+    assert_eq!(extract_lines_selection(&lines, &meta, s2, e2), "bar");
+
+    // 3. Fenced code block still selects single token rather than full line
+    let fence_row = lines
+        .iter()
+        .position(|l| l.spans.iter().any(|s| s.content.contains("--short")))
+        .expect("fence row");
+    let fence_col = lines[fence_row]
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect::<String>()
+        .find("--short")
+        .unwrap();
+    let (sf, ef, _) =
+        grein_tui::selection::resolve_double_click_selection(&lines, &meta, fence_row, fence_col)
+            .unwrap();
+    assert_eq!(extract_lines_selection(&lines, &meta, sf, ef), "--short");
+}

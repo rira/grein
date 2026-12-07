@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
+- **Smart Double-Click Block & Token Selection (`grein-tui`):** Double-clicking inside inline code (`` `...` ``) selects the entire inline-code span (including spaces and wrapped rows/cells), while double-clicking outside inline code across Transcript, embedded Shell, and Diff panes selects full UUIDs, paths, and git branches (`_`, `-`, `/`, `.`, `~`) while trimming sentence-trailing periods.
+- **`MANAGE · GREIN` New Agent Shortcut (`n` → `a`):** Changed the `MANAGE · GREIN` agent creation shortcut from `n` to `a` (`[a]gent`), eliminating the shortcut collision with `/` transcript search next-match (`n`). (`⎇ Worktrees` continues using `n`.)
 - **Library-First ISP Refactoring Across All 5 Workspace Crates:** Replaced hand-rolled parsers, encoders, timeout/process shims, file walkers, and custom data structures with vetted permissive open-source crates kept strictly private behind narrow domain ISP ports and helpers (`docs/ARCHITECTURE.md`):
   - **`grein-core`:** Adopted `toml` behind `SettingsCodec` (preserving `= null` unset semantics), consolidated config base resolution onto `grein-core::paths`, and replaced manual `unsafe extern "C" geteuid` with `libc::geteuid`.
   - **`grein-acp`:** Adopted `toml` behind `PolicyConfigDecoder`, `shell-words` in `policy/command.rs`, and `tokio-util` (`codec`) bounded lossy NDJSON framing in `stdio/process.rs`.

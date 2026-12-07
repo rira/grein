@@ -369,7 +369,7 @@ pub(super) fn render_group_pane(
         Style::default().fg(theme.muted).add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(Span::styled(
-        "   [n] New agent · [s] Shell · [p] Palette",
+        "   [a] Agent · [s] Shell · [p] Palette",
         Style::default().fg(theme.text),
     )));
     lines.push(Line::from(Span::styled(

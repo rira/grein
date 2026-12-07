@@ -236,13 +236,13 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
     app.status_notice = None;
     app.last_copied_text = None;
 
-    // Retired MANAGE keys in Grein view: A, a, c, m, S, w, o, y, P
+    // Retired MANAGE keys in Grein view: A, c, m, n (no active search), S, w, o, y, P
     for ev in [
         shift_char('A'),
         shift_char('P'),
-        key(KeyCode::Char('a')),
         key(KeyCode::Char('c')),
         key(KeyCode::Char('m')),
+        key(KeyCode::Char('n')),
         shift_char('S'),
         key(KeyCode::Char('w')),
         key(KeyCode::Char('o')),
@@ -396,7 +396,7 @@ fn custom_bind_can_rebind_dieted_actions_and_help_modal_fits_110x30() {
     default_app.set_focus(FocusedPane::Tree);
     let group_screen = render_screen(&mut default_app, 120, 26);
     assert!(
-        group_screen.contains("[n] New agent · [s] Shell · [p] Palette"),
+        group_screen.contains("[a] Agent · [s] Shell · [p] Palette"),
         "{group_screen}"
     );
     assert!(!group_screen.contains("[n]/[a]"), "{group_screen}");

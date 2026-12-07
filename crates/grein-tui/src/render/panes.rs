@@ -543,14 +543,10 @@ pub fn build_transcript_wrapped_lines_with_meta(
                         "> ↳ Forked from {parent_title} ({} ancestor turns in LLM context)",
                         meta.inherited_turn_count
                     );
-                    transcript_lines.push(WrappableLine {
-                        line: Line::from(Span::styled(
-                            banner,
-                            Style::default().fg(state.theme_palette.muted),
-                        )),
-                        is_list_item: false,
-                        table_row: None,
-                    });
+                    transcript_lines.push(WrappableLine::plain(Line::from(Span::styled(
+                        banner,
+                        Style::default().fg(state.theme_palette.muted),
+                    ))));
                     let has_body = if use_blocks {
                         state
                             .thread_blocks
@@ -560,11 +556,7 @@ pub fn build_transcript_wrapped_lines_with_meta(
                         !display_md.trim().is_empty()
                     };
                     if has_body {
-                        transcript_lines.push(WrappableLine {
-                            line: Line::raw(""),
-                            is_list_item: false,
-                            table_row: None,
-                        });
+                        transcript_lines.push(WrappableLine::plain(Line::raw("")));
                     }
                 }
             }

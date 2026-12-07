@@ -316,44 +316,20 @@ impl App {
                     let row = snap.cells.get(content_row)?;
                     let is_wrapped = snap.row_wrapped.get(content_row).copied().unwrap_or(false);
                     let text = Self::pty_row_text_for_word_bounds(row, is_wrapped);
-                    word_bounds_at(&text, local_col).map(|b| (b, None))
+                    word_bounds_at(&text, local_col)
+                        .map(|(ws, we)| ((content_row, ws), (content_row, we), None))
                 }),
-            SelectionPane::Transcript | SelectionPane::WorktreeDiff => self
-                .last_rendered_lines
-                .get(content_row)
-                .and_then(|line| {
-                    let is_hard_ended = !self
-                        .last_rendered_meta
-                        .get(content_row + 1)
-                        .is_some_and(|m| m.soft_wrapped);
-                    let raw = line_plain_text(line);
-                    let effective = if is_hard_ended {
-                        raw.trim_end_matches(' ')
-                    } else {
-                        raw.as_str()
-                    };
-                    let table_cell = self
-                        .last_rendered_meta
-                        .get(content_row)
-                        .and_then(|m| m.table_row.as_deref())
-                        .and_then(|tr| {
-                            tr.cells
-                                .iter()
-                                .find(|c| local_col >= c.col_start && local_col <= c.col_end)
-                        });
-                    if let Some(cell) = table_cell {
-                        let (cs, ce) = cell.content_cols?;
-                        let (ws, we) = word_bounds_at(effective, local_col)?;
-                        let ws = ws.max(cs);
-                        let we = we.min(ce);
-                        (ws <= we).then_some(((ws, we), Some((cell.col_start, cell.col_end))))
-                    } else {
-                        word_bounds_at(effective, local_col).map(|b| (b, None))
-                    }
-                }),
+            SelectionPane::Transcript | SelectionPane::WorktreeDiff => {
+                crate::selection::resolve_double_click_selection(
+                    &self.last_rendered_lines,
+                    &self.last_rendered_meta,
+                    content_row,
+                    local_col,
+                )
+            }
         };
 
-        let Some(((ws, we), cell_cols)) = resolved else {
+        let Some((start, end, cell_cols)) = resolved else {
             self.pane_selection = None;
             self.frozen_pty_snapshot = None;
             return;
@@ -361,8 +337,8 @@ impl App {
 
         let sel = PaneSelection {
             pane,
-            anchor: (content_row, ws),
-            focus: (content_row, we),
+            anchor: start,
+            focus: end,
             dragging: false,
             cell_cols,
         };

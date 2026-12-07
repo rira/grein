@@ -669,7 +669,7 @@ pub(super) fn render_status_bar(
         let left_hint = if tree_focused {
             match state.sidebar_view {
                 SidebarView::Grein => {
-                    "[↵]write [n]ew [f]ork [s]hell [r]ename [d]el [z]oom  p/: cmd  ? help"
+                    "[↵]write [a]gent [f]ork [s]hell [r]ename [d]el [z]oom  p/: cmd  ? help"
                         .to_string()
                 }
                 SidebarView::Worktrees => {

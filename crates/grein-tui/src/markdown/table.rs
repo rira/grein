@@ -3,14 +3,14 @@ use ratatui::text::{Line, Span};
 
 use crate::theme::ThemePalette;
 
-use super::inline::parse_inline_spans_with_theme_and_arrow;
-use super::table_meta::{TableCellMeta, TableRowMeta};
-use super::wrap::{spans_display_width, wrap_spans_to_width_with_meta, WrappableLine};
+use super::inline::parse_inline_spans_with_ranges;
+use super::table_meta::{InlineCodeRange, TableCellMeta, TableRowMeta};
+use super::wrap::{spans_display_width, wrap_spans_to_width_with_ranges, WrappableLine};
 use super::{
     is_horizontal_rule, parse_opening_fence, strip_blockquote_prefix, strip_heading_prefix,
 };
 
-type WrappedCell = (Vec<Vec<Span<'static>>>, Vec<bool>);
+type WrappedCell = (Vec<Vec<Span<'static>>>, Vec<bool>, Vec<Vec<InlineCodeRange>>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Alignment {
@@ -180,11 +180,11 @@ pub(super) fn render_table(
     let border_style = Style::default().fg(theme.table_border);
     let arrow_color = Some(theme.accent_secondary);
 
-    let parsed_header: Vec<Vec<Span<'static>>> = table
+    let parsed_header: Vec<(Vec<Span<'static>>, Vec<InlineCodeRange>)> = table
         .header
         .iter()
         .map(|cell| {
-            parse_inline_spans_with_theme_and_arrow(
+            parse_inline_spans_with_ranges(
                 cell,
                 header_style,
                 theme.inline_code,
@@ -194,13 +194,13 @@ pub(super) fn render_table(
         })
         .collect();
 
-    let parsed_rows: Vec<Vec<Vec<Span<'static>>>> = table
+    let parsed_rows: Vec<Vec<(Vec<Span<'static>>, Vec<InlineCodeRange>)>> = table
         .rows
         .iter()
         .map(|row| {
             row.iter()
                 .map(|cell| {
-                    parse_inline_spans_with_theme_and_arrow(
+                    parse_inline_spans_with_ranges(
                         cell,
                         base_style,
                         theme.inline_code,
@@ -213,11 +213,11 @@ pub(super) fn render_table(
         .collect();
 
     let mut natural_widths = vec![1usize; ncols];
-    for (c, cell) in parsed_header.iter().enumerate() {
+    for (c, (cell, _)) in parsed_header.iter().enumerate() {
         natural_widths[c] = natural_widths[c].max(spans_display_width(cell));
     }
     for row in &parsed_rows {
-        for (c, cell) in row.iter().enumerate() {
+        for (c, (cell, _)) in row.iter().enumerate() {
             natural_widths[c] = natural_widths[c].max(spans_display_width(cell));
         }
     }
@@ -227,7 +227,7 @@ pub(super) fn render_table(
     let wrapped_header: Vec<WrappedCell> = parsed_header
         .into_iter()
         .enumerate()
-        .map(|(c, spans)| wrap_spans_to_width_with_meta(spans, col_widths[c]))
+        .map(|(c, (spans, ranges))| wrap_spans_to_width_with_ranges(spans, &ranges, col_widths[c]))
         .collect();
 
     let wrapped_rows: Vec<Vec<WrappedCell>> = parsed_rows
@@ -235,19 +235,21 @@ pub(super) fn render_table(
         .map(|row| {
             row.into_iter()
                 .enumerate()
-                .map(|(c, spans)| wrap_spans_to_width_with_meta(spans, col_widths[c]))
+                .map(|(c, (spans, ranges))| {
+                    wrap_spans_to_width_with_ranges(spans, &ranges, col_widths[c])
+                })
                 .collect()
         })
         .collect();
 
     let header_height = wrapped_header
         .iter()
-        .map(|(lines, _)| lines.len())
+        .map(|(lines, _, _)| lines.len())
         .max()
         .unwrap_or(1);
     let body_heights: Vec<usize> = wrapped_rows
         .iter()
-        .map(|row| row.iter().map(|(lines, _)| lines.len()).max().unwrap_or(1))
+        .map(|row| row.iter().map(|(lines, _, _)| lines.len()).max().unwrap_or(1))
         .collect();
     let has_wrapped_rows = header_height > 1 || body_heights.iter().any(|&h| h > 1);
 
@@ -355,11 +357,7 @@ fn build_border_line(
         }
     }
     s.push(right);
-    WrappableLine {
-        line: Line::from(Span::styled(s, style)),
-        is_list_item: false,
-        table_row: None,
-    }
+    WrappableLine::plain(Line::from(Span::styled(s, style)))
 }
 
 fn build_table_content_line(
@@ -374,9 +372,10 @@ fn build_table_content_line(
     spans.push(Span::styled("│", border_style));
     let mut cur_col = 1usize;
     let mut cells = Vec::with_capacity(col_widths.len());
+    let mut row_inline_ranges = Vec::new();
 
     for (c, &col_w) in col_widths.iter().enumerate() {
-        let (cell_lines, cell_joined) = &wrapped_row[c];
+        let (cell_lines, cell_joined, cell_ranges_all) = &wrapped_row[c];
         let cell_spans = cell_lines.get(subline).map(Vec::as_slice).unwrap_or(&[]);
         let joined_by_space = cell_joined.get(subline).copied().unwrap_or(false);
         let cell_w = spans_display_width(cell_spans);
@@ -390,10 +389,18 @@ fn build_table_content_line(
         let left_pad_w = 1 + pad_left;
         let right_pad_w = pad_right + 1;
         let col_start = cur_col;
-        let content_cols = (cell_w > 0).then(|| {
-            let cs = cur_col + left_pad_w;
-            (cs, cs + cell_w - 1)
-        });
+        let content_start = cur_col + left_pad_w;
+        let content_cols = (cell_w > 0).then(|| (content_start, content_start + cell_w - 1));
+        if let Some(cell_ranges) = cell_ranges_all.get(subline) {
+            let cell_ns = ((c as u32) + 1) << 16;
+            for r in cell_ranges {
+                row_inline_ranges.push(InlineCodeRange {
+                    id: cell_ns | (r.id & 0xffff),
+                    col_start: r.col_start + content_start,
+                    col_end: r.col_end + content_start,
+                });
+            }
+        }
         let total_cell_w = left_pad_w + cell_w + right_pad_w;
         let col_end = cur_col + total_cell_w - 1;
         cur_col += total_cell_w + 1;
@@ -411,12 +418,11 @@ fn build_table_content_line(
         spans.push(Span::styled("│", border_style));
     }
 
-    WrappableLine {
-        line: Line::from(spans),
-        is_list_item: false,
-        table_row: Some(TableRowMeta {
-            is_continuation: subline > 0,
-            cells,
-        }),
-    }
+    let mut w = WrappableLine::plain(Line::from(spans));
+    w.table_row = Some(TableRowMeta {
+        is_continuation: subline > 0,
+        cells,
+    });
+    w.inline_code_ranges = row_inline_ranges;
+    w
 }

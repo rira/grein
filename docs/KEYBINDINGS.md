@@ -185,7 +185,7 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 | `gg` / `G` | Jump to first (`gg`) or last (`G`) visible item in tree |
 | `Enter` | Switch to selected thread and enter `WRITE` mode (or activate selected heading anchor). On a `Group`: activates it while keeping focus in `MANAGE`, or toggles fold if already active |
 | `Esc` | Clear active `/` transcript search if present; otherwise activate selected node into `WRITE` mode |
-| `n` | Create a new root Agent thread (or child Agent inside a selected `Group`; note: when `/` transcript search has an active query, `n` steps to the next search match) |
+| `a` | Create a new root Agent thread (or child Agent inside a selected `Group`) |
 | `f` | Fork a child Agent branch from the selected thread (or create child Agent inside a selected `Group`) |
 | `s` | Spawn a child `>_` Terminal under the selected thread |
 | `/` | Open forward transcript search (`n` next match, `N` prev match, `Esc` clear) |

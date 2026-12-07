@@ -148,7 +148,7 @@ impl App {
                 self.toggle_manage_zoom_from_z();
                 None
             }
-            (KeyCode::Char('n'), false) if no_ctrl_alt => {
+            (KeyCode::Char('a'), false) if no_ctrl_alt => {
                 let (sel_id, _) = self.selected_tree_thread_info();
                 self.status_notice = None;
                 if self.is_group_thread(&sel_id) {

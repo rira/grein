@@ -1237,9 +1237,9 @@ fn test_root_create_rename_and_global_alt_n_alt_r_f2_shortcuts() {
         })
     );
 
-    // 'n' in Tree emits CreateRoot { title: None, cwd: None }
+    // 'a' in Tree emits CreateRoot { title: None, cwd: None }
     app.set_focus(FocusedPane::Tree);
-    app.handle_key_event(key(KeyCode::Char('n')));
+    app.handle_key_event(key(KeyCode::Char('a')));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateRoot {

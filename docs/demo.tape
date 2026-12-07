@@ -44,14 +44,14 @@ Sleep 700ms
 PageDown
 Sleep 700ms
 
-# 2. In MANAGE mode, create a structural Group (:group), child agent (n), and child shells (s)
+# 2. In MANAGE mode, create a structural Group (:group), child agent (a), and child shells (s)
 Type ":"
 Sleep 350ms
 Type "group demo"
 Sleep 450ms
 Enter
 Sleep 800ms
-Type "n"
+Type "a"
 Sleep 800ms
 Ctrl+G
 Sleep 450ms

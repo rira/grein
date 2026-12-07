@@ -660,11 +660,7 @@ impl ThreadTranscript {
                 let cur_is_receipt =
                     matches!(self.blocks[idx], TranscriptBlock::TurnReceipt { .. });
                 if !(prev_compact_tool && cur_is_tool) && !cur_is_receipt {
-                    out.push(WrappableLine {
-                        line: Line::raw(""),
-                        is_list_item: false,
-                        table_row: None,
-                    });
+                    out.push(WrappableLine::plain(Line::raw("")));
                 }
             }
 
@@ -692,11 +688,7 @@ impl ThreadTranscript {
                 if end - idx >= 2 {
                     let mut group_lines = Vec::new();
                     render_tool_call_group(&self.blocks[idx..end], width, theme, &mut group_lines);
-                    out.extend(group_lines.into_iter().map(|line| WrappableLine {
-                        line,
-                        is_list_item: false,
-                        table_row: None,
-                    }));
+                    out.extend(group_lines.into_iter().map(WrappableLine::plain));
                     prev_visible = Some(&self.blocks[end - 1]);
                     idx = end;
                     continue;

@@ -166,11 +166,7 @@ fn is_blank_wrappable_line(w: &WrappableLine) -> bool {
 }
 
 fn push_plain_lines(out: &mut Vec<WrappableLine>, lines: Vec<Line<'static>>) {
-    out.extend(lines.into_iter().map(|line| WrappableLine {
-        line,
-        is_list_item: false,
-        table_row: None,
-    }));
+    out.extend(lines.into_iter().map(WrappableLine::plain));
 }
 
 pub(super) fn render_block_with_theme_tagged(
@@ -209,21 +205,30 @@ pub(super) fn render_block_with_theme_tagged(
                 return;
             }
             let inner_width = (width > 0).then(|| width.saturating_sub(2).max(1));
-            let md_lines = crate::markdown::render_user_markdown_lines_with_width_and_theme(
+            let md_tagged = crate::markdown::render_user_markdown_tagged_with_width_and_theme(
                 clean,
                 inner_width,
                 theme,
             );
-            let wrapped = match inner_width {
-                Some(w) => crate::markdown::wrap_styled_lines(md_lines, w),
-                None => md_lines,
+            let (wrapped, wrapped_meta) = match inner_width {
+                Some(w) => crate::markdown::wrap_tagged_lines_with_meta(md_tagged, w),
+                None => {
+                    let meta = md_tagged
+                        .iter()
+                        .map(|w| crate::markdown::LineMeta {
+                            inline_code_ranges: w.inline_code_ranges.clone(),
+                            ..Default::default()
+                        })
+                        .collect();
+                    let lines = md_tagged.into_iter().map(|w| w.line).collect();
+                    (lines, meta)
+                }
             };
             if wrapped.is_empty() {
-                plain_out.push(Line::from(Span::styled("❯ ", prompt_style)));
-                push_plain_lines(out, plain_out);
+                out.push(WrappableLine::plain(Line::from(Span::styled("❯ ", prompt_style))));
                 return;
             }
-            for (idx, line) in wrapped.into_iter().enumerate() {
+            for (idx, (line, meta)) in wrapped.into_iter().zip(wrapped_meta).enumerate() {
                 let mut spans = Vec::with_capacity(line.spans.len() + 1);
                 if idx == 0 {
                     spans.push(Span::styled("❯ ", prompt_style));
@@ -231,9 +236,21 @@ pub(super) fn render_block_with_theme_tagged(
                     spans.push(Span::styled("  ", cont_style));
                 }
                 spans.extend(line.spans);
-                plain_out.push(Line::from(spans));
+                let mut w = WrappableLine::plain(Line::from(spans));
+                w.inline_code_ranges = meta
+                    .inline_code_ranges
+                    .into_iter()
+                    .map(|mut r| {
+                        r.col_start += 2;
+                        r.col_end += 2;
+                        r
+                    })
+                    .collect();
+                w.soft_wrapped = idx > 0 && meta.soft_wrapped;
+                w.joined_by_space = meta.joined_by_space;
+                w.hanging_indent_cols = if idx > 0 && meta.soft_wrapped { 2 } else { 0 };
+                out.push(w);
             }
-            push_plain_lines(out, plain_out);
         }
         TranscriptBlock::AssistantMarkdown { content } => {
             let accent_style = Style::default()
@@ -247,19 +264,11 @@ pub(super) fn render_block_with_theme_tagged(
                 .skip_while(is_blank_wrappable_line)
                 .collect();
             if content.trim().is_empty() || body.is_empty() {
-                out.push(WrappableLine {
-                    line: Line::from(Span::styled("✦", accent_style)),
-                    is_list_item: false,
-                    table_row: None,
-                });
+                out.push(WrappableLine::plain(Line::from(Span::styled("✦", accent_style))));
                 return;
             }
             if starts_with_standalone_block(content, &body) {
-                out.push(WrappableLine {
-                    line: Line::from(Span::styled("✦", accent_style)),
-                    is_list_item: false,
-                    table_row: None,
-                });
+                out.push(WrappableLine::plain(Line::from(Span::styled("✦", accent_style))));
                 out.extend(body);
             } else {
                 let mut iter = body.into_iter();
@@ -268,6 +277,10 @@ pub(super) fn render_block_with_theme_tagged(
                     spans.push(Span::styled("✦ ", accent_style));
                     spans.extend(first.line.spans);
                     first.line.spans = spans;
+                    for r in &mut first.inline_code_ranges {
+                        r.col_start += 2;
+                        r.col_end += 2;
+                    }
                     out.push(first);
                 }
                 out.extend(iter);
@@ -329,14 +342,10 @@ pub(super) fn render_block_with_theme_tagged(
                 .add_modifier(Modifier::ITALIC);
             for (idx, line) in trim_trailing_newlines(text).split('\n').enumerate() {
                 let prefix = if idx == 0 { "↳ " } else { "  " };
-                out.push(WrappableLine {
-                    line: Line::from(Span::styled(
-                        format!("{prefix}{}", line.trim_end_matches('\r')),
-                        style,
-                    )),
-                    is_list_item: false,
-                    table_row: None,
-                });
+                out.push(WrappableLine::plain(Line::from(Span::styled(
+                    format!("{prefix}{}", line.trim_end_matches('\r')),
+                    style,
+                ))));
             }
         }
         TranscriptBlock::JoinLandmark {
@@ -366,14 +375,10 @@ pub(super) fn render_block_with_theme_tagged(
                 .add_modifier(Modifier::BOLD);
             for (idx, line) in trim_trailing_newlines(message).split('\n').enumerate() {
                 let prefix = if idx == 0 { "✖ Error: " } else { "         " };
-                out.push(WrappableLine {
-                    line: Line::from(Span::styled(
-                        format!("{prefix}{}", line.trim_end_matches('\r')),
-                        style,
-                    )),
-                    is_list_item: false,
-                    table_row: None,
-                });
+                out.push(WrappableLine::plain(Line::from(Span::styled(
+                    format!("{prefix}{}", line.trim_end_matches('\r')),
+                    style,
+                ))));
             }
         }
     }
@@ -908,18 +913,21 @@ mod tests {
                     joined_by_space: false,
                     hanging_indent_cols: 0,
                     table_row: None,
+                    inline_code_ranges: vec![],
                 },
                 LineMeta {
                     soft_wrapped: true,
                     joined_by_space: true,
                     hanging_indent_cols: 4,
                     table_row: None,
+                    inline_code_ranges: vec![],
                 },
                 LineMeta {
                     soft_wrapped: false,
                     joined_by_space: false,
                     hanging_indent_cols: 0,
                     table_row: None,
+                    inline_code_ranges: vec![],
                 },
             ]
         );

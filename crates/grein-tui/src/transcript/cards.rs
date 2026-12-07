@@ -127,11 +127,7 @@ pub(super) fn render_join_landmark(
     }
     header_spans.push(Span::styled(" ━━", border_style));
 
-    out.push(WrappableLine {
-        line: truncate_spans_to_width(header_spans, width),
-        is_list_item: false,
-        table_row: None,
-    });
+    out.push(WrappableLine::plain(truncate_spans_to_width(header_spans, width)));
 
     let clean_summary = trim_trailing_newlines(summary);
     if clean_summary.trim().is_empty() {
@@ -153,11 +149,7 @@ pub(super) fn render_join_landmark(
         let mut spans = Vec::with_capacity(line.spans.len() + 1);
         spans.push(Span::styled("  ", muted_style));
         spans.extend(line.spans);
-        out.push(WrappableLine {
-            line: Line::from(spans),
-            is_list_item: false,
-            table_row: None,
-        });
+        out.push(WrappableLine::plain(Line::from(spans)));
     }
 }
 
@@ -174,9 +166,5 @@ pub(super) fn render_turn_receipt(
         vec![Span::styled(text, Style::default().fg(theme.muted))],
         width,
     );
-    out.push(WrappableLine {
-        line,
-        is_list_item: false,
-        table_row: None,
-    });
+    out.push(WrappableLine::plain(line));
 }

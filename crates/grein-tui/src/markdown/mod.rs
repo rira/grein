@@ -7,7 +7,7 @@ mod wrap;
 
 pub use ansi::{default_ansi_renderer, render_ansi_text, AnsiLineRenderer};
 pub use inline::parse_inline_spans;
-pub use table_meta::{TableCellMeta, TableRowMeta};
+pub use table_meta::{InlineCodeRange, TableCellMeta, TableRowMeta};
 pub(crate) use wrap::char_display_width;
 pub use wrap::{
     wrap_styled_line, wrap_styled_line_with_meta, wrap_styled_lines,
@@ -96,11 +96,23 @@ pub(crate) fn render_markdown_tagged_with_width_and_theme(
     render_markdown_internal(markdown, Some(max_width), theme, text_base, true)
 }
 
+#[allow(dead_code)]
 pub(crate) fn render_user_markdown_lines_with_width_and_theme(
     markdown: &str,
     max_width: Option<usize>,
     theme: &ThemePalette,
 ) -> Vec<Line<'static>> {
+    render_user_markdown_tagged_with_width_and_theme(markdown, max_width, theme)
+        .into_iter()
+        .map(|w| w.line)
+        .collect()
+}
+
+pub(crate) fn render_user_markdown_tagged_with_width_and_theme(
+    markdown: &str,
+    max_width: Option<usize>,
+    theme: &ThemePalette,
+) -> Vec<WrappableLine> {
     render_markdown_internal(
         markdown,
         max_width,
@@ -108,9 +120,6 @@ pub(crate) fn render_user_markdown_lines_with_width_and_theme(
         Style::default().fg(theme.user_text),
         false,
     )
-    .into_iter()
-    .map(|w| w.line)
-    .collect()
 }
 
 pub(super) fn open_fence_header(lang: &str, theme: &ThemePalette) -> Line<'static> {

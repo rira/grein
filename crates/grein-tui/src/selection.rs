@@ -339,7 +339,7 @@ enum WordRunClass {
 
 impl WordRunClass {
     fn of(ch: char) -> Self {
-        if ch.is_alphanumeric() || ch == '_' {
+        if ch.is_alphanumeric() || matches!(ch, '_' | '-' | '/' | '.' | '~') {
             Self::Word
         } else if ch.is_whitespace() {
             Self::Whitespace
@@ -349,7 +349,55 @@ impl WordRunClass {
     }
 }
 
+fn trim_trailing_dots_for_word(
+    line_text: &str,
+    run_start: usize,
+    run_end: usize,
+    col: usize,
+) -> (usize, usize) {
+    let mut trimmed_end = run_end;
+    let mut cur_col = 0usize;
+    let mut cols_in_run: Vec<(char, usize, usize)> = Vec::new();
+    for ch in line_text.chars() {
+        let cw = char_display_width(ch);
+        if cw == 0 {
+            continue;
+        }
+        let s = cur_col;
+        let e = cur_col + cw - 1;
+        cur_col += cw;
+        if s >= run_start && e <= run_end {
+            cols_in_run.push((ch, s, e));
+        }
+    }
+    let has_non_dot = cols_in_run.iter().any(|(ch, _, _)| *ch != '.');
+    if !has_non_dot {
+        return (run_start, run_end);
+    }
+    while let Some(&(ch, s, _)) = cols_in_run.last() {
+        if ch == '.' && s > run_start {
+            cols_in_run.pop();
+            trimmed_end = cols_in_run.last().map_or(run_start, |&(_, _, e)| e);
+        } else {
+            break;
+        }
+    }
+    if col <= trimmed_end {
+        (run_start, trimmed_end)
+    } else {
+        (trimmed_end + 1, run_end)
+    }
+}
+
 pub fn word_bounds_at(line_text: &str, col: usize) -> Option<(usize, usize)> {
+    word_bounds_at_opt(line_text, col, true)
+}
+
+fn word_bounds_at_opt(
+    line_text: &str,
+    col: usize,
+    trim_trailing_dot: bool,
+) -> Option<(usize, usize)> {
     let mut cur_col = 0usize;
     let mut active_run: Option<(WordRunClass, usize, usize)> = None;
 
@@ -367,9 +415,13 @@ pub fn word_bounds_at(line_text: &str, col: usize) -> Option<(usize, usize)> {
             Some((run_class, run_start, _)) if run_class == class => {
                 active_run = Some((run_class, run_start, ch_end));
             }
-            Some((_, run_start, run_end)) => {
+            Some((run_class, run_start, run_end)) => {
                 if col >= run_start && col <= run_end {
-                    return Some((run_start, run_end));
+                    return Some(if run_class == WordRunClass::Word && trim_trailing_dot {
+                        trim_trailing_dots_for_word(line_text, run_start, run_end, col)
+                    } else {
+                        (run_start, run_end)
+                    });
                 }
                 active_run = Some((class, ch_start, ch_end));
             }
@@ -379,7 +431,239 @@ pub fn word_bounds_at(line_text: &str, col: usize) -> Option<(usize, usize)> {
         }
     }
 
-    active_run.and_then(|(_, run_start, run_end)| (col >= run_start && col <= run_end).then_some((run_start, run_end)))
+    active_run.and_then(|(run_class, run_start, run_end)| {
+        (col >= run_start && col <= run_end).then(|| {
+            if run_class == WordRunClass::Word && trim_trailing_dot {
+                trim_trailing_dots_for_word(line_text, run_start, run_end, col)
+            } else {
+                (run_start, run_end)
+            }
+        })
+    })
+}
+
+fn plain_text_effective(lines: &[Line<'static>], meta: &[LineMeta], row: usize) -> Option<String> {
+    let line = lines.get(row)?;
+    let is_hard_ended = !meta.get(row + 1).is_some_and(|m| m.soft_wrapped);
+    let raw: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    Some(if is_hard_ended {
+        raw.trim_end_matches(' ').to_string()
+    } else {
+        raw
+    })
+}
+
+fn char_at_display_col(text: &str, col: usize) -> Option<char> {
+    let mut cur_col = 0usize;
+    for ch in text.chars() {
+        let cw = char_display_width(ch);
+        if cw == 0 {
+            continue;
+        }
+        let ch_end = cur_col + cw - 1;
+        if col >= cur_col && col <= ch_end {
+            return Some(ch);
+        }
+        cur_col += cw;
+    }
+    None
+}
+
+fn table_cell_at(meta: &[LineMeta], row: usize, col: usize) -> Option<(usize, &crate::markdown::TableCellMeta)> {
+    meta.get(row)?
+        .table_row
+        .as_deref()?
+        .cells
+        .iter()
+        .enumerate()
+        .find(|(_, c)| col >= c.col_start && col <= c.col_end)
+}
+
+fn content_span_for_row(
+    lines: &[Line<'static>],
+    meta: &[LineMeta],
+    row: usize,
+    cell_idx: Option<(usize, usize, usize)>,
+) -> Option<(usize, usize, bool, bool)> {
+    if let Some((ci, col_start, col_end)) = cell_idx {
+        let tr = meta.get(row)?.table_row.as_deref()?;
+        let cell = tr.cells.get(ci)?;
+        if cell.col_start != col_start || cell.col_end != col_end {
+            return None;
+        }
+        let (cs, ce) = cell.content_cols?;
+        return Some((cs, ce, tr.is_continuation, cell.joined_by_space));
+    }
+    let m = meta.get(row)?;
+    if m.table_row.is_some() {
+        return None;
+    }
+    let eff = plain_text_effective(lines, meta, row)?;
+    let total_w: usize = eff.chars().map(char_display_width).sum();
+    if total_w == 0 {
+        return None;
+    }
+    let cs = if m.soft_wrapped { m.hanging_indent_cols } else { 0 };
+    (cs < total_w).then_some((cs, total_w - 1, m.soft_wrapped, m.joined_by_space))
+}
+
+#[allow(clippy::type_complexity)]
+pub fn resolve_double_click_selection(
+    lines: &[Line<'static>],
+    meta: &[LineMeta],
+    row: usize,
+    col: usize,
+) -> Option<((usize, usize), (usize, usize), Option<(usize, usize)>)> {
+    let table_info = table_cell_at(meta, row, col).map(|(idx, c)| (idx, c.col_start, c.col_end));
+    let cell_cols = table_info.map(|(_, cs, ce)| (cs, ce));
+
+    if let Some(code_range) = meta
+        .get(row)
+        .and_then(|m| {
+            m.inline_code_ranges
+                .iter()
+                .find(|r| col >= r.col_start && col <= r.col_end)
+                .copied()
+        })
+    {
+        let range_on_row = |r_idx: usize| -> Option<(usize, usize)> {
+            let m = meta.get(r_idx)?;
+            if let Some((ci, cs, ce)) = table_info {
+                let tr = m.table_row.as_deref()?;
+                let cell = tr.cells.get(ci)?;
+                if cell.col_start != cs || cell.col_end != ce {
+                    return None;
+                }
+            }
+            m.inline_code_ranges
+                .iter()
+                .find(|r| r.id == code_range.id)
+                .map(|r| (r.col_start, r.col_end))
+        };
+
+        let is_cont_row = |r_idx: usize| -> bool {
+            let Some(m) = meta.get(r_idx) else {
+                return false;
+            };
+            if table_info.is_some() {
+                m.table_row.as_deref().is_some_and(|tr| tr.is_continuation)
+            } else {
+                m.soft_wrapped
+            }
+        };
+
+        let mut start = (row, code_range.col_start);
+        while start.0 > 0 && is_cont_row(start.0) {
+            let prev = start.0 - 1;
+            if let Some((ps, _)) = range_on_row(prev) {
+                start = (prev, ps);
+            } else {
+                break;
+            }
+        }
+
+        let mut end = (row, code_range.col_end);
+        while end.0 + 1 < lines.len() && is_cont_row(end.0 + 1) {
+            let next = end.0 + 1;
+            if let Some((_, ne)) = range_on_row(next) {
+                end = (next, ne);
+            } else {
+                break;
+            }
+        }
+
+        return Some((start, end, cell_cols));
+    }
+
+    let eff = plain_text_effective(lines, meta, row)?;
+    let (cs, ce, _, _) = content_span_for_row(lines, meta, row, table_info)?;
+    if col < cs || col > ce {
+        return None;
+    }
+    let has_char_cont_next = row + 1 < lines.len()
+        && content_span_for_row(lines, meta, row + 1, table_info)
+            .is_some_and(|(_, _, is_cont, joined_by_space)| is_cont && !joined_by_space);
+    let (ws, we) = word_bounds_at_opt(&eff, col, !has_char_cont_next)?;
+    let ws = ws.max(cs);
+    let we = we.min(ce);
+    if ws > we {
+        return None;
+    }
+
+    let is_word_token = char_at_display_col(&eff, col)
+        .is_some_and(|ch| WordRunClass::of(ch) == WordRunClass::Word);
+    if !is_word_token {
+        return Some(((row, ws), (row, we), cell_cols));
+    }
+
+    let mut start = (row, ws);
+    while start.0 > 0 && start.1 == content_span_for_row(lines, meta, start.0, table_info)?.0 {
+        let (_, _, is_cont, joined_by_space) =
+            content_span_for_row(lines, meta, start.0, table_info)?;
+        if !is_cont || joined_by_space {
+            break;
+        }
+        let prev = start.0 - 1;
+        let Some((pcs, pce, _, _)) = content_span_for_row(lines, meta, prev, table_info) else {
+            break;
+        };
+        if meta
+            .get(prev)
+            .is_some_and(|m| m.inline_code_ranges.iter().any(|r| pce >= r.col_start && pce <= r.col_end))
+        {
+            break;
+        }
+        let prev_eff = plain_text_effective(lines, meta, prev)?;
+        if !char_at_display_col(&prev_eff, pce)
+            .is_some_and(|ch| WordRunClass::of(ch) == WordRunClass::Word)
+        {
+            break;
+        }
+        let Some((pws, pwe)) = word_bounds_at_opt(&prev_eff, pce, false) else {
+            break;
+        };
+        if pwe < pce {
+            break;
+        }
+        start = (prev, pws.max(pcs));
+    }
+
+    let mut end = (row, we);
+    while end.0 + 1 < lines.len() && end.1 == content_span_for_row(lines, meta, end.0, table_info)?.1 {
+        let next = end.0 + 1;
+        let Some((ncs, nce, is_cont, joined_by_space)) =
+            content_span_for_row(lines, meta, next, table_info)
+        else {
+            break;
+        };
+        if !is_cont || joined_by_space {
+            break;
+        }
+        if meta
+            .get(next)
+            .is_some_and(|m| m.inline_code_ranges.iter().any(|r| ncs >= r.col_start && ncs <= r.col_end))
+        {
+            break;
+        }
+        let next_eff = plain_text_effective(lines, meta, next)?;
+        if !char_at_display_col(&next_eff, ncs)
+            .is_some_and(|ch| WordRunClass::of(ch) == WordRunClass::Word)
+        {
+            break;
+        }
+        let next_has_cont = next + 1 < lines.len()
+            && content_span_for_row(lines, meta, next + 1, table_info)
+                .is_some_and(|(_, _, ic, jbs)| ic && !jbs);
+        let Some((nws, nwe)) = word_bounds_at_opt(&next_eff, ncs, !next_has_cont) else {
+            break;
+        };
+        if nws > ncs {
+            break;
+        }
+        end = (next, nwe.min(nce));
+    }
+
+    Some((start, end, cell_cols))
 }
 
 pub fn apply_selection_highlight(

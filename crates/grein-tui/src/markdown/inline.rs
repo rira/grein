@@ -2,7 +2,8 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
-use super::wrap::push_merged_span;
+use super::table_meta::{push_or_extend_inline_code_range, InlineCodeRange};
+use super::wrap::{push_merged_span, str_display_width};
 
 pub fn parse_inline_spans(text: &str) -> Vec<Span<'static>> {
     parse_inline_spans_with_theme_and_arrow(
@@ -21,8 +22,18 @@ pub(crate) fn parse_inline_spans_with_theme_and_arrow(
     link_color: Color,
     arrow_color: Option<Color>,
 ) -> Vec<Span<'static>> {
+    parse_inline_spans_with_ranges(text, base, inline_code_color, link_color, arrow_color).0
+}
+
+pub(crate) fn parse_inline_spans_with_ranges(
+    text: &str,
+    base: Style,
+    inline_code_color: Color,
+    link_color: Color,
+    arrow_color: Option<Color>,
+) -> (Vec<Span<'static>>, Vec<InlineCodeRange>) {
     if text.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
 
     let trimmed_len = text.trim_end_matches([' ', '\t']).len();
@@ -30,6 +41,7 @@ pub(crate) fn parse_inline_spans_with_theme_and_arrow(
     let trail = &text[trimmed_len..];
 
     let mut out = Vec::new();
+    let mut ranges = Vec::new();
     if !core.is_empty() {
         parse_core_inline_with_pulldown(
             core,
@@ -38,12 +50,28 @@ pub(crate) fn parse_inline_spans_with_theme_and_arrow(
             link_color,
             arrow_color,
             &mut out,
+            &mut ranges,
         );
     }
     if !trail.is_empty() {
         push_merged_span(&mut out, trail, base);
     }
-    out
+    (out, ranges)
+}
+
+type TaggedSpan = (Span<'static>, Option<u32>);
+
+fn push_tagged_span(target: &mut Vec<TaggedSpan>, text: &str, style: Style, code_id: Option<u32>) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some((last, last_id)) = target.last_mut() {
+        if last.style == style && *last_id == code_id {
+            last.content.to_mut().push_str(text);
+            return;
+        }
+    }
+    target.push((Span::styled(text.to_string(), style), code_id));
 }
 
 struct StyleFrame {
@@ -60,10 +88,10 @@ enum FrameKind {
         range_end: usize,
         dest_empty: bool,
         outer_style: Style,
-        outer_spans: Vec<Span<'static>>,
+        outer_spans: Vec<TaggedSpan>,
     },
     Image {
-        outer_spans: Vec<Span<'static>>,
+        outer_spans: Vec<TaggedSpan>,
         alt: String,
     },
 }
@@ -75,6 +103,7 @@ fn parse_core_inline_with_pulldown(
     link_color: Color,
     arrow_color: Option<Color>,
     out: &mut Vec<Span<'static>>,
+    ranges: &mut Vec<InlineCodeRange>,
 ) {
     let wrapped = format!("x {core}");
     let mut options = Options::empty();
@@ -84,14 +113,15 @@ fn parse_core_inline_with_pulldown(
         style: base,
         kind: FrameKind::Style,
     }];
-    let mut active_spans: Vec<Span<'static>> = Vec::new();
+    let mut active_spans: Vec<TaggedSpan> = Vec::new();
     let mut pending_text = String::new();
     let mut stripped_sentinel = false;
+    let mut next_code_id = 0u32;
 
     let flush_text = |pending: &mut String,
                       style: Style,
                       frames: &mut [StyleFrame],
-                      spans: &mut Vec<Span<'static>>| {
+                      spans: &mut Vec<TaggedSpan>| {
         if pending.is_empty() {
             return;
         }
@@ -104,7 +134,11 @@ fn parse_core_inline_with_pulldown(
             pending.clear();
             return;
         }
-        emit_text_with_arrows(pending, style, arrow_color, spans);
+        let mut tmp = Vec::new();
+        emit_text_with_arrows(pending, style, arrow_color, &mut tmp);
+        for sp in tmp {
+            push_tagged_span(spans, sp.content.as_ref(), sp.style, None);
+        }
         pending.clear();
     };
 
@@ -218,11 +252,25 @@ fn parse_core_inline_with_pulldown(
                         let link_spans = std::mem::take(&mut active_spans);
                         if dest_empty || link_spans.is_empty() {
                             if let Some(raw) = wrapped.get(range_start..range_end) {
-                                emit_text_with_arrows(raw, outer_style, arrow_color, &mut outer_spans);
+                                let mut tmp = Vec::new();
+                                emit_text_with_arrows(raw, outer_style, arrow_color, &mut tmp);
+                                for sp in tmp {
+                                    push_tagged_span(
+                                        &mut outer_spans,
+                                        sp.content.as_ref(),
+                                        sp.style,
+                                        None,
+                                    );
+                                }
                             }
                         } else {
-                            for sp in link_spans {
-                                push_merged_span(&mut outer_spans, sp.content.as_ref(), sp.style);
+                            for (sp, cid) in link_spans {
+                                push_tagged_span(
+                                    &mut outer_spans,
+                                    sp.content.as_ref(),
+                                    sp.style,
+                                    cid,
+                                );
                             }
                         }
                         active_spans = outer_spans;
@@ -254,7 +302,7 @@ fn parse_core_inline_with_pulldown(
                         } else {
                             format!("[img: {trimmed}]")
                         };
-                        push_merged_span(&mut outer_spans, &label, img_style);
+                        push_tagged_span(&mut outer_spans, &label, img_style, None);
                         active_spans = outer_spans;
                     }
                 }
@@ -268,10 +316,12 @@ fn parse_core_inline_with_pulldown(
                 {
                     alt.push_str(code.as_ref());
                 } else {
-                    push_merged_span(
+                    next_code_id += 1;
+                    push_tagged_span(
                         &mut active_spans,
                         code.as_ref(),
                         cur_style.fg(inline_code_color),
+                        Some(next_code_id),
                     );
                 }
             }
@@ -304,7 +354,15 @@ fn parse_core_inline_with_pulldown(
 
     let tail_style = frames.last().map_or(base, |f| f.style);
     flush_text(&mut pending_text, tail_style, &mut frames, &mut active_spans);
-    for sp in active_spans {
+    let mut cur_col = 0usize;
+    for (sp, cid) in active_spans {
+        let w = str_display_width(sp.content.as_ref());
+        if w > 0 {
+            if let Some(id) = cid {
+                push_or_extend_inline_code_range(ranges, id, cur_col, cur_col + w - 1);
+            }
+            cur_col += w;
+        }
         push_merged_span(out, sp.content.as_ref(), sp.style);
     }
 }

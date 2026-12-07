@@ -247,9 +247,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: MANAGE_SEC,
-            keys: "n / f / r / d".to_string(),
-            description: "New root / fork / inline rename / delete".to_string(),
-            keywords: "new root fork branch rename delete",
+            keys: "a / f / r / d".to_string(),
+            description: "New agent / fork / inline rename / delete".to_string(),
+            keywords: "new agent root fork branch rename delete",
         },
         HelpEntry {
             section: MANAGE_SEC,

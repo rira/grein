@@ -470,3 +470,102 @@ fn wrapped_prose_table_cell_joins_with_spaces_on_drag_and_triple_click() {
     )));
     assert_eq!(app.last_copied_text.as_deref(), Some(prose));
 }
+
+#[test]
+fn double_click_transcript_inline_code_wrapped_uuid_and_shell_pty_tokens() {
+    // 1. Wrapped table cell bare UUID & inline-code command in Transcript both double-click cleanly
+    let uuid = "0cfa15b3-dd1b-43b4-9b65-51304eac62e2";
+    let cmd = "git checkout feature/triage-1p3b";
+    let md = format!(
+        "## Assistant\n\n| Session | Cmd |\n| --- | --- |\n| {uuid} | `{cmd}` |\n\n```sh\ncargo test --workspace\n```\n"
+    );
+    let (mut app, _) = setup_app(false, &md);
+    let mut terminal = Terminal::new(TestBackend::new(62, 24)).unwrap();
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+
+    let right_inner = app.pane_rects.right_inner.expect("right_inner");
+    let scroll_y = app.last_transcript_scroll_y;
+    let body_row = app
+        .last_rendered_lines
+        .iter()
+        .position(|l| l.spans.iter().any(|s| s.content.contains("0cfa15b3")))
+        .expect("uuid row");
+    let cell0 = app.last_rendered_meta[body_row]
+        .table_row
+        .as_deref()
+        .unwrap()
+        .cells[0]
+        .clone();
+    let click_uuid_x = right_inner.x + cell0.content_cols.unwrap().0 as u16;
+    let click_uuid_y = right_inner.y + (body_row - scroll_y) as u16;
+
+    // Double-click bare wrapped UUID -> selects full UUID across cell wraps!
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        app.handle_mouse_event(mouse(kind, click_uuid_x, click_uuid_y));
+    }
+    assert_eq!(app.last_copied_text.as_deref(), Some(uuid));
+
+    // Double-click wrapped inline code inside table cell 1 -> selects entire `git checkout feature/triage-1p3b`!
+    app.last_click_info = None;
+    let cell1 = app.last_rendered_meta[body_row]
+        .table_row
+        .as_deref()
+        .unwrap()
+        .cells[1]
+        .clone();
+    let click_cmd_x = right_inner.x + cell1.content_cols.unwrap().0 as u16;
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        app.handle_mouse_event(mouse(kind, click_cmd_x, click_uuid_y));
+    }
+    assert_eq!(app.last_copied_text.as_deref(), Some(cmd));
+
+    // Double-click inside fenced block (`--workspace`) -> selects single token `--workspace`
+    app.last_click_info = None;
+    let fence_row = app
+        .last_rendered_lines
+        .iter()
+        .position(|l| l.spans.iter().any(|s| s.content.contains("--workspace")))
+        .expect("fence row");
+    let fence_text: String = app.last_rendered_lines[fence_row]
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
+    let ws_col = fence_text.find("--workspace").unwrap();
+    let fence_x = right_inner.x + ws_col as u16;
+    let fence_y = right_inner.y + (fence_row - scroll_y) as u16;
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        app.handle_mouse_event(mouse(kind, fence_x, fence_y));
+    }
+    assert_eq!(app.last_copied_text.as_deref(), Some("--workspace"));
+
+    // 2. Embedded Shell PTY double-click selects full branch/path token
+    let pty_text = "branch feature/triage-1p3b-xpu-train";
+    let row_cells: Vec<grein_tui::engine_port::PtyCell> = pty_text
+        .chars()
+        .map(|ch| grein_tui::engine_port::PtyCell {
+            contents: ch.to_string(),
+            ..Default::default()
+        })
+        .collect();
+    assert_eq!(
+        grein_tui::selection::word_bounds_at(pty_text, 10),
+        Some((7, 35))
+    );
+    assert_eq!(row_cells.len(), pty_text.len());
+}

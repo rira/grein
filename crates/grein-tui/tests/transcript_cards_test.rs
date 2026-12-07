@@ -844,12 +844,14 @@ fn test_assistant_markdown_line_zero_prose_preserves_soft_wrap_meta_and_selectio
                 joined_by_space: false,
                 hanging_indent_cols: 0,
                 table_row: None,
+                inline_code_ranges: vec![],
             },
             grein_tui::markdown::LineMeta {
                 soft_wrapped: true,
                 joined_by_space: true,
                 hanging_indent_cols: 0,
                 table_row: None,
+                inline_code_ranges: vec![],
             },
         ]
     );

@@ -9,9 +9,10 @@ use crate::syntax::{CodeSyntaxHighlighter, Lang};
 use crate::theme::ThemePalette;
 
 use super::ansi::AnsiLineRenderer;
-use super::inline::parse_inline_spans_with_theme_and_arrow;
+use super::inline::parse_inline_spans_with_ranges;
 use super::table::{render_table, try_parse_table};
-use super::wrap::WrappableLine;
+use super::table_meta::{shift_inline_code_ranges, InlineCodeRange};
+use super::wrap::{str_display_width, WrappableLine};
 use super::{
     is_closing_fence_for, open_fence_header, parse_opening_fence, parse_shell_header_line,
     render_plain_fence_line, strip_blockquote_prefix, strip_heading_prefix, MarkdownDocumentParser,
@@ -67,18 +68,27 @@ impl<'a> RenderCtx<'a> {
         }
     }
 
-    fn push_with_accent(&mut self, mut line: Line<'static>, is_list_item: bool) {
+    fn push_with_accent(&mut self, line: Line<'static>, is_list_item: bool) {
+        self.push_tagged_with_accent(line, Vec::new(), is_list_item);
+    }
+
+    fn push_tagged_with_accent(
+        &mut self,
+        mut line: Line<'static>,
+        mut ranges: Vec<InlineCodeRange>,
+        is_list_item: bool,
+    ) {
         if std::mem::take(&mut self.pending_assistant_accent) {
             let mut spans = Vec::with_capacity(line.spans.len() + 1);
             spans.push(Span::styled("✦ ", self.accent_style));
             spans.extend(line.spans);
             line.spans = spans;
+            shift_inline_code_ranges(&mut ranges, 2);
         }
-        self.out.push(WrappableLine {
-            line,
-            is_list_item,
-            table_row: None,
-        });
+        let mut w = WrappableLine::plain(line);
+        w.is_list_item = is_list_item;
+        w.inline_code_ranges = ranges;
+        self.out.push(w);
     }
 
     fn mark_end(&mut self, end: usize) {
@@ -86,8 +96,12 @@ impl<'a> RenderCtx<'a> {
         self.suppress_next_gap = false;
     }
 
-    fn render_inline(&self, text: &str, style: Style) -> Vec<Span<'static>> {
-        parse_inline_spans_with_theme_and_arrow(
+    fn render_inline_tagged(
+        &self,
+        text: &str,
+        style: Style,
+    ) -> (Vec<Span<'static>>, Vec<InlineCodeRange>) {
+        parse_inline_spans_with_ranges(
             text,
             style,
             self.theme.inline_code,
@@ -168,13 +182,14 @@ impl MarkdownDocumentParser for PulldownMarkdownParser {
         link_color: Color,
         arrow_color: Option<Color>,
     ) -> Vec<Span<'static>> {
-        parse_inline_spans_with_theme_and_arrow(
+        parse_inline_spans_with_ranges(
             text,
             base,
             inline_code_color,
             link_color,
             arrow_color,
         )
+        .0
     }
 }
 
@@ -242,10 +257,17 @@ fn process_block_event(
                         push_plain(&mut ctx.out, Line::from(Span::styled("❯", user_accent_style)));
                     } else {
                         let mut spans = vec![Span::styled("❯ ", user_accent_style)];
+                        let mut ranges = Vec::new();
                         if !user_prompt.is_empty() {
-                            spans.extend(ctx.render_inline(user_prompt, user_text_style));
+                            let (inline_spans, mut inline_ranges) =
+                                ctx.render_inline_tagged(user_prompt, user_text_style);
+                            shift_inline_code_ranges(&mut inline_ranges, 2);
+                            spans.extend(inline_spans);
+                            ranges = inline_ranges;
                         }
-                        push_plain(&mut ctx.out, Line::from(spans));
+                        let mut w = WrappableLine::plain(Line::from(spans));
+                        w.inline_code_ranges = ranges;
+                        ctx.out.push(w);
                     }
                     ctx.mark_end(range.end);
                     return end_idx + 1;
@@ -269,13 +291,13 @@ fn process_block_event(
             let heading_style = Style::default()
                 .fg(ctx.theme.heading)
                 .add_modifier(Modifier::BOLD);
-            let spans = ctx.render_inline(heading_text, heading_style);
+            let (spans, ranges) = ctx.render_inline_tagged(heading_text, heading_style);
             let rendered_line = Line::from(if spans.is_empty() {
                 vec![Span::styled(String::new(), heading_style)]
             } else {
                 spans
             });
-            ctx.push_with_accent(rendered_line, false);
+            ctx.push_tagged_with_accent(rendered_line, ranges, false);
             ctx.mark_end(range.end);
             end_idx + 1
         }
@@ -443,8 +465,10 @@ fn render_blockquote_slice(slice: &str, ctx: &mut RenderCtx<'_>) {
         let trimmed = raw.strip_suffix('\r').unwrap_or(raw).trim();
         let quote = strip_blockquote_prefix(trimmed).unwrap_or(trimmed);
         let mut spans = vec![Span::styled("│ ", Style::default().fg(ctx.theme.muted))];
-        spans.extend(ctx.render_inline(quote, quote_base));
-        ctx.push_with_accent(Line::from(spans), false);
+        let (inline_spans, mut ranges) = ctx.render_inline_tagged(quote, quote_base);
+        shift_inline_code_ranges(&mut ranges, 2);
+        spans.extend(inline_spans);
+        ctx.push_tagged_with_accent(Line::from(spans), ranges, false);
     }
 }
 
@@ -479,12 +503,16 @@ fn render_list_item(
 
     if let Some((indent, marker, body)) = split_list_prefix(first_line) {
         ctx.emit_gap_if_blank(line_start);
+        let prefix = format!("{indent}{marker}");
+        let prefix_w = str_display_width(&prefix);
         let mut spans = vec![Span::styled(
-            format!("{indent}{marker}"),
+            prefix,
             Style::default().fg(ctx.theme.accent_secondary),
         )];
-        spans.extend(ctx.render_inline(body, ctx.base_style));
-        ctx.push_with_accent(Line::from(spans), true);
+        let (inline_spans, mut ranges) = ctx.render_inline_tagged(body, ctx.base_style);
+        shift_inline_code_ranges(&mut ranges, prefix_w);
+        spans.extend(inline_spans);
+        ctx.push_tagged_with_accent(Line::from(spans), ranges, true);
         ctx.mark_end(first_line_end);
     }
 
@@ -544,8 +572,12 @@ fn render_raw_paragraph_slice(slice: &str, ctx: &mut RenderCtx<'_>) {
         if ctx.in_user_block {
             let user_text_style = Style::default().fg(ctx.theme.user_text);
             let mut spans = vec![Span::styled("  ", user_text_style)];
-            spans.extend(ctx.render_inline(line, user_text_style));
-            push_plain(&mut ctx.out, Line::from(spans));
+            let (inline_spans, mut ranges) = ctx.render_inline_tagged(line, user_text_style);
+            shift_inline_code_ranges(&mut ranges, 2);
+            spans.extend(inline_spans);
+            let mut w = WrappableLine::plain(Line::from(spans));
+            w.inline_code_ranges = ranges;
+            ctx.out.push(w);
         } else if let Some((cmd, exit_code)) = parse_shell_header_line(trimmed) {
             let exit_color = if exit_code == 0 {
                 ctx.theme.success
@@ -566,8 +598,8 @@ fn render_raw_paragraph_slice(slice: &str, ctx: &mut RenderCtx<'_>) {
         } else if trimmed.is_empty() {
             push_plain(&mut ctx.out, Line::raw(""));
         } else {
-            let rendered = Line::from(ctx.render_inline(line, ctx.base_style));
-            ctx.push_with_accent(rendered, false);
+            let (spans, ranges) = ctx.render_inline_tagged(line, ctx.base_style);
+            ctx.push_tagged_with_accent(Line::from(spans), ranges, false);
         }
         idx += 1;
     }
@@ -648,9 +680,5 @@ fn split_list_prefix(line: &str) -> Option<(String, &str, &str)> {
 }
 
 fn push_plain(out: &mut Vec<WrappableLine>, line: Line<'static>) {
-    out.push(WrappableLine {
-        line,
-        is_list_item: false,
-        table_row: None,
-    });
+    out.push(WrappableLine::plain(line));
 }

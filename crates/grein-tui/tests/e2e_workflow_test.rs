@@ -2072,9 +2072,9 @@ async fn test_e2e_root_create_rename_shortcuts_and_join_workflow() {
     .await;
     tokio::time::sleep(Duration::from_millis(40)).await;
 
-    // 3. Create new root via MANAGE 'n', then rename it inline with 'r'
+    // 3. Create new root via MANAGE 'a', then rename it inline with 'r'
     send_key(&key_tx, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    send_key(&key_tx, KeyCode::Char('n'), KeyModifiers::NONE);
+    send_key(&key_tx, KeyCode::Char('a'), KeyModifiers::NONE);
     wait_for("new root created", || engine.threads_count() == 3).await;
     tokio::time::sleep(Duration::from_millis(40)).await;
 

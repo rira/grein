@@ -318,10 +318,10 @@ fn test_group_creation_children_keys_and_slash_commands() {
         })
     );
 
-    // 'n', 'f' on Group g1 create child Agent inside g1; retired 'a' is a no-op
-    assert!(app.handle_key_event(key(KeyCode::Char('a'))));
+    // 'a', 'f' on Group g1 create child Agent inside g1; retired 'n' is a no-op
+    assert!(app.handle_key_event(key(KeyCode::Char('n'))));
     assert!(app.pending_actions.is_empty());
-    for ch in ['n', 'f'] {
+    for ch in ['a', 'f'] {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
         assert_eq!(
             app.pending_actions.pop_front(),
@@ -406,7 +406,7 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     assert!(preview.contains("[Backend]"), "{preview}");
     assert!(preview.contains("API Worker"), "{preview}");
     assert!(preview.contains("[Dev]"), "{preview}");
-    assert!(preview.contains("[n] New agent · [s] Shell · [p] Palette"), "{preview}");
+    assert!(preview.contains("[a] Agent · [s] Shell · [p] Palette"), "{preview}");
     assert!(!preview.contains(" Composer "), "{preview}");
 
     // Enter on Group g1 activates g1 and keeps focus on Tree (never Composer or Terminal)

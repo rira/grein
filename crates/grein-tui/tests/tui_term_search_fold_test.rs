@@ -1189,7 +1189,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     let tree_status = render_rect(&terminal, Rect::new(0, 29, 110, 1));
     assert!(
         tree_status.contains("MANAGE · GREIN")
-            && tree_status.contains("[↵]write [n]ew [f]ork [s]hell"),
+            && tree_status.contains("[↵]write [a]gent [f]ork [s]hell"),
         "Tree status bar must render MANAGE action hints:\n{tree_status}"
     );
 
@@ -1200,7 +1200,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     let busy_tree_status = render_rect(&terminal, Rect::new(0, 29, 110, 1));
     assert!(
         busy_tree_status.contains("MANAGE · GREIN")
-            && busy_tree_status.contains("[↵]write [n]ew [f]ork [s]hell"),
+            && busy_tree_status.contains("[↵]write [a]gent [f]ork [s]hell"),
         "Busy agent in MANAGE must keep MANAGE hints:\n{busy_tree_status}"
     );
     app.thread_statuses.insert("t-agent".to_string(), "idle".to_string());
@@ -1221,15 +1221,20 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     let term_tree_status = render_rect(&terminal, Rect::new(0, 29, 110, 1));
     assert!(
         term_tree_status.contains("MANAGE · GREIN")
-            && term_tree_status.contains("[↵]write [n]ew [f]ork [s]hell"),
+            && term_tree_status.contains("[↵]write [a]gent [f]ork [s]hell"),
         "Tree status bar must show MANAGE hints even when active thread is Terminal:\n{term_tree_status}"
     );
 
-    // 2. 'n' in Tree emits AppAction::CreateRoot { title: None, cwd: None } without modifying Composer
+    // 2. 'a' in Tree emits AppAction::CreateRoot { title: None, cwd: None } without modifying Composer; plain 'n' is a no-op
     app.switch_thread("t-agent");
     app.set_focus(FocusedPane::Tree);
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
+    assert!(
+        app.pending_actions.is_empty(),
+        "Plain 'n' in Tree without active search must be a no-op"
+    );
+    assert!(app.handle_key_event(key(KeyCode::Char('a'))));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateRoot {
@@ -1239,12 +1244,26 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     );
     assert_eq!(app.composer_input(), "");
 
-    app.handle_key_event(ctrl('n'));
-    app.handle_key_event(alt(KeyCode::Char('n')));
+    app.handle_key_event(ctrl('a'));
+    app.handle_key_event(alt(KeyCode::Char('a')));
     assert!(
         app.pending_actions.is_empty(),
-        "Ctrl+n / Alt+n in Tree must not trigger CreateRoot"
+        "Ctrl+a / Alt+a in Tree must not trigger CreateRoot"
     );
+
+    // Active '/' search still routes 'n' to search stepping while 'a' creates an agent
+    app.transcript_search.query = "agent".to_string();
+    assert!(app.handle_key_event(key(KeyCode::Char('n'))));
+    assert!(app.pending_actions.is_empty());
+    assert!(app.handle_key_event(key(KeyCode::Char('a'))));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::CreateRoot {
+            title: None,
+            cwd: None,
+        })
+    );
+    app.transcript_search.clear();
 
     // 3. Retired 'w' in Tree is a no-op; :worktree in palette emits AppAction::EnsureThreadWorktree
     app.tree.select_index(1); // t-agent-2 (Agent)
@@ -1297,8 +1316,8 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     );
     let help = render_screen(&terminal);
     for expected in [
-        "n / f / r / d",
-        "New root / fork / inline rename / delete",
+        "a / f / r / d",
+        "New agent / fork / inline rename / delete",
         "s, p / :, /, ?, z, q",
         "Esc, q, ?, or Enter to close",
     ] {

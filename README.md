@@ -76,7 +76,7 @@ cargo install --path crates/grein-cli --locked
 | `Shift+↑/↓/←/→` | `WRITE` (non-alt-screen) | Step prev/next sibling (`↑`/`↓`), ascend to parent (`←`), or descend to child (`→`) |
 | `PageUp` / `PageDown` | `WRITE · AGENT` / `MANAGE` | Scroll transcript or right-pane preview (passes straight to PTY in `WRITE · SHELL`) |
 | `Ctrl+P`/`N`, `[`/`]` | `MANAGE · GREIN` | Step previous/next sibling thread |
-| `n` / `f` / `s` / `r` / `d` | `MANAGE` | New agent (`n`), fork (`f`), child shell (`s`), rename (`r`), or delete (`d`) |
+| `a` / `f` / `s` / `r` / `d` | `MANAGE` | New agent (`a`), fork (`f`), child shell (`s`), rename (`r`), or delete (`d`) |
 | `?` / `/:help` | `MANAGE` / `Composer` | Open Help modal with live `/` fuzzy filter (`/:?` also works in Composer) |
 | `/:<cmd>` | `Composer` (`WRITE · AGENT`) | Run Grein commands (`/:profile`, `/:agent`, `/:group`, `/:theme`, `/:settings`, `/:new`, `/:cd`, `/:clear`, `/:reload`, …); plain `/<cmd>` passes to ACP |
 | `Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V` | `Composer` (`WRITE · AGENT`) | Paste clipboard text or image (`[img N · PNG · XKB]` -> ACP `image` block or temp PNG path; `Alt+V` / `Option+V` works cleanly under Windows Terminal/WSL & macOS) |
