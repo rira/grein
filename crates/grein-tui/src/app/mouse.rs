@@ -3,12 +3,12 @@ use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 
 use crate::engine_port::{PtyCell, PtyMouseMode};
+use crate::markdown::LineMeta;
 use crate::runner::now_epoch_ms;
 use crate::search::line_plain_text;
 use crate::theme::SettingsModalTab;
 use crate::selection::{
-    extract_lines_selection, extract_pty_selection, word_bounds_at, PaneRects, PaneSelection,
-    SelectionPane,
+    extract_lines_selection, extract_pty_selection, PaneRects, PaneSelection, SelectionPane,
 };
 use crate::ui::tree::TreeNode;
 
@@ -22,6 +22,7 @@ impl App {
         self.pane_selection = None;
         self.frozen_pty_snapshot = None;
         self.last_click_info = None;
+        self.split.selection_slot = None;
         self.clear_copy_flash();
     }
 
@@ -57,7 +58,7 @@ impl App {
         (pane, display_thread_id)
     }
 
-    fn effective_pane_rects(&self) -> PaneRects {
+    pub(super) fn effective_pane_rects(&self) -> PaneRects {
         if self.pane_rects.right_inner.is_some() {
             return self.pane_rects;
         }
@@ -155,7 +156,7 @@ impl App {
         }
     }
 
-    fn line_trimmed_end_col(line: &Line<'_>, is_hard_ended: bool) -> Option<usize> {
+    pub(super) fn line_trimmed_end_col(line: &Line<'_>, is_hard_ended: bool) -> Option<usize> {
         let raw = line_plain_text(line);
         let effective = if is_hard_ended {
             raw.trim_end_matches(' ')
@@ -166,7 +167,7 @@ impl App {
         (width > 0).then_some(width - 1)
     }
 
-    fn pty_row_effective_len(row: &[PtyCell], is_wrapped: bool) -> usize {
+    pub(super) fn pty_row_effective_len(row: &[PtyCell], is_wrapped: bool) -> usize {
         if is_wrapped {
             return row.len();
         }
@@ -184,7 +185,7 @@ impl App {
         len
     }
 
-    fn pty_row_text_for_word_bounds(row: &[PtyCell], is_wrapped: bool) -> String {
+    pub(super) fn pty_row_text_for_word_bounds(row: &[PtyCell], is_wrapped: bool) -> String {
         let effective_len = Self::pty_row_effective_len(row, is_wrapped);
         let mut out = String::new();
         for cell in row.iter().take(effective_len) {
@@ -200,7 +201,13 @@ impl App {
         out
     }
 
-    fn extract_selection_text(&self, sel: &PaneSelection, display_thread_id: &str) -> String {
+    pub(super) fn extract_selection_text_with_lines(
+        &self,
+        sel: &PaneSelection,
+        display_thread_id: &str,
+        lines: &[Line<'static>],
+        meta: &[LineMeta],
+    ) -> String {
         let (start, end) = sel.ordered();
         match sel.pane {
             SelectionPane::Terminal => {
@@ -216,9 +223,18 @@ impl App {
                 extract_pty_selection(&snap.cells, &snap.row_wrapped, start, end)
             }
             SelectionPane::Transcript | SelectionPane::WorktreeDiff => {
-                extract_lines_selection(&self.last_rendered_lines, &self.last_rendered_meta, start, end)
+                extract_lines_selection(lines, meta, start, end)
             }
         }
+    }
+
+    fn extract_selection_text(&self, sel: &PaneSelection, display_thread_id: &str) -> String {
+        self.extract_selection_text_with_lines(
+            sel,
+            display_thread_id,
+            &self.last_rendered_lines,
+            &self.last_rendered_meta,
+        )
     }
 
     fn clamp_to_right_content(&self, right_inner: Rect, pane: SelectionPane, pos: Position) -> (usize, usize) {
@@ -298,182 +314,6 @@ impl App {
         true
     }
 
-    fn select_word_at(
-        &mut self,
-        pane: SelectionPane,
-        display_thread_id: &str,
-        content_row: usize,
-        local_col: usize,
-    ) {
-        let resolved = match pane {
-            SelectionPane::Terminal => self
-                .frozen_pty_snapshot
-                .as_ref()
-                .filter(|(tid, _)| tid == display_thread_id)
-                .map(|(_, s)| s)
-                .or_else(|| self.pty_screens.get(display_thread_id))
-                .and_then(|snap| {
-                    let row = snap.cells.get(content_row)?;
-                    let is_wrapped = snap.row_wrapped.get(content_row).copied().unwrap_or(false);
-                    let text = Self::pty_row_text_for_word_bounds(row, is_wrapped);
-                    word_bounds_at(&text, local_col)
-                        .map(|(ws, we)| ((content_row, ws), (content_row, we), None))
-                }),
-            SelectionPane::Transcript | SelectionPane::WorktreeDiff => {
-                crate::selection::resolve_double_click_selection(
-                    &self.last_rendered_lines,
-                    &self.last_rendered_meta,
-                    content_row,
-                    local_col,
-                )
-            }
-        };
-
-        let Some((start, end, cell_cols)) = resolved else {
-            self.pane_selection = None;
-            self.frozen_pty_snapshot = None;
-            return;
-        };
-
-        let sel = PaneSelection {
-            pane,
-            anchor: start,
-            focus: end,
-            dragging: false,
-            cell_cols,
-        };
-        let text = self.extract_selection_text(&sel, display_thread_id);
-        self.frozen_pty_snapshot = None;
-        if text.is_empty() {
-            self.pane_selection = None;
-        } else {
-            self.pane_selection = Some(sel);
-            self.finish_copy_to_clipboard("selection", text);
-        }
-    }
-
-    fn select_line_at(
-        &mut self,
-        pane: SelectionPane,
-        display_thread_id: &str,
-        content_row: usize,
-        local_col: usize,
-    ) {
-        if pane != SelectionPane::Terminal {
-            if let Some((cell_idx, col_start, col_end)) = self
-                .last_rendered_meta
-                .get(content_row)
-                .and_then(|m| m.table_row.as_deref())
-                .and_then(|tr| {
-                    tr.cells
-                        .iter()
-                        .enumerate()
-                        .find(|(_, c)| local_col >= c.col_start && local_col <= c.col_end)
-                        .map(|(idx, c)| (idx, c.col_start, c.col_end))
-                })
-            {
-                let mut first_row = content_row;
-                while first_row > 0
-                    && self
-                        .last_rendered_meta
-                        .get(first_row)
-                        .and_then(|m| m.table_row.as_deref())
-                        .is_some_and(|tr| tr.is_continuation)
-                {
-                    let prev_matches = self
-                        .last_rendered_meta
-                        .get(first_row - 1)
-                        .and_then(|m| m.table_row.as_deref())
-                        .and_then(|tr| tr.cells.get(cell_idx))
-                        .is_some_and(|c| c.col_start == col_start && c.col_end == col_end);
-                    if !prev_matches {
-                        break;
-                    }
-                    first_row -= 1;
-                }
-                let mut last_row = content_row;
-                while let Some(next_tr) = self
-                    .last_rendered_meta
-                    .get(last_row + 1)
-                    .and_then(|m| m.table_row.as_deref())
-                {
-                    if !next_tr.is_continuation
-                        || !next_tr
-                            .cells
-                            .get(cell_idx)
-                            .is_some_and(|c| c.col_start == col_start && c.col_end == col_end)
-                    {
-                        break;
-                    }
-                    last_row += 1;
-                }
-                let sel = PaneSelection {
-                    pane,
-                    anchor: (first_row, col_start),
-                    focus: (last_row, col_end),
-                    dragging: false,
-                    cell_cols: Some((col_start, col_end)),
-                };
-                let text = self.extract_selection_text(&sel, display_thread_id);
-                self.frozen_pty_snapshot = None;
-                if text.is_empty() {
-                    self.pane_selection = None;
-                } else {
-                    self.pane_selection = Some(sel);
-                    self.finish_copy_to_clipboard("selection", text);
-                }
-                return;
-            }
-        }
-
-        let end_col = match pane {
-            SelectionPane::Terminal => self
-                .frozen_pty_snapshot
-                .as_ref()
-                .filter(|(tid, _)| tid == display_thread_id)
-                .map(|(_, s)| s)
-                .or_else(|| self.pty_screens.get(display_thread_id))
-                .and_then(|snap| {
-                    let row = snap.cells.get(content_row)?;
-                    let is_wrapped = snap.row_wrapped.get(content_row).copied().unwrap_or(false);
-                    let len = Self::pty_row_effective_len(row, is_wrapped);
-                    (len > 0).then_some(len - 1)
-                }),
-            SelectionPane::Transcript | SelectionPane::WorktreeDiff => self
-                .last_rendered_lines
-                .get(content_row)
-                .and_then(|line| {
-                    let is_hard_ended = !self
-                        .last_rendered_meta
-                        .get(content_row + 1)
-                        .is_some_and(|m| m.soft_wrapped);
-                    Self::line_trimmed_end_col(line, is_hard_ended)
-                }),
-        };
-
-        let Some(line_end) = end_col else {
-            self.pane_selection = None;
-            self.frozen_pty_snapshot = None;
-            return;
-        };
-
-        let sel = PaneSelection {
-            pane,
-            anchor: (content_row, 0),
-            focus: (content_row, line_end),
-            dragging: false,
-            cell_cols: None,
-        };
-        let text = self.extract_selection_text(&sel, display_thread_id);
-        self.frozen_pty_snapshot = None;
-        if text.is_empty() {
-            self.pane_selection = None;
-        } else {
-            self.pane_selection = Some(sel);
-            self.finish_copy_to_clipboard("selection", text);
-        }
-    }
-
     fn handle_right_pane_press(&mut self, pos: Position, right_inner: Rect) -> bool {
         let (pane, display_thread_id) = self.visible_right_pane_target();
         if pane != SelectionPane::WorktreeDiff && self.is_group_thread(&display_thread_id) {
@@ -512,12 +352,14 @@ impl App {
             self.frozen_pty_snapshot = None;
         }
 
+        let lines = std::mem::take(&mut self.last_rendered_lines);
+        let meta = std::mem::take(&mut self.last_rendered_meta);
         match click_count {
             2 => {
-                self.select_word_at(pane, &display_thread_id, content_row, local_col);
+                self.select_word_in_content(pane, &display_thread_id, content_row, local_col, &lines, &meta);
             }
             3 => {
-                self.select_line_at(pane, &display_thread_id, content_row, local_col);
+                self.select_line_in_content(pane, &display_thread_id, content_row, local_col, &lines, &meta);
             }
             _ => {
                 self.pane_selection = Some(PaneSelection {
@@ -529,48 +371,54 @@ impl App {
                 });
             }
         }
+        self.last_rendered_lines = lines;
+        self.last_rendered_meta = meta;
         true
+    }
+
+    pub(super) fn handle_tree_left_press(&mut self, pos: Position, tree_inner: Rect) {
+        self.clear_pane_selection();
+        self.focus_tree();
+        let rel_row = usize::from(pos.y - tree_inner.y);
+        if self.sidebar_view == SidebarView::Worktrees {
+            let row_idx = self.worktree_scroll_offset + rel_row;
+            let row_count = self.visible_worktree_rows().len();
+            if row_idx < row_count {
+                self.worktree_selected_idx = row_idx;
+                self.maybe_fetch_selected_worktree_diff(false);
+            }
+        } else {
+            if self.tree.nodes.is_empty() && !self.threads.is_empty() {
+                crate::runner::rebuild_tree_nodes(self);
+            }
+            let row_idx = (self.tree.scroll_offset as usize) + rel_row;
+            if let Some(node_idx) = self
+                .tree
+                .nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| matches!(n, TreeNode::Thread(_)))
+                .nth(row_idx)
+                .map(|(idx, _)| idx)
+            {
+                let was_selected = self.tree.selected_index() == Some(node_idx);
+                self.tree.select_index(node_idx);
+                let (sel_id, _) = self.selected_tree_thread_info();
+                if was_selected
+                    && self.is_group_thread(&sel_id)
+                    && self.thread_has_children(&sel_id)
+                {
+                    self.toggle_tree_fold(&sel_id);
+                }
+                self.maybe_request_pty_snapshot(&sel_id);
+            }
+        }
     }
 
     fn handle_left_press(&mut self, pos: Position, rects: PaneRects) -> bool {
         if let Some(tree_inner) = rects.tree_inner {
             if tree_inner.contains(pos) {
-                self.clear_pane_selection();
-                self.focus_tree();
-                let rel_row = usize::from(pos.y - tree_inner.y);
-                if self.sidebar_view == SidebarView::Worktrees {
-                    let row_idx = self.worktree_scroll_offset + rel_row;
-                    let row_count = self.visible_worktree_rows().len();
-                    if row_idx < row_count {
-                        self.worktree_selected_idx = row_idx;
-                        self.maybe_fetch_selected_worktree_diff(false);
-                    }
-                } else {
-                    if self.tree.nodes.is_empty() && !self.threads.is_empty() {
-                        crate::runner::rebuild_tree_nodes(self);
-                    }
-                    let row_idx = (self.tree.scroll_offset as usize) + rel_row;
-                    if let Some(node_idx) = self
-                        .tree
-                        .nodes
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, n)| matches!(n, TreeNode::Thread(_)))
-                        .nth(row_idx)
-                        .map(|(idx, _)| idx)
-                    {
-                        let was_selected = self.tree.selected_index() == Some(node_idx);
-                        self.tree.select_index(node_idx);
-                        let (sel_id, _) = self.selected_tree_thread_info();
-                        if was_selected
-                            && self.is_group_thread(&sel_id)
-                            && self.thread_has_children(&sel_id)
-                        {
-                            self.toggle_tree_fold(&sel_id);
-                        }
-                        self.maybe_request_pty_snapshot(&sel_id);
-                    }
-                }
+                self.handle_tree_left_press(pos, tree_inner);
                 return true;
             }
         }
@@ -669,26 +517,7 @@ impl App {
         }
 
         if over_tree_pane {
-            if self.sidebar_view == SidebarView::Worktrees {
-                let row_count = self.visible_worktree_rows().len();
-                if row_count > 0 {
-                    if is_up {
-                        self.worktree_selected_idx = self.worktree_selected_idx.saturating_sub(1);
-                    } else if self.worktree_selected_idx + 1 < row_count {
-                        self.worktree_selected_idx += 1;
-                    }
-                    self.maybe_fetch_selected_worktree_diff(false);
-                }
-                return true;
-            }
-            if is_up {
-                self.tree.select_previous();
-            } else {
-                self.tree.select_next();
-            }
-            let (sel_id, _) = self.selected_tree_thread_info();
-            self.maybe_request_pty_snapshot(&sel_id);
-            return true;
+            return self.handle_tree_scroll(is_up);
         }
 
         let (pane, display_thread_id) = self.visible_right_pane_target();
@@ -705,6 +534,29 @@ impl App {
         } else {
             self.scroll_target_transcript(TranscriptScroll::Down(3));
         }
+        true
+    }
+
+    pub(super) fn handle_tree_scroll(&mut self, is_up: bool) -> bool {
+        if self.sidebar_view == SidebarView::Worktrees {
+            let row_count = self.visible_worktree_rows().len();
+            if row_count > 0 {
+                if is_up {
+                    self.worktree_selected_idx = self.worktree_selected_idx.saturating_sub(1);
+                } else if self.worktree_selected_idx + 1 < row_count {
+                    self.worktree_selected_idx += 1;
+                }
+                self.maybe_fetch_selected_worktree_diff(false);
+            }
+            return true;
+        }
+        if is_up {
+            self.tree.select_previous();
+        } else {
+            self.tree.select_next();
+        }
+        let (sel_id, _) = self.selected_tree_thread_info();
+        self.maybe_request_pty_snapshot(&sel_id);
         true
     }
 
@@ -879,6 +731,12 @@ impl App {
                 }
                 _ => false,
             };
+            self.sync_focus_out();
+            return handled;
+        }
+
+        if self.split.is_split() {
+            let handled = self.handle_split_mouse_event(mouse);
             self.sync_focus_out();
             return handled;
         }

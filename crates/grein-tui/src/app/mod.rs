@@ -16,6 +16,7 @@ pub mod render_cache;
 mod session_picker;
 mod settings_modal;
 mod slash_popup;
+mod split_mouse;
 mod split_ops;
 #[cfg(test)]
 mod tests;

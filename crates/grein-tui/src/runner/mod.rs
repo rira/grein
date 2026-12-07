@@ -5,6 +5,7 @@ mod dispatch_workspace;
 mod engine_events;
 pub mod key_inspector;
 pub mod reconnect;
+pub(crate) mod split_pty;
 mod transcript_sync;
 mod tree_order;
 
@@ -128,6 +129,7 @@ pub fn handle_event(app: &mut App, event: Event) -> io::Result<bool> {
         }
         Event::Resize(w, h) => {
             app.last_frame_area = Some(ratatui::layout::Rect::new(0, 0, w, h));
+            app.split.rendered_panes.clear();
             app.clear_pane_selection();
             app.maybe_queue_terminal_resize();
         }

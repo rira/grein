@@ -100,6 +100,7 @@ impl App {
         self.sync_stage_before_pin();
         match self.split.pin_with_assignment(target_id, assignment) {
             Ok(()) => {
+                self.split.rendered_panes.clear();
                 self.maybe_request_pty_snapshot(target_id);
                 self.maybe_queue_terminal_resize();
                 self.set_positive_toast(format!("✓ Pinned {display_title} ({option_title})"));
@@ -119,6 +120,7 @@ impl App {
             .unwrap_or(target_id);
         let display_title = self.display_title_for(target_id, fallback_title);
         if self.split.unpin(target_id) {
+            self.split.rendered_panes.clear();
             self.maybe_queue_terminal_resize();
             self.set_positive_toast(format!("✓ Unpinned {display_title}"));
             true
@@ -372,6 +374,7 @@ impl App {
         if removed == 0 {
             self.status_notice = Some("No panes are pinned".to_string());
         } else {
+            self.split.rendered_panes.clear();
             self.maybe_queue_terminal_resize();
             self.set_positive_toast(format!("✓ Unpinned all ({removed}) pane(s)"));
         }

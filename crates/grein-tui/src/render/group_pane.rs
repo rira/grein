@@ -45,10 +45,11 @@ pub(super) fn push_diff_stat_spans(
     ));
 }
 
-pub(super) fn format_agent_pane_title(
+pub(super) fn format_agent_pane_title_with_pin(
     state: &AppState,
     display_thread_id: &str,
     is_preview: bool,
+    is_pinned: bool,
 ) -> Line<'static> {
     let vis = &state.chrome_visibility;
     let raw_title = state
@@ -131,10 +132,11 @@ pub(super) fn format_agent_pane_title(
         }
     }
 
+    let pin_prefix = if is_pinned { "📌 " } else { "" };
     let head = if is_preview {
-        format!(" ✦ {label} (Preview)")
+        format!(" {pin_prefix}✦ {label} (Preview)")
     } else {
-        format!(" ✦ {label}")
+        format!(" {pin_prefix}✦ {label}")
     };
     let mut spans = vec![Span::raw(head)];
     if let Some(m) = meta.filter(|m| m.git_added > 0 || m.git_deleted > 0) {
@@ -182,15 +184,27 @@ pub(super) fn render_group_pane(
     is_preview: bool,
     focused: bool,
 ) -> Option<Rect> {
-    if area.width == 0 || area.height == 0 {
-        return None;
-    }
-    let theme = &state.theme_palette;
     let borders = if state.sidebar_hidden {
         Borders::TOP | Borders::BOTTOM
     } else {
         Borders::ALL
     };
+    render_group_pane_with_borders(f, area, state, group_id, is_preview, focused, borders)
+}
+
+pub(super) fn render_group_pane_with_borders(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    group_id: &str,
+    is_preview: bool,
+    focused: bool,
+    borders: Borders,
+) -> Option<Rect> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let theme = &state.theme_palette;
     let raw_title = state
         .threads
         .iter()

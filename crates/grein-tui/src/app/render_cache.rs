@@ -1,4 +1,5 @@
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -49,7 +50,7 @@ pub struct SearchHighlightCacheKey {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct TranscriptRenderCache {
+struct ThreadRenderCacheEntry {
     base_key: Option<TranscriptCacheKey>,
     base_lines: Arc<Vec<Line<'static>>>,
     base_meta: Arc<Vec<LineMeta>>,
@@ -57,6 +58,12 @@ pub struct TranscriptRenderCache {
     search_source_matches_len: usize,
     highlight_key: Option<SearchHighlightCacheKey>,
     highlighted_lines: Arc<Vec<Line<'static>>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TranscriptRenderCache {
+    entries: HashMap<String, ThreadRenderCacheEntry>,
+    order: Vec<String>,
     hits: u64,
     misses: u64,
 }
@@ -69,6 +76,8 @@ impl PartialEq for TranscriptRenderCache {
 
 impl Eq for TranscriptRenderCache {}
 
+const MAX_CACHED_THREADS: usize = 8;
+
 impl TranscriptRenderCache {
     pub fn hits(&self) -> u64 {
         self.hits
@@ -79,22 +88,29 @@ impl TranscriptRenderCache {
     }
 
     pub fn invalidate(&mut self) {
-        self.base_key = None;
-        self.base_lines = Arc::new(Vec::new());
-        self.base_meta = Arc::new(Vec::new());
-        self.search_source_key = None;
-        self.search_source_matches_len = 0;
-        self.highlight_key = None;
-        self.highlighted_lines = Arc::new(Vec::new());
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    fn touch_thread(&mut self, thread_id: &str) {
+        self.order.retain(|id| id != thread_id);
+        self.order.push(thread_id.to_string());
+        while self.order.len() > MAX_CACHED_THREADS {
+            let evicted = self.order.remove(0);
+            self.entries.remove(&evicted);
+        }
     }
 
     pub fn get_base(&mut self, key: &TranscriptCacheKey) -> Option<CachedTranscriptPair> {
-        if self.base_key.as_ref() == Some(key) {
+        let hit = self
+            .entries
+            .get(&key.thread_id)
+            .filter(|e| e.base_key.as_ref() == Some(key))
+            .map(|e| (Arc::clone(&e.base_lines), Arc::clone(&e.base_meta)));
+        if hit.is_some() {
             self.hits = self.hits.saturating_add(1);
-            Some((Arc::clone(&self.base_lines), Arc::clone(&self.base_meta)))
-        } else {
-            None
         }
+        hit
     }
 
     pub fn insert_base(
@@ -104,13 +120,22 @@ impl TranscriptRenderCache {
         meta: Vec<LineMeta>,
     ) -> CachedTranscriptPair {
         self.misses = self.misses.saturating_add(1);
+        let tid = key.thread_id.clone();
         let lines_arc = Arc::new(lines);
         let meta_arc = Arc::new(meta);
-        self.base_key = Some(key);
-        self.base_lines = Arc::clone(&lines_arc);
-        self.base_meta = Arc::clone(&meta_arc);
-        self.search_source_key = None;
-        self.highlight_key = None;
+        self.entries.insert(
+            tid.clone(),
+            ThreadRenderCacheEntry {
+                base_key: Some(key),
+                base_lines: Arc::clone(&lines_arc),
+                base_meta: Arc::clone(&meta_arc),
+                search_source_key: None,
+                search_source_matches_len: 0,
+                highlight_key: None,
+                highlighted_lines: Arc::new(Vec::new()),
+            },
+        );
+        self.touch_thread(&tid);
         (lines_arc, meta_arc)
     }
 
@@ -121,12 +146,12 @@ impl TranscriptRenderCache {
         direction: SearchDirection,
         current_matches_len: usize,
     ) -> bool {
-        self.search_source_key
-            .as_ref()
-            .is_some_and(|(k, q, d)| {
-                k == base_key && q == query && *d == direction
-            })
-            && self.search_source_matches_len == current_matches_len
+        self.entries.get(&base_key.thread_id).is_some_and(|e| {
+            e.search_source_key
+                .as_ref()
+                .is_some_and(|(k, q, d)| k == base_key && q == query && *d == direction)
+                && e.search_source_matches_len == current_matches_len
+        })
     }
 
     pub fn record_search_computed(
@@ -136,12 +161,16 @@ impl TranscriptRenderCache {
         direction: SearchDirection,
         matches_len: usize,
     ) {
-        self.search_source_key = Some((base_key, query, direction));
-        self.search_source_matches_len = matches_len;
+        let entry = self.entries.entry(base_key.thread_id.clone()).or_default();
+        entry.search_source_key = Some((base_key, query, direction));
+        entry.search_source_matches_len = matches_len;
     }
 
     pub fn get_highlighted(&self, key: &SearchHighlightCacheKey) -> Option<Arc<Vec<Line<'static>>>> {
-        (self.highlight_key.as_ref() == Some(key)).then(|| Arc::clone(&self.highlighted_lines))
+        self.entries
+            .get(&key.base_key.thread_id)
+            .filter(|e| e.highlight_key.as_ref() == Some(key))
+            .map(|e| Arc::clone(&e.highlighted_lines))
     }
 
     pub fn insert_highlighted(
@@ -150,8 +179,12 @@ impl TranscriptRenderCache {
         lines: Vec<Line<'static>>,
     ) -> Arc<Vec<Line<'static>>> {
         let arc = Arc::new(lines);
-        self.highlight_key = Some(key);
-        self.highlighted_lines = Arc::clone(&arc);
+        let entry = self
+            .entries
+            .entry(key.base_key.thread_id.clone())
+            .or_default();
+        entry.highlight_key = Some(key);
+        entry.highlighted_lines = Arc::clone(&arc);
         arc
     }
 }

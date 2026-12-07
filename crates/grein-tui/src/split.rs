@@ -1,4 +1,9 @@
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use std::sync::Arc;
+
+use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
+use ratatui::text::Line;
+
+use crate::markdown::LineMeta;
 
 pub const MAX_PINNED_PANES: usize = 3;
 
@@ -398,6 +403,31 @@ impl PinSlotPickerModal {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitPaneKind {
+    Agent,
+    Terminal,
+    Group,
+    WorktreeDiff,
+    EmptyStage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitPaneHit {
+    pub slot_id: SlotId,
+    pub outer_rect: Rect,
+    pub content_inner: Option<Rect>,
+    pub composer_inner: Option<Rect>,
+    pub thread_id: Option<ThreadId>,
+    pub kind: SplitPaneKind,
+    pub is_pinned: bool,
+    pub is_focused: bool,
+    pub is_preview: bool,
+    pub scroll_y: usize,
+    pub rendered_lines: Arc<Vec<Line<'static>>>,
+    pub rendered_meta: Arc<Vec<LineMeta>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitState {
     pub pinned: Vec<ThreadId>,
@@ -405,6 +435,8 @@ pub struct SplitState {
     pub layout: SplitLayout,
     pub stage_slot: usize,
     pub focused_pane: SlotId,
+    pub rendered_panes: Vec<SplitPaneHit>,
+    pub selection_slot: Option<SlotId>,
 }
 
 impl Default for SplitState {
@@ -415,6 +447,8 @@ impl Default for SplitState {
             layout: SplitLayout::Single,
             stage_slot: 0,
             focused_pane: SlotId::Slot1,
+            rendered_panes: Vec::new(),
+            selection_slot: None,
         }
     }
 }
@@ -572,6 +606,8 @@ impl SplitState {
         self.layout = assignment.layout;
         self.stage_slot = assignment.stage_slot;
         self.focused_pane = SlotId::from_index(assignment.pin_slot).unwrap_or(SlotId::Slot1);
+        self.rendered_panes.clear();
+        self.selection_slot = None;
         Ok(())
     }
 
@@ -623,6 +659,8 @@ impl SplitState {
                 self.reconcile_focus_after_collapse(prev_focused_thread.as_deref(), thread_id);
             }
         }
+        self.rendered_panes.clear();
+        self.selection_slot = None;
         true
     }
 
@@ -655,6 +693,8 @@ impl SplitState {
         self.layout = SplitLayout::Single;
         self.stage_slot = 0;
         self.focused_pane = SlotId::Slot1;
+        self.rendered_panes.clear();
+        self.selection_slot = None;
         count
     }
 
@@ -699,6 +739,18 @@ impl SplitState {
         } else {
             false
         }
+    }
+
+    pub fn hit_test(&self, pos: Position) -> Option<&SplitPaneHit> {
+        self.rendered_panes
+            .iter()
+            .find(|hit| hit.outer_rect.contains(pos))
+    }
+
+    pub fn hit_for_slot(&self, slot: SlotId) -> Option<&SplitPaneHit> {
+        self.rendered_panes
+            .iter()
+            .find(|hit| hit.slot_id == slot)
     }
 
     pub fn compute_split_rects(&self, area: Rect) -> Vec<SplitPaneSlot> {

@@ -591,6 +591,129 @@ pub(crate) fn render_composer_attachment_chips(
     1
 }
 
+pub(super) fn render_composer_pane(
+    f: &mut Frame,
+    composer_area: Rect,
+    state: &crate::app::AppState,
+    composer_focused: bool,
+    composer_layout: ComposerVisualLayout,
+    visual_line_count: u16,
+) -> (u16, Option<Rect>) {
+    let theme = &state.theme_palette;
+    let composer_inner_width = composer_area.width.saturating_sub(2);
+    let active_completion = state.composer_completion.as_ref().filter(|ac| {
+        composer_focused
+            && !state.has_active_modal()
+            && !state.transcript_search.editing
+            && !state.worktree_autocomplete_open
+            && state.composer_autocomplete_enabled
+            && ac.active().is_some()
+    });
+    let active_ghost = active_completion
+        .and_then(|ac| ac.active())
+        .map(|s| s.insert_suffix.as_str());
+    let mut composer_block = super::layout::rounded_block(theme, composer_focused);
+    if let Some(ac) = active_completion {
+        let counter = format!("{}/{}", ac.selected_idx + 1, ac.matches.len());
+        let hint = if composer_inner_width >= 34 {
+            format!(" Tab/C-y accept · {counter} ")
+        } else {
+            format!(" {counter} ")
+        };
+        if composer_inner_width as usize >= hint.len() {
+            composer_block = composer_block.title_top(
+                Line::from(Span::styled(hint, Style::default().fg(theme.muted))).right_aligned(),
+            );
+        }
+    }
+
+    let c_inner = composer_block.inner(composer_area);
+    let composer_inner = (c_inner.width > 0 && c_inner.height > 0).then_some(c_inner);
+    f.render_widget(composer_block, composer_area);
+
+    let chips_row_height = if let Some(inner) = composer_inner {
+        if !state.pending_attachments.is_empty() && inner.height >= 2 {
+            let chips_area = Rect::new(inner.x, inner.y, inner.width, 1);
+            render_composer_attachment_chips(f, chips_area, &state.pending_attachments, theme)
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+
+    let inner_height = c_inner.height.saturating_sub(chips_row_height).max(1);
+    let mut composer_scroll_y = state
+        .composer_scroll_y
+        .min(visual_line_count.saturating_sub(inner_height));
+    if composer_layout.cursor_row < composer_scroll_y {
+        composer_scroll_y = composer_layout.cursor_row;
+    } else if composer_layout.cursor_row >= composer_scroll_y + inner_height {
+        composer_scroll_y = composer_layout.cursor_row + 1 - inner_height;
+    }
+
+    if let Some(inner) = composer_inner {
+        let content_y = inner.y + chips_row_height;
+        let content_h = inner.height.saturating_sub(chips_row_height);
+        let gutter_w = composer_gutter_width(inner.width);
+        if gutter_w > 0 && composer_scroll_y == 0 && content_h > 0 {
+            render_composer_prompt_gutter(
+                f,
+                Rect::new(inner.x, content_y, gutter_w, 1),
+                composer_focused,
+                theme,
+            );
+        }
+        let text_area = Rect::new(
+            inner.x + gutter_w,
+            content_y,
+            inner.width.saturating_sub(gutter_w),
+            content_h,
+        );
+        f.render_widget(
+            ratatui::widgets::Paragraph::new(composer_layout.lines)
+                .scroll((composer_scroll_y, 0)),
+            text_area,
+        );
+
+        if composer_focused
+            && !state.has_active_modal()
+            && !state.transcript_search.editing
+            && text_area.width > 0
+            && text_area.height > 0
+        {
+            let visible_row = composer_layout.cursor_row.saturating_sub(composer_scroll_y);
+            if let Some(ghost) = active_ghost {
+                if composer_layout.cursor_row >= composer_scroll_y && visible_row < text_area.height
+                {
+                    render_composer_ghost_suffix(
+                        f,
+                        text_area,
+                        composer_layout.cursor_col,
+                        visible_row,
+                        ghost,
+                        theme,
+                    );
+                }
+            }
+            let cursor_x = text_area.x
+                + composer_layout
+                    .cursor_col
+                    .min(text_area.width.saturating_sub(1));
+            let cursor_y = text_area.y + visible_row.min(text_area.height.saturating_sub(1));
+            f.set_cursor_position(ratatui::layout::Position::new(cursor_x, cursor_y));
+        }
+    }
+
+    if composer_focused && state.worktree_autocomplete_open && !state.has_active_modal() {
+        super::modals::render_worktree_autocomplete_popup(f, composer_area, state);
+    } else if composer_focused && !state.has_active_modal() && !state.transcript_search.editing {
+        super::slash_popup::render_slash_popup(f, composer_area, state);
+    }
+
+    (composer_scroll_y, composer_inner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

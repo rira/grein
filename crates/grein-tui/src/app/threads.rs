@@ -358,7 +358,7 @@ impl App {
         if already_queued {
             return;
         }
-        let (rows, cols) = self.current_terminal_dims_or_default();
+        let (rows, cols) = crate::runner::split_pty::pty_dims_for_thread(self, thread_id);
         self.pending_actions.push_back(AppAction::PtySnapshot {
             thread_id: thread_id.to_string(),
             rows,
@@ -367,6 +367,10 @@ impl App {
     }
 
     pub(crate) fn maybe_queue_terminal_resize(&mut self) {
+        if self.split.is_split() {
+            crate::runner::split_pty::queue_split_terminal_resizes(self);
+            return;
+        }
         if !self.active_is_terminal() {
             return;
         }
@@ -388,15 +392,8 @@ impl App {
         let rows = term.height.saturating_sub(2);
         if rows >= 1 && cols >= 1 {
             self.terminal_pane_size = (rows, cols);
-            if self.last_pty_sizes.get(&self.active_thread_id).copied() != Some((rows, cols)) {
-                self.last_pty_sizes
-                    .insert(self.active_thread_id.clone(), (rows, cols));
-                self.pending_actions.push_back(AppAction::PtyResize {
-                    thread_id: self.active_thread_id.clone(),
-                    rows,
-                    cols,
-                });
-            }
+            let active_id = self.active_thread_id.clone();
+            crate::runner::split_pty::queue_pty_resize_if_changed(self, &active_id, rows, cols);
         }
     }
 

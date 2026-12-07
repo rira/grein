@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use crate::app::{
-    compute_transcript_cache_key, shorten_terminal_cwd, worktree_display_label, AppState,
-    FocusedPane, TranscriptCacheKey, TranscriptRenderCache,
+    compute_transcript_cache_key, search_matches_fingerprint, shorten_terminal_cwd,
+    worktree_display_label, AppState, FocusedPane, SearchHighlightCacheKey, TranscriptCacheKey,
+    TranscriptRenderCache,
 };
 use crate::engine_port::{PtyCell, PtyColor};
 use crate::markdown::{LineMeta, WrappableLine};
-use crate::search::{SearchDirection, TranscriptSearchState};
+use crate::search::{highlight_lines_with_matches, SearchDirection, TranscriptSearchState};
 use crate::selection::{apply_selection_highlight, SelectionPane};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -14,7 +15,19 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
-use super::layout::{right_pane_border_style, right_pane_selection_colors, rounded_block};
+use super::group_pane::format_agent_pane_title_with_pin;
+use super::layout::{
+    right_pane_border_style, right_pane_selection_colors, rounded_block, themed_border_style,
+};
+
+pub(super) struct TranscriptPaneRenderResult {
+    pub(super) inner_rect: Option<Rect>,
+    pub(super) max_scroll: u16,
+    pub(super) scroll_y: usize,
+    pub(super) updated_search: Option<TranscriptSearchState>,
+    pub(super) lines: Arc<Vec<Line<'static>>>,
+    pub(super) meta: Arc<Vec<LineMeta>>,
+}
 
 pub(super) struct WorktreeDiffRenderResult {
     pub(super) scroll_y: u16,
@@ -59,16 +72,41 @@ pub(super) fn render_terminal_pane(
     preview_title: Option<&str>,
     terminal_focused: bool,
 ) -> Option<Rect> {
-    if area.width == 0 || area.height == 0 {
-        return None;
-    }
-
-    let theme = &state.theme_palette;
     let borders = if state.sidebar_hidden {
         Borders::TOP | Borders::BOTTOM
     } else {
         Borders::ALL
     };
+    render_terminal_pane_opts(
+        f,
+        area,
+        state,
+        display_thread_id,
+        preview_title.is_some(),
+        terminal_focused,
+        borders,
+        false,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_terminal_pane_opts(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    display_thread_id: &str,
+    is_preview: bool,
+    terminal_focused: bool,
+    borders: Borders,
+    is_pinned: bool,
+    selection_active: bool,
+) -> Option<Rect> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+
+    let theme = &state.theme_palette;
     let raw_title = state
         .threads
         .iter()
@@ -96,9 +134,11 @@ pub(super) fn render_terminal_pane(
         (None, Some(cwd)) => cwd.to_string(),
         (None, None) => parts.auto_label,
     };
-    let left_title = match preview_title {
-        Some(_) => format!(" >_ {label} (Preview) "),
-        None => format!(" >_ {label} "),
+    let pin_prefix = if is_pinned { "📌 " } else { "" };
+    let left_title = if is_preview {
+        format!(" {pin_prefix}>_ {label} (Preview) ")
+    } else {
+        format!(" {pin_prefix}>_ {label} ")
     };
     let status_pill = match state.terminal_exit_code(display_thread_id) {
         Some(Some(0)) => Some((" ✓ exit 0 ".to_string(), theme.success)),
@@ -107,15 +147,16 @@ pub(super) fn render_terminal_pane(
         None => None,
     };
 
+    let term_border_style = if !state.split.is_split() || terminal_focused || selection_active {
+        right_pane_border_style(state, FocusedPane::Terminal, terminal_focused)
+    } else {
+        themed_border_style(theme, false)
+    };
     let mut block = Block::default()
         .title(left_title)
         .borders(borders)
         .border_type(BorderType::Rounded)
-        .border_style(right_pane_border_style(
-            state,
-            FocusedPane::Terminal,
-            terminal_focused,
-        ));
+        .border_style(term_border_style);
     if let Some((pill, status_color)) = status_pill {
         block = block.title_top(
             Line::from(Span::styled(
@@ -230,15 +271,18 @@ pub(super) fn render_terminal_pane(
             }
         }
 
-        if let Some(ref sel) = state.pane_selection {
-            if sel.pane == SelectionPane::Terminal {
-                let (sel_bg, sel_fg) = right_pane_selection_colors(state, FocusedPane::Terminal);
-                apply_selection_highlight(buf, inner, 0, sel, sel_bg, sel_fg);
+        if selection_active {
+            if let Some(ref sel) = state.pane_selection {
+                if sel.pane == SelectionPane::Terminal {
+                    let (sel_bg, sel_fg) =
+                        right_pane_selection_colors(state, FocusedPane::Terminal);
+                    apply_selection_highlight(buf, inner, 0, sel, sel_bg, sel_fg);
+                }
             }
         }
 
         if terminal_focused
-            && preview_title.is_none()
+            && !is_preview
             && snap.scrollback_offset == 0
             && !snap.hide_cursor
             && !snap.exited
@@ -272,6 +316,17 @@ pub(super) fn render_worktree_diff_pane(
     area: Rect,
     state: &AppState,
     capture_lines: bool,
+) -> WorktreeDiffRenderResult {
+    render_worktree_diff_pane_opts(f, area, state, capture_lines, Borders::ALL, true)
+}
+
+pub(super) fn render_worktree_diff_pane_opts(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    capture_lines: bool,
+    borders: Borders,
+    selection_active: bool,
 ) -> WorktreeDiffRenderResult {
     if area.width == 0 || area.height == 0 {
         return WorktreeDiffRenderResult {
@@ -409,6 +464,7 @@ pub(super) fn render_worktree_diff_pane(
     };
 
     let block = rounded_block(theme, false)
+        .borders(borders)
         .border_style(right_pane_border_style(
             state,
             FocusedPane::Transcript,
@@ -454,10 +510,19 @@ pub(super) fn render_worktree_diff_pane(
         Arc::new(Vec::new())
     };
     f.render_widget(Paragraph::new(visible_lines).scroll((0, 0)), inner);
-    if let Some(ref sel) = state.pane_selection {
-        if sel.pane == SelectionPane::WorktreeDiff {
-            let (sel_bg, sel_fg) = right_pane_selection_colors(state, FocusedPane::Transcript);
-            apply_selection_highlight(f.buffer_mut(), inner, scroll_y as usize, sel, sel_bg, sel_fg);
+    if selection_active {
+        if let Some(ref sel) = state.pane_selection {
+            if sel.pane == SelectionPane::WorktreeDiff {
+                let (sel_bg, sel_fg) = right_pane_selection_colors(state, FocusedPane::Transcript);
+                apply_selection_highlight(
+                    f.buffer_mut(),
+                    inner,
+                    scroll_y as usize,
+                    sel,
+                    sel_bg,
+                    sel_fg,
+                );
+            }
         }
     }
     WorktreeDiffRenderResult {
@@ -625,4 +690,186 @@ pub(super) fn recompute_search_for_render(
         }
     }
     Some(fresh)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_agent_transcript_pane(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    display_thread_id: &str,
+    is_preview: bool,
+    is_pinned: bool,
+    pane_focused: bool,
+    borders: Borders,
+    allow_search: bool,
+    selection_active: bool,
+    capture_lines: bool,
+    truecolor: bool,
+    mut cache: Option<&mut TranscriptRenderCache>,
+) -> TranscriptPaneRenderResult {
+    if area.width == 0 || area.height == 0 {
+        return TranscriptPaneRenderResult {
+            inner_rect: None,
+            max_scroll: 0,
+            scroll_y: 0,
+            updated_search: None,
+            lines: Arc::new(Vec::new()),
+            meta: Arc::new(Vec::new()),
+        };
+    }
+
+    let theme = &state.theme_palette;
+    let transcript_inner_width = if borders.contains(Borders::LEFT | Borders::RIGHT) {
+        area.width.saturating_sub(2)
+    } else {
+        area.width
+    };
+    let transcript_inner_height = area.height.saturating_sub(2);
+
+    let (base_key, base_lines, base_meta) = cached_transcript_wrapped_lines_with_meta(
+        state,
+        display_thread_id,
+        transcript_inner_width as usize,
+        truecolor,
+        cache.as_deref_mut(),
+    );
+
+    let mut updated_search = None;
+    if allow_search && state.transcript_search.is_visible() && !state.transcript_search.query.is_empty()
+    {
+        let search_already_fresh = cache.as_deref().is_some_and(|c| {
+            c.has_fresh_search(
+                &base_key,
+                &state.transcript_search.query,
+                state.transcript_search.direction,
+                state.transcript_search.matches.len(),
+            )
+        });
+        if !search_already_fresh {
+            updated_search = recompute_search_for_render(
+                state,
+                display_thread_id,
+                &base_lines,
+                transcript_inner_height,
+            );
+            if let Some(ref mut c) = cache {
+                let count = updated_search
+                    .as_ref()
+                    .map_or(state.transcript_search.matches.len(), |s| s.matches.len());
+                c.record_search_computed(
+                    base_key.clone(),
+                    state.transcript_search.query.clone(),
+                    state.transcript_search.direction,
+                    count,
+                );
+            }
+        }
+    }
+
+    let effective_for_hl = updated_search.as_ref().unwrap_or(&state.transcript_search);
+    let display_lines: Arc<Vec<Line<'static>>> =
+        if allow_search && effective_for_hl.is_visible() && !effective_for_hl.matches.is_empty() {
+            let hl_key = SearchHighlightCacheKey {
+                base_key,
+                editing: effective_for_hl.editing,
+                direction: effective_for_hl.direction,
+                query: effective_for_hl.query.clone(),
+                current_index: effective_for_hl.current_index,
+                matches_fp: search_matches_fingerprint(&effective_for_hl.matches),
+                matches_len: effective_for_hl.matches.len(),
+            };
+            if let Some(cached_hl) = cache.as_deref().and_then(|c| c.get_highlighted(&hl_key)) {
+                cached_hl
+            } else {
+                let highlighted = highlight_lines_with_matches(
+                    (*base_lines).clone(),
+                    &effective_for_hl.matches,
+                    effective_for_hl.current_index,
+                );
+                if let Some(ref mut c) = cache {
+                    c.insert_highlighted(hl_key, highlighted)
+                } else {
+                    Arc::new(highlighted)
+                }
+            }
+        } else {
+            Arc::clone(&base_lines)
+        };
+
+    let visual_lines = display_lines.len();
+    let max_scroll = visual_lines
+        .saturating_sub(transcript_inner_height as usize)
+        .min(u16::MAX as usize) as u16;
+    let vp = state.transcript_viewport(display_thread_id);
+    let scroll_y = if vp.auto_scroll() {
+        max_scroll as usize
+    } else {
+        (vp.scroll_offset() as u16).min(max_scroll) as usize
+    };
+
+    let title = format_agent_pane_title_with_pin(state, display_thread_id, is_preview, is_pinned);
+    let transcript_border_style = if !state.split.is_split() || pane_focused || selection_active {
+        right_pane_border_style(state, FocusedPane::Transcript, pane_focused)
+    } else {
+        themed_border_style(theme, false)
+    };
+    let mut block = Block::default()
+        .title(title)
+        .borders(borders)
+        .border_type(BorderType::Rounded)
+        .border_style(transcript_border_style);
+    let mut block_style = Style::default();
+    let mut has_block_style = false;
+    if theme.panel_bg != Color::Reset {
+        block_style = block_style.bg(theme.panel_bg);
+        has_block_style = true;
+    }
+    if theme.text != Color::Reset {
+        block_style = block_style.fg(theme.text);
+        has_block_style = true;
+    }
+    if has_block_style {
+        block = block.style(block_style);
+    }
+
+    let inner = block.inner(area);
+    let inner_rect = (inner.width > 0 && inner.height > 0).then_some(inner);
+    let start = scroll_y.min(display_lines.len());
+    let end = start
+        .saturating_add(inner.height as usize)
+        .min(display_lines.len());
+    let visible_lines: Vec<Line<'static>> = display_lines[start..end].to_vec();
+    let lines = if capture_lines {
+        display_lines
+    } else {
+        Arc::new(Vec::new())
+    };
+    let meta = if capture_lines {
+        base_meta
+    } else {
+        Arc::new(Vec::new())
+    };
+
+    f.render_widget(Paragraph::new(visible_lines).block(block).scroll((0, 0)), area);
+    if selection_active {
+        if let Some(inner) = inner_rect {
+            if let Some(ref sel) = state.pane_selection {
+                if sel.pane == SelectionPane::Transcript {
+                    let (sel_bg, sel_fg) =
+                        right_pane_selection_colors(state, FocusedPane::Transcript);
+                    apply_selection_highlight(f.buffer_mut(), inner, scroll_y, sel, sel_bg, sel_fg);
+                }
+            }
+        }
+    }
+
+    TranscriptPaneRenderResult {
+        inner_rect,
+        max_scroll,
+        scroll_y,
+        updated_search,
+        lines,
+        meta,
+    }
 }
