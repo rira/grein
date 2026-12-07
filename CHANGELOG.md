@@ -6,15 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-07
+
 ### Changed
 - **Smart Double-Click Block & Token Selection (`grein-tui`):** Double-clicking inside inline code (`` `...` ``) selects the entire inline-code span (including spaces and wrapped rows/cells), while double-clicking outside inline code across Transcript, embedded Shell, and Diff panes selects full UUIDs, paths, and git branches (`_`, `-`, `/`, `.`, `~`) while trimming sentence-trailing periods.
 - **`MANAGE · GREIN` New Agent Shortcut (`n` → `a`):** Changed the `MANAGE · GREIN` agent creation shortcut from `n` to `a` (`[a]gent`), eliminating the shortcut collision with `/` transcript search next-match (`n`). (`⎇ Worktrees` continues using `n`.)
+- **Sibling-by-Default Thread Spawning (`grein-tui`):** In `MANAGE · GREIN`, pressing `a` (agent) or `s` (shell) on a non-Group thread now spawns a sibling inheriting `parent_thread_id` (root threads spawn new roots; Group/Agent children spawn siblings under the same parent). Group rows still spawn children inside the Group, and `f` continues to fork child agents.
+- **`@`-Triggered Repo File & Branch Autocomplete (`grein-tui`):** Workspace files and git branches in Agent Composer (`LlmPlusShell`) now suggest only when prefixed with `@` (or explicit `~`, `~/`, `./`, `../` paths), eliminating prose autocomplete distractions while preserving `TranscriptSymbolProvider` and `!cmd` shell path completion. Renamed `"Interactive zsh for ! commands"` to `"Interactive shell for ! commands"` in `Settings`.
 - **Library-First ISP Refactoring Across All 5 Workspace Crates:** Replaced hand-rolled parsers, encoders, timeout/process shims, file walkers, and custom data structures with vetted permissive open-source crates kept strictly private behind narrow domain ISP ports and helpers (`docs/ARCHITECTURE.md`):
   - **`grein-core`:** Adopted `toml` behind `SettingsCodec` (preserving `= null` unset semantics), consolidated config base resolution onto `grein-core::paths`, and replaced manual `unsafe extern "C" geteuid` with `libc::geteuid`.
   - **`grein-acp`:** Adopted `toml` behind `PolicyConfigDecoder`, `shell-words` in `policy/command.rs`, and `tokio-util` (`codec`) bounded lossy NDJSON framing in `stdio/process.rs`.
   - **`grein-workspace`:** Adopted `similar` (`TextDiffer`), `ignore` (`WorkspaceFileEnumerator`), `walkdir`, `shlex` (`ShellQuoter`), `which` (`ExecutableLocator`), `wait-timeout` (`git.rs`, `container/podman.rs`, `shell.rs`), and `tempfile` (`shadow.rs`).
   - **`grein-tui`:** Adopted pure-Rust `syntect` (`default-fancy`) + `two-face` (`syntect-fancy`) (`CodeSyntaxHighlighter`), `pulldown-cmark` (`MarkdownDocumentParser` preserving `TableRowMeta`/`TableCellMeta`), `vte` (`AnsiLineRenderer`), `base64` + `wait-timeout` (`clipboard.rs`, `clipboard_image.rs`), `unicode-width` + `unicode-truncate` (`TextDisplayMetrics`, `markdown/wrap.rs`), `lru` + shared `expand_tilde_with_home` (`shell_path.rs`, `editing.rs`), std `DefaultHasher` (`render_cache.rs`), and shared `FuzzyMatcher` (`fuzzy.rs`).
   - **`grein-cli`:** Adopted `toml` (`discovery.rs`), `toml_edit` (`terminal/providers/alacritty.rs`), `base64` (`engine/types.rs`), `chrono` (`UtcClockPort`), `which`, `tempfile`, `tokio-util` / `serde_json::Deserializer` (`client.rs`, `subagent_watch/parser.rs`), and `libc` (`daemon_ctl.rs`, `daemon_spawn.rs`).
+
+### Fixed
+- **Context Window Fill Accuracy & Separate Turn Billed Spend (`grein-acp`, `grein-core`, `grein-cli`, `grein-tui`):** Made ACP `usage_update` the sole source of truth for context fill, filtered out child/subagent `UsageUpdate` frames carrying `parent_tool_use_id`, removed `totalTokens` fallback and `PromptCompleted` context overwrites (fixing inflated `2.4M/1M` readings), cleared stale `ctx` on `ContextUsage(0, 0)` (`/clear`), and surfaced cumulative turn spend separately on turn completion receipts (`· {fmt} billed`).
+- **ACP-Mode-Aware `PolicyGate` Evaluation (`grein-acp`, `grein-cli`):** `DriverEvent::PermissionRequested` now honors live `ActiveAcpSession.mode` (`auto` / `bypassPermissions` / `dontAsk` / `yolo` auto-allow, `accept-edits` auto-allows write/edit tools) while keeping explicit `PolicyDecision::Deny` (`deny_tools`, `deny_commands`, scoped denies) strictly enforced first.
+- **`!cmd` Shell Aliases for `bash`, `fish`, and `zsh` (`grein-workspace`):** Extended interactive non-job-control flags (`shell_command_args`) to `bash` (`-i +m -c`) and `fish` (`-i -c`) alongside `zsh`, added zero-latency `which`-based auto-interactive promotion when a non-builtin bare command word is absent from `$PATH`, and stripped bash non-TTY job-control stderr noise.
 
 ## [0.12.0] - 2026-12-06
 
