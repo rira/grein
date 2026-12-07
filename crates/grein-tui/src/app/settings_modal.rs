@@ -95,7 +95,7 @@ pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
             keymap_profile_label(app.keymap_profile.as_deref()),
         ),
         (
-            "Interactive zsh for ! commands",
+            "Interactive shell for ! commands",
             checkbox_value(app.bang_interactive_shell, ""),
         ),
     ];
@@ -487,7 +487,7 @@ impl App {
                 } else {
                     "off"
                 };
-                self.status_notice = Some(format!("Interactive zsh for ! commands: {state_label}"));
+                self.status_notice = Some(format!("Interactive shell for ! commands: {state_label}"));
             }
             5 => {
                 let (label, tag, _, slot) = CHROME_TOGGLE_ROWS[0];

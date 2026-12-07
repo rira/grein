@@ -39,6 +39,17 @@ impl App {
         self.sync_focus_out();
     }
 
+    fn sibling_or_group_child_target(&self, selected_id: &str) -> (Option<String>, Option<String>) {
+        if self.is_group_thread(selected_id) {
+            (Some(selected_id.to_string()), None)
+        } else {
+            (
+                self.effective_parent_id_for(selected_id),
+                self.inherited_cwd_for(selected_id),
+            )
+        }
+    }
+
     pub fn handle_key_tree(&mut self, key: KeyEvent) -> Option<TreeAction> {
         self.handle_key_tree_with_prefix(key, false)
     }
@@ -151,24 +162,27 @@ impl App {
             (KeyCode::Char('a'), false) if no_ctrl_alt => {
                 let (sel_id, _) = self.selected_tree_thread_info();
                 self.status_notice = None;
-                if self.is_group_thread(&sel_id) {
-                    self.pending_actions.push_back(AppAction::CreateAgentThread {
-                        title: None,
-                        cwd: None,
-                        parent_thread_id: Some(sel_id),
-                        agent_provider: None,
-                    });
-                } else {
-                    self.pending_actions.push_back(AppAction::CreateRoot {
-                        title: None,
-                        cwd: None,
-                    });
+                let (parent_thread_id, cwd) = self.sibling_or_group_child_target(&sel_id);
+                match parent_thread_id {
+                    Some(pid) => {
+                        self.pending_actions.push_back(AppAction::CreateAgentThread {
+                            title: None,
+                            cwd,
+                            parent_thread_id: Some(pid),
+                            agent_provider: None,
+                        });
+                    }
+                    None => {
+                        self.pending_actions
+                            .push_back(AppAction::CreateRoot { title: None, cwd });
+                    }
                 }
                 None
             }
             (KeyCode::Char('s'), _) if no_ctrl_alt => {
-                let (parent_thread_id, _) = self.selected_tree_thread_info();
-                self.dispatch_create_terminal(Some(parent_thread_id), None);
+                let (sel_id, _) = self.selected_tree_thread_info();
+                let (parent_thread_id, cwd) = self.sibling_or_group_child_target(&sel_id);
+                self.dispatch_create_terminal(parent_thread_id, cwd);
                 None
             }
             (KeyCode::Char('r'), _) if no_ctrl_alt => {

@@ -378,7 +378,7 @@ fn settings_tab_checkboxes_keymap_profile_switching_and_scrolling() {
     let short_top = render_screen(&mut app, 80, 14);
     assert!(short_top.contains("Keymap profile"), "{short_top}");
     assert!(short_top.contains("Auto"), "{short_top}");
-    assert!(short_top.contains("[ ] Interactive zsh for ! commands"), "{short_top}");
+    assert!(short_top.contains("[ ] Interactive shell for ! commands"), "{short_top}");
 
     // Navigate to Keymap profile (row 3) and cycle Auto -> macOS -> Linux -> Auto
     for _ in 0..3 {

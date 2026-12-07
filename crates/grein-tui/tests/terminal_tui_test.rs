@@ -710,16 +710,16 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
         },
     );
 
-    // 's' in MANAGE Tree spawns child terminal; ':term --root' spawns root terminal (retired 'S' is no-op)
+    // 's' in MANAGE Tree spawns sibling terminal (depth 0 root when selected is root); ':term --root' spawns root terminal (retired 'S' is no-op)
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('s')));
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal {
-            parent_thread_id: Some(ref pid),
+            parent_thread_id: None,
             cwd: None,
             ..
-        }) if pid == "t-main"
+        })
     ));
 
     app.handle_key_event(key(KeyCode::Char('S')));
@@ -1372,18 +1372,18 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
     assert!(!app.handle_key_event(alt('t')));
     assert!(app.pending_actions.is_empty());
 
-    // 2. In MANAGE Tree with t-agent-1 selected -> 's' dispatches CreateTerminal under t-agent-1
+    // 2. In MANAGE Tree with depth-0 t-agent-1 selected -> 's' dispatches sibling CreateTerminal (parent_thread_id: None)
     app.set_focus(FocusedPane::Tree);
     app.tree.select_index(0);
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal {
-            parent_thread_id: Some(ref pid),
+            parent_thread_id: None,
             title: None,
             cwd: None,
             ..
-        }) if pid == "t-agent-1"
+        })
     ));
 
     // 3. In Tree with t-agent-2 selected -> 's' targets selected t-agent-2; optional :bind jump_terminal alt+t works
@@ -1605,17 +1605,27 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
         "Terminal preview in Tree must hide Agent Composer:\n{preview_screen}"
     );
 
-    // 3. 's' in Tree attaches child terminal to selected_tree_thread_info().0 (t-agent-2), not active_thread_id
-    app.handle_key_event(key(KeyCode::Char('j'))); // lands on t-agent-2
+    // 3. 's' in Tree spawns sibling terminal for selected_tree_thread_info (t-term -> parent t-agent-1; depth-0 t-agent-2 -> None)
     app.pending_actions.clear();
     app.handle_key_event(key(KeyCode::Char('s')));
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal {
             parent_thread_id: Some(ref pid),
+            cwd: Some(ref cwd),
+            ..
+        }) if pid == "t-agent-1" && cwd == "/tmp"
+    ));
+    app.handle_key_event(key(KeyCode::Char('j'))); // lands on t-agent-2
+    app.pending_actions.clear();
+    app.handle_key_event(key(KeyCode::Char('s')));
+    assert!(matches!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::CreateTerminal {
+            parent_thread_id: None,
             cwd: None,
             ..
-        }) if pid == "t-agent-2"
+        })
     ));
 
     // 4. In Tree, Esc, Ctrl+G, and Enter activate the currently selected node (entering Terminal when Terminal is selected);

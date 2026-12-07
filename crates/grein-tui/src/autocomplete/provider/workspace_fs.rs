@@ -14,97 +14,19 @@ fn is_agent_fs_path_token(prefix: &str) -> bool {
         || prefix.starts_with("../")
 }
 
-fn add_at_file_matches(matches: &mut Vec<Suggestion>, needle: &str, files: &[String]) {
-    for file in files {
-        if let Some(rem) = file.strip_prefix(needle) {
-            if !rem.is_empty() {
-                push_unique(
-                    matches,
-                    Suggestion {
-                        full_text: format!("@{file}"),
-                        insert_suffix: rem.to_string(),
-                        tier: SuggestionTier::SlashOrWorkspace,
-                        is_full_line: false,
-                    },
-                );
-                if matches.len() >= MAX_MATCHES {
-                    return;
-                }
-            }
-        }
-    }
-
-    for file in files {
-        if let Some((_, base)) = file.rsplit_once('/') {
-            if let Some(rem) = base.strip_prefix(needle) {
-                if !rem.is_empty() {
-                    push_unique(
-                        matches,
-                        Suggestion {
-                            full_text: format!("@{base}"),
-                            insert_suffix: rem.to_string(),
-                            tier: SuggestionTier::SlashOrWorkspace,
-                            is_full_line: false,
-                        },
-                    );
-                    if matches.len() >= MAX_MATCHES {
-                        return;
-                    }
-                }
-            }
-        }
-    }
-
-    for file in files {
-        if let Some(rem) = strip_prefix_ci(file, needle) {
-            push_unique(
-                matches,
-                Suggestion {
-                    full_text: format!("@{file}"),
-                    insert_suffix: rem.to_string(),
-                    tier: SuggestionTier::SlashOrWorkspace,
-                    is_full_line: false,
-                },
-            );
-            if matches.len() >= MAX_MATCHES {
-                return;
-            }
-        }
-    }
-
-    for file in files {
-        if let Some((_, base)) = file.rsplit_once('/') {
-            if let Some(rem) = strip_prefix_ci(base, needle) {
-                push_unique(
-                    matches,
-                    Suggestion {
-                        full_text: format!("@{base}"),
-                        insert_suffix: rem.to_string(),
-                        tier: SuggestionTier::SlashOrWorkspace,
-                        is_full_line: false,
-                    },
-                );
-                if matches.len() >= MAX_MATCHES {
-                    return;
-                }
-            }
-        }
-    }
-}
-
-fn add_workspace_and_branch_matches(
+fn add_at_workspace_and_branch_matches(
     matches: &mut Vec<Suggestion>,
-    prefix: &str,
+    needle: &str,
     files: &[String],
     branches: &[String],
 ) {
     let push_exact = |matches: &mut Vec<Suggestion>, cand: &str| {
-        if let Some(rem) = cand.strip_prefix(prefix) {
+        if let Some(rem) = cand.strip_prefix(needle) {
             if !rem.is_empty() {
                 push_unique(
                     matches,
                     Suggestion {
-                        full_text: cand.to_string(),
+                        full_text: format!("@{cand}"),
                         insert_suffix: rem.to_string(),
                         tier: SuggestionTier::SlashOrWorkspace,
                         is_full_line: false,
@@ -115,11 +37,11 @@ fn add_workspace_and_branch_matches(
     };
 
     let push_ci = |matches: &mut Vec<Suggestion>, cand: &str| {
-        if let Some(rem) = strip_prefix_ci(cand, prefix) {
+        if let Some(rem) = strip_prefix_ci(cand, needle) {
             push_unique(
                 matches,
                 Suggestion {
-                    full_text: cand.to_string(),
+                    full_text: format!("@{cand}"),
                     insert_suffix: rem.to_string(),
                     tier: SuggestionTier::SlashOrWorkspace,
                     is_full_line: false,
@@ -191,7 +113,12 @@ impl CompletionProvider for WorkspaceAndFsProvider {
 
         if let Some(needle) = req.prefix.strip_prefix('@') {
             if !needle.is_empty() {
-                add_at_file_matches(matches, needle, req.workspace_files);
+                add_at_workspace_and_branch_matches(
+                    matches,
+                    needle,
+                    req.workspace_files,
+                    req.git_branches,
+                );
             }
             return;
         }
@@ -217,16 +144,6 @@ impl CompletionProvider for WorkspaceAndFsProvider {
                     return;
                 }
             }
-            return;
-        }
-
-        if !req.prefix.starts_with('/') && req.prefix.chars().count() >= 2 {
-            add_workspace_and_branch_matches(
-                matches,
-                req.prefix,
-                req.workspace_files,
-                req.git_branches,
-            );
         }
     }
 }

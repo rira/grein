@@ -427,7 +427,7 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
     assert!(screen.contains("Sidebar width mode"), "{screen}");
     assert!(screen.contains("Sidebar overflow marquee"), "{screen}");
     assert!(screen.contains("Keymap profile"), "{screen}");
-    assert!(screen.contains("Interactive zsh for ! commands"), "{screen}");
+    assert!(screen.contains("Interactive shell for ! commands"), "{screen}");
     assert!(screen.contains("[x] Compact hints"), "{screen}");
     assert!(screen.contains("[ ] Desktop notifications"), "{screen}");
     assert!(!screen.contains("Default agent provider"), "{screen}");

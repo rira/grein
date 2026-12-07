@@ -145,16 +145,18 @@ fn enforces_tier_thresholds() {
         Some("map.rs")
     );
 
+    let at_branch = compute_completions("@ma", 3, &ctx).expect("@ matches git branch");
+    assert_eq!(
+        at_branch.active().map(|s| (s.full_text.as_str(), s.insert_suffix.as_str())),
+        Some(("@main", "in"))
+    );
+
     let empty_ctx = AutocompleteContext::default();
     assert_eq!(compute_completions("im", 2, &empty_ctx), None);
     assert!(compute_completions("imp", 3, &empty_ctx).is_some());
 
     assert_eq!(compute_completions("k", 1, &ctx), None);
-    let tier1_two = compute_completions("ke", 2, &ctx).expect("tier 1 >= 2");
-    assert_eq!(
-        tier1_two.active().map(|s| s.tier),
-        Some(SuggestionTier::SlashOrWorkspace)
-    );
+    assert_eq!(compute_completions("ke", 2, &ctx), None);
 
     let tier2_two = compute_completions("co", 2, &ctx).expect("tier 2 >= 2");
     assert!(tier2_two
@@ -188,11 +190,11 @@ fn respects_tier_precedence_and_deduplicates_highest_tier() {
         ..Default::default()
     };
 
-    let res = compute_completions("imp", 3, &ctx).expect("matches across all tiers");
+    let res = compute_completions("imp", 3, &ctx).expect("matches across transcript and dict");
     assert!(res.matches.len() <= 12);
 
     assert_eq!(res.matches[0].full_text, "implementation");
-    assert_eq!(res.matches[0].tier, SuggestionTier::SlashOrWorkspace);
+    assert_eq!(res.matches[0].tier, SuggestionTier::TranscriptOrHistory);
 
     let imp_count = res
         .matches
@@ -206,16 +208,112 @@ fn respects_tier_precedence_and_deduplicates_highest_tier() {
     sorted_tiers.sort();
     assert_eq!(tiers, sorted_tiers);
 
-    assert!(tiers.contains(&SuggestionTier::SlashOrWorkspace));
+    assert!(!tiers.contains(&SuggestionTier::SlashOrWorkspace));
     assert!(tiers.contains(&SuggestionTier::TranscriptOrHistory));
     assert!(tiers.contains(&SuggestionTier::DictionaryWord));
 
+    let at_res = compute_completions("@imp", 4, &ctx).expect("@ matches workspace and branches");
+    assert_eq!(
+        at_res
+            .matches
+            .iter()
+            .map(|m| (m.full_text.as_str(), m.tier))
+            .collect::<Vec<_>>(),
+        vec![
+            ("@implementation", SuggestionTier::SlashOrWorkspace),
+            ("@implementation.rs", SuggestionTier::SlashOrWorkspace),
+            ("@implement-branch", SuggestionTier::SlashOrWorkspace),
+        ]
+    );
+
     let exact_ctx = default_ctx();
     assert_eq!(
-        compute_completions("Cargo.toml", 10, &exact_ctx),
+        compute_completions("@Cargo.toml", 11, &exact_ctx),
         None,
         "exact candidate match should not suggest empty suffix"
     );
+    assert_eq!(compute_completions("Cargo.toml", 10, &exact_ctx), None);
+}
+
+#[test]
+fn requires_at_or_path_prefix_for_workspace_and_branch_completions() {
+    let ctx = AutocompleteContext {
+        workspace_files: vec![
+            "src/update_handler.rs".into(),
+            "src/lib.rs".into(),
+            "update_notes.md".into(),
+            "main.rs".into(),
+        ],
+        git_branches: vec!["main".into(), "main-refactor".into(), "feat/update".into()],
+        ..Default::default()
+    };
+
+    assert_eq!(compute_completions("src", 3, &ctx), None);
+    for bare in ["update", "main"] {
+        if let Some(res) = compute_completions(bare, bare.len(), &ctx) {
+            assert!(
+                res.matches
+                    .iter()
+                    .all(|m| m.tier != SuggestionTier::SlashOrWorkspace),
+                "bare word {bare:?} must not yield workspace/branch matches: {:?}",
+                res.matches
+            );
+        }
+    }
+
+    let at_src = compute_completions("check @src/", 11, &ctx).expect("@src/ matches workspace");
+    assert_eq!(
+        at_src
+            .matches
+            .iter()
+            .map(|m| m.full_text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["@src/update_handler.rs", "@src/lib.rs"]
+    );
+
+    let at_upd = compute_completions("@upd", 4, &ctx).expect("@upd matches file and basename");
+    assert!(at_upd.matches.iter().any(|m| m.full_text == "@update_notes.md"));
+    assert!(at_upd.matches.iter().any(|m| m.full_text == "@update_handler.rs"));
+
+    let at_main = compute_completions("@ma", 3, &ctx).expect("@ma matches file and git branches");
+    assert!(at_main.matches.iter().any(|m| m.full_text == "@main.rs"));
+    assert!(at_main.matches.iter().any(|m| m.full_text == "@main"));
+    assert!(at_main.matches.iter().any(|m| m.full_text == "@main-refactor"));
+
+    let unique = format!(
+        "grein-at-fs-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let temp_root = std::env::temp_dir().join(unique);
+    let home_dir = temp_root.join("home");
+    let work_dir = temp_root.join("repo");
+    std::fs::create_dir_all(home_dir.join("worktrees/feat-x")).unwrap();
+    std::fs::create_dir_all(work_dir.join("src")).unwrap();
+    std::fs::write(work_dir.join("src/lib.rs"), "").unwrap();
+
+    let host = super::AutocompleteFactory::default_host();
+    let borrowed = super::BorrowedAutocompleteContext {
+        cwd: Some(&work_dir),
+        home: Some(&home_dir),
+        workspace_files: &ctx.workspace_files,
+        git_branches: &ctx.git_branches,
+        ..Default::default()
+    };
+
+    let dot_res = host
+        .complete(super::CompletionMode::LlmPlusShell, "./s", 3, borrowed)
+        .expect("./ path completes in Agent Composer");
+    assert_eq!(dot_res.active().unwrap().full_text, "./src/");
+
+    let tilde_res = host
+        .complete(super::CompletionMode::LlmPlusShell, "~/work", 6, borrowed)
+        .expect("~/ path completes in Agent Composer");
+    assert_eq!(tilde_res.active().unwrap().full_text, "~/worktrees/");
+
+    let _ = std::fs::remove_dir_all(&temp_root);
 }
 
 #[test]

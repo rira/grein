@@ -1317,7 +1317,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     let help = render_screen(&terminal);
     for expected in [
         "a / f / r / d",
-        "New agent / fork / inline rename / delete",
+        "Sibling agent / child fork / rename / delete",
         "s, p / :, /, ?, z, q",
         "Esc, q, ?, or Enter to close",
     ] {

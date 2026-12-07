@@ -212,8 +212,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: WRITE_SEC,
             keys: ac_label,
-            description: "Autocomplete accept / cycle / dismiss".to_string(),
-            keywords: "autocomplete ghost tab shift+tab ctrl+y ctrl+n ctrl+p ctrl+e completion word vim",
+            description: "Autocomplete (@file): accept/cycle/dismiss".to_string(),
+            keywords: "autocomplete ghost @ file branch tab shift+tab ctrl+y ctrl+n ctrl+p ctrl+e completion word vim",
         },
         HelpEntry {
             section: MANAGE_SEC,
@@ -248,14 +248,14 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: MANAGE_SEC,
             keys: "a / f / r / d".to_string(),
-            description: "New agent / fork / inline rename / delete".to_string(),
-            keywords: "new agent root fork branch rename delete",
+            description: "Sibling agent / child fork / rename / delete".to_string(),
+            keywords: "new agent sibling root fork child branch rename delete",
         },
         HelpEntry {
             section: MANAGE_SEC,
             keys: "s, p / :, /, ?, z, q".to_string(),
-            description: "Child >_, palette, search, help, zoom, quit".to_string(),
-            keywords: "shell terminal palette command search filter help zoom hide show sidebar quit",
+            description: "Sibling >_, palette, search, ?, zoom, quit".to_string(),
+            keywords: "shell sibling terminal palette command search filter help zoom hide show sidebar quit",
         },
         HelpEntry {
             section: WT_SEC,

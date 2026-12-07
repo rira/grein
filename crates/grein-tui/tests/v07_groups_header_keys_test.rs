@@ -227,6 +227,7 @@ fn test_option1_agent_pane_header_variants() {
 
     // 5. Preview child with custom_name and generic placeholder hides placeholder
     app.set_focus(FocusedPane::Tree);
+    app.pending_actions.clear();
     let idx_sub = app
         .tree
         .nodes
@@ -286,6 +287,7 @@ fn test_group_creation_children_keys_and_slash_commands() {
 
     // In MANAGE · GREIN on non-group r1: retired 'c' is no-op; ':group' in palette creates top-level Group
     app.set_focus(FocusedPane::Tree);
+    app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('c'))));
     assert!(app.pending_actions.is_empty());
     app.open_command_palette("group");
@@ -393,6 +395,7 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
 
     // Enter MANAGE and preview Group g1 -> Group Overview rendered, Composer hidden
     app.set_focus(FocusedPane::Tree);
+    app.pending_actions.clear();
     let g1_idx = app
         .tree
         .nodes
@@ -444,6 +447,7 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     app.switch_thread("a1");
     app.pending_actions.clear();
     app.set_focus(FocusedPane::Tree);
+    app.pending_actions.clear();
     app.open_command_palette("join");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.pending_actions.is_empty());
@@ -524,6 +528,7 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
         attached_thread_ids: Vec::new(),
     }];
     app.set_focus(FocusedPane::Tree);
+    app.pending_actions.clear();
     app.sidebar_view = SidebarView::Worktrees;
     app.worktree_selected_idx = 1; // Entry
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
@@ -588,6 +593,7 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
 
     // Stale palette_active / worktree_filter_active / transcript_search.editing cleared by focus_tree()
     app.set_focus(FocusedPane::Tree);
+    app.pending_actions.clear();
     app.palette_active = true;
     app.worktree_filter_active = true;
     app.transcript_search.editing = true;
@@ -706,4 +712,190 @@ async fn test_runner_create_group_roundtrip_focuses_tree_and_renders_overview() 
     assert!(screen.contains("Group Overview"), "{screen}");
     assert!(screen.contains("▾ [Backend]"), "{screen}");
     assert!(!screen.contains(" Composer "), "{screen}");
+}
+
+#[test]
+fn test_manage_a_and_s_spawn_siblings_while_group_spawns_children_and_f_forks() {
+    let mut app = App::new();
+    apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "r1".to_string(),
+            threads: vec![
+                HydratedThread {
+                    id: "r1".to_string(),
+                    title: "Root 1".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "c1".to_string(),
+                    title: "Agent Child".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "g1".to_string(),
+                    title: "Group 1".to_string(),
+                    custom_name: Some("Backend".to_string()),
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "a1".to_string(),
+                    title: "Group Agent".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "s1".to_string(),
+                    title: "Terminal".to_string(),
+                    custom_name: Some("Group Shell".to_string()),
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+            ],
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadMetadataUpdated {
+            meta: vec![
+                make_meta("r1", None, ThreadKind::Agent, Some("/tmp/root"), None, None),
+                make_meta("c1", Some("r1"), ThreadKind::Agent, Some("/tmp/child"), None, None),
+                make_meta("g1", None, ThreadKind::Group, None, None, Some("Backend")),
+                make_meta("a1", Some("g1"), ThreadKind::Agent, Some("/tmp/grp"), None, None),
+                make_meta("s1", Some("g1"), ThreadKind::Terminal, Some("/tmp/grp-sh"), None, Some("Group Shell")),
+            ],
+        },
+    );
+    app.set_focus(FocusedPane::Tree);
+    app.pending_actions.clear();
+
+    let select_id = |app: &mut App, id: &str| {
+        let idx = app
+            .tree
+            .nodes
+            .iter()
+            .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == id))
+            .unwrap();
+        app.tree.select_index(idx);
+    };
+
+    // 1. Depth-0 root thread r1: 'a' and 's' spawn depth-0 siblings; 'f' forks child under r1
+    select_id(&mut app, "r1");
+    assert!(app.handle_key_event(key(KeyCode::Char('a'))));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::CreateRoot {
+            title: None,
+            cwd: Some("/tmp/root".to_string()),
+        })
+    );
+    assert!(app.handle_key_event(key(KeyCode::Char('s'))));
+    assert!(matches!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::CreateTerminal {
+            parent_thread_id: None,
+            cwd: Some(ref cwd),
+            ..
+        }) if cwd == "/tmp/root"
+    ));
+    assert!(app.handle_key_event(key(KeyCode::Char('f'))));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::ForkBranch {
+            source_thread_id: "r1".to_string(),
+            title: None,
+        })
+    );
+
+    // 2. Child under Agent (c1 -> parent r1): 'a' and 's' spawn siblings under r1; 'f' forks child under c1
+    select_id(&mut app, "c1");
+    assert!(app.handle_key_event(key(KeyCode::Char('a'))));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::CreateAgentThread {
+            title: None,
+            cwd: Some("/tmp/child".to_string()),
+            parent_thread_id: Some("r1".to_string()),
+            agent_provider: None,
+        })
+    );
+    assert!(app.handle_key_event(key(KeyCode::Char('s'))));
+    assert!(matches!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::CreateTerminal {
+            parent_thread_id: Some(ref pid),
+            cwd: Some(ref cwd),
+            ..
+        }) if pid == "r1" && cwd == "/tmp/child"
+    ));
+    assert!(app.handle_key_event(key(KeyCode::Char('f'))));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::ForkBranch {
+            source_thread_id: "c1".to_string(),
+            title: None,
+        })
+    );
+
+    // 3. Inside-Group Agent (a1 -> parent g1) and Shell (s1 -> parent g1): 'a' and 's' spawn siblings inside g1; 'f' forks under a1/s1
+    for (id, expected_cwd) in [("a1", "/tmp/grp"), ("s1", "/tmp/grp-sh")] {
+        select_id(&mut app, id);
+        assert!(app.handle_key_event(key(KeyCode::Char('a'))));
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::CreateAgentThread {
+                title: None,
+                cwd: Some(expected_cwd.to_string()),
+                parent_thread_id: Some("g1".to_string()),
+                agent_provider: None,
+            })
+        );
+        assert!(app.handle_key_event(key(KeyCode::Char('s'))));
+        assert!(matches!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::CreateTerminal {
+                parent_thread_id: Some(ref pid),
+                cwd: Some(ref cwd),
+                ..
+            }) if pid == "g1" && cwd == expected_cwd
+        ));
+        assert!(app.handle_key_event(key(KeyCode::Char('f'))));
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::ForkBranch {
+                source_thread_id: id.to_string(),
+                title: None,
+            })
+        );
+    }
+
+    // 4. Group g1 itself: 'a', 's', and 'f' continue to spawn children inside g1
+    select_id(&mut app, "g1");
+    for ch in ['a', 'f'] {
+        assert!(app.handle_key_event(key(KeyCode::Char(ch))));
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::CreateAgentThread {
+                title: None,
+                cwd: None,
+                parent_thread_id: Some("g1".to_string()),
+                agent_provider: None,
+            })
+        );
+    }
+    assert!(app.handle_key_event(key(KeyCode::Char('s'))));
+    assert!(matches!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::CreateTerminal {
+            parent_thread_id: Some(ref pid),
+            cwd: None,
+            ..
+        }) if pid == "g1"
+    ));
 }

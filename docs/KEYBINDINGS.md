@@ -82,7 +82,7 @@ When an Agent thread is active and focused, keystrokes first pass through active
 
 Prefixing a `WRITE · AGENT` (`Composer`) submission with `!` (for example `!cargo test` or `!git status -sb`) runs the command via `PtyShellExecutor` and renders a collapsible `ShellExecution` transcript card without leaving `WRITE · AGENT`:
 
-- **PTY, `GREIN_BANG=1`, `shellrc` & Interactive Zsh:** Executes via the user's configured `$SHELL -c` (falling back to `/bin/sh`) inside a `40×120` PTY session with `GREIN=1`, `GREIN_BANG=1`, your terminal's `PATH`, full `$SHELL` syntax, and color TTY detection (without breaking downstream pipes via `CLICOLOR_FORCE`). Automatically sources `~/.config/grein/shellrc` (`$XDG_CONFIG_HOME/grein/shellrc`, or custom `("ui", "bang_shell_rc")`) when present; enabling **`Interactive zsh for ! commands`** in `Settings` runs `zsh -i +m -o no_zle -c` when `$SHELL` is `zsh`.
+- **PTY, `GREIN_BANG=1`, `shellrc` & Interactive Shell:** Executes via the user's configured `$SHELL -c` (falling back to `/bin/sh`) inside a `40×120` PTY session with `GREIN=1`, `GREIN_BANG=1`, your terminal's `PATH`, full `$SHELL` syntax, and color TTY detection (without breaking downstream pipes via `CLICOLOR_FORCE`). Automatically sources `~/.config/grein/shellrc` (`$XDG_CONFIG_HOME/grein/shellrc`, or custom `("ui", "bang_shell_rc")`) when present; enabling **`Interactive shell for ! commands`** in `Settings` runs `zsh -i +m -o no_zle -c` when `$SHELL` is `zsh`.
 - **Non-Interactive I/O Guardrails:** Binds `stdin` to `/dev/null` and detaches `/dev/tty` via `setsid` so commands never hang on hidden terminal prompts.
 - **Stateless in Thread `cwd`:** Each `!command` invocation is **stateless** in the thread's `cwd` (`cd` and shell variables do not persist across runs). Use `/:cd <path>` or `/:wt` (`/:worktree`) to switch directories, or open a `>_` embedded terminal tab with `s` in `MANAGE` (or `/:term` / `/:term --root`) for persistent stateful shells or interactive TUIs.
 - **Timeouts, Truncation & Card Controls:** Enforces a **30 s** process-group timeout (terminating child pipelines cleanly and surfacing a timeout notice in `stderr`), a **64 KiB per-stream** truncation cap (`stdout` and `stderr`), and collapsing/expanding cards via `Ctrl+O` (`WRITE · AGENT` / `MANAGE`).
@@ -113,7 +113,7 @@ Typing `/`, `/:`, or `!` at the start of Composer opens a floating autocomplete 
 
 When `composer_autocomplete` is enabled (default `on`), **grein** evaluates up to 12 ranked ghost-text suggestions at the cursor via `AutocompleteFactory::for_mode(CompletionMode)`:
 
-1. **Tier 1 (`SlashOrWorkspace`):** `/:<cmd>` Grein commands (`GreinCommandProvider`), `/clear`/`/resume`/ACP commands (`AgentSlashProvider`), `!cmd` `$PATH` executables/builtins and `~/...`/`./...`/`../...`/`/` paths (`ShellPathProvider`), plus `@file` / `~/` paths, workspace paths/basenames (`>= 2` chars, up to 5,000 files), and Git branches/worktrees (`WorkspaceAndFsProvider`).
+1. **Tier 1 (`SlashOrWorkspace`):** `/:<cmd>` Grein commands (`GreinCommandProvider`), `/clear`/`/resume`/ACP commands (`AgentSlashProvider`), `!cmd` `$PATH` executables/builtins and `~/...`/`./...`/`../...`/`/` paths (`ShellPathProvider`), plus `@`-prefixed workspace paths/basenames (`<= 5,000` files) and Git branches, and explicit `~`, `~/`, `./`, `../` filesystem paths (`WorkspaceAndFsProvider`).
 2. **Tier 2 (`TranscriptOrHistory`):** Col-0 full-line recent prompt recall (`PromptHistoryProvider`, restricting word splitting to `Shell` mode) and cached identifiers from the active transcript (`TranscriptSymbolProvider`, last 256 KB).
 3. **Tier 3 (`DictionaryWord`):** Binary-searched **6,878-word** English & software engineering wordlist (`EnglishDictionaryProvider`, `>= 3` ASCII alphabetic chars, preserving `lowercase`, `Title`, or `UPPERCASE`).
 
@@ -185,9 +185,9 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 | `gg` / `G` | Jump to first (`gg`) or last (`G`) visible item in tree |
 | `Enter` | Switch to selected thread and enter `WRITE` mode (or activate selected heading anchor). On a `Group`: activates it while keeping focus in `MANAGE`, or toggles fold if already active |
 | `Esc` | Clear active `/` transcript search if present; otherwise activate selected node into `WRITE` mode |
-| `a` | Create a new root Agent thread (or child Agent inside a selected `Group`) |
-| `f` | Fork a child Agent branch from the selected thread (or create child Agent inside a selected `Group`) |
-| `s` | Spawn a child `>_` Terminal under the selected thread |
+| `a` | Spawn a sibling Agent thread inheriting the selected thread's `parent_thread_id` and `cwd` (or a child Agent inside a selected `Group`) |
+| `f` | Fork a child Agent branch under the selected thread (or create a child Agent inside a selected `Group`) |
+| `s` | Spawn a sibling `>_` Terminal inheriting the selected thread's `parent_thread_id` and `cwd` (or a child `>_` Terminal inside a selected `Group`) |
 | `/` | Open forward transcript search (`n` next match, `N` prev match, `Esc` clear) |
 | `r` | Begin inline `Rename:` prompt (empty input clears custom name back to auto context) |
 | `d` | Prompt to delete selected context (`PendingThreadDelete`, blocked if only 1 context remains) |
@@ -271,7 +271,7 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
 | `/:autocomplete` | `:autocomplete` | Toggle or set Composer inline autocomplete (`on` \| `off` \| `status`) |
 | `/:theme` | `:theme` | Open the `Themes` tab of the `Themes \| Colors \| Settings` modal, or apply `/:theme <preset>` (`tokyo-night`, `catppuccin-mocha`, `nord`, `gruvbox-dark`, `rose-pine`, `kanagawa`, `dracula`, `everforest`, `one-dark`, `solarized-dark`, `github-dark`, `monokai`, `catppuccin-latte`, `gruvbox-light`, `rose-pine-dawn`, `ansi`) |
 | `/:colors` | `/:color`, `:colors`, `:color` | Open the `Colors` tab of the `Themes \| Colors \| Settings` modal to customize the 31 palette tokens |
-| `/:settings` | `/:setting`, `:settings`, `:setting` | Open the `Settings` tab of the `Themes \| Colors \| Settings` modal (`Auto/macOS/Linux` keymap selector, `Tool approvals`, interactive zsh `!cmd` toggle, `Default agent provider`, `Default profile`, and 12 Footer/Header `[x]` checkboxes) |
+| `/:settings` | `/:setting`, `:settings`, `:setting` | Open the `Settings` tab of the `Themes \| Colors \| Settings` modal (`Auto/macOS/Linux` keymap selector, `Tool approvals`, interactive shell `!cmd` toggle, `Default agent provider`, `Default profile`, and 12 Footer/Header `[x]` checkboxes) |
 | `/:sidebar` | `:sidebar` | Configure sidebar layout: `dynamic [min max]`, `fixed <cols\|pct%>`, `min <10..50%>`, `max <min..60%>`, `overflow <on\|off>`, or shorthand `<cols>` / `<pct%>` |
 | `/:keymap` | `:keymap` | Show or switch keymap hint preset: `macos` (`mac`, `leader`) or `standard` (`default`, `linux`), persisted in `grein.db` (`keybinding.preset`) |
 | `/:bind` | `:bind` | Bind a `WRITE` action: `/:bind <action> <chords>` / `:bind <action> <chords>` (persists to `grein.db`) |
@@ -314,7 +314,7 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
   - **`Themes` Tab:** `↑`/`k`, `↓`/`j`, `Home`, `End` live-preview each of the 16 presets with 5-dot swatches and tone tags (`dark` / `light` / `term`); `Enter` saves preset and clears per-slot overrides (confirming the already-saved preset preserves existing overrides); `Esc` / `q` / `Ctrl+C` reverts to previous preset and overrides.
   - **`Colors` Tab:** `↑`/`k`, `↓`/`j` navigate all 31 `THEME_COLOR_FIELDS` tokens (including `table_border`, `table_header`, `heading`, `user_text`, `inline_code`, `code_comment`); `Space` / `c` cycles quick color swatches; `Enter` opens inline color editing (`#rrggbb`, `#rgb`, named ANSI, or `indexed(n)`) with `Ctrl+V` and bracketed paste support, `Enter` to save via `PreferencesPort::save_theme_color_override`, and `Esc` to cancel; `r` / `Backspace` resets the selected token override to its preset default.
   - **`Settings` Tab:** `↑`/`k`, `↓`/`j` select settings (`Home`/`End` jump top/bottom); `Enter` / `Space` (or mouse click) toggles or cycles and persists immediately in `grein.db`:
-    - General & Keymap: `Composer autocomplete`, `Sidebar width mode`, `Sidebar overflow marquee`, **`Keymap profile`** (`Auto (<OS>)` / `macOS` / `Linux`), **`Tool approvals`** (`Safe defaults` / `Ask always` / `Auto-approve all`, overlaid with optional `~/.config/grein/policy.toml` & `.grein/policy.toml`), **`[ ] Interactive zsh for ! commands`**, `Default agent provider` (when >1 provider is available), and **`Default profile`** (when >1 profile exists).
+    - General & Keymap: `Composer autocomplete`, `Sidebar width mode`, `Sidebar overflow marquee`, **`Keymap profile`** (`Auto (<OS>)` / `macOS` / `Linux`), **`Tool approvals`** (`Safe defaults` / `Ask always` / `Auto-approve all`, overlaid with optional `~/.config/grein/policy.toml` & `.grein/policy.toml`), **`[ ] Interactive shell for ! commands`**, `Default agent provider` (when >1 provider is available), and **`Default profile`** (when >1 profile exists).
     - **Footer (`9` `[x]` checkboxes):** `Compact hints` (`[x]`), `Git branch` (`[x]`), `Provider` (`[x]`), `Mode` (`[x]`), `Model` (`[x]`), `Effort` (`[x]`), `Context usage` (`[x]`), `Subagents` (`[x]`), `Hide 0 subagents` (`[ ]`).
     - **Transcript Header (`3` `[x]` checkboxes):** `Project / repo` (`[x]`), `Git branch` (`[ ]`), `Model / mode` (`[ ]`).
     - `Esc` / `q` / `Ctrl+C` closes the modal.
