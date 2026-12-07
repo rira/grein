@@ -451,6 +451,7 @@ pub enum DriverEvent {
         session_id: String,
         used: u64,
         size: u64,
+        parent_tool_use_id: Option<String>,
     },
     PermissionRequested {
         request_id: serde_json::Value,

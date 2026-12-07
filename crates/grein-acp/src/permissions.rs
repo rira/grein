@@ -43,6 +43,11 @@ const WRITE_TOOL_ALIASES: &[&str] = &[
     "create_file",
     "write",
     "edit",
+    "multiedit",
+    "multi_edit",
+    "notebookedit",
+    "notebook_edit",
+    "apply_patch",
     "write_to_file",
     "replace_file_content",
     "multi_replace_file_content",
@@ -124,6 +129,10 @@ impl ToolInvocationRequest {
 
     pub fn is_write_tool(&self) -> bool {
         self.matches_classification(WRITE_KINDS, WRITE_TOOL_ALIASES)
+    }
+
+    pub fn is_write_or_edit_tool(&self) -> bool {
+        self.is_write_tool()
     }
 
     pub fn is_command_tool(&self) -> bool {

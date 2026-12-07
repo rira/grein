@@ -473,7 +473,7 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
     assert!(
         events1
             .iter()
-            .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { thread_id } if thread_id == &main.thread_id)),
+            .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { thread_id, .. } if thread_id == &main.thread_id)),
         "expected TurnCompleted after quiet timeout: {events1:?}"
     );
     assert_eq!(
@@ -520,7 +520,7 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
     assert!(
         events2
             .iter()
-            .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { thread_id } if thread_id == &main.thread_id)),
+            .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { thread_id, .. } if thread_id == &main.thread_id)),
         "expected TurnCompleted on EOF: {events2:?}"
     );
     assert_eq!(
@@ -573,7 +573,7 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
     assert!(
         events3
             .iter()
-            .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { thread_id } if thread_id == &main.thread_id)),
+            .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { thread_id, .. } if thread_id == &main.thread_id)),
         "expected TurnCompleted on PrepareSolicited: {events3:?}"
     );
     assert_eq!(

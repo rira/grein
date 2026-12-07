@@ -346,7 +346,7 @@ async fn test_e2e_unsolicited_subagent_wakeup_persistence_branch_local_and_delet
                 } if thread_id == &main_id => {
                     streamed.push_str(content);
                 }
-                TuiEngineEvent::TurnCompleted { ref thread_id } if thread_id == &main_id => {
+                TuiEngineEvent::TurnCompleted { ref thread_id, .. } if thread_id == &main_id => {
                     completed_count += 1;
                     if completed_count >= 2 && streamed.contains("WAKEUP_OK") {
                         break;

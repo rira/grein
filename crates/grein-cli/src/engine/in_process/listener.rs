@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use grein_acp::{
-    AgentDriver, DriverEvent, PolicyDecision, SessionId as AcpSessionId,
+    AcpUsage, AgentDriver, DriverEvent, PolicyDecision, SessionId as AcpSessionId,
     ThreadId as AcpThreadId, ToolInvocationRequest,
 };
 use grein_core::model::{NodeId, ThreadId, ThreadStatus};
@@ -40,6 +40,38 @@ pub(super) fn is_thread_in_isolated_worktree(runtime: &EngineRuntime, tid: Threa
         }
     }
     super::pty::is_isolated_worktree_path(path)
+}
+
+fn normalize_acp_mode(mode: &str) -> String {
+    mode.trim().to_ascii_lowercase().replace(['-', '_'], "")
+}
+
+pub(super) fn should_auto_allow_for_acp_mode(
+    mode: Option<&str>,
+    request: &ToolInvocationRequest,
+) -> bool {
+    let Some(raw) = mode else {
+        return false;
+    };
+    match normalize_acp_mode(raw).as_str() {
+        "auto" | "bypasspermissions" | "dontask" | "yolo" => true,
+        "acceptedits" => request.is_write_or_edit_tool(),
+        _ => false,
+    }
+}
+
+fn extract_billed_tokens(usage: Option<AcpUsage>) -> Option<u64> {
+    let u = usage?;
+    let total = if u.total_tokens > 0 {
+        u.total_tokens
+    } else {
+        u.input_tokens
+            .saturating_add(u.output_tokens)
+            .saturating_add(u.cached_read_tokens)
+            .saturating_add(u.cached_write_tokens)
+            .saturating_add(u.thought_tokens)
+    };
+    (total > 0).then_some(total)
 }
 
 #[cfg(test)]
@@ -113,6 +145,7 @@ pub(super) fn spawn_session_listener_with_observer(
             let _ = runtime.storage.update_thread_status(&tid, ThreadStatus::Idle);
             runtime.emit_tui(EngineStreamEvent::TurnCompleted {
                 thread_id: thread_id.clone(),
+                billed_tokens: None,
             });
             runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
                 thread_id: thread_id.clone(),
@@ -357,7 +390,15 @@ pub(super) fn spawn_session_listener_with_observer(
                                 });
                             }
                         }
-                        DriverEvent::UsageUpdate { used, size, .. } => {
+                        DriverEvent::UsageUpdate {
+                            used,
+                            size,
+                            parent_tool_use_id,
+                            ..
+                        } => {
+                            if parent_tool_use_id.is_some() {
+                                continue;
+                            }
                             if !solicited_in_flight && !accumulated_text.trim().is_empty() {
                                 finalize_unsolicited(
                                     &runtime,
@@ -428,27 +469,48 @@ pub(super) fn spawn_session_listener_with_observer(
                                 tool_request = tool_request.with_claude_tool_name(cn);
                             }
                             let policy_gate = runtime.resolve_policy_port_for_thread(tid);
-                            if let Some(policy) = policy_gate.as_ref() {
-                                match policy.evaluate_scoped(
+                            let decision = if let Some(policy) = policy_gate.as_ref() {
+                                policy.evaluate_scoped(
                                     &AcpSessionId::new(&session_id),
                                     &AcpThreadId::new(&thread_id),
                                     &tool_request,
-                                ) {
-                                    PolicyDecision::Allow => {
+                                )
+                            } else {
+                                PolicyDecision::PromptUser
+                            };
+                            match decision {
+                                PolicyDecision::Allow => {
+                                    let option_id = select_permission_option(&options, true);
+                                    let _ = driver
+                                        .respond_permission(request_id, Some(&option_id))
+                                        .await;
+                                    continue;
+                                }
+                                PolicyDecision::Deny => {
+                                    let option_id = select_permission_option(&options, false);
+                                    let _ = driver
+                                        .respond_permission(request_id, Some(&option_id))
+                                        .await;
+                                    continue;
+                                }
+                                PolicyDecision::PromptUser => {
+                                    let session_mode = runtime.lock().ok().and_then(|state| {
+                                        state
+                                            .active_acp_sessions
+                                            .get(&thread_id)
+                                            .filter(|e| e.session_id == session_id)
+                                            .and_then(|e| e.mode.clone())
+                                    });
+                                    if should_auto_allow_for_acp_mode(
+                                        session_mode.as_deref(),
+                                        &tool_request,
+                                    ) {
                                         let option_id = select_permission_option(&options, true);
                                         let _ = driver
                                             .respond_permission(request_id, Some(&option_id))
                                             .await;
                                         continue;
                                     }
-                                    PolicyDecision::Deny => {
-                                        let option_id = select_permission_option(&options, false);
-                                        let _ = driver
-                                            .respond_permission(request_id, Some(&option_id))
-                                            .await;
-                                        continue;
-                                    }
-                                    PolicyDecision::PromptUser => {}
                                 }
                             }
                             let seq = runtime.next_perm_seq.fetch_add(1, Ordering::Relaxed);
@@ -525,49 +587,11 @@ pub(super) fn spawn_session_listener_with_observer(
                                     }
                                 }
                             }
-                            if let Some(u) = usage {
-                                let context_in = u
-                                    .input_tokens
-                                    .saturating_add(u.cached_read_tokens)
-                                    .saturating_add(u.cached_write_tokens);
-                                let computed_used = if context_in > 0 {
-                                    context_in
-                                } else {
-                                    u.total_tokens
-                                };
-                                if computed_used > 0 {
-                                    let emit_usage = if let Ok(mut state) = runtime.lock() {
-                                        if let Some(entry) =
-                                            state.active_acp_sessions.get_mut(&thread_id)
-                                        {
-                                            if entry.session_id == session_id {
-                                                let window_tokens = entry
-                                                    .context_usage
-                                                    .map_or(0, |prev| prev.window_tokens);
-                                                let next =
-                                                    ContextUsage::new(computed_used, window_tokens);
-                                                entry.context_usage = Some(next);
-                                                (window_tokens > 0).then_some(next)
-                                            } else {
-                                                None
-                                            }
-                                        } else {
-                                            None
-                                        }
-                                    } else {
-                                        None
-                                    };
-                                    if let Some(next) = emit_usage {
-                                        runtime.emit_tui(EngineStreamEvent::ContextUsageUpdated {
-                                            thread_id: thread_id.clone(),
-                                            usage: next,
-                                        });
-                                    }
-                                }
-                            }
+                            let billed_tokens = extract_billed_tokens(usage);
                             let _ = runtime.storage.update_thread_status(&tid, ThreadStatus::Idle);
                             runtime.emit_tui(EngineStreamEvent::TurnCompleted {
                                 thread_id: thread_id.clone(),
+                                billed_tokens,
                             });
                             runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
                                 thread_id: thread_id.clone(),

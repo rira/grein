@@ -694,6 +694,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                         grein_core::port::dto::ContextUsage::new(usage.used_tokens, window_tokens),
                     );
                 }
+            } else {
+                app.thread_context_usage.remove(&thread_id);
             }
         }
         TuiEngineEvent::SubagentUpdated {
@@ -718,7 +720,10 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 }
             }
         }
-        TuiEngineEvent::TurnCompleted { thread_id } => {
+        TuiEngineEvent::TurnCompleted {
+            thread_id,
+            billed_tokens,
+        } => {
             app.streaming_assistant_threads.remove(&thread_id);
             app.thread_thoughts.remove(&thread_id);
             app.thread_active_tool.remove(&thread_id);
@@ -739,11 +744,15 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 .filter(|&s| s > 0)
                 .map(|start| now_epoch_ms().saturating_sub(start));
             let elapsed_ms = elapsed_ms_opt.unwrap_or(0);
-            if has_assistant_or_tools && (elapsed_ms >= 500 || tool_count > 0) {
+            if has_assistant_or_tools
+                && (elapsed_ms >= 500
+                    || tool_count > 0
+                    || billed_tokens.is_some_and(|b| b > 0))
+            {
                 app.thread_blocks
                     .entry(thread_id.clone())
                     .or_default()
-                    .push_turn_receipt(elapsed_ms, tool_count, ctx_delta_tokens);
+                    .push_turn_receipt(elapsed_ms, tool_count, ctx_delta_tokens, billed_tokens);
             }
             if let Some(elapsed_ms) = elapsed_ms_opt {
                 if elapsed_ms >= 500

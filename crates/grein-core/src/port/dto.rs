@@ -530,6 +530,8 @@ pub enum EngineStreamEvent {
     },
     TurnCompleted {
         thread_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        billed_tokens: Option<u64>,
     },
     ToolInvoked {
         thread_id: String,

@@ -265,7 +265,7 @@ async fn prompt_completed_and_shell_command_emit_background_thread_metadata_upda
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while tokio::time::Instant::now() < deadline {
         match timeout(Duration::from_millis(250), rx.recv()).await {
-            Ok(Some(EngineStreamEvent::TurnCompleted { ref thread_id }))
+            Ok(Some(EngineStreamEvent::TurnCompleted { ref thread_id, .. }))
                 if thread_id == &main.thread_id =>
             {
                 saw_turn_completed = true;

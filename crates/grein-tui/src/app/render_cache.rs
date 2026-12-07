@@ -341,11 +341,13 @@ pub fn compute_transcript_cache_key(
                         elapsed_ms,
                         tool_count,
                         ctx_delta_tokens,
+                        billed_tokens,
                     } => {
                         h.write_u64(7);
                         elapsed_ms.hash(&mut h);
                         tool_count.hash(&mut h);
                         ctx_delta_tokens.unwrap_or(u64::MAX).hash(&mut h);
+                        billed_tokens.unwrap_or(u64::MAX).hash(&mut h);
                     }
                 }
             }

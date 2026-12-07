@@ -432,6 +432,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         },
         EngineStreamEvent::TurnCompleted {
             thread_id: "t-1".into(),
+            billed_tokens: None,
         },
         EngineStreamEvent::ToolInvoked {
             thread_id: "t-1".into(),
@@ -577,6 +578,13 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
         turn_completed_val,
         json!({"TurnCompleted": {"thread_id": "t-1"}})
     );
+    let billed_completed = EngineStreamEvent::TurnCompleted {
+        thread_id: "t-1".into(),
+        billed_tokens: Some(2_400_000),
+    };
+    let billed_rt: EngineStreamEvent =
+        serde_json::from_str(&serde_json::to_string(&billed_completed)?)?;
+    assert_eq!(billed_rt, billed_completed);
 
     for ev in &stream_events {
         let encoded = serde_json::to_string(ev)?;

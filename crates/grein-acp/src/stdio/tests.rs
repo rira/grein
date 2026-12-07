@@ -295,6 +295,7 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
                 session_id: "s1".into(),
                 used: 400,
                 size: 1000000,
+                parent_tool_use_id: None,
             }
         ))
     );

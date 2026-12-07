@@ -399,6 +399,7 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-1".to_string(),
+            billed_tokens: None,
         },
     );
 
@@ -413,6 +414,7 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
             elapsed_ms,
             tool_count: 3,
             ctx_delta_tokens: Some(12_400),
+            billed_tokens: None,
         } if *elapsed_ms >= 4_200
     ));
 
@@ -481,6 +483,7 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-1".to_string(),
+            billed_tokens: None,
         },
     );
     app.submit_composer_prompt("Errored turn");
@@ -494,6 +497,7 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-1".to_string(),
+            billed_tokens: None,
         },
     );
     let receipt_count_after = app.thread_blocks["t-1"]
@@ -503,14 +507,81 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
         .count();
     assert_eq!(receipt_count_after, receipt_count_before);
 
-    // Formatting edge cases: >= 60s, 1 tool, exact 12k
+    // Formatting edge cases: >= 60s, 1 tool, exact 12k, and billed tokens
     let mut fmt_tr = ThreadTranscript::new();
-    fmt_tr.push_turn_receipt(65_000, 1, Some(12_000));
+    fmt_tr.push_turn_receipt(65_000, 1, Some(12_000), Some(2_400_000));
     let fmt_lines = fmt_tr.render_lines(80);
     let fmt_txt: String = fmt_lines[0]
         .spans
         .iter()
         .map(|s| s.content.as_ref())
         .collect();
-    assert_eq!(fmt_txt, "✓ 1m 05s · 1 tool · +12k ctx");
+    assert_eq!(fmt_txt, "✓ 1m 05s · 1 tool · +12k ctx · 2.4M billed");
+}
+
+#[test]
+fn turn_billed_spend_does_not_overwrite_context_and_clear_removes_stale_context() {
+    let mut app = App::new();
+    app.threads = vec![ThreadItem {
+        id: "t-1".to_string(),
+        title: "Main".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    }];
+    app.active_thread_id = "t-1".to_string();
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ContextUsageUpdated {
+            thread_id: "t-1".to_string(),
+            usage: ContextUsage::new(150_000, 1_000_000),
+        },
+    );
+    app.submit_composer_prompt("Run deep analysis");
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::StreamChunk {
+            thread_id: "t-1".to_string(),
+            content: "Done.".to_string(),
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnCompleted {
+            thread_id: "t-1".to_string(),
+            billed_tokens: Some(2_400_000),
+        },
+    );
+
+    assert_eq!(
+        app.thread_context_usage.get("t-1").copied(),
+        Some(ContextUsage::new(150_000, 1_000_000))
+    );
+    let receipt = app.thread_blocks["t-1"]
+        .blocks
+        .iter()
+        .find(|b| matches!(b, TranscriptBlock::TurnReceipt { .. }))
+        .expect("TurnReceipt emitted");
+    assert!(matches!(
+        receipt,
+        TranscriptBlock::TurnReceipt {
+            billed_tokens: Some(2_400_000),
+            ..
+        }
+    ));
+
+    let mut terminal = Terminal::new(TestBackend::new(100, 26)).unwrap();
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let screen = buffer_text(&terminal);
+    assert!(screen.contains("150k/1M"), "{screen}");
+    assert!(screen.contains("2.4M billed"), "{screen}");
+
+    // /clear emits ContextUsageUpdated(0, 0), removing stale context entry
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ContextUsageUpdated {
+            thread_id: "t-1".to_string(),
+            usage: ContextUsage::new(0, 0),
+        },
+    );
+    assert!(!app.thread_context_usage.contains_key("t-1"));
 }

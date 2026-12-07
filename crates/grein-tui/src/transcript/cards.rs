@@ -40,6 +40,7 @@ pub(crate) fn format_turn_receipt_text(
     elapsed_ms: u64,
     tool_count: usize,
     ctx_delta_tokens: Option<u64>,
+    billed_tokens: Option<u64>,
 ) -> String {
     let mut out = format!("✓ {}", format_receipt_duration(elapsed_ms));
     if tool_count > 0 {
@@ -48,6 +49,9 @@ pub(crate) fn format_turn_receipt_text(
     }
     if let Some(delta) = ctx_delta_tokens.filter(|&d| d > 0) {
         out.push_str(&format!(" · +{} ctx", format_receipt_tokens(delta)));
+    }
+    if let Some(billed) = billed_tokens.filter(|&b| b > 0) {
+        out.push_str(&format!(" · {} billed", format_receipt_tokens(billed)));
     }
     out
 }
@@ -157,11 +161,12 @@ pub(super) fn render_turn_receipt(
     elapsed_ms: u64,
     tool_count: usize,
     ctx_delta_tokens: Option<u64>,
+    billed_tokens: Option<u64>,
     width: usize,
     theme: &ThemePalette,
     out: &mut Vec<WrappableLine>,
 ) {
-    let text = format_turn_receipt_text(elapsed_ms, tool_count, ctx_delta_tokens);
+    let text = format_turn_receipt_text(elapsed_ms, tool_count, ctx_delta_tokens, billed_tokens);
     let line = truncate_spans_to_width(
         vec![Span::styled(text, Style::default().fg(theme.muted))],
         width,

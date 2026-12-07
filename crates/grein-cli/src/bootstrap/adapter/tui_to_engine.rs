@@ -219,6 +219,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
         }
         self.emit(TuiEngineEvent::TurnCompleted {
             thread_id: thread_id.to_string(),
+            billed_tokens: None,
         });
         self.emit(TuiEngineEvent::ThreadStatusChanged {
             thread_id: thread_id.to_string(),

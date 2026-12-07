@@ -341,6 +341,7 @@ fn ctrl_o_toggles_checklist_and_turn_completed_collapses_finished_plan() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-a".to_string(),
+            billed_tokens: None,
         },
     );
     assert!(app.thread_plan_collapsed["t-a"]);

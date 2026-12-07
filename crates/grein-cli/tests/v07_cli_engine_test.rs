@@ -303,6 +303,7 @@ impl AgentDriver for StubDriver {
                         session_id: session_id.to_string(),
                         used: 12_000,
                         size: 200_000,
+                        parent_tool_use_id: None,
                     },
                 );
                 self.emit(
@@ -846,7 +847,7 @@ async fn test_claude_task_tracker_description_usage_and_git_remote_cache() {
     assert!(metas_after_t3[0].plan_entries.is_empty());
     assert_eq!(
         metas_after_t3[0].context_usage,
-        Some(ContextUsage::new(15_000, 200_000))
+        Some(ContextUsage::new(12_000, 200_000))
     );
 
     let mut events = Vec::new();
@@ -865,8 +866,8 @@ async fn test_claude_task_tracker_description_usage_and_git_remote_cache() {
     )));
     assert!(events.iter().any(|e| matches!(
         e,
-        TuiEngineEvent::ContextUsageUpdated { thread_id, usage }
-            if thread_id == &main.thread_id && *usage == ContextUsage::new(15_000, 200_000)
+        TuiEngineEvent::TurnCompleted { thread_id, billed_tokens: Some(15_500) }
+            if thread_id == &main.thread_id
     )));
 
     // 5. Hydrate emits ContextUsageUpdated
@@ -884,7 +885,7 @@ async fn test_claude_task_tracker_description_usage_and_git_remote_cache() {
     assert!(port_events.iter().any(|e| matches!(
         e,
         TuiEngineEvent::ContextUsageUpdated { thread_id, usage }
-            if thread_id == &main.thread_id && *usage == ContextUsage::new(15_000, 200_000)
+            if thread_id == &main.thread_id && *usage == ContextUsage::new(12_000, 200_000)
     )));
 
     engine.shutdown().await;

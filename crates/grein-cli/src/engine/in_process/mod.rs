@@ -50,6 +50,8 @@ mod pty;
 mod task_tracker;
 #[cfg(test)]
 mod tests_listener;
+#[cfg(test)]
+mod tests_listener_ctx_policy;
 mod thread_ops;
 mod threads;
 mod workspace_roots;

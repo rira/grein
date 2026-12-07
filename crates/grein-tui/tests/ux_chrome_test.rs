@@ -796,6 +796,7 @@ fn test_bottom_status_bar_minimal_composer_and_live_activity() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-1".to_string(),
+            billed_tokens: None,
         },
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();

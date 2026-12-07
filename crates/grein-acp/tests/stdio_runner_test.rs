@@ -451,6 +451,7 @@ sleep 1
                 session_id: "sess-a".into(),
                 used: 150,
                 size: 100000,
+                parent_tool_use_id: None,
             },
             DriverEvent::StreamChunk {
                 session_id: "sess-a".into(),
@@ -935,6 +936,7 @@ sleep 1
                 session_id: "sess-persist".into(),
                 used: 320,
                 size: 100000,
+                parent_tool_use_id: None,
             },
             DriverEvent::PermissionRequested {
                 request_id: serde_json::json!("bg-perm-1"),

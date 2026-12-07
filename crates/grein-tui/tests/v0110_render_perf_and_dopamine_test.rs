@@ -313,6 +313,7 @@ fn toast_expiry_and_turn_completed_pulse_behave_cleanly() {
         &mut app_turn,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-1".to_string(),
+            billed_tokens: None,
         },
     );
     assert!(app_turn
@@ -329,6 +330,7 @@ fn toast_expiry_and_turn_completed_pulse_behave_cleanly() {
         &mut fast_turn,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-1".to_string(),
+            billed_tokens: None,
         },
     );
     assert_eq!(fast_turn.status_notice, None);

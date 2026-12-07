@@ -208,7 +208,12 @@ async fn drain_load_replay_events(
                         session_title = Some(trimmed.to_string());
                     }
                 }
-                DriverEvent::UsageUpdate { used, size, .. } => {
+                DriverEvent::UsageUpdate {
+                    used,
+                    size,
+                    parent_tool_use_id: None,
+                    ..
+                } => {
                     seed.context_usage = Some(ContextUsage::new(used, size));
                 }
                 _ => {}

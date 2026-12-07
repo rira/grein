@@ -172,6 +172,7 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-active".to_string(),
+            billed_tokens: None,
         },
     );
     assert_eq!(app.effective_unread_badge("t-active"), None);
@@ -181,6 +182,7 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-bg".to_string(),
+            billed_tokens: None,
         },
     );
     assert_eq!(
@@ -237,6 +239,7 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-bg".to_string(),
+            billed_tokens: None,
         },
     );
     assert_eq!(
@@ -558,6 +561,7 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-bg".to_string(),
+            billed_tokens: None,
         },
     );
     assert!(sent.lock().unwrap().is_empty(), "disabled setting must not notify");
@@ -571,6 +575,7 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-bg".to_string(),
+            billed_tokens: None,
         },
     );
     assert!(sent.lock().unwrap().is_empty(), "focused terminal must not notify");
@@ -583,6 +588,7 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-bg".to_string(),
+            billed_tokens: None,
         },
     );
     assert!(sent.lock().unwrap().is_empty(), "<10s turn must not notify");
@@ -594,6 +600,7 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-bg".to_string(),
+            billed_tokens: None,
         },
     );
     assert_eq!(sent.lock().unwrap().len(), 1);

@@ -449,9 +449,7 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
                 update
                     .get("used")
                     .or_else(|| update.get("usedTokens"))
-                    .or_else(|| update.get("used_tokens"))
-                    .or_else(|| update.get("totalTokens"))
-                    .or_else(|| update.get("total_tokens")),
+                    .or_else(|| update.get("used_tokens")),
             )
             .unwrap_or(0),
             size: parse_u64_field(
@@ -461,6 +459,7 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
                     .or_else(|| update.get("context_window")),
             )
             .unwrap_or(0),
+            parent_tool_use_id: extract_parent_tool_use_id(params, update),
         },
         other => {
             tracing::debug!("ignoring unknown session/update variant: {other}");

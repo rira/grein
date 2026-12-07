@@ -217,6 +217,7 @@ async fn test_engine_port_streaming_events_ingested_into_app_transcript() {
             },
             TuiEngineEvent::TurnCompleted {
                 thread_id: "t-1".to_string(),
+                billed_tokens: None,
             },
         ],
     );
@@ -233,7 +234,7 @@ async fn test_engine_port_streaming_events_ingested_into_app_transcript() {
                 assert_eq!(thread_id, "t-1");
                 buffer.push_str(&content);
             }
-            TuiEngineEvent::TurnCompleted { thread_id } => {
+            TuiEngineEvent::TurnCompleted { thread_id, .. } => {
                 assert_eq!(thread_id, "t-1");
                 completed = true;
                 app.apply_agent_response(&buffer);
@@ -548,6 +549,7 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-1".to_string(),
+            billed_tokens: None,
         },
     );
     assert!(!app.streaming_assistant_threads.contains("t-1"));

@@ -561,6 +561,7 @@ fn test_exact_transcript_scroll_no_bottom_clipping_and_submit_auto_scroll() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-1".to_string(),
+            billed_tokens: None,
         },
     );
 

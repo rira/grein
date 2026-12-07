@@ -175,6 +175,7 @@ impl TuiEnginePort for MockLiveEngine {
             cancel_wait.notified().await;
             let _ = tx.send(TuiEngineEvent::TurnCompleted {
                 thread_id: thread_id.to_string(),
+                billed_tokens: None,
             });
             let mut guard = self.state.lock().unwrap();
             guard.completed_turns += 1;
@@ -212,6 +213,7 @@ impl TuiEnginePort for MockLiveEngine {
 
         let _ = tx.send(TuiEngineEvent::TurnCompleted {
             thread_id: thread_id.to_string(),
+            billed_tokens: None,
         });
         Ok(())
     }
@@ -730,6 +732,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-trunk".to_string(),
+            billed_tokens: None,
         },
     );
     assert!(app.active_transcript_md.contains("Tokens concatenate smoothly"));
@@ -822,6 +825,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: b2.id.clone(),
+            billed_tokens: None,
         },
     );
     assert!(app.active_transcript_md.contains("BUGFIX_ISOLATED"));
@@ -1707,6 +1711,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
         &mut app,
         TuiEngineEvent::TurnCompleted {
             thread_id: "t-1".to_string(),
+            billed_tokens: None,
         },
     );
     draw_frame_mut(&mut stepped_terminal, &mut app).unwrap();

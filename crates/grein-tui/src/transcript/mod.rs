@@ -120,6 +120,7 @@ pub enum TranscriptBlock {
         elapsed_ms: u64,
         tool_count: usize,
         ctx_delta_tokens: Option<u64>,
+        billed_tokens: Option<u64>,
     },
     ErrorNotice {
         message: String,
@@ -384,11 +385,13 @@ impl ThreadTranscript {
         elapsed_ms: u64,
         tool_count: usize,
         ctx_delta_tokens: Option<u64>,
+        billed_tokens: Option<u64>,
     ) {
         self.blocks.push(TranscriptBlock::TurnReceipt {
             elapsed_ms,
             tool_count,
             ctx_delta_tokens,
+            billed_tokens,
         });
     }
 
@@ -592,11 +595,13 @@ impl ThreadTranscript {
                     elapsed_ms,
                     tool_count,
                     ctx_delta_tokens,
+                    billed_tokens,
                 } => {
                     parts.push(cards::format_turn_receipt_text(
                         *elapsed_ms,
                         *tool_count,
                         *ctx_delta_tokens,
+                        *billed_tokens,
                     ));
                 }
                 TranscriptBlock::ErrorNotice { message } => {

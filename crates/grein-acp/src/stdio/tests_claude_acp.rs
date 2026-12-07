@@ -223,6 +223,7 @@ fn usage_update_and_prompt_completed_handle_claude_and_acp_telemetry() {
                 session_id: "s-claude".into(),
                 used: 1200,
                 size: 200000,
+                parent_tool_use_id: None,
             }
         ))
     );
@@ -239,6 +240,43 @@ fn usage_update_and_prompt_completed_handle_claude_and_acp_telemetry() {
                 session_id: "s-claude".into(),
                 used: 500,
                 size: 128000,
+                parent_tool_use_id: None,
+            }
+        ))
+    );
+
+    assert_eq!(
+        translate_session_update(&make_update_notif(json!({
+            "sessionUpdate": "usage_update",
+            "totalTokens": 2_400_000,
+            "contextWindow": 1_000_000,
+            "parent_tool_use_id": "tu-parent-1"
+        }))),
+        Some((
+            "s-claude".into(),
+            DriverEvent::UsageUpdate {
+                session_id: "s-claude".into(),
+                used: 0,
+                size: 1_000_000,
+                parent_tool_use_id: Some("tu-parent-1".into()),
+            }
+        ))
+    );
+
+    assert_eq!(
+        translate_session_update(&make_update_notif(json!({
+            "sessionUpdate": "usage_update",
+            "used": 80_000,
+            "size": 1_000_000,
+            "_meta": { "claudeCode": { "parentToolUseId": "tu-meta-2" } }
+        }))),
+        Some((
+            "s-claude".into(),
+            DriverEvent::UsageUpdate {
+                session_id: "s-claude".into(),
+                used: 80_000,
+                size: 1_000_000,
+                parent_tool_use_id: Some("tu-meta-2".into()),
             }
         ))
     );

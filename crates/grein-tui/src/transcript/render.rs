@@ -359,11 +359,13 @@ pub(super) fn render_block_with_theme_tagged(
             elapsed_ms,
             tool_count,
             ctx_delta_tokens,
+            billed_tokens,
         } => {
             super::cards::render_turn_receipt(
                 *elapsed_ms,
                 *tool_count,
                 *ctx_delta_tokens,
+                *billed_tokens,
                 width,
                 theme,
                 out,

@@ -636,6 +636,7 @@ async fn test_unix_socket_client_error_eof_and_malformed_responses() {
                             let _ = write.write_all(b"not-valid-event-json\n\n").await;
                             let ev = serde_json::to_string(&TuiEngineEvent::TurnCompleted {
                                 thread_id: "t-ev".into(),
+                                billed_tokens: None,
                             })
                             .unwrap();
                             let _ = write.write_all(format!("{ev}\n").as_bytes()).await;
@@ -703,7 +704,7 @@ async fn test_unix_socket_client_error_eof_and_malformed_responses() {
         .await
         .expect("recv timeout")
         .expect("event");
-    assert!(matches!(ev, TuiEngineEvent::TurnCompleted { thread_id } if thread_id == "t-ev"));
+    assert!(matches!(ev, TuiEngineEvent::TurnCompleted { thread_id, .. } if thread_id == "t-ev"));
     // Next recv sees DaemonDisconnected after server EOF (auto-reconnect active)
     let disconnected = timeout(Duration::from_millis(300), sub_rx.recv())
         .await

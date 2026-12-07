@@ -200,6 +200,7 @@ async fn test_fake_acp_initialize_auth_system_prompt_echo_and_default_turn() {
                 session_id: "sess-1".into(),
                 used: 135,
                 size: 1000000,
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: "sess-1".into(),
@@ -692,6 +693,7 @@ async fn test_fake_acp_unsolicited_subagent_wakeup_over_persistent_stream() {
             session_id: sess.session_id.clone(),
             used: 180,
             size: 1000000,
+            parent_tool_use_id: None,
         }
     );
 

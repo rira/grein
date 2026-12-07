@@ -198,6 +198,7 @@ impl AgentDriver for V08Driver {
                 session_id: session_id.to_string(),
                 used: 420,
                 size: 10_000,
+                parent_tool_use_id: None,
             },
         );
         self.emit(

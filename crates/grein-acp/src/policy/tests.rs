@@ -271,3 +271,25 @@ fn shell_word_tokenizer_handles_inline_hash_and_unclosed_single_quote() {
         PolicyDecision::Deny
     );
 }
+
+#[test]
+fn is_write_or_edit_tool_recognizes_write_kinds_and_aliases() {
+    let write_file = ToolInvocationRequest::new("write_file", serde_json::json!({}));
+    assert!(write_file.is_write_or_edit_tool());
+
+    let edit_kind = ToolInvocationRequest::new("custom_tool", serde_json::json!({}))
+        .with_kind("edit");
+    assert!(edit_kind.is_write_or_edit_tool());
+
+    let claude_edit = ToolInvocationRequest::new("mcp", serde_json::json!({}))
+        .with_claude_tool_name("MultiEdit");
+    assert!(claude_edit.is_write_or_edit_tool());
+
+    let bash_cmd = ToolInvocationRequest::new("Bash", serde_json::json!({ "command": "ls" }))
+        .with_kind("execute");
+    assert!(!bash_cmd.is_write_or_edit_tool());
+
+    let read_tool = ToolInvocationRequest::new("Read", serde_json::json!({}))
+        .with_kind("read");
+    assert!(!read_tool.is_write_or_edit_tool());
+}
