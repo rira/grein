@@ -110,11 +110,17 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         .first()
         .map(KeyChord::display_label)
         .unwrap_or_else(|| "Ctrl+G".to_string());
+    let quick_switch_key = if km.chords_for(BindableAction::QuickSwitch).is_empty() {
+        ":switch".to_string()
+    } else {
+        km.display_for(BindableAction::QuickSwitch)
+    };
     let palette_key = if km.chords_for(BindableAction::CommandPalette).is_empty() {
         format!("{manage_first} :")
     } else {
         km.display_for(BindableAction::CommandPalette)
     };
+    let switcher_desc = format!("Palette ({manage_first} :) / Switcher");
     let zoom_key = if km.chords_for(BindableAction::ToggleZoom).is_empty() {
         format!("{manage_first} z")
     } else {
@@ -174,9 +180,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: palette_key,
-            description: format!("Command palette (or {manage_first} :)"),
-            keywords: "command palette actions commands ctrl+shift+p",
+            keys: format!("{palette_key} / {quick_switch_key}"),
+            description: switcher_desc,
+            keywords: "command palette actions commands ctrl+shift+p quick switcher fuzzy switch jump thread shell ctrl+shift+o",
         },
         HelpEntry {
             section: WRITE_SEC,
@@ -295,8 +301,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:<cmd> /:clear(/clear) /:copy /:reload".to_string(),
-            description: "/:usage /:commands /:pin /:zoom /:quit".to_string(),
-            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands reload server pin unpin unpin-all split zoom hide show quit exit",
+            description: "/:usage /:commands /:switch /:pin /:quit".to_string(),
+            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands reload server switch jump go pin unpin unpin-all split zoom hide show quit exit",
         },
     ]
 }

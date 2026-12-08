@@ -29,6 +29,7 @@ On **macOS** and **Linux**, Grein avoids terminal-conflicting `Alt+1..9` and `Al
 | Default Key | Action Name (`:bind`) | Scope & Behavior |
 | :--- | :--- | :--- |
 | `Ctrl+Shift+P` *(or `:` in `MANAGE`, `p` in `⎇ Worktrees`)* | `command_palette` | Open centered VS Code / Zed-style fuzzy **Command Palette** (`WRITE` & `MANAGE`) without un-zooming or changing pane focus. `Enter` executes the highlighted action or parameterized command; `Tab` completes commands & multi-level arguments. |
+| `Ctrl+Shift+O` *(or `:switch` / `:go`)* | `quick_switch` | Open global `fzf`-style **Quick-Switcher** across all Agents, `>_` Shells, and `Group` folders (`Enter` switches/focuses pinned split slots without duplicating; `Alt+Enter` toggles split pin via `PinSlotPickerModal`; leaves `Ctrl+O` intact). |
 | `Ctrl+G` | `enter_manage_mode` | Toggle `WRITE` ↔ `MANAGE`. Opening `MANAGE` auto-unhides a zoomed sidebar (`sidebar_hidden = false`) and clears stale palette/filter/search sub-inputs; exiting `MANAGE` focuses the selected thread's `Composer` or `Terminal` (staying in `MANAGE` for `Group` folders, or returning to `ᛇ Grein` if in `⎇ Worktrees`). Combine as `Ctrl+G` then `1..9` to jump to a root thread, `Ctrl+G :` for the Command Palette, `Ctrl+G w` to cycle split pane focus (or enter `WRITE`), or `Ctrl+G z` / `Ctrl+G+z` to toggle sidebar zoom symmetrically. Cannot be unbound or left with zero bindings. |
 | `Ctrl+G w` *(customizable via `focus_next_pane` / `focus_prev_pane`)* | `focus_next_pane` / `focus_prev_pane` | `focus_next_pane` and `focus_prev_pane` are unbound by default in `WRITE`. Pressing `Ctrl+G` then `w` (or `w` in `MANAGE · GREIN`) cycles focus across visible split panes (`Pinned` / `Active Stage`) and enters `WRITE`, or enters `WRITE` on the active thread when unsplit. |
 | `Alt+Shift+↑/↓/←/→` (`Alt+Shift+Arrows`) | *(built-in)* | Move split focus geometrically in the chosen direction across visible split panes (`SplitDirection`: Up, Down, Left, Right). |
@@ -254,6 +255,7 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
 | `/:help` | `/:?`, `:help` | Open Help modal with live `/` fuzzy filter |
 | `/:zoom` | `:zoom` | Toggle sidebar zoom (`Ctrl+G z`) |
 | `/:pin` | `:pin` | `[thread\|1..4]` — Open **Pin Slot Picker** modal for active/selected thread, or pass `[1..4]` (optionally after `[thread]`) to pin directly into that slot (max 3 pinned Agent or Shell panes) |
+| `/:switch` | `:switch`, `:go`, `:jump`, `/:go`, `/:jump` | Open `fzf`-style **Quick-Switcher** modal across Agents, `>_` Shells, and Groups |
 | `/:unpin` | `:unpin` | `[thread\|1..4]` — Unpin active/selected thread, `[thread]`, or slot `1..4` from split layout (auto-collapsing `4→3→2→1`) |
 | `/:unpin-all` | `/:unpinall`, `:unpin-all`, `:unpinall` | Unpin all split panes and return to single-pane `Active Stage` |
 | `/:copy` | `:copy` | `/:copy` (last reply or PTY screen), `/:copy code` (last fenced code block), `/:copy all` (full transcript) |
@@ -342,6 +344,12 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
   - `←`/`h`, `→`/`l`, `↑`/`k`, `↓`/`j`, `Tab` / `Shift+Tab`: Navigate visual layout options (`2` options for 1st pin, `4` options for 2nd/3rd pin) with live ASCII layout previews.
   - `Enter`: Pin the thread into the currently highlighted slot.
   - `Esc` / `q` / `Ctrl+C`: Cancel and close the modal.
+- **`QuickSwitcherModal` (`Ctrl+Shift+O`, `:switch`, `:go`, `/:switch`):**
+  - Typing characters / `Backspace` / `Ctrl+U` / `Ctrl+W`: Live multi-token whitespace-split `fzf` fuzzy filter across thread titles, custom names, git branches, providers, workspace/group slugs, and kinds (`agent`, `shell`, `group`).
+  - `↑` / `↓`, `Ctrl+P` / `Ctrl+N`, `PageUp` / `PageDown`: Move selection through ranked results (`✦`, `>_`, `▸`, `!`/`✓`/`●`, `📌`, `[provider]`, `⎇ branch`).
+  - `Enter`: Switch to the selected thread (focuses existing pinned split slot without duplicating into Active Stage).
+  - `Alt+Enter`: Open `PinSlotPickerModal` for the selected thread or immediately unpin it if already pinned.
+  - `Esc` / `Ctrl+C`: Close modal without changing focus.
 - **`Select Profile` Modal (`:profile`, `/:profile`):**
   - Displays `Active: <profile> · Default: <profile>`, color `[badge]`, `· open` indicator when a root already exists for that profile, isolation backend, MCP server count, and `guard` status.
   - `Enter`: Switch to the matching existing root for the selected profile (preferring active workspace root and honoring `prompt_on_enter` confirmation) or create one if absent.
@@ -388,12 +396,17 @@ Use `:bind <action> <chords>` or `/:bind <action> <chords>` to bind one or more 
 | `fork_thread` | `fork`, `branch` | `unbound` | Fork active/selected thread |
 | `worktree` | `ensure_worktree`, `wt` | `unbound` | Ensure thread worktree |
 | `command_palette` | `palette`, `cmd` | `ctrl+shift+p` | Open centered fuzzy Command Palette (`:` in `MANAGE`, `p` in `⎇ Worktrees`) |
+| `quick_switch` | `switch`, `jump` | `ctrl+shift+o` | Open `fzf`-style thread/shell/group Quick-Switcher (`:switch` / `:go`) |
 | `help` | `show_help` | `unbound` | Open help modal |
 | `toggle_cards` | `cards` | `ctrl+o` | Toggle tool/shell cards |
 | `copy_reply` | `copy` | `unbound` | Copy last reply or terminal screen |
 | `quit` | `exit` | `unbound` | Quit Grein |
 | `focus_next_pane` | `next_pane`, `split_next` | `unbound` | Cycle focus to next split pane |
 | `focus_prev_pane` | `focus_previous_pane`, `prev_pane`, `split_prev` | `unbound` | Cycle focus to previous split pane |
+| `focus_pane_left` | `pane_left` | `alt+shift+left` | Move split focus left (`Alt+Shift+←`) |
+| `focus_pane_right` | `pane_right` | `alt+shift+right` | Move split focus right (`Alt+Shift+→`) |
+| `focus_pane_up` | `pane_up` | `alt+shift+up` | Move split focus up (`Alt+Shift+↑`) |
+| `focus_pane_down` | `pane_down` | `alt+shift+down` | Move split focus down (`Alt+Shift+↓`) |
 | `accept_completion` | `complete`, `completion_accept` | `tab,ctrl+y` | Accept inline Composer completion |
 | `next_completion` | `completion_next` | `backtab,ctrl+n` | Next inline Composer completion |
 | `prev_completion` | `previous_completion`, `completion_prev` | `ctrl+p` | Previous inline Composer completion |

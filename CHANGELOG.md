@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Added `SplitDirection` geometric split-pane navigation via `Alt+Shift+↑/↓/←/→` alongside `w` / `Ctrl+G w` focus cycling (`focus_next_pane` / `focus_prev_pane`) and updated the `?` Help modal (`render/help_modal.rs`, still fitting `110×30` with `help_max_scroll == 0`).
 - **Explicit Selection Copy & Deferred Split Focus (`grein-tui`):**
   - Added explicit keyboard/context copy (`App::copy_active_selection` via `Ctrl+Shift+C`, `Cmd+C`, `Ctrl+C` when a selection is active, or right-click) and deferred split-pane focus switches during mouse drag/selection so multi-pane selections never jump focus mid-drag.
+- **Global Fuzzy Quick-Switcher (`Ctrl+Shift+O`, `:switch` / `:go`, `grein-tui`):**
+  - Added `QuickSwitcherModal` (`app/quick_switcher.rs`, `render/quick_switcher_modal.rs`) and `BindableAction::QuickSwitch` (default `Ctrl+Shift+O` across `WRITE · AGENT`, `WRITE · SHELL`, and `MANAGE`, keeping `Ctrl+O` card toggling intact) with `fzf`-style whitespace-split multi-token fuzzy search across titles, branches, workspaces, providers, and thread kinds, `Enter` switching (focusing pinned split slots without duplicating into Active Stage), and `Alt+Enter` split pinning/unpinning.
 
 ### Changed
 - **Global-Only Bottom Status Bar (`render/chrome.rs`):** Trimmed the bottom status bar right side to strictly global chrome—split layout badges (`split 2`, `split 1+2`, `split 2+1`, `split 2×2`), `group`, and `{n} subagents`—while keeping mode pills, `SANDBOX`, profile badges, `reconnecting`, search, toasts, and compact hints on the left.

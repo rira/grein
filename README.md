@@ -58,7 +58,7 @@ cargo install --path crates/grein-cli --locked
 - **Auto-Server, Hot-Reload & Live Telemetry:** Transparent global daemon (`daemon.sock` + `session.db`) with auto-reconnect, `/:reload` / `/:reload --server` `exec()` hot-swap, collapsible `▶ ✓ N tool calls` cards (`Ctrl+O`), per-pane `mode · model · effort` + `ctx X/Y (%)` border footers, and a global-only bottom status bar (`split` layout badge + `subagents`).
 - **Hybrid `⎇ Worktrees` & Non-Git Shadows:** Branch-based `<branch>-wt` Git worktrees and copy-on-write non-Git shadow snapshots via `RoutingWorkspaceIsolator`, synced `⎇ Worktrees` sidebar (`Tab`), live `⎇ Diff` preview, and zero `.grein/` repo pollution.
 - **Embedded `>_` PTY Terminals & `!cmd` Shell:** 24-bit VT100 PTY (`GREIN=1`, `IXON` disabled, 1,000-line scrollback, CSI/CR progress bar fidelity, `AltGr` UTF-8, `alternate_screen` passthrough) plus stateless `!command` inline execution with `shellrc` and interactive `zsh` toggle.
-- **Composer `/:<cmd>`, Command Palette & Autocomplete:** Centered fuzzy Command Palette (`Ctrl+Shift+P` / `:` / `p` in `⎇ Worktrees`) and Composer `/:<cmd>` share a unified command registry with multi-level `Tab` argument autocomplete (`/:profile d`+`Tab` -> `default`), plus native clipboard image paste (`Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V`), GFM tables, and 3-tier ghost text.
+- **Composer `/:<cmd>`, Quick-Switcher, Command Palette & Autocomplete:** Centered fuzzy Quick-Switcher (`Ctrl+Shift+O` / `:switch` with `Enter` jump & `Alt+Enter` pin) and Command Palette (`Ctrl+Shift+P` / `:` / `p` in `⎇ Worktrees`) alongside Composer `/:<cmd>` multi-level `Tab` argument autocomplete (`/:profile d`+`Tab` -> `default`), native clipboard image paste (`Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V`), GFM tables, and 3-tier ghost text.
 - **Multi-Provider ACP, Safe `PolicyGate` & 16 Themes:** Zero-bundling host discovery (`agy`, `claude-agent-acp` → `claude-code-acp`, `$GREIN_ACP_BIN`, `[[agents]]`), concurrent per-provider sessions, `Shift+Tab` mode cycling, `PolicyGate` permission prompts, and the tabbed `Themes | Colors | Settings` modal with Two-Tier `Auto / macOS / Linux` keymaps.
 
 ---
@@ -70,6 +70,7 @@ cargo install --path crates/grein-cli --locked
 | Key | Scope | Action |
 | :--- | :--- | :--- |
 | `Ctrl+Shift+P` / `:` *(and `p` in `⎇ Worktrees`)* | Global (`WRITE` & `MANAGE`) | Open centered fuzzy Command & Action Palette (`Enter` runs, `Tab` completes commands & args) |
+| `Ctrl+Shift+O` / `:switch` | Global (`WRITE` & `MANAGE`) | Open `fzf`-style fuzzy Quick-Switcher across threads, shells & groups (`Enter` switch, `Alt+Enter` pin) |
 | `Ctrl+G` | Global (`WRITE` ↔ `MANAGE`) | Toggle sidebar focus (customizable via `:bind enter_manage_mode ...`) |
 | `Ctrl+G z` / `Ctrl+G+z` | Global (`WRITE` → `MANAGE`) | Toggle sidebar zoom symmetrically (`Ctrl+G` then `z` or `Ctrl+Z` hides, or keeps visible on reopen) |
 | `Ctrl+G 1..9` | Global (`WRITE` → `MANAGE`) | Jump directly to root thread `1..9` and return to `WRITE` |
