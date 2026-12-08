@@ -266,14 +266,19 @@ fn test_transcript_drag_clamped_highlighting_soft_wraps_and_unmoved_click() {
     }
     assert_eq!(buf[(right_inner.x, vis_start_y)].bg, sel_bg);
 
-    // Release outside left border -> clamps cleanly and copies soft-wrapped URL without newline or border.
+    // Release outside left border -> clamps cleanly and marks soft-wrapped URL; Ctrl+C copies it.
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Up(MouseButton::Left),
         0,
         vis_start_y,
         KeyModifiers::NONE,
     )));
-    let copied = app.last_copied_text.clone().expect("auto-copied URL");
+    assert!(app.last_copied_text.is_none());
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    )));
+    let copied = app.last_copied_text.clone().expect("explicitly copied URL");
     assert_eq!(
         copied,
         "See https://example.com/very/long/path/that/wraps/across/rows"
@@ -313,39 +318,49 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
         vis_y,
         KeyModifiers::NONE,
     )));
-    // Second click within 400ms -> double-click selects "world" immediately!
+    // Second click within 400ms -> double-click marks "world" without auto-copying!
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         click_x,
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some("world"));
+    assert!(app.last_copied_text.is_none());
     assert_eq!(
         app.pane_selection.as_ref().map(|s| s.ordered()),
         Some(((emoji_row, 5), (emoji_row, 9)))
     );
-    // Up after double-click keeps highlight & copy.
+    // Up after double-click keeps highlight.
     assert!(!app.handle_mouse_event(mouse(
         MouseEventKind::Up(MouseButton::Left),
         click_x,
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some("world"));
+    assert_eq!(
+        app.pane_selection
+            .as_ref()
+            .and_then(|s| s.selected_text.as_deref()),
+        Some("world")
+    );
 
-    // Third click within 400ms -> triple-click selects full row [0..=line_end]!
+    // Third click within 400ms -> triple-click marks full row [0..=line_end] without auto-copying; Ctrl+C copies!
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         click_x,
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some("hi 🦀world!"));
+    assert!(app.last_copied_text.is_none());
     assert_eq!(
         app.pane_selection.as_ref().map(|s| s.ordered()),
         Some(((emoji_row, 0), (emoji_row, 10)))
     );
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    )));
+    assert_eq!(app.last_copied_text.as_deref(), Some("hi 🦀world!"));
 
     // Click after >400ms resets click count back to 1 and snaps wide emoji cleanly on drag.
     app.last_click_info = Some((now_epoch_ms().saturating_sub(500), right_inner.x + 4, vis_y, 2));
@@ -368,6 +383,11 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
         right_inner.x + 5,
         vis_y,
         KeyModifiers::NONE,
+    )));
+    assert!(app.last_copied_text.is_none());
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
     )));
     assert_eq!(app.last_copied_text.as_deref(), Some("🦀w"));
 
@@ -498,6 +518,11 @@ fn test_pty_sgr_forwarding_vs_alt_drag_override_and_frozen_snapshot() {
         KeyModifiers::NONE,
     )));
     assert!(app.frozen_pty_snapshot.is_none());
+    assert!(app.last_copied_text.is_none());
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    )));
     assert_eq!(app.last_copied_text.as_deref(), Some("echo hi 🦀!"));
     assert!(app.pending_actions.is_empty());
 
@@ -535,15 +560,32 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
         right_inner.y,
         KeyModifiers::NONE,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some("hi"));
+    assert!(app.last_copied_text.is_none());
     assert_eq!(app.pane_selection.as_ref().map(|s| s.pane), Some(SelectionPane::Terminal));
+    assert_eq!(
+        app.pane_selection
+            .as_ref()
+            .and_then(|s| s.selected_text.as_deref()),
+        Some("hi")
+    );
 
-    // Triple-click selects whole trimmed row.
+    // Triple-click marks whole trimmed row without auto-copying; Ctrl+C copies it.
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         hi_x,
         right_inner.y,
         KeyModifiers::NONE,
+    )));
+    assert!(app.last_copied_text.is_none());
+    assert_eq!(
+        app.pane_selection
+            .as_ref()
+            .and_then(|s| s.selected_text.as_deref()),
+        Some("echo hi 🦀!")
+    );
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
     )));
     assert_eq!(app.last_copied_text.as_deref(), Some("echo hi 🦀!"));
 
@@ -641,13 +683,38 @@ fn test_worktree_diff_selection_and_worktree_row_click() {
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some("+let ok = 1;"));
+    assert!(app.last_copied_text.is_none());
     assert_eq!(
         app.pane_selection.as_ref().map(|s| s.pane),
         Some(SelectionPane::WorktreeDiff)
     );
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    )));
+    assert_eq!(app.last_copied_text.as_deref(), Some("+let ok = 1;"));
+    assert!(app.pane_selection.is_none());
 
-    // Click row 2 in `tree_inner` selects worktree entry index 2 and clears selection.
+    // Re-select and verify clicking row 2 in `tree_inner` clears selection.
+    assert!(app.handle_mouse_event(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        right_inner.x,
+        vis_y,
+        KeyModifiers::NONE,
+    )));
+    assert!(app.handle_mouse_event(mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        right_inner.x + 5,
+        vis_y,
+        KeyModifiers::NONE,
+    )));
+    assert!(app.handle_mouse_event(mouse(
+        MouseEventKind::Up(MouseButton::Left),
+        right_inner.x + 5,
+        vis_y,
+        KeyModifiers::NONE,
+    )));
+    assert!(app.pane_selection.is_some());
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         tree_inner.x + 1,

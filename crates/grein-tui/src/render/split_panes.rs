@@ -18,7 +18,7 @@ use super::composer::{
 use super::group_pane::render_group_pane_with_borders;
 use super::layout::themed_border_style;
 use super::panes::{
-    render_agent_transcript_pane, render_terminal_pane_opts, render_worktree_diff_pane_opts,
+    render_agent_transcript_pane_for_slot, render_terminal_pane_opts, render_worktree_diff_pane_opts,
 };
 
 pub(super) struct SplitRenderOutput {
@@ -158,6 +158,7 @@ pub(super) fn render_split_workspace(
                 capture_lines,
                 Borders::ALL,
                 selection_active,
+                Some(slot.slot_id),
             );
             worktree_diff_scroll = diff_res.scroll_y;
             worktree_diff_max_scroll = diff_res.max_scroll;
@@ -255,6 +256,7 @@ pub(super) fn render_split_workspace(
                 Borders::ALL,
                 slot.is_pinned,
                 selection_active,
+                Some(slot.slot_id),
             );
             if !is_preview {
                 if let Some(r) = inner {
@@ -333,7 +335,7 @@ pub(super) fn render_split_workspace(
             };
 
         let allow_search = !is_preview && tid == search_target_id;
-        let t_res = render_agent_transcript_pane(
+        let t_res = render_agent_transcript_pane_for_slot(
             f,
             transcript_area,
             state,
@@ -344,6 +346,7 @@ pub(super) fn render_split_workspace(
             Borders::ALL,
             allow_search,
             selection_active,
+            Some(slot.slot_id),
             capture_lines,
             truecolor,
             cache.as_deref_mut(),

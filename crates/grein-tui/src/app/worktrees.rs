@@ -105,6 +105,9 @@ impl App {
             return;
         }
         let Some(entry) = self.selected_worktree_entry() else {
+            if self.worktree_diff_path.is_some() || !self.worktree_diff_preview.is_empty() {
+                self.clear_pane_selection();
+            }
             self.worktree_diff_path = None;
             self.worktree_diff_preview.clear();
             self.worktree_diff_scroll = 0;
@@ -120,6 +123,7 @@ impl App {
                 return;
             }
         }
+        self.clear_pane_selection();
         self.worktree_diff_path = Some(entry.path.clone());
         self.worktree_diff_preview.clear();
         self.worktree_diff_scroll = 0;

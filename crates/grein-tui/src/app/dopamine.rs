@@ -18,6 +18,7 @@ pub enum UnreadBadge {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyFlashState {
     pub pane: FocusedPane,
+    pub slot_id: Option<crate::split::SlotId>,
     pub expires_at: Instant,
     pub border_only: bool,
 }
@@ -185,8 +186,18 @@ impl App {
     }
 
     pub fn trigger_copy_flash(&mut self, pane: FocusedPane, border_only: bool) {
+        self.trigger_copy_flash_for_slot(pane, None, border_only);
+    }
+
+    pub fn trigger_copy_flash_for_slot(
+        &mut self,
+        pane: FocusedPane,
+        slot_id: Option<crate::split::SlotId>,
+        border_only: bool,
+    ) {
         self.dopamine.copy_flash = Some(CopyFlashState {
             pane,
+            slot_id,
             expires_at: Instant::now() + DEFAULT_COPY_FLASH_TTL,
             border_only,
         });

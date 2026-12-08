@@ -481,37 +481,76 @@ fn per_pane_mouse_click_focus_wheel_scroll_drag_double_and_triple_click_selectio
     let y = target_row_y.expect("expected alpha_word_ visible in a2");
     let x = word_col_x.unwrap();
 
-    // Double-click in non-primary pane a2 focuses a2 AND copies the word
+    // Clean single-click in unfocused pane a2 defers focus until Up(Left), then preserves double/triple-click chain
+    app.last_copied_text = None;
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
-    assert_eq!(app.active_thread_id(), "a2");
+    assert_eq!(app.active_thread_id(), "a1", "Down must defer focus");
+    assert_eq!(app.split.focused_pane, SlotId::Slot2);
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), x, y)));
+    assert_eq!(app.active_thread_id(), "a2", "clean click Up focuses a2");
     assert_eq!(app.split.focused_pane, SlotId::Slot3);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
+    assert!(app.last_copied_text.is_none());
+
+    // Double-click marks word without auto-copying; Ctrl+C copies and clears selection
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
-    let copied_word = app.last_copied_text.clone().expect("double-click copied word");
+    assert!(app.last_copied_text.is_none(), "double-click must not auto-copy");
+    assert_eq!(app.split.selection_slot, Some(SlotId::Slot3));
+    let marked_word = app
+        .pane_selection
+        .as_ref()
+        .and_then(|s| s.selected_text.as_deref())
+        .expect("double-click marked word");
+    assert!(
+        marked_word.starts_with("alpha_word_"),
+        "expected alpha_word_*, got {marked_word:?}"
+    );
+    assert!(app.handle_key_event(ctrl('c')));
+    let copied_word = app.last_copied_text.clone().expect("Ctrl+C copied word");
     assert!(
         copied_word.starts_with("alpha_word_"),
         "expected alpha_word_*, got {copied_word:?}"
     );
-    assert_eq!(app.split.selection_slot, Some(SlotId::Slot3));
+    assert!(app.pane_selection.is_none());
+    assert_eq!(app.split.selection_slot, None);
 
-    // Triple-click in a2 copies the entire line
+    // Triple-click in a2 marks the entire line without auto-copying; Ctrl+Shift+C copies it
+    app.last_copied_text = None;
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
-    let copied_line = app.last_copied_text.clone().expect("triple-click copied line");
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), x, y)));
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
+    assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
+    assert!(app.last_copied_text.is_none(), "triple-click must not auto-copy");
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('C'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT
+    )));
+    let copied_line = app.last_copied_text.clone().expect("Ctrl+Shift+C copied line");
     assert!(
         copied_line.contains("line_") && copied_line.contains("tail"),
         "expected full line, got {copied_line:?}"
     );
 
-    // Drag selection across a2 copies exact substring
+    // Focus a1, then drag selection across unfocused a2: marks text without stealing focus or moving Composer
+    let a1_comp = a1_hit.composer_inner.unwrap();
+    assert!(app.handle_mouse_event(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        a1_comp.x + 1,
+        a1_comp.y
+    )));
+    assert_eq!(app.active_thread_id(), "a1");
+    assert_eq!(app.split.focused_pane, SlotId::Slot2);
     draw_frame_mut(&mut term, &mut app).unwrap();
     let a2_hit = app.split.hit_for_slot(SlotId::Slot3).unwrap().clone();
     let a2_inner = a2_hit.content_inner.unwrap();
     let drag_start_x = a2_inner.x;
+    app.last_copied_text = None;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         drag_start_x,
         y
     )));
+    assert_eq!(app.active_thread_id(), "a1");
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Drag(MouseButton::Left),
         drag_start_x + 6,
@@ -522,10 +561,20 @@ fn per_pane_mouse_click_focus_wheel_scroll_drag_double_and_triple_click_selectio
         drag_start_x + 6,
         y
     )));
-    let dragged = app.last_copied_text.clone().expect("drag copied text");
+    assert_eq!(app.active_thread_id(), "a1", "drag on unfocused pane must not steal focus");
+    assert_eq!(app.split.focused_pane, SlotId::Slot2);
+    assert!(app.last_copied_text.is_none(), "drag release must not auto-copy");
+    assert_eq!(app.split.selection_slot, Some(SlotId::Slot3));
+    assert!(app.handle_mouse_event(mouse(
+        MouseEventKind::Down(MouseButton::Right),
+        drag_start_x + 2,
+        y
+    )));
+    let dragged = app.last_copied_text.clone().expect("right-click copied dragged text");
     assert_eq!(dragged.chars().count(), 7, "expected 7 chars inclusive, got {dragged:?}");
+    assert!(app.pane_selection.is_none());
 
-    // Clicking inside Composer enters/keeps WRITE Composer mode; clicking Shell s1 enters Terminal
+    // Clicking inside Composer enters/keeps WRITE Composer mode; clicking Shell s1 enters Terminal on Up
     let a1_comp = a1_hit.composer_inner.unwrap();
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_mouse_event(mouse(
@@ -538,6 +587,11 @@ fn per_pane_mouse_click_focus_wheel_scroll_drag_double_and_triple_click_selectio
 
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
+        s1_inner.x + 1,
+        s1_inner.y + 1
+    )));
+    assert!(app.handle_mouse_event(mouse(
+        MouseEventKind::Up(MouseButton::Left),
         s1_inner.x + 1,
         s1_inner.y + 1
     )));

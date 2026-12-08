@@ -380,7 +380,7 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     let _ = render_buffer(&mut app, 100, 24);
     let right_inner = app.pane_rects.right_inner.expect("right_inner rect");
 
-    // 1) Mouse drag selection -> border_only = false, selected cells use bg=success, fg=bg
+    // 1) Mouse drag marks selection without flash, then explicit Ctrl+C copies, clears selection, and triggers border_only flash
     let drag_y = right_inner.y;
     let start_x = right_inner.x;
     let end_x = right_inner.x + 4;
@@ -402,20 +402,32 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
         row: drag_y,
         modifiers: KeyModifiers::NONE,
     });
+    assert!(app.dopamine.copy_flash.is_none());
+
+    let sel_buf = render_buffer(&mut app, 100, 24);
+    assert_eq!(sel_buf[(start_x, drag_y)].bg, app.theme_palette.selection_bg);
+    assert_eq!(sel_buf[(start_x, drag_y)].fg, app.theme_palette.selection_fg);
+
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    )));
+    assert!(app.pane_selection.is_none());
 
     let flash = app
         .dopamine
         .copy_flash
         .clone()
-        .expect("mouse copy should trigger copy_flash");
+        .expect("explicit selection copy should trigger copy_flash");
     assert_eq!(flash.pane, FocusedPane::Transcript);
-    assert!(!flash.border_only);
+    assert!(flash.border_only);
 
+    let border_x = right_inner.x.saturating_sub(1);
+    let border_y = right_inner.y;
     let flash_buf = render_buffer(&mut app, 100, 24);
-    assert_eq!(flash_buf[(start_x, drag_y)].bg, app.theme_palette.success);
-    assert_eq!(flash_buf[(start_x, drag_y)].fg, app.theme_palette.bg);
+    assert_eq!(flash_buf[(border_x, border_y)].fg, app.theme_palette.success);
 
-    // Expiry before deadline is a no-op; expiry after 150ms reverts selection highlight
+    // Expiry before deadline is a no-op; expiry after 150ms reverts border flash
     let before = flash.expires_at - Duration::from_millis(10);
     assert!(!app.expire_copy_flash_if_needed(before));
     assert!(app.dopamine.copy_flash.is_some());
@@ -425,14 +437,7 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     assert!(app.dopamine.copy_flash.is_none());
 
     let reverted_buf = render_buffer(&mut app, 100, 24);
-    assert_eq!(
-        reverted_buf[(start_x, drag_y)].bg,
-        app.theme_palette.selection_bg
-    );
-    assert_eq!(
-        reverted_buf[(start_x, drag_y)].fg,
-        app.theme_palette.selection_fg
-    );
+    assert_ne!(reverted_buf[(border_x, border_y)].fg, app.theme_palette.success);
 
     // clear_pane_selection clears any active flash
     app.trigger_copy_flash(FocusedPane::Transcript, false);

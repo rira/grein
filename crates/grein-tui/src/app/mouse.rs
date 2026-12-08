@@ -8,7 +8,8 @@ use crate::runner::now_epoch_ms;
 use crate::search::line_plain_text;
 use crate::theme::SettingsModalTab;
 use crate::selection::{
-    extract_lines_selection, extract_pty_selection, PaneRects, PaneSelection, SelectionPane,
+    extract_lines_selection, extract_pty_selection, selection_thread_id, PaneRects, PaneSelection,
+    SelectionPane,
 };
 use crate::ui::tree::TreeNode;
 
@@ -34,7 +35,7 @@ impl App {
         }
     }
 
-    fn visible_right_pane_target(&self) -> (SelectionPane, String) {
+    pub(super) fn visible_right_pane_target(&self) -> (SelectionPane, String) {
         let tree_focused = self.focused_pane == FocusedPane::Tree;
         if tree_focused && !self.sidebar_hidden && self.sidebar_view == SidebarView::Worktrees {
             return (SelectionPane::WorktreeDiff, self.active_thread_id.clone());
@@ -272,6 +273,9 @@ impl App {
             None
         };
         if let Some(ref mut sel) = self.pane_selection {
+            if sel.press_pos.is_some_and(|p| p != (pos.x, pos.y)) || focus != sel.anchor {
+                sel.drag_moved = true;
+            }
             sel.focus = focus;
             sel.cell_cols = cell_cols;
         }
@@ -287,6 +291,9 @@ impl App {
             sel.focus = self.clamp_to_right_content(right_inner, sel.pane, pos);
         }
         sel.dragging = false;
+        if sel.press_pos.is_some_and(|p| p != (pos.x, pos.y)) || sel.focus != sel.anchor {
+            sel.drag_moved = true;
+        }
         sel.cell_cols = if sel.pane != SelectionPane::Terminal {
             crate::selection::resolve_same_table_cell(
                 &self.last_rendered_meta,
@@ -297,7 +304,7 @@ impl App {
         } else {
             None
         };
-        if sel.anchor == sel.focus {
+        if !sel.drag_moved {
             self.frozen_pty_snapshot = None;
             return true;
         }
@@ -308,8 +315,8 @@ impl App {
         if text.is_empty() {
             self.pane_selection = None;
         } else {
+            sel.selected_text = Some(text);
             self.pane_selection = Some(sel);
-            self.finish_copy_to_clipboard("selection", text);
         }
         true
     }
@@ -364,10 +371,14 @@ impl App {
             _ => {
                 self.pane_selection = Some(PaneSelection {
                     pane,
+                    thread_id: selection_thread_id(pane, &display_thread_id),
                     anchor: (content_row, local_col),
                     focus: (content_row, local_col),
                     dragging: true,
+                    drag_moved: false,
+                    press_pos: Some((pos.x, pos.y)),
                     cell_cols: None,
+                    selected_text: None,
                 });
             }
         }
@@ -541,19 +552,27 @@ impl App {
         if self.sidebar_view == SidebarView::Worktrees {
             let row_count = self.visible_worktree_rows().len();
             if row_count > 0 {
+                let prev = self.worktree_selected_idx;
                 if is_up {
                     self.worktree_selected_idx = self.worktree_selected_idx.saturating_sub(1);
                 } else if self.worktree_selected_idx + 1 < row_count {
                     self.worktree_selected_idx += 1;
                 }
+                if self.worktree_selected_idx != prev {
+                    self.clear_pane_selection();
+                }
                 self.maybe_fetch_selected_worktree_diff(false);
             }
             return true;
         }
+        let prev = self.tree.selected_index();
         if is_up {
             self.tree.select_previous();
         } else {
             self.tree.select_next();
+        }
+        if self.tree.selected_index() != prev {
+            self.clear_pane_selection();
         }
         let (sel_id, _) = self.selected_tree_thread_info();
         self.maybe_request_pty_snapshot(&sel_id);
@@ -759,6 +778,15 @@ impl App {
                 }
                 _ => {}
             }
+        }
+
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Right))
+            && !self.has_active_modal()
+            && self.has_copyable_selection()
+        {
+            let copied = self.copy_active_selection();
+            self.sync_focus_out();
+            return copied;
         }
 
         if !is_dragging

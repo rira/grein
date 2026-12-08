@@ -870,10 +870,14 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
     // /clear clears both attachments and pane_selection
     app.pane_selection = Some(grein_tui::selection::PaneSelection {
         pane: grein_tui::selection::SelectionPane::Transcript,
+        thread_id: Some("t-2".to_string()),
         anchor: (0, 0),
         focus: (0, 5),
         dragging: false,
+        drag_moved: true,
+        press_pos: None,
         cell_cols: None,
+        selected_text: Some("hello".to_string()),
     });
     app.submit_composer_prompt("/clear");
     assert!(app.pending_attachments.is_empty());

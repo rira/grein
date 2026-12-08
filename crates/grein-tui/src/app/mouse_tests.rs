@@ -191,10 +191,14 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
     // 3. prepare_for_modal clears pane_selection.dragging and non-confirmation sibling modals
     app.pane_selection = Some(crate::selection::PaneSelection {
         pane: crate::selection::SelectionPane::Transcript,
+        thread_id: Some("trunk".to_string()),
         anchor: (0, 0),
         focus: (1, 0),
         dragging: true,
+        drag_moved: true,
+        press_pos: None,
         cell_cols: None,
+        selected_text: None,
     });
     app.open_command_palette("help");
     assert!(!app.show_help_modal);

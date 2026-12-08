@@ -300,6 +300,73 @@ impl App {
         self.finish_copy_to_clipboard(kind, text);
     }
 
+    pub fn has_copyable_selection(&self) -> bool {
+        self.pane_selection.as_ref().is_some_and(|s| !s.dragging)
+    }
+
+    fn extract_live_selection_fallback(
+        &self,
+        sel: &crate::selection::PaneSelection,
+        slot_id: Option<crate::split::SlotId>,
+    ) -> String {
+        if self.split.is_split() {
+            if let Some(hit) = slot_id.and_then(|sid| self.split.hit_for_slot(sid)) {
+                let tid = hit
+                    .thread_id
+                    .as_deref()
+                    .or(sel.thread_id.as_deref())
+                    .unwrap_or(&self.active_thread_id);
+                return self.extract_selection_text_with_lines(
+                    sel,
+                    tid,
+                    &hit.rendered_lines,
+                    &hit.rendered_meta,
+                );
+            }
+        }
+        let fallback_tid;
+        let tid = match sel.thread_id.as_deref() {
+            Some(id) => id,
+            None => {
+                fallback_tid = self.visible_right_pane_target().1;
+                &fallback_tid
+            }
+        };
+        self.extract_selection_text_with_lines(
+            sel,
+            tid,
+            &self.last_rendered_lines,
+            &self.last_rendered_meta,
+        )
+    }
+
+    pub fn copy_active_selection(&mut self) -> bool {
+        let Some(sel) = self.pane_selection.as_ref().filter(|s| !s.dragging).cloned() else {
+            return false;
+        };
+        let slot_id = if self.split.is_split() {
+            self.split.selection_slot
+        } else {
+            None
+        };
+        let flash_pane = match sel.pane {
+            crate::selection::SelectionPane::Terminal => FocusedPane::Terminal,
+            crate::selection::SelectionPane::Transcript
+            | crate::selection::SelectionPane::WorktreeDiff => FocusedPane::Transcript,
+        };
+        let text = match sel.selected_text.clone() {
+            Some(t) => t,
+            None => self.extract_live_selection_fallback(&sel, slot_id),
+        };
+        self.clear_pane_selection();
+        if text.is_empty() {
+            return false;
+        }
+        self.finish_copy_to_clipboard("selection", text);
+        self.trigger_copy_flash_for_slot(flash_pane, slot_id, true);
+        true
+    }
+
     pub(super) fn finish_copy_to_clipboard(&mut self, kind: &str, text: String) {
         let char_count = text.chars().count();
         self.last_copied_text = Some(text.clone());

@@ -22,15 +22,30 @@ pub enum SelectionPane {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneSelection {
     pub pane: SelectionPane,
+    pub thread_id: Option<String>,
     pub anchor: (usize, usize),
     pub focus: (usize, usize),
     pub dragging: bool,
+    pub drag_moved: bool,
+    pub press_pos: Option<(u16, u16)>,
     pub cell_cols: Option<(usize, usize)>,
+    pub selected_text: Option<String>,
 }
 
 impl PaneSelection {
     pub fn ordered(&self) -> ((usize, usize), (usize, usize)) {
         normalize_bounds(self.anchor, self.focus)
+    }
+
+    pub fn matches_thread(&self, display_thread_id: &str) -> bool {
+        self.thread_id.is_none() || self.thread_id.as_deref() == Some(display_thread_id)
+    }
+}
+
+pub fn selection_thread_id(pane: SelectionPane, display_thread_id: &str) -> Option<String> {
+    match pane {
+        SelectionPane::WorktreeDiff => None,
+        SelectionPane::Transcript | SelectionPane::Terminal => Some(display_thread_id.to_string()),
     }
 }
 

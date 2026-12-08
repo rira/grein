@@ -53,28 +53,40 @@ fn pty_row_from_str(text: &str, total_cols: usize) -> Vec<PtyCell> {
 fn test_pane_selection_ordered_and_pane_rects_default() {
     let forward = PaneSelection {
         pane: SelectionPane::Transcript,
+        thread_id: Some("t1".to_string()),
         anchor: (1, 3),
         focus: (4, 2),
         dragging: true,
+        drag_moved: true,
+        press_pos: None,
         cell_cols: None,
+        selected_text: None,
     };
     assert_eq!(forward.ordered(), ((1, 3), (4, 2)));
 
     let backward_multi = PaneSelection {
         pane: SelectionPane::Terminal,
+        thread_id: Some("term1".to_string()),
         anchor: (5, 1),
         focus: (2, 8),
         dragging: false,
+        drag_moved: true,
+        press_pos: None,
         cell_cols: None,
+        selected_text: None,
     };
     assert_eq!(backward_multi.ordered(), ((2, 8), (5, 1)));
 
     let backward_same_row = PaneSelection {
         pane: SelectionPane::WorktreeDiff,
+        thread_id: None,
         anchor: (3, 9),
         focus: (3, 2),
         dragging: false,
+        drag_moved: true,
+        press_pos: None,
         cell_cols: None,
+        selected_text: None,
     };
     assert_eq!(backward_same_row.ordered(), ((3, 2), (3, 9)));
 
@@ -319,10 +331,14 @@ fn test_apply_selection_highlight_isolated_from_sidebar_and_borders() {
     // Select from row 1 col 5 ("one") through row 2 col 7 ("selected").
     let sel = PaneSelection {
         pane: SelectionPane::Transcript,
+        thread_id: Some("t1".to_string()),
         anchor: (2, 7),
         focus: (1, 5),
         dragging: false,
+        drag_moved: true,
+        press_pos: None,
         cell_cols: None,
+        selected_text: None,
     };
     apply_selection_highlight(&mut buf, right_inner, 1, &sel, Color::Blue, Color::White);
 

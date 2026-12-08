@@ -26,17 +26,31 @@ pub(super) fn themed_border_style(theme: &ThemePalette, is_focused: bool) -> Sty
     }
 }
 
+#[allow(dead_code)]
 pub(super) fn right_pane_border_style(
     state: &AppState,
     pane: FocusedPane,
     is_focused: bool,
 ) -> Style {
-    if state
-        .dopamine
-        .copy_flash
-        .as_ref()
-        .is_some_and(|f| f.pane == pane && f.border_only)
-    {
+    right_pane_border_style_for_slot(state, pane, None, is_focused)
+}
+
+pub(super) fn right_pane_border_style_for_slot(
+    state: &AppState,
+    pane: FocusedPane,
+    slot_id: Option<crate::split::SlotId>,
+    is_focused: bool,
+) -> Style {
+    let flash_matches = state.dopamine.copy_flash.as_ref().is_some_and(|f| {
+        f.border_only
+            && match (f.slot_id, slot_id) {
+                (Some(target_slot), Some(this_slot)) => target_slot == this_slot,
+                (Some(_), None) => false,
+                (None, Some(_)) => f.pane == pane && is_focused,
+                (None, None) => f.pane == pane,
+            }
+    });
+    if flash_matches {
         Style::default()
             .fg(state.theme_palette.success)
             .add_modifier(Modifier::BOLD)

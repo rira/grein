@@ -9,6 +9,7 @@ use crate::engine_port::{PtyCell, PtyColor};
 use crate::markdown::{LineMeta, WrappableLine};
 use crate::search::{highlight_lines_with_matches, SearchDirection, TranscriptSearchState};
 use crate::selection::{apply_selection_highlight, SelectionPane};
+use crate::split::SlotId;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -17,7 +18,7 @@ use ratatui::Frame;
 
 use super::group_pane::format_agent_pane_title_with_pin;
 use super::layout::{
-    right_pane_border_style, right_pane_selection_colors, rounded_block, themed_border_style,
+    right_pane_border_style_for_slot, right_pane_selection_colors, rounded_block,
 };
 
 pub(super) struct TranscriptPaneRenderResult {
@@ -87,6 +88,7 @@ pub(super) fn render_terminal_pane(
         borders,
         false,
         true,
+        None,
     )
 }
 
@@ -101,6 +103,7 @@ pub(super) fn render_terminal_pane_opts(
     borders: Borders,
     is_pinned: bool,
     selection_active: bool,
+    slot_id: Option<SlotId>,
 ) -> Option<Rect> {
     if area.width == 0 || area.height == 0 {
         return None;
@@ -147,11 +150,12 @@ pub(super) fn render_terminal_pane_opts(
         None => None,
     };
 
-    let term_border_style = if !state.split.is_split() || terminal_focused || selection_active {
-        right_pane_border_style(state, FocusedPane::Terminal, terminal_focused)
-    } else {
-        themed_border_style(theme, false)
-    };
+    let term_border_style = right_pane_border_style_for_slot(
+        state,
+        FocusedPane::Terminal,
+        slot_id,
+        terminal_focused,
+    );
     let mut block = Block::default()
         .title(left_title)
         .borders(borders)
@@ -273,7 +277,7 @@ pub(super) fn render_terminal_pane_opts(
 
         if selection_active {
             if let Some(ref sel) = state.pane_selection {
-                if sel.pane == SelectionPane::Terminal {
+                if sel.pane == SelectionPane::Terminal && sel.matches_thread(display_thread_id) {
                     let (sel_bg, sel_fg) =
                         right_pane_selection_colors(state, FocusedPane::Terminal);
                     apply_selection_highlight(buf, inner, 0, sel, sel_bg, sel_fg);
@@ -317,7 +321,7 @@ pub(super) fn render_worktree_diff_pane(
     state: &AppState,
     capture_lines: bool,
 ) -> WorktreeDiffRenderResult {
-    render_worktree_diff_pane_opts(f, area, state, capture_lines, Borders::ALL, true)
+    render_worktree_diff_pane_opts(f, area, state, capture_lines, Borders::ALL, true, None)
 }
 
 pub(super) fn render_worktree_diff_pane_opts(
@@ -327,6 +331,7 @@ pub(super) fn render_worktree_diff_pane_opts(
     capture_lines: bool,
     borders: Borders,
     selection_active: bool,
+    slot_id: Option<SlotId>,
 ) -> WorktreeDiffRenderResult {
     if area.width == 0 || area.height == 0 {
         return WorktreeDiffRenderResult {
@@ -465,9 +470,10 @@ pub(super) fn render_worktree_diff_pane_opts(
 
     let block = rounded_block(theme, false)
         .borders(borders)
-        .border_style(right_pane_border_style(
+        .border_style(right_pane_border_style_for_slot(
             state,
             FocusedPane::Transcript,
+            slot_id,
             false,
         ))
         .title(title)
@@ -706,6 +712,41 @@ pub(super) fn render_agent_transcript_pane(
     selection_active: bool,
     capture_lines: bool,
     truecolor: bool,
+    cache: Option<&mut TranscriptRenderCache>,
+) -> TranscriptPaneRenderResult {
+    render_agent_transcript_pane_for_slot(
+        f,
+        area,
+        state,
+        display_thread_id,
+        is_preview,
+        is_pinned,
+        pane_focused,
+        borders,
+        allow_search,
+        selection_active,
+        None,
+        capture_lines,
+        truecolor,
+        cache,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_agent_transcript_pane_for_slot(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    display_thread_id: &str,
+    is_preview: bool,
+    is_pinned: bool,
+    pane_focused: bool,
+    borders: Borders,
+    allow_search: bool,
+    selection_active: bool,
+    slot_id: Option<SlotId>,
+    capture_lines: bool,
+    truecolor: bool,
     mut cache: Option<&mut TranscriptRenderCache>,
 ) -> TranscriptPaneRenderResult {
     if area.width == 0 || area.height == 0 {
@@ -809,11 +850,12 @@ pub(super) fn render_agent_transcript_pane(
     };
 
     let title = format_agent_pane_title_with_pin(state, display_thread_id, is_preview, is_pinned);
-    let transcript_border_style = if !state.split.is_split() || pane_focused || selection_active {
-        right_pane_border_style(state, FocusedPane::Transcript, pane_focused)
-    } else {
-        themed_border_style(theme, false)
-    };
+    let transcript_border_style = right_pane_border_style_for_slot(
+        state,
+        FocusedPane::Transcript,
+        slot_id,
+        pane_focused,
+    );
     let mut block = Block::default()
         .title(title)
         .borders(borders)
@@ -855,7 +897,7 @@ pub(super) fn render_agent_transcript_pane(
     if selection_active {
         if let Some(inner) = inner_rect {
             if let Some(ref sel) = state.pane_selection {
-                if sel.pane == SelectionPane::Transcript {
+                if sel.pane == SelectionPane::Transcript && sel.matches_thread(display_thread_id) {
                     let (sel_bg, sel_fg) =
                         right_pane_selection_colors(state, FocusedPane::Transcript);
                     apply_selection_highlight(f.buffer_mut(), inner, scroll_y, sel, sel_bg, sel_fg);

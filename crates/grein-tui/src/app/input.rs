@@ -91,6 +91,7 @@ impl App {
                     let curr = self.tree.selected_index().unwrap_or(0);
                     if curr + 1 < self.tree.nodes.len() {
                         self.tree.select_index(curr + 1);
+                        self.clear_pane_selection();
                         let (sel_id, _) = self.selected_tree_thread_info();
                         self.maybe_request_pty_snapshot(&sel_id);
                     }
@@ -102,6 +103,7 @@ impl App {
                     let curr = self.tree.selected_index().unwrap_or(0);
                     if curr > 0 {
                         self.tree.select_index(curr - 1);
+                        self.clear_pane_selection();
                         let (sel_id, _) = self.selected_tree_thread_info();
                         self.maybe_request_pty_snapshot(&sel_id);
                     }
@@ -119,6 +121,9 @@ impl App {
             (KeyCode::Char('g'), _) if no_ctrl_alt => {
                 if had_g_prefix {
                     if !self.tree.nodes.is_empty() {
+                        if self.tree.selected_index() != Some(0) {
+                            self.clear_pane_selection();
+                        }
                         self.tree.select_index(0);
                         let (sel_id, _) = self.selected_tree_thread_info();
                         self.maybe_request_pty_snapshot(&sel_id);
@@ -131,7 +136,11 @@ impl App {
             }
             (KeyCode::Char('G'), _) if no_ctrl_alt => {
                 if !self.tree.nodes.is_empty() {
-                    self.tree.select_index(self.tree.nodes.len() - 1);
+                    let last = self.tree.nodes.len() - 1;
+                    if self.tree.selected_index() != Some(last) {
+                        self.clear_pane_selection();
+                    }
+                    self.tree.select_index(last);
                     let (sel_id, _) = self.selected_tree_thread_info();
                     self.maybe_request_pty_snapshot(&sel_id);
                 }
@@ -263,6 +272,20 @@ impl App {
             }
             return false;
         }
+        if !self.has_active_modal()
+            && self.has_copyable_selection()
+            && matches!(key.code, KeyCode::Char('c' | 'C'))
+            && key.modifiers.contains(KeyModifiers::SUPER)
+            && !key.modifiers.intersects(
+                KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::HYPER | KeyModifiers::META,
+            )
+        {
+            self.sync_focus_in();
+            self.pending_g_prefix = false;
+            self.copy_active_selection();
+            self.sync_focus_out();
+            return true;
+        }
         if key.modifiers.intersects(UNSUPPORTED_KEY_MODIFIERS) {
             return false;
         }
@@ -285,6 +308,24 @@ impl App {
 
         // 1. Modal priority first (before EnterManageMode & ToggleZoom)
         if self.handle_key_modals(key) {
+            return true;
+        }
+
+        if ctrl && !alt && shift && matches!(key.code, KeyCode::Char('c' | 'C')) {
+            if self.has_copyable_selection() {
+                self.pending_g_prefix = false;
+                self.copy_active_selection();
+            }
+            self.sync_focus_out();
+            return true;
+        }
+
+        if ctrl && !alt && !shift && matches!(key.code, KeyCode::Char('c' | 'C'))
+            && self.has_copyable_selection()
+        {
+            self.pending_g_prefix = false;
+            self.copy_active_selection();
+            self.sync_focus_out();
             return true;
         }
 
@@ -319,6 +360,11 @@ impl App {
             if self.focused_pane == FocusedPane::Terminal {
                 if self.is_terminal_exited(&self.active_thread_id) {
                     if key.code == KeyCode::Esc && no_ctrl_alt {
+                        if self.pane_selection.is_some() {
+                            self.clear_pane_selection();
+                            self.sync_focus_out();
+                            return true;
+                        }
                         self.focus_tree();
                         return true;
                     }
@@ -332,6 +378,12 @@ impl App {
                         self.sync_focus_out();
                         return true;
                     }
+                    self.sync_focus_out();
+                    return true;
+                }
+                if key.code == KeyCode::Esc && no_ctrl_alt && !shift && self.pane_selection.is_some()
+                {
+                    self.clear_pane_selection();
                     self.sync_focus_out();
                     return true;
                 }
@@ -549,7 +601,11 @@ impl App {
                 if self.sidebar_view == SidebarView::Worktrees {
                     self.open_command_palette("");
                 } else {
+                    let prev_split = (self.split.layout, self.split.pinned.clone());
                     self.handle_manage_pin_key();
+                    if (self.split.layout, self.split.pinned.clone()) != prev_split {
+                        self.clear_pane_selection();
+                    }
                 }
                 self.sync_focus_out();
                 return true;
@@ -655,7 +711,9 @@ impl App {
                     return true;
                 }
                 if no_ctrl_alt && key.code == KeyCode::Esc {
-                    if !self.worktree_filter_query.is_empty() {
+                    if self.pane_selection.is_some() {
+                        self.clear_pane_selection();
+                    } else if !self.worktree_filter_query.is_empty() {
                         self.worktree_filter_query.clear();
                         self.clamp_worktree_selection();
                         self.maybe_fetch_selected_worktree_diff(false);
@@ -689,7 +747,9 @@ impl App {
                         return true;
                     }
                     KeyCode::Esc => {
-                        if !self.transcript_search.query.is_empty() {
+                        if self.pane_selection.is_some() {
+                            self.clear_pane_selection();
+                        } else if !self.transcript_search.query.is_empty() {
                             self.transcript_search.clear();
                         } else {
                             let _ = self.activate_selected_tree_node();
@@ -736,7 +796,9 @@ impl App {
         }
         match (key.code, ctrl, alt) {
             (KeyCode::Esc, false, false) => {
-                if !self.transcript_search.query.is_empty() {
+                if self.pane_selection.is_some() {
+                    self.clear_pane_selection();
+                } else if !self.transcript_search.query.is_empty() {
                     self.transcript_search.clear();
                 } else {
                     self.focused_pane = FocusedPane::Composer;

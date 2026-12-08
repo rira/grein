@@ -283,11 +283,16 @@ fn wrapped_uuid_table_cell_drag_highlights_only_cell_and_copies_unbroken_uuid() 
         );
     }
 
-    // Finish drag -> copies exact unbroken UUID.
+    // Finish drag -> marks UUID without auto-copying; Ctrl+C copies exact unbroken UUID.
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Up(MouseButton::Left),
         right_inner.x + ce0 as u16,
         vis_y_end,
+    )));
+    assert!(app.last_copied_text.is_none());
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL
     )));
     assert_eq!(app.last_copied_text.as_deref(), Some(uuid));
     assert_eq!(clip.copies.lock().unwrap().last().map(String::as_str), Some(uuid));
@@ -357,9 +362,14 @@ fn triple_click_copies_full_wrapped_cell_and_cross_column_drag_falls_back_to_lin
         click_x,
         click_y,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some(uuid));
     let sel = app.pane_selection.as_ref().expect("triple-click selection");
     assert_eq!(sel.cell_cols, Some((cell0.col_start, cell0.col_end)));
+    assert!(app.last_copied_text.is_none());
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL
+    )));
+    assert_eq!(app.last_copied_text.as_deref(), Some(uuid));
 
     // Dragging across `│` from cell 0 into cell 1 falls back to linear selection.
     app.last_click_info = None;
@@ -381,6 +391,10 @@ fn triple_click_copies_full_wrapped_cell_and_cross_column_drag_falls_back_to_lin
     )));
     let cross_sel = app.pane_selection.as_ref().expect("cross-col selection");
     assert_eq!(cross_sel.cell_cols, None);
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL
+    )));
     let copied_cross = app.last_copied_text.as_deref().unwrap();
     assert!(
         copied_cross.contains('│'),
@@ -468,6 +482,10 @@ fn wrapped_prose_table_cell_joins_with_spaces_on_drag_and_triple_click() {
         click_x,
         click_y,
     )));
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL
+    )));
     assert_eq!(app.last_copied_text.as_deref(), Some(prose));
 }
 
@@ -508,6 +526,10 @@ fn double_click_transcript_inline_code_wrapped_uuid_and_shell_pty_tokens() {
     ] {
         app.handle_mouse_event(mouse(kind, click_uuid_x, click_uuid_y));
     }
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL
+    )));
     assert_eq!(app.last_copied_text.as_deref(), Some(uuid));
 
     // Double-click wrapped inline code inside table cell 1 -> selects entire `git checkout feature/triage-1p3b`!
@@ -527,6 +549,10 @@ fn double_click_transcript_inline_code_wrapped_uuid_and_shell_pty_tokens() {
     ] {
         app.handle_mouse_event(mouse(kind, click_cmd_x, click_uuid_y));
     }
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL
+    )));
     assert_eq!(app.last_copied_text.as_deref(), Some(cmd));
 
     // Double-click inside fenced block (`--workspace`) -> selects single token `--workspace`
@@ -552,6 +578,10 @@ fn double_click_transcript_inline_code_wrapped_uuid_and_shell_pty_tokens() {
     ] {
         app.handle_mouse_event(mouse(kind, fence_x, fence_y));
     }
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL
+    )));
     assert_eq!(app.last_copied_text.as_deref(), Some("--workspace"));
 
     // 2. Embedded Shell PTY double-click selects full branch/path token

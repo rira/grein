@@ -129,6 +129,7 @@ impl App {
                     matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == anchor.thread_id)
                 }) {
                     self.tree.select_index(parent_idx);
+                    self.clear_pane_selection();
                     self.maybe_request_pty_snapshot(&anchor.thread_id);
                     return true;
                 }
@@ -152,6 +153,7 @@ impl App {
                         matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == parent_id)
                     }) {
                         self.tree.select_index(parent_idx);
+                        self.clear_pane_selection();
                         self.maybe_request_pty_snapshot(&parent_id);
                         return true;
                     }
@@ -183,6 +185,7 @@ impl App {
             {
                 let next_id = next_t.id.clone();
                 self.tree.select_index(curr + 1);
+                self.clear_pane_selection();
                 self.maybe_request_pty_snapshot(&next_id);
                 return true;
             }
@@ -219,6 +222,9 @@ impl App {
         if let Some(idx) = self.tree.nodes.iter().position(|n| {
             matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == cur)
         }) {
+            if self.tree.selected_index() != Some(idx) {
+                self.clear_pane_selection();
+            }
             self.tree.select_index(idx);
             self.maybe_request_pty_snapshot(&cur);
         }
