@@ -214,6 +214,9 @@ impl App {
             BindableAction::CommandPalette => {
                 self.open_command_palette("");
             }
+            BindableAction::QuickSwitch => {
+                self.open_quick_switcher();
+            }
             BindableAction::Help => {
                 self.open_help_modal();
             }
@@ -264,6 +267,10 @@ impl App {
             }
             "/zoom" => {
                 self.toggle_sidebar_zoom();
+                true
+            }
+            "/switch" | "/go" | "/jump" => {
+                self.open_quick_switcher_with_query(rest);
                 true
             }
             "/pin" => {

@@ -266,6 +266,14 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: Some(BindableAction::ToggleZoom),
     },
     CommandSpec {
+        name: "switch",
+        aliases: &["go", "jump"],
+        category: "View",
+        arg_hint: "[query]",
+        description: "Open fuzzy thread/shell quick-switcher",
+        bindable_action: Some(BindableAction::QuickSwitch),
+    },
+    CommandSpec {
         name: "pin",
         aliases: &[],
         category: "View",

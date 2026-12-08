@@ -47,6 +47,16 @@ impl App {
         self.toggle_pin_or_open_picker(&target_id, &title);
     }
 
+    pub fn toggle_pin_for_thread(&mut self, target_id: &str) {
+        let fallback_title = self
+            .threads
+            .iter()
+            .find(|t| t.id == target_id)
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| target_id.to_string());
+        self.toggle_pin_or_open_picker(target_id, &fallback_title);
+    }
+
     pub(super) fn toggle_pin_or_open_picker(&mut self, target_id: &str, fallback_title: &str) {
         if target_id.is_empty() || !self.threads.iter().any(|t| t.id == target_id) {
             self.set_persistent_notice("Cannot pin: no thread selected");

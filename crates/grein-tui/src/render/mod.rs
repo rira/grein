@@ -12,6 +12,7 @@ mod panes;
 mod permission_modal;
 mod pin_modal;
 mod profile_modal;
+pub mod quick_switcher_modal;
 mod session_picker;
 mod settings_modal;
 mod sidebar;
@@ -64,6 +65,7 @@ use modals::{
 };
 use panes::{render_agent_transcript_pane, render_terminal_pane, render_worktree_diff_pane};
 use permission_modal::render_permission_modal;
+use quick_switcher_modal::render_quick_switcher_modal;
 use session_picker::render_session_picker_modal;
 use sidebar::{render_tree_view_inner_with_home, selected_tree_thread, TreeRenderResult};
 
@@ -692,6 +694,8 @@ fn render_active_modal_overlay(
         render_config_picker_modal(f, f.area(), picker, theme);
     } else if let Some(ref picker) = state.session_picker {
         render_session_picker_modal(f, f.area(), picker, state);
+    } else if let Some(ref modal) = state.quick_switcher {
+        render_quick_switcher_modal(f, f.area(), modal, state);
     } else if let Some(ref picker) = state.pin_slot_picker {
         pin_modal::render_pin_slot_picker_modal(f, f.area(), picker, theme);
     } else if state.show_help_modal {

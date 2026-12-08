@@ -21,6 +21,7 @@ use crate::theme::{ThemePalette, ThemePickerModal, ThemePreset};
 use crate::transcript::{ThreadTranscript, TranscriptViewport};
 
 use super::profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
+use super::quick_switcher::QuickSwitcherModal;
 use super::session_picker::SessionPickerModal;
 use super::threads::is_generic_agent_placeholder;
 
@@ -216,6 +217,7 @@ pub enum ActiveModal {
     ProfilePicker,
     ConfigPicker,
     SessionPicker,
+    QuickSwitcher,
     PinSlotPicker,
     Help,
 }
@@ -793,6 +795,7 @@ pub struct App {
     pub profiles: Vec<ProfileSummary>,
     pub profile_picker: Option<ProfilePickerModal>,
     pub session_picker: Option<SessionPickerModal>,
+    pub quick_switcher: Option<QuickSwitcherModal>,
     pub pending_profile_enter: Option<PendingProfileEnterConfirm>,
     pub default_profile: String,
     pub keymap: Keymap,
@@ -936,6 +939,7 @@ impl Default for App {
             profiles: Vec::new(),
             profile_picker: None,
             session_picker: None,
+            quick_switcher: None,
             pending_profile_enter: None,
             default_profile: "default".to_string(),
             keymap: Keymap::default(),

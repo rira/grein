@@ -639,6 +639,13 @@ impl App {
             return true;
         }
 
+        if self.quick_switcher.is_some() {
+            self.pending_g_prefix = false;
+            self.handle_key_quick_switcher(key);
+            self.sync_focus_out();
+            return true;
+        }
+
         if self.pin_slot_picker.is_some() {
             self.pending_g_prefix = false;
             self.handle_key_pin_slot_picker(key);

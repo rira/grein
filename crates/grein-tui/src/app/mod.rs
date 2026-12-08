@@ -12,6 +12,7 @@ mod palette;
 mod permissions;
 mod pickers;
 mod profiles;
+mod quick_switcher;
 pub mod render_cache;
 mod session_picker;
 mod settings_modal;
@@ -54,6 +55,10 @@ pub use threads::{
 #[allow(unused_imports)]
 pub(crate) use transcript_ops::CopyMode;
 pub use profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
+pub use quick_switcher::{
+    QuickSwitcherItem, QuickSwitcherKind, QuickSwitcherMatch, QuickSwitcherModal,
+    QuickSwitcherStatus,
+};
 pub use render_cache::{
     compute_transcript_cache_key, format_done_toast, search_matches_fingerprint,
     theme_fingerprint, SearchHighlightCacheKey, ToastState, TranscriptCacheKey,
@@ -142,6 +147,8 @@ impl App {
             Some(ActiveModal::ConfigPicker)
         } else if self.session_picker.is_some() {
             Some(ActiveModal::SessionPicker)
+        } else if self.quick_switcher.is_some() {
+            Some(ActiveModal::QuickSwitcher)
         } else if self.pin_slot_picker.is_some() {
             Some(ActiveModal::PinSlotPicker)
         } else if self.show_help_modal {
@@ -175,6 +182,7 @@ impl App {
         self.profile_picker = None;
         self.config_picker = None;
         self.session_picker = None;
+        self.quick_switcher = None;
         self.pin_slot_picker = None;
         self.show_help_modal = false;
         self.help_scroll_offset = 0;
