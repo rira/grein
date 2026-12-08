@@ -172,6 +172,11 @@ pub(super) fn render_terminal_pane_opts(
             .right_aligned(),
         );
     }
+    if let Some(footer_line) =
+        super::pane_telemetry::format_shell_footer_line(state, display_thread_id, area.width, theme)
+    {
+        block = block.title_bottom(footer_line.right_aligned());
+    }
     if theme.panel_bg != Color::Reset {
         block = block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
     }
@@ -710,6 +715,7 @@ pub(super) fn render_agent_transcript_pane(
     borders: Borders,
     allow_search: bool,
     selection_active: bool,
+    show_footer: bool,
     capture_lines: bool,
     truecolor: bool,
     cache: Option<&mut TranscriptRenderCache>,
@@ -726,6 +732,7 @@ pub(super) fn render_agent_transcript_pane(
         allow_search,
         selection_active,
         None,
+        show_footer,
         capture_lines,
         truecolor,
         cache,
@@ -745,6 +752,7 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     allow_search: bool,
     selection_active: bool,
     slot_id: Option<SlotId>,
+    show_footer: bool,
     capture_lines: bool,
     truecolor: bool,
     mut cache: Option<&mut TranscriptRenderCache>,
@@ -861,6 +869,16 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         .borders(borders)
         .border_type(BorderType::Rounded)
         .border_style(transcript_border_style);
+    if show_footer {
+        if let Some(footer_line) = super::pane_telemetry::format_agent_footer_line(
+            state,
+            display_thread_id,
+            area.width,
+            theme,
+        ) {
+            block = block.title_bottom(footer_line.right_aligned());
+        }
+    }
     let mut block_style = Style::default();
     let mut has_block_style = false;
     if theme.panel_bg != Color::Reset {

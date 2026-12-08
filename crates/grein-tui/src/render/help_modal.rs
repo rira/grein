@@ -153,7 +153,6 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         Some(ref s) => format!("Full/half-page preview; {s}"),
         None => "Full/half-page preview scroll".to_string(),
     };
-    let manage_root_keys = "gg / G, 1..9".to_string();
 
     const WRITE_SEC: &str = "── WRITE Mode (Terminal & Composer) ──";
     const MANAGE_SEC: &str = "── MANAGE Mode (Sidebar) ──";
@@ -216,10 +215,22 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             keywords: "autocomplete ghost @ file branch tab shift+tab ctrl+y ctrl+n ctrl+p ctrl+e completion word vim",
         },
         HelpEntry {
+            section: WRITE_SEC,
+            keys: "Alt+Shift+Arrows".to_string(),
+            description: "Directional split pane focus (w cycles)".to_string(),
+            keywords: "split pane focus directional alt+shift arrows up down left right navigate cycle",
+        },
+        HelpEntry {
+            section: WRITE_SEC,
+            keys: "Ctrl+Shift+C / Cmd+C / Ctrl+C".to_string(),
+            description: "Copy selection (or right-click)".to_string(),
+            keywords: "copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c",
+        },
+        HelpEntry {
             section: MANAGE_SEC,
-            keys: "Tab".to_string(),
-            description: "Switch ᛇ Grein <-> ⎇ Worktrees".to_string(),
-            keywords: "tab switch grein worktrees sidebar view",
+            keys: "Tab, gg / G, 1..9".to_string(),
+            description: "Grein<->Worktrees; top/bot; root 1..9".to_string(),
+            keywords: "tab switch grein worktrees sidebar view top bottom jump root",
         },
         HelpEntry {
             section: MANAGE_SEC,
@@ -241,12 +252,6 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: MANAGE_SEC,
-            keys: manage_root_keys,
-            description: "Top / bottom item; jump to root 1..9".to_string(),
-            keywords: "top bottom jump root",
-        },
-        HelpEntry {
-            section: MANAGE_SEC,
             keys: "a / f / r / d".to_string(),
             description: "Sibling agent / child fork / rename / delete".to_string(),
             keywords: "new agent sibling root fork child branch rename delete",
@@ -259,21 +264,15 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WT_SEC,
-            keys: "Enter, n, s".to_string(),
-            description: "Attach / new agent / shell".to_string(),
-            keywords: "worktree attach new agent shell branch cwd",
+            keys: "Enter, n, s, r, d".to_string(),
+            description: "Attach, new agent, shell, refresh, delete".to_string(),
+            keywords: "worktree attach new agent shell branch cwd refresh delete",
         },
         HelpEntry {
             section: WT_SEC,
-            keys: "r / d / p / : / /".to_string(),
-            description: "Refresh / delete / palette / filter".to_string(),
-            keywords: "worktree refresh delete palette command filter search",
-        },
-        HelpEntry {
-            section: WT_SEC,
-            keys: "l / h / H / L".to_string(),
-            description: "Unfold / fold / collapse or expand all".to_string(),
-            keywords: "worktree fold collapse expand repo",
+            keys: "h/l/Space, H/L, p/:/ /".to_string(),
+            description: "Fold/expand repo(s), palette, filter".to_string(),
+            keywords: "worktree fold collapse expand repo palette command filter search",
         },
         HelpEntry {
             section: CMD_SEC,

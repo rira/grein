@@ -595,6 +595,7 @@ pub(super) fn render_composer_pane(
     f: &mut Frame,
     composer_area: Rect,
     state: &crate::app::AppState,
+    thread_id: &str,
     composer_focused: bool,
     composer_layout: ComposerVisualLayout,
     visual_line_count: u16,
@@ -625,6 +626,11 @@ pub(super) fn render_composer_pane(
                 Line::from(Span::styled(hint, Style::default().fg(theme.muted))).right_aligned(),
             );
         }
+    }
+    if let Some(footer_line) =
+        super::pane_telemetry::format_agent_footer_line(state, thread_id, composer_area.width, theme)
+    {
+        composer_block = composer_block.title_bottom(footer_line.right_aligned());
     }
 
     let c_inner = composer_block.inner(composer_area);

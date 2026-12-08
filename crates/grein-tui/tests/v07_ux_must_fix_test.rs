@@ -262,8 +262,8 @@ fn mf2_chrome_narrow_terminal_preserves_subagent_count_with_and_without_notice()
         let screen = render_screen(&mut app, width, 24);
         let status_line = screen.lines().last().unwrap_or("");
         assert!(
-            status_line.contains("· 3 subagents"),
-            "width={width} without notice must preserve '· 3 subagents':\n{status_line}"
+            status_line.contains("3 subagents"),
+            "width={width} without notice must preserve '3 subagents':\n{status_line}"
         );
 
         app.status_notice =
@@ -271,8 +271,8 @@ fn mf2_chrome_narrow_terminal_preserves_subagent_count_with_and_without_notice()
         let screen_notice = render_screen(&mut app, width, 24);
         let status_line_notice = screen_notice.lines().last().unwrap_or("");
         assert!(
-            status_line_notice.contains("· 3 subagents"),
-            "width={width} with long notice must preserve '· 3 subagents':\n{status_line_notice}"
+            status_line_notice.contains("3 subagents"),
+            "width={width} with long notice must preserve '3 subagents':\n{status_line_notice}"
         );
     }
 }

@@ -223,22 +223,27 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
 
     let mut terminal = Terminal::new(TestBackend::new(160, 26)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let comp_inner = app.pane_rects.composer_inner.expect("composer_inner");
+    let y = comp_inner.y + comp_inner.height;
     let screen = buffer_to_string(&terminal);
-    let last_line = screen.lines().last().unwrap();
+    let screen_lines: Vec<&str> = screen.lines().collect();
+    let footer_line = screen_lines[y as usize];
+    let last_line = screen_lines[screen_lines.len() - 1];
 
     assert!(last_line.contains("SANDBOX"), "{last_line}");
-    assert!(last_line.contains("⎇ feat/v08"), "{last_line}");
-    assert!(last_line.contains("agy"), "{last_line}");
-    assert!(last_line.contains("Plan · Gemini 4 Neon · high"), "{last_line}");
-    assert!(last_line.contains("ctx 12k/100k (12%)"), "{last_line}");
     assert!(last_line.contains("1 subagent"), "{last_line}");
+    assert!(footer_line.contains("⎇ feat/v08"), "{footer_line}");
+    assert!(footer_line.contains("agy"), "{footer_line}");
+    assert!(footer_line.contains("Plan · Gemini 4 Neon · high"), "{footer_line}");
+    assert!(footer_line.contains("ctx 12k/100k (12%)"), "{footer_line}");
 
-    // Verify mode=warning, model=text, effort=muted colors on status row
+    // Verify mode=warning, model=text, effort=muted colors on Composer bottom border
     let buf = terminal.backend().buffer();
-    let y = buf.area.height - 1;
     let find_col = |needle: &str| -> u16 {
-        let byte_idx = last_line.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
-        last_line[..byte_idx].chars().count() as u16
+        let byte_idx = footer_line
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {needle} in {footer_line}"));
+        footer_line[..byte_idx].chars().count() as u16
     };
     let palette = &app.theme_palette;
     assert_eq!(buf[(find_col("Plan"), y)].fg, palette.warning);
@@ -256,7 +261,11 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
         },
     );
     let suppressed = render_screen(&mut app, 160, 26);
-    let sup_line = suppressed.lines().last().unwrap();
+    let sup_y = {
+        let ci = app.pane_rects.composer_inner.expect("composer_inner");
+        (ci.y + ci.height) as usize
+    };
+    let sup_line = suppressed.lines().nth(sup_y).unwrap();
     assert!(!sup_line.contains("agent ·"), "{sup_line}");
     assert!(!sup_line.contains("default ·"), "{sup_line}");
     assert!(sup_line.contains("medium · ✓ idle"), "{sup_line}");
@@ -273,7 +282,14 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
     );
     assert!(!app.thread_agent_meta.contains_key("t-agent"));
     let cleared = render_screen(&mut app, 160, 26);
-    assert!(!cleared.lines().last().unwrap().contains("medium"), "{cleared}");
+    let cleared_y = {
+        let ci = app.pane_rects.composer_inner.expect("composer_inner");
+        (ci.y + ci.height) as usize
+    };
+    assert!(
+        !cleared.lines().nth(cleared_y).unwrap().contains("medium"),
+        "{cleared}"
+    );
 
     // Re-seed meta and test every ChromeVisibilityPrefs boolean
     apply_engine_event(
@@ -301,7 +317,13 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
         ..ChromeVisibilityPrefs::default()
     };
     let hidden_all = render_screen(&mut app, 160, 26);
-    let hidden_line = hidden_all.lines().last().unwrap();
+    let hidden_y = {
+        let ci = app.pane_rects.composer_inner.expect("composer_inner");
+        (ci.y + ci.height) as usize
+    };
+    let hidden_lines: Vec<&str> = hidden_all.lines().collect();
+    let hidden_footer = hidden_lines[hidden_y];
+    let hidden_status = hidden_lines[hidden_lines.len() - 1];
     for absent in [
         "feat/v08",
         "agy",
@@ -311,7 +333,10 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
         "ctx ",
         "1 subagent",
     ] {
-        assert!(!hidden_line.contains(absent), "expected '{absent}' hidden in {hidden_line}");
+        assert!(
+            !hidden_footer.contains(absent) && !hidden_status.contains(absent),
+            "expected '{absent}' hidden in footer={hidden_footer} status={hidden_status}"
+        );
     }
 
     // hide_zero_subagents suppresses "0 subagents" when show_subagents=true and count==0

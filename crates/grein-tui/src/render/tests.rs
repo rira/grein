@@ -291,7 +291,7 @@ fn terminal_pane_hides_cursor_in_scrollback() {
 }
 
 #[test]
-fn status_bar_shows_latest_tail_of_thinking_preview() {
+fn composer_footer_shows_latest_tail_of_thinking_preview() {
     let mut app = App::new();
     app.active_thread_id = "t-1".to_string();
     app.threads = vec![ThreadItem {
@@ -310,20 +310,29 @@ fn status_bar_shows_latest_tail_of_thinking_preview() {
     let mut terminal = Terminal::new(TestBackend::new(140, 24)).unwrap();
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
 
+    let composer_inner = app
+        .pane_rects
+        .composer_inner
+        .expect("composer_inner should exist");
+    let footer_row = composer_inner.y + composer_inner.height;
     let buf = terminal.backend().buffer();
-    let status_row = buf.area.height - 1;
-    let mut status_line = String::new();
+    let mut footer_line = String::new();
     for x in 0..buf.area.width {
-        status_line.push_str(buf[(x, status_row)].symbol());
+        footer_line.push_str(buf[(x, footer_row)].symbol());
     }
     assert!(
-        status_line.contains("…") && status_line.contains("final tail update"),
-        "expected tail thinking preview in status bar, got: {status_line}"
+        footer_line.contains("…") && footer_line.contains("final tail update"),
+        "expected tail thinking preview on Composer bottom border, got: {footer_line}"
     );
     assert!(
-        !status_line.contains("First opening"),
-        "expected opening thought words to be scrolled out, got: {status_line}"
+        !footer_line.contains("First opening"),
+        "expected opening thought words to be scrolled out, got: {footer_line}"
     );
+
+    let status_row = buf.area.height - 1;
+    let status_line: String = (0..buf.area.width).map(|x| buf[(x, status_row)].symbol()).collect();
+    assert!(status_line.contains("0 subagents"), "{status_line}");
+    assert!(!status_line.contains("final tail update"), "{status_line}");
 }
 
 #[test]

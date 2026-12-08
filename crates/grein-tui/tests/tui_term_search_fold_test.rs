@@ -305,14 +305,16 @@ fn test_pty_scrollback_shortcuts_mouse_scroll_cwd_and_badge_rendering() {
         })
     );
 
-    // Render Terminal status bar & header: status bar shows Ctrl+G manage + [scroll -5] (no duplicate cwd);
-    // header shows >_ /home/user/projects/grein
+    // Render Terminal footer & header: status bar shows Ctrl+G manage (no duplicate cwd);
+    // shell pane bottom border shows [scroll -5]; header shows >_ /home/user/projects/grein
     let mut terminal = Terminal::new(TestBackend::new(110, 24)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let shell_footer = render_rect(&terminal, Rect::new(0, 22, 110, 1));
     let status = render_rect(&terminal, Rect::new(0, 23, 110, 1));
     let full = render_screen(&terminal);
     assert!(status.contains("WRITE · SHELL") && status.contains("Ctrl+G manage"), "{status}");
-    assert!(status.contains("[scroll -5]"), "{status}");
+    assert!(shell_footer.contains("[scroll -5]"), "{shell_footer}");
+    assert!(!status.contains("[scroll -5]"), "{status}");
     assert!(!status.contains("/home/user/projects/grein"), "{status}");
     assert!(full.contains(">_ /home/user/projects/grein"), "{full}");
 
@@ -1117,24 +1119,27 @@ fn test_worktree_git_status_badge_clean_dirty_and_none() {
     let mut terminal = Terminal::new(TestBackend::new(110, 24)).unwrap();
 
     draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let clean_footer = render_rect(&terminal, Rect::new(0, 22, 110, 1));
     let clean_status = render_rect(&terminal, Rect::new(0, 23, 110, 1));
-    assert!(clean_status.contains("⎇ feat/clean"), "{clean_status}");
-    assert!(!clean_status.contains("⎇ feat/clean*"), "{clean_status}");
+    assert!(clean_footer.contains("⎇ feat/clean"), "{clean_footer}");
+    assert!(!clean_footer.contains("⎇ feat/clean*"), "{clean_footer}");
+    assert!(!clean_status.contains('⎇'), "{clean_status}");
 
     app.switch_thread("t-dirty");
     draw_frame_mut(&mut terminal, &mut app).unwrap();
-    let dirty_status = render_rect(&terminal, Rect::new(0, 23, 110, 1));
-    assert!(dirty_status.contains("⎇ feat/dirty*"), "{dirty_status}");
+    let dirty_footer = render_rect(&terminal, Rect::new(0, 22, 110, 1));
+    assert!(dirty_footer.contains("⎇ feat/dirty*"), "{dirty_footer}");
 
     app.switch_thread("t-none");
     draw_frame_mut(&mut terminal, &mut app).unwrap();
-    let none_status = render_rect(&terminal, Rect::new(0, 23, 110, 1));
-    assert!(!none_status.contains('⎇'), "{none_status}");
+    let none_footer = render_rect(&terminal, Rect::new(0, 22, 110, 1));
+    assert!(!none_footer.contains('⎇'), "{none_footer}");
 
     app.switch_thread("t-term");
     draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let term_footer = render_rect(&terminal, Rect::new(0, 22, 110, 1));
     let term_status = render_rect(&terminal, Rect::new(0, 23, 110, 1));
-    assert!(term_status.contains("⎇ feat/dirty*"), "{term_status}");
+    assert!(term_footer.contains("⎇ feat/dirty*"), "{term_footer}");
     assert!(!term_status.contains("wt-dirty"), "Status bar must not duplicate cwd: {term_status}");
 }
 

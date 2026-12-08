@@ -54,8 +54,8 @@ cargo install --path crates/grein-cli --locked
 
 - **Execution Profiles & Root Isolation (`grein.db` & Podman Pods):** Organize multiple isolated workspace + profile roots (`(workspace_root, profile_id)`) with scoped MCP catalogs (`GREIN_MCP_CONFIG`), env scrubbing, `PolicyGate` tool globs, and optional container isolation via `PodmanPodIsolationProvider`, plus `prompt_on_enter` switch confirmation guards and colored `[badge]` pills (hidden when only `"default"` is active).
 - **Pure-Tree DAG Sessions & `Group` Folders (`ᛇ Grein`):** Depth-0 project roots (`1 ᛉ org/repo`), nested `Group` folders with `Group Overview`, explicit `parent_thread_id` forks, sibling isolation, `/:join` synthesis, live `TodoWrite`/`TaskCreate` shimmer checklists, and `parentToolUseId` subagent tracking.
-- **Split Screen Mode (`Pin + Active Stage`):** Pin up to 3 Agent or `>_` Shell panes alongside 1 live `Active Stage` across `1`, `1+1`, `1+2`, `2+1`, and `2×2` grid layouts (`p` / `:pin` visual `PinSlotPickerModal`, `:unpin`, `:unpin-all`), with focused-only Composer, `📌` badges, automatic `4→3→2→1` collapse, live multi-PTY streaming & per-pane `PtyResize`, per-pane mouse click/scroll/selection, and `w` / `Ctrl+G w` pane focus cycling.
-- **Auto-Server, Hot-Reload & Live Telemetry:** Transparent global daemon (`daemon.sock` + `session.db`) with auto-reconnect, `/:reload` / `/:reload --server` `exec()` hot-swap, collapsible `▶ ✓ N tool calls` cards (`Ctrl+O`), and configurable `mode · model · effort` + `ctx X/Y (%)` telemetry.
+- **Split Screen Mode (`Pin + Active Stage`):** Pin up to 3 Agent or `>_` Shell panes alongside 1 live `Active Stage` across `1`, `1+1`, `1+2`, `2+1`, and `2×2` grid layouts (`p` / `:pin` visual `PinSlotPickerModal`, `:unpin`, `:unpin-all`), with focused-only Composer, `📌` badges, automatic `4→3→2→1` collapse, live multi-PTY streaming & per-pane `PtyResize`, per-pane mouse click/scroll/selection with explicit copy (`Ctrl+Shift+C`/`Cmd+C`/`Ctrl+C`/right-click), `Alt+Shift+Arrows` directional focus, `w` / `Ctrl+G w` pane focus cycling, and per-pane bottom-border telemetry.
+- **Auto-Server, Hot-Reload & Live Telemetry:** Transparent global daemon (`daemon.sock` + `session.db`) with auto-reconnect, `/:reload` / `/:reload --server` `exec()` hot-swap, collapsible `▶ ✓ N tool calls` cards (`Ctrl+O`), per-pane `mode · model · effort` + `ctx X/Y (%)` border footers, and a global-only bottom status bar (`split` layout badge + `subagents`).
 - **Hybrid `⎇ Worktrees` & Non-Git Shadows:** Branch-based `<branch>-wt` Git worktrees and copy-on-write non-Git shadow snapshots via `RoutingWorkspaceIsolator`, synced `⎇ Worktrees` sidebar (`Tab`), live `⎇ Diff` preview, and zero `.grein/` repo pollution.
 - **Embedded `>_` PTY Terminals & `!cmd` Shell:** 24-bit VT100 PTY (`GREIN=1`, `IXON` disabled, 1,000-line scrollback, CSI/CR progress bar fidelity, `AltGr` UTF-8, `alternate_screen` passthrough) plus stateless `!command` inline execution with `shellrc` and interactive `zsh` toggle.
 - **Composer `/:<cmd>`, Command Palette & Autocomplete:** Centered fuzzy Command Palette (`Ctrl+Shift+P` / `:` / `p` in `⎇ Worktrees`) and Composer `/:<cmd>` share a unified command registry with multi-level `Tab` argument autocomplete (`/:profile d`+`Tab` -> `default`), plus native clipboard image paste (`Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V`), GFM tables, and 3-tier ghost text.
@@ -74,7 +74,7 @@ cargo install --path crates/grein-cli --locked
 | `Ctrl+G z` / `Ctrl+G+z` | Global (`WRITE` → `MANAGE`) | Toggle sidebar zoom symmetrically (`Ctrl+G` then `z` or `Ctrl+Z` hides, or keeps visible on reopen) |
 | `Ctrl+G 1..9` | Global (`WRITE` → `MANAGE`) | Jump directly to root thread `1..9` and return to `WRITE` |
 | `p` | `MANAGE · GREIN` | Pin or unpin selected Agent/Shell thread into a split pane (`PinSlotPickerModal`; max 3 pinned) |
-| `w` / `Ctrl+G w` | `MANAGE · GREIN` / Global | Cycle focus across split panes (`Pinned` / `Active Stage`) and enter `WRITE` (or enter `WRITE` when unsplit) |
+| `w` / `Ctrl+G w` / `Alt+Shift+Arrows` | `MANAGE · GREIN` / Global | Cycle (`w` / `Ctrl+G w`) or directionally move (`Alt+Shift+↑/↓/←/→`) focus across split panes |
 | `Ctrl+O` | `WRITE · AGENT` / `MANAGE` | Expand or collapse tool/shell cards (grouped tool summaries) and the live checklist |
 | `Shift+↑/↓/←/→` | `WRITE` (non-alt-screen) | Step prev/next sibling (`↑`/`↓`), ascend to parent (`←`), or descend to child (`→`) |
 | `PageUp` / `PageDown` | `WRITE · AGENT` / `MANAGE` | Scroll transcript or right-pane preview (passes straight to PTY in `WRITE · SHELL`) |
@@ -84,7 +84,7 @@ cargo install --path crates/grein-cli --locked
 | `/:<cmd>` | `Composer` (`WRITE · AGENT`) | Run Grein commands (`/:pin`, `/:unpin`, `/:profile`, `/:agent`, `/:group`, `/:theme`, `/:settings`, `/:new`, `/:cd`, `/:clear`, `/:reload`, …); plain `/<cmd>` passes to ACP |
 | `Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V` | `Composer` (`WRITE · AGENT`) | Paste clipboard text or image (`[img N · PNG · XKB]` -> ACP `image` block or temp PNG path; `Alt+V` / `Option+V` works cleanly under Windows Terminal/WSL & macOS) |
 | `Tab` | `MANAGE` / `Composer` / `Palette` | Switch `ᛇ Grein` ↔ `⎇ Worktrees` (`MANAGE`), or accept ghost text / autocomplete command args |
-| Mouse drag / 2× / 3× | Right pane(s) | Per-pane click focus, wheel scroll, and pane-scoped select & auto-copy (`Alt+drag` overrides PTY mouse; middle-click pastes) |
+| Mouse drag / 2× / 3× | Right pane(s) | Per-pane wheel scroll and pane-scoped selection; copy with `Ctrl+Shift+C`/`Cmd+C`/`Ctrl+C`/right-click (`Alt+drag` overrides PTY mouse; middle-click pastes) |
 
 > **Zero-Collision Ergonomics & Two-Tier Keymaps:** Grein avoids terminal-conflicting `Alt+1..9` / `Alt+` navigation defaults (still customizable via `:bind`) and preserves Nordic/European `Option` symbols (`@ [ ] { } \ | ~`) out of the box via `Shift+Arrows`, `Ctrl+G 1..9`, `Ctrl+G z`, `Ctrl+G w`, `Ctrl+G :`, and `Ctrl+Shift+P`. Run `grein keys` (or `grein keys --raw`) to diagnose terminal key events live.
 
@@ -124,7 +124,7 @@ grein theme import <FILE> [--format <auto|toml|json>] [--replace]
 
 ## Documentation
 
-- [`CHANGELOG.md`](./CHANGELOG.md) — Release history and upgrade highlights (`v0.13.0`, `v0.12.1`, `v0.12.0`, …)
+- [`CHANGELOG.md`](./CHANGELOG.md) — Release history and upgrade highlights (`v0.13.1`, `v0.13.0`, `v0.12.1`, …)
 - [`docs/FEATURES.md`](./docs/FEATURES.md) — Deep dive into Grein sessions, worktrees, embedded PTY, autocomplete, themes, and copy/paste
 - [`docs/KEYBINDINGS.md`](./docs/KEYBINDINGS.md) — Complete mode-by-mode keybinding & customization reference
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — Hexagonal architecture, in/out ports, driver/plugin registry, and persistence

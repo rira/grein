@@ -1556,11 +1556,12 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
     let idle_layout = rendered_layout(&terminal_idle, Rect::new(0, 0, 120, 32), 0);
     let idle_full = render_to_string(&terminal_idle);
     let idle_status = render_rect_to_string(&terminal_idle, idle_layout.status_bar_area);
+    let idle_composer = render_rect_to_string(&terminal_idle, idle_layout.composer_area);
     assert!(!idle_full.contains("Subagents"));
     assert!(idle_status.contains("MANAGE · GREIN"));
-    assert!(idle_status.contains("code · claude-sonnet"));
-    assert!(idle_status.contains("✓ idle"));
     assert!(idle_status.contains("0 subagents"));
+    assert!(idle_composer.contains("code · claude-sonnet"));
+    assert!(idle_composer.contains("✓ idle"));
 
     // Phase B: active turn + 7 SubagentUpdated + ThoughtChunk + ToolActivityUpdated -> strip below Composer + +2 more + esc to cancel
     let engine_busy = MockLiveEngine::new_with_trunk("t-trunk", "Main");
@@ -1646,13 +1647,14 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
 
     let strip_text = render_rect_to_string(&terminal_busy, strip_area);
     let busy_status = render_rect_to_string(&terminal_busy, busy_layout.status_bar_area);
+    let busy_composer = render_rect_to_string(&terminal_busy, busy_layout.composer_area);
     assert!(strip_text.contains("Subagents"));
     assert!(strip_text.contains("Agent(research: Worker 1)"));
     assert!(strip_text.contains("gemini-2.5-pro"));
     assert!(strip_text.contains("+2 more"));
     assert!(busy_status.contains("MANAGE · GREIN"));
-    assert!(busy_status.contains("tool: read_file"));
     assert!(busy_status.contains("7 subagents"));
+    assert!(busy_composer.contains("tool: read_file"));
 
     // Stepped transition check: ThoughtChunk preview and SubagentRemoved auto-hide
     let mut app = App::new();
@@ -1765,11 +1767,14 @@ async fn test_e2e_minimal_composer_and_help_modal_triggers_dismissal() {
             ),
         );
         assert!(
-            composer_bottom_row
-                .trim_end_matches('\n')
-                .chars()
-                .all(|ch| matches!(ch, '╰' | '─' | '╯')),
+            !composer_bottom_row.contains("manage")
+                && !composer_bottom_row.contains("Enter: Send")
+                && !composer_bottom_row.contains("/:help"),
             "Composer bottom border must not contain keybind legend ({trigger}): {composer_bottom_row:?}"
+        );
+        assert!(
+            composer_bottom_row.contains("✓ idle"),
+            "Composer bottom border must show per-pane status telemetry ({trigger}): {composer_bottom_row:?}"
         );
 
         let full_text = render_to_string(&terminal);
@@ -2007,6 +2012,7 @@ async fn test_e2e_optimistic_fork_nesting_startup_subscription_order_and_metadat
     let layout = rendered_layout(&terminal, Rect::new(0, 0, 120, 26), 0);
     let tree_text = render_rect_to_string(&terminal, layout.tree_area);
     let status_text = render_rect_to_string(&terminal, layout.status_bar_area);
+    let composer_text = render_rect_to_string(&terminal, layout.composer_area);
 
     assert!(
         tree_text.contains("└─ opt-child"),
@@ -2017,8 +2023,8 @@ async fn test_e2e_optimistic_fork_nesting_startup_subscription_order_and_metadat
         "Idle optimistic sub-branch must omit ᛉ:\n{tree_text}"
     );
     assert!(
-        status_text.contains("metadata backend offline") && status_text.contains("code · early-model"),
-        "Status bar must surface metadata failure non-intrusively and retain early subscription events:\n{status_text}"
+        status_text.contains("metadata backend offline") && composer_text.contains("code · early-model"),
+        "Status bar must surface metadata failure and Composer footer must retain early subscription events:\nstatus={status_text}\ncomposer={composer_text}"
     );
 }
 

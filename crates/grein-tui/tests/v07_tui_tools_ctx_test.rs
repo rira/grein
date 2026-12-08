@@ -295,13 +295,13 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     let screen = render_screen(&terminal);
     assert!(screen.contains("ctx 42k/200k (21%)"), "{screen}");
 
-    let status_row = 23u16;
+    let footer_row = 22u16;
     let buf = terminal.backend().buffer();
-    let row_str: String = (0..130).map(|x| buf[(x, status_row)].symbol()).collect();
+    let row_str: String = (0..130).map(|x| buf[(x, footer_row)].symbol()).collect();
     let col = row_str[..row_str.find("ctx 42k/200k (21%)").unwrap()]
         .chars()
         .count() as u16;
-    assert_eq!(buf[(col, status_row)].fg, palette.muted);
+    assert_eq!(buf[(col, footer_row)].fg, palette.muted);
 
     // /context command displays stats
     app.submit_composer_prompt("/:context");
@@ -320,11 +320,11 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let buf = terminal.backend().buffer();
-    let row_str: String = (0..130).map(|x| buf[(x, status_row)].symbol()).collect();
+    let row_str: String = (0..130).map(|x| buf[(x, footer_row)].symbol()).collect();
     let col = row_str[..row_str.find("ctx 150k/200k (75%)").unwrap()]
         .chars()
         .count() as u16;
-    assert_eq!(buf[(col, status_row)].fg, palette.warning);
+    assert_eq!(buf[(col, footer_row)].fg, palette.warning);
 
     // >= 90% -> theme.error + BOLD
     apply_engine_event(
@@ -336,12 +336,12 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let buf = terminal.backend().buffer();
-    let row_str: String = (0..130).map(|x| buf[(x, status_row)].symbol()).collect();
+    let row_str: String = (0..130).map(|x| buf[(x, footer_row)].symbol()).collect();
     let col = row_str[..row_str.find("ctx 188k/200k (94%)").unwrap()]
         .chars()
         .count() as u16;
-    assert_eq!(buf[(col, status_row)].fg, palette.error);
-    assert!(buf[(col, status_row)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(col, footer_row)].fg, palette.error);
+    assert!(buf[(col, footer_row)].modifier.contains(Modifier::BOLD));
 
     // Narrow/medium terminal prioritizes "· N subagents" when subagent_count > 0
     app.status_notice = None;
@@ -404,10 +404,13 @@ fn status_bar_omits_default_placeholders_handles_groups_and_no_live_badge() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let default_screen = render_screen(&terminal);
-    let last_line = default_screen.lines().last().unwrap();
-    assert!(!last_line.contains("agent · default"), "{last_line}");
-    assert!(!last_line.contains("· ·"), "{last_line}");
-    assert!(last_line.contains("✓ idle · 0 subagents"), "{last_line}");
+    let default_lines: Vec<&str> = default_screen.lines().collect();
+    let composer_footer = default_lines[default_lines.len() - 2];
+    let last_line = default_lines[default_lines.len() - 1];
+    assert!(!composer_footer.contains("agent · default"), "{composer_footer}");
+    assert!(!composer_footer.contains("· ·"), "{composer_footer}");
+    assert!(composer_footer.contains("✓ idle"), "{composer_footer}");
+    assert!(last_line.contains("0 subagents"), "{last_line}");
 
     // Explicit non-default mode and concrete model still render
     apply_engine_event(

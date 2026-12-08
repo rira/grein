@@ -335,6 +335,7 @@ pub(super) fn render_split_workspace(
             };
 
         let allow_search = !is_preview && tid == search_target_id;
+        let show_transcript_footer = composer_area.is_none();
         let t_res = render_agent_transcript_pane_for_slot(
             f,
             transcript_area,
@@ -347,6 +348,7 @@ pub(super) fn render_split_workspace(
             allow_search,
             selection_active,
             Some(slot.slot_id),
+            show_transcript_footer,
             capture_lines,
             truecolor,
             cache.as_deref_mut(),
@@ -364,8 +366,15 @@ pub(super) fn render_split_workspace(
             (composer_area, composer_layout_opt)
         {
             let composer_focused = pane_focused && !tree_focused && state.focused_pane() == FocusedPane::Composer;
-            let (c_scroll, c_inner) =
-                render_composer_pane(f, c_area, state, composer_focused, c_layout, visual_line_count);
+            let (c_scroll, c_inner) = render_composer_pane(
+                f,
+                c_area,
+                state,
+                tid,
+                composer_focused,
+                c_layout,
+                visual_line_count,
+            );
             composer_scroll_y = c_scroll;
             composer_inner = c_inner;
             c_inner

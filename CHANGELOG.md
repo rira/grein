@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-08
+
+### Added
+- **Per-Pane Bottom-Border Telemetry (`render/pane_telemetry.rs`, `grein-tui`):**
+  - Moved per-pane telemetry onto the focused Agent `Composer` bottom border (`title_bottom`), unfocused/preview Agent `Transcript` bottom borders, and `>_` Shell pane bottom borders across single-pane and split-screen modes with zero extra rows (`format_agent_footer_line`, `format_shell_footer_line`).
+  - Added width-tiered progressive segment dropping (`effort` -> git branch / `provider` -> `mode` / `model` -> `live_status` / `ctx`) so narrow split panes never clip mid-token, while honoring all `ChromeVisibilityPrefs` toggles.
+- **Directional Split Focus Navigation (`Alt+Shift+Arrows`, `grein-tui`):**
+  - Added `SplitDirection` geometric split-pane navigation via `Alt+Shift+↑/↓/←/→` alongside `w` / `Ctrl+G w` focus cycling (`focus_next_pane` / `focus_prev_pane`) and updated the `?` Help modal (`render/help_modal.rs`, still fitting `110×30` with `help_max_scroll == 0`).
+- **Explicit Selection Copy & Deferred Split Focus (`grein-tui`):**
+  - Added explicit keyboard/context copy (`App::copy_active_selection` via `Ctrl+Shift+C`, `Cmd+C`, `Ctrl+C` when a selection is active, or right-click) and deferred split-pane focus switches during mouse drag/selection so multi-pane selections never jump focus mid-drag.
+
+### Changed
+- **Global-Only Bottom Status Bar (`render/chrome.rs`):** Trimmed the bottom status bar right side to strictly global chrome—split layout badges (`split 2`, `split 1+2`, `split 2+1`, `split 2×2`), `group`, and `{n} subagents`—while keeping mode pills, `SANDBOX`, profile badges, `reconnecting`, search, toasts, and compact hints on the left.
+
 ## [0.13.0] - 2026-12-07
 
 ### Added

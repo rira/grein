@@ -6,6 +6,7 @@ mod group_pane;
 mod help_modal;
 mod layout;
 mod modals;
+pub mod pane_telemetry;
 mod palette_modal;
 mod panes;
 mod permission_modal;
@@ -512,6 +513,7 @@ fn render_app_inner(
             transcript_borders,
             true,
             true,
+            preview.is_some() || !show_composer,
             capture_lines,
             truecolor,
             cache,
@@ -535,6 +537,7 @@ fn render_app_inner(
             f,
             layout.composer_area,
             state,
+            active_id,
             composer_focused,
             composer_layout,
             visual_line_count,
