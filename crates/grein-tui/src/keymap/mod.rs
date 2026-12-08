@@ -336,6 +336,10 @@ pub enum BindableAction {
     Quit,
     FocusNextPane,
     FocusPrevPane,
+    FocusPaneLeft,
+    FocusPaneRight,
+    FocusPaneUp,
+    FocusPaneDown,
     AcceptCompletion,
     NextCompletion,
     PrevCompletion,
@@ -369,6 +373,10 @@ impl BindableAction {
             Self::Quit,
             Self::FocusNextPane,
             Self::FocusPrevPane,
+            Self::FocusPaneLeft,
+            Self::FocusPaneRight,
+            Self::FocusPaneUp,
+            Self::FocusPaneDown,
             Self::AcceptCompletion,
             Self::NextCompletion,
             Self::PrevCompletion,
@@ -416,6 +424,10 @@ impl BindableAction {
             Self::Quit => "quit",
             Self::FocusNextPane => "focus_next_pane",
             Self::FocusPrevPane => "focus_prev_pane",
+            Self::FocusPaneLeft => "focus_pane_left",
+            Self::FocusPaneRight => "focus_pane_right",
+            Self::FocusPaneUp => "focus_pane_up",
+            Self::FocusPaneDown => "focus_pane_down",
             Self::AcceptCompletion => "accept_completion",
             Self::NextCompletion => "next_completion",
             Self::PrevCompletion => "prev_completion",
@@ -449,6 +461,10 @@ impl BindableAction {
             Self::Quit => "Quit Grein",
             Self::FocusNextPane => "Cycle focus to next split pane",
             Self::FocusPrevPane => "Cycle focus to previous split pane",
+            Self::FocusPaneLeft => "Focus split pane to the left",
+            Self::FocusPaneRight => "Focus split pane to the right",
+            Self::FocusPaneUp => "Focus split pane above",
+            Self::FocusPaneDown => "Focus split pane below",
             Self::AcceptCompletion => "Accept inline Composer completion",
             Self::NextCompletion => "Next inline Composer completion",
             Self::PrevCompletion => "Previous inline Composer completion",
@@ -491,6 +507,10 @@ impl BindableAction {
             "focus_prev_pane" | "focus_previous_pane" | "prev_pane" | "split_prev" => {
                 Some(Self::FocusPrevPane)
             }
+            "focus_pane_left" | "pane_left" | "split_left" => Some(Self::FocusPaneLeft),
+            "focus_pane_right" | "pane_right" | "split_right" => Some(Self::FocusPaneRight),
+            "focus_pane_up" | "pane_up" | "split_up" => Some(Self::FocusPaneUp),
+            "focus_pane_down" | "pane_down" | "split_down" => Some(Self::FocusPaneDown),
             "accept_completion" | "complete" | "completion_accept" => Some(Self::AcceptCompletion),
             "next_completion" | "completion_next" => Some(Self::NextCompletion),
             "prev_completion" | "previous_completion" | "completion_prev" => {
@@ -513,6 +533,22 @@ impl BindableAction {
                 KeyModifiers::CONTROL | KeyModifiers::SHIFT,
             )],
             Self::ToggleCards => vec![KeyChord::new(KeyCode::Char('o'), KeyModifiers::CONTROL)],
+            Self::FocusPaneLeft => vec![KeyChord::new(
+                KeyCode::Left,
+                KeyModifiers::ALT | KeyModifiers::SHIFT,
+            )],
+            Self::FocusPaneRight => vec![KeyChord::new(
+                KeyCode::Right,
+                KeyModifiers::ALT | KeyModifiers::SHIFT,
+            )],
+            Self::FocusPaneUp => vec![KeyChord::new(
+                KeyCode::Up,
+                KeyModifiers::ALT | KeyModifiers::SHIFT,
+            )],
+            Self::FocusPaneDown => vec![KeyChord::new(
+                KeyCode::Down,
+                KeyModifiers::ALT | KeyModifiers::SHIFT,
+            )],
             Self::AcceptCompletion => vec![
                 KeyChord::new(KeyCode::Tab, KeyModifiers::NONE),
                 KeyChord::new(KeyCode::Char('y'), KeyModifiers::CONTROL),

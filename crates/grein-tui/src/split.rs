@@ -60,6 +60,14 @@ impl SlotId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitDirection {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum SplitLayout {
     #[default]
@@ -435,6 +443,7 @@ pub struct SplitState {
     pub layout: SplitLayout,
     pub stage_slot: usize,
     pub focused_pane: SlotId,
+    pub last_focused_pane: Option<SlotId>,
     pub rendered_panes: Vec<SplitPaneHit>,
     pub selection_slot: Option<SlotId>,
 }
@@ -447,6 +456,7 @@ impl Default for SplitState {
             layout: SplitLayout::Single,
             stage_slot: 0,
             focused_pane: SlotId::Slot1,
+            last_focused_pane: None,
             rendered_panes: Vec::new(),
             selection_slot: None,
         }
@@ -606,6 +616,7 @@ impl SplitState {
         self.layout = assignment.layout;
         self.stage_slot = assignment.stage_slot;
         self.focused_pane = SlotId::from_index(assignment.pin_slot).unwrap_or(SlotId::Slot1);
+        self.last_focused_pane = None;
         self.rendered_panes.clear();
         self.selection_slot = None;
         Ok(())
@@ -661,6 +672,7 @@ impl SplitState {
         }
         self.rendered_panes.clear();
         self.selection_slot = None;
+        self.last_focused_pane = None;
         true
     }
 
@@ -693,6 +705,7 @@ impl SplitState {
         self.layout = SplitLayout::Single;
         self.stage_slot = 0;
         self.focused_pane = SlotId::Slot1;
+        self.last_focused_pane = None;
         self.rendered_panes.clear();
         self.selection_slot = None;
         count
@@ -702,7 +715,18 @@ impl SplitState {
         if self.active_stage.as_deref() == Some(thread_id) {
             self.active_stage = None;
         }
-        let _ = self.unpin_internal(thread_id, false);
+        if !self.unpin_internal(thread_id, false) {
+            self.last_focused_pane = self
+                .last_focused_pane
+                .filter(|s| s.index() < self.pane_count() && *s != self.focused_pane);
+        }
+    }
+
+    fn set_focused_pane(&mut self, slot: SlotId) {
+        if slot.index() < self.pane_count() && slot != self.focused_pane {
+            self.last_focused_pane = Some(self.focused_pane);
+            self.focused_pane = slot;
+        }
     }
 
     pub fn sync_active_selection(&mut self, thread_id: impl Into<String>) {
@@ -711,34 +735,67 @@ impl SplitState {
             return;
         }
         if let Some(slot) = self.pinned_slot_for_thread(&tid) {
-            self.focused_pane = slot;
+            self.set_focused_pane(slot);
         } else {
             self.active_stage = Some(tid);
-            self.focused_pane = self.stage_slot_id();
+            self.set_focused_pane(self.stage_slot_id());
         }
     }
 
     pub fn focus_next_pane(&mut self) -> Option<ThreadId> {
-        let total = self.pane_count();
-        let next_idx = (self.focused_pane.index() + 1) % total;
-        self.focused_pane = SlotId::from_index(next_idx).unwrap_or(SlotId::Slot1);
+        let next_idx = (self.focused_pane.index() + 1) % self.pane_count();
+        self.set_focused_pane(SlotId::from_index(next_idx).unwrap_or(SlotId::Slot1));
         self.focused_thread_id().map(str::to_string)
     }
 
     pub fn focus_prev_pane(&mut self) -> Option<ThreadId> {
         let total = self.pane_count();
         let prev_idx = (self.focused_pane.index() + total - 1) % total;
-        self.focused_pane = SlotId::from_index(prev_idx).unwrap_or(SlotId::Slot1);
+        self.set_focused_pane(SlotId::from_index(prev_idx).unwrap_or(SlotId::Slot1));
         self.focused_thread_id().map(str::to_string)
     }
 
     pub fn focus_slot(&mut self, slot: SlotId) -> bool {
         if slot.index() < self.pane_count() {
-            self.focused_pane = slot;
+            self.set_focused_pane(slot);
             true
         } else {
             false
         }
+    }
+
+    pub fn neighbor_slot(&self, dir: SplitDirection) -> Option<SlotId> {
+        use SlotId::{Slot1, Slot2, Slot3, Slot4};
+        use SplitDirection::{Down, Left, Right, Up};
+        use SplitLayout::{FourGrid, Single, ThreeLeftOneRightTwo, ThreeLeftTwoRightOne, TwoEqual};
+        match (self.layout, self.focused_pane, dir) {
+            (Single, _, _) => None,
+            (TwoEqual, Slot1, Right) => Some(Slot2),
+            (TwoEqual, Slot2, Left) => Some(Slot1),
+            (ThreeLeftOneRightTwo, Slot1, Right) => {
+                Some(if self.last_focused_pane == Some(Slot3) { Slot3 } else { Slot2 })
+            }
+            (ThreeLeftOneRightTwo, Slot2 | Slot3, Left) => Some(Slot1),
+            (ThreeLeftOneRightTwo, Slot2, Down) => Some(Slot3),
+            (ThreeLeftOneRightTwo, Slot3, Up) => Some(Slot2),
+            (ThreeLeftTwoRightOne, Slot3, Left) => {
+                Some(if self.last_focused_pane == Some(Slot2) { Slot2 } else { Slot1 })
+            }
+            (ThreeLeftTwoRightOne, Slot1 | Slot2, Right) => Some(Slot3),
+            (ThreeLeftTwoRightOne, Slot1, Down) => Some(Slot2),
+            (ThreeLeftTwoRightOne, Slot2, Up) => Some(Slot1),
+            (FourGrid, Slot1, Right) | (FourGrid, Slot4, Up) => Some(Slot2),
+            (FourGrid, Slot2, Left) | (FourGrid, Slot3, Up) => Some(Slot1),
+            (FourGrid, Slot1, Down) | (FourGrid, Slot4, Left) => Some(Slot3),
+            (FourGrid, Slot2, Down) | (FourGrid, Slot3, Right) => Some(Slot4),
+            _ => None,
+        }
+    }
+
+    pub fn focus_direction(&mut self, dir: SplitDirection) -> Option<SlotId> {
+        let target = self.neighbor_slot(dir)?;
+        self.set_focused_pane(target);
+        Some(target)
     }
 
     pub fn hit_test(&self, pos: Position) -> Option<&SplitPaneHit> {

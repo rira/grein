@@ -1,8 +1,11 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::split::{PinSlotPickerModal, SlotAssignment, MAX_PINNED_PANES};
+use crate::keymap::BindableAction;
+use crate::split::{
+    PinSlotPickerModal, SlotAssignment, SlotId, SplitDirection, MAX_PINNED_PANES,
+};
 
-use super::types::{App, FocusedPane, SidebarView};
+use super::types::{App, AppAction, FocusedPane, SidebarView};
 
 impl App {
     fn sync_stage_before_pin(&mut self) {
@@ -221,6 +224,64 @@ impl App {
         }
     }
 
+    pub fn focus_split_slot(&mut self, slot: SlotId) -> bool {
+        if !self.split.focus_slot(slot) {
+            return false;
+        }
+        if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
+            self.sidebar_view = SidebarView::Grein;
+            self.sidebar_unhidden_by_manage = false;
+            if self.threads.iter().any(|t| t.id == tid) {
+                let _ = self.request_activate_thread(&tid, true);
+            }
+        } else {
+            self.focus_tree();
+            self.status_notice =
+                Some("Active Stage is empty — select a thread in ᛇ Grein".to_string());
+        }
+        true
+    }
+
+    pub fn focus_split_direction(&mut self, dir: SplitDirection) -> bool {
+        if !self.split.is_split() {
+            return false;
+        }
+        let Some(target) = self.split.focus_direction(dir) else {
+            return false;
+        };
+        self.focus_split_slot(target)
+    }
+
+    pub(crate) fn execute_focus_pane_direction(
+        &mut self,
+        action: BindableAction,
+        dir: SplitDirection,
+    ) {
+        if self.split.is_split() {
+            let _ = self.focus_split_direction(dir);
+            return;
+        }
+        if self.focused_pane == FocusedPane::Terminal
+            && !self.is_terminal_exited(&self.active_thread_id)
+        {
+            if let Some(chord) = self.keymap.chords_for(action).first().copied() {
+                let app_cursor = self
+                    .pty_screens
+                    .get(&self.active_thread_id)
+                    .is_some_and(|s| s.application_cursor);
+                let key = KeyEvent::new(chord.code, chord.modifiers);
+                if let Some(bytes) = crate::vt_input::encode_key_event(key, app_cursor) {
+                    if !bytes.is_empty() {
+                        self.pending_actions.push_back(AppAction::PtyWrite {
+                            thread_id: self.active_thread_id.clone(),
+                            bytes,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     pub fn cycle_split_focus(&mut self, forward: bool) {
         if !self.split.is_split() {
             if self.focused_pane == FocusedPane::Tree && !self.active_is_group() {
@@ -232,22 +293,13 @@ impl App {
             }
             return;
         }
-        let next_tid = if forward {
-            self.split.focus_next_pane()
+        if forward {
+            let _ = self.split.focus_next_pane();
         } else {
-            self.split.focus_prev_pane()
-        };
-        if let Some(tid) = next_tid {
-            self.sidebar_view = SidebarView::Grein;
-            self.sidebar_unhidden_by_manage = false;
-            if self.threads.iter().any(|t| t.id == tid) {
-                let _ = self.request_activate_thread(&tid, true);
-            }
-        } else {
-            self.focus_tree();
-            self.status_notice =
-                Some("Active Stage is empty — select a thread in ᛇ Grein".to_string());
+            let _ = self.split.focus_prev_pane();
         }
+        let target = self.split.focused_pane;
+        let _ = self.focus_split_slot(target);
     }
 
     pub(super) fn execute_pin_command(&mut self, rest: &str, from_palette: bool) {

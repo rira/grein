@@ -1,6 +1,7 @@
 use std::str::FromStr;
 
 use crate::keymap::{resolve_provider, BindableAction, KeymapPreset};
+use crate::split::SplitDirection;
 use crate::theme::SettingsModalTab;
 
 #[path = "slash_extra.rs"]
@@ -230,6 +231,18 @@ impl App {
             }
             BindableAction::FocusPrevPane => {
                 self.cycle_split_focus(false);
+            }
+            BindableAction::FocusPaneLeft
+            | BindableAction::FocusPaneRight
+            | BindableAction::FocusPaneUp
+            | BindableAction::FocusPaneDown => {
+                let dir = match action {
+                    BindableAction::FocusPaneLeft => SplitDirection::Left,
+                    BindableAction::FocusPaneRight => SplitDirection::Right,
+                    BindableAction::FocusPaneUp => SplitDirection::Up,
+                    _ => SplitDirection::Down,
+                };
+                self.execute_focus_pane_direction(action, dir);
             }
             BindableAction::AcceptCompletion
             | BindableAction::NextCompletion
