@@ -120,7 +120,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
     } else {
         km.display_for(BindableAction::CommandPalette)
     };
-    let switcher_desc = format!("Palette ({manage_first} :) / Switcher");
+    let switcher_desc = format!("Palette ({manage_first} :) / :switch");
     let zoom_key = if km.chords_for(BindableAction::ToggleZoom).is_empty() {
         format!("{manage_first} z")
     } else {
@@ -301,7 +301,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:<cmd> /:clear(/clear) /:copy /:reload".to_string(),
-            description: "/:usage /:commands /:switch /:pin /:quit".to_string(),
+            description: "/:usage /:commands /:pin /:zoom /:quit".to_string(),
             keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands reload server switch jump go pin unpin unpin-all split zoom hide show quit exit",
         },
     ]
