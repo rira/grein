@@ -95,9 +95,13 @@ pub trait ClipboardReaderBackend: Send + Sync {
 }
 
 enum Osc52Target {
-    Stdout(Arc<dyn TerminalAdapter>),
+    Stdout {
+        adapter: Arc<dyn TerminalAdapter>,
+        env: TerminalEnv,
+    },
     Sink {
         adapter: Arc<dyn TerminalAdapter>,
+        env: TerminalEnv,
         sink: Arc<Mutex<Vec<u8>>>,
     },
 }
@@ -108,12 +112,17 @@ pub struct Osc52Backend {
 
 impl Osc52Backend {
     pub fn from_env() -> Self {
-        Self::from_adapter(default_adapter(&TerminalEnv::from_env()))
+        let env = TerminalEnv::from_env();
+        Self::from_adapter_and_env(default_adapter(&env), env)
     }
 
     pub fn from_adapter(adapter: Arc<dyn TerminalAdapter>) -> Self {
+        Self::from_adapter_and_env(adapter, TerminalEnv::from_env())
+    }
+
+    pub fn from_adapter_and_env(adapter: Arc<dyn TerminalAdapter>, env: TerminalEnv) -> Self {
         Self {
-            target: Osc52Target::Stdout(adapter),
+            target: Osc52Target::Stdout { adapter, env },
         }
     }
 
@@ -123,15 +132,23 @@ impl Osc52Backend {
         } else {
             TerminalEnv::default()
         };
-        Self::with_adapter_and_sink(default_adapter(&env), sink)
+        Self::with_adapter_env_and_sink(default_adapter(&env), env, sink)
     }
 
     pub fn with_adapter_and_sink(
         adapter: Arc<dyn TerminalAdapter>,
         sink: Arc<Mutex<Vec<u8>>>,
     ) -> Self {
+        Self::with_adapter_env_and_sink(adapter, TerminalEnv::default(), sink)
+    }
+
+    pub fn with_adapter_env_and_sink(
+        adapter: Arc<dyn TerminalAdapter>,
+        env: TerminalEnv,
+        sink: Arc<Mutex<Vec<u8>>>,
+    ) -> Self {
         Self {
-            target: Osc52Target::Sink { adapter, sink },
+            target: Osc52Target::Sink { adapter, env, sink },
         }
     }
 }
@@ -148,17 +165,24 @@ impl ClipboardWriterBackend for Osc52Backend {
     }
 
     fn write(&self, text: &str) -> Result<(), String> {
-        let b64 = encode_base64(text.as_bytes());
         match &self.target {
-            Osc52Target::Stdout(adapter) => {
+            Osc52Target::Stdout { adapter, env } => {
+                if !adapter.capabilities(env).osc52_clipboard {
+                    return Err("osc52: unsupported by terminal".to_string());
+                }
                 if !std::io::stdout().is_terminal() {
                     return Err("osc52: stdout is not a terminal".to_string());
                 }
+                let b64 = encode_base64(text.as_bytes());
                 let seq = adapter.encode_osc52(&b64);
                 let mut stdout = std::io::stdout().lock();
                 write_osc52_seq(&mut stdout, &seq)
             }
-            Osc52Target::Sink { adapter, sink } => {
+            Osc52Target::Sink { adapter, env, sink } => {
+                if !adapter.capabilities(env).osc52_clipboard {
+                    return Err("osc52: unsupported by terminal".to_string());
+                }
+                let b64 = encode_base64(text.as_bytes());
                 let seq = adapter.encode_osc52(&b64);
                 let mut guard = sink
                     .lock()
@@ -924,5 +948,43 @@ mod tests {
         );
         assert!(is_clip_exe("clip.exe"));
         assert!(is_clip_exe(WSL_CLIP_FALLBACK));
+    }
+
+    #[test]
+    fn test_osc52_backend_respects_osc52_clipboard_false_capability() {
+        use crate::terminal::providers::{AppleTerminalProvider, GhosttyProvider};
+
+        let apple_sink = Arc::new(Mutex::new(Vec::new()));
+        let apple_osc =
+            Osc52Backend::with_adapter_and_sink(Arc::new(AppleTerminalProvider), Arc::clone(&apple_sink));
+        let err = apple_osc
+            .write("secret")
+            .expect_err("AppleTerminalProvider must disable OSC 52");
+        assert!(err.contains("unsupported"), "{err}");
+        assert!(apple_sink.lock().unwrap().is_empty());
+
+        let driver = ChainedClipboardDriver::new(
+            vec![
+                Arc::new(apple_osc) as Arc<dyn ClipboardWriterBackend>,
+                StaticWriter::ok("pbcopy", Arc::new(Mutex::new(Vec::new()))),
+            ],
+            vec![],
+            vec![],
+        );
+        assert!(!driver.copy_osc52_only("secret"));
+        assert_eq!(driver.copy("secret"), Ok("pbcopy".to_string()));
+        assert!(apple_sink.lock().unwrap().is_empty());
+
+        let ghostty_sink = Arc::new(Mutex::new(Vec::new()));
+        let ghostty_driver = ChainedClipboardDriver::new(
+            vec![Arc::new(Osc52Backend::with_adapter_and_sink(
+                Arc::new(GhosttyProvider),
+                Arc::clone(&ghostty_sink),
+            )) as Arc<dyn ClipboardWriterBackend>],
+            vec![],
+            vec![],
+        );
+        assert!(ghostty_driver.copy_osc52_only("ok"));
+        assert_eq!(*ghostty_sink.lock().unwrap(), b"\x1b]52;c;b2s=\x07");
     }
 }

@@ -333,6 +333,13 @@ impl App {
                 _ => {}
             }
         }
+        if let Some(val) = prefs.ui.get("mouse_capture") {
+            match val.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" => self.mouse_capture = true,
+                "false" | "0" | "no" | "off" => self.mouse_capture = false,
+                _ => {}
+            }
+        }
         if let Some(val) = prefs.ui.get("desktop_notifications") {
             match val.trim().to_ascii_lowercase().as_str() {
                 "true" | "1" | "yes" | "on" => self.dopamine.desktop_notifications = true,

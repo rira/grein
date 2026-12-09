@@ -562,6 +562,7 @@ pub enum AppAction {
     SaveBangInteractiveShell {
         interactive: bool,
     },
+    SetMouseCapture(bool),
     FetchAutocompleteContext {
         cwd: Option<String>,
     },
@@ -803,6 +804,7 @@ pub struct App {
     pub tool_approval_policy: String,
     pub keymap_profile: Option<String>,
     pub bang_interactive_shell: bool,
+    pub mouse_capture: bool,
     pub sandbox_mode: bool,
     pub sidebar_layout: SidebarLayoutConfig,
     pub palette_active: bool,
@@ -947,6 +949,7 @@ impl Default for App {
             tool_approval_policy: "safe".to_string(),
             keymap_profile: None,
             bang_interactive_shell: false,
+            mouse_capture: true,
             sandbox_mode: false,
             sidebar_layout: SidebarLayoutConfig::default(),
             palette_active: false,

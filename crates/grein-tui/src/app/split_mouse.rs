@@ -451,7 +451,7 @@ impl App {
             && self.focused_pane == FocusedPane::Terminal
             && self.active_is_terminal()
             && !self.is_terminal_exited(&self.active_thread_id)
-            && !mouse.modifiers.contains(KeyModifiers::ALT)
+            && !mouse.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
         {
             if let Some(hit) = hits.iter().find(|h| {
                 h.kind == SplitPaneKind::Terminal

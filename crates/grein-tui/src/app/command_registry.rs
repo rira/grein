@@ -98,6 +98,14 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: None,
     },
     CommandSpec {
+        name: "mouse",
+        aliases: &[],
+        category: "Settings",
+        arg_hint: "[on|off]",
+        description: "Toggle mouse capture (or set on|off)",
+        bindable_action: None,
+    },
+    CommandSpec {
         name: "bind",
         aliases: &[],
         category: "Settings",
@@ -466,6 +474,12 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
             if prior.is_empty() {
                 out.push("standard".to_string());
                 out.push("macos".to_string());
+            }
+        }
+        "mouse" => {
+            if prior.is_empty() {
+                out.push("on".to_string());
+                out.push("off".to_string());
             }
         }
         "sidebar" => {

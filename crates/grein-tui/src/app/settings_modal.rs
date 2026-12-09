@@ -107,6 +107,10 @@ pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
         "Desktop notifications",
         checkbox_value(app.dopamine.desktop_notifications, ""),
     ));
+    rows.push((
+        "Mouse capture",
+        checkbox_value(app.mouse_capture, ""),
+    ));
     for &(label, tag, getter, _) in CHROME_TOGGLE_ROWS.iter().skip(1) {
         rows.push((label, checkbox_value(getter(&app.chrome_visibility), tag)));
     }
@@ -519,8 +523,12 @@ impl App {
                 };
                 self.status_notice = Some(format!("Desktop notifications: {state_label}"));
             }
-            idx if (7..6 + CHROME_TOGGLE_ROWS.len()).contains(&idx) => {
-                let (label, tag, _, slot) = CHROME_TOGGLE_ROWS[idx - 6];
+            7 => {
+                let next = !self.mouse_capture;
+                self.set_mouse_capture_enabled(next);
+            }
+            idx if (8..7 + CHROME_TOGGLE_ROWS.len()).contains(&idx) => {
+                let (label, tag, _, slot) = CHROME_TOGGLE_ROWS[idx - 7];
                 let field = slot(&mut self.chrome_visibility);
                 *field = !*field;
                 let enabled = *field;
@@ -531,7 +539,7 @@ impl App {
                 let state_label = if enabled { "shown" } else { "hidden" };
                 self.status_notice = Some(format!("{tag} · {label}: {state_label}"));
             }
-            idx if idx == 6 + CHROME_TOGGLE_ROWS.len() => {
+            idx if idx == 7 + CHROME_TOGGLE_ROWS.len() => {
                 let next = match grein_core::prefs::normalize_tool_approval_policy_lossy(
                     &self.tool_approval_policy,
                 ) {
@@ -547,7 +555,7 @@ impl App {
                 self.status_notice =
                     Some(format!("Tool approvals: {}", tool_approval_policy_label(next)));
             }
-            idx if idx == 7 + CHROME_TOGGLE_ROWS.len() && self.agent_providers.len() > 1 => {
+            idx if idx == 8 + CHROME_TOGGLE_ROWS.len() && self.agent_providers.len() > 1 => {
                 let available: Vec<(String, String, bool)> = self
                     .agent_providers
                     .iter()
@@ -576,7 +584,7 @@ impl App {
                 self.pending_actions
                     .push_back(AppAction::SaveDefaultAgentProvider { provider: id });
             }
-            idx if idx == 7 + CHROME_TOGGLE_ROWS.len() + usize::from(self.agent_providers.len() > 1)
+            idx if idx == 8 + CHROME_TOGGLE_ROWS.len() + usize::from(self.agent_providers.len() > 1)
                 && self.profiles.len() > 1 =>
             {
                 let current_pos = self.profiles.iter().position(|p| {

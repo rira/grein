@@ -71,22 +71,33 @@ pub async fn run_with_engine_and_services_exit(
     engine: Arc<dyn TuiEnginePort>,
     services: TuiServices,
 ) -> std::io::Result<TuiExitReason> {
-    let mut host = terminal::TerminalSessionHost::new(
+    let host = Arc::new(std::sync::Mutex::new(terminal::TerminalSessionHost::new(
         Arc::clone(&services.terminal),
         terminal::TerminalEnv::from_env(),
         terminal::TerminalSessionOptions::default(),
-    )?;
-    let initial_bytes = host.take_pending_input_bytes();
+    )?));
+    let initial_bytes = host
+        .lock()
+        .map(|mut h| h.take_pending_input_bytes())
+        .unwrap_or_default();
     let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
     let mut terminal = ratatui::Terminal::new(backend)?;
     let mut app = app::App::with_services(services);
     app.sandbox_mode = app.services.sandbox_mode;
     app.attached_to_daemon = app.services.attached_to_daemon;
-    let res = runner::run_with_engine_with_initial_bytes_exit(
+    let mouse_host = Arc::clone(&host);
+    let mouse_cb: runner::MouseCaptureCallback = Arc::new(move |enabled| {
+        let mut guard = mouse_host
+            .lock()
+            .map_err(|_| std::io::Error::other("terminal session host lock poisoned"))?;
+        guard.set_mouse_capture(enabled)
+    });
+    let res = runner::run_with_engine_with_initial_bytes_and_mouse_exit(
         &mut terminal,
         app,
         engine,
         initial_bytes,
+        Some(mouse_cb),
     )
     .await;
     drop(host);

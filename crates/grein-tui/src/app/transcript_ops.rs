@@ -387,8 +387,13 @@ impl App {
         };
         let border_only = self.pane_selection.is_none() || kind != "selection";
         self.trigger_copy_flash(flash_pane, border_only);
+        let osc52_supported = self
+            .services
+            .terminal
+            .capabilities(&crate::terminal::TerminalEnv::from_env())
+            .osc52_clipboard;
         if self.async_clipboard {
-            let osc52_copied = self.services.clipboard.copy_osc52_only(&text);
+            let osc52_copied = osc52_supported && self.services.clipboard.copy_osc52_only(&text);
             if osc52_copied {
                 self.set_positive_toast(format!("Copied {kind} ({char_count} chars) via osc52"));
             } else {
@@ -401,7 +406,12 @@ impl App {
             });
             return;
         }
-        match self.services.clipboard.copy(&text) {
+        let copy_res = if osc52_supported {
+            self.services.clipboard.copy(&text)
+        } else {
+            self.services.clipboard.copy_native_only(&text)
+        };
+        match copy_res {
             Ok(backend) => {
                 self.set_positive_toast(format!("Copied {kind} ({char_count} chars) via {backend}"));
             }

@@ -540,6 +540,10 @@ impl App {
                 self.execute_keymap_command(rest);
                 true
             }
+            "/mouse" => {
+                self.execute_mouse_command(rest);
+                true
+            }
             "/bind" => {
                 self.execute_bind_command(rest);
                 true
@@ -945,5 +949,36 @@ impl App {
                 profile: next_profile,
             });
         self.status_notice = Some(self.keymap.preset.status_notice());
+    }
+
+    pub(crate) fn set_mouse_capture_enabled(&mut self, enabled: bool) {
+        self.mouse_capture = enabled;
+        self.pending_actions
+            .push_back(AppAction::SetMouseCapture(enabled));
+        self.pending_actions.push_back(AppAction::SaveUiPreference {
+            key: "mouse_capture".to_string(),
+            value: if enabled { "true" } else { "false" }.to_string(),
+        });
+        let msg = if enabled {
+            "Mouse capture ON".to_string()
+        } else {
+            "Mouse capture OFF (native terminal selection & Cmd+C active; :mouse to re-enable)"
+                .to_string()
+        };
+        self.set_persistent_notice(msg);
+    }
+
+    fn execute_mouse_command(&mut self, rest: &str) {
+        let trimmed = rest.trim().to_ascii_lowercase();
+        let next = match trimmed.as_str() {
+            "" => !self.mouse_capture,
+            "on" | "true" | "1" | "yes" => true,
+            "off" | "false" | "0" | "no" => false,
+            _ => {
+                self.status_notice = Some("Usage: :mouse [on|off]".to_string());
+                return;
+            }
+        };
+        self.set_mouse_capture_enabled(next);
     }
 }

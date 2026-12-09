@@ -2,7 +2,7 @@ use super::helpers::{
     detect_format, is_readonly_or_cantopen, list_distinct_namespaces,
     normalize_keymap_profile_lossy, normalize_tool_approval_policy_lossy, read_prefs_from_path,
     read_prefs_immutable, section_matches_filter, upsert_preference, validate_keymap_profile,
-    validate_tool_approval_policy, wal_sidecar_path,
+    validate_mouse_capture, validate_tool_approval_policy, wal_sidecar_path,
 };
 use super::profiles::DEFAULT_PROFILE_KEY;
 use super::{
@@ -26,6 +26,7 @@ const KEYMAP_PROFILE_KEY: &str = "keymap_profile";
 const BANG_INTERACTIVE_SHELL_KEY: &str = "bang_interactive_shell";
 const BANG_SHELL_RC_KEY: &str = "bang_shell_rc";
 const TOOL_APPROVAL_POLICY_KEY: &str = "tool_approval_policy";
+const MOUSE_CAPTURE_KEY: &str = "mouse_capture";
 
 pub fn resolve_prefs_db_path_from_env(
     config_db: Option<&str>,
@@ -304,6 +305,10 @@ impl UserPrefsStore {
         if key == KEYMAP_PROFILE_KEY {
             return self.set_keymap_profile(Some(value));
         }
+        if key == MOUSE_CAPTURE_KEY {
+            let normalized = validate_mouse_capture(value)?;
+            return self.set(UI_NAMESPACE, MOUSE_CAPTURE_KEY, normalized);
+        }
         self.set(UI_NAMESPACE, key, value)
     }
 
@@ -385,6 +390,19 @@ impl UserPrefsStore {
     pub fn set_tool_approval_policy(&self, policy: &str) -> Result<()> {
         let normalized = validate_tool_approval_policy(policy)?;
         self.set(UI_NAMESPACE, TOOL_APPROVAL_POLICY_KEY, normalized)
+    }
+
+    pub fn mouse_capture(&self) -> Result<bool> {
+        let raw = self.get(UI_NAMESPACE, MOUSE_CAPTURE_KEY)?;
+        Ok(raw.as_deref().and_then(parse_bool_lossy).unwrap_or(true))
+    }
+
+    pub fn set_mouse_capture(&self, enabled: bool) -> Result<()> {
+        self.set(
+            UI_NAMESPACE,
+            MOUSE_CAPTURE_KEY,
+            if enabled { "true" } else { "false" },
+        )
     }
 
     pub fn export_snapshot(&self, only_sections: Option<&[String]>) -> Result<SettingsSnapshot> {
@@ -525,6 +543,8 @@ impl UserPrefsStore {
                                     && key == TOOL_APPROVAL_POLICY_KEY
                                 {
                                     validate_tool_approval_policy(value)?.to_string()
+                                } else if section == UI_NAMESPACE && key == MOUSE_CAPTURE_KEY {
+                                    validate_mouse_capture(value)?.to_string()
                                 } else if section == UI_NAMESPACE && key == DEFAULT_PROFILE_KEY {
                                     let normalized = validate_profile_name(value)?;
                                     if normalized != DEFAULT_PROFILE_NAME {

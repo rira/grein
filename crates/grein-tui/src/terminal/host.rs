@@ -300,6 +300,43 @@ impl TerminalSessionHost {
     pub fn take_pending_input_bytes(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.pending_input_bytes)
     }
+
+    pub fn set_mouse_capture(&mut self, enabled: bool) -> io::Result<()> {
+        if !self.active || self.active_modes.mouse_capture == enabled {
+            return Ok(());
+        }
+        if !self.owns_real_tty {
+            self.active_modes.mouse_capture = enabled;
+            return Ok(());
+        }
+        let mut stdout = io::stdout().lock();
+        self.set_mouse_capture_with_writer(enabled, &mut stdout)
+    }
+
+    pub fn set_mouse_capture_with_writer<W: Write>(
+        &mut self,
+        enabled: bool,
+        writer: &mut W,
+    ) -> io::Result<()> {
+        if !self.active || self.active_modes.mouse_capture == enabled {
+            return Ok(());
+        }
+        if enabled {
+            queue!(writer, EnableMouseCapture)?;
+        } else {
+            queue!(writer, DisableMouseCapture)?;
+        }
+        writer.flush()?;
+        self.active_modes.mouse_capture = enabled;
+        if self.owns_real_tty {
+            if let Ok(mut guard) = PANIC_RESTORE_STATE.lock() {
+                if let Some(st) = guard.as_mut().filter(|st| st.host_id == self.host_id) {
+                    st.active_modes.mouse_capture = enabled;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Drop for TerminalSessionHost {

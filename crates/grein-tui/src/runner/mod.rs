@@ -45,6 +45,8 @@ use dispatch::{
     RunnerDispatchPorts, RunnerDispatchState, RunnerLocalEvent,
 };
 
+pub type MouseCaptureCallback = Arc<dyn Fn(bool) -> io::Result<()> + Send + Sync>;
+
 struct EnginePreferencesBridge(Arc<dyn TuiEnginePort>);
 
 #[async_trait::async_trait]
@@ -221,10 +223,22 @@ pub async fn run_with_engine_with_initial_bytes_exit<B: Backend>(
     engine: Arc<dyn TuiEnginePort>,
     initial_bytes: Vec<u8>,
 ) -> io::Result<TuiExitReason> {
+    run_with_engine_with_initial_bytes_and_mouse_exit(terminal, app, engine, initial_bytes, None)
+        .await
+}
+
+pub async fn run_with_engine_with_initial_bytes_and_mouse_exit<B: Backend>(
+    terminal: &mut Terminal<B>,
+    app: App,
+    engine: Arc<dyn TuiEnginePort>,
+    initial_bytes: Vec<u8>,
+    mouse_capture: Option<MouseCaptureCallback>,
+) -> io::Result<TuiExitReason> {
     let stop = Arc::new(AtomicBool::new(false));
     let (key_tx, key_rx) = mpsc::unbounded_channel::<Event>();
     let reader = spawn_key_reader(Arc::clone(&stop), key_tx, initial_bytes);
-    let result = run_with_engine_events_exit(terminal, app, engine, key_rx).await;
+    let result =
+        run_with_engine_events_with_mouse_exit(terminal, app, engine, key_rx, mouse_capture).await;
     stop.store(true, Ordering::Relaxed);
     let _ = reader.join();
     result
@@ -275,9 +289,19 @@ fn maybe_queue_active_agent_options(app: &mut App, state: &mut RunnerDispatchSta
 
 pub async fn run_with_engine_events_exit<B: Backend>(
     terminal: &mut Terminal<B>,
+    app: App,
+    engine: Arc<dyn TuiEnginePort>,
+    key_rx: mpsc::UnboundedReceiver<Event>,
+) -> io::Result<TuiExitReason> {
+    run_with_engine_events_with_mouse_exit(terminal, app, engine, key_rx, None).await
+}
+
+pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
+    terminal: &mut Terminal<B>,
     mut app: App,
     engine: Arc<dyn TuiEnginePort>,
     mut key_rx: mpsc::UnboundedReceiver<Event>,
+    mouse_capture: Option<MouseCaptureCallback>,
 ) -> io::Result<TuiExitReason> {
     app.sandbox_mode = app.services.sandbox_mode;
     app.attached_to_daemon = app.services.attached_to_daemon;
@@ -334,6 +358,24 @@ pub async fn run_with_engine_events_exit<B: Backend>(
         if let Ok(interactive) = repo.bang_interactive_shell() {
             app.bang_interactive_shell = interactive;
         }
+        if loaded_prefs
+            .as_ref()
+            .is_none_or(|p| !p.ui.contains_key("mouse_capture"))
+        {
+            if let Ok(ui) = repo.ui_prefs() {
+                if let Some(val) = ui.get("mouse_capture") {
+                    match val.trim().to_ascii_lowercase().as_str() {
+                        "true" | "1" | "yes" | "on" => app.mouse_capture = true,
+                        "false" | "0" | "no" | "off" => app.mouse_capture = false,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    if !app.mouse_capture {
+        app.pending_actions
+            .push_back(AppAction::SetMouseCapture(false));
     }
     let startup_meta_populated = !app.thread_meta.is_empty();
     if !startup_meta_populated {
@@ -437,6 +479,7 @@ pub async fn run_with_engine_events_exit<B: Backend>(
         local_ev_tx: local_ev_tx.clone(),
         err_tx: err_tx.clone(),
         pty_write_tx: pty_write_tx.clone(),
+        mouse_capture,
     };
     maybe_queue_active_agent_options(&mut app, &mut dispatch_state);
     drain_pending_actions(&mut app, &dispatch_ports, &mut dispatch_state);

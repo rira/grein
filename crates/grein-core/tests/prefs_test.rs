@@ -1803,3 +1803,76 @@ fn test_tool_approval_policy_defaults_validation_codecs_and_persistence() {
         "safe"
     );
 }
+
+#[test]
+fn test_mouse_capture_defaults_validation_codecs_and_persistence() {
+    let temp = TempDirGuard::new();
+    let db_path = temp.path().join("prefs_mouse_capture.db");
+
+    {
+        let store = UserPrefsStore::open(&db_path).expect("open store");
+        assert!(store.mouse_capture().expect("default mouse_capture is true"));
+
+        store
+            .set_ui_pref("mouse_capture", "off")
+            .expect("set_ui_pref off normalizes");
+        assert!(!store.mouse_capture().expect("read mouse_capture false"));
+        assert_eq!(
+            store.get("ui", "mouse_capture").expect("raw ui key"),
+            Some("false".to_string())
+        );
+
+        for invalid in ["", "   ", "maybe", "2"] {
+            let err = store
+                .set_ui_pref("mouse_capture", invalid)
+                .expect_err("invalid mouse_capture must error");
+            assert!(matches!(err, CoreError::SyncError(_)));
+        }
+        assert!(!store.mouse_capture().expect("unchanged after invalid write"));
+
+        store.set_mouse_capture(true).expect("set_mouse_capture true");
+        assert!(store.mouse_capture().expect("read true"));
+        store.set_mouse_capture(false).expect("set_mouse_capture false");
+
+        let snap = store.export_snapshot(None).expect("export snapshot");
+        let toml_encoded = TomlSettingsCodec.encode(&snap).expect("encode toml");
+        let json_encoded = JsonSettingsCodec.encode(&snap).expect("encode json");
+
+        let from_toml = UserPrefsStore::in_memory().expect("mem store toml");
+        let toml_patch = TomlSettingsCodec.decode(&toml_encoded).expect("decode toml");
+        from_toml
+            .import_patch(&toml_patch, None, false)
+            .expect("import toml");
+        assert!(!from_toml.mouse_capture().expect("toml mouse_capture"));
+
+        let from_json = UserPrefsStore::in_memory().expect("mem store json");
+        let json_patch = JsonSettingsCodec.decode(&json_encoded).expect("decode json");
+        from_json
+            .import_patch(&json_patch, None, false)
+            .expect("import json");
+        assert!(!from_json.mouse_capture().expect("json mouse_capture"));
+    }
+
+    let reopened = UserPrefsStore::open(&db_path).expect("reopen store");
+    assert!(!reopened.mouse_capture().expect("persisted mouse_capture false"));
+
+    let invalid_toml = "[ui]\nmouse_capture = \"bogus\"\n";
+    let err = reopened
+        .import_str(invalid_toml, Some(SettingsFormat::Toml), None, false)
+        .expect_err("invalid imported toml value must fail");
+    assert!(matches!(err, CoreError::SyncError(_)));
+    assert!(!reopened.mouse_capture().expect("rollback preserves false"));
+
+    let valid_toml = "[ui]\nmouse_capture = true\n";
+    reopened
+        .import_str(valid_toml, Some(SettingsFormat::Toml), None, false)
+        .expect("import valid bool toml");
+    assert!(reopened.mouse_capture().expect("read true after import"));
+
+    reopened.set_mouse_capture(false).expect("set false before reset");
+    let reset_json = r#"{"ui": {"mouse_capture": null}}"#;
+    reopened
+        .import_str(reset_json, Some(SettingsFormat::Json), None, false)
+        .expect("reset via json null");
+    assert!(reopened.mouse_capture().expect("reset returns default true"));
+}

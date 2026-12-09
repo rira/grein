@@ -306,6 +306,12 @@ impl App {
         };
         if !sel.drag_moved {
             self.frozen_pty_snapshot = None;
+            if right_inner.is_some_and(|r| r.contains(pos)) {
+                let (pane, display_thread_id) = self.visible_right_pane_target();
+                if pane == SelectionPane::Terminal && display_thread_id == self.active_thread_id {
+                    self.set_focus(FocusedPane::Terminal);
+                }
+            }
             return true;
         }
         self.last_click_info = None;
@@ -326,9 +332,6 @@ impl App {
         if pane != SelectionPane::WorktreeDiff && self.is_group_thread(&display_thread_id) {
             self.clear_pane_selection();
             return true;
-        }
-        if pane == SelectionPane::Terminal && display_thread_id == self.active_thread_id {
-            self.set_focus(FocusedPane::Terminal);
         }
 
         let local_col = usize::from(pos.x - right_inner.x);
@@ -793,7 +796,7 @@ impl App {
             && self.focused_pane == FocusedPane::Terminal
             && self.active_is_terminal()
             && !self.is_terminal_exited(&self.active_thread_id)
-            && !mouse.modifiers.contains(KeyModifiers::ALT)
+            && !mouse.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
         {
             if let Some(right_inner) = rects.right_inner {
                 if right_inner.contains(pos) {

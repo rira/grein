@@ -330,3 +330,50 @@ fn focus_events_false_gates_enable_and_disable_focus_change() {
         "AppleTerminalProvider must not receive DisableFocusChange: {leave_written:?}"
     );
 }
+
+#[test]
+fn terminal_session_host_set_mouse_capture_updates_modes_and_skips_redundant_writes() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut writer = OrderedLogWriter::new(Rc::clone(&events));
+    let adapter: Arc<dyn TerminalAdapter> = Arc::new(GenericXtermProvider);
+    let env = TerminalEnv::default();
+    let opts = TerminalSessionOptions::default();
+
+    let mut host = TerminalSessionHost::enter_with_writer(adapter, env, opts, &mut writer, || Ok(()))
+        .expect("enter_with_writer should succeed");
+    assert!(host.active_modes().mouse_capture);
+
+    writer.bytes.clear();
+    host.set_mouse_capture_with_writer(true, &mut writer)
+        .expect("idempotent enable");
+    assert!(writer.bytes.is_empty(), "same-state enable must be a no-op");
+
+    host.set_mouse_capture_with_writer(false, &mut writer)
+        .expect("disable mouse capture");
+    assert!(!host.active_modes().mouse_capture);
+    let disabled_seq = String::from_utf8_lossy(&writer.bytes).to_string();
+    assert!(disabled_seq.contains("\x1b[?1000l"), "{disabled_seq:?}");
+
+    writer.bytes.clear();
+    host.set_mouse_capture_with_writer(false, &mut writer)
+        .expect("idempotent disable");
+    assert!(writer.bytes.is_empty(), "same-state disable must be a no-op");
+
+    host.set_mouse_capture_with_writer(true, &mut writer)
+        .expect("re-enable mouse capture");
+    assert!(host.active_modes().mouse_capture);
+    let enabled_seq = String::from_utf8_lossy(&writer.bytes).to_string();
+    assert!(enabled_seq.contains("\x1b[?1000h"), "{enabled_seq:?}");
+
+    writer.bytes.clear();
+    host.set_mouse_capture_with_writer(false, &mut writer)
+        .expect("disable before leave");
+    writer.bytes.clear();
+    host.leave_with_writer(&mut writer, || Ok(()))
+        .expect("leave_with_writer");
+    let leave_seq = String::from_utf8_lossy(&writer.bytes).to_string();
+    assert!(
+        !leave_seq.contains("\x1b[?1000l"),
+        "leave must not re-emit DisableMouseCapture when already disabled: {leave_seq:?}"
+    );
+}

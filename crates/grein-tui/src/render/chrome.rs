@@ -315,6 +315,23 @@ fn format_write_status_hints(
     ])
 }
 
+fn is_error_status_notice(notice: &str) -> bool {
+    notice.starts_with("Error:")
+        || notice.starts_with("✖ ")
+        || notice.contains("failed")
+        || notice.starts_with("Unknown ")
+        || notice.starts_with("Cannot ")
+}
+
+fn active_selection_hint(preset: crate::keymap::KeymapPreset) -> &'static str {
+    match preset {
+        crate::keymap::KeymapPreset::MacOs => "Selection active · Ctrl+C copy · Esc clear",
+        crate::keymap::KeymapPreset::Standard => {
+            "Selection active · Ctrl+Shift+C / Ctrl+C copy · Esc clear"
+        }
+    }
+}
+
 pub(super) fn render_status_bar(
     f: &mut Frame,
     area: Rect,
@@ -546,7 +563,26 @@ pub(super) fn render_status_bar(
         };
 
         let avail_for_left_extra = width.saturating_sub(left_len + min_right_reserve);
-        if let Some(notice) = state.status_notice.as_deref() {
+        let is_error_notice = state
+            .status_notice
+            .as_deref()
+            .is_some_and(is_error_status_notice);
+        if state.has_copyable_selection() && !is_error_notice {
+            let sel_hint = active_selection_hint(state.keymap.preset);
+            let ideal_hint = width.saturating_sub(left_len + total_right_chars + 1);
+            let max_hint = ideal_hint.max(12).min(avail_for_left_extra);
+            if max_hint > 0 {
+                let fitted_hint = truncate_single_line(sel_hint, max_hint);
+                left_len += display_width(&fitted_hint);
+                spans.push(Span::styled(
+                    fitted_hint,
+                    Style::default()
+                        .fg(theme.accent)
+                        .bg(bar_bg)
+                        .add_modifier(Modifier::BOLD),
+                ));
+            }
+        } else if let Some(notice) = state.status_notice.as_deref() {
             let max_notice_inner = avail_for_left_extra.saturating_sub(2);
             if max_notice_inner > 0 {
                 let clamped_notice = truncate_single_line(notice, max_notice_inner);
@@ -567,12 +603,7 @@ pub(super) fn render_status_bar(
                         || clamped_notice.starts_with("Reconnected ")
                     {
                         theme.success
-                    } else if clamped_notice.starts_with("Error:")
-                        || clamped_notice.starts_with("✖ ")
-                        || clamped_notice.contains("failed")
-                        || clamped_notice.starts_with("Unknown ")
-                        || clamped_notice.starts_with("Cannot ")
-                    {
+                    } else if is_error_status_notice(&clamped_notice) {
                         theme.error
                     } else {
                         theme.warning
@@ -742,5 +773,72 @@ mod tests {
         assert_eq!(metrics.truncate_with_ellipsis("🦀ab", 3), "🦀…");
         assert_eq!(metrics.truncate_with_ellipsis("🦀", 1), "");
         assert_eq!(metrics.truncate_with_ellipsis("abc", 0), "");
+    }
+
+    #[test]
+    fn test_active_selection_status_hint_presets_clearing_and_error_precedence() {
+        use crate::keymap::KeymapPreset;
+        use crate::selection::{PaneSelection, SelectionPane};
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let render_bar = |app: &AppState| -> String {
+            let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
+            terminal
+                .draw(|f| {
+                    render_status_bar(f, Rect::new(0, 0, 120, 1), app, 0, &app.transcript_search);
+                })
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..120u16)
+                .map(|x| buf[(x, 0)].symbol())
+                .collect::<String>()
+        };
+
+        let make_sel = || {
+            Some(PaneSelection {
+                pane: SelectionPane::Transcript,
+                thread_id: Some("trunk".to_string()),
+                anchor: (0, 0),
+                focus: (0, 4),
+                dragging: false,
+                drag_moved: true,
+                press_pos: None,
+                cell_cols: None,
+                selected_text: Some("hello".to_string()),
+            })
+        };
+
+        let mut app = AppState::default();
+        app.keymap.preset = KeymapPreset::Standard;
+        app.pane_selection = make_sel();
+        let std_line = render_bar(&app);
+        assert!(
+            std_line.contains("Selection active · Ctrl+Shift+C / Ctrl+C copy · Esc clear"),
+            "{std_line}"
+        );
+
+        app.keymap.preset = KeymapPreset::MacOs;
+        let mac_line = render_bar(&app);
+        assert!(
+            mac_line.contains("Selection active · Ctrl+C copy · Esc clear"),
+            "{mac_line}"
+        );
+        assert!(!mac_line.contains("Ctrl+Shift+C"), "{mac_line}");
+
+        app.status_notice = Some("Error: copy failed".to_string());
+        let err_line = render_bar(&app);
+        assert!(err_line.contains("Error: copy failed"), "{err_line}");
+        assert!(!err_line.contains("Selection active"), "{err_line}");
+
+        app.status_notice = None;
+        app.transcript_search.open(SearchDirection::Forward);
+        let search_line = render_bar(&app);
+        assert!(!search_line.contains("Selection active"), "{search_line}");
+
+        app.transcript_search.clear();
+        app.clear_pane_selection();
+        let cleared_line = render_bar(&app);
+        assert!(!cleared_line.contains("Selection active"), "{cleared_line}");
     }
 }

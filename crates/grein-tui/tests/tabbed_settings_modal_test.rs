@@ -419,7 +419,7 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
         })
     );
 
-    // When <= 1 agent provider, Default agent provider row is hidden (20 items including Tool approvals)
+    // When <= 1 agent provider, Default agent provider row is hidden (21 items including Mouse capture and Tool approvals)
     let mut single_agent_app = App::new();
     single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Settings);
     let screen = render_screen(&mut single_agent_app, 90, 24);
@@ -430,8 +430,9 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
     assert!(screen.contains("Interactive shell for ! commands"), "{screen}");
     assert!(screen.contains("[x] Compact hints"), "{screen}");
     assert!(screen.contains("[ ] Desktop notifications"), "{screen}");
+    assert!(screen.contains("[x] Mouse capture"), "{screen}");
     assert!(!screen.contains("Default agent provider"), "{screen}");
-    assert_eq!(single_agent_app.settings_modal_hit_map.unwrap().item_count, 20);
+    assert_eq!(single_agent_app.settings_modal_hit_map.unwrap().item_count, 21);
 
     // Colors tab renders top 3 tokens visibly
     single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Colors);

@@ -635,6 +635,7 @@ fn dispatch_action(
         | AppAction::SaveChromeVisibility { .. }
         | AppAction::SaveKeymapProfile { .. }
         | AppAction::SaveBangInteractiveShell { .. }
+        | AppAction::SetMouseCapture(_)
         | AppAction::CopyToClipboard { .. }
         | AppAction::PasteClipboard { .. }
         | AppAction::Scrolled { .. }
@@ -648,6 +649,7 @@ pub(super) struct RunnerDispatchPorts {
     pub(super) local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
     pub(super) err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
     pub(super) pty_write_tx: mpsc::UnboundedSender<(String, Vec<u8>)>,
+    pub(super) mouse_capture: Option<super::MouseCaptureCallback>,
 }
 
 #[derive(Default)]
@@ -666,6 +668,16 @@ pub(super) fn drain_pending_actions(
     state.clipboard_tasks.retain(|h| !h.is_finished());
     let preference_repo = app.services.preference_repo.clone();
     while let Some(action) = app.pending_actions.pop_front() {
+        if let AppAction::SetMouseCapture(enabled) = action {
+            if let Some(ref cb) = ports.mouse_capture {
+                if let Err(err) = cb(enabled) {
+                    let _ = ports.local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                        "Mouse capture failed: {err}"
+                    )));
+                }
+            }
+            continue;
+        }
         if let AppAction::CopyToClipboard {
             kind,
             text,

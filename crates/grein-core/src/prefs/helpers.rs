@@ -174,6 +174,20 @@ pub fn validate_tool_approval_policy(policy: &str) -> Result<&'static str> {
     }
 }
 
+pub(super) fn validate_mouse_capture(raw: &str) -> Result<&'static str> {
+    let trimmed = raw.trim();
+    match super::parse_bool_lossy(trimmed) {
+        Some(true) => Ok("true"),
+        Some(false) => Ok("false"),
+        None if trimmed.is_empty() => Err(CoreError::SyncError(
+            "mouse_capture cannot be empty; expected 'true' or 'false'".to_string(),
+        )),
+        None => Err(CoreError::SyncError(format!(
+            "invalid mouse_capture '{trimmed}'; expected 'true' or 'false'"
+        ))),
+    }
+}
+
 pub(super) fn validate_keymap_profile(profile: Option<&str>) -> Result<Option<&'static str>> {
     match profile {
         None => Ok(None),
