@@ -206,6 +206,7 @@ pub fn theme_fingerprint(palette: &ThemePalette) -> u64 {
         palette.text,
         palette.user_text,
         palette.inline_code,
+        palette.inline_code_bg,
         palette.code_comment,
         palette.muted,
         palette.ghost_text,
