@@ -105,6 +105,7 @@ impl<'a> RenderCtx<'a> {
             text,
             style,
             self.theme.inline_code,
+            self.theme.inline_code_bg,
             self.theme.accent,
             self.arrow_color,
         )
@@ -186,6 +187,7 @@ impl MarkdownDocumentParser for PulldownMarkdownParser {
             text,
             base,
             inline_code_color,
+            Color::Reset,
             link_color,
             arrow_color,
         )

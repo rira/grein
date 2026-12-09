@@ -188,6 +188,7 @@ pub(super) fn render_table(
                 cell,
                 header_style,
                 theme.inline_code,
+                theme.inline_code_bg,
                 theme.accent,
                 arrow_color,
             )
@@ -204,6 +205,7 @@ pub(super) fn render_table(
                         cell,
                         base_style,
                         theme.inline_code,
+                        theme.inline_code_bg,
                         theme.accent,
                         arrow_color,
                     )

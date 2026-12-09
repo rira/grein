@@ -187,10 +187,11 @@ fn palette_registers_colors_and_settings_commands() {
 #[test]
 fn ordered_color_fields_puts_key_tokens_at_top_and_backwards_compat_new() {
     let fields = ordered_color_fields();
-    assert_eq!(fields.len(), 31);
+    assert_eq!(fields.len(), 32);
     assert_eq!(fields[0], ("user_text", "User text"));
     assert_eq!(fields[1], ("inline_code", "Inline code (`code`)"));
     assert_eq!(fields[2], ("code_comment", "Code comments"));
+    assert_eq!(fields[3], ("inline_code_bg", "Inline code (`code`) bg"));
     assert!(fields.iter().any(|(k, _)| *k == "heading"));
     assert!(fields.iter().any(|(k, _)| *k == "table_header"));
     assert!(fields.iter().any(|(k, _)| *k == "table_border"));

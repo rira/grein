@@ -355,7 +355,8 @@ Inline ```ticks``` not fence.";
     assert_eq!(lines[0].spans[0].style.fg, Some(Color::DarkGray));
     assert_eq!(texts[1], "│ ```rust");
     assert_eq!(lines[1].spans[0].style.fg, Some(Color::DarkGray));
-    assert_eq!(lines[1].spans[1].style.fg, Some(Color::Yellow));
+    assert_eq!(lines[1].spans[1].style.fg, Some(Color::LightCyan));
+    assert_eq!(lines[1].spans[1].style.bg, None);
     assert_eq!(texts[2], "│ let inside = 1;");
     assert_eq!(texts[3], "│ ```");
     assert_eq!(texts[4], "╰───");
@@ -374,7 +375,8 @@ Inline ```ticks``` not fence.";
     assert_eq!(lines[13].spans[0].content, "│ ");
     assert_eq!(lines[13].spans[0].style.fg, Some(Color::DarkGray));
     assert_eq!(lines[13].spans[1].content, "plain block");
-    assert_eq!(lines[13].spans[1].style.fg, Some(Color::Yellow));
+    assert_eq!(lines[13].spans[1].style.fg, Some(Color::LightCyan));
+    assert_eq!(lines[13].spans[1].style.bg, None);
     assert_eq!(texts[14], "╰───");
 
     let last = lines.last().unwrap();
@@ -382,7 +384,7 @@ Inline ```ticks``` not fence.";
     assert!(last
         .spans
         .iter()
-        .any(|s| s.content == "ticks" && s.style.fg == Some(Color::Yellow)));
+        .any(|s| s.content == "ticks" && s.style.fg == Some(Color::LightCyan) && s.style.bg.is_none()));
 }
 
 #[test]
@@ -404,10 +406,10 @@ fn test_multi_backtick_inline_code_spans() {
 
     assert!(spans
         .iter()
-        .any(|s| s.content == "`foo`" && s.style.fg == Some(Color::Yellow)));
+        .any(|s| s.content == "`foo`" && s.style.fg == Some(Color::LightCyan)));
     assert!(spans.iter().any(|s| {
         s.content == "`bar`"
-            && s.style.fg == Some(Color::Yellow)
+            && s.style.fg == Some(Color::LightCyan)
             && s.style.add_modifier.contains(Modifier::BOLD)
     }));
 }
@@ -524,7 +526,7 @@ fn test_themed_markdown_comment_color_inline_code_and_strikethrough() {
         .contains(Modifier::CROSSED_OUT));
 
     let palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
-    let md = "# User: check `code` here\n## Assistant\nUse `val`:\n```rust\n// note\nlet a = 1;\n```";
+    let md = "# User: check `code` here\n## Assistant\nUse `val`:\n```rust\n// note\nlet a = 1;\n```\n```\nplain fence\n```";
     let lines = render_markdown_lines_with_width_and_theme(md, 80, &palette);
 
     let user_line = lines
@@ -534,12 +536,30 @@ fn test_themed_markdown_comment_color_inline_code_and_strikethrough() {
     assert_eq!(user_line.spans[0].style.fg, Some(palette.user_accent));
     assert_eq!(find_span(user_line, "check ").style.fg, Some(palette.user_text));
     assert_eq!(find_span(user_line, "code").style.fg, Some(palette.inline_code));
+    assert_eq!(
+        find_span(user_line, "code").style.bg,
+        Some(palette.inline_code_bg)
+    );
 
     let asst_line = lines
         .iter()
         .find(|l| line_text(l).contains("Use val:"))
         .expect("assistant line missing");
     assert_eq!(find_span(asst_line, "val").style.fg, Some(palette.inline_code));
+    assert_eq!(
+        find_span(asst_line, "val").style.bg,
+        Some(palette.inline_code_bg)
+    );
+
+    let plain_fence_line = lines
+        .iter()
+        .find(|l| line_text(l).contains("plain fence"))
+        .expect("plain fence line missing");
+    assert_eq!(
+        find_span(plain_fence_line, "plain fence").style.fg,
+        Some(palette.inline_code)
+    );
+    assert_eq!(find_span(plain_fence_line, "plain fence").style.bg, None);
 
     let fence_hdr = lines
         .iter()
@@ -745,6 +765,10 @@ Settings → Connections and A -> B or X => Y, keep `a -> b`.
         .expect("table body row missing");
     assert_eq!(body_row.spans[0].style.fg, Some(palette.table_border));
     assert_eq!(find_span(body_row, "code1").style.fg, Some(palette.inline_code));
+    assert_eq!(
+        find_span(body_row, "code1").style.bg,
+        Some(palette.inline_code_bg)
+    );
     assert_eq!(
         find_span(body_row, "->").style.fg,
         Some(palette.accent_secondary)

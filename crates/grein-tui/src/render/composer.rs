@@ -73,6 +73,7 @@ fn style_inline_markdown(
     base: Style,
     delim_color: Color,
     inline_code_color: Color,
+    inline_code_bg: Color,
 ) {
     let delim_style = Style::default().fg(delim_color);
     let mut i = 0usize;
@@ -94,9 +95,12 @@ fn style_inline_markdown(
                     find_closing_backtick_run(text, i)
                 {
                     if close_start > i + open_len {
+                        let mut code_style = Style::default().fg(inline_code_color);
+                        if inline_code_bg != Color::Reset {
+                            code_style = code_style.bg(inline_code_bg);
+                        }
                         styles[i..i + open_len].fill(delim_style);
-                        styles[i + open_len..close_start]
-                            .fill(Style::default().fg(inline_code_color));
+                        styles[i + open_len..close_start].fill(code_style);
                         styles[close_start..next_pos].fill(delim_style);
                         i = next_pos;
                         continue;
@@ -121,6 +125,7 @@ fn style_inline_markdown(
                                 inner_base,
                                 delim_color,
                                 inline_code_color,
+                                inline_code_bg,
                             );
                             styles[close_start..close_end].fill(delim_style);
                             i = close_end;
@@ -144,6 +149,7 @@ fn style_inline_markdown(
                                 inner_base,
                                 delim_color,
                                 inline_code_color,
+                                inline_code_bg,
                             );
                             styles[close_start..close_end].fill(delim_style);
                             i = close_end;
@@ -169,6 +175,7 @@ fn style_inline_markdown(
                             inner_base,
                             delim_color,
                             inline_code_color,
+                            inline_code_bg,
                         );
                         styles[close_start..close_end].fill(delim_style);
                         i = close_end;
@@ -193,6 +200,7 @@ fn style_inline_markdown(
                                 inner_base,
                                 delim_color,
                                 inline_code_color,
+                                inline_code_bg,
                             );
                             styles[close_start..close_end].fill(delim_style);
                             i = close_end;
@@ -255,6 +263,7 @@ pub(crate) fn style_composer_markdown(input: &str, theme: &ThemePalette) -> Vec<
                 base,
                 theme.muted,
                 theme.inline_code,
+                theme.inline_code_bg,
             );
         }
 
@@ -840,6 +849,7 @@ mod tests {
         let code_start = sample.find("*not italic*").unwrap();
         assert_eq!(styles[code_start - 1].fg, Some(theme.muted));
         assert_eq!(styles[code_start].fg, Some(theme.inline_code));
+        assert_eq!(styles[code_start].bg, Some(theme.inline_code_bg));
         assert!(!styles[code_start].add_modifier.contains(Modifier::ITALIC));
 
         let both_start = sample.find("both").unwrap();
@@ -860,6 +870,13 @@ mod tests {
 
         let unlab_start = sample.find("unlabeled").unwrap();
         assert_eq!(styles[unlab_start].fg, Some(theme.inline_code));
+        assert_eq!(styles[unlab_start].bg, None);
+
+        let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
+        let ansi_styles = style_composer_markdown("hi `code`", &ansi);
+        let ansi_code_idx = "hi `code`".find("code").unwrap();
+        assert_eq!(ansi_styles[ansi_code_idx].fg, Some(Color::LightCyan));
+        assert_eq!(ansi_styles[ansi_code_idx].bg, None);
 
         for width in [None, Some(12), Some(20), Some(40)] {
             for pos in [0, 10, sample.len() / 2, sample.len()] {

@@ -9,7 +9,8 @@ pub fn parse_inline_spans(text: &str) -> Vec<Span<'static>> {
     parse_inline_spans_with_theme_and_arrow(
         text,
         Style::default(),
-        Color::Yellow,
+        Color::LightCyan,
+        Color::Reset,
         Color::Cyan,
         None,
     )
@@ -19,16 +20,26 @@ pub(crate) fn parse_inline_spans_with_theme_and_arrow(
     text: &str,
     base: Style,
     inline_code_color: Color,
+    inline_code_bg: Color,
     link_color: Color,
     arrow_color: Option<Color>,
 ) -> Vec<Span<'static>> {
-    parse_inline_spans_with_ranges(text, base, inline_code_color, link_color, arrow_color).0
+    parse_inline_spans_with_ranges(
+        text,
+        base,
+        inline_code_color,
+        inline_code_bg,
+        link_color,
+        arrow_color,
+    )
+    .0
 }
 
 pub(crate) fn parse_inline_spans_with_ranges(
     text: &str,
     base: Style,
     inline_code_color: Color,
+    inline_code_bg: Color,
     link_color: Color,
     arrow_color: Option<Color>,
 ) -> (Vec<Span<'static>>, Vec<InlineCodeRange>) {
@@ -46,9 +57,12 @@ pub(crate) fn parse_inline_spans_with_ranges(
         parse_core_inline_with_pulldown(
             core,
             base,
-            inline_code_color,
-            link_color,
-            arrow_color,
+            InlineStyleColors {
+                code_fg: inline_code_color,
+                code_bg: inline_code_bg,
+                link_fg: link_color,
+                arrow_fg: arrow_color,
+            },
             &mut out,
             &mut ranges,
         );
@@ -96,12 +110,18 @@ enum FrameKind {
     },
 }
 
+#[derive(Clone, Copy)]
+struct InlineStyleColors {
+    code_fg: Color,
+    code_bg: Color,
+    link_fg: Color,
+    arrow_fg: Option<Color>,
+}
+
 fn parse_core_inline_with_pulldown(
     core: &str,
     base: Style,
-    inline_code_color: Color,
-    link_color: Color,
-    arrow_color: Option<Color>,
+    colors: InlineStyleColors,
     out: &mut Vec<Span<'static>>,
     ranges: &mut Vec<InlineCodeRange>,
 ) {
@@ -135,7 +155,7 @@ fn parse_core_inline_with_pulldown(
             return;
         }
         let mut tmp = Vec::new();
-        emit_text_with_arrows(pending, style, arrow_color, &mut tmp);
+        emit_text_with_arrows(pending, style, colors.arrow_fg, &mut tmp);
         for sp in tmp {
             push_tagged_span(spans, sp.content.as_ref(), sp.style, None);
         }
@@ -221,7 +241,7 @@ fn parse_core_inline_with_pulldown(
             }
             Event::Start(Tag::Link { dest_url, .. }) => {
                 flush_text(&mut pending_text, cur_style, &mut frames, &mut active_spans);
-                let link_style = cur_style.fg(link_color).add_modifier(Modifier::UNDERLINED);
+                let link_style = cur_style.fg(colors.link_fg).add_modifier(Modifier::UNDERLINED);
                 let outer_spans = std::mem::take(&mut active_spans);
                 frames.push(StyleFrame {
                     style: link_style,
@@ -253,7 +273,7 @@ fn parse_core_inline_with_pulldown(
                         if dest_empty || link_spans.is_empty() {
                             if let Some(raw) = wrapped.get(range_start..range_end) {
                                 let mut tmp = Vec::new();
-                                emit_text_with_arrows(raw, outer_style, arrow_color, &mut tmp);
+                                emit_text_with_arrows(raw, outer_style, colors.arrow_fg, &mut tmp);
                                 for sp in tmp {
                                     push_tagged_span(
                                         &mut outer_spans,
@@ -317,10 +337,14 @@ fn parse_core_inline_with_pulldown(
                     alt.push_str(code.as_ref());
                 } else {
                     next_code_id += 1;
+                    let mut code_style = cur_style.fg(colors.code_fg);
+                    if colors.code_bg != Color::Reset && cur_style.bg.is_none() {
+                        code_style = code_style.bg(colors.code_bg);
+                    }
                     push_tagged_span(
                         &mut active_spans,
                         code.as_ref(),
-                        cur_style.fg(inline_code_color),
+                        code_style,
                         Some(next_code_id),
                     );
                 }
@@ -681,7 +705,8 @@ mod tests {
         }));
         assert!(nested.iter().any(|s| {
             s.content == "code"
-                && s.style.fg == Some(Color::Yellow)
+                && s.style.fg == Some(Color::LightCyan)
+                && s.style.bg.is_none()
                 && s.style.add_modifier.contains(Modifier::UNDERLINED)
         }));
 
@@ -695,7 +720,7 @@ mod tests {
         assert_eq!(joined(&code), "Keep [a](b) literal and plain [array] too.");
         assert!(code
             .iter()
-            .any(|s| s.content == "[a](b)" && s.style.fg == Some(Color::Yellow)));
+            .any(|s| s.content == "[a](b)" && s.style.fg == Some(Color::LightCyan) && s.style.bg.is_none()));
 
         for raw in [
             "[empty]()",

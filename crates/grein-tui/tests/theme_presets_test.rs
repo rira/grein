@@ -434,13 +434,21 @@ fn color_caps_detection_and_render_256color_fallback() {
 fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
     let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
     assert_eq!(ansi.user_text, Color::Green);
-    assert_eq!(ansi.inline_code, Color::Yellow);
+    assert_eq!(ansi.inline_code, Color::LightCyan);
+    assert_eq!(ansi.inline_code_bg, Color::Reset);
     assert_eq!(ansi.code_comment, Color::DarkGray);
 
     let map = ansi.to_color_map("ansi");
-    assert_eq!(map.len(), 32, "expected 'name' + 31 color fields");
+    assert_eq!(map.len(), 33, "expected 'name' + 32 color fields");
     assert_eq!(map.get("user_text").map(String::as_str), Some("green"));
-    assert_eq!(map.get("inline_code").map(String::as_str), Some("yellow"));
+    assert_eq!(
+        map.get("inline_code").map(String::as_str),
+        Some("light_cyan")
+    );
+    assert_eq!(
+        map.get("inline_code_bg").map(String::as_str),
+        Some("reset")
+    );
     assert_eq!(
         map.get("code_comment").map(String::as_str),
         Some("dark_gray")
@@ -451,15 +459,64 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
     overrides.insert("inline_code".to_string(), "#ffaa00".to_string());
     overrides.insert("code_comment".to_string(), "#667788".to_string());
     let custom = ThemePalette::from_prefs(Some("tokyo-night"), &overrides);
+    let tokyo = ThemePalette::from_preset(ThemePreset::TokyoNight);
     assert_eq!(custom.user_text, Color::Rgb(0x11, 0xaa, 0x22));
     assert_eq!(custom.inline_code, Color::Rgb(0xff, 0xaa, 0x00));
+    assert_eq!(
+        custom.inline_code_bg, tokyo.inline_code_bg,
+        "legacy custom overrides lacking inline_code_bg must fall back to preset inline_code_bg"
+    );
     assert_eq!(custom.code_comment, Color::Rgb(0x66, 0x77, 0x88));
+
+    let mut bg_overrides = overrides.clone();
+    bg_overrides.insert("inline_code_bg".to_string(), "#1a2233".to_string());
+    let custom_bg = ThemePalette::from_prefs(Some("tokyo-night"), &bg_overrides);
+    assert_eq!(custom_bg.inline_code_bg, Color::Rgb(0x1a, 0x22, 0x33));
+    assert_eq!(
+        custom_bg
+            .to_color_map("tokyo-night")
+            .get("inline_code_bg")
+            .map(String::as_str),
+        Some("#1a2233")
+    );
 
     for &preset in ThemePreset::all() {
         let palette = ThemePalette::from_preset(preset);
         if preset == ThemePreset::Ansi {
+            assert_eq!(palette.inline_code, Color::LightCyan);
+            assert_eq!(palette.inline_code_bg, Color::Reset);
             continue;
         }
+        assert_ne!(
+            palette.inline_code_bg,
+            Color::Reset,
+            "Preset {preset:?} inline_code_bg must not be Reset"
+        );
+        assert_ne!(
+            palette.inline_code_bg, palette.bg,
+            "Preset {preset:?} inline_code_bg must differ from bg"
+        );
+        assert_ne!(
+            palette.inline_code_bg, palette.panel_bg,
+            "Preset {preset:?} inline_code_bg must differ from panel_bg"
+        );
+        assert_ne!(
+            palette.inline_code_bg, palette.selection_bg,
+            "Preset {preset:?} inline_code_bg must differ from selection_bg"
+        );
+        if let Color::Rgb(r, _g, b) = palette.inline_code {
+            assert!(
+                b > r,
+                "Preset {preset:?} inline_code RGB({r},{b}) must be cool blue/ice, not warm peach/yellow"
+            );
+        } else {
+            panic!("Expected RGB inline_code for {preset:?}");
+        }
+        let cr_chip = contrast_ratio(palette.inline_code, palette.inline_code_bg);
+        assert!(
+            cr_chip >= 3.5,
+            "Preset {preset:?} CR(inline_code, inline_code_bg) = {cr_chip:.2} < 3.5"
+        );
         for (name, color) in [
             ("user_text", palette.user_text),
             ("inline_code", palette.inline_code),
@@ -481,6 +538,7 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
         let adapted = palette.adapt_for_color_support(false);
         assert_ne!(adapted.user_text, adapted.panel_bg);
         assert_ne!(adapted.inline_code, adapted.panel_bg);
+        assert_ne!(adapted.inline_code, adapted.inline_code_bg);
         assert_ne!(adapted.code_comment, adapted.panel_bg);
     }
 }
@@ -493,7 +551,7 @@ fn table_border_table_header_and_heading_tokens_across_all_presets() {
     assert_eq!(ansi.heading, Color::Cyan);
 
     let map = ansi.to_color_map("ansi");
-    assert_eq!(map.len(), 32, "expected 'name' + 31 color fields");
+    assert_eq!(map.len(), 33, "expected 'name' + 32 color fields");
     assert_eq!(map.get("table_border").map(String::as_str), Some("dark_gray"));
     assert_eq!(map.get("table_header").map(String::as_str), Some("magenta"));
     assert_eq!(map.get("heading").map(String::as_str), Some("cyan"));

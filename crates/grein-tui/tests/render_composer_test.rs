@@ -56,6 +56,8 @@ fn test_render_app_styles_composer_markdown_preserving_raw_delimiters() {
             assert_eq!(buf[(start_x + 3, y)].fg, app.theme_palette.muted);
             found_backtick_muted = true;
             assert_eq!(buf[(start_x + 4, y)].fg, app.theme_palette.inline_code);
+            assert_eq!(buf[(start_x + 4, y)].bg, app.theme_palette.inline_code_bg);
+            assert_eq!(buf[(start_x + 3, y)].bg, app.theme_palette.panel_bg);
             found_code_fg = true;
             assert!(buf[(start_x + 12, y)].modifier.contains(Modifier::BOLD));
             found_bold = true;
