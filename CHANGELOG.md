@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-09
+
+### Added
+- **macOS Terminal.app & Legacy Keymap Parity (`grein-tui`, `grein-cli`):**
+  - Added multi-chord defaults for Command Palette (`Ctrl+Shift+P / Alt+P`) and Fuzzy Quick-Switcher (`Ctrl+Shift+O / Alt+O`), plus universal `Ctrl+G o` (`o` in both `MANAGE · GREIN` and `MANAGE · WORKTREES`) so switching works without CSI-u.
+  - Added `Tab` split-pane pinning alongside `Alt+Enter` and `Ctrl+U`/`Ctrl+D` (`pos == 0` / empty-query page jumps) + `Ctrl+E` cursor fallbacks across `QuickSwitcherModal` and `SessionPickerModal`.
+  - Configured `~$F700`–`~$F703` (`Alt+Shift+Arrows` -> `\x1b[1;4A/B/D/C`) in `grein terminal setup apple-terminal`.
+  - Added an extensible 4-layer `TerminalWireProfile` parity test suite (`terminal_keybind_parity_test.rs` & `terminal_setup_decoder_contract_test.rs`) verifying raw wire-byte decoding, capability reachability across 11 terminal profiles, mode/modal shadowing, and `grein terminal setup` <-> TUI decoder contracts.
+- **Runtime Mouse Capture Toggle & Active-Selection Copy Hint (`grein-core`, `grein-tui`):**
+  - Added live `:mouse` (`[on|off]`) command and persisted `Mouse capture` setting (`ui.mouse_capture`, default `true`) in `:settings` to switch seamlessly between pane-aware SGR mouse mode and native terminal selection (`Cmd+C`).
+  - Added explicit active-selection status-bar guidance (`Selection active · Ctrl+C copy · Esc clear` on macOS, `Ctrl+Shift+C / Ctrl+C copy` on Standard) while keeping clipboard-safe `copy_on_select` off by default.
+  - Added `Shift+Click/Drag` alongside `Alt+Click/Drag` to bypass child PTY mouse forwarding.
+
+### Changed
+- **Cool Blue/Ice Inline Code Chips (`theme`, `markdown`, `render/composer.rs`):**
+  - Added `inline_code_bg` (`THEME_COLOR_FIELDS` / Settings → Colors + `render_cache.rs` fingerprint) and replaced warm peach/amber `` `code` `` highlights across all 16 built-in themes with cool blue/ice chips (`#89ddff` on `#24283b` in Tokyo Night), while keeping untagged fenced code blocks foreground-only.
+- **Help Modal Polish (`render/help_modal.rs`):** Split Palette and Quick-Switcher rows (`help_max_scroll == 0` at `110×30`), displayed split-focus keys dynamically from the active keymap, and updated copy/mouse hints for macOS Terminal.app accuracy.
+
+### Fixed
+- **CSI-u / `modifyOtherKeys` Shifted Uppercase Inference (`terminal_decoder/parser.rs`):** Preserved `KeyModifiers::SHIFT` when terminals emit uppercase ASCII codepoints with `CONTROL` (e.g. `\x1b[79;5u`, `\x1b[27;5;79~`) without CapsLock, preventing silent collapse to `Ctrl+O`/`Ctrl+P`.
+- **Non-US macOS Keyboard Safety (`grein-cli` `apple_terminal.rs`):** Stopped unconditionally forcing `useOptionAsMetaKey = true` during `apple-terminal` setup so Nordic/European Option-composed characters (`@ [ ] { } \ | ~`) remain intact.
+- **Deferred Terminal Focus & OSC 52 Capability Gating (`grein-tui`):** Deferred single-pane Terminal focus on mouse press until non-drag release (`!drag_moved`) and gated `Osc52Backend` writes on `capabilities.osc52_clipboard` so Apple Terminal stops emitting false `"via osc52"` copy notices.
+
 ## [0.13.1] - 2026-12-08
 
 ### Added
