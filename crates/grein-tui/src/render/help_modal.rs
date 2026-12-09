@@ -76,6 +76,31 @@ fn format_tree_keys(km: &Keymap) -> Option<String> {
     join_bound_chords(km, &tree_actions, "/")
 }
 
+fn format_split_focus_keys(km: &Keymap) -> String {
+    let dir_actions = [
+        BindableAction::FocusPaneLeft,
+        BindableAction::FocusPaneRight,
+        BindableAction::FocusPaneUp,
+        BindableAction::FocusPaneDown,
+    ];
+    let dir_part = if dir_actions.iter().all(|&a| km.is_default_chords(a)) {
+        Some("Alt+Shift+Arrows".to_string())
+    } else {
+        join_bound_chords(km, &dir_actions, "/")
+    };
+    let cycle_part = join_bound_chords(
+        km,
+        &[BindableAction::FocusNextPane, BindableAction::FocusPrevPane],
+        " / ",
+    );
+    match (dir_part, cycle_part) {
+        (Some(d), Some(c)) => format!("{d}, {c}"),
+        (Some(d), None) => d,
+        (None, Some(c)) => c,
+        (None, None) => "unbound".to_string(),
+    }
+}
+
 fn format_completion_keys(km: &Keymap) -> String {
     let compact = |a: BindableAction| -> Option<String> {
         (!km.chords_for(a).is_empty()).then(|| {
@@ -120,7 +145,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
     } else {
         km.display_for(BindableAction::CommandPalette)
     };
-    let switcher_desc = format!("Palette ({manage_first} :) / :switch");
+    let palette_desc = format!("Command palette ({manage_first} :)");
     let zoom_key = if km.chords_for(BindableAction::ToggleZoom).is_empty() {
         format!("{manage_first} z")
     } else {
@@ -154,6 +179,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         (None, None) => format!("{manage_first} Ctrl+P/N, [/]"),
     };
     let toggle_cards_key = km.display_for(BindableAction::ToggleCards);
+    let split_focus_key = format_split_focus_keys(km);
     let ac_label = format_completion_keys(km);
     let manage_scroll_desc = match scroll_slash {
         Some(ref s) => format!("Full/half-page preview; {s}"),
@@ -180,9 +206,15 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: format!("{palette_key} / {quick_switch_key}"),
-            description: switcher_desc,
-            keywords: "command palette actions commands ctrl+shift+p quick switcher fuzzy switch jump thread shell ctrl+shift+o",
+            keys: palette_key,
+            description: palette_desc,
+            keywords: "command palette actions commands ctrl+shift+p alt+p",
+        },
+        HelpEntry {
+            section: WRITE_SEC,
+            keys: quick_switch_key,
+            description: "Quick-switcher (:switch, Tab pin)".to_string(),
+            keywords: "quick switcher fuzzy switch jump thread shell ctrl+shift+o alt+o tab pin",
         },
         HelpEntry {
             section: WRITE_SEC,
@@ -222,15 +254,15 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: "Alt+Shift+Arrows".to_string(),
+            keys: split_focus_key,
             description: "Directional split pane focus (w cycles)".to_string(),
             keywords: "split pane focus directional alt+shift arrows up down left right navigate cycle",
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: "Ctrl+Shift+C / Cmd+C / Ctrl+C".to_string(),
-            description: "Copy selection (or right-click)".to_string(),
-            keywords: "copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c",
+            keys: "Ctrl+Shift+C/Ctrl+C, Fn+drag".to_string(),
+            description: "Copy sel (right-click, Cmd+C :mouse off/drag)".to_string(),
+            keywords: "copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c fn+drag :mouse off",
         },
         HelpEntry {
             section: MANAGE_SEC,
@@ -252,7 +284,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: MANAGE_SEC,
-            keys: "Ctrl+F/B, Ctrl+U/D, PgUp/PgDn".to_string(),
+            keys: "Ctrl+F/B, Ctrl+U/D, PgUp/Dn".to_string(),
             description: manage_scroll_desc,
             keywords: "scroll preview half full page pgup pgdn",
         },
@@ -264,32 +296,26 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: MANAGE_SEC,
-            keys: "s, p, w, :, /, ?, z, q".to_string(),
-            description: "Shell, pin, pane, cmd, /, ?, zoom, quit".to_string(),
-            keywords: "shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quit",
+            keys: "s, p, w, :, /, ?, z, q, o".to_string(),
+            description: "Shell, pin, pane, cmd, /, ?, zoom, quit, switch".to_string(),
+            keywords: "shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quit quick switcher",
         },
         HelpEntry {
             section: WT_SEC,
-            keys: "Enter, n, s, r, d".to_string(),
-            description: "Attach, new agent, shell, refresh, delete".to_string(),
-            keywords: "worktree attach new agent shell branch cwd refresh delete",
-        },
-        HelpEntry {
-            section: WT_SEC,
-            keys: "h/l/Space, H/L, p/:/ /".to_string(),
-            description: "Fold/expand repo(s), palette, filter".to_string(),
-            keywords: "worktree fold collapse expand repo palette command filter search",
+            keys: "Enter, n, s, r, d, p/:/ /".to_string(),
+            description: "Attach/new/shell/refresh/del; palette/filter".to_string(),
+            keywords: "worktree attach new agent shell branch cwd refresh delete fold collapse expand repo palette command filter search",
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:theme /:sidebar /:bind /:keymap".to_string(),
-            description: "Theme, Footer/Header boxes, --sandbox".to_string(),
-            keywords: "theme color colors settings footer header checkbox checkboxes palette dark light swatch sidebar width dynamic fixed overflow keymap preset macos standard bind unbind keybind sandbox",
+            keys: "/:theme /:sidebar /:bind".to_string(),
+            description: "/:keymap /:mouse /:reload Footer/Header --sandbox".to_string(),
+            keywords: "theme color colors settings footer header checkbox checkboxes palette dark light swatch sidebar width dynamic fixed overflow keymap preset macos standard bind unbind keybind mouse capture reload server sandbox",
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:agent /:model /:mode /:effort".to_string(),
-            description: "Switch/spawn agent, model, mode, effort".to_string(),
+            keys: "/:agent /:model /:mode".to_string(),
+            description: "/:effort · Switch/spawn agent, model, mode, effort".to_string(),
             keywords: "agent provider model mode thinking effort reasoning config",
         },
         HelpEntry {
@@ -300,9 +326,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:<cmd> /:clear(/clear) /:copy /:reload".to_string(),
-            description: "/:usage /:commands /:pin /:zoom /:quit".to_string(),
-            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands reload server switch jump go pin unpin unpin-all split zoom hide show quit exit",
+            keys: "/:<cmd> /:clear(/clear)".to_string(),
+            description: "/:copy /:usage /:commands /:pin /:zoom /:quit".to_string(),
+            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands switch jump go pin unpin unpin-all split zoom hide show quit exit",
         },
     ]
 }
