@@ -290,6 +290,7 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     let fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
     let mut basic_profile = Dictionary::new();
     basic_profile.insert("Font".to_string(), Value::Data(vec![0xde, 0xad, 0xbe, 0xef]));
+    basic_profile.insert("useOptionAsMetaKey".to_string(), Value::Boolean(false));
     let mut window_settings = Dictionary::new();
     window_settings.insert("Basic".to_string(), Value::Dictionary(basic_profile));
     let mut root = Dictionary::new();
@@ -343,11 +344,15 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     let snippet = fs
         .read_file("/Users/alice/.config/grein/apple-terminal/grein.terminal")
         .expect("grein.terminal");
-    assert!(snippet.contains("useOptionAsMetaKey"));
+    assert!(!snippet.contains("useOptionAsMetaKey"));
     assert!(snippet.contains("$F700"));
     assert!(snippet.contains("\\033[1;2A"));
     assert!(snippet.contains("$F703"));
     assert!(snippet.contains("\\033[1;2C"));
+    assert!(snippet.contains("~$F700"));
+    assert!(snippet.contains("\\033[1;4A"));
+    assert!(snippet.contains("~$F703"));
+    assert!(snippet.contains("\\033[1;4C"));
 
     let patched_bytes = fs
         .read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
@@ -363,7 +368,8 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
         .expect("Basic profile");
     assert_eq!(
         basic.get("useOptionAsMetaKey").and_then(Value::as_boolean),
-        Some(true)
+        Some(false),
+        "must preserve user's existing useOptionAsMetaKey=false for non-US layouts"
     );
     assert_eq!(
         basic.get("Font").and_then(Value::as_data),
@@ -388,6 +394,22 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     assert_eq!(
         keymap.get("$F703").and_then(Value::as_string),
         Some("\x1b[1;2C")
+    );
+    assert_eq!(
+        keymap.get("~$F700").and_then(Value::as_string),
+        Some("\x1b[1;4A")
+    );
+    assert_eq!(
+        keymap.get("~$F701").and_then(Value::as_string),
+        Some("\x1b[1;4B")
+    );
+    assert_eq!(
+        keymap.get("~$F702").and_then(Value::as_string),
+        Some("\x1b[1;4D")
+    );
+    assert_eq!(
+        keymap.get("~$F703").and_then(Value::as_string),
+        Some("\x1b[1;4C")
     );
 
     let cmds = fs.recorded_commands();
@@ -425,6 +447,7 @@ fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blob
     pro.insert("BackgroundColor".to_string(), Value::Data(color_pro.clone()));
     pro.insert("CursorType".to_string(), Value::Integer(1.into()));
     pro.insert("keyMapBoundKeys".to_string(), Value::Dictionary(pro_keymap));
+    pro.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
 
     let mut homebrew = Dictionary::new();
     homebrew.insert("Font".to_string(), Value::Data(font_homebrew.clone()));
@@ -488,10 +511,6 @@ fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blob
             .get(profile_name)
             .and_then(Value::as_dictionary)
             .expect(profile_name);
-        assert_eq!(
-            profile.get("useOptionAsMetaKey").and_then(Value::as_boolean),
-            Some(true)
-        );
         let keymap = profile
             .get("keyMapBoundKeys")
             .and_then(Value::as_dictionary)
@@ -501,6 +520,10 @@ fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blob
             ("$F701", "\x1b[1;2B"),
             ("$F702", "\x1b[1;2D"),
             ("$F703", "\x1b[1;2C"),
+            ("~$F700", "\x1b[1;4A"),
+            ("~$F701", "\x1b[1;4B"),
+            ("~$F702", "\x1b[1;4D"),
+            ("~$F703", "\x1b[1;4C"),
         ] {
             let val = keymap.get(key).and_then(Value::as_string).expect(key);
             assert_eq!(val, expected);
@@ -511,6 +534,10 @@ fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blob
     }
 
     let pro_after = ws.get("Pro").and_then(Value::as_dictionary).expect("Pro");
+    assert_eq!(
+        pro_after.get("useOptionAsMetaKey").and_then(Value::as_boolean),
+        Some(true)
+    );
     assert_eq!(
         pro_after.get("Font").and_then(Value::as_data),
         Some(font_pro.as_slice())
@@ -532,6 +559,7 @@ fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blob
         .get("Homebrew")
         .and_then(Value::as_dictionary)
         .expect("Homebrew");
+    assert_eq!(homebrew_after.get("useOptionAsMetaKey"), None);
     assert_eq!(
         homebrew_after.get("Font").and_then(Value::as_data),
         Some(font_homebrew.as_slice())
@@ -545,10 +573,7 @@ fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blob
         basic_after.get("CursorBlink").and_then(Value::as_boolean),
         Some(true)
     );
-    assert_eq!(
-        basic_after.get("useOptionAsMetaKey").and_then(Value::as_boolean),
-        Some(true)
-    );
+    assert_eq!(basic_after.get("useOptionAsMetaKey"), None);
     let basic_keymap = basic_after
         .get("keyMapBoundKeys")
         .and_then(Value::as_dictionary)
@@ -665,6 +690,10 @@ fn test_apple_terminal_revert_without_backup_surgically_removes_grein_keys() {
     keymap.insert("$F701".to_string(), Value::String("\x1b[1;2B".to_string()));
     keymap.insert("$F702".to_string(), Value::String("\x1b[1;2D".to_string()));
     keymap.insert("$F703".to_string(), Value::String("\x1b[1;2C".to_string()));
+    keymap.insert("~$F700".to_string(), Value::String("\x1b[1;4A".to_string()));
+    keymap.insert("~$F701".to_string(), Value::String("\x1b[1;4B".to_string()));
+    keymap.insert("~$F702".to_string(), Value::String("\x1b[1;4D".to_string()));
+    keymap.insert("~$F703".to_string(), Value::String("\x1b[1;4C".to_string()));
     keymap.insert("$F704".to_string(), Value::String("keep-me".to_string()));
 
     let mut pro = Dictionary::new();
@@ -719,6 +748,10 @@ fn test_apple_terminal_revert_without_backup_surgically_removes_grein_keys() {
     assert!(keymap_after.get("$F701").is_none());
     assert!(keymap_after.get("$F702").is_none());
     assert!(keymap_after.get("$F703").is_none());
+    assert!(keymap_after.get("~$F700").is_none());
+    assert!(keymap_after.get("~$F701").is_none());
+    assert!(keymap_after.get("~$F702").is_none());
+    assert!(keymap_after.get("~$F703").is_none());
     assert_eq!(
         keymap_after.get("$F704").and_then(Value::as_string),
         Some("keep-me")
@@ -735,8 +768,11 @@ fn test_apple_terminal_multi_profile_partial_detection_and_patching() {
     basic_keymap.insert("$F701".to_string(), Value::String("\x1b[1;2B".to_string()));
     basic_keymap.insert("$F702".to_string(), Value::String("\x1b[1;2D".to_string()));
     basic_keymap.insert("$F703".to_string(), Value::String("\x1b[1;2C".to_string()));
+    basic_keymap.insert("~$F700".to_string(), Value::String("\x1b[1;4A".to_string()));
+    basic_keymap.insert("~$F701".to_string(), Value::String("\x1b[1;4B".to_string()));
+    basic_keymap.insert("~$F702".to_string(), Value::String("\x1b[1;4D".to_string()));
+    basic_keymap.insert("~$F703".to_string(), Value::String("\x1b[1;4C".to_string()));
     let mut basic = Dictionary::new();
-    basic.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
     basic.insert("keyMapBoundKeys".to_string(), Value::Dictionary(basic_keymap));
 
     let mut pro = Dictionary::new();
@@ -799,10 +835,7 @@ fn test_apple_terminal_multi_profile_partial_detection_and_patching() {
         pro_after.get("Font").and_then(Value::as_data),
         Some([0x01, 0x02].as_slice())
     );
-    assert_eq!(
-        pro_after.get("useOptionAsMetaKey").and_then(Value::as_boolean),
-        Some(true)
-    );
+    assert_eq!(pro_after.get("useOptionAsMetaKey"), None);
     let pro_keymap = pro_after
         .get("keyMapBoundKeys")
         .and_then(Value::as_dictionary)
@@ -814,6 +847,14 @@ fn test_apple_terminal_multi_profile_partial_detection_and_patching() {
     assert_eq!(
         pro_keymap.get("$F703").and_then(Value::as_string),
         Some("\x1b[1;2C")
+    );
+    assert_eq!(
+        pro_keymap.get("~$F700").and_then(Value::as_string),
+        Some("\x1b[1;4A")
+    );
+    assert_eq!(
+        pro_keymap.get("~$F703").and_then(Value::as_string),
+        Some("\x1b[1;4C")
     );
 
     let second = host.apply("apple-terminal", &env).expect("second apply");
@@ -866,12 +907,15 @@ fn test_apple_terminal_cleans_stale_bare_grein_keys_and_preserves_custom_bare_ke
     basic_keymap.insert("$F701".to_string(), Value::String("\x1b[1;2B".to_string()));
     basic_keymap.insert("$F702".to_string(), Value::String("\x1b[1;2D".to_string()));
     basic_keymap.insert("$F703".to_string(), Value::String("\x1b[1;2C".to_string()));
+    basic_keymap.insert("~$F700".to_string(), Value::String("\x1b[1;4A".to_string()));
+    basic_keymap.insert("~$F701".to_string(), Value::String("\x1b[1;4B".to_string()));
+    basic_keymap.insert("~$F702".to_string(), Value::String("\x1b[1;4D".to_string()));
+    basic_keymap.insert("~$F703".to_string(), Value::String("\x1b[1;4C".to_string()));
     basic_keymap.insert("F700".to_string(), Value::String("\\033[1;2A".to_string()));
     basic_keymap.insert("F701".to_string(), Value::String("\\033[1;2B".to_string()));
     basic_keymap.insert("F702".to_string(), Value::String("\\033[1;2D".to_string()));
     basic_keymap.insert("F703".to_string(), Value::String("\\033[1;2C".to_string()));
     let mut basic = Dictionary::new();
-    basic.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
     basic.insert("keyMapBoundKeys".to_string(), Value::Dictionary(basic_keymap));
 
     let mut pro_keymap = Dictionary::new();

@@ -409,7 +409,7 @@ pub(super) fn render_quick_switcher_modal(
 
     if footer_rows == 1 {
         let footer = truncate_single_line(
-            " Enter switch · Alt+Enter pin · Esc close ",
+            " Enter switch · Tab / Alt+↵ pin · Esc close ",
             inner.width as usize,
         );
         f.render_widget(

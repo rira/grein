@@ -411,7 +411,7 @@ fn esc_navigation_rebind_and_modal_rendering_badges_work_cleanly() {
         "{screen}"
     );
     assert!(
-        screen.contains("Enter switch · Alt+Enter pin · Esc close"),
+        screen.contains("Enter switch · Tab / Alt+↵ pin · Esc close"),
         "{screen}"
     );
     assert!(screen.contains("✦"), "{screen}");
@@ -510,4 +510,133 @@ fn cursor_editing_paging_and_workspace_matching_work_cleanly() {
     assert!(app.handle_key_event(key(KeyCode::End)));
     assert!(app.handle_key_event(key(KeyCode::Backspace)));
     assert_eq!(app.quick_switcher.as_ref().unwrap().query, "cme/we");
+}
+
+#[test]
+fn alt_o_and_ctrl_g_o_open_quick_switcher_across_views_without_breaking_inline_inputs() {
+    use grein_tui::app::SidebarView;
+    use grein_tui::engine_port::WorktreeEntry;
+
+    let mut app = build_switcher_test_app();
+    app.worktrees = vec![WorktreeEntry {
+        path: "/repos/acme-api".to_string(),
+        repo_root: "/repos/acme-api".to_string(),
+        repo_name: "acme-api".to_string(),
+        branch: Some("feat/auth".to_string()),
+        head_short: Some("abc1234".to_string()),
+        is_primary: true,
+        is_detached: false,
+        is_grein_managed: false,
+        dirty_count: 0,
+        added_lines: 0,
+        deleted_lines: 0,
+        attached_thread_ids: vec!["a1".to_string()],
+    }];
+
+    let alt_o = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::ALT);
+
+    // 1. Alt+O works in WRITE Composer, WRITE Terminal (without leaking to PTY), and MANAGE
+    app.set_focus(FocusedPane::Composer);
+    assert!(app.handle_key_event(alt_o));
+    assert_eq!(app.top_modal(), Some(ActiveModal::QuickSwitcher));
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+
+    app.switch_thread("t1");
+    app.set_focus(FocusedPane::Terminal);
+    app.pending_actions.clear();
+    assert!(app.handle_key_event(alt_o));
+    assert_eq!(app.top_modal(), Some(ActiveModal::QuickSwitcher));
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::PtyWrite { .. })));
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+
+    app.set_focus(FocusedPane::Tree);
+    assert!(app.handle_key_event(alt_o));
+    assert_eq!(app.top_modal(), Some(ActiveModal::QuickSwitcher));
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+
+    // 2. Ctrl+G -> o opens QuickSwitcher in both Grein and Worktrees views
+    app.switch_thread("a1");
+    app.set_focus(FocusedPane::Composer);
+    assert!(app.handle_key_event(ctrl('g')));
+    assert_eq!(app.focused_pane(), FocusedPane::Tree);
+    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert!(app.handle_key_event(key(KeyCode::Char('o'))));
+    assert_eq!(app.top_modal(), Some(ActiveModal::QuickSwitcher));
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+
+    app.set_focus(FocusedPane::Tree);
+    assert!(app.handle_key_event(key(KeyCode::Tab)));
+    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert!(app.handle_key_event(key(KeyCode::Char('o'))));
+    assert_eq!(app.top_modal(), Some(ActiveModal::QuickSwitcher));
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+
+    // 3. Inline rename, worktree filter, and transcript search still receive literal 'o'
+    app.set_focus(FocusedPane::Tree);
+    assert!(app.handle_key_event(key(KeyCode::Char('/'))));
+    assert!(app.worktree_filter_active);
+    assert!(app.handle_key_event(key(KeyCode::Char('o'))));
+    assert_eq!(app.top_modal(), None);
+    assert_eq!(app.worktree_filter_query, "o");
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+
+    assert!(app.handle_key_event(key(KeyCode::Tab)));
+    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert!(app.handle_key_event(key(KeyCode::Char('/'))));
+    assert!(app.transcript_search.editing);
+    assert!(app.handle_key_event(key(KeyCode::Char('o'))));
+    assert_eq!(app.top_modal(), None);
+    assert_eq!(app.transcript_search.query, "o");
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+
+    assert!(app.handle_key_event(key(KeyCode::Char('r'))));
+    assert!(app.rename_prompt.is_some());
+    assert!(app.handle_key_event(key(KeyCode::Char('o'))));
+    assert_eq!(app.top_modal(), None);
+    assert!(app.rename_prompt.as_ref().unwrap().buffer.ends_with('o'));
+    assert!(app.handle_key_event(key(KeyCode::Esc)));
+}
+
+#[test]
+fn tab_pins_unpins_and_ctrl_d_ctrl_u_page_without_breaking_ctrl_u_clear() {
+    let mut app = build_switcher_test_app();
+    for i in 0..10 {
+        app.threads.push(grein_tui::app::ThreadItem {
+            id: format!("extra-{i}"),
+            title: format!("Extra Thread {i:02}"),
+            custom_name: None,
+            anchors: Vec::new(),
+        });
+    }
+
+    // Tab pins unpinned thread and unpins pinned thread
+    app.open_quick_switcher_with_query("cache");
+    assert!(app.handle_key_event(key(KeyCode::Tab)));
+    assert_eq!(app.top_modal(), Some(ActiveModal::PinSlotPicker));
+    assert_eq!(
+        app.pin_slot_picker.as_ref().unwrap().target_thread_id,
+        "a2"
+    );
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
+    assert!(app.split.is_pinned("a2"));
+
+    app.open_quick_switcher_with_query("cache");
+    assert!(app.handle_key_event(key(KeyCode::Tab)));
+    assert_eq!(app.top_modal(), None);
+    assert!(!app.split.is_pinned("a2"));
+
+    // Ctrl+D pages down; Ctrl+U pages up when cursor is at 0, and clears query when pos > 0
+    app.open_quick_switcher();
+    assert!(app.handle_key_event(ctrl('d')));
+    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 10);
+    assert!(app.handle_key_event(ctrl('u')));
+    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 0);
+
+    type_str(&mut app, "ops");
+    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "ops");
+    assert!(app.handle_key_event(ctrl('u')));
+    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "");
 }

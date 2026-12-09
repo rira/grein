@@ -161,10 +161,13 @@ fn alt_globals_and_alt_digits_no_longer_intercept_by_default() {
     }
     assert_eq!(
         km.chords_for(BindableAction::CommandPalette),
-        &[KeyChord::new(
-            KeyCode::Char('p'),
-            KeyModifiers::CONTROL | KeyModifiers::SHIFT
-        )]
+        &[
+            KeyChord::new(
+                KeyCode::Char('p'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT
+            ),
+            KeyChord::new(KeyCode::Char('p'), KeyModifiers::ALT),
+        ]
     );
     assert!(!KeymapPreset::Standard.status_notice().contains("Alt+"));
 
@@ -236,7 +239,7 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
     app.status_notice = None;
     app.last_copied_text = None;
 
-    // Retired MANAGE keys in Grein view: A, c, m, n (no active search), S, o, y, P
+    // Retired MANAGE keys in Grein view: A, c, m, n (no active search), S, y, P
     for ev in [
         shift_char('A'),
         shift_char('P'),
@@ -244,7 +247,6 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
         key(KeyCode::Char('m')),
         key(KeyCode::Char('n')),
         shift_char('S'),
-        key(KeyCode::Char('o')),
         key(KeyCode::Char('y')),
     ] {
         assert!(app.handle_key_event(ev));

@@ -1250,7 +1250,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
         tiny_top.contains("Esc/q/? Close"),
         "Footer must remain pinned on tiny terminal:\n{tiny_top}"
     );
-    for _ in 0..18 {
+    for _ in 0..22 {
         tree_app.handle_key_event(key(KeyCode::Char('j')));
     }
     assert!(tree_app.help_scroll_offset > 0);

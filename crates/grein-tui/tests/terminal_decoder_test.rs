@@ -511,3 +511,47 @@ fn decodes_raw_lf_0x0a_as_ctrl_j_and_cr_0x0d_as_enter() {
         KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)
     );
 }
+
+#[test]
+fn decodes_ctrl_shifted_uppercase_ascii_and_alt_switcher_sequences() {
+    let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+
+    for (seq, expected_ch) in [
+        (b"\x1b[79;5u".as_slice(), 'O'),
+        (b"\x1b[80;5u".as_slice(), 'P'),
+        (b"\x1b[27;5;79~".as_slice(), 'O'),
+        (b"\x1b[27;5;80~".as_slice(), 'P'),
+        (b"\x1b[111;6u".as_slice(), 'O'),
+        (b"\x1b[112;6u".as_slice(), 'P'),
+    ] {
+        assert_eq!(
+            decode_one_key(seq),
+            KeyEvent::new(KeyCode::Char(expected_ch), ctrl_shift),
+            "failed for {seq:?}"
+        );
+    }
+
+    for (seq, expected_ch) in [
+        (b"\x1bo".as_slice(), 'o'),
+        (b"\x1bp".as_slice(), 'p'),
+        (b"\x1b[111;3u".as_slice(), 'o'),
+        (b"\x1b[112;3u".as_slice(), 'p'),
+    ] {
+        assert_eq!(
+            decode_one_key(seq),
+            KeyEvent::new(KeyCode::Char(expected_ch), KeyModifiers::ALT),
+            "failed for {seq:?}"
+        );
+    }
+
+    // CapsLock active (bit 64 -> raw mod 69 = 1 + 4(Ctrl) + 64(CapsLock)) must NOT infer Shift
+    let caps_kitty = decode_one_key(b"\x1b[79;69u");
+    assert_eq!(caps_kitty.code, KeyCode::Char('O'));
+    assert_eq!(caps_kitty.modifiers, KeyModifiers::CONTROL);
+    assert_eq!(caps_kitty.state, KeyEventState::CAPS_LOCK);
+
+    let caps_mok = decode_one_key(b"\x1b[27;69;79~");
+    assert_eq!(caps_mok.code, KeyCode::Char('O'));
+    assert_eq!(caps_mok.modifiers, KeyModifiers::CONTROL);
+    assert_eq!(caps_mok.state, KeyEventState::CAPS_LOCK);
+}

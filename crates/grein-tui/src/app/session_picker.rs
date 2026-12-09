@@ -335,7 +335,7 @@ impl App {
                     modal.selected_idx = modal.selected_idx.saturating_sub(10);
                 }
             }
-            (KeyCode::PageDown, false, false) => {
+            (KeyCode::PageDown, false, false) | (KeyCode::Char('d' | 'D'), true, false) => {
                 if len > 0 {
                     modal.selected_idx = (modal.selected_idx + 10).min(len - 1);
                 }
@@ -363,7 +363,7 @@ impl App {
             (KeyCode::Home, false, false) => {
                 modal.cursor = 0;
             }
-            (KeyCode::End, false, false) => {
+            (KeyCode::End, false, false) | (KeyCode::Char('e' | 'E'), true, false) => {
                 modal.cursor = modal.query.len();
             }
             (KeyCode::Left, false, false) if !shift && pos > 0 => {
@@ -377,11 +377,15 @@ impl App {
                 }
             }
             (KeyCode::Char('u' | 'U'), true, false) => {
-                modal.query.drain(..pos);
-                modal.cursor = 0;
-                modal.selected_idx = 0;
-                modal.scroll_offset = 0;
-                modal.clamp_selection();
+                if pos > 0 {
+                    modal.query.drain(..pos);
+                    modal.cursor = 0;
+                    modal.selected_idx = 0;
+                    modal.scroll_offset = 0;
+                    modal.clamp_selection();
+                } else if len > 0 {
+                    modal.selected_idx = modal.selected_idx.saturating_sub(10);
+                }
             }
             (KeyCode::Char('w' | 'W'), true, false) => {
                 let start = prev_word_boundary(&modal.query, pos);
@@ -416,5 +420,61 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_session_app(count: usize) -> App {
+        let mut app = App::new();
+        let tid = app.active_thread_id.clone();
+        app.open_session_picker("", false);
+        let sessions = (0..count)
+            .map(|i| AgentSessionSummary {
+                session_id: format!("sess-{i:02}"),
+                cwd: None,
+                title: Some(format!("Session {i:02}")),
+                updated_at: None,
+            })
+            .collect();
+        app.apply_agent_sessions_listed(
+            &tid,
+            AgentSessionListResult {
+                supported: true,
+                provider_id: Some("claude".to_string()),
+                sessions,
+            },
+        );
+        app
+    }
+
+    #[test]
+    fn ctrl_d_ctrl_u_paging_and_ctrl_e_cursor_end_work_cleanly() {
+        let mut app = make_session_app(15);
+
+        app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 10);
+        app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 14);
+        app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 4);
+        app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 0);
+
+        for ch in ['s', 'e', 's'] {
+            app.handle_key_session_picker(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert_eq!(app.session_picker.as_ref().unwrap().cursor, 3);
+        app.handle_key_session_picker(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        assert_eq!(app.session_picker.as_ref().unwrap().cursor, 0);
+        app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+        assert_eq!(app.session_picker.as_ref().unwrap().cursor, 3);
+
+        // Non-empty query with cursor > 0 clears query before cursor on Ctrl+U
+        app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.session_picker.as_ref().unwrap().query, "");
+        assert_eq!(app.session_picker.as_ref().unwrap().cursor, 0);
     }
 }

@@ -29,8 +29,6 @@ const GREIN_TERMINAL_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 	<string>Grein</string>
 	<key>type</key>
 	<string>Window Settings</string>
-	<key>useOptionAsMetaKey</key>
-	<true/>
 	<key>keyMapBoundKeys</key>
 	<dict>
 		<key>$F700</key>
@@ -41,17 +39,29 @@ const GREIN_TERMINAL_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 		<string>\033[1;2D</string>
 		<key>$F703</key>
 		<string>\033[1;2C</string>
+		<key>~$F700</key>
+		<string>\033[1;4A</string>
+		<key>~$F701</key>
+		<string>\033[1;4B</string>
+		<key>~$F702</key>
+		<string>\033[1;4D</string>
+		<key>~$F703</key>
+		<string>\033[1;4C</string>
 	</dict>
 </dict>
 </plist>
 "#;
 
-// Binary plist Shift+Arrow bindings require real raw 0x1B ESC bytes.
-const KEY_BINDINGS: [(&str, &str); 4] = [
+// Binary plist Shift+Arrow and Alt+Shift+Arrow bindings require real raw 0x1B ESC bytes.
+const KEY_BINDINGS: [(&str, &str); 8] = [
     ("$F700", "\x1b[1;2A"),
     ("$F701", "\x1b[1;2B"),
     ("$F702", "\x1b[1;2D"),
     ("$F703", "\x1b[1;2C"),
+    ("~$F700", "\x1b[1;4A"),
+    ("~$F701", "\x1b[1;4B"),
+    ("~$F702", "\x1b[1;4D"),
+    ("~$F703", "\x1b[1;4C"),
 ];
 
 fn snippet_path(fs: &dyn ConfigFsPort) -> Result<PathBuf, TerminalSetupError> {
@@ -204,14 +214,6 @@ fn profile_is_configured(root: &Dictionary, profile: &str) -> bool {
         return false;
     };
 
-    if profile_dict
-        .get("useOptionAsMetaKey")
-        .and_then(Value::as_boolean)
-        != Some(true)
-    {
-        return false;
-    }
-
     let Some(keymap) = profile_dict
         .get("keyMapBoundKeys")
         .and_then(Value::as_dictionary)
@@ -305,15 +307,6 @@ fn patch_plist(
 
     for profile in profiles {
         let profile_dict = ensure_child_dict(window_settings, profile, path, &mut changed)?;
-
-        if profile_dict
-            .get("useOptionAsMetaKey")
-            .and_then(Value::as_boolean)
-            != Some(true)
-        {
-            profile_dict.insert("useOptionAsMetaKey".to_string(), Value::Boolean(true));
-            changed = true;
-        }
 
         let keymap = ensure_child_dict(profile_dict, "keyMapBoundKeys", path, &mut changed)?;
         if remove_stale_bare_keys(keymap) {
@@ -506,10 +499,10 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
                 path: plist,
                 action: ChangeAction::Command,
                 summary: format!(
-                    "Bind Shift+Arrows ($F700-$F703 -> ESC[1;2A..D) and enable useOptionAsMetaKey for Terminal.app profile(s): {profiles_label}"
+                    "Bind Shift+Arrows ($F700-$F703 -> ESC[1;2A..D) and Alt+Shift+Arrows (~$F700-~$F703 -> ESC[1;4A..D) for Terminal.app profile(s): {profiles_label}"
                 ),
                 snippet: format!(
-                    "profiles=[{profiles_label}]; useOptionAsMetaKey=true; $F700=\\x1b[1;2A; $F701=\\x1b[1;2B; $F702=\\x1b[1;2D; $F703=\\x1b[1;2C"
+                    "profiles=[{profiles_label}]; $F700=\\x1b[1;2A; $F701=\\x1b[1;2B; $F702=\\x1b[1;2D; $F703=\\x1b[1;2C; ~$F700=\\x1b[1;4A; ~$F701=\\x1b[1;4B; ~$F702=\\x1b[1;4D; ~$F703=\\x1b[1;4C"
                 ),
             });
         }

@@ -127,3 +127,75 @@ fn shifted_punctuation_matches_unmodified_punctuation_binding() {
         Some(BindableAction::Help)
     );
 }
+
+#[test]
+fn palette_and_quick_switch_multi_chord_defaults_bind_and_unbind_cleanly() {
+    let mut km = Keymap::default();
+
+    let expected_palette = vec![
+        KeyChord::new(
+            KeyCode::Char('p'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ),
+        KeyChord::new(KeyCode::Char('p'), KeyModifiers::ALT),
+    ];
+    let expected_quick_switch = vec![
+        KeyChord::new(
+            KeyCode::Char('o'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ),
+        KeyChord::new(KeyCode::Char('o'), KeyModifiers::ALT),
+    ];
+
+    assert_eq!(BindableAction::CommandPalette.default_chords(), expected_palette);
+    assert_eq!(BindableAction::QuickSwitch.default_chords(), expected_quick_switch);
+    assert_eq!(km.chords_for(BindableAction::CommandPalette), expected_palette.as_slice());
+    assert_eq!(km.chords_for(BindableAction::QuickSwitch), expected_quick_switch.as_slice());
+
+    assert_eq!(
+        km.match_write_key(KeyEvent::new(
+            KeyCode::Char('P'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        )),
+        Some(BindableAction::CommandPalette)
+    );
+    assert_eq!(
+        km.match_write_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT)),
+        Some(BindableAction::CommandPalette)
+    );
+    assert_eq!(
+        km.match_write_key(KeyEvent::new(
+            KeyCode::Char('O'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        )),
+        Some(BindableAction::QuickSwitch)
+    );
+    assert_eq!(
+        km.match_write_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::ALT)),
+        Some(BindableAction::QuickSwitch)
+    );
+
+    km.bind(BindableAction::CommandPalette, "ctrl+p").unwrap();
+    km.bind(BindableAction::QuickSwitch, "ctrl+k").unwrap();
+    assert_eq!(
+        km.chords_for(BindableAction::CommandPalette),
+        &[KeyChord::new(KeyCode::Char('p'), KeyModifiers::CONTROL)]
+    );
+    assert_eq!(
+        km.chords_for(BindableAction::QuickSwitch),
+        &[KeyChord::new(KeyCode::Char('k'), KeyModifiers::CONTROL)]
+    );
+    assert_eq!(
+        km.match_write_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT)),
+        None
+    );
+    assert_eq!(
+        km.match_write_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::ALT)),
+        None
+    );
+
+    km.unbind(BindableAction::CommandPalette);
+    km.unbind(BindableAction::QuickSwitch);
+    assert_eq!(km.chords_for(BindableAction::CommandPalette), expected_palette.as_slice());
+    assert_eq!(km.chords_for(BindableAction::QuickSwitch), expected_quick_switch.as_slice());
+}

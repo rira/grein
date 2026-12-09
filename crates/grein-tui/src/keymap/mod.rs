@@ -533,14 +533,20 @@ impl BindableAction {
             Self::TreeDown => vec![KeyChord::new(KeyCode::Down, KeyModifiers::SHIFT)],
             Self::TreeParent => vec![KeyChord::new(KeyCode::Left, KeyModifiers::SHIFT)],
             Self::TreeChild => vec![KeyChord::new(KeyCode::Right, KeyModifiers::SHIFT)],
-            Self::CommandPalette => vec![KeyChord::new(
-                KeyCode::Char('p'),
-                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
-            )],
-            Self::QuickSwitch => vec![KeyChord::new(
-                KeyCode::Char('o'),
-                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
-            )],
+            Self::CommandPalette => vec![
+                KeyChord::new(
+                    KeyCode::Char('p'),
+                    KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+                ),
+                KeyChord::new(KeyCode::Char('p'), KeyModifiers::ALT),
+            ],
+            Self::QuickSwitch => vec![
+                KeyChord::new(
+                    KeyCode::Char('o'),
+                    KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+                ),
+                KeyChord::new(KeyCode::Char('o'), KeyModifiers::ALT),
+            ],
             Self::ToggleCards => vec![KeyChord::new(KeyCode::Char('o'), KeyModifiers::CONTROL)],
             Self::FocusPaneLeft => vec![KeyChord::new(
                 KeyCode::Left,

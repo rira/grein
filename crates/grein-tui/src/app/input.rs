@@ -596,6 +596,12 @@ impl App {
                 self.sync_focus_out();
                 return true;
             }
+            if no_ctrl_alt && !shift && key.code == KeyCode::Char('o') {
+                self.sidebar_unhidden_by_manage = false;
+                self.open_quick_switcher();
+                self.sync_focus_out();
+                return true;
+            }
             if no_ctrl_alt && !shift && key.code == KeyCode::Char('p') {
                 self.sidebar_unhidden_by_manage = false;
                 if self.sidebar_view == SidebarView::Worktrees {

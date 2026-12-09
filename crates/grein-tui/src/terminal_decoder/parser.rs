@@ -455,11 +455,24 @@ fn decode_csi_sequence(body: &[u8], final_byte: u8) -> Option<Event> {
     }
 }
 
+fn infer_ctrl_shifted_ascii(cp: u32, mods: KeyModifiers, state: KeyEventState) -> KeyModifiers {
+    if (b'A' as u32..=b'Z' as u32).contains(&cp)
+        && mods.contains(KeyModifiers::CONTROL)
+        && !state.contains(KeyEventState::CAPS_LOCK)
+    {
+        mods | KeyModifiers::SHIFT
+    } else {
+        mods
+    }
+}
+
 fn decode_csi_tilde_key(params: &str) -> Option<KeyEvent> {
     let parts: Vec<&str> = params.split(';').collect();
     if parts.len() == 3 && parts[0] == "27" {
         let (mods, state, kind) = decode_mod_and_kind(parts[1])?;
-        let code = decode_unicode_or_control_codepoint(parts[2].parse::<u32>().ok()?, mods, None)?;
+        let cp = parts[2].parse::<u32>().ok()?;
+        let mods = infer_ctrl_shifted_ascii(cp, mods, state);
+        let code = decode_unicode_or_control_codepoint(cp, mods, None)?;
         return Some(KeyEvent { code, modifiers: mods, kind, state });
     }
     if parts.len() > 2 { return None; }
@@ -492,6 +505,7 @@ fn decode_kitty_u_key(params: &str) -> Option<KeyEvent> {
         Some(m) => decode_mod_and_kind(m)?,
         None => (KeyModifiers::NONE, KeyEventState::NONE, KeyEventKind::Press),
     };
+    let mods = infer_ctrl_shifted_ascii(cp, mods, state);
     let (code, extra_state) = decode_kitty_codepoint(cp, mods, shifted_cp)?;
     state |= extra_state;
     Some(KeyEvent { code, modifiers: mods, kind, state })

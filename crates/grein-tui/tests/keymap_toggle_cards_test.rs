@@ -208,10 +208,13 @@ fn ctrl_o_in_manage_tree_toggles_cards_while_plain_o_is_retired() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(render_screen(&terminal).contains("│ l6"));
 
-    // Plain 'o' in MANAGE is retired -> no-op
+    // Plain 'o' in MANAGE opens QuickSwitcher; close it with Esc before toggling cards again
     app.status_notice = None;
     assert!(app.handle_key_event(plain(KeyCode::Char('o'))));
+    assert_eq!(app.top_modal(), Some(grein_tui::app::ActiveModal::QuickSwitcher));
     assert_eq!(app.status_notice, None);
+    assert!(app.handle_key_event(plain(KeyCode::Esc)));
+    assert_eq!(app.top_modal(), None);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(render_screen(&terminal).contains("│ l6"));
 

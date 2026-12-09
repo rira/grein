@@ -365,7 +365,7 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
     // 1. Keymap diet defaults: Alt+Z/K/J/H/L are unbound by default; Ctrl+G / Ctrl+Shift+P / Shift+Arrows remain bound
     let km = Keymap::default();
     assert_eq!(km.chords_for(BindableAction::EnterManageMode).len(), 1);
-    assert_eq!(km.chords_for(BindableAction::CommandPalette).len(), 1);
+    assert_eq!(km.chords_for(BindableAction::CommandPalette).len(), 2);
     assert_eq!(km.chords_for(BindableAction::ScrollUp).len(), 0);
     assert_eq!(km.chords_for(BindableAction::ScrollDown).len(), 0);
     assert_eq!(km.chords_for(BindableAction::PrevSibling).len(), 0);

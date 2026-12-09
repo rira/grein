@@ -414,7 +414,10 @@ impl App {
             return;
         }
 
-        if key.code == KeyCode::Enter && !ctrl {
+        if (key.code == KeyCode::Enter && !ctrl)
+            || (key.code == KeyCode::Tab && !ctrl && !alt && !shift)
+        {
+            let pin = alt || key.code == KeyCode::Tab;
             let selected_id = self
                 .quick_switcher
                 .as_ref()
@@ -422,7 +425,7 @@ impl App {
                 .map(str::to_string);
             self.quick_switcher = None;
             if let Some(thread_id) = selected_id {
-                if alt {
+                if pin {
                     self.toggle_pin_for_thread(&thread_id);
                 } else {
                     let _ = self.request_activate_thread(&thread_id, true);
@@ -460,7 +463,7 @@ impl App {
                     modal.selected_idx = modal.selected_idx.saturating_sub(10);
                 }
             }
-            (KeyCode::PageDown, false, false) => {
+            (KeyCode::PageDown, false, false) | (KeyCode::Char('d' | 'D'), true, false) => {
                 if len > 0 {
                     modal.selected_idx = (modal.selected_idx + 10).min(len - 1);
                 }
@@ -482,11 +485,15 @@ impl App {
                 }
             }
             (KeyCode::Char('u' | 'U'), true, false) => {
-                modal.query.drain(..pos);
-                modal.cursor = 0;
-                modal.selected_idx = 0;
-                modal.scroll_offset = 0;
-                modal.clamp_selection();
+                if pos > 0 {
+                    modal.query.drain(..pos);
+                    modal.cursor = 0;
+                    modal.selected_idx = 0;
+                    modal.scroll_offset = 0;
+                    modal.clamp_selection();
+                } else if len > 0 {
+                    modal.selected_idx = modal.selected_idx.saturating_sub(10);
+                }
             }
             (KeyCode::Char('w' | 'W'), true, false) => {
                 let start = prev_word_boundary(&modal.query, pos);
