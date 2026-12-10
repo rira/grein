@@ -15,36 +15,38 @@ fn style_ascii_preview_line(line: &str, selected: bool, theme: &ThemePalette) ->
     let mut spans = Vec::new();
     let mut rest = line;
     while !rest.is_empty() {
-        if let Some(pos) = rest.find("NEW") {
-            if pos > 0 {
-                spans.push(Span::styled(
-                    rest[..pos].to_string(),
-                    Style::default().fg(base_fg),
-                ));
-            }
+        let next_new = rest.find("NEW").map(|pos| (pos, true));
+        let next_stg = rest.find("STG").map(|pos| (pos, false));
+        let next_hit = match (next_new, next_stg) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        let Some((pos, is_new)) = next_hit else {
+            spans.push(Span::styled(rest.to_string(), Style::default().fg(base_fg)));
+            break;
+        };
+        if pos > 0 {
+            spans.push(Span::styled(
+                rest[..pos].to_string(),
+                Style::default().fg(base_fg),
+            ));
+        }
+        if is_new {
             spans.push(Span::styled(
                 "NEW".to_string(),
                 Style::default()
                     .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
             ));
-            rest = &rest[pos + 3..];
-        } else if let Some(pos) = rest.find("STG") {
-            if pos > 0 {
-                spans.push(Span::styled(
-                    rest[..pos].to_string(),
-                    Style::default().fg(base_fg),
-                ));
-            }
+        } else {
             spans.push(Span::styled(
                 "STG".to_string(),
                 Style::default().fg(theme.user_accent),
             ));
-            rest = &rest[pos + 3..];
-        } else {
-            spans.push(Span::styled(rest.to_string(), Style::default().fg(base_fg)));
-            break;
         }
+        rest = &rest[pos + 3..];
     }
     Line::from(spans)
 }
@@ -226,4 +228,42 @@ pub(super) fn render_pin_slot_picker_modal(
         ))),
         Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn style_ascii_preview_line_highlights_stg_before_new() {
+        let theme = ThemePalette::default();
+        let line = style_ascii_preview_line("│ STG  │ NEW  │", true, &theme);
+        let stg_span = line
+            .spans
+            .iter()
+            .find(|s| s.content == "STG")
+            .expect("STG span present");
+        let new_span = line
+            .spans
+            .iter()
+            .find(|s| s.content == "NEW")
+            .expect("NEW span present");
+        assert_eq!(stg_span.style.fg, Some(theme.user_accent));
+        assert_eq!(new_span.style.fg, Some(theme.accent));
+        assert!(new_span.style.add_modifier.contains(Modifier::BOLD));
+
+        let rev = style_ascii_preview_line("│ NEW  │ STG  │", false, &theme);
+        let rev_stg = rev
+            .spans
+            .iter()
+            .find(|s| s.content == "STG")
+            .expect("STG span present");
+        let rev_new = rev
+            .spans
+            .iter()
+            .find(|s| s.content == "NEW")
+            .expect("NEW span present");
+        assert_eq!(rev_stg.style.fg, Some(theme.user_accent));
+        assert_eq!(rev_new.style.fg, Some(theme.accent));
+    }
 }

@@ -6,7 +6,7 @@ use grein_tui::keymap::{BindableAction, Keymap};
 use grein_tui::render::render_app_mut;
 use grein_tui::runner::{apply_engine_event, apply_hydrated_session, rebuild_tree_nodes};
 use grein_tui::split::{
-    PinSlotPickerModal, SlotId, SplitLayout, SplitState, MAX_PINNED_PANES,
+    PinSlotPickerModal, SlotAssignment, SlotId, SplitLayout, SplitState, MAX_PINNED_PANES,
 };
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
@@ -143,7 +143,11 @@ fn split_geometry_supports_all_five_layouts_including_1_plus_2_and_2_plus_1() {
     assert_eq!(slots[1].rect.height, 20);
     assert_eq!(slots[2].rect.width, 60);
     assert_eq!(slots[2].rect.height, 40);
-    assert!(!slots[2].is_pinned);
+    assert_eq!(slots[0].thread_id.as_deref(), Some("s1"));
+    assert_eq!(slots[1].thread_id.as_deref(), Some("a1"));
+    assert!(!slots[1].is_pinned);
+    assert_eq!(slots[2].thread_id.as_deref(), Some("a2"));
+    assert!(slots[2].is_pinned);
 
     let m2 = PinSlotPickerModal::for_split(&st, "a3", "Agent Gamma");
     assert_eq!(m2.options.len(), 4);
@@ -157,8 +161,11 @@ fn split_geometry_supports_all_five_layouts_including_1_plus_2_and_2_plus_1() {
         assert_eq!(slot.rect.width, 60);
         assert_eq!(slot.rect.height, 20);
     }
-    assert_eq!(slots[3].thread_id.as_deref(), Some("a1"));
-    assert!(!slots[3].is_pinned);
+    assert_eq!(slots[0].thread_id.as_deref(), Some("s1"));
+    assert_eq!(slots[1].thread_id.as_deref(), Some("a3"));
+    assert_eq!(slots[2].thread_id.as_deref(), Some("a1"));
+    assert!(!slots[2].is_pinned);
+    assert_eq!(slots[3].thread_id.as_deref(), Some("a2"));
 }
 
 #[test]
@@ -419,4 +426,161 @@ fn thread_deleted_event_cleans_up_pinned_stage_and_open_pin_modal() {
     assert_eq!(app.active_thread_id(), "a4");
     assert_eq!(app.split.active_stage.as_deref(), Some("a4"));
     assert_eq!(app.split.pinned, vec!["s1".to_string()]);
+}
+
+fn slot_threads(st: &SplitState) -> Vec<Option<&str>> {
+    (0..st.pane_count())
+        .map(|idx| st.thread_at_slot(idx))
+        .collect()
+}
+
+#[test]
+fn two_to_three_options_preserve_existing_stage_and_pin_halves() {
+    let mut base_right_pin = SplitState::with_active_stage("s0");
+    base_right_pin
+        .pin_with_assignment(
+            "p1",
+            SlotAssignment {
+                layout: SplitLayout::TwoEqual,
+                pin_slot: 1,
+                stage_slot: 0,
+            },
+        )
+        .unwrap();
+    let modal = PinSlotPickerModal::for_split(&base_right_pin, "p2", "Pin 2");
+    assert_eq!(modal.options.len(), 4);
+    assert_eq!(modal.options[0].title, "1+2 · Top-Right");
+    assert!(modal.options[0].ascii_preview[1].contains("STG"));
+    assert!(modal.options[0].ascii_preview[1].contains("NEW"));
+    assert!(modal.options[0].ascii_preview[3].contains("#1"));
+
+    let expected = [
+        (0, SplitLayout::ThreeLeftOneRightTwo, vec![Some("s0"), Some("p2"), Some("p1")]),
+        (1, SplitLayout::ThreeLeftOneRightTwo, vec![Some("s0"), Some("p1"), Some("p2")]),
+        (2, SplitLayout::ThreeLeftTwoRightOne, vec![Some("p2"), Some("s0"), Some("p1")]),
+        (3, SplitLayout::ThreeLeftTwoRightOne, vec![Some("s0"), Some("p2"), Some("p1")]),
+    ];
+    for (opt_idx, layout, want) in expected {
+        let mut st = base_right_pin.clone();
+        st.pin_with_option("p2", &modal.options[opt_idx]).unwrap();
+        assert_eq!(st.layout, layout, "opt_idx={opt_idx}");
+        assert_eq!(slot_threads(&st), want, "opt_idx={opt_idx}");
+    }
+
+    let mut base_left_pin = SplitState::with_active_stage("s0");
+    base_left_pin
+        .pin_with_assignment(
+            "p1",
+            SlotAssignment {
+                layout: SplitLayout::TwoEqual,
+                pin_slot: 0,
+                stage_slot: 1,
+            },
+        )
+        .unwrap();
+    let modal_left = PinSlotPickerModal::for_split(&base_left_pin, "p2", "Pin 2");
+    assert_eq!(modal_left.options[2].title, "2+1 · Top-Left");
+    assert!(modal_left.options[2].ascii_preview[1].contains("NEW"));
+    assert!(modal_left.options[2].ascii_preview[2].contains("STG"));
+    assert!(modal_left.options[2].ascii_preview[3].contains("#1"));
+    assert_eq!(modal_left.options[3].title, "2+1 · Bottom-Left");
+    assert!(modal_left.options[3].ascii_preview[1].contains("#1"));
+    assert!(modal_left.options[3].ascii_preview[2].contains("STG"));
+    assert!(modal_left.options[3].ascii_preview[3].contains("NEW"));
+
+    let expected_left = [
+        (0, SplitLayout::ThreeLeftOneRightTwo, vec![Some("p1"), Some("p2"), Some("s0")]),
+        (1, SplitLayout::ThreeLeftOneRightTwo, vec![Some("p1"), Some("s0"), Some("p2")]),
+        (2, SplitLayout::ThreeLeftTwoRightOne, vec![Some("p2"), Some("p1"), Some("s0")]),
+        (3, SplitLayout::ThreeLeftTwoRightOne, vec![Some("p1"), Some("p2"), Some("s0")]),
+    ];
+    for (opt_idx, layout, want) in expected_left {
+        let mut st = base_left_pin.clone();
+        st.pin_with_option("p2", &modal_left.options[opt_idx])
+            .unwrap();
+        assert_eq!(st.layout, layout, "opt_idx={opt_idx}");
+        assert_eq!(slot_threads(&st), want, "opt_idx={opt_idx}");
+    }
+}
+
+#[test]
+fn three_to_four_grid_preserves_existing_pane_positions_and_pin_order() {
+    let mut st_12 = SplitState::with_active_stage("s0");
+    st_12.pinned = vec!["p1".to_string(), "p2".to_string()];
+    st_12.layout = SplitLayout::ThreeLeftOneRightTwo;
+    st_12.stage_slot = 2;
+
+    let m_12 = PinSlotPickerModal::for_split(&st_12, "p3", "Pin 3");
+    assert!(m_12.options[0].ascii_preview[1].contains("NEW"));
+    assert!(m_12.options[0].ascii_preview[1].contains("#2"));
+    assert!(m_12.options[0].ascii_preview[3].contains("#1"));
+    assert!(m_12.options[0].ascii_preview[3].contains("STG"));
+
+    let mut st_tl = st_12.clone();
+    st_tl.pin_with_option("p3", &m_12.options[0]).unwrap();
+    assert_eq!(
+        slot_threads(&st_tl),
+        vec![Some("p3"), Some("p2"), Some("p1"), Some("s0")]
+    );
+    let mut st_tl_assign = st_12.clone();
+    st_tl_assign
+        .pin_with_assignment("p3", m_12.options[0].assignment)
+        .unwrap();
+    assert_eq!(
+        slot_threads(&st_tl_assign),
+        vec![Some("p3"), Some("p2"), Some("p1"), Some("s0")]
+    );
+
+    let mut st_bl = st_12.clone();
+    st_bl.pin_with_option("p3", &m_12.options[2]).unwrap();
+    assert_eq!(
+        slot_threads(&st_bl),
+        vec![Some("p1"), Some("p2"), Some("p3"), Some("s0")]
+    );
+
+    let mut st_21 = SplitState::with_active_stage("s0");
+    st_21.pinned = vec!["p1".to_string(), "p2".to_string()];
+    st_21.layout = SplitLayout::ThreeLeftTwoRightOne;
+    st_21.stage_slot = 0;
+
+    let m_21 = PinSlotPickerModal::for_split(&st_21, "p3", "Pin 3");
+    assert!(m_21.options[3].ascii_preview[1].contains("STG"));
+    assert!(m_21.options[3].ascii_preview[1].contains("#2"));
+    assert!(m_21.options[3].ascii_preview[3].contains("#1"));
+    assert!(m_21.options[3].ascii_preview[3].contains("NEW"));
+
+    let mut st_br = st_21.clone();
+    st_br.pin_with_option("p3", &m_21.options[3]).unwrap();
+    assert_eq!(
+        slot_threads(&st_br),
+        vec![Some("s0"), Some("p2"), Some("p1"), Some("p3")]
+    );
+
+    let mut st_tr = st_21.clone();
+    st_tr.pin_with_option("p3", &m_21.options[1]).unwrap();
+    assert_eq!(
+        slot_threads(&st_tr),
+        vec![Some("s0"), Some("p3"), Some("p1"), Some("p2")]
+    );
+}
+
+#[test]
+fn unpin_collapse_from_two_plus_one_preserves_stage_half() {
+    let mut st = SplitState::with_active_stage("s0");
+    st.pinned = vec!["p1".to_string(), "p2".to_string()];
+    st.layout = SplitLayout::ThreeLeftTwoRightOne;
+    st.stage_slot = 1;
+    assert!(st.unpin("p2"));
+    assert_eq!(st.layout, SplitLayout::TwoEqual);
+    assert_eq!(st.stage_slot, 0);
+    assert_eq!(slot_threads(&st), vec![Some("s0"), Some("p1")]);
+
+    let mut st_r = SplitState::with_active_stage("s0");
+    st_r.pinned = vec!["p1".to_string(), "p2".to_string()];
+    st_r.layout = SplitLayout::ThreeLeftTwoRightOne;
+    st_r.stage_slot = 2;
+    assert!(st_r.unpin("p1"));
+    assert_eq!(st_r.layout, SplitLayout::TwoEqual);
+    assert_eq!(st_r.stage_slot, 1);
+    assert_eq!(slot_threads(&st_r), vec![Some("p2"), Some("s0")]);
 }

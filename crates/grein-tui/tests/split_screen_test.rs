@@ -808,3 +808,82 @@ async fn runner_dispatches_per_pane_pty_resizes_for_pinned_and_active_shells() {
         "expected PtyResize for stage s2: {resizes:?}"
     );
 }
+
+#[test]
+fn pin_modal_preserves_stage_and_existing_pins_across_all_transitions() {
+    // 1. User bug report: Stage(a1) on Left, #1(a2) on Right -> pin #2(a3) Top-Right keeps a1 Left, puts a3 TR and a2 BR
+    let mut app_tr = build_multi_pane_app();
+    app_tr.set_focus(FocusedPane::Tree);
+    select_thread_in_tree(&mut app_tr, "a2");
+    assert!(app_tr.handle_key_event(key(KeyCode::Char('p'))));
+    assert!(app_tr.handle_key_event(key(KeyCode::Char('2')))); // Right (Stage | Pin)
+    assert_eq!(app_tr.split.stage_slot, 0);
+    assert_eq!(app_tr.split.thread_at_slot(0), Some("a1"));
+    assert_eq!(app_tr.split.thread_at_slot(1), Some("a2"));
+
+    select_thread_in_tree(&mut app_tr, "a3");
+    assert!(app_tr.handle_key_event(key(KeyCode::Char('p'))));
+    {
+        let modal = app_tr.pin_slot_picker.as_ref().unwrap();
+        assert_eq!(modal.options[0].title, "1+2 · Top-Right");
+        assert!(modal.options[0].ascii_preview[1].contains("STG"));
+        assert!(modal.options[0].ascii_preview[1].contains("NEW"));
+        assert!(modal.options[0].ascii_preview[3].contains("#1"));
+        assert_eq!(modal.options[1].title, "1+2 · Bottom-Right");
+        assert!(modal.options[1].ascii_preview[1].contains("STG"));
+        assert!(modal.options[1].ascii_preview[1].contains("#1"));
+        assert!(modal.options[1].ascii_preview[3].contains("NEW"));
+    }
+    assert!(app_tr.handle_key_event(key(KeyCode::Char('1'))));
+    assert_eq!(app_tr.split.layout, SplitLayout::ThreeLeftOneRightTwo);
+    assert_eq!(app_tr.split.stage_slot, 0);
+    assert_eq!(app_tr.split.thread_at_slot(0), Some("a1"));
+    assert_eq!(app_tr.split.thread_at_slot(1), Some("a3"));
+    assert_eq!(app_tr.split.thread_at_slot(2), Some("a2"));
+
+    // 2. Pin #2(a3) Bottom-Right from L=a1(STG) | R=a2(#1) -> slot 0 = a1, slot 1 = a2, slot 2 = a3
+    let mut app_br = build_multi_pane_app();
+    app_br.execute_sidebar_command(":pin a2 2");
+    app_br.execute_sidebar_command(":pin a3 2");
+    assert_eq!(app_br.split.layout, SplitLayout::ThreeLeftOneRightTwo);
+    assert_eq!(app_br.split.thread_at_slot(0), Some("a1"));
+    assert_eq!(app_br.split.thread_at_slot(1), Some("a2"));
+    assert_eq!(app_br.split.thread_at_slot(2), Some("a3"));
+
+    // 3. 2 -> 3 (FourGrid) from 1+2 with L=#1(a2), TR=#2(a3), BR=STG(a1) -> [1] Top-Left keeps a3 TR, a2 BL, a1 BR
+    let mut app_grid_12 = build_multi_pane_app();
+    app_grid_12.execute_sidebar_command(":pin a2 1"); // L=a2(#1), R=a1(STG)
+    app_grid_12.execute_sidebar_command(":pin a3 1"); // L=a2(#1), TR=a3(#2), BR=a1(STG)
+    app_grid_12.execute_sidebar_command(":pin a4 1"); // 2x2 Top-Left -> [a4, a3, a2, a1]
+    assert_eq!(app_grid_12.split.layout, SplitLayout::FourGrid);
+    assert_eq!(app_grid_12.split.thread_at_slot(0), Some("a4"));
+    assert_eq!(app_grid_12.split.thread_at_slot(1), Some("a3"));
+    assert_eq!(app_grid_12.split.thread_at_slot(2), Some("a2"));
+    assert_eq!(app_grid_12.split.thread_at_slot(3), Some("a1"));
+
+    // 4. 2 -> 3 (FourGrid) from 2+1 with TL=STG(a1), BL=#1(a2), R=#2(a3) -> [4] Bottom-Right gives [a1, a3, a2, a4]
+    let mut app_grid_21 = build_multi_pane_app();
+    app_grid_21.execute_sidebar_command(":pin a2 2"); // L=a1(STG), R=a2(#1)
+    app_grid_21.execute_sidebar_command(":pin a3 4"); // TL=a1(STG), BL=a3(#1), R=a2(#2)
+    assert_eq!(app_grid_21.split.layout, SplitLayout::ThreeLeftTwoRightOne);
+    assert_eq!(app_grid_21.split.thread_at_slot(0), Some("a1"));
+    assert_eq!(app_grid_21.split.thread_at_slot(1), Some("a3"));
+    assert_eq!(app_grid_21.split.thread_at_slot(2), Some("a2"));
+    app_grid_21.execute_sidebar_command(":pin a4 4"); // 2x2 Bottom-Right -> [a1, a2, a3, a4]
+    assert_eq!(app_grid_21.split.layout, SplitLayout::FourGrid);
+    assert_eq!(app_grid_21.split.thread_at_slot(0), Some("a1"));
+    assert_eq!(app_grid_21.split.thread_at_slot(1), Some("a2"));
+    assert_eq!(app_grid_21.split.thread_at_slot(2), Some("a3"));
+    assert_eq!(app_grid_21.split.thread_at_slot(3), Some("a4"));
+
+    // 5. 3 -> 2 collapse from 2+1 with Stage at Bottom-Left (stage_slot == 1 -> 0)
+    let mut app_collapse = build_multi_pane_app();
+    app_collapse.execute_sidebar_command(":pin a2 2"); // L=a1(STG), R=a2(#1)
+    app_collapse.execute_sidebar_command(":pin a3 3"); // TL=a3(#1), BL=a1(STG), R=a2(#2)
+    assert_eq!(app_collapse.split.stage_slot, 1);
+    app_collapse.execute_sidebar_command(":unpin a3");
+    assert_eq!(app_collapse.split.layout, SplitLayout::TwoEqual);
+    assert_eq!(app_collapse.split.stage_slot, 0);
+    assert_eq!(app_collapse.split.thread_at_slot(0), Some("a1"));
+    assert_eq!(app_collapse.split.thread_at_slot(1), Some("a2"));
+}

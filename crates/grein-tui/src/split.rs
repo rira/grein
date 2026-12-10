@@ -131,6 +131,116 @@ pub struct PinSlotOption {
     pub description: String,
     pub ascii_preview: Vec<String>,
     pub assignment: SlotAssignment,
+    pub existing_pin_order: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GridCell {
+    New,
+    Stage,
+    ExistingPin(usize),
+}
+
+fn cell_desc(cell: GridCell) -> &'static str {
+    match cell {
+        GridCell::New => "new",
+        GridCell::Stage => "Stage",
+        GridCell::ExistingPin(0) => "#1",
+        GridCell::ExistingPin(_) => "#2",
+    }
+}
+
+fn cell_box(cell: GridCell) -> &'static str {
+    match cell {
+        GridCell::New => " NEW  ",
+        GridCell::Stage => " STG  ",
+        GridCell::ExistingPin(0) => "  #1  ",
+        GridCell::ExistingPin(_) => "  #2  ",
+    }
+}
+
+fn build_pin_option(
+    digit: u8,
+    title: &str,
+    layout: SplitLayout,
+    cells: &[GridCell],
+) -> PinSlotOption {
+    let slot_id = SlotId::from_index((digit - 1) as usize).unwrap_or(SlotId::Slot1);
+    let pin_slot = cells.iter().position(|c| *c == GridCell::New).unwrap_or(0);
+    let stage_slot = cells.iter().position(|c| *c == GridCell::Stage).unwrap_or(0);
+    let existing_pin_order = cells
+        .iter()
+        .filter_map(|c| match c {
+            GridCell::ExistingPin(idx) => Some(*idx),
+            _ => None,
+        })
+        .collect();
+    let (description, ascii_preview) = match layout {
+        SplitLayout::TwoEqual => (
+            if pin_slot == 0 {
+                "Pin on left 50%, Active Stage on right 50%".to_string()
+            } else {
+                "Active Stage on left 50%, pin on right 50%".to_string()
+            },
+            vec![
+                "┌──────┬──────┐".to_string(),
+                format!("│{}│{}│", cell_box(cells[0]), cell_box(cells[1])),
+                "└──────┴──────┘".to_string(),
+            ],
+        ),
+        SplitLayout::ThreeLeftOneRightTwo => (
+            format!(
+                "{} left, {} top-right, {} bottom-right",
+                cell_desc(cells[0]),
+                cell_desc(cells[1]),
+                cell_desc(cells[2])
+            ),
+            vec![
+                "┌──────┬──────┐".to_string(),
+                format!("│{}│{}│", cell_box(cells[0]), cell_box(cells[1])),
+                "│      ├──────┤".to_string(),
+                format!("│      │{}│", cell_box(cells[2])),
+                "└──────┴──────┘".to_string(),
+            ],
+        ),
+        SplitLayout::ThreeLeftTwoRightOne => (
+            format!(
+                "{} top-left, {} bottom-left, {} right",
+                cell_desc(cells[0]),
+                cell_desc(cells[1]),
+                cell_desc(cells[2])
+            ),
+            vec![
+                "┌──────┬──────┐".to_string(),
+                format!("│{}│      │", cell_box(cells[0])),
+                format!("├──────┤{}│", cell_box(cells[2])),
+                format!("│{}│      │", cell_box(cells[1])),
+                "└──────┴──────┘".to_string(),
+            ],
+        ),
+        _ => {
+            let tl = if cells[0] == GridCell::New { "New" } else { cell_desc(cells[0]) };
+            (
+                format!("{tl} TL, {} TR, {} BL, {} BR", cell_desc(cells[1]), cell_desc(cells[2]), cell_desc(cells[3])),
+                vec![
+                    "┌──────┬──────┐".to_string(),
+                    format!("│{}│{}│", cell_box(cells[0]), cell_box(cells[1])),
+                    "├──────┼──────┤".to_string(),
+                    format!("│{}│{}│", cell_box(cells[2]), cell_box(cells[3])),
+                    "└──────┴──────┘".to_string(),
+                ],
+            )
+        }
+    };
+    PinSlotOption {
+        slot_id,
+        digit,
+        title: title.to_string(),
+        description,
+        ascii_preview,
+        assignment: SlotAssignment { layout, pin_slot, stage_slot },
+        existing_pin_order,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,202 +258,51 @@ impl PinSlotPickerModal {
         target_thread_id: impl Into<String>,
         target_title: impl Into<String>,
     ) -> Self {
+        use GridCell::{ExistingPin, New, Stage};
+        const P1: GridCell = ExistingPin(0);
+        const P2: GridCell = ExistingPin(1);
+
         let current_pinned_count = split.pinned.len().min(MAX_PINNED_PANES - 1);
         let (options, default_idx) = match current_pinned_count {
             0 => (
                 vec![
-                    PinSlotOption {
-                        slot_id: SlotId::Slot1,
-                        digit: 1,
-                        title: "Left (Pin | Stage)".to_string(),
-                        description: "Pin on left 50%, Active Stage on right 50%".to_string(),
-                        ascii_preview: vec![
-                            "┌──────┬──────┐".to_string(),
-                            "│ NEW  │ STG  │".to_string(),
-                            "└──────┴──────┘".to_string(),
-                        ],
-                        assignment: SlotAssignment {
-                            layout: SplitLayout::TwoEqual,
-                            pin_slot: 0,
-                            stage_slot: 1,
-                        },
-                    },
-                    PinSlotOption {
-                        slot_id: SlotId::Slot2,
-                        digit: 2,
-                        title: "Right (Stage | Pin)".to_string(),
-                        description: "Active Stage on left 50%, pin on right 50%".to_string(),
-                        ascii_preview: vec![
-                            "┌──────┬──────┐".to_string(),
-                            "│ STG  │ NEW  │".to_string(),
-                            "└──────┴──────┘".to_string(),
-                        ],
-                        assignment: SlotAssignment {
-                            layout: SplitLayout::TwoEqual,
-                            pin_slot: 1,
-                            stage_slot: 0,
-                        },
-                    },
+                    build_pin_option(1, "Left (Pin | Stage)", SplitLayout::TwoEqual, &[New, Stage]),
+                    build_pin_option(2, "Right (Stage | Pin)", SplitLayout::TwoEqual, &[Stage, New]),
                 ],
                 0,
             ),
-            1 => (
-                vec![
-                    PinSlotOption {
-                        slot_id: SlotId::Slot1,
-                        digit: 1,
-                        title: "1+2 · Top-Right".to_string(),
-                        description: "#1 left, new top-right, Stage bottom-right".to_string(),
-                        ascii_preview: vec![
-                            "┌──────┬──────┐".to_string(),
-                            "│  #1  │ NEW  │".to_string(),
-                            "│      ├──────┤".to_string(),
-                            "│      │ STG  │".to_string(),
-                            "└──────┴──────┘".to_string(),
-                        ],
-                        assignment: SlotAssignment {
-                            layout: SplitLayout::ThreeLeftOneRightTwo,
-                            pin_slot: 1,
-                            stage_slot: 2,
-                        },
-                    },
-                    PinSlotOption {
-                        slot_id: SlotId::Slot2,
-                        digit: 2,
-                        title: "1+2 · Bottom-Right".to_string(),
-                        description: "#1 left, Stage top-right, new bottom-right".to_string(),
-                        ascii_preview: vec![
-                            "┌──────┬──────┐".to_string(),
-                            "│  #1  │ STG  │".to_string(),
-                            "│      ├──────┤".to_string(),
-                            "│      │ NEW  │".to_string(),
-                            "└──────┴──────┘".to_string(),
-                        ],
-                        assignment: SlotAssignment {
-                            layout: SplitLayout::ThreeLeftOneRightTwo,
-                            pin_slot: 2,
-                            stage_slot: 1,
-                        },
-                    },
-                    PinSlotOption {
-                        slot_id: SlotId::Slot3,
-                        digit: 3,
-                        title: "2+1 · Bottom-Left".to_string(),
-                        description: "#1 top-left, new bottom-left, Stage right".to_string(),
-                        ascii_preview: vec![
-                            "┌──────┬──────┐".to_string(),
-                            "│  #1  │      │".to_string(),
-                            "├──────┤ STG  │".to_string(),
-                            "│ NEW  │      │".to_string(),
-                            "└──────┴──────┘".to_string(),
-                        ],
-                        assignment: SlotAssignment {
-                            layout: SplitLayout::ThreeLeftTwoRightOne,
-                            pin_slot: 1,
-                            stage_slot: 2,
-                        },
-                    },
-                    PinSlotOption {
-                        slot_id: SlotId::Slot4,
-                        digit: 4,
-                        title: "2+1 · Right".to_string(),
-                        description: "#1 top-left, Stage bottom-left, new right".to_string(),
-                        ascii_preview: vec![
-                            "┌──────┬──────┐".to_string(),
-                            "│  #1  │      │".to_string(),
-                            "├──────┤ NEW  │".to_string(),
-                            "│ STG  │      │".to_string(),
-                            "└──────┴──────┘".to_string(),
-                        ],
-                        assignment: SlotAssignment {
-                            layout: SplitLayout::ThreeLeftTwoRightOne,
-                            pin_slot: 2,
-                            stage_slot: 1,
-                        },
-                    },
-                ],
-                0,
-            ),
-            _ => {
-                let default_idx = if split.layout == SplitLayout::ThreeLeftTwoRightOne {
-                    1
+            1 => {
+                let (c1, c2, c3, c4) = if split.stage_slot == 0 {
+                    ([Stage, New, P1], [Stage, P1, New], [New, Stage, P1], [Stage, New, P1])
                 } else {
-                    2
+                    ([P1, New, Stage], [P1, Stage, New], [New, P1, Stage], [P1, New, Stage])
                 };
                 (
                     vec![
-                        PinSlotOption {
-                            slot_id: SlotId::Slot1,
-                            digit: 1,
-                            title: "2×2 · Top-Left".to_string(),
-                            description: "New top-left, #1 TR, #2 BL, Stage BR".to_string(),
-                            ascii_preview: vec![
-                                "┌──────┬──────┐".to_string(),
-                                "│ NEW  │  #1  │".to_string(),
-                                "├──────┼──────┤".to_string(),
-                                "│  #2  │ STG  │".to_string(),
-                                "└──────┴──────┘".to_string(),
-                            ],
-                            assignment: SlotAssignment {
-                                layout: SplitLayout::FourGrid,
-                                pin_slot: 0,
-                                stage_slot: 3,
-                            },
-                        },
-                        PinSlotOption {
-                            slot_id: SlotId::Slot2,
-                            digit: 2,
-                            title: "2×2 · Top-Right".to_string(),
-                            description: "#1 TL, new top-right, #2 BL, Stage BR".to_string(),
-                            ascii_preview: vec![
-                                "┌──────┬──────┐".to_string(),
-                                "│  #1  │ NEW  │".to_string(),
-                                "├──────┼──────┤".to_string(),
-                                "│  #2  │ STG  │".to_string(),
-                                "└──────┴──────┘".to_string(),
-                            ],
-                            assignment: SlotAssignment {
-                                layout: SplitLayout::FourGrid,
-                                pin_slot: 1,
-                                stage_slot: 3,
-                            },
-                        },
-                        PinSlotOption {
-                            slot_id: SlotId::Slot3,
-                            digit: 3,
-                            title: "2×2 · Bottom-Left".to_string(),
-                            description: "#1 TL, #2 TR, new bottom-left, Stage BR".to_string(),
-                            ascii_preview: vec![
-                                "┌──────┬──────┐".to_string(),
-                                "│  #1  │  #2  │".to_string(),
-                                "├──────┼──────┤".to_string(),
-                                "│ NEW  │ STG  │".to_string(),
-                                "└──────┴──────┘".to_string(),
-                            ],
-                            assignment: SlotAssignment {
-                                layout: SplitLayout::FourGrid,
-                                pin_slot: 2,
-                                stage_slot: 3,
-                            },
-                        },
-                        PinSlotOption {
-                            slot_id: SlotId::Slot4,
-                            digit: 4,
-                            title: "2×2 · Bottom-Right".to_string(),
-                            description: "#1 TL, #2 TR, Stage BL, new bottom-right".to_string(),
-                            ascii_preview: vec![
-                                "┌──────┬──────┐".to_string(),
-                                "│  #1  │  #2  │".to_string(),
-                                "├──────┼──────┤".to_string(),
-                                "│ STG  │ NEW  │".to_string(),
-                                "└──────┴──────┘".to_string(),
-                            ],
-                            assignment: SlotAssignment {
-                                layout: SplitLayout::FourGrid,
-                                pin_slot: 3,
-                                stage_slot: 2,
-                            },
-                        },
+                        build_pin_option(1, "1+2 · Top-Right", SplitLayout::ThreeLeftOneRightTwo, &c1),
+                        build_pin_option(2, "1+2 · Bottom-Right", SplitLayout::ThreeLeftOneRightTwo, &c2),
+                        build_pin_option(3, "2+1 · Top-Left", SplitLayout::ThreeLeftTwoRightOne, &c3),
+                        build_pin_option(4, "2+1 · Bottom-Left", SplitLayout::ThreeLeftTwoRightOne, &c4),
+                    ],
+                    0,
+                )
+            }
+            _ => {
+                let default_idx = if split.layout == SplitLayout::ThreeLeftTwoRightOne { 1 } else { 2 };
+                let (tl, tr, bl, br) = match (split.layout, split.stage_slot.min(2)) {
+                    (SplitLayout::ThreeLeftTwoRightOne, 0) => ([New, Stage, P1, P2], [Stage, New, P1, P2], [Stage, P2, New, P1], [Stage, P2, P1, New]),
+                    (SplitLayout::ThreeLeftTwoRightOne, 1) => ([New, P1, Stage, P2], [P1, New, Stage, P2], [P1, P2, New, Stage], [P1, P2, Stage, New]),
+                    (SplitLayout::ThreeLeftTwoRightOne, _) => ([New, P1, P2, Stage], [P1, New, P2, Stage], [P1, Stage, New, P2], [P1, Stage, P2, New]),
+                    (_, 0) => ([New, P1, Stage, P2], [Stage, New, P1, P2], [Stage, P1, New, P2], [Stage, P1, P2, New]),
+                    (_, 1) => ([New, Stage, P1, P2], [P1, New, P2, Stage], [P1, Stage, New, P2], [P1, Stage, P2, New]),
+                    (_, _) => ([New, P2, P1, Stage], [P1, New, P2, Stage], [P1, P2, New, Stage], [P1, P2, Stage, New]),
+                };
+                (
+                    vec![
+                        build_pin_option(1, "2×2 · Top-Left", SplitLayout::FourGrid, &tl),
+                        build_pin_option(2, "2×2 · Top-Right", SplitLayout::FourGrid, &tr),
+                        build_pin_option(3, "2×2 · Bottom-Left", SplitLayout::FourGrid, &bl),
+                        build_pin_option(4, "2×2 · Bottom-Right", SplitLayout::FourGrid, &br),
                     ],
                     default_idx,
                 )
@@ -567,10 +526,33 @@ impl SplitState {
         self.thread_at_slot(self.focused_pane.index())
     }
 
+    fn infer_existing_pin_order(&self, assignment: SlotAssignment) -> Option<[usize; 2]> {
+        match (self.pinned.len(), assignment.layout, self.layout, self.stage_slot, assignment.pin_slot, assignment.stage_slot) {
+            (2, SplitLayout::FourGrid, SplitLayout::ThreeLeftOneRightTwo, 2, 0, 3) => Some([1, 0]),
+            (2, SplitLayout::FourGrid, SplitLayout::ThreeLeftTwoRightOne, 0, 2, 0) => Some([1, 0]),
+            (2, SplitLayout::FourGrid, SplitLayout::ThreeLeftTwoRightOne, 0, 3, 0) => Some([1, 0]),
+            _ => None,
+        }
+    }
+
     pub fn pin_with_assignment(
         &mut self,
         thread_id: impl Into<String>,
         assignment: SlotAssignment,
+    ) -> Result<(), &'static str> {
+        let inferred = self.infer_existing_pin_order(assignment);
+        self.pin_with_assignment_ordered(thread_id, assignment, inferred.as_ref().map(|o| o.as_slice()))
+    }
+
+    pub fn pin_with_option(&mut self, thread_id: impl Into<String>, option: &PinSlotOption) -> Result<(), &'static str> {
+        self.pin_with_assignment_ordered(thread_id, option.assignment, Some(option.existing_pin_order.as_slice()))
+    }
+
+    pub fn pin_with_assignment_ordered(
+        &mut self,
+        thread_id: impl Into<String>,
+        assignment: SlotAssignment,
+        existing_pin_order: Option<&[usize]>,
     ) -> Result<(), &'static str> {
         let tid = thread_id.into();
         if tid.is_empty() {
@@ -592,13 +574,23 @@ impl SplitState {
         {
             return Err("Invalid slot assignment indices");
         }
-
         if self.active_stage.as_deref() == Some(tid.as_str()) {
             self.active_stage = None;
         }
 
         let existing = std::mem::take(&mut self.pinned);
-        let mut existing_iter = existing.into_iter();
+        let reordered_existing: Vec<ThreadId> = match existing_pin_order {
+            Some(order) if order.len() == existing.len() && order.iter().all(|&i| i < existing.len()) => {
+                let mut seen = vec![false; existing.len()];
+                if order.iter().all(|&i| !std::mem::replace(&mut seen[i], true)) {
+                    order.iter().map(|&i| existing[i].clone()).collect()
+                } else {
+                    existing
+                }
+            }
+            _ => existing,
+        };
+        let mut existing_iter = reordered_existing.into_iter();
         let mut ordered_pins = Vec::with_capacity(expected_total - 1);
         for slot_idx in 0..expected_total {
             if slot_idx == assignment.stage_slot {
@@ -625,11 +617,11 @@ impl SplitState {
     pub fn pin_next_available(&mut self, thread_id: impl Into<String>) -> Result<(), &'static str> {
         let tid = thread_id.into();
         let modal = PinSlotPickerModal::for_split(self, tid.clone(), tid.clone());
-        let assignment = modal
+        let option = modal
             .selected_option()
-            .map(|opt| opt.assignment)
+            .cloned()
             .ok_or("No available split slot")?;
-        self.pin_with_assignment(tid, assignment)
+        self.pin_with_option(tid, &option)
     }
 
     pub fn unpin(&mut self, thread_id: &str) -> bool {
@@ -653,8 +645,12 @@ impl SplitState {
                 self.focused_pane = SlotId::Slot1;
             }
             1 => {
+                self.stage_slot = if self.layout == SplitLayout::ThreeLeftTwoRightOne {
+                    usize::from(self.stage_slot >= 2)
+                } else {
+                    usize::from(self.stage_slot != 0)
+                };
                 self.layout = SplitLayout::TwoEqual;
-                self.stage_slot = usize::from(self.stage_slot != 0);
                 self.reconcile_focus_after_collapse(prev_focused_thread.as_deref(), thread_id);
             }
             2 => {

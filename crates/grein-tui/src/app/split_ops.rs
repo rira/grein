@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::keymap::BindableAction;
 use crate::split::{
-    PinSlotPickerModal, SlotAssignment, SlotId, SplitDirection, MAX_PINNED_PANES,
+    PinSlotOption, PinSlotPickerModal, SlotId, SplitDirection, MAX_PINNED_PANES,
 };
 
 use super::types::{App, AppAction, FocusedPane, SidebarView};
@@ -103,20 +103,19 @@ impl App {
         ));
     }
 
-    pub(super) fn apply_pin_slot_assignment(
+    pub(super) fn apply_pin_slot_option(
         &mut self,
         target_id: &str,
         display_title: &str,
-        option_title: &str,
-        assignment: SlotAssignment,
+        option: &PinSlotOption,
     ) {
         self.sync_stage_before_pin();
-        match self.split.pin_with_assignment(target_id, assignment) {
+        match self.split.pin_with_option(target_id, option) {
             Ok(()) => {
                 self.split.rendered_panes.clear();
                 self.maybe_request_pty_snapshot(target_id);
                 self.maybe_queue_terminal_resize();
-                self.set_positive_toast(format!("✓ Pinned {display_title} ({option_title})"));
+                self.set_positive_toast(format!("✓ Pinned {display_title} ({})", option.title));
             }
             Err(err) => {
                 self.set_persistent_notice(format!("Cannot pin {display_title}: {err}"));
@@ -164,26 +163,24 @@ impl App {
                     .pin_slot_picker
                     .as_ref()
                     .and_then(|modal| modal.option_for_digit(digit))
-                    .map(|opt| (opt.title.clone(), opt.assignment));
-                if let Some((opt_title, assignment)) = selected {
+                    .cloned();
+                if let Some(opt) = selected {
                     if let Some(modal) = self.pin_slot_picker.take() {
-                        self.apply_pin_slot_assignment(
+                        self.apply_pin_slot_option(
                             &modal.target_thread_id,
                             &modal.target_title,
-                            &opt_title,
-                            assignment,
+                            &opt,
                         );
                     }
                 }
             }
             KeyCode::Enter if no_ctrl_alt => {
                 if let Some(modal) = self.pin_slot_picker.take() {
-                    if let Some(opt) = modal.selected_option().cloned() {
-                        self.apply_pin_slot_assignment(
+                    if let Some(opt) = modal.selected_option() {
+                        self.apply_pin_slot_option(
                             &modal.target_thread_id,
                             &modal.target_title,
-                            &opt.title,
-                            opt.assignment,
+                            opt,
                         );
                     }
                 }
@@ -388,12 +385,7 @@ impl App {
             let display_title = self.display_title_for(&target_id, &fallback_title);
             let modal = PinSlotPickerModal::for_split(&self.split, &target_id, &display_title);
             if let Some(opt) = modal.option_for_digit(digit) {
-                self.apply_pin_slot_assignment(
-                    &target_id,
-                    &display_title,
-                    &opt.title,
-                    opt.assignment,
-                );
+                self.apply_pin_slot_option(&target_id, &display_title, opt);
             } else {
                 self.set_persistent_notice(format!("Slot {digit} is not available for current layout"));
             }
