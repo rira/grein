@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-10
+
+### Added
+- **Universal `Ctrl+G m` Mouse Toggle & Status Indicator (`grein-tui`):**
+  - Added `Ctrl+G m` (`m` in both `MANAGE · GREIN` and `MANAGE · WORKTREES`) for one-chord runtime toggling between pane-aware mouse mode and native terminal selection (`Cmd+C`).
+  - Added a subtle `mouse:off` badge to the bottom status bar whenever mouse capture is disabled, and pre-read `ui.mouse_capture` before `TerminalSessionHost::new` to eliminate startup enable/disable bounces.
+- **macOS Terminal Compatibility & `Terminal.app` Caveats (`README.md`, `docs/KEYBINDINGS.md`):** Documented CSI-u-capable macOS terminal recommendations (`Ghostty`, `iTerm2`, `WezTerm`, `Kitty`, `Alacritty`) alongside Apple `Terminal.app` caveats and built-in workarounds (`Ctrl+C`, `Fn+drag` → `Cmd+C`, `Ctrl+G m`, `Ctrl+G o`).
+- **Help & Borderless Copy-Zoom Polish (`render/panes.rs`, `render/help_modal.rs`):** Stripped side borders in `render_worktree_diff_pane` when `sidebar_hidden` is true (matching Transcript & Terminal copy-zoom) and added `m` (`mouse`) to `MANAGE` Help hints (`help_max_scroll == 0` at `110×30`).
+
+### Changed
+- **Neutral Crisp Inline Code Chips (`theme/presets.rs`, `markdown/inline.rs`):** Replaced cool-blue inline `` `code` `` highlights across all 16 built-in themes with neutral crisp white/silver chips (`#e2e8ff` on `#292e42` in Tokyo Night; `Color::White` on `Color::Reset` in `Ansi`) and added permanent contrast, low-chroma, and heading/accent/warning distinctness invariants.
+
+### Fixed
+- **Split-Screen Pin Slot Shifting (`split.rs`, `app/split_ops.rs`, `render/pin_modal.rs`):**
+  - Fixed `PinSlotPickerModal::for_split` ignoring `split.stage_slot`: when `#1` is pinned on the Right half (`stage_slot == 0`), picking `1+2 · Top-Right` now keeps `STG` on the Left, places `NEW` at Top-Right, and shifts `#1` down to Bottom-Right instead of teleporting `STG` and `#1`.
+  - Added missing `2+1 · Top-Left` option when `#1` is pinned on the Left, fixed `2 → 3` (`FourGrid`) row-major slot preservation (`existing_pin_order`), preserved Stage's half during `3 → 2` unpin collapse from `2+1`, and fixed `style_ascii_preview_line` to highlight `STG` even when positioned left of `NEW`.
+- **Cross-Terminal Paste (`Cmd+V` / `Event::Paste` / `SUPER+V`) Hardening (`grein-tui`):**
+  - Enabled paste across `QuickSwitcherModal` and active `Help` filter (`Event::Paste`, `SUPER+V`, `Ctrl+V`/`Alt+V`).
+  - Enabled `SUPER+V` paste in live `WRITE · SHELL` (`FocusedPane::Terminal`), skipped empty `Event::Paste("")` PTY writes, and loop-stripped nested `\x1b[201~` end markers in `vt_input::encode_paste`.
+  - Split `sanitize_color_paste` on `['\r', '\n']` for macOS `Terminal.app` bare-`\r` multiline pastes, refactored `handle_paste_event` to dispatch strictly by `top_modal()`, guarded `!active_is_group()`, and cleared stale `status_notice` on Composer text paste.
+  - Stopped Finder non-image `Ctrl+V` `file-url` copies from falling back to `public.tiff` / `NSImage` file icons in `MacOsOsascriptBackend`, added `heic`/`heif` extension recognition, and kept oversized (`> 16 MiB`) bracketed pastes draining safely inside `State::BracketedPaste` on valid UTF-8 boundaries.
+
 ## [0.13.2] - 2026-12-09
 
 ### Added
