@@ -9,7 +9,7 @@ pub fn parse_inline_spans(text: &str) -> Vec<Span<'static>> {
     parse_inline_spans_with_theme_and_arrow(
         text,
         Style::default(),
-        Color::LightCyan,
+        Color::White,
         Color::Reset,
         Color::Cyan,
         None,
@@ -705,7 +705,7 @@ mod tests {
         }));
         assert!(nested.iter().any(|s| {
             s.content == "code"
-                && s.style.fg == Some(Color::LightCyan)
+                && s.style.fg == Some(Color::White)
                 && s.style.bg.is_none()
                 && s.style.add_modifier.contains(Modifier::UNDERLINED)
         }));
@@ -720,7 +720,7 @@ mod tests {
         assert_eq!(joined(&code), "Keep [a](b) literal and plain [array] too.");
         assert!(code
             .iter()
-            .any(|s| s.content == "[a](b)" && s.style.fg == Some(Color::LightCyan) && s.style.bg.is_none()));
+            .any(|s| s.content == "[a](b)" && s.style.fg == Some(Color::White) && s.style.bg.is_none()));
 
         for raw in [
             "[empty]()",

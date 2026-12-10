@@ -146,14 +146,14 @@ fn test_gfm_table_narrow_width_wrapping_50_and_72() {
         });
         assert!(bold_pin_present, "inline bold inside wrapped cell must remain bold");
 
-        let cyan_code_present = lines.iter().any(|l| {
+        let code_present = lines.iter().any(|l| {
             l.spans
                 .iter()
-                .any(|s| s.content.contains("shared_context") && s.style.fg == Some(Color::LightCyan))
+                .any(|s| s.content.contains("shared_context") && s.style.fg == Some(Color::White))
         });
         assert!(
-            cyan_code_present,
-            "inline code inside wrapped cell must remain light cyan"
+            code_present,
+            "inline code inside wrapped cell must remain crisp white"
         );
     }
 }
@@ -254,7 +254,7 @@ fn test_headings_strip_prefix_and_parse_inline_bold_without_literal_stars() {
     assert!(lines[1]
         .spans
         .iter()
-        .any(|s| s.content == "invoke_subagent" && s.style.fg == Some(Color::LightCyan)));
+        .any(|s| s.content == "invoke_subagent" && s.style.fg == Some(Color::White)));
     assert!(lines[1].spans.iter().any(|s| {
         s.content == "caution"
             && s.style.add_modifier.contains(Modifier::BOLD)
@@ -300,7 +300,7 @@ fn test_snake_case_identifiers_and_inline_styles() {
         .any(|s| s.content == "bold" && s.style.add_modifier.contains(Modifier::BOLD)));
     assert!(spans
         .iter()
-        .any(|s| s.content == "code_**raw**_snake" && s.style.fg == Some(Color::LightCyan)));
+        .any(|s| s.content == "code_**raw**_snake" && s.style.fg == Some(Color::White)));
 }
 
 #[test]
@@ -378,7 +378,7 @@ fn test_nested_lists_blockquotes_and_fenced_code_blocks_with_pipes() {
     assert!(lines[3]
         .spans
         .iter()
-        .any(|s| s.content == "inline_fn" && s.style.fg == Some(Color::LightCyan)));
+        .any(|s| s.content == "inline_fn" && s.style.fg == Some(Color::White)));
 
     assert_eq!(texts[4], "╭─ markdown ─");
     assert_eq!(texts[5], "│ | a | b |");
@@ -395,7 +395,7 @@ fn test_nested_lists_blockquotes_and_fenced_code_blocks_with_pipes() {
     for line in &lines[5..=9] {
         assert_eq!(line.spans[0].content, "│ ");
         assert_eq!(line.spans[0].style.fg, Some(Color::DarkGray));
-        assert_eq!(line.spans[1].style.fg, Some(Color::LightCyan));
+        assert_eq!(line.spans[1].style.fg, Some(Color::White));
     }
     assert!(lines[10]
         .spans

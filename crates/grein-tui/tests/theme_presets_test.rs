@@ -434,7 +434,7 @@ fn color_caps_detection_and_render_256color_fallback() {
 fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
     let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
     assert_eq!(ansi.user_text, Color::Green);
-    assert_eq!(ansi.inline_code, Color::LightCyan);
+    assert_eq!(ansi.inline_code, Color::White);
     assert_eq!(ansi.inline_code_bg, Color::Reset);
     assert_eq!(ansi.code_comment, Color::DarkGray);
 
@@ -443,7 +443,7 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
     assert_eq!(map.get("user_text").map(String::as_str), Some("green"));
     assert_eq!(
         map.get("inline_code").map(String::as_str),
-        Some("light_cyan")
+        Some("white")
     );
     assert_eq!(
         map.get("inline_code_bg").map(String::as_str),
@@ -483,8 +483,11 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
     for &preset in ThemePreset::all() {
         let palette = ThemePalette::from_preset(preset);
         if preset == ThemePreset::Ansi {
-            assert_eq!(palette.inline_code, Color::LightCyan);
+            assert_eq!(palette.inline_code, Color::White);
             assert_eq!(palette.inline_code_bg, Color::Reset);
+            assert_ne!(palette.inline_code, palette.heading);
+            assert_ne!(palette.inline_code, palette.accent);
+            assert_ne!(palette.inline_code, palette.warning);
             continue;
         }
         assert_ne!(
@@ -504,18 +507,31 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
             palette.inline_code_bg, palette.selection_bg,
             "Preset {preset:?} inline_code_bg must differ from selection_bg"
         );
-        if let Color::Rgb(r, _g, b) = palette.inline_code {
+        assert_ne!(
+            palette.inline_code, palette.heading,
+            "Preset {preset:?} inline_code must remain distinct from heading"
+        );
+        assert_ne!(
+            palette.inline_code, palette.accent,
+            "Preset {preset:?} inline_code must remain distinct from accent"
+        );
+        assert_ne!(
+            palette.inline_code, palette.warning,
+            "Preset {preset:?} inline_code must remain distinct from warning"
+        );
+        if let Color::Rgb(r, g, b) = palette.inline_code {
+            let chroma = r.max(g).max(b) - r.min(g).min(b);
             assert!(
-                b > r,
-                "Preset {preset:?} inline_code RGB({r},{b}) must be cool blue/ice, not warm peach/yellow"
+                chroma <= 40,
+                "Preset {preset:?} inline_code RGB({r},{g},{b}) must stay neutral crisp white/silver (chroma={chroma} > 40)"
             );
         } else {
             panic!("Expected RGB inline_code for {preset:?}");
         }
         let cr_chip = contrast_ratio(palette.inline_code, palette.inline_code_bg);
         assert!(
-            cr_chip >= 3.5,
-            "Preset {preset:?} CR(inline_code, inline_code_bg) = {cr_chip:.2} < 3.5"
+            cr_chip >= 4.5,
+            "Preset {preset:?} CR(inline_code, inline_code_bg) = {cr_chip:.2} < 4.5"
         );
         for (name, color) in [
             ("user_text", palette.user_text),
