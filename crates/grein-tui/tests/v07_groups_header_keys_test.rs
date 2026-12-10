@@ -428,9 +428,9 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     let collapsed = render_screen(&terminal);
     assert!(collapsed.contains("▸ [Backend] (+2)"), "{collapsed}");
 
-    // Retired w, m, o, y on Group do not queue actions; :worktree & :join commands guard Group
+    // Retired w, c, o, y on Group do not queue actions; :worktree & :join commands guard Group
     app.pending_actions.clear();
-    for ch in ['w', 'm', 'o', 'y'] {
+    for ch in ['w', 'c', 'o', 'y'] {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
         assert!(
             app.pending_actions.is_empty(),

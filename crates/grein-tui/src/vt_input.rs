@@ -149,7 +149,10 @@ pub fn encode_key_event(key: KeyEvent, application_cursor: bool) -> Option<Vec<u
 
 pub fn encode_paste(text: &str, bracketed_paste: bool) -> Vec<u8> {
     if bracketed_paste {
-        let sanitized = text.replace("\x1b[201~", "");
+        let mut sanitized = text.replace("\x1b[201~", "");
+        while sanitized.contains("\x1b[201~") {
+            sanitized = sanitized.replace("\x1b[201~", "");
+        }
         let mut out = Vec::with_capacity(sanitized.len() + 12);
         out.extend_from_slice(b"\x1b[200~");
         out.extend_from_slice(sanitized.as_bytes());

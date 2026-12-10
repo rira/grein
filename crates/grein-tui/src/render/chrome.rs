@@ -417,6 +417,12 @@ pub(super) fn render_status_bar(
     let vis = &state.chrome_visibility;
     let muted_style = Style::default().fg(theme.muted).bg(bar_bg);
     let mut right_segments: Vec<(String, Style)> = Vec::new();
+    if !state.mouse_capture {
+        right_segments.push((
+            "mouse:off".to_string(),
+            Style::default().fg(theme.warning).bg(bar_bg),
+        ));
+    }
     if state.split.is_split() {
         let split_badge = match state.split.layout {
             crate::split::SplitLayout::Single => "split 1",
@@ -499,11 +505,14 @@ pub(super) fn render_status_bar(
     }
     let tail_subagent = (show_subagents && subagent_count > 0 && right_segments.len() > 1)
         .then(|| format!(" · {sa_label}"));
-    let min_right_reserve = if show_subagents && subagent_count > 0 {
+    let mut min_right_reserve = if show_subagents && subagent_count > 0 {
         (display_width(&sa_label) + 4).min(total_right_chars + 3)
     } else {
         0
     };
+    if !state.mouse_capture {
+        min_right_reserve = min_right_reserve.max(display_width("mouse:off") + 2);
+    }
 
     if search.is_visible() {
         let prefix = match search.direction {

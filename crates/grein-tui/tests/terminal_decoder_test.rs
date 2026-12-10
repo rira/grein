@@ -555,3 +555,57 @@ fn decodes_ctrl_shifted_uppercase_ascii_and_alt_switcher_sequences() {
     assert_eq!(caps_mok.modifiers, KeyModifiers::CONTROL);
     assert_eq!(caps_mok.state, KeyEventState::CAPS_LOCK);
 }
+
+#[test]
+fn oversized_bracketed_paste_stays_in_paste_state_until_end_marker_and_preserves_utf8_boundary() {
+    const MAX_LEN: usize = 16 * 1024 * 1024;
+    let mut decoder = TerminalInputDecoder::new();
+
+    assert!(decoder.feed(b"\x1b[200~").is_empty());
+
+    // Place a 4-byte UTF-8 emoji ('🦀') straddling MAX_LEN so bytes [MAX_LEN - 2 .. MAX_LEN + 2]
+    // would be an incomplete UTF-8 prefix if cut mid-sequence.
+    let mut payload = vec![b'a'; MAX_LEN - 2];
+    payload.extend_from_slice("🦀".as_bytes());
+    payload.extend_from_slice(b"EXCESS_WITH_ESC_\x1b[1;2A_AND_KEYS_");
+    payload.extend_from_slice(b"\x1b[201~");
+    payload.extend_from_slice(b"z\x1b[1;2A");
+
+    let events = decoder.feed(&payload);
+    assert_eq!(events.len(), 3, "expected Paste + 'z' + Shift+Up");
+    match &events[0].event {
+        Event::Paste(text) => {
+            assert_eq!(text.len(), MAX_LEN - 2);
+            assert!(text.bytes().all(|b| b == b'a'));
+        }
+        other => panic!("expected Event::Paste, got {other:?}"),
+    }
+    assert_eq!(
+        events[1].event,
+        Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE))
+    );
+    assert_eq!(
+        events[2].event,
+        Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT))
+    );
+
+    // Also verify when \x1b[201~ itself starts just before MAX_LEN (no truncation).
+    let mut exact_decoder = TerminalInputDecoder::new();
+    let mut exact = Vec::with_capacity(MAX_LEN + 16);
+    exact.extend_from_slice(b"\x1b[200~");
+    exact.resize(6 + MAX_LEN - 2, b'b');
+    exact.extend_from_slice(b"\x1b[201~k");
+    let exact_events = exact_decoder.feed(&exact);
+    assert_eq!(exact_events.len(), 2);
+    match &exact_events[0].event {
+        Event::Paste(text) => {
+            assert_eq!(text.len(), MAX_LEN - 2);
+            assert!(text.bytes().all(|b| b == b'b'));
+        }
+        other => panic!("expected Event::Paste, got {other:?}"),
+    }
+    assert_eq!(
+        exact_events[1].event,
+        Event::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE))
+    );
+}

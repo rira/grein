@@ -1392,10 +1392,10 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
         })
     );
 
-    // Retired 'm' in Tree is a no-op; :join in palette on child -> target t-root; on root -> notice
+    // Retired 'c' in Tree is a no-op; :join in palette on child -> target t-root; on root -> notice
     app.set_focus(FocusedPane::Tree);
     app.tree.select_index(1);
-    app.handle_key_event(key(KeyCode::Char('m')));
+    app.handle_key_event(key(KeyCode::Char('c')));
     assert!(app.pending_actions.is_empty());
     app.open_command_palette("join");
     app.handle_key_event(key(KeyCode::Enter));

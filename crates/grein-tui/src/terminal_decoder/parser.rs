@@ -134,6 +134,9 @@ pub struct TerminalInputDecoder {
     raw: Vec<u8>,
     utf8_buf: Vec<u8>,
     paste_buf: Vec<u8>,
+    paste_tail: [u8; 6],
+    paste_tail_len: u8,
+    paste_bytes_seen: usize,
 }
 
 impl Default for TerminalInputDecoder {
@@ -142,7 +145,15 @@ impl Default for TerminalInputDecoder {
 
 impl TerminalInputDecoder {
     pub fn new() -> Self {
-        Self { state: State::Ground, raw: Vec::with_capacity(64), utf8_buf: Vec::with_capacity(4), paste_buf: Vec::new() }
+        Self {
+            state: State::Ground,
+            raw: Vec::with_capacity(64),
+            utf8_buf: Vec::with_capacity(4),
+            paste_buf: Vec::new(),
+            paste_tail: [0; 6],
+            paste_tail_len: 0,
+            paste_bytes_seen: 0,
+        }
     }
 
     pub fn has_pending_esc(&self) -> bool { matches!(self.state, State::EscPending) }
@@ -190,6 +201,8 @@ impl TerminalInputDecoder {
         self.raw.clear();
         self.utf8_buf.clear();
         self.paste_buf.clear();
+        self.paste_tail_len = 0;
+        self.paste_bytes_seen = 0;
     }
 
     fn reenter_esc(&mut self) {
@@ -284,6 +297,8 @@ impl TerminalInputDecoder {
             let body = &self.raw[2..self.raw.len() - 1];
             if body == b"200" && b == b'~' {
                 self.paste_buf.clear();
+                self.paste_tail_len = 0;
+                self.paste_bytes_seen = 0;
                 self.state = State::BracketedPaste;
             } else if let Some(event) = decode_csi_sequence(body, b) {
                 self.emit_event(event, out);
@@ -326,19 +341,53 @@ impl TerminalInputDecoder {
     }
 
     fn step_bracketed_paste(&mut self, b: u8, out: &mut Vec<DecodedInput>) {
-        self.raw.push(b);
-        self.paste_buf.push(b);
-        if self.paste_buf.ends_with(PASTE_END_MARKER) {
-            let text_len = self.paste_buf.len() - PASTE_END_MARKER.len();
-            let text = String::from_utf8_lossy(&self.paste_buf[..text_len]).into_owned();
+        if self.raw.len() < MAX_PASTE_LEN + PASTE_END_MARKER.len() + 6 {
+            self.raw.push(b);
+        }
+        self.paste_bytes_seen = self.paste_bytes_seen.saturating_add(1);
+        if self.paste_buf.len() < MAX_PASTE_LEN {
+            self.paste_buf.push(b);
+        }
+        if (self.paste_tail_len as usize) < PASTE_END_MARKER.len() {
+            self.paste_tail[self.paste_tail_len as usize] = b;
+            self.paste_tail_len += 1;
+        } else {
+            self.paste_tail.copy_within(1.., 0);
+            self.paste_tail[PASTE_END_MARKER.len() - 1] = b;
+        }
+        if self.paste_tail_len as usize == PASTE_END_MARKER.len()
+            && self.paste_tail == PASTE_END_MARKER
+        {
+            let content_len = self.paste_bytes_seen.saturating_sub(PASTE_END_MARKER.len());
+            let keep_len = self.paste_buf.len().min(content_len);
+            let slice = if content_len > MAX_PASTE_LEN {
+                truncate_to_valid_utf8_end(&self.paste_buf[..keep_len])
+            } else {
+                &self.paste_buf[..keep_len]
+            };
+            let text = String::from_utf8_lossy(slice).into_owned();
             self.paste_buf.clear();
-            self.emit_event(Event::Paste(text), out);
-        } else if self.paste_buf.len() >= MAX_PASTE_LEN {
-            let text = String::from_utf8_lossy(&self.paste_buf).into_owned();
-            self.paste_buf.clear();
+            self.paste_tail_len = 0;
+            self.paste_bytes_seen = 0;
             self.emit_event(Event::Paste(text), out);
         }
     }
+}
+
+fn truncate_to_valid_utf8_end(bytes: &[u8]) -> &[u8] {
+    let scan_from = bytes.len().saturating_sub(4);
+    if let Some(rel) = bytes[scan_from..]
+        .iter()
+        .rposition(|&b| (b & 0b1100_0000) != 0b1000_0000)
+    {
+        let lead_idx = scan_from + rel;
+        if let Err(err) = std::str::from_utf8(&bytes[lead_idx..]) {
+            if err.error_len().is_none() {
+                return &bytes[..lead_idx];
+            }
+        }
+    }
+    bytes
 }
 
 fn utf8_expected_len(lead: u8) -> Option<usize> {

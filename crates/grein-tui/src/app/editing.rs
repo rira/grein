@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::clipboard::is_image_validation_error;
 
 use super::transcript_ops::TranscriptScroll;
-use super::types::{App, AppAction, FocusedPane, SidebarView};
+use super::types::{ActiveModal, App, AppAction, FocusedPane, SidebarView};
 
 pub(super) use crate::search::clamp_char_boundary;
 
@@ -35,7 +35,7 @@ fn is_word_char(ch: char) -> bool {
 }
 
 fn sanitize_color_paste(text: &str) -> String {
-    text.lines()
+    text.split(['\r', '\n'])
         .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or("")
@@ -202,7 +202,7 @@ fn has_supported_image_extension(path: &Path) -> bool {
     };
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff"
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif"
     )
 }
 
@@ -351,7 +351,7 @@ impl App {
         }
     }
 
-    pub(crate) fn apply_clipboard_pasted(
+    pub fn apply_clipboard_pasted(
         &mut self,
         prefer_image: bool,
         primary: bool,
@@ -389,46 +389,70 @@ impl App {
 
     pub fn handle_paste_event(&mut self, text: &str) -> bool {
         self.sync_focus_in();
-        if let Some(ref mut picker) = self.theme_picker {
-            if picker.active_tab == crate::theme::SettingsModalTab::Colors {
-                if let Some(ref mut buf) = picker.color_input {
-                    let clean = sanitize_color_paste(text);
-                    if clean.is_empty() {
-                        return false;
+        if let Some(modal) = self.top_modal() {
+            let handled = match modal {
+                ActiveModal::Settings => {
+                    if let Some(ref mut picker) = self.theme_picker {
+                        if picker.active_tab == crate::theme::SettingsModalTab::Colors {
+                            if let Some(ref mut buf) = picker.color_input {
+                                let clean = sanitize_color_paste(text);
+                                if clean.is_empty() {
+                                    return false;
+                                }
+                                buf.push_str(&clean);
+                                picker.color_error = None;
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
                     }
-                    buf.push_str(&clean);
-                    picker.color_error = None;
-                    self.sync_focus_out();
-                    return true;
                 }
+                ActiveModal::Palette => {
+                    let single_line: String =
+                        text.chars().filter(|&c| c != '\r' && c != '\n').collect();
+                    let pos = clamp_char_boundary(&self.palette_input, self.palette_cursor);
+                    self.palette_input.insert_str(pos, &single_line);
+                    self.palette_cursor = pos + single_line.len();
+                    self.palette_match_idx = 0;
+                    true
+                }
+                ActiveModal::SessionPicker => self.paste_into_session_picker(text),
+                ActiveModal::QuickSwitcher => self.paste_into_quick_switcher(text),
+                ActiveModal::Help => {
+                    if self.help_filter_active {
+                        let single_line: String =
+                            text.chars().filter(|&c| c != '\r' && c != '\n').collect();
+                        if !single_line.is_empty() {
+                            self.help_filter_query.push_str(&single_line);
+                            self.help_scroll_offset = 0;
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                ActiveModal::Permission
+                | ActiveModal::ProfileEnterConfirm
+                | ActiveModal::WorktreeDelete
+                | ActiveModal::ThreadDelete
+                | ActiveModal::QuitConfirm
+                | ActiveModal::AgentPicker
+                | ActiveModal::ProfilePicker
+                | ActiveModal::ConfigPicker
+                | ActiveModal::PinSlotPicker => false,
+            };
+            if handled {
+                self.sync_focus_out();
             }
+            return handled;
         }
-        if self.palette_active
-            && self.pending_permission.is_none()
-            && self.pending_profile_enter.is_none()
-            && self.pending_worktree_delete.is_none()
-            && self.pending_thread_delete.is_none()
-            && self.pending_quit_confirm.is_none()
-        {
-            let single_line: String = text.chars().filter(|&c| c != '\r' && c != '\n').collect();
-            let pos = clamp_char_boundary(&self.palette_input, self.palette_cursor);
-            self.palette_input.insert_str(pos, &single_line);
-            self.palette_cursor = pos + single_line.len();
-            self.palette_match_idx = 0;
-            self.sync_focus_out();
-            return true;
-        }
-        if self.top_modal() == Some(super::types::ActiveModal::SessionPicker)
-            && self.paste_into_session_picker(text)
-        {
-            self.sync_focus_out();
-            return true;
-        }
-        if self.has_active_modal() {
-            return false;
-        }
-        if self.focused_pane == FocusedPane::Terminal {
-            if self.is_terminal_exited(&self.active_thread_id) {
+        if self.focused_pane == FocusedPane::Terminal && !self.active_is_group() {
+            if text.is_empty() || self.is_terminal_exited(&self.active_thread_id) {
                 return false;
             }
             let bracketed = self
@@ -476,7 +500,7 @@ impl App {
             self.sync_focus_out();
             return true;
         }
-        if self.focused_pane == FocusedPane::Composer {
+        if self.focused_pane == FocusedPane::Composer && !self.active_is_group() {
             if text.is_empty() {
                 if self.can_attach_image_in_composer() {
                     if self.async_clipboard {
@@ -517,6 +541,7 @@ impl App {
             let pos = clamp_char_boundary(&self.input_buffer, self.cursor_position);
             self.input_buffer.insert_str(pos, &normalized);
             self.cursor_position = pos + normalized.len();
+            self.status_notice = None;
             self.composer_history.reset_navigation();
             self.composer_desired_col = None;
             self.composer_completion_dismissed = false;

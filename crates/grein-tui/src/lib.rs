@@ -67,14 +67,31 @@ pub async fn run_with_engine_and_services(
         .map(|_| ())
 }
 
+pub fn initial_mouse_capture_from_services(services: &TuiServices) -> bool {
+    let Some(ref repo) = services.preference_repo else {
+        return true;
+    };
+    let Ok(Some(raw)) = repo.get("ui", "mouse_capture") else {
+        return true;
+    };
+    !matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "false" | "0" | "no" | "off"
+    )
+}
+
 pub async fn run_with_engine_and_services_exit(
     engine: Arc<dyn TuiEnginePort>,
     services: TuiServices,
 ) -> std::io::Result<TuiExitReason> {
+    let initial_mouse_capture = initial_mouse_capture_from_services(&services);
     let host = Arc::new(std::sync::Mutex::new(terminal::TerminalSessionHost::new(
         Arc::clone(&services.terminal),
         terminal::TerminalEnv::from_env(),
-        terminal::TerminalSessionOptions::default(),
+        terminal::TerminalSessionOptions {
+            mouse_capture: initial_mouse_capture,
+            ..Default::default()
+        },
     )?));
     let initial_bytes = host
         .lock()

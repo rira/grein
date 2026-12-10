@@ -721,6 +721,9 @@ impl App {
                     (KeyCode::End, false, false) => {
                         self.help_scroll_offset = self.help_max_scroll;
                     }
+                    _ if is_paste_key(key) => {
+                        self.paste_from_clipboard();
+                    }
                     (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
                         self.help_filter_query.push(c);
                         self.help_scroll_offset = 0;

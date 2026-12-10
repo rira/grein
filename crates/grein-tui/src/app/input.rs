@@ -246,6 +246,9 @@ impl App {
                 });
             let in_palette = self.top_modal() == Some(ActiveModal::Palette);
             let in_session_picker = self.top_modal() == Some(ActiveModal::SessionPicker);
+            let in_quick_switcher = self.top_modal() == Some(ActiveModal::QuickSwitcher);
+            let in_help_filter =
+                self.top_modal() == Some(ActiveModal::Help) && self.help_filter_active;
             let in_search = !self.has_active_modal() && self.transcript_search.editing;
             let in_rename = !self.has_active_modal()
                 && self.focused_pane == FocusedPane::Tree
@@ -254,6 +257,11 @@ impl App {
                 && self.focused_pane == FocusedPane::Tree
                 && self.sidebar_view == SidebarView::Worktrees
                 && self.worktree_filter_active;
+            let in_terminal = !self.has_active_modal()
+                && !self.active_is_group()
+                && !self.transcript_search.editing
+                && self.focused_pane == FocusedPane::Terminal
+                && !self.is_terminal_exited(&self.active_thread_id);
             let in_composer = !self.has_active_modal()
                 && !self.active_is_group()
                 && !self.transcript_search.editing
@@ -261,9 +269,12 @@ impl App {
             if in_color_input
                 || in_palette
                 || in_session_picker
+                || in_quick_switcher
+                || in_help_filter
                 || in_search
                 || in_rename
                 || in_wt_filter
+                || in_terminal
                 || in_composer
             {
                 self.paste_from_clipboard();
@@ -599,6 +610,12 @@ impl App {
             if no_ctrl_alt && !shift && key.code == KeyCode::Char('o') {
                 self.sidebar_unhidden_by_manage = false;
                 self.open_quick_switcher();
+                self.sync_focus_out();
+                return true;
+            }
+            if no_ctrl_alt && !shift && key.code == KeyCode::Char('m') {
+                self.sidebar_unhidden_by_manage = false;
+                self.set_mouse_capture_enabled(!self.mouse_capture);
                 self.sync_focus_out();
                 return true;
             }

@@ -326,7 +326,12 @@ pub(super) fn render_worktree_diff_pane(
     state: &AppState,
     capture_lines: bool,
 ) -> WorktreeDiffRenderResult {
-    render_worktree_diff_pane_opts(f, area, state, capture_lines, Borders::ALL, true, None)
+    let borders = if state.sidebar_hidden {
+        Borders::TOP | Borders::BOTTOM
+    } else {
+        Borders::ALL
+    };
+    render_worktree_diff_pane_opts(f, area, state, capture_lines, borders, true, None)
 }
 
 pub(super) fn render_worktree_diff_pane_opts(

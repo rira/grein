@@ -416,7 +416,7 @@ function run() {\n\
   if ((!fileUrlStr || fileUrlStr.isNil()) && $.NSPasteboardTypeFileURL) {\n\
     fileUrlStr = pb.stringForType($.NSPasteboardTypeFileURL);\n\
   }\n\
-  if (fileUrlStr && !fileUrlStr.isNil()) {\n\
+  if (fileUrlStr && !fileUrlStr.isNil() && String(ObjC.unwrap(fileUrlStr) || '').length > 0) {\n\
     var url = $.NSURL.URLWithString(fileUrlStr);\n\
     if (url && !url.isNil()) {\n\
       var scheme = url.scheme ? String(ObjC.unwrap(url.scheme) || '').toLowerCase() : '';\n\
@@ -426,14 +426,17 @@ function run() {\n\
           var ext = String(ObjC.unwrap(path.pathExtension) || '').toLowerCase();\n\
           if (/^(png|jpe?g|gif|webp|bmp|tiff?)$/.test(ext)) {\n\
             var fileData = $.NSData.dataWithContentsOfFile(path);\n\
-            if (writeBytes(fileData)) return;\n\
+            writeBytes(fileData);\n\
+            return;\n\
           } else if (/^(heic|heif)$/.test(ext)) {\n\
             var fileImg = $.NSImage.alloc.initWithContentsOfFile(path);\n\
-            if (writePngFromImage(fileImg, pngType)) return;\n\
+            writePngFromImage(fileImg, pngType);\n\
+            return;\n\
           }\n\
         }\n\
       }\n\
     }\n\
+    return;\n\
   }\n\
   var tiff = pb.dataForType('public.tiff');\n\
   if (tiff && !tiff.isNil()) {\n\

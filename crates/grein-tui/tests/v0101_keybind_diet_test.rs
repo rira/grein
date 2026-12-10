@@ -239,12 +239,11 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
     app.status_notice = None;
     app.last_copied_text = None;
 
-    // Retired MANAGE keys in Grein view: A, c, m, n (no active search), S, y, P
+    // Retired MANAGE keys in Grein view: A, c, n (no active search), S, y, P
     for ev in [
         shift_char('A'),
         shift_char('P'),
         key(KeyCode::Char('c')),
-        key(KeyCode::Char('m')),
         key(KeyCode::Char('n')),
         shift_char('S'),
         key(KeyCode::Char('y')),

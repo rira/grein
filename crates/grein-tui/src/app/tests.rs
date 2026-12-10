@@ -463,7 +463,7 @@ fn test_composer_command_parsing_and_root_join_guard() {
 
     app.status_notice = None;
     app.set_focus(FocusedPane::Tree);
-    app.handle_key_event(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+    app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
     assert!(app.pending_actions.is_empty());
     assert_eq!(app.status_notice, None);
 

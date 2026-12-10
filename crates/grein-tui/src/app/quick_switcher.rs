@@ -9,7 +9,7 @@ use crate::runner::compute_ordered_thread_indices;
 use crate::split::SlotId;
 
 use super::dopamine::UnreadBadge;
-use super::editing::{clamp_char_boundary, is_altgr_char, prev_word_boundary};
+use super::editing::{clamp_char_boundary, is_altgr_char, is_paste_key, prev_word_boundary};
 use super::types::App;
 use super::workspace_label::root_workspace_label_with_home;
 
@@ -401,6 +401,23 @@ impl App {
         });
     }
 
+    pub(super) fn paste_into_quick_switcher(&mut self, text: &str) -> bool {
+        let Some(ref mut modal) = self.quick_switcher else {
+            return false;
+        };
+        let single_line: String = text.chars().filter(|&c| c != '\r' && c != '\n').collect();
+        if single_line.is_empty() {
+            return true;
+        }
+        let pos = clamp_char_boundary(&modal.query, modal.cursor);
+        modal.query.insert_str(pos, &single_line);
+        modal.cursor = pos + single_line.len();
+        modal.selected_idx = 0;
+        modal.scroll_offset = 0;
+        modal.clamp_selection();
+        true
+    }
+
     pub(super) fn handle_key_quick_switcher(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -411,6 +428,11 @@ impl App {
             (KeyCode::Esc, false, false) | (KeyCode::Char('c' | 'C'), true, false)
         ) {
             self.quick_switcher = None;
+            return;
+        }
+
+        if is_paste_key(key) {
+            self.paste_from_clipboard();
             return;
         }
 

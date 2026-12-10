@@ -296,9 +296,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: MANAGE_SEC,
-            keys: "s, p, w, :, /, ?, z, q, o".to_string(),
-            description: "Shell, pin, pane, cmd, /, ?, zoom, quit, switch".to_string(),
-            keywords: "shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quit quick switcher",
+            keys: "s, p, w, :, /, ?, z, q, o, m".to_string(),
+            description: "Shell, pin, pane, cmd, /, ?, zoom, q, switch, mouse".to_string(),
+            keywords: "shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quit quick switcher mouse capture",
         },
         HelpEntry {
             section: WT_SEC,

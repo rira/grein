@@ -142,7 +142,7 @@ While the PTY child process is running:
 - **Intercept Allowlist:** Only active `write` keymap chords (defaults: `Ctrl+G`, `Ctrl+Shift+P`, `Shift+↑/↓/←/→`, minus `Ctrl+O` and the `alternate_screen` passthrough set when applicable) are intercepted by Grein.
 - **Native Shell Passthrough:** `Tab`, `Shift+Tab`, `PageUp`, `PageDown`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Y`, `Ctrl+N`, `Ctrl+P`, `Ctrl+E`, `Ctrl+T`, `Ctrl+Q`, `Ctrl+F`, `Ctrl+C`, `Esc`, `?`, and all `F1..F12`/navigation keys pass straight to `vt_input::encode_key_event` (respecting `application_cursor` `CSI`/`SS3` mode, sending `\x1b[5~` / `\x1b[6~` for `PageUp` / `PageDown`). Embedded PTYs scrub `COLUMNS`/`LINES` and multiplexer env vars and emulate `CSI F/E/s/u/?1047/?1048`, `CSI 3 J`, `CSI ?2026` synchronized output, and `\r` overwrites cleanly.
 - **Swedish & International `AltGr`:** Printable non-control, non-ASCII-alphabetic characters arriving with `CONTROL | ALT` (such as `@`, `£`, `$`, `{`, `}`, `[`, `]`, `\`, `|`, `~`, `€`, `µ`) encode directly as raw UTF-8 bytes instead of being mangled into `Esc+Ctrl` sequences.
-- **`Ctrl+V` Raw `\x16` Preservation:** `FocusedPane::Terminal` does **not** intercept `Ctrl+V` as a clipboard paste shortcut; it forwards raw `0x16` (`\x16`) to the PTY so shell `quoted-insert` and Vim visual-block mode work natively. Paste into a live PTY using terminal bracketed paste (`\x1b[200~...\x1b[201~`) or middle-click.
+- **`Ctrl+V` Raw `\x16` Preservation vs. `Cmd+V` / Bracketed Paste:** `FocusedPane::Terminal` does **not** intercept `Ctrl+V` as a clipboard paste shortcut; it forwards raw `0x16` (`\x16`) to the PTY so shell `quoted-insert` and Vim visual-block mode work natively. Paste into a live PTY using `Cmd+V` (`SUPER+V`), terminal bracketed paste (`\x1b[200~...\x1b[201~`), or middle-click.
 
 ### Exited PTY Controls
 
@@ -172,6 +172,7 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 | `Ctrl+B` / `Ctrl+F` | Scroll right-pane preview up/down full-page (transcript / `⎇ Diff`, or `±10` PTY scrollback rows) |
 | `:` *(and `p` in `⎇ Worktrees`)* | Open centered fuzzy **Command Palette** (`:` in both views; `p` opens Command Palette in `⎇ Worktrees`, while `p` pins/unpins split panes in `ᛇ Grein`) |
 | `o` | Open global `fzf`-style **Quick-Switcher** (`Ctrl+G o` from `WRITE`; works in both `ᛇ Grein` and `⎇ Worktrees`) |
+| `m` | Toggle terminal mouse capture on/off (`Ctrl+G m` from `WRITE`; works in both `ᛇ Grein` and `⎇ Worktrees`, persisted under `ui.mouse_capture`, showing `mouse:off` in the footer when off) |
 | `?` | Open Help modal |
 | `q` / `Ctrl+C` | Quit TUI (`q` cleanly detaches without killing running sessions when attached to the background server; in `--sandbox`, opens confirmation modal if live terminals or busy agent turns are active) |
 
@@ -241,7 +242,7 @@ Mouse events are handled when no modal is open (`Permission`, `SessionPicker`, `
 
 ### Clipboard, Mouse Capture (`:mouse`) & Copy Commands
 
-- **Runtime Mouse Capture (`:mouse [on|off]` & `Settings` → `Mouse capture`):** Toggle terminal mouse capture live via `:mouse` / `/:mouse [on|off]` or the `Mouse capture` checkbox in `Settings` (persisted in `grein.db` under `ui.mouse_capture`). Turning mouse capture off restores native terminal drag selection and native `Cmd+C` without holding `Fn` (on Apple `Terminal.app`, `Fn+drag` also selects natively while mouse capture is on).
+- **Runtime Mouse Capture (`Ctrl+G m`, `:mouse [on|off]` & `Settings` → `Mouse capture`):** Toggle terminal mouse capture live via `Ctrl+G m` (`m` in `MANAGE`), `:mouse` / `/:mouse [on|off]`, or the `Mouse capture` checkbox in `Settings` (persisted in `grein.db` under `ui.mouse_capture`). When disabled, a subtle `mouse:off` indicator appears in the bottom status bar and native terminal drag selection + native `Cmd+C` work without holding `Fn` (on Apple `Terminal.app`, `Fn+drag` also selects natively while mouse capture is on).
 - **Text & Image Backends (`ChainedClipboardDriver` & `clipboard_image.rs`):** Text copy tries `pbcopy` (macOS), `wl-copy` → `xclip` → `xsel` (Wayland), or `xclip` → `xsel` (X11), plus WSL `clip.exe` / `powershell.exe` fallback, with automatic `OSC 52` fallback (`\x1bPtmux;...\x1b\\` under `tmux`, skipped on terminals whose provider sets `osc52_clipboard: false` such as Apple `Terminal.app`). Image paste (`Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V`, empty bracketed paste, or dragged local image path in Composer) checks images before text via `pngpaste` → `osascript` (macOS), `wl-paste --no-newline` (Wayland), `xclip` (X11), and WSL `powershell.exe` (`GetImage()` + `GetFileDropList()`, continuing past empty/disconnected WSLg Wayland/X11 sockets and detecting `/proc/sys/kernel/osrelease` when WSL env vars are unset) for `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/bmp`, and `image/tiff` up to **10 MiB** (non-LLM formats fall back to staged disk attachments).
 - **Keyboard Copy:** `/:copy` (`:copy`) copies the latest assistant reply or PTY screen; `/:copy code` copies the last fenced code block; `/:copy all` copies the full transcript; `Ctrl+G z` / `:zoom` (`/:zoom`) hides the sidebar (`copy zoom`) for distraction-free copying.
 
@@ -429,6 +430,12 @@ Custom keybindings are stored in `~/.config/grein/grein.db` (or `$GREIN_CONFIG_D
     - **Leading-Semicolon `CSI` Sequences:** Decodes `\x1b[;2A`..`D` alongside standard `\x1b[1;2A`..`D` and `1:2`/`1:3` repeat/release suffixes.
     - **Split-Packet `ESC` Buffering:** Buffers partial `ESC`/`CSI`/`SS3` sequences across `read(2)` chunks and waits for `ESC_IDLE_TIMEOUT` (`25 ms`) before flushing a standalone `Esc`, preventing `Shift+Arrow` or `Alt+` chords from splitting into `Esc` + `[...`.
     - **Bounded Kitty Keyboard Protocol (KKP) Probing:** `TerminalSessionHost` sends `\x1b[?u\x1b[c` (`CSI ?u` + `DA1`) bounded by `DA1` or `probe_kitty_timeout_ms` via `KittyProbeScanner`, enabling Kitty disambiguation only when confirmed and replaying any buffered user keystrokes into the event loop.
+- **macOS Terminal Compatibility & `Terminal.app` Caveats:**
+  - **Recommended macOS Terminals:** **Ghostty, iTerm2, WezTerm, Kitty, Alacritty** provide full 24-bit truecolor, CSI-u (`Ctrl+Shift+O`/`P`/`C`), `Alt+Shift+Arrows` split focus, right-click copy, and `grein terminal setup <app>`.
+  - **Stock Apple `Terminal.app` Caveats & Workarounds:**
+    - **No CSI-u:** `Ctrl+Shift+O`/`P`/`C` are not distinguished from `Ctrl+O`/`P`/`C`. Use **`Ctrl+G o`** (Quick-Switcher), **`Ctrl+G :`** (Command Palette), and **`Ctrl+G w`** / **`Ctrl+G z`**, which work out of the box without *Option as Meta*.
+    - **AppKit `Cmd+C` & Right-Click Interception:** While mouse capture is enabled, copy an active selection with **`Ctrl+C`**, hold **`Fn+drag`** → **`Cmd+C`**, or press **`Ctrl+G m`** (or `/:mouse off`, showing `mouse:off` in the footer) for native selection + **`Cmd+C`**.
+    - **Paste:** Raw clipboard screenshots in `Composer` use **`Ctrl+V`**, whereas **`Cmd+V`** works via bracketed paste for text and image file paths (and in `QuickSwitcher`, Help `/` filter, `Settings → Colors`, and `WRITE · SHELL`).
 - **Zero-Config Stock macOS & Nordic/European Keyboards:**
   - Grein works out of the box on stock Apple `Terminal.app` and Nordic/European keyboard layouts **without** enabling *Option as Meta* or adding custom escape maps:
     - `Ctrl+G 1..9`: Switch directly to root thread `1..9` and return to `WRITE`.
