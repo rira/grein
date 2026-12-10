@@ -77,10 +77,10 @@ struct TerminalWireProfile {
     shift_down: Option<&'static [u8]>,
     shift_left: Option<&'static [u8]>,
     shift_right: Option<&'static [u8]>,
-    alt_shift_up: Option<&'static [u8]>,
-    alt_shift_down: Option<&'static [u8]>,
-    alt_shift_left: Option<&'static [u8]>,
-    alt_shift_right: Option<&'static [u8]>,
+    ctrl_shift_up: Option<&'static [u8]>,
+    ctrl_shift_down: Option<&'static [u8]>,
+    ctrl_shift_left: Option<&'static [u8]>,
+    ctrl_shift_right: Option<&'static [u8]>,
     bracket_next: Option<&'static [u8]>,
 }
 
@@ -107,10 +107,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[B"),
         shift_left: Some(b"\x1b[D"),
         shift_right: Some(b"\x1b[C"),
-        alt_shift_up: None,
-        alt_shift_down: None,
-        alt_shift_left: None,
-        alt_shift_right: None,
+        ctrl_shift_up: None,
+        ctrl_shift_down: None,
+        ctrl_shift_left: None,
+        ctrl_shift_right: None,
         bracket_next: Some(b"]"),
     },
     TerminalWireProfile {
@@ -135,10 +135,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[1;2B"),     // $F701
         shift_left: Some(b"\x1b[1;2D"),     // $F702
         shift_right: Some(b"\x1b[1;2C"),    // $F703
-        alt_shift_up: Some(b"\x1b[1;4A"),   // ~$F700
-        alt_shift_down: Some(b"\x1b[1;4B"), // ~$F701
-        alt_shift_left: Some(b"\x1b[1;4D"), // ~$F702
-        alt_shift_right: Some(b"\x1b[1;4C"), // ~$F703
+        ctrl_shift_up: Some(b"\x1b[1;6A"),   // ^$F700
+        ctrl_shift_down: Some(b"\x1b[1;6B"), // ^$F701
+        ctrl_shift_left: Some(b"\x1b[1;6D"), // ^$F702
+        ctrl_shift_right: Some(b"\x1b[1;6C"), // ^$F703
         bracket_next: Some(b"]"),
     },
     TerminalWireProfile {
@@ -163,10 +163,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[B"),
         shift_left: Some(b"\x1b[D"),
         shift_right: Some(b"\x1b[C"),
-        alt_shift_up: None,
-        alt_shift_down: None,
-        alt_shift_left: None,
-        alt_shift_right: None,
+        ctrl_shift_up: None,
+        ctrl_shift_down: None,
+        ctrl_shift_left: None,
+        ctrl_shift_right: None,
         bracket_next: Some(b"]"),
     },
     TerminalWireProfile {
@@ -191,10 +191,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[1;2B"),
         shift_left: Some(b"\x1b[1;2D"),
         shift_right: Some(b"\x1b[1;2C"),
-        alt_shift_up: Some(b"\x1b[1;4A"),
-        alt_shift_down: Some(b"\x1b[1;4B"),
-        alt_shift_left: Some(b"\x1b[1;4D"),
-        alt_shift_right: Some(b"\x1b[1;4C"),
+        ctrl_shift_up: Some(b"\x1b[1;6A"),
+        ctrl_shift_down: Some(b"\x1b[1;6B"),
+        ctrl_shift_left: Some(b"\x1b[1;6D"),
+        ctrl_shift_right: Some(b"\x1b[1;6C"),
         bracket_next: Some(b"]"),
     },
     TerminalWireProfile {
@@ -219,10 +219,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[1;2B"),
         shift_left: Some(b"\x1b[1;2D"),
         shift_right: Some(b"\x1b[1;2C"),
-        alt_shift_up: Some(b"\x1b[1;4A"),
-        alt_shift_down: Some(b"\x1b[1;4B"),
-        alt_shift_left: Some(b"\x1b[1;4D"),
-        alt_shift_right: Some(b"\x1b[1;4C"),
+        ctrl_shift_up: Some(b"\x1b[1;6A"),
+        ctrl_shift_down: Some(b"\x1b[1;6B"),
+        ctrl_shift_left: Some(b"\x1b[1;6D"),
+        ctrl_shift_right: Some(b"\x1b[1;6C"),
         bracket_next: Some(b"]"),
     },
     TerminalWireProfile {
@@ -247,10 +247,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[1;2B"),
         shift_left: Some(b"\x1b[1;2D"),
         shift_right: Some(b"\x1b[1;2C"),
-        alt_shift_up: Some(b"\x1b[1;4A"),
-        alt_shift_down: Some(b"\x1b[1;4B"),
-        alt_shift_left: Some(b"\x1b[1;4D"),
-        alt_shift_right: Some(b"\x1b[1;4C"),
+        ctrl_shift_up: Some(b"\x1b[1;6A"),
+        ctrl_shift_down: Some(b"\x1b[1;6B"),
+        ctrl_shift_left: Some(b"\x1b[1;6D"),
+        ctrl_shift_right: Some(b"\x1b[1;6C"),
         bracket_next: Some(b"]"),
     },
     TerminalWireProfile {
@@ -275,10 +275,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[1;2B"),
         shift_left: Some(b"\x1b[1;2D"),
         shift_right: Some(b"\x1b[1;2C"),
-        alt_shift_up: Some(b"\x1b[1;4A"),
-        alt_shift_down: Some(b"\x1b[1;4B"),
-        alt_shift_left: Some(b"\x1b[1;4D"),
-        alt_shift_right: Some(b"\x1b[1;4C"),
+        ctrl_shift_up: Some(b"\x1b[1;6A"),
+        ctrl_shift_down: Some(b"\x1b[1;6B"),
+        ctrl_shift_left: Some(b"\x1b[1;6D"),
+        ctrl_shift_right: Some(b"\x1b[1;6C"),
         bracket_next: Some(b"]"),
     },
     TerminalWireProfile {
@@ -303,10 +303,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[1;2B"),
         shift_left: Some(b"\x1b[1;2D"),
         shift_right: Some(b"\x1b[1;2C"),
-        alt_shift_up: Some(b"\x1b[1;4A"),
-        alt_shift_down: Some(b"\x1b[1;4B"),
-        alt_shift_left: Some(b"\x1b[1;4D"),
-        alt_shift_right: Some(b"\x1b[1;4C"),
+        ctrl_shift_up: Some(b"\x1b[1;6A"),
+        ctrl_shift_down: Some(b"\x1b[1;6B"),
+        ctrl_shift_left: Some(b"\x1b[1;6D"),
+        ctrl_shift_right: Some(b"\x1b[1;6C"),
         bracket_next: Some(b"]"),
     },
     TerminalWireProfile {
@@ -331,10 +331,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[1;2B"),
         shift_left: Some(b"\x1b[1;2D"),
         shift_right: Some(b"\x1b[1;2C"),
-        alt_shift_up: Some(b"\x1b[1;4A"),
-        alt_shift_down: Some(b"\x1b[1;4B"),
-        alt_shift_left: Some(b"\x1b[1;4D"),
-        alt_shift_right: Some(b"\x1b[1;4C"),
+        ctrl_shift_up: Some(b"\x1b[1;6A"),
+        ctrl_shift_down: Some(b"\x1b[1;6B"),
+        ctrl_shift_left: Some(b"\x1b[1;6D"),
+        ctrl_shift_right: Some(b"\x1b[1;6C"),
         bracket_next: Some(b"]"),
     },
     TerminalWireProfile {
@@ -359,10 +359,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[1;2B"),
         shift_left: Some(b"\x1b[1;2D"),
         shift_right: Some(b"\x1b[1;2C"),
-        alt_shift_up: Some(b"\x1b[1;4A"),
-        alt_shift_down: Some(b"\x1b[1;4B"),
-        alt_shift_left: Some(b"\x1b[1;4D"),
-        alt_shift_right: Some(b"\x1b[1;4C"),
+        ctrl_shift_up: Some(b"\x1b[1;6A"),
+        ctrl_shift_down: Some(b"\x1b[1;6B"),
+        ctrl_shift_left: Some(b"\x1b[1;6D"),
+        ctrl_shift_right: Some(b"\x1b[1;6C"),
         bracket_next: Some(b"]"),
     },
     TerminalWireProfile {
@@ -387,10 +387,10 @@ const WIRE_PROFILES: &[TerminalWireProfile] = &[
         shift_down: Some(b"\x1b[1;2B"),
         shift_left: Some(b"\x1b[1;2D"),
         shift_right: Some(b"\x1b[1;2C"),
-        alt_shift_up: Some(b"\x1b[1;4A"),
-        alt_shift_down: Some(b"\x1b[1;4B"),
-        alt_shift_left: Some(b"\x1b[1;4D"),
-        alt_shift_right: Some(b"\x1b[1;4C"),
+        ctrl_shift_up: Some(b"\x1b[1;6A"),
+        ctrl_shift_down: Some(b"\x1b[1;6B"),
+        ctrl_shift_left: Some(b"\x1b[1;6D"),
+        ctrl_shift_right: Some(b"\x1b[1;6C"),
         bracket_next: Some(b"]"),
     },
 ];
@@ -672,8 +672,8 @@ fn try_capability(profile: &TerminalWireProfile, cap: CoreCapability) -> bool {
         }
         CoreCapability::SplitFocusCycle => {
             let candidates: [&[Option<&[u8]>]; 3] = [
-                &[profile.alt_shift_left],
-                &[profile.alt_shift_right],
+                &[profile.ctrl_shift_left],
+                &[profile.ctrl_shift_right],
                 &[profile.ctrl_g, profile.plain_w],
             ];
             candidates.iter().any(|seq| {
@@ -779,31 +779,31 @@ fn layer1_wire_profile_registry_decodes_expected_platform_differences() {
         vec![Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT))]
     );
     assert_eq!(
-        decode_wire_events(apple_setup.alt_shift_up.unwrap()),
+        decode_wire_events(apple_setup.ctrl_shift_up.unwrap()),
         vec![Event::Key(KeyEvent::new(
             KeyCode::Up,
-            KeyModifiers::ALT | KeyModifiers::SHIFT
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
         ))]
     );
     assert_eq!(
-        decode_wire_events(apple_setup.alt_shift_down.unwrap()),
+        decode_wire_events(apple_setup.ctrl_shift_down.unwrap()),
         vec![Event::Key(KeyEvent::new(
             KeyCode::Down,
-            KeyModifiers::ALT | KeyModifiers::SHIFT
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
         ))]
     );
     assert_eq!(
-        decode_wire_events(apple_setup.alt_shift_left.unwrap()),
+        decode_wire_events(apple_setup.ctrl_shift_left.unwrap()),
         vec![Event::Key(KeyEvent::new(
             KeyCode::Left,
-            KeyModifiers::ALT | KeyModifiers::SHIFT
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
         ))]
     );
     assert_eq!(
-        decode_wire_events(apple_setup.alt_shift_right.unwrap()),
+        decode_wire_events(apple_setup.ctrl_shift_right.unwrap()),
         vec![Event::Key(KeyEvent::new(
             KeyCode::Right,
-            KeyModifiers::ALT | KeyModifiers::SHIFT
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
         ))]
     );
     assert_eq!(
@@ -1173,7 +1173,7 @@ fn help_modal_reads_split_focus_keys_dynamically_and_fits_110x30() {
         }
         s
     };
-    assert!(default_screen.contains("Alt+Shift+Arrows"), "{default_screen}");
+    assert!(default_screen.contains("Ctrl+Shift+Arrows"), "{default_screen}");
     assert!(default_screen.contains("Ctrl+Shift+P / Alt+P"), "{default_screen}");
     assert!(default_screen.contains("Ctrl+Shift+O / Alt+O"), "{default_screen}");
     assert!(default_screen.contains("s, p, w, :, /, ?, z, q, o"), "{default_screen}");
@@ -1196,7 +1196,7 @@ fn help_modal_reads_split_focus_keys_dynamically_and_fits_110x30() {
         s
     };
     assert!(
-        custom_screen.contains("Alt+Shift+Arrows, F8"),
+        custom_screen.contains("Ctrl+Shift+Arrows, F8"),
         "help modal must read FocusNextPane dynamically from state.keymap:\n{custom_screen}"
     );
 }

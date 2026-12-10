@@ -54,7 +54,7 @@ cargo install --path crates/grein-cli --locked
 
 - **Execution Profiles & Root Isolation (`grein.db` & Podman Pods):** Organize multiple isolated workspace + profile roots (`(workspace_root, profile_id)`) with scoped MCP catalogs (`GREIN_MCP_CONFIG`), env scrubbing, `PolicyGate` tool globs, and optional container isolation via `PodmanPodIsolationProvider`, plus `prompt_on_enter` switch confirmation guards and colored `[badge]` pills (hidden when only `"default"` is active).
 - **Pure-Tree DAG Sessions & `Group` Folders (`ᛇ Grein`):** Depth-0 project roots (`1 ᛉ org/repo`), nested `Group` folders with `Group Overview`, explicit `parent_thread_id` forks, sibling isolation, `/:join` synthesis, live `TodoWrite`/`TaskCreate` shimmer checklists, and `parentToolUseId` subagent tracking.
-- **Split Screen Mode (`Pin + Active Stage`):** Pin up to 3 Agent or `>_` Shell panes alongside 1 live `Active Stage` across `1`, `1+1`, `1+2`, `2+1`, and `2×2` grid layouts (`p` / `:pin` visual `PinSlotPickerModal`, `:unpin`, `:unpin-all`), with focused-only Composer, `📌` badges, automatic `4→3→2→1` collapse, live multi-PTY streaming & per-pane `PtyResize`, per-pane mouse click/scroll/selection with runtime `Ctrl+G m` / `:mouse [on|off]` capture toggle (`mouse:off` footer badge), active-selection copy hint, `Shift+click/drag` & `Alt+drag` PTY bypass, explicit copy (`Ctrl+Shift+C`/`Ctrl+C`/right-click, plus native `Cmd+C` via `Fn+drag` or `Ctrl+G m` / `:mouse off`), `Alt+Shift+Arrows` directional focus, `w` / `Ctrl+G w` pane focus cycling, and per-pane bottom-border telemetry.
+- **Split Screen Mode (`Pin + Active Stage`):** Pin up to 3 Agent or `>_` Shell panes alongside 1 live `Active Stage` across `1`, `1+1`, `1+2`, `2+1`, and `2×2` grid layouts (`p` / `:pin` visual `PinSlotPickerModal`, `:unpin`, `:unpin-all`), with focused-only Composer, `📌` badges, automatic `4→3→2→1` collapse, live multi-PTY streaming & per-pane `PtyResize`, per-pane mouse click/scroll/selection with runtime `Ctrl+G m` / `:mouse [on|off]` capture toggle (`mouse:off` footer badge), active-selection copy hint, `Shift+click/drag` & `Alt+drag` PTY bypass, explicit copy (`Ctrl+Shift+C`/`Ctrl+C`/right-click, plus native `Cmd+C` via `Fn+drag` or `Ctrl+G m` / `:mouse off`), `Ctrl+Shift+Arrows` directional focus, `w` / `Ctrl+G w` pane focus cycling, and per-pane bottom-border telemetry.
 - **Auto-Server, Hot-Reload & Live Telemetry:** Transparent global daemon (`daemon.sock` + `session.db`) with auto-reconnect, `/:reload` / `/:reload --server` `exec()` hot-swap, collapsible `▶ ✓ N tool calls` cards (`Ctrl+O`), per-pane `mode · model · effort` + `ctx X/Y (%)` border footers, and a global-only bottom status bar (`split` layout badge + `subagents`).
 - **Hybrid `⎇ Worktrees` & Non-Git Shadows:** Branch-based `<branch>-wt` Git worktrees and copy-on-write non-Git shadow snapshots via `RoutingWorkspaceIsolator`, synced `⎇ Worktrees` sidebar (`Tab`), live `⎇ Diff` preview, and zero `.grein/` repo pollution.
 - **Embedded `>_` PTY Terminals & `!cmd` Shell:** 24-bit VT100 PTY (`GREIN=1`, `IXON` disabled, 1,000-line scrollback, CSI/CR progress bar fidelity, `AltGr` UTF-8, `alternate_screen` passthrough) plus stateless `!command` inline execution with `shellrc` and interactive `zsh` toggle.
@@ -75,7 +75,7 @@ cargo install --path crates/grein-cli --locked
 | `Ctrl+G z` / `Ctrl+G+z` | Global (`WRITE` → `MANAGE`) | Toggle sidebar zoom symmetrically (`Ctrl+G` then `z` or `Ctrl+Z` hides, or keeps visible on reopen) |
 | `Ctrl+G 1..9` | Global (`WRITE` → `MANAGE`) | Jump directly to root thread `1..9` and return to `WRITE` |
 | `p` | `MANAGE · GREIN` | Pin or unpin selected Agent/Shell thread into a split pane (`PinSlotPickerModal`; max 3 pinned) |
-| `w` / `Ctrl+G w` / `Alt+Shift+Arrows` | `MANAGE · GREIN` / Global | Cycle (`w` / `Ctrl+G w`) or directionally move (`Alt+Shift+↑/↓/←/→`) focus across split panes |
+| `w` / `Ctrl+G w` / `Ctrl+Shift+Arrows` | `MANAGE · GREIN` / Global | Cycle (`w` / `Ctrl+G w`) or directionally move (`Ctrl+Shift+↑/↓/←/→`) focus across split panes (rebindable via `:bind focus_pane_* alt+shift+*`) |
 | `Ctrl+O` | `WRITE · AGENT` / `MANAGE` | Expand or collapse tool/shell cards (grouped tool summaries) and the live checklist |
 | `Shift+↑/↓/←/→` | `WRITE` (non-alt-screen) | Step prev/next sibling (`↑`/`↓`), ascend to parent (`←`), or descend to child (`→`) |
 | `PageUp` / `PageDown` | `WRITE · AGENT` / `MANAGE` | Scroll transcript or right-pane preview (passes straight to PTY in `WRITE · SHELL`) |
@@ -88,15 +88,27 @@ cargo install --path crates/grein-cli --locked
 | `Tab` | `MANAGE` / `Composer` / `Palette` | Switch `ᛇ Grein` ↔ `⎇ Worktrees` (`MANAGE`), pin in Quick-Switcher, or accept ghost text / autocomplete args |
 | Mouse drag / 2× / 3× | Right pane(s) | Per-pane wheel scroll and selection (shows footer copy hint); copy via `Ctrl+Shift+C`/`Ctrl+C`/right-click (`Shift+click/drag` or `Alt+drag` bypasses PTY mouse; `Fn+drag` or `Ctrl+G m` / `:mouse off` enables native `Cmd+C`; middle-click pastes) |
 
-> **Zero-Collision Ergonomics & Two-Tier Keymaps:** Grein avoids terminal-conflicting `Alt+1..9` / `Alt+` navigation defaults (still customizable via `:bind`) and preserves Nordic/European `Option` symbols (`@ [ ] { } \ | ~`) out of the box via `Shift+Arrows`, `Ctrl+G 1..9`, `Ctrl+G z`, `Ctrl+G w`, `Ctrl+G o`, `Ctrl+G m`, `Ctrl+G :`, and `Ctrl+Shift+P`/`O` (`grein terminal setup apple-terminal` binds `Shift+Arrows` and `Alt+Shift+Arrows` without forcing `useOptionAsMetaKey`). Run `grein keys` (or `grein keys --raw`) to diagnose terminal key events live.
+> **Zero-Collision Ergonomics & Two-Tier Keymaps:** Grein avoids terminal-conflicting `Alt+1..9` / `Alt+` navigation defaults (still customizable via `:bind`) and preserves Nordic/European `Option` symbols (`@ [ ] { } \ | ~`) out of the box via `Shift+Arrows`, `Ctrl+G 1..9`, `Ctrl+G z`, `Ctrl+G w`, `Ctrl+G o`, `Ctrl+G m`, `Ctrl+G :`, and `Ctrl+Shift+P`/`O`/`Arrows` (`grein terminal setup apple-terminal` binds `Shift+Arrows` and `Ctrl+Shift+Arrows` without forcing `useOptionAsMetaKey`). Run `grein keys` (or `grein keys --raw`) to diagnose terminal key events live.
 
-### macOS Terminal Compatibility & `Terminal.app` Caveats
+## Recommended Terminals
 
-- **Recommended macOS Terminals:** **Ghostty, iTerm2, WezTerm, Kitty, Alacritty** — full 24-bit truecolor, CSI-u (`Ctrl+Shift+O`, `Ctrl+Shift+P`, `Ctrl+Shift+C`), `Alt+Shift+Arrows` split focus, right-click copy, and `grein terminal setup <app>`.
-- **Stock Apple `Terminal.app` Caveats & Workarounds:**
-  - **No CSI-u:** `Terminal.app` does not distinguish `Ctrl+Shift+O`/`P`/`C` from `Ctrl+O`/`P`/`C`; use **`Ctrl+G o`** (Quick-Switcher), **`Ctrl+G :`** (Command Palette), and **`Ctrl+G w`** / **`Ctrl+G z`**, which work out of the box (run `grein terminal setup apple-terminal` for `Shift+Arrows` & `Alt+Shift+Arrows`).
-  - **Mouse Capture vs. `Cmd+C` / Right-Click:** AppKit intercepts `Cmd+C` and right-click while mouse capture is active. Copy selections via **`Ctrl+C`**, hold **`Fn+drag`** → **`Cmd+C`**, or press **`Ctrl+G m`** (or `/:mouse off`, showing `mouse:off` in the status bar) for native drag selection + **`Cmd+C`**.
-  - **Clipboard Screenshots vs. Text:** Raw clipboard screenshots use **`Ctrl+V`** (or `Alt+V`/`Option+V` if configured), whereas **`Cmd+V`** works via bracketed paste for text and copied/dragged image file paths.
+Grein works in any POSIX terminal, and supports **full single-chord CSI-u shortcuts (`Ctrl+Shift+O/P/C/Arrows`), truecolor, and right-click copy** cleanly on modern terminals:
+
+| Terminal (macOS / Linux) | `Ctrl+Shift+O/P/C` (CSI-u) | `Ctrl+Shift+Arrows` | Truecolor | Host Setup |
+| :--- | :--- | :--- | :--- | :--- |
+| **Ghostty** | Out of the box | Out of the box | Yes | Optional: `grein terminal setup ghostty --apply` |
+| **Kitty** | Out of the box | Pass-through or `:bind alt+shift+*` *(default tab switch)* | Yes | Optional: `grein terminal setup kitty --apply` |
+| **Alacritty** | Out of the box | Out of the box | Yes | Optional: `grein terminal setup alacritty --apply` |
+| **WezTerm** | Needs `enable_kitty_keyboard = true` | Pass-through or `:bind alt+shift+*` | Yes | Run `grein terminal setup wezterm --apply` |
+| **iTerm2** *(macOS)* | Needs CSI-u enabled in profile | Out of the box | Yes | Run `grein terminal setup iterm2 --apply` |
+| **`tmux` / `Zellij`** | Needs `extended-keys` / Kitty flag | Needs setup | Yes | Run `grein terminal setup tmux` or `zellij --apply` |
+| **Apple `Terminal.app`** | Unsupported by Apple *(use `Ctrl+G o`, `Ctrl+G :`, `Ctrl+C`)* | Needs plist setup (`^$F700`–`^$F703`) | Pre-Tahoe: 256-color | Run `grein terminal setup apple-terminal --apply` |
+
+### Apple `Terminal.app` Caveats & Built-In Workarounds
+
+- **No CSI-u (`Ctrl+Shift+O`/`P`/`C`):** `Terminal.app` sends identical bytes for `Ctrl+Shift+<letter>` and `Ctrl+<letter>`; use **`Ctrl+G o`** (Quick-Switcher), **`Ctrl+G :`** (Command Palette), and **`Ctrl+G w`** / **`Ctrl+G z`**, which work out of the box (run `grein terminal setup apple-terminal --apply` for `Shift+Arrows` & `Ctrl+Shift+Arrows`).
+- **Mouse Capture vs. `Cmd+C` / Right-Click:** AppKit intercepts `Cmd+C` and right-click while mouse capture is active. Copy selections via **`Ctrl+C`**, hold **`Fn+drag`** → **`Cmd+C`**, or press **`Ctrl+G m`** (or `/:mouse off`, showing `mouse:off` in the status bar) for native drag selection + **`Cmd+C`**.
+- **Clipboard Screenshots vs. Text:** Raw clipboard screenshots use **`Ctrl+V`**, whereas **`Cmd+V`** works via bracketed paste for text and copied/dragged image file paths.
 
 ---
 
@@ -134,7 +146,7 @@ grein theme import <FILE> [--format <auto|toml|json>] [--replace]
 
 ## Documentation
 
-- [`CHANGELOG.md`](./CHANGELOG.md) — Release history and upgrade highlights (`v0.13.1`, `v0.13.0`, `v0.12.1`, …)
+- [`CHANGELOG.md`](./CHANGELOG.md) — Release history and upgrade highlights (`v0.13.3`, `v0.13.2`, `v0.13.1`, …)
 - [`docs/FEATURES.md`](./docs/FEATURES.md) — Deep dive into Grein sessions, worktrees, embedded PTY, autocomplete, themes, and copy/paste
 - [`docs/KEYBINDINGS.md`](./docs/KEYBINDINGS.md) — Complete mode-by-mode keybinding & customization reference
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — Hexagonal architecture, in/out ports, driver/plugin registry, and persistence

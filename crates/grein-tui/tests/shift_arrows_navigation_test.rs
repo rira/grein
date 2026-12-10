@@ -821,37 +821,37 @@ fn test_shift_arrows_are_not_treated_as_plain_movement_in_pickers_modals_and_com
     app.cursor_position = 8;
     assert!(!app.handle_key_event(KeyEvent::new(
         KeyCode::Left,
-        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        KeyModifiers::ALT | KeyModifiers::SHIFT,
     )));
     assert_eq!(app.cursor_position, 8);
     assert!(!app.handle_key_event(KeyEvent::new(
         KeyCode::Right,
-        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        KeyModifiers::ALT | KeyModifiers::SHIFT,
     )));
     assert_eq!(app.cursor_position, 8);
 
-    // Alt+Shift+Left/Right defaults to FocusPaneLeft/FocusPaneRight (no-op on cursor position);
+    // Ctrl+Shift+Left/Right defaults to FocusPaneLeft/FocusPaneRight (no-op on cursor position);
     // once unbound, Composer must still not strip Shift into word-jump.
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Left,
-        KeyModifiers::ALT | KeyModifiers::SHIFT,
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
     )));
     assert_eq!(app.cursor_position, 8);
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Right,
-        KeyModifiers::ALT | KeyModifiers::SHIFT,
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
     )));
     assert_eq!(app.cursor_position, 8);
     app.keymap.bind(BindableAction::FocusPaneLeft, "none").unwrap();
     app.keymap.bind(BindableAction::FocusPaneRight, "none").unwrap();
     assert!(!app.handle_key_event(KeyEvent::new(
         KeyCode::Left,
-        KeyModifiers::ALT | KeyModifiers::SHIFT,
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
     )));
     assert_eq!(app.cursor_position, 8);
     assert!(!app.handle_key_event(KeyEvent::new(
         KeyCode::Right,
-        KeyModifiers::ALT | KeyModifiers::SHIFT,
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
     )));
     assert_eq!(app.cursor_position, 8);
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL)));

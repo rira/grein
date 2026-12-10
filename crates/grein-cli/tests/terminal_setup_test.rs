@@ -349,10 +349,10 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
     assert!(snippet.contains("\\033[1;2A"));
     assert!(snippet.contains("$F703"));
     assert!(snippet.contains("\\033[1;2C"));
-    assert!(snippet.contains("~$F700"));
-    assert!(snippet.contains("\\033[1;4A"));
-    assert!(snippet.contains("~$F703"));
-    assert!(snippet.contains("\\033[1;4C"));
+    assert!(snippet.contains("^$F700"));
+    assert!(snippet.contains("\\033[1;6A"));
+    assert!(snippet.contains("^$F703"));
+    assert!(snippet.contains("\\033[1;6C"));
 
     let patched_bytes = fs
         .read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist")
@@ -396,20 +396,20 @@ fn test_apple_terminal_macos_lifecycle_and_running_guard() {
         Some("\x1b[1;2C")
     );
     assert_eq!(
-        keymap.get("~$F700").and_then(Value::as_string),
-        Some("\x1b[1;4A")
+        keymap.get("^$F700").and_then(Value::as_string),
+        Some("\x1b[1;6A")
     );
     assert_eq!(
-        keymap.get("~$F701").and_then(Value::as_string),
-        Some("\x1b[1;4B")
+        keymap.get("^$F701").and_then(Value::as_string),
+        Some("\x1b[1;6B")
     );
     assert_eq!(
-        keymap.get("~$F702").and_then(Value::as_string),
-        Some("\x1b[1;4D")
+        keymap.get("^$F702").and_then(Value::as_string),
+        Some("\x1b[1;6D")
     );
     assert_eq!(
-        keymap.get("~$F703").and_then(Value::as_string),
-        Some("\x1b[1;4C")
+        keymap.get("^$F703").and_then(Value::as_string),
+        Some("\x1b[1;6C")
     );
 
     let cmds = fs.recorded_commands();
@@ -520,10 +520,10 @@ fn test_apple_terminal_patches_both_default_and_startup_profiles_preserving_blob
             ("$F701", "\x1b[1;2B"),
             ("$F702", "\x1b[1;2D"),
             ("$F703", "\x1b[1;2C"),
-            ("~$F700", "\x1b[1;4A"),
-            ("~$F701", "\x1b[1;4B"),
-            ("~$F702", "\x1b[1;4D"),
-            ("~$F703", "\x1b[1;4C"),
+            ("^$F700", "\x1b[1;6A"),
+            ("^$F701", "\x1b[1;6B"),
+            ("^$F702", "\x1b[1;6D"),
+            ("^$F703", "\x1b[1;6C"),
         ] {
             let val = keymap.get(key).and_then(Value::as_string).expect(key);
             assert_eq!(val, expected);
@@ -690,10 +690,11 @@ fn test_apple_terminal_revert_without_backup_surgically_removes_grein_keys() {
     keymap.insert("$F701".to_string(), Value::String("\x1b[1;2B".to_string()));
     keymap.insert("$F702".to_string(), Value::String("\x1b[1;2D".to_string()));
     keymap.insert("$F703".to_string(), Value::String("\x1b[1;2C".to_string()));
+    keymap.insert("^$F700".to_string(), Value::String("\x1b[1;6A".to_string()));
+    keymap.insert("^$F701".to_string(), Value::String("\x1b[1;6B".to_string()));
+    keymap.insert("^$F702".to_string(), Value::String("\x1b[1;6D".to_string()));
+    keymap.insert("^$F703".to_string(), Value::String("\x1b[1;6C".to_string()));
     keymap.insert("~$F700".to_string(), Value::String("\x1b[1;4A".to_string()));
-    keymap.insert("~$F701".to_string(), Value::String("\x1b[1;4B".to_string()));
-    keymap.insert("~$F702".to_string(), Value::String("\x1b[1;4D".to_string()));
-    keymap.insert("~$F703".to_string(), Value::String("\x1b[1;4C".to_string()));
     keymap.insert("$F704".to_string(), Value::String("keep-me".to_string()));
 
     let mut pro = Dictionary::new();
@@ -748,10 +749,11 @@ fn test_apple_terminal_revert_without_backup_surgically_removes_grein_keys() {
     assert!(keymap_after.get("$F701").is_none());
     assert!(keymap_after.get("$F702").is_none());
     assert!(keymap_after.get("$F703").is_none());
+    assert!(keymap_after.get("^$F700").is_none());
+    assert!(keymap_after.get("^$F701").is_none());
+    assert!(keymap_after.get("^$F702").is_none());
+    assert!(keymap_after.get("^$F703").is_none());
     assert!(keymap_after.get("~$F700").is_none());
-    assert!(keymap_after.get("~$F701").is_none());
-    assert!(keymap_after.get("~$F702").is_none());
-    assert!(keymap_after.get("~$F703").is_none());
     assert_eq!(
         keymap_after.get("$F704").and_then(Value::as_string),
         Some("keep-me")
@@ -768,10 +770,10 @@ fn test_apple_terminal_multi_profile_partial_detection_and_patching() {
     basic_keymap.insert("$F701".to_string(), Value::String("\x1b[1;2B".to_string()));
     basic_keymap.insert("$F702".to_string(), Value::String("\x1b[1;2D".to_string()));
     basic_keymap.insert("$F703".to_string(), Value::String("\x1b[1;2C".to_string()));
-    basic_keymap.insert("~$F700".to_string(), Value::String("\x1b[1;4A".to_string()));
-    basic_keymap.insert("~$F701".to_string(), Value::String("\x1b[1;4B".to_string()));
-    basic_keymap.insert("~$F702".to_string(), Value::String("\x1b[1;4D".to_string()));
-    basic_keymap.insert("~$F703".to_string(), Value::String("\x1b[1;4C".to_string()));
+    basic_keymap.insert("^$F700".to_string(), Value::String("\x1b[1;6A".to_string()));
+    basic_keymap.insert("^$F701".to_string(), Value::String("\x1b[1;6B".to_string()));
+    basic_keymap.insert("^$F702".to_string(), Value::String("\x1b[1;6D".to_string()));
+    basic_keymap.insert("^$F703".to_string(), Value::String("\x1b[1;6C".to_string()));
     let mut basic = Dictionary::new();
     basic.insert("keyMapBoundKeys".to_string(), Value::Dictionary(basic_keymap));
 
@@ -849,12 +851,12 @@ fn test_apple_terminal_multi_profile_partial_detection_and_patching() {
         Some("\x1b[1;2C")
     );
     assert_eq!(
-        pro_keymap.get("~$F700").and_then(Value::as_string),
-        Some("\x1b[1;4A")
+        pro_keymap.get("^$F700").and_then(Value::as_string),
+        Some("\x1b[1;6A")
     );
     assert_eq!(
-        pro_keymap.get("~$F703").and_then(Value::as_string),
-        Some("\x1b[1;4C")
+        pro_keymap.get("^$F703").and_then(Value::as_string),
+        Some("\x1b[1;6C")
     );
 
     let second = host.apply("apple-terminal", &env).expect("second apply");
@@ -907,6 +909,10 @@ fn test_apple_terminal_cleans_stale_bare_grein_keys_and_preserves_custom_bare_ke
     basic_keymap.insert("$F701".to_string(), Value::String("\x1b[1;2B".to_string()));
     basic_keymap.insert("$F702".to_string(), Value::String("\x1b[1;2D".to_string()));
     basic_keymap.insert("$F703".to_string(), Value::String("\x1b[1;2C".to_string()));
+    basic_keymap.insert("^$F700".to_string(), Value::String("\x1b[1;6A".to_string()));
+    basic_keymap.insert("^$F701".to_string(), Value::String("\x1b[1;6B".to_string()));
+    basic_keymap.insert("^$F702".to_string(), Value::String("\x1b[1;6D".to_string()));
+    basic_keymap.insert("^$F703".to_string(), Value::String("\x1b[1;6C".to_string()));
     basic_keymap.insert("~$F700".to_string(), Value::String("\x1b[1;4A".to_string()));
     basic_keymap.insert("~$F701".to_string(), Value::String("\x1b[1;4B".to_string()));
     basic_keymap.insert("~$F702".to_string(), Value::String("\x1b[1;4D".to_string()));
@@ -921,6 +927,7 @@ fn test_apple_terminal_cleans_stale_bare_grein_keys_and_preserves_custom_bare_ke
     let mut pro_keymap = Dictionary::new();
     pro_keymap.insert("F700".to_string(), Value::String("\x1b[A".to_string()));
     pro_keymap.insert("F701".to_string(), Value::String("custom-down".to_string()));
+    pro_keymap.insert("~$F700".to_string(), Value::String("custom-opt-shift-up".to_string()));
     let mut pro = Dictionary::new();
     pro.insert("Font".to_string(), Value::Data(vec![9, 8]));
     pro.insert("keyMapBoundKeys".to_string(), Value::Dictionary(pro_keymap));
@@ -976,9 +983,19 @@ fn test_apple_terminal_cleans_stale_bare_grein_keys_and_preserves_custom_bare_ke
             "stale legacy {bare} must be removed"
         );
     }
+    for legacy in ["~$F700", "~$F701", "~$F702", "~$F703"] {
+        assert!(
+            basic_km_after.get(legacy).is_none(),
+            "stale legacy {legacy} must be removed"
+        );
+    }
     assert_eq!(
         basic_km_after.get("$F700").and_then(Value::as_string),
         Some("\x1b[1;2A")
+    );
+    assert_eq!(
+        basic_km_after.get("^$F700").and_then(Value::as_string),
+        Some("\x1b[1;6A")
     );
 
     let pro_after = ws_after
@@ -1000,6 +1017,14 @@ fn test_apple_terminal_cleans_stale_bare_grein_keys_and_preserves_custom_bare_ke
     assert_eq!(
         pro_km_after.get("F701").and_then(Value::as_string),
         Some("custom-down")
+    );
+    assert_eq!(
+        pro_km_after.get("~$F700").and_then(Value::as_string),
+        Some("custom-opt-shift-up")
+    );
+    assert_eq!(
+        pro_km_after.get("^$F700").and_then(Value::as_string),
+        Some("\x1b[1;6A")
     );
     assert_eq!(
         pro_km_after.get("$F700").and_then(Value::as_string),

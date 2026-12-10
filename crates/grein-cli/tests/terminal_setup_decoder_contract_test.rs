@@ -312,8 +312,8 @@ fn assert_split_focus_wire(
     let decoded = decode_single_wire(seq);
     let dbg = format!("{:?}", decoded.event);
     assert!(
-        dbg.contains(expected_code) && dbg.contains("ALT") && dbg.contains("SHIFT"),
-        "expected {expected_code} + ALT|SHIFT in {dbg}"
+        dbg.contains(expected_code) && dbg.contains("CONTROL") && dbg.contains("SHIFT"),
+        "expected {expected_code} + CONTROL|SHIFT in {dbg}"
     );
     let expected_chord = KeyChord::parse(chord_spec).expect("valid chord spec");
     assert_eq!(
@@ -436,10 +436,10 @@ fn layer4_apple_terminal_setup_sequences_decode_to_exact_tui_actions() {
     }
 
     let split_cases = [
-        ("~$F700", "Up", BindableAction::FocusPaneUp, "alt+shift+up"),
-        ("~$F701", "Down", BindableAction::FocusPaneDown, "alt+shift+down"),
-        ("~$F702", "Left", BindableAction::FocusPaneLeft, "alt+shift+left"),
-        ("~$F703", "Right", BindableAction::FocusPaneRight, "alt+shift+right"),
+        ("^$F700", "Up", BindableAction::FocusPaneUp, "ctrl+shift+up"),
+        ("^$F701", "Down", BindableAction::FocusPaneDown, "ctrl+shift+down"),
+        ("^$F702", "Left", BindableAction::FocusPaneLeft, "ctrl+shift+left"),
+        ("^$F703", "Right", BindableAction::FocusPaneRight, "ctrl+shift+right"),
     ];
     for (plist_key, code_name, action, chord_spec) in split_cases {
         let seq = bound_keys
@@ -579,12 +579,12 @@ fn layer4_tmux_setup_extended_keys_contract_decodes_to_exact_tui_actions() {
         assert_eq!(app.input_buffer, "\n", "tmux wire {seq:?} must insert newline");
     }
 
-    // xterm-keys Shift+Arrows & Alt+Shift+Arrows
+    // xterm-keys Shift+Arrows & Ctrl+Shift+Arrows
     assert_tree_nav_wire(b"\x1b[1;2A", "Up", "c2", "c1");
     assert_split_focus_wire(
-        b"\x1b[1;4C",
+        b"\x1b[1;6C",
         "Right",
         BindableAction::FocusPaneRight,
-        "alt+shift+right",
+        "ctrl+shift+right",
     );
 }

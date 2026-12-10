@@ -469,7 +469,7 @@ fn help_modal_documents_split_directional_nav_and_explicit_copy_within_110x30() 
     assert_eq!(app.help_max_scroll, 0, "help modal must fit 110x30");
     let screen = full_screen(&terminal);
     for expected in [
-        "Alt+Shift+Arrows",
+        "Ctrl+Shift+Arrows",
         "Ctrl+Shift+C",
         "Cmd+C",
         "Ctrl+C",

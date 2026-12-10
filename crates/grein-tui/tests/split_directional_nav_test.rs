@@ -14,8 +14,8 @@ fn ctrl(ch: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
 }
 
-fn alt_shift(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::ALT | KeyModifiers::SHIFT)
+fn ctrl_shift(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::CONTROL | KeyModifiers::SHIFT)
 }
 
 fn alt(code: KeyCode) -> KeyEvent {
@@ -366,26 +366,26 @@ fn keymap_focus_pane_actions_defaults_aliases_and_rebind() {
             action.default_chords(),
             vec![KeyChord::new(
                 key_code,
-                KeyModifiers::ALT | KeyModifiers::SHIFT
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT
             )]
         );
     }
 
     let km = Keymap::default();
     assert_eq!(
-        km.match_write_key(alt_shift(KeyCode::Left)),
+        km.match_write_key(ctrl_shift(KeyCode::Left)),
         Some(BindableAction::FocusPaneLeft)
     );
     assert_eq!(
-        km.match_write_key(alt_shift(KeyCode::Right)),
+        km.match_write_key(ctrl_shift(KeyCode::Right)),
         Some(BindableAction::FocusPaneRight)
     );
     assert_eq!(
-        km.match_write_key(alt_shift(KeyCode::Up)),
+        km.match_write_key(ctrl_shift(KeyCode::Up)),
         Some(BindableAction::FocusPaneUp)
     );
     assert_eq!(
-        km.match_write_key(alt_shift(KeyCode::Down)),
+        km.match_write_key(ctrl_shift(KeyCode::Down)),
         Some(BindableAction::FocusPaneDown)
     );
     // Alt+Left / Alt+Right remain unbound so Composer word-jumping & Terminal escape seqs stay intact
@@ -402,7 +402,7 @@ fn keymap_focus_pane_actions_defaults_aliases_and_rebind() {
         "alt+h"
     );
     assert_eq!(
-        app.keymap.match_write_key(alt_shift(KeyCode::Left)),
+        app.keymap.match_write_key(ctrl_shift(KeyCode::Left)),
         None
     );
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::ALT)));
@@ -414,16 +414,16 @@ fn keymap_focus_pane_actions_defaults_aliases_and_rebind() {
 fn app_directional_nav_cross_mode_empty_stage_word_jump_and_non_split_pty() {
     let mut app = build_nav_test_app();
 
-    // 1. Non-split WRITE Terminal forwards Alt+Shift+Arrow to PTY cleanly
+    // 1. Non-split WRITE Terminal forwards Ctrl+Shift+Arrow to PTY cleanly
     app.request_activate_thread("s1", true);
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
     assert!(!app.split.is_split());
     app.pending_actions.clear();
-    assert!(app.handle_key_event(alt_shift(KeyCode::Left)));
+    assert!(app.handle_key_event(ctrl_shift(KeyCode::Left)));
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::PtyWrite { ref thread_id, ref bytes })
-            if thread_id == "s1" && bytes == b"\x1b[1;4D"
+            if thread_id == "s1" && bytes == b"\x1b[1;6D"
     ));
 
     // Non-split WRITE Terminal forwards Alt+Left as well
@@ -449,7 +449,7 @@ fn app_directional_nav_cross_mode_empty_stage_word_jump_and_non_split_pty() {
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // WRITE · AGENT (Slot2) -> Down -> WRITE · AGENT (Slot3, a1)
-    assert!(app.handle_key_event(alt_shift(KeyCode::Down)));
+    assert!(app.handle_key_event(ctrl_shift(KeyCode::Down)));
     assert_eq!(app.split.focused_pane, SlotId::Slot3);
     assert_eq!(app.active_thread_id(), "a1");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
@@ -463,7 +463,7 @@ fn app_directional_nav_cross_mode_empty_stage_word_jump_and_non_split_pty() {
     assert_eq!(app.cursor_position, 11);
 
     // WRITE · AGENT (Slot3, BR) -> Left -> WRITE · SHELL (Slot1, Full-L)
-    assert!(app.handle_key_event(alt_shift(KeyCode::Left)));
+    assert!(app.handle_key_event(ctrl_shift(KeyCode::Left)));
     assert_eq!(app.split.focused_pane, SlotId::Slot1);
     assert_eq!(app.active_thread_id(), "s1");
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
@@ -471,20 +471,20 @@ fn app_directional_nav_cross_mode_empty_stage_word_jump_and_non_split_pty() {
 
     // Outer-edge clamp in WRITE · SHELL is a no-op and does NOT emit PtyWrite
     app.pending_actions.clear();
-    assert!(app.handle_key_event(alt_shift(KeyCode::Left)));
+    assert!(app.handle_key_event(ctrl_shift(KeyCode::Left)));
     assert_eq!(app.split.focused_pane, SlotId::Slot1);
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
     assert!(app.pending_actions.is_empty());
 
-    // Enter MANAGE via Ctrl+G, then Alt+Shift+Right jumps back to BR (Slot3) in WRITE · AGENT!
+    // Enter MANAGE via Ctrl+G, then Ctrl+Shift+Right jumps back to BR (Slot3) in WRITE · AGENT!
     assert!(app.handle_key_event(ctrl('g')));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     // Outer-edge clamp in MANAGE stays in Tree
-    assert!(app.handle_key_event(alt_shift(KeyCode::Left)));
+    assert!(app.handle_key_event(ctrl_shift(KeyCode::Left)));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert_eq!(app.split.focused_pane, SlotId::Slot1);
 
-    assert!(app.handle_key_event(alt_shift(KeyCode::Right)));
+    assert!(app.handle_key_event(ctrl_shift(KeyCode::Right)));
     assert_eq!(app.split.focused_pane, SlotId::Slot3);
     assert_eq!(app.active_thread_id(), "a1");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
@@ -495,7 +495,7 @@ fn app_directional_nav_cross_mode_empty_stage_word_jump_and_non_split_pty() {
     assert_eq!(app.split.active_stage, None);
     assert!(app.focus_split_slot(SlotId::Slot1));
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
-    assert!(app.handle_key_event(alt_shift(KeyCode::Right)));
+    assert!(app.handle_key_event(ctrl_shift(KeyCode::Right)));
     assert_eq!(app.split.focused_pane, SlotId::Slot3);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app
@@ -503,8 +503,8 @@ fn app_directional_nav_cross_mode_empty_stage_word_jump_and_non_split_pty() {
         .as_deref()
         .is_some_and(|n| n.contains("Active Stage is empty")));
 
-    // From empty Stage (MANAGE / Tree), Alt+Shift+Left returns to Shell (Slot1) in WRITE · SHELL
-    assert!(app.handle_key_event(alt_shift(KeyCode::Left)));
+    // From empty Stage (MANAGE / Tree), Ctrl+Shift+Left returns to Shell (Slot1) in WRITE · SHELL
+    assert!(app.handle_key_event(ctrl_shift(KeyCode::Left)));
     assert_eq!(app.split.focused_pane, SlotId::Slot1);
     assert_eq!(app.active_thread_id(), "s1");
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);

@@ -19,6 +19,12 @@ const TERMINAL_DOMAIN: &str = "com.apple.Terminal";
 const PROCESS_RUNNING_GUIDANCE: &str = "Quit Terminal.app (Cmd+Q) before running --apply/--revert, or run from another terminal/SSH so Terminal.app does not overwrite profile caches on exit.";
 const LEGACY_ESCAPED_SHIFT_PREFIX: &str = "\\033[1;2";
 const BARE_STALE_KEYS: [&str; 4] = ["F700", "F701", "F702", "F703"];
+const LEGACY_ALT_SHIFT_BINDINGS: [(&str, &str); 4] = [
+    ("~$F700", "\x1b[1;4A"),
+    ("~$F701", "\x1b[1;4B"),
+    ("~$F702", "\x1b[1;4D"),
+    ("~$F703", "\x1b[1;4C"),
+];
 
 // Optional human-importable `.terminal` XML snippet (uses `\033` because raw 0x1B is invalid in XML 1.0).
 const GREIN_TERMINAL_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -39,29 +45,29 @@ const GREIN_TERMINAL_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 		<string>\033[1;2D</string>
 		<key>$F703</key>
 		<string>\033[1;2C</string>
-		<key>~$F700</key>
-		<string>\033[1;4A</string>
-		<key>~$F701</key>
-		<string>\033[1;4B</string>
-		<key>~$F702</key>
-		<string>\033[1;4D</string>
-		<key>~$F703</key>
-		<string>\033[1;4C</string>
+		<key>^$F700</key>
+		<string>\033[1;6A</string>
+		<key>^$F701</key>
+		<string>\033[1;6B</string>
+		<key>^$F702</key>
+		<string>\033[1;6D</string>
+		<key>^$F703</key>
+		<string>\033[1;6C</string>
 	</dict>
 </dict>
 </plist>
 "#;
 
-// Binary plist Shift+Arrow and Alt+Shift+Arrow bindings require real raw 0x1B ESC bytes.
+// Binary plist Shift+Arrow and Ctrl+Shift+Arrow bindings require real raw 0x1B ESC bytes.
 const KEY_BINDINGS: [(&str, &str); 8] = [
     ("$F700", "\x1b[1;2A"),
     ("$F701", "\x1b[1;2B"),
     ("$F702", "\x1b[1;2D"),
     ("$F703", "\x1b[1;2C"),
-    ("~$F700", "\x1b[1;4A"),
-    ("~$F701", "\x1b[1;4B"),
-    ("~$F702", "\x1b[1;4D"),
-    ("~$F703", "\x1b[1;4C"),
+    ("^$F700", "\x1b[1;6A"),
+    ("^$F701", "\x1b[1;6B"),
+    ("^$F702", "\x1b[1;6D"),
+    ("^$F703", "\x1b[1;6C"),
 ];
 
 fn snippet_path(fs: &dyn ConfigFsPort) -> Result<PathBuf, TerminalSetupError> {
@@ -188,16 +194,26 @@ fn is_stale_bare_grein_entry(keymap: &Dictionary, bare_key: &str) -> bool {
         .is_some_and(|val| val.starts_with(LEGACY_ESCAPED_SHIFT_PREFIX))
 }
 
-fn profile_has_stale_bare_keys(keymap: &Dictionary) -> bool {
+fn profile_has_stale_keys(keymap: &Dictionary) -> bool {
     BARE_STALE_KEYS
         .iter()
         .any(|key| is_stale_bare_grein_entry(keymap, key))
+        || LEGACY_ALT_SHIFT_BINDINGS
+            .iter()
+            .any(|(key, seq)| keymap.get(key).and_then(Value::as_string) == Some(*seq))
 }
 
-fn remove_stale_bare_keys(keymap: &mut Dictionary) -> bool {
+fn remove_stale_keys(keymap: &mut Dictionary) -> bool {
     let mut changed = false;
     for key in BARE_STALE_KEYS {
         if is_stale_bare_grein_entry(keymap, key) && keymap.remove(key).is_some() {
+            changed = true;
+        }
+    }
+    for (key, seq) in LEGACY_ALT_SHIFT_BINDINGS {
+        if keymap.get(key).and_then(Value::as_string) == Some(seq)
+            && keymap.remove(key).is_some()
+        {
             changed = true;
         }
     }
@@ -221,7 +237,7 @@ fn profile_is_configured(root: &Dictionary, profile: &str) -> bool {
         return false;
     };
 
-    !profile_has_stale_bare_keys(keymap)
+    !profile_has_stale_keys(keymap)
         && KEY_BINDINGS
             .iter()
             .all(|(key, expected)| keymap.get(key).and_then(Value::as_string) == Some(*expected))
@@ -239,7 +255,7 @@ fn profile_has_any_grein_binding(root: &Dictionary, profile: &str) -> bool {
         return false;
     };
 
-    profile_has_stale_bare_keys(keymap)
+    profile_has_stale_keys(keymap)
         || KEY_BINDINGS
             .iter()
             .any(|(key, expected)| keymap.get(key).and_then(Value::as_string) == Some(*expected))
@@ -309,7 +325,7 @@ fn patch_plist(
         let profile_dict = ensure_child_dict(window_settings, profile, path, &mut changed)?;
 
         let keymap = ensure_child_dict(profile_dict, "keyMapBoundKeys", path, &mut changed)?;
-        if remove_stale_bare_keys(keymap) {
+        if remove_stale_keys(keymap) {
             changed = true;
         }
         for (key, seq) in KEY_BINDINGS {
@@ -356,7 +372,7 @@ fn unpatch_plist(
         else {
             continue;
         };
-        if remove_stale_bare_keys(keymap) {
+        if remove_stale_keys(keymap) {
             changed = true;
         }
         for (key, _) in KEY_BINDINGS {
@@ -499,10 +515,10 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
                 path: plist,
                 action: ChangeAction::Command,
                 summary: format!(
-                    "Bind Shift+Arrows ($F700-$F703 -> ESC[1;2A..D) and Alt+Shift+Arrows (~$F700-~$F703 -> ESC[1;4A..D) for Terminal.app profile(s): {profiles_label}"
+                    "Bind Shift+Arrows ($F700-$F703 -> ESC[1;2A..D) and Ctrl+Shift+Arrows (^$F700-^$F703 -> ESC[1;6A..D) for Terminal.app profile(s): {profiles_label}"
                 ),
                 snippet: format!(
-                    "profiles=[{profiles_label}]; $F700=\\x1b[1;2A; $F701=\\x1b[1;2B; $F702=\\x1b[1;2D; $F703=\\x1b[1;2C; ~$F700=\\x1b[1;4A; ~$F701=\\x1b[1;4B; ~$F702=\\x1b[1;4D; ~$F703=\\x1b[1;4C"
+                    "profiles=[{profiles_label}]; $F700=\\x1b[1;2A; $F701=\\x1b[1;2B; $F702=\\x1b[1;2D; $F703=\\x1b[1;2C; ^$F700=\\x1b[1;6A; ^$F701=\\x1b[1;6B; ^$F702=\\x1b[1;6D; ^$F703=\\x1b[1;6C"
                 ),
             });
         }

@@ -84,7 +84,7 @@ fn format_split_focus_keys(km: &Keymap) -> String {
         BindableAction::FocusPaneDown,
     ];
     let dir_part = if dir_actions.iter().all(|&a| km.is_default_chords(a)) {
-        Some("Alt+Shift+Arrows".to_string())
+        Some("Ctrl+Shift+Arrows".to_string())
     } else {
         join_bound_chords(km, &dir_actions, "/")
     };
@@ -256,7 +256,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             section: WRITE_SEC,
             keys: split_focus_key,
             description: "Directional split pane focus (w cycles)".to_string(),
-            keywords: "split pane focus directional alt+shift arrows up down left right navigate cycle",
+            keywords: "split pane focus directional ctrl+shift arrows up down left right navigate cycle",
         },
         HelpEntry {
             section: WRITE_SEC,
