@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-10
+
+### Changed
+- **Default Split-Pane Directional Focus (`Ctrl+Shift+Arrows`, `grein-tui`, `grein-cli`):**
+  - Switched `FocusPaneLeft/Right/Up/Down` defaults from `Alt+Shift+Arrows` to single-chord `Ctrl+Shift+↑/↓/←/→` across [keymap/mod.rs](crates/grein-tui/src/keymap/mod.rs), `render/help_modal.rs`, and `grein terminal setup apple-terminal` (`^$F700`–`^$F703` → `\x1b[1;6A/B/D/C`), keeping `:bind focus_pane_* alt+shift+*` available for Kitty/WezTerm users.
+  - Added automatic cleanup (`LEGACY_ALT_SHIFT_BINDINGS`) removing Grein-installed `~$F700`–`~$F703` (`\x1b[1;4A/B/D/C`) entries during `--apply` and surgical `--revert` without touching custom user bindings.
+- **Recommended Terminals Guide (`README.md`, `docs/KEYBINDINGS.md`):** Added a **Recommended Terminals** capability matrix covering Ghostty, Kitty, Alacritty, WezTerm, iTerm2, `tmux`/`Zellij`, and Apple `Terminal.app` caveats & workarounds.
+
 ## [0.13.3] - 2026-12-10
 
 ### Added
