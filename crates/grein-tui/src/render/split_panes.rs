@@ -16,7 +16,7 @@ use super::checklist::{plan_strip_height, render_plan_strip_with_theme};
 use super::composer::{
     composer_text_width, layout_composer_visual_rows_styled, render_composer_pane,
 };
-use super::group_pane::render_group_pane_with_borders;
+use super::group_pane::{render_group_pane_with_borders, GroupPaneOptions};
 use super::layout::rounded_block;
 use super::panes::{
     render_agent_transcript_pane_for_slot, render_terminal_pane_opts, render_worktree_diff_pane_opts,
@@ -208,11 +208,13 @@ pub(super) fn render_split_workspace(
                 slot.rect,
                 state,
                 theme,
-                tid,
-                is_preview,
-                pane_focused,
-                Borders::ALL,
-                home_dir,
+                GroupPaneOptions {
+                    group_id: tid,
+                    is_preview,
+                    focused: pane_focused,
+                    borders: Borders::ALL,
+                    home_dir,
+                },
             );
             if pane_focused || right_inner_fallback.is_none() {
                 right_inner_fallback = inner;
@@ -282,7 +284,7 @@ pub(super) fn render_split_workspace(
                     && !state.active_is_terminal()
                     && !state.active_is_group()));
 
-        let (transcript_area, plan_area, composer_area, composer_layout_opt, visual_line_count) =
+        let (transcript_area, plan_area, composer_area, composer_layout_opt) =
             if owns_composer && slot.rect.height >= 6 {
                 let text_w = composer_text_width(slot.rect.width);
                 composer_inner_width = text_w;
@@ -321,9 +323,9 @@ pub(super) fn render_split_workspace(
                         comp_h,
                     )
                 });
-                (t_rect, p_rect, c_rect, Some(comp_layout), vlines)
+                (t_rect, p_rect, c_rect, Some(comp_layout))
             } else {
-                (slot.rect, None, None, None, 0)
+                (slot.rect, None, None, None)
             };
 
         let allow_search = !is_preview && tid == search_target_id;
@@ -369,7 +371,6 @@ pub(super) fn render_split_workspace(
                 tid,
                 composer_focused,
                 c_layout,
-                visual_line_count,
             );
             composer_scroll_y = c_scroll;
             composer_inner = c_inner;

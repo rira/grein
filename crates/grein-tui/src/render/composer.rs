@@ -608,8 +608,8 @@ pub(super) fn render_composer_pane(
     thread_id: &str,
     composer_focused: bool,
     composer_layout: ComposerVisualLayout,
-    visual_line_count: u16,
 ) -> (u16, Option<Rect>) {
+    let visual_line_count = composer_layout.lines.len().max(1) as u16;
     let composer_inner_width = composer_area.width.saturating_sub(2);
     let active_completion = state.composer.composer_completion.as_ref().filter(|ac| {
         composer_focused

@@ -85,7 +85,6 @@ fn push_thread_label_spans(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn render_thread_row(
     id: &str,
     title: &str,

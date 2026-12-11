@@ -470,15 +470,15 @@ impl App {
                         .clone()
                         .unwrap_or_else(|| self.thread_store.active_thread_id.clone());
                     self.split.selection_slot = Some(hit.slot_id);
-                    self.begin_pane_press_selection(
+                    self.begin_pane_press_selection(super::mouse_selection::PaneSelectionPress {
                         pane,
-                        &tid,
+                        display_thread_id: &tid,
                         pos,
                         inner,
-                        hit.scroll_y,
-                        &hit.rendered_lines,
-                        &hit.rendered_meta,
-                    );
+                        scroll_y: hit.scroll_y,
+                        lines: &hit.rendered_lines,
+                        meta: &hit.rendered_meta,
+                    });
                     return true;
                 }
                 self.clear_pane_selection();

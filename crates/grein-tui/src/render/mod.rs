@@ -402,8 +402,7 @@ fn render_app_inner(
         compute_app_layout_with_home(state, f.area(), strip_h, !show_composer, home_dir);
 
     let mut composer_inner_width = 0u16;
-    let (composer_layout, visual_line_count) = if show_composer && layout.composer_area.height > 0
-    {
+    let composer_layout = if show_composer && layout.composer_area.height > 0 {
         composer_inner_width = composer_text_width(layout.composer_area.width);
         let composer_layout = layout_composer_visual_rows_styled(
             &state.composer.input_buffer,
@@ -414,21 +413,16 @@ fn render_app_inner(
         let chip_rows = u16::from(!state.composer.pending_attachments.is_empty());
         let visual_line_count = composer_layout.lines.len().max(1) as u16;
         apply_composer_auto_grow(&mut layout, visual_line_count + chip_rows);
-        (Some(composer_layout), visual_line_count)
+        Some(composer_layout)
     } else {
-        (None, 0)
+        None
     };
 
     let focused = state.focused_pane();
     let transcript_focused = matches!(focused, FocusedPane::Transcript);
-    let terminal_focused = state.interaction.focused_pane == PaneFocus::Terminal
-        || state.interaction.focused_pane == PaneFocus::Terminal
-        || state.interaction.focused_pane == PaneFocus::Terminal;
-    let composer_focused = show_composer
-        && (matches!(focused, FocusedPane::Composer)
-            || state.interaction.focused_pane == PaneFocus::Composer
-            || state.interaction.focused_pane == PaneFocus::Composer
-            || state.interaction.focused_pane == PaneFocus::Composer);
+    let terminal_focused = state.interaction.focused_pane == PaneFocus::Terminal;
+    let composer_focused =
+        show_composer && state.interaction.focused_pane == PaneFocus::Composer;
 
     let tree_result = if state.ui_prefs.sidebar_hidden || layout.tree_area.width == 0 {
         TreeRenderResult {
@@ -485,10 +479,13 @@ fn render_app_inner(
             layout.transcript_area,
             state,
             theme,
-            display_thread_id,
-            preview.is_some(),
-            tree_focused,
-            home_dir,
+            group_pane::GroupPaneOptions {
+                group_id: display_thread_id,
+                is_preview: preview.is_some(),
+                focused: tree_focused,
+                borders: Borders::ALL,
+                home_dir,
+            },
         );
     } else {
         let transcript_borders = if state.ui_prefs.sidebar_hidden {
@@ -539,7 +536,6 @@ fn render_app_inner(
             active_id,
             composer_focused,
             composer_layout,
-            visual_line_count,
         );
         composer_scroll_y = c_scroll;
         composer_inner = c_inner;

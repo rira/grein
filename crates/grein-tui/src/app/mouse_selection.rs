@@ -128,17 +128,29 @@ impl App {
             self.interaction.pane_selection = Some(sel);
         }
     }
+}
 
-    pub(super) fn begin_pane_press_selection(
-        &mut self,
-        pane: SelectionPane,
-        display_thread_id: &str,
-        pos: Position,
-        inner: Rect,
-        scroll_y: usize,
-        lines: &[Line<'static>],
-        meta: &[LineMeta],
-    ) {
+pub(super) struct PaneSelectionPress<'a> {
+    pub pane: SelectionPane,
+    pub display_thread_id: &'a str,
+    pub pos: Position,
+    pub inner: Rect,
+    pub scroll_y: usize,
+    pub lines: &'a [Line<'static>],
+    pub meta: &'a [LineMeta],
+}
+
+impl App {
+    pub(super) fn begin_pane_press_selection(&mut self, press: PaneSelectionPress<'_>) {
+        let PaneSelectionPress {
+            pane,
+            display_thread_id,
+            pos,
+            inner,
+            scroll_y,
+            lines,
+            meta,
+        } = press;
         let local_col = usize::from(pos.x - inner.x);
         let local_row = usize::from(pos.y - inner.y);
         let content_row = if pane == SelectionPane::Terminal {

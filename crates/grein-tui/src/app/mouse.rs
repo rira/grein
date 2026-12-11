@@ -292,15 +292,15 @@ impl App {
         let scroll_y = self.scroll_y_for_pane(pane);
         let lines = std::mem::take(&mut self.interaction.last_rendered_lines);
         let meta = std::mem::take(&mut self.interaction.last_rendered_meta);
-        self.begin_pane_press_selection(
+        self.begin_pane_press_selection(super::mouse_selection::PaneSelectionPress {
             pane,
-            &display_thread_id,
+            display_thread_id: &display_thread_id,
             pos,
-            right_inner,
+            inner: right_inner,
             scroll_y,
-            &lines,
-            &meta,
-        );
+            lines: &lines,
+            meta: &meta,
+        });
         self.interaction.last_rendered_lines = lines;
         self.interaction.last_rendered_meta = meta;
         true

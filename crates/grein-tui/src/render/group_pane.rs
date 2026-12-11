@@ -177,46 +177,43 @@ pub(super) fn format_grein_sidebar_footer(state: &AppState) -> String {
     }
 }
 
+pub(super) struct GroupPaneOptions<'a> {
+    pub group_id: &'a str,
+    pub is_preview: bool,
+    pub focused: bool,
+    pub borders: Borders,
+    pub home_dir: Option<&'a str>,
+}
+
 pub(super) fn render_group_pane(
     f: &mut Frame,
     area: Rect,
     state: &AppState,
     theme: &crate::theme::ThemePalette,
-    group_id: &str,
-    is_preview: bool,
-    focused: bool,
-    home_dir: Option<&str>,
+    mut opts: GroupPaneOptions<'_>,
 ) -> Option<Rect> {
-    let borders = if state.ui_prefs.sidebar_hidden {
+    opts.borders = if state.ui_prefs.sidebar_hidden {
         Borders::TOP | Borders::BOTTOM
     } else {
         Borders::ALL
     };
-    render_group_pane_with_borders(
-        f,
-        area,
-        state,
-        theme,
-        group_id,
-        is_preview,
-        focused,
-        borders,
-        home_dir,
-    )
+    render_group_pane_with_borders(f, area, state, theme, opts)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_group_pane_with_borders(
     f: &mut Frame,
     area: Rect,
     state: &AppState,
     theme: &crate::theme::ThemePalette,
-    group_id: &str,
-    is_preview: bool,
-    focused: bool,
-    borders: Borders,
-    home_dir: Option<&str>,
+    opts: GroupPaneOptions<'_>,
 ) -> Option<Rect> {
+    let GroupPaneOptions {
+        group_id,
+        is_preview,
+        focused,
+        borders,
+        home_dir,
+    } = opts;
     if area.width == 0 || area.height == 0 {
         return None;
     }

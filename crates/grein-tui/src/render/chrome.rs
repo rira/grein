@@ -351,9 +351,7 @@ pub(super) fn render_status_bar_with_theme(
         .thread_store.thread_meta
         .get(active_id)
         .is_some_and(|m| m.kind == grein_core::ThreadKind::Group);
-    let tree_focused = state.interaction.focused_pane == crate::app::PaneFocus::Tree
-        || state.interaction.focused_pane == crate::app::PaneFocus::Tree
-        || state.interaction.focused_pane == crate::app::PaneFocus::Tree;
+    let tree_focused = state.interaction.focused_pane == crate::app::PaneFocus::Tree;
 
     let status = state
         .thread_store.thread_statuses
