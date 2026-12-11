@@ -1018,7 +1018,7 @@ fn test_drop_kills_orphaned_grandchild_after_shell_exit() {
 
     session
         .write_bytes(
-            b"set +m; sleep 30 >/dev/null 2>&1 & pid=$! ; printf 'GC_PID=%s\\n' \"$pid\"; exit 0\n",
+            b"set +m; trap '' HUP; sleep 30 >/dev/null 2>&1 & pid=$! ; printf '\\nGC_PID=%s\\n' \"$pid\"; exit 0\n",
         )
         .expect("spawn grandchild in process group and exit shell");
 
@@ -1039,6 +1039,12 @@ fn test_drop_kills_orphaned_grandchild_after_shell_exit() {
                 .and_then(|rest| rest.trim().parse().ok())
         })
         .expect("GC_PID printed in PTY output");
+    assert!(gc_pid > 0, "expected positive grandchild pid, got {gc_pid}");
+    assert_eq!(
+        unsafe { libc::kill(gc_pid, 0) },
+        0,
+        "expected SIGHUP-immune grandchild {gc_pid} alive before Drop"
+    );
 
     drop(session);
 
