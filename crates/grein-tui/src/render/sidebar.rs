@@ -13,6 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use super::chrome::{display_width, truncate_line_spans_to_width, truncate_spans_to_width};
 use super::layout::rounded_block;
 
 fn thread_status_glyph(
@@ -84,6 +85,44 @@ fn push_thread_label_spans(
     }
 }
 
+fn fit_row_spans_to_width(
+    head: Vec<Span<'static>>,
+    label: Vec<Span<'static>>,
+    tail: Vec<Span<'static>>,
+    max_width: Option<usize>,
+) -> Line<'static> {
+    let Some(budget) = max_width else {
+        let mut all = Vec::with_capacity(head.len() + label.len() + tail.len());
+        all.extend(head);
+        all.extend(label);
+        all.extend(tail);
+        return Line::from(all);
+    };
+    let head_w: usize = head.iter().map(|s| display_width(&s.content)).sum();
+    let label_w: usize = label.iter().map(|s| display_width(&s.content)).sum();
+    let tail_w: usize = tail.iter().map(|s| display_width(&s.content)).sum();
+    if head_w + label_w + tail_w <= budget {
+        let mut all = Vec::with_capacity(head.len() + label.len() + tail.len());
+        all.extend(head);
+        all.extend(label);
+        all.extend(tail);
+        return Line::from(all);
+    }
+    if budget > head_w + tail_w + 1 {
+        let fitted_label = truncate_spans_to_width(label, budget - head_w - tail_w);
+        let mut all = Vec::with_capacity(head.len() + fitted_label.len() + tail.len());
+        all.extend(head);
+        all.extend(fitted_label);
+        all.extend(tail);
+        return Line::from(all);
+    }
+    let mut all = Vec::with_capacity(head.len() + label.len() + tail.len());
+    all.extend(head);
+    all.extend(label);
+    all.extend(tail);
+    truncate_line_spans_to_width(Line::from(all), budget)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_thread_row(
     id: &str,
@@ -95,6 +134,7 @@ fn render_thread_row(
     hidden_descendants: usize,
     is_selected: bool,
     elide_sidebar: bool,
+    max_width: Option<usize>,
     home_dir: Option<&str>,
     theme: &ThemePalette,
     state: &AppState,
@@ -197,8 +237,9 @@ fn render_thread_row(
                 Style::default().fg(glyph_color).bg(bg),
             ));
         }
+        let mut label_spans = Vec::new();
         push_thread_label_spans(
-            &mut spans,
+            &mut label_spans,
             id,
             parts,
             depth,
@@ -209,31 +250,32 @@ fn render_thread_row(
             home_dir,
             state,
         );
+        let mut tail_spans = Vec::new();
         if let Some(badge) = fold_badge {
-            spans.push(Span::styled(badge, sel_muted));
+            tail_spans.push(Span::styled(badge, sel_muted));
         }
         if let Some((badge, color)) = exit_badge {
-            spans.push(Span::styled(badge, Style::default().fg(color).bg(bg)));
+            tail_spans.push(Span::styled(badge, Style::default().fg(color).bg(bg)));
         }
         if is_merged {
-            spans.push(Span::styled(" [joined]", sel_muted));
+            tail_spans.push(Span::styled(" [joined]", sel_muted));
         }
         if let Some(badge) = provider_badge {
-            spans.push(Span::styled(badge, sel_muted));
+            tail_spans.push(Span::styled(badge, sel_muted));
         }
         if let Some((badge, color)) = profile_badge {
-            spans.push(Span::styled(
+            tail_spans.push(Span::styled(
                 format!(" {badge}"),
                 Style::default().fg(color).bg(bg).add_modifier(Modifier::BOLD),
             ));
         }
         if is_pinned {
-            spans.push(Span::styled(" 📌", Style::default().fg(theme.accent).bg(bg)));
+            tail_spans.push(Span::styled(" 📌", Style::default().fg(theme.accent).bg(bg)));
         }
         if let Some(span) = state.unread_badge_span(id, Some(bg)) {
-            spans.push(span);
+            tail_spans.push(span);
         }
-        Line::from(spans)
+        fit_row_spans_to_width(spans, label_spans, tail_spans, max_width)
     } else {
         let title_style = if is_active {
             Style::default()
@@ -266,8 +308,9 @@ fn render_thread_row(
                 Style::default().fg(glyph_color),
             ));
         }
+        let mut label_spans = Vec::new();
         push_thread_label_spans(
-            &mut spans,
+            &mut label_spans,
             id,
             parts,
             depth,
@@ -278,31 +321,32 @@ fn render_thread_row(
             home_dir,
             state,
         );
+        let mut tail_spans = Vec::new();
         if let Some(badge) = fold_badge {
-            spans.push(Span::styled(badge, muted_style));
+            tail_spans.push(Span::styled(badge, muted_style));
         }
         if let Some((badge, color)) = exit_badge {
-            spans.push(Span::styled(badge, Style::default().fg(color)));
+            tail_spans.push(Span::styled(badge, Style::default().fg(color)));
         }
         if is_merged {
-            spans.push(Span::styled(" [joined]", muted_style));
+            tail_spans.push(Span::styled(" [joined]", muted_style));
         }
         if let Some(badge) = provider_badge {
-            spans.push(Span::styled(badge, muted_style));
+            tail_spans.push(Span::styled(badge, muted_style));
         }
         if let Some((badge, color)) = profile_badge {
-            spans.push(Span::styled(
+            tail_spans.push(Span::styled(
                 format!(" {badge}"),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
             ));
         }
         if is_pinned {
-            spans.push(Span::styled(" 📌", Style::default().fg(theme.accent)));
+            tail_spans.push(Span::styled(" 📌", Style::default().fg(theme.accent)));
         }
         if let Some(span) = state.unread_badge_span(id, None) {
-            spans.push(span);
+            tail_spans.push(span);
         }
-        Line::from(spans)
+        fit_row_spans_to_width(spans, label_spans, tail_spans, max_width)
     }
 }
 
@@ -337,6 +381,7 @@ fn push_thread_row(
     prefix: &str,
     hidden_descendants: usize,
     is_selected: bool,
+    max_row_width: Option<usize>,
     home_dir: Option<&str>,
     theme: &ThemePalette,
     state: &AppState,
@@ -354,6 +399,7 @@ fn push_thread_row(
                 hidden_descendants,
                 true,
                 false,
+                None,
                 home_dir,
                 theme,
                 state,
@@ -370,6 +416,7 @@ fn push_thread_row(
         hidden_descendants,
         is_selected,
         true,
+        max_row_width,
         home_dir,
         theme,
         state,
@@ -403,6 +450,7 @@ pub(super) fn render_tree_view_inner_with_theme(
         return render_worktrees_view(f, area, state, tree_focused, home_dir, theme);
     }
 
+    let max_row_width = area.width.checked_sub(2).filter(|&w| w > 0).map(usize::from);
     let mut lines = Vec::new();
     let selected = state.thread_store.tree.selected_index();
     let mut selected_line_idx: Option<usize> = None;
@@ -473,6 +521,7 @@ pub(super) fn render_tree_view_inner_with_theme(
                     prefix,
                     hidden_descendants,
                     is_selected,
+                    max_row_width,
                     home_dir,
                     theme,
                     state,
@@ -507,6 +556,7 @@ pub(super) fn render_tree_view_inner_with_theme(
                 &entry.prefix,
                 entry.hidden_descendants,
                 is_selected,
+                max_row_width,
                 home_dir,
                 theme,
                 state,

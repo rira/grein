@@ -285,6 +285,8 @@ fn max_worktree_sidebar_row_width(state: &AppState) -> usize {
     if state.worktree_panel.worktrees.is_empty() {
         return max_w + 2;
     }
+    // Reserve enough width for the Worktrees footer (" Target: <tag> · R repos · W wt").
+    max_w = max_w.max(34);
     let trimmed_q = state.worktree_panel.worktree_filter_query.trim();
     let q_lower = if trimmed_q.is_empty() {
         String::new()
@@ -368,9 +370,11 @@ pub(super) fn compute_sidebar_width_with_home(
                 .clamp(min_floor, max_allowed);
             let max_cols = (((total_w as u32 * state.ui_prefs.sidebar_layout.max_pct as u32) / 100) as u16)
                 .clamp(min_cols, max_allowed);
-            let content_w = max_grein_sidebar_row_width(state, home_dir)
-                .max(max_worktree_sidebar_row_width(state))
-                .min(u16::MAX as usize) as u16;
+            let content_w = match state.worktree_panel.sidebar_view {
+                crate::app::SidebarView::Grein => max_grein_sidebar_row_width(state, home_dir),
+                crate::app::SidebarView::Worktrees => max_worktree_sidebar_row_width(state),
+            }
+            .min(u16::MAX as usize) as u16;
             content_w.clamp(min_cols, max_cols)
         }
     }

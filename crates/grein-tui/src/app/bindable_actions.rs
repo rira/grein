@@ -440,28 +440,41 @@ impl App {
     }
 
     pub(super) fn execute_keybinds_command(&mut self, rest: &str) {
-        if rest.trim().eq_ignore_ascii_case("custom") {
+        let trimmed = rest.trim();
+        if trimmed.eq_ignore_ascii_case("custom") {
             let custom = self.ui_prefs.keymap.custom_entries();
             if custom.is_empty() {
-                self.interaction.status_notice = Some("No custom keybindings; defaults active".to_string());
+                self.set_typed_notice(
+                    super::render_cache::StatusNoticeKind::Info,
+                    "No custom keybindings; defaults active",
+                    None,
+                );
             } else {
                 let summary = custom
                     .into_iter()
                     .map(|(a, d)| format!("{}={d}", a.as_str()))
                     .collect::<Vec<_>>()
                     .join(" · ");
-                self.interaction.status_notice = Some(format!("Custom keybinds: {summary}"));
+                self.set_typed_notice(
+                    super::render_cache::StatusNoticeKind::Info,
+                    format!("Custom keybinds: {summary}"),
+                    None,
+                );
             }
             return;
         }
-        let summary = self
-            .ui_prefs.keymap
-            .all_entries()
-            .into_iter()
-            .map(|(a, d)| format!("{}={d}", a.as_str()))
-            .collect::<Vec<_>>()
-            .join(" · ");
-        self.interaction.status_notice = Some(format!("WRITE keybinds: {summary}"));
+        let query = if trimmed.is_empty() {
+            "keybind"
+        } else {
+            trimmed
+        };
+        self.prepare_for_modal();
+        self.modals.active = Some(super::OverlayModal::Help(super::HelpModalState {
+            scroll_offset: 0,
+            max_scroll: 0,
+            filter_active: false,
+            filter_input: crate::ui::SingleLineInput::new(query),
+        }));
     }
 
     pub(super) fn execute_keymap_command(&mut self, rest: &str) {
