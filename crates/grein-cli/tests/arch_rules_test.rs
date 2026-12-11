@@ -101,12 +101,21 @@ fn verify_dedicated_test_file_is_cfg_test_gated(path: &Path) {
         (owner, stem.to_string())
     };
 
-    let owner_src = fs::read_to_string(&mod_file)
-        .unwrap_or_else(|e| panic!("read {}: {e}", mod_file.display()));
-    let lines: Vec<&str> = owner_src.lines().collect();
     let expected_decl = format!("mod {expected_mod_name};");
-    let found_gated = lines.windows(2).any(|w| {
-        w[0].trim().replace(' ', "").contains("#[cfg(test)]") && w[1].trim() == expected_decl
+    let mut candidate_owners = vec![mod_file.clone()];
+    if let Some(sub) = stem.strip_prefix("tests_") {
+        let sibling = parent.join(format!("{sub}.rs"));
+        if sibling.is_file() {
+            candidate_owners.push(sibling);
+        }
+    }
+    let found_gated = candidate_owners.iter().any(|owner| {
+        let owner_src = fs::read_to_string(owner)
+            .unwrap_or_else(|e| panic!("read {}: {e}", owner.display()));
+        let lines: Vec<&str> = owner_src.lines().collect();
+        lines.windows(2).any(|w| {
+            w[0].trim().replace(' ', "").contains("#[cfg(test)]") && w[1].trim() == expected_decl
+        })
     });
     assert!(
         found_gated,
@@ -565,8 +574,24 @@ fn rule_1_dip_no_ui_leakage_into_backend_engine() {
 
     let mut targets = Vec::new();
     collect_rs_files(&cli_src.join("engine"), &mut targets);
-    targets.push(cli_src.join("daemon.rs"));
     collect_rs_files(&cli_src.join("subagent_watch"), &mut targets);
+    for file in [
+        "daemon.rs",
+        "daemon_ctl.rs",
+        "daemon_spawn.rs",
+        "client.rs",
+        "standalone.rs",
+        "headless.rs",
+        "discovery.rs",
+        "profiles_cmd.rs",
+        "sandbox_prefs.rs",
+        "args.rs",
+        "lib.rs",
+        "tests_daemon.rs",
+        "tests_daemon_extra.rs",
+    ] {
+        targets.push(cli_src.join(file));
+    }
 
     assert!(
         targets.len() >= 10,
@@ -751,14 +776,14 @@ fn rule_6_ttc_003_terminal_tier1_hosts_no_concrete_providers() {
         "AlacrittyProvider",
         "TmuxProvider",
         "ZellijProvider",
-        "AppleTerminalInstaller",
-        "ITerm2Installer",
-        "GhosttyInstaller",
-        "KittyInstaller",
-        "WezTermInstaller",
-        "AlacrittyInstaller",
-        "TmuxInstaller",
-        "ZellijInstaller",
+        "AppleTerminalSetupProvider",
+        "ITerm2SetupProvider",
+        "GhosttySetupProvider",
+        "KittySetupProvider",
+        "WezTermSetupProvider",
+        "AlacrittySetupProvider",
+        "TmuxSetupProvider",
+        "ZellijSetupProvider",
     ];
 
     let mut violations = Vec::new();
@@ -842,6 +867,7 @@ fn rule_8_ttc_006_engine_no_bootstrap_or_concrete_isolation_providers() {
         "HostIsolatedConfigProvider",
         "PodmanPodIsolationProvider",
         "profile_runtime",
+        "bootstrap",
     ];
     let mut violations = Vec::new();
     for path in targets {

@@ -12,8 +12,8 @@ use grein_cli::bootstrap::{
 };
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    dispatch_json_rpc, AcpBackendConfig, EngineClient, GreinEngine, InProcessEngine,
-    UnixSocketEngineClient,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, GreinEngine, InProcessEngine,
+    ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_core::port::dto::{
     ImageAttachment, PermissionDecisionPayload, PermissionDecisionScope, PermissionOption,

@@ -7,7 +7,10 @@ use grein_core::storage::sqlite::SqliteStorage;
 use serde_json::Value;
 
 use super::super::types::parse_typed_id;
-use super::super::{AcpBackendConfig, EngineDependencies, EngineError, InProcessEngine};
+use super::super::{
+    AcpBackendConfig, AgentTurnPort, EngineDependencies, EngineError, InProcessEngine,
+    ThreadUseCasePort,
+};
 use super::write_executable_script;
 use crate::subagent_watch::NoopSubagentObserver;
 

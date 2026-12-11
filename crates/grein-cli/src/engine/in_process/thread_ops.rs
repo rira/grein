@@ -1,14 +1,19 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use grein_core::blackboard::DecisionLandmark;
 use grein_core::model::{
     AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKind, ThreadStatus,
 };
 use grein_core::port::dto::{ContextUsage, EngineStreamEvent};
+use tokio::sync::oneshot;
 
 use super::super::types::{
-    is_internal_root_node, parse_typed_id, storage_err, EngineError, INTERNAL_ROOT_CONTENT,
+    is_internal_root_node, parse_typed_id, storage_err, thread_to_summary,
+    truncate_chars_with_ellipsis, EngineError, ThreadSummary, INTERNAL_ROOT_CONTENT,
 };
-use super::InProcessEngine;
+use super::thread_service::ThreadService;
+use super::SessionListenerCmd;
 
 fn expand_tilde_against_home(raw: &str) -> Result<PathBuf, EngineError> {
     if raw == "~" || raw.starts_with("~/") {
@@ -26,11 +31,8 @@ fn expand_tilde_against_home(raw: &str) -> Result<PathBuf, EngineError> {
     }
 }
 
-impl InProcessEngine {
-    pub(super) async fn reset_thread_session_impl(
-        &self,
-        thread_id: &str,
-    ) -> Result<(), EngineError> {
+impl ThreadService {
+    pub(super) async fn reset_thread_session(&self, thread_id: &str) -> Result<(), EngineError> {
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
         let initial = self
@@ -90,13 +92,10 @@ impl InProcessEngine {
                 INTERNAL_ROOT_CONTENT.to_string(),
             );
             let mut replacement = thread.clone();
-            replacement.parent_node_id = root_node.id;
-            replacement.head_node_id = root_node.id;
-            replacement.active_leaf_id = root_node.id;
-            replacement.leaf_node_id = root_node.id;
+            replacement.set_root_node(root_node.id);
+            replacement.set_active_leaf(root_node.id);
             replacement.acp_session_id = None;
-            replacement.status = ThreadStatus::Idle;
-            replacement.state = ThreadStatus::Idle;
+            replacement.set_status(ThreadStatus::Idle);
             self.runtime
                 .storage
                 .replace_thread_root(&tid, &root_node, &replacement)
@@ -156,7 +155,7 @@ impl InProcessEngine {
         Ok(())
     }
 
-    pub(super) async fn set_thread_cwd_impl(
+    pub(super) async fn set_thread_cwd(
         &self,
         thread_id: &str,
         cwd: &str,
@@ -273,5 +272,192 @@ impl InProcessEngine {
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
         Ok(resolved_str)
+    }
+
+    pub(super) async fn merge_thread_with_summary(
+        &self,
+        source_id: &str,
+        target_id: Option<&str>,
+        summary: Option<&str>,
+    ) -> Result<ThreadSummary, EngineError> {
+        let source_tid: ThreadId = parse_typed_id(source_id)
+            .ok_or_else(|| EngineError::NotFound(format!("thread {source_id}")))?;
+        let source = self
+            .runtime
+            .storage
+            .get_thread(&source_tid)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::NotFound(format!("thread {source_id}")))?;
+        if source.kind != ThreadKind::Agent {
+            return Err(EngineError::InvalidParams(format!(
+                "cannot merge a {} thread into an agent context",
+                source.kind
+            )));
+        }
+
+        let explicit_target = match target_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => match parse_typed_id::<ThreadId>(raw) {
+                Some(tid) if tid != source_tid => {
+                    self.runtime.storage.get_thread(&tid).map_err(storage_err)?
+                }
+                _ => None,
+            },
+            None => None,
+        };
+
+        let target_thread = match explicit_target {
+            Some(t) => Some(t),
+            None => {
+                let meta = self.runtime.compute_thread_metadata_async().await?;
+                let parent_tid = meta
+                    .into_iter()
+                    .find(|m| m.thread_id == source.id.0.to_string())
+                    .and_then(|m| m.parent_thread_id)
+                    .and_then(|pid| parse_typed_id::<ThreadId>(&pid))
+                    .filter(|tid| *tid != source_tid);
+                match parent_tid {
+                    Some(pid) => self.runtime.storage.get_thread(&pid).map_err(storage_err)?,
+                    None => None,
+                }
+            }
+        };
+
+        let Some(target) = target_thread.filter(|t| t.id != source_tid) else {
+            return Err(EngineError::InvalidParams(
+                "cannot join a root context without a parent branch".to_string(),
+            ));
+        };
+        if target.kind != ThreadKind::Agent {
+            return Err(EngineError::InvalidParams(format!(
+                "cannot merge into a {} thread",
+                target.kind
+            )));
+        }
+
+        let source_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
+        let source_is_first = source_threads.first().is_some_and(|t| t.id == source.id);
+        let source_summary = thread_to_summary(&source, source_is_first);
+        let source_title = source_summary
+            .custom_name
+            .clone()
+            .unwrap_or_else(|| source_summary.title.clone());
+        let resolved_summary = match summary.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(explicit) => truncate_chars_with_ellipsis(explicit, 400),
+            None => {
+                let turns = self.runtime.load_thread_turns(&source)?;
+                let raw_digest = turns
+                    .iter()
+                    .rev()
+                    .find(|t| t.role == "assistant" && !t.content.trim().is_empty())
+                    .or_else(|| {
+                        turns
+                            .iter()
+                            .rev()
+                            .find(|t| t.role == "user" && !t.content.trim().is_empty())
+                    })
+                    .or_else(|| turns.iter().rev().find(|t| !t.content.trim().is_empty()))
+                    .map(|t| t.content.as_str())
+                    .unwrap_or(source_title.as_str());
+                let normalized = raw_digest.split_whitespace().collect::<Vec<_>>().join(" ");
+                truncate_chars_with_ellipsis(&normalized, 400)
+            }
+        };
+
+        let target_id_str = target.id.0.to_string();
+        let _target_turn_guard = self
+            .runtime
+            .acquire_thread_turn_lock(&target_id_str)
+            .await?;
+        let target_cmd_tx = {
+            let state = self.runtime.lock()?;
+            state
+                .active_acp_sessions
+                .get(&target_id_str)
+                .map(|s| s.cmd_tx.clone())
+        };
+        if let Some(cmd_tx) = target_cmd_tx {
+            let (reply_tx, reply_rx) = oneshot::channel();
+            if cmd_tx
+                .send(SessionListenerCmd::PrepareSolicited { reply_tx })
+                .is_ok()
+            {
+                let _ = reply_rx.await;
+            }
+        }
+        let source_path = source
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .or_else(|| {
+                source
+                    .workspace_root
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+            })
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.runtime.cwd.clone());
+        let git_inspector = Arc::clone(&self.runtime.git_inspector);
+        let source_git_status =
+            tokio::task::spawn_blocking(move || git_inspector.inspect_git_status(&source_path))
+                .await
+                .ok()
+                .flatten();
+        let git_branch = source_git_status.as_ref().and_then(|s| s.branch.clone());
+        let diff_stats = source_git_status
+            .as_ref()
+            .filter(|s| s.dirty_count > 0 && (s.added_lines > 0 || s.deleted_lines > 0))
+            .map(|s| (s.added_lines, s.deleted_lines));
+
+        let fresh_target = self
+            .runtime
+            .storage
+            .get_thread(&target.id)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::NotFound(format!("thread {target_id_str}")))?;
+        let landmark = DecisionLandmark::new(source_tid, &source_title, &resolved_summary);
+        let landmark_node = landmark
+            .to_conversation_node_with_diff_stats(Some(fresh_target.active_leaf_id), diff_stats);
+        self.runtime
+            .storage
+            .insert_node(&landmark_node)
+            .map_err(storage_err)?;
+        self.runtime
+            .storage
+            .update_thread_leaf(&fresh_target.id, &landmark_node.id)
+            .map_err(storage_err)?;
+        {
+            let mut state = self.runtime.lock()?;
+            state.last_node = Some(landmark_node.id);
+            if let Some(entry) = state.active_acp_sessions.get_mut(&target_id_str) {
+                entry.pending_landmarks.push(landmark_node.content.clone());
+            }
+        }
+
+        self.runtime
+            .storage
+            .mark_thread_merged(&source_tid, true)
+            .map_err(storage_err)?;
+        let updated = self
+            .runtime
+            .storage
+            .get_thread(&source_tid)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::NotFound(format!("thread {source_id}")))?;
+
+        self.runtime.emit_tui(EngineStreamEvent::ThreadMerged {
+            thread_id: updated.id.0.to_string(),
+            target_thread_id: target_id_str,
+            summary: resolved_summary,
+            source_title: Some(source_title),
+            git_branch,
+            diff_stats,
+        });
+        let meta = self.runtime.compute_thread_metadata_async().await?;
+        self.runtime
+            .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
+
+        Ok(thread_to_summary(&updated, source_is_first))
     }
 }

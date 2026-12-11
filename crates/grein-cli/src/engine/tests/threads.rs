@@ -10,7 +10,10 @@ use grein_workspace::git_status::RepoGitStatus;
 use grein_workspace::port::{GitCliInspector, GitInspectorPort};
 
 use super::super::types::parse_typed_id;
-use super::super::{EngineDependencies, InProcessEngine};
+use super::super::{
+    AgentTurnPort, AutocompleteContextPort, EngineDependencies, InProcessEngine,
+    TerminalPtyUseCasePort, ThreadUseCasePort,
+};
 
 #[tokio::test]
 async fn test_thread_metadata_inference_branch_local_turns_and_offline_root() {

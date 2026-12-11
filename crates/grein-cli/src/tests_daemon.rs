@@ -1,10 +1,220 @@
-use super::*;
-use crate::client::connect_to_daemon;
-use crate::engine::UnixSocketEngineClient;
-use grein_core::port::dto::TuiEngineEvent;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
+
+use crate::client::connect_to_daemon;
+use crate::daemon::*;
+use crate::engine::{
+    AgentTurnPort, EngineEventPort, InProcessEngine, ShellUseCasePort, TerminalPtyUseCasePort,
+    ThreadUseCasePort, UnixSocketEngineClient, WorktreeUseCasePort,
+};
+use grein_core::port::dto::TuiEngineEvent;
+use serde_json::{json, Value};
 use tokio::net::UnixStream;
 use tokio::time::timeout;
+
+#[cfg(test)]
+mod global_path_tests {
+    use super::*;
+
+    #[test]
+    fn default_paths_resolve_to_global_state_and_socket_locations() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _xdg = crate::test_env::isolate_xdg_blocking(temp.path());
+
+        assert_eq!(default_state_dir(), grein_core::paths::global_state_dir());
+        assert_eq!(default_db_path(), grein_core::paths::global_session_db_path());
+        assert_eq!(
+            default_socket_path(),
+            grein_core::paths::global_daemon_socket_path()
+        );
+        assert_eq!(
+            default_daemon_log_path(),
+            grein_core::paths::global_daemon_log_path()
+        );
+        assert_eq!(
+            default_db_path().file_name().and_then(|n| n.to_str()),
+            Some("session.db")
+        );
+        assert_eq!(
+            default_socket_path().file_name().and_then(|n| n.to_str()),
+            Some("daemon.sock")
+        );
+        assert_eq!(
+            default_daemon_log_path().file_name().and_then(|n| n.to_str()),
+            Some("daemon.log")
+        );
+    }
+
+    #[test]
+    fn resolve_workspace_anchor_prefers_nested_shadow_over_outer_git_repo() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let outer_repo = temp.path().join("outer-git-repo");
+        std::fs::create_dir_all(&outer_repo).expect("mkdir outer");
+        for args in [
+            vec!["init"],
+            vec!["config", "user.name", "Grein Test"],
+            vec!["config", "user.email", "test@grein.dev"],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&outer_repo)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .expect("git");
+            assert!(status.success());
+        }
+        std::fs::write(outer_repo.join("root.txt"), "outer\n").expect("write");
+        for args in [vec!["add", "."], vec!["commit", "-m", "init"]] {
+            let status = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&outer_repo)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .expect("git");
+            assert!(status.success());
+        }
+
+        let primary_non_git = temp.path().join("plain-primary");
+        std::fs::create_dir_all(primary_non_git.join("sub")).expect("mkdir primary");
+        std::fs::write(primary_non_git.join("sub/file.txt"), "shadowed\n").expect("write");
+        let canon_primary = std::fs::canonicalize(&primary_non_git).expect("canon primary");
+
+        let shadow_base = outer_repo.join(".cache/grein/shadow/plain-key");
+        let snap = grein_workspace::shadow::ShadowSnapshot::create_in_base(
+            &primary_non_git,
+            &shadow_base,
+            "thread-nested",
+        )
+        .expect("create nested shadow");
+
+        assert_eq!(resolve_workspace_anchor(snap.shadow_path()), canon_primary);
+        assert_eq!(
+            resolve_workspace_anchor(&snap.shadow_path().join("sub")),
+            canon_primary
+        );
+    }
+
+    #[test]
+    fn ensure_secure_socket_parent_sets_0700_tightens_perms_rejects_symlinks_and_allows_tmp() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+
+        let new_run = temp.path().join("new-run");
+        ensure_secure_socket_parent(&new_run.join("daemon.sock")).expect("create 0700 dir");
+        let new_mode = std::fs::symlink_metadata(&new_run)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(new_mode, 0o700);
+
+        let loose_run = temp.path().join("loose-run");
+        std::fs::create_dir_all(&loose_run).expect("mkdir loose");
+        std::fs::set_permissions(&loose_run, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod 755");
+        ensure_secure_socket_parent(&loose_run.join("daemon.sock")).expect("tighten 0755 -> 0700");
+        let tightened = std::fs::symlink_metadata(&loose_run)
+            .expect("meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(tightened, 0o700);
+
+        let link_run = temp.path().join("link-run");
+        std::os::unix::fs::symlink(&new_run, &link_run).expect("symlink dir");
+        let sym_err = ensure_secure_socket_parent(&link_run.join("daemon.sock"))
+            .expect_err("symlink runtime dir must be rejected");
+        assert_eq!(sym_err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        ensure_secure_socket_parent(Path::new("/tmp/grein-test-tmp-sock.sock"))
+            .expect("/tmp socket parent must be allowed");
+    }
+
+    #[test]
+    fn prepare_daemon_socket_rejects_symlinks_including_broken_symlinks() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("do-not-touch.txt");
+        std::fs::write(&target, "preserve\n").expect("write target");
+
+        let live_sym = temp.path().join("live.sock");
+        std::os::unix::fs::symlink(&target, &live_sym).expect("live symlink");
+        let err_live = prepare_daemon_socket(&live_sym).expect_err("reject live symlink");
+        assert_eq!(err_live.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "preserve\n");
+
+        let broken_sym = temp.path().join("broken.sock");
+        std::os::unix::fs::symlink(temp.path().join("missing"), &broken_sym)
+            .expect("broken symlink");
+        let err_broken = prepare_daemon_socket(&broken_sym).expect_err("reject broken symlink");
+        assert_eq!(err_broken.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(std::fs::symlink_metadata(&broken_sym).is_ok());
+    }
+
+    #[tokio::test]
+    async fn bound_daemon_socket_and_pid_have_0600_perms_and_reject_symlinked_pid() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("perm.sock");
+        let pid_path = pid_path_for_socket(&sock);
+        let engine = Arc::new(InProcessEngine::in_memory().expect("in-memory engine"));
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+
+        let sock_clone = sock.clone();
+        let eng_clone = Arc::clone(&engine);
+        let handle = tokio::spawn(async move {
+            run_daemon_with_engine_until(
+                sock_clone,
+                eng_clone,
+                async move {
+                    let _ = rx.await;
+                },
+                || async {},
+            )
+            .await
+        });
+
+        for _ in 0..100 {
+            if std::fs::symlink_metadata(&pid_path).is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        }
+        let sock_mode = std::fs::symlink_metadata(&sock)
+            .expect("sock meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(sock_mode, 0o600, "bound daemon.sock must have 0o600 mode");
+        let pid_mode = std::fs::symlink_metadata(&pid_path)
+            .expect("pid meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(pid_mode, 0o600, "pid file must have 0o600 mode");
+
+        let _ = tx.send(());
+        handle.await.expect("join").expect("clean daemon exit");
+
+        let secret = temp.path().join("secret.txt");
+        std::fs::write(&secret, "untouched\n").expect("write secret");
+        std::os::unix::fs::symlink(&secret, &pid_path).expect("symlink pid");
+        let err = run_daemon_with_engine_until(
+            sock.clone(),
+            engine,
+            std::future::pending::<()>(),
+            || async {},
+        )
+        .await
+        .expect_err("symlink pid_path must fail");
+        assert!(err.to_string().contains("symlink pid path"));
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "untouched\n");
+    }
+}
 
 async fn wait_for_socket_ready(socket_path: &Path) {
     for _ in 0..50 {

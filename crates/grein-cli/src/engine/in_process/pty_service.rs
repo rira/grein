@@ -1,6 +1,5 @@
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use grein_core::model::{AuthorRole, ConversationNode, Thread, ThreadId, ThreadKind, ThreadStatus};
 use grein_core::port::dto::{EngineStreamEvent, HydratedThread, PtyScreenSnapshot};
@@ -8,273 +7,12 @@ use grein_workspace::port::TerminalPtyHandle;
 
 use super::super::types::{
     normalize_custom_name, parse_typed_id, storage_err, thread_to_summary, EngineError,
-    ThreadSummary, INLINE_PTY_WRITE_MAX_BYTES, PTY_COALESCE_WINDOW, PTY_CWD_POLL_INTERVAL,
+    ThreadSummary, INLINE_PTY_WRITE_MAX_BYTES,
 };
-use super::{EngineRuntime, InProcessEngine};
-
-pub(in crate::engine) struct PtyCwdTrackState {
-    session_ptr: usize,
-    last_cwd_poll: Option<std::time::Instant>,
-    last_synced_cwd: Option<String>,
-}
-
-pub(super) fn is_isolated_worktree_path_with_bases(
-    path: &Path,
-    worktrees_base: &Path,
-    shadow_base: &Path,
-) -> bool {
-    let canon_path = std::fs::canonicalize(path).ok();
-    let canon_worktrees = std::fs::canonicalize(worktrees_base).ok();
-    let canon_shadow = std::fs::canonicalize(shadow_base).ok();
-
-    let path_variants = std::iter::once(path).chain(canon_path.as_deref());
-    let worktree_variants = std::iter::once(worktrees_base).chain(canon_worktrees.as_deref());
-    let shadow_variants = std::iter::once(shadow_base).chain(canon_shadow.as_deref());
-
-    for candidate in path_variants {
-        for base in worktree_variants.clone() {
-            if candidate.starts_with(base)
-                || grein_core::paths::extract_worktree_slug_and_subpath_with_base(
-                    &candidate.to_string_lossy(),
-                    Some(base),
-                )
-                .is_some()
-            {
-                return true;
-            }
-        }
-        for base in shadow_variants.clone() {
-            if candidate.starts_with(base) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-pub(super) fn is_isolated_worktree_path(path: &Path) -> bool {
-    is_isolated_worktree_path_with_bases(
-        path,
-        &grein_core::paths::worktrees_base_dir(),
-        &grein_core::paths::shadow_base_dir(),
-    )
-}
-
-fn is_worktree_cwd_with_bases(cwd: &Path, worktrees_base: &Path, shadow_base: &Path) -> bool {
-    let canon_cwd = std::fs::canonicalize(cwd).ok();
-    for candidate in std::iter::once(cwd).chain(canon_cwd.as_deref()) {
-        if let Some(git_root) = candidate.ancestors().find(|dir| dir.join(".git").exists()) {
-            if git_root.join(".git").is_file() {
-                return true;
-            }
-        }
-    }
-    is_isolated_worktree_path_with_bases(cwd, worktrees_base, shadow_base)
-}
-
-fn is_worktree_cwd(cwd: &Path) -> bool {
-    is_worktree_cwd_with_bases(
-        cwd,
-        &grein_core::paths::worktrees_base_dir(),
-        &grein_core::paths::shadow_base_dir(),
-    )
-}
+use super::pty_notifier::is_worktree_cwd;
+use super::EngineRuntime;
 
 impl EngineRuntime {
-    fn ensure_pty_notifier_started(self: &Arc<Self>) {
-        let maybe_rx = self
-            .pty_notify_rx
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take());
-        let Some(mut rx) = maybe_rx else {
-            return;
-        };
-        let weak_rt: Weak<EngineRuntime> = Arc::downgrade(self);
-        let handle = tokio::spawn(async move {
-            let mut last_flush: Option<tokio::time::Instant> = None;
-            while let Some(first_tid) = rx.recv().await {
-                let mut dirty = HashSet::new();
-                dirty.insert(first_tid);
-                while let Ok(tid) = rx.try_recv() {
-                    dirty.insert(tid);
-                }
-                if let Some(prev_flush) = last_flush {
-                    let elapsed = tokio::time::Instant::now().saturating_duration_since(prev_flush);
-                    if elapsed < PTY_COALESCE_WINDOW {
-                        let deadline = prev_flush + PTY_COALESCE_WINDOW;
-                        loop {
-                            let remaining =
-                                deadline.saturating_duration_since(tokio::time::Instant::now());
-                            if remaining.is_zero() {
-                                break;
-                            }
-                            match tokio::time::timeout(remaining, rx.recv()).await {
-                                Ok(Some(tid)) => {
-                                    dirty.insert(tid);
-                                    while let Ok(more) = rx.try_recv() {
-                                        dirty.insert(more);
-                                    }
-                                }
-                                Ok(None) => return,
-                                Err(_) => break,
-                            }
-                        }
-                    }
-                }
-                let Some(rt) = weak_rt.upgrade() else {
-                    break;
-                };
-                rt.flush_dirty_pty_threads(dirty);
-                last_flush = Some(tokio::time::Instant::now());
-            }
-        });
-        if let Ok(mut guard) = self.pty_notifier_handle.lock() {
-            *guard = Some(handle);
-        }
-    }
-
-    fn flush_dirty_pty_threads(self: &Arc<Self>, dirty: HashSet<String>) {
-        let mut cwd_updated = false;
-        let now = std::time::Instant::now();
-        for thread_id in dirty {
-            let session = self
-                .active_pty_sessions
-                .lock()
-                .ok()
-                .and_then(|map| map.get(&thread_id).cloned());
-            let Some(session) = session else {
-                if let Ok(mut track) = self.pty_cwd_track.lock() {
-                    track.remove(&thread_id);
-                }
-                continue;
-            };
-            let session_ptr = Arc::as_ptr(&session) as *const () as usize;
-            let (should_poll_os, prev_synced_cwd) = self
-                .pty_cwd_track
-                .lock()
-                .map(|mut track| {
-                    let entry = track.entry(thread_id.clone()).or_insert(PtyCwdTrackState {
-                        session_ptr,
-                        last_cwd_poll: None,
-                        last_synced_cwd: None,
-                    });
-                    if entry.session_ptr != session_ptr {
-                        entry.session_ptr = session_ptr;
-                        entry.last_cwd_poll = None;
-                        entry.last_synced_cwd = None;
-                    }
-                    let should_poll = entry
-                        .last_cwd_poll
-                        .is_none_or(|t| now.saturating_duration_since(t) >= PTY_CWD_POLL_INTERVAL);
-                    if should_poll {
-                        entry.last_cwd_poll = Some(now);
-                    }
-                    (should_poll, entry.last_synced_cwd.clone())
-                })
-                .unwrap_or((true, None));
-            if should_poll_os {
-                let _ = session.poll_os_cwd();
-            }
-            let snap = session.snapshot();
-            let raw_cwd = snap.cwd.clone();
-            let exited = snap.exited;
-            let exit_code = snap.exit_code;
-            self.emit_tui(EngineStreamEvent::PtyScreenUpdated {
-                thread_id: thread_id.clone(),
-                snapshot: snap,
-            });
-            if raw_cwd.is_some() && raw_cwd != prev_synced_cwd {
-                if self.sync_pty_cwd_to_storage(&thread_id, &session, raw_cwd.as_deref()) {
-                    cwd_updated = true;
-                }
-                if let Ok(mut track) = self.pty_cwd_track.lock() {
-                    if let Some(entry) = track.get_mut(&thread_id) {
-                        if entry.session_ptr == session_ptr {
-                            entry.last_synced_cwd = raw_cwd;
-                        }
-                    }
-                }
-            }
-            if exited {
-                let newly_exited = self
-                    .pty_exited_threads
-                    .lock()
-                    .map(|mut seen| seen.insert(thread_id.clone()))
-                    .unwrap_or(false);
-                if newly_exited {
-                    if let Some(tid) = parse_typed_id::<ThreadId>(&thread_id) {
-                        if self.storage.get_thread(&tid).ok().flatten().is_some() {
-                            let _ = self.storage.update_thread_status(&tid, ThreadStatus::Idle);
-                        }
-                    }
-                    self.emit_tui(EngineStreamEvent::PtyExited {
-                        thread_id: thread_id.to_string(),
-                        exit_code,
-                    });
-                    self.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                        thread_id,
-                        status: "idle".to_string(),
-                    });
-                }
-            }
-        }
-        if cwd_updated {
-            let rt = Arc::clone(self);
-            tokio::spawn(async move {
-                if let Ok(meta) = rt.compute_thread_metadata_async().await {
-                    rt.emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
-                }
-            });
-        }
-    }
-
-    fn sync_pty_cwd_to_storage(
-        &self,
-        thread_id: &str,
-        session: &Arc<dyn TerminalPtyHandle>,
-        raw_cwd: Option<&str>,
-    ) -> bool {
-        let Some(raw_dir) = raw_cwd.map(str::trim).filter(|s| !s.is_empty()) else {
-            return false;
-        };
-        let Some(tid) = parse_typed_id::<ThreadId>(thread_id) else {
-            return false;
-        };
-        let raw_path = Path::new(raw_dir);
-        if !raw_path.is_dir() {
-            return false;
-        }
-        let Ok(canonical_path) = std::fs::canonicalize(raw_path) else {
-            return false;
-        };
-        let Some(canonical_dir) = canonical_path.to_str() else {
-            return false;
-        };
-        let is_still_current = self
-            .active_pty_sessions
-            .lock()
-            .ok()
-            .is_some_and(|map| {
-                map.get(thread_id)
-                    .is_some_and(|cur| std::ptr::addr_eq(Arc::as_ptr(cur), Arc::as_ptr(session)))
-            });
-        if !is_still_current {
-            return false;
-        }
-        if let Ok(Some(thread)) = self.storage.get_thread(&tid) {
-            if thread.cwd.as_deref() != Some(canonical_dir)
-                && self
-                    .storage
-                    .update_thread_cwd(&tid, Some(canonical_dir))
-                    .is_ok()
-            {
-                return true;
-            }
-        }
-        false
-    }
-
     pub(super) fn resolve_thread_cwd(&self, thread: &Thread) -> PathBuf {
         thread
             .cwd
@@ -310,7 +48,7 @@ impl EngineRuntime {
         })
     }
 
-    fn resolve_terminal_cwd(
+    pub(super) fn resolve_terminal_cwd(
         &self,
         explicit_cwd: Option<&str>,
         parent_thread: Option<&Thread>,
@@ -418,7 +156,7 @@ impl EngineRuntime {
         Ok(snap)
     }
 
-    async fn spawn_pty_for_thread(
+    pub(super) async fn spawn_pty_for_thread(
         self: &Arc<Self>,
         thread_id: &str,
         cwd: PathBuf,
@@ -490,9 +228,7 @@ impl EngineRuntime {
             .get_thread(&thread.id)
             .map_err(storage_err)?
             .ok_or_else(|| {
-                if let Ok(mut state) = self.lock() {
-                    state.thread_turn_locks.remove(thread_id);
-                }
+                self.thread_locks.remove(thread_id);
                 EngineError::NotFound(format!("thread {thread_id}"))
             })?;
         let pending_size = {
@@ -556,8 +292,16 @@ impl EngineRuntime {
     }
 }
 
-impl InProcessEngine {
-    pub(super) async fn create_terminal_impl(
+pub(super) struct PtyTerminalService {
+    runtime: Arc<EngineRuntime>,
+}
+
+impl PtyTerminalService {
+    pub(super) fn new(runtime: Arc<EngineRuntime>) -> Self {
+        Self { runtime }
+    }
+
+    pub(super) async fn create_terminal(
         &self,
         parent_thread_id: Option<&str>,
         title: Option<&str>,
@@ -674,7 +418,7 @@ impl InProcessEngine {
         Ok(summary)
     }
 
-    pub(super) async fn pty_write_impl(
+    pub(super) async fn pty_write(
         &self,
         thread_id: &str,
         bytes: Vec<u8>,
@@ -722,7 +466,7 @@ impl InProcessEngine {
             .map_err(|e| EngineError::Transport(format!("PTY write failed: {e}")))
     }
 
-    pub(super) async fn pty_resize_impl(
+    pub(super) async fn pty_resize(
         &self,
         thread_id: &str,
         rows: u16,
@@ -762,7 +506,7 @@ impl InProcessEngine {
             .map_err(|e| EngineError::Transport(format!("PTY resize failed: {e}")))
     }
 
-    pub(super) async fn pty_snapshot_impl(
+    pub(super) async fn pty_snapshot(
         &self,
         thread_id: &str,
         rows: u16,
@@ -804,7 +548,7 @@ impl InProcessEngine {
         Ok(final_snap)
     }
 
-    pub(super) async fn pty_scroll_impl(
+    pub(super) async fn pty_scroll(
         &self,
         thread_id: &str,
         delta: isize,
@@ -823,7 +567,7 @@ impl InProcessEngine {
         Ok(snap)
     }
 
-    pub(super) async fn pty_restart_impl(
+    pub(super) async fn pty_restart(
         &self,
         thread_id: &str,
         rows: u16,
@@ -843,80 +587,5 @@ impl InProcessEngine {
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
         Ok(snap)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_worktree_cwd_with_bases;
-
-    #[test]
-    fn test_is_worktree_cwd_detects_git_file_and_xdg_bases() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let worktrees_base = temp.path().join("xdg-data/grein/worktrees");
-        let shadow_base = temp.path().join("xdg-cache/grein/shadow");
-
-        let plain = temp.path().join("plain");
-        std::fs::create_dir_all(&plain).expect("mkdir plain");
-        assert!(!is_worktree_cwd_with_bases(&plain, &worktrees_base, &shadow_base));
-
-        let primary_repo = temp.path().join("primary");
-        std::fs::create_dir_all(primary_repo.join(".git")).expect("mkdir .git dir");
-        assert!(!is_worktree_cwd_with_bases(&primary_repo, &worktrees_base, &shadow_base));
-
-        let linked_wt = temp.path().join("linked");
-        std::fs::create_dir_all(&linked_wt).expect("mkdir linked");
-        std::fs::write(linked_wt.join(".git"), "gitdir: /tmp/somewhere\n").expect("write .git file");
-        assert!(is_worktree_cwd_with_bases(&linked_wt, &worktrees_base, &shadow_base));
-
-        let xdg_wt = worktrees_base.join("repo-0123456789abcdef/feat");
-        assert!(is_worktree_cwd_with_bases(&xdg_wt, &worktrees_base, &shadow_base));
-
-        let xdg_shadow = shadow_base.join("plain-0123456789abcdef");
-        assert!(is_worktree_cwd_with_bases(&xdg_shadow, &worktrees_base, &shadow_base));
-
-        let generic_wt = std::path::Path::new("/custom/grein/worktrees/repo-0123456789abcdef/feat-a");
-        assert!(is_worktree_cwd_with_bases(generic_wt, &worktrees_base, &shadow_base));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn test_is_worktree_cwd_detects_canonical_cwd_behind_symlinked_xdg_bases() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let real_root = temp.path().join("real");
-        let real_shadow_ws = real_root.join("cache/grein/shadow/plain-0123456789abcdef");
-        let real_wt_ws = real_root.join("custom-data/worktrees/repo-0123456789abcdef/feat");
-        std::fs::create_dir_all(&real_shadow_ws).expect("mkdir real shadow ws");
-        std::fs::create_dir_all(&real_wt_ws).expect("mkdir real wt ws");
-
-        let link_root = temp.path().join("link");
-        std::os::unix::fs::symlink(&real_root, &link_root).expect("symlink root");
-
-        let symlinked_worktrees_base = link_root.join("custom-data/worktrees");
-        let symlinked_shadow_base = link_root.join("cache/grein/shadow");
-
-        let canon_shadow_ws = std::fs::canonicalize(&real_shadow_ws).expect("canon shadow ws");
-        assert!(
-            is_worktree_cwd_with_bases(
-                &canon_shadow_ws,
-                &symlinked_worktrees_base,
-                &symlinked_shadow_base,
-            ),
-            "canonicalized shadow cwd {} must match symlinked shadow base {}",
-            canon_shadow_ws.display(),
-            symlinked_shadow_base.display()
-        );
-
-        let canon_wt_ws = std::fs::canonicalize(&real_wt_ws).expect("canon wt ws");
-        assert!(
-            is_worktree_cwd_with_bases(
-                &canon_wt_ws,
-                &symlinked_worktrees_base,
-                &symlinked_shadow_base,
-            ),
-            "canonicalized worktree cwd {} must match symlinked worktrees base {}",
-            canon_wt_ws.display(),
-            symlinked_worktrees_base.display()
-        );
     }
 }

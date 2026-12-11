@@ -1,0 +1,187 @@
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::super::ports::GreinEngine;
+use super::super::types::{EngineError, ImageAttachment, PermissionDecisionPayload};
+use super::{parse_params, to_json};
+
+#[derive(Deserialize)]
+struct SendTurnParams {
+    prompt: String,
+    #[serde(default)]
+    thread_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SendThreadTurnParams {
+    thread_id: String,
+    prompt: String,
+    #[serde(default)]
+    attachments: Option<Vec<ImageAttachment>>,
+}
+
+#[derive(Deserialize)]
+struct ThreadIdParams {
+    thread_id: String,
+}
+
+#[derive(Deserialize)]
+struct SetAgentConfigParams {
+    thread_id: String,
+    config_id: String,
+    value: String,
+    #[serde(default)]
+    set_default: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct ListAgentSessionsParams {
+    thread_id: String,
+    #[serde(default)]
+    cwd: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ResumeAgentSessionParams {
+    thread_id: String,
+    session_id: String,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SwitchThreadProviderParams {
+    thread_id: String,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    agent_provider: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SetApprovalModeParams {
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    policy: Option<String>,
+}
+
+fn parse_permission_decision(params: &Value) -> Result<PermissionDecisionPayload, EngineError> {
+    if params.get("allow").is_none() {
+        if let Some(decision_bool) = params.get("decision").and_then(Value::as_bool) {
+            let mut patched = params.clone();
+            if let Some(obj) = patched.as_object_mut() {
+                obj.insert("allow".to_string(), Value::Bool(decision_bool));
+            }
+            return serde_json::from_value(patched)
+                .map_err(|e| EngineError::InvalidParams(e.to_string()));
+        }
+    }
+    parse_params(params)
+}
+
+pub(super) async fn route(
+    engine: &dyn GreinEngine,
+    method: &str,
+    params: &Value,
+) -> Result<Option<Value>, EngineError> {
+    let value = match method {
+        "session.send_turn" => {
+            let args: SendTurnParams = parse_params(params)?;
+            if let Some(tid) = args.thread_id.as_deref() {
+                to_json(&engine.send_turn_for_thread(tid, &args.prompt).await?)?
+            } else {
+                to_json(&engine.send_turn(&args.prompt).await?)?
+            }
+        }
+        "session.send_thread_turn" => {
+            let args: SendThreadTurnParams = parse_params(params)?;
+            let attachments = args.attachments.unwrap_or_default();
+            if attachments.is_empty() {
+                to_json(
+                    &engine
+                        .send_turn_for_thread(&args.thread_id, &args.prompt)
+                        .await?,
+                )?
+            } else {
+                engine
+                    .send_turn_with_attachments(&args.thread_id, &args.prompt, &attachments)
+                    .await?;
+                json!({"ok": true})
+            }
+        }
+        "session.agent_metadata" => to_json(&engine.agent_metadata().await?)?,
+        "session.agent_options" => {
+            let args: ThreadIdParams = parse_params(params)?;
+            to_json(&engine.agent_options(&args.thread_id).await?)?
+        }
+        "session.set_agent_config" => {
+            let args: SetAgentConfigParams = parse_params(params)?;
+            to_json(
+                &engine
+                    .set_agent_config(
+                        &args.thread_id,
+                        &args.config_id,
+                        &args.value,
+                        args.set_default.unwrap_or(false),
+                    )
+                    .await?,
+            )?
+        }
+        "session.list_agent_providers" | "list_agent_providers" => {
+            to_json(&engine.list_agent_providers().await?)?
+        }
+        "session.list_agent_sessions" | "list_agent_sessions" => {
+            let args: ListAgentSessionsParams = parse_params(params)?;
+            to_json(
+                &engine
+                    .list_agent_sessions(&args.thread_id, args.cwd.as_deref())
+                    .await?,
+            )?
+        }
+        "session.resume_agent_session" | "resume_agent_session" => {
+            let args: ResumeAgentSessionParams = parse_params(params)?;
+            to_json(
+                &engine
+                    .resume_agent_session(
+                        &args.thread_id,
+                        &args.session_id,
+                        args.cwd.as_deref(),
+                        args.title.as_deref(),
+                    )
+                    .await?,
+            )?
+        }
+        "session.switch_thread_provider" | "switch_thread_provider" => {
+            let args: SwitchThreadProviderParams = parse_params(params)?;
+            let provider = args.provider.or(args.agent_provider).ok_or_else(|| {
+                EngineError::InvalidParams("missing string param `provider`".to_string())
+            })?;
+            let resolved = engine
+                .switch_thread_provider(&args.thread_id, &provider)
+                .await?;
+            json!({"provider": resolved})
+        }
+        "permissions.resolve" => {
+            let decision = parse_permission_decision(params)?;
+            to_json(&engine.resolve_permission(decision).await?)?
+        }
+        "policy.set_approval_mode" | "session.set_approval_policy" => {
+            let args: SetApprovalModeParams = parse_params(params)?;
+            let mode = args.mode.or(args.policy).ok_or_else(|| {
+                EngineError::InvalidParams("missing string param `mode`".to_string())
+            })?;
+            engine.set_tool_approval_policy(&mode).await?;
+            json!({"ok": true})
+        }
+        "session.cancel" => {
+            let args: ThreadIdParams = parse_params(params)?;
+            engine.cancel_turn(&args.thread_id).await?;
+            json!({"cancelled": true})
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(value))
+}

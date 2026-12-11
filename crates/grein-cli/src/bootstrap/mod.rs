@@ -1,12 +1,14 @@
 pub mod adapter;
+mod cli_dispatch;
+pub mod exec_reload;
 pub mod launch_menu;
 pub mod plugins;
 pub mod policy;
 pub mod profile_runtime;
 pub mod registry;
-pub mod reload;
-mod scoped_workspace;
+mod session_runner;
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,6 +16,7 @@ use std::sync::Arc;
 use grein_acp::{PermissionPolicyPort, PolicyGate, StdioAgentDriverFactory};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::prefs::{default_prefs_db_path, JsonSettingsCodec, TomlSettingsCodec, UserPrefsStore};
+use grein_core::profiles::IsolationBackend;
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::port::{GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner};
 
@@ -22,8 +25,8 @@ use crate::daemon::{default_db_path, default_socket_path, default_state_dir};
 use crate::discovery::{discover_acp_agents, resolve_agents_configuration, AcpAgent, AcpAgentKind};
 use crate::doctor::DoctorDeps;
 use crate::engine::{
-    EngineDependencies, EngineError, GreinEngine, InProcessEngine, RegisteredAgentProvider,
-    ThreadUseCasePort,
+    AgentIsolationPort, EngineDependencies, EngineError, GreinEngine, InProcessEngine,
+    IsolationBackendKey, RegisteredAgentProvider, ThreadUseCasePort,
 };
 use crate::headless::HeadlessDeps;
 use crate::sandbox_prefs::{SandboxPreferenceRepository, SandboxTempDir};
@@ -31,11 +34,12 @@ use crate::settings_cmd::SettingsDeps;
 use crate::subagent_watch::{NoopSubagentObserver, SubagentObserverPort};
 
 use adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
+use cli_dispatch::dispatch_cli;
+use exec_reload::{exec_reload_process, ExitDisposition};
 use plugins::{
     AgyAgentPlugin, ClaudeAgentPlugin, CustomAcpAgentPlugin, GitWorktreePlugin, ShadowCopyPlugin,
 };
 use registry::{FrozenPluginRegistry, PluginRegistryBuilder, RegistryError};
-use reload::{dispatch_cli, exec_reload_process, ExitDisposition};
 
 #[derive(Debug, Clone)]
 pub struct BootstrapConfig {
@@ -258,12 +262,22 @@ pub fn build_engine_dependencies_with_prefs(
     let policy_gate: Arc<dyn PermissionPolicyPort> = Arc::new(PolicyGate::new(runtime_policy));
     let container_runtime: Arc<dyn grein_workspace::ContainerRuntimePort> =
         Arc::new(grein_workspace::PodmanCliRuntime::new());
-    let host_isolation = Arc::new(profile_runtime::HostIsolatedConfigProvider::with_container_runtime(
-        Arc::clone(&container_runtime),
-    ));
-    let podman_isolation = Arc::new(profile_runtime::PodmanPodIsolationProvider::new(
-        container_runtime,
-    ));
+    let mut isolation_backends: HashMap<IsolationBackendKey, Arc<dyn AgentIsolationPort>> =
+        HashMap::new();
+    isolation_backends.insert(
+        IsolationBackend::Host.into(),
+        Arc::new(
+            profile_runtime::HostIsolatedConfigProvider::with_container_runtime(Arc::clone(
+                &container_runtime,
+            )),
+        ),
+    );
+    isolation_backends.insert(
+        IsolationBackend::Podman.into(),
+        Arc::new(profile_runtime::PodmanPodIsolationProvider::new(
+            container_runtime,
+        )),
+    );
 
     EngineDependencies {
         storage,
@@ -278,8 +292,8 @@ pub fn build_engine_dependencies_with_prefs(
         acp_config,
         providers,
         prefs: Some(prefs),
-        host_isolation,
-        podman_isolation,
+        isolation_backends,
+        policy_resolver: Arc::new(policy::BootstrapPolicyResolver),
         profile_name: config.profile_name.clone(),
     }
 }
@@ -404,6 +418,16 @@ pub fn build_headless_deps(
                 .map_err(|e| EngineError::Storage(e.to_string()))?;
             let policy_gate: Arc<dyn PermissionPolicyPort> =
                 Arc::new(PolicyGate::new(policy::build_runtime_policy("safe", cwd)));
+            let mut isolation_backends: HashMap<IsolationBackendKey, Arc<dyn AgentIsolationPort>> =
+                HashMap::new();
+            isolation_backends.insert(
+                IsolationBackend::Host.into(),
+                Arc::new(profile_runtime::HostIsolatedConfigProvider::new()),
+            );
+            isolation_backends.insert(
+                IsolationBackend::Podman.into(),
+                Arc::new(profile_runtime::PodmanPodIsolationProvider::default()),
+            );
             let deps = EngineDependencies {
                 storage: Arc::new(storage),
                 agent_factory: Arc::new(StdioAgentDriverFactory::new()),
@@ -417,8 +441,8 @@ pub fn build_headless_deps(
                 acp_config: None,
                 providers: Vec::new(),
                 prefs: None,
-                host_isolation: Arc::new(profile_runtime::HostIsolatedConfigProvider::new()),
-                podman_isolation: Arc::new(profile_runtime::PodmanPodIsolationProvider::default()),
+                isolation_backends,
+                policy_resolver: Arc::new(policy::BootstrapPolicyResolver),
                 profile_name: None,
             };
             let engine = InProcessEngine::with_dependencies(deps)?;
@@ -620,4 +644,6 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
 }
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_plugins;
 

@@ -13,9 +13,10 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 
+use super::super::ports::{AgentTurnPort, ThreadUseCasePort};
 use super::super::types::{parse_typed_id, RegisteredAgentProvider};
 use super::listener::{is_thread_in_isolated_worktree, spawn_session_listener};
-use super::pty::is_isolated_worktree_path_with_bases;
+use super::pty_notifier::is_isolated_worktree_path_with_bases;
 use super::{EngineDependencies, InProcessEngine, PendingPermissionRecord, SessionListenerCmd};
 use crate::subagent_watch::SubagentWatcher;
 

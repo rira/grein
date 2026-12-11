@@ -1,30 +1,65 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grein_acp::{AcpSpawnConfig, PermissionPolicyPort, PolicyGate};
+use grein_acp::{
+    AcpSpawnConfig, PermissionPolicyPort, PolicyGate, SecurityPolicy, SecurityPolicyPatch,
+};
 use grein_core::model::{Thread, ThreadId};
-use grein_core::profiles::{IsolationBackend, ProfilePolicyConfig, DEFAULT_PROFILE_NAME};
+use grein_core::prefs::normalize_tool_approval_policy_lossy;
+use grein_core::profiles::{ProfileConfig, ProfilePolicyConfig, DEFAULT_PROFILE_NAME};
 
-use super::super::ports::PreparedSpawn;
+use super::super::ports::{PolicyResolverPort, PreparedSpawn};
 use super::super::types::{parse_typed_id, AcpBackendConfig, EngineError};
 use super::EngineRuntime;
-use crate::bootstrap::policy::{build_profile_runtime_policy, build_runtime_policy};
+
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct DefaultPolicyResolver;
+
+impl PolicyResolverPort for DefaultPolicyResolver {
+    fn build_runtime_policy(&self, mode: &str, _cwd: &Path) -> SecurityPolicy {
+        match normalize_tool_approval_policy_lossy(mode) {
+            "ask" => SecurityPolicy::ask_all(),
+            "auto" => SecurityPolicy::allow_all(),
+            _ => SecurityPolicy::default_safe(),
+        }
+    }
+
+    fn build_profile_runtime_policy(
+        &self,
+        global_mode: &str,
+        cwd: &Path,
+        profile: &ProfileConfig,
+    ) -> SecurityPolicy {
+        let effective_mode = profile
+            .policy
+            .mode
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(global_mode);
+        let base = self.build_runtime_policy(effective_mode, cwd);
+        let cfg = &profile.policy;
+        let patch = SecurityPolicyPatch {
+            allow_read_tools: cfg.allow_read_tools,
+            auto_allow_writes_in_worktrees: cfg.auto_allow_writes_in_worktrees,
+            allow_all: cfg.allow_all,
+            allow_tools: cfg.allow_tools.clone(),
+            deny_tools: cfg.deny_tools.clone(),
+            allow_commands: cfg.allow_commands.clone(),
+            deny_commands: cfg.deny_commands.clone(),
+            allowed_command_prefixes: cfg.allowed_command_prefixes.clone(),
+        };
+        base.apply_patch(&patch)
+    }
+}
 
 impl EngineRuntime {
     pub(super) fn driver_scope_key_for_thread(&self, thread: &Thread) -> String {
         let (root_id, profile_id) = self.resolve_thread_root_and_profile(thread);
         let cfg = self.resolve_profile_config_or_default(&profile_id);
-        match cfg.isolation.backend {
-            IsolationBackend::Podman => format!("pod:{}", root_id.0),
-            IsolationBackend::Host => {
-                if cfg.isolation.isolate_host_config || cfg.name != DEFAULT_PROFILE_NAME {
-                    format!("profile:{}", cfg.name)
-                } else {
-                    DEFAULT_PROFILE_NAME.to_string()
-                }
-            }
-        }
+        let isolation = self.driver_registry.isolation_for(cfg.isolation.backend);
+        isolation.driver_scope_key(&cfg, &root_id.0.to_string())
     }
 
     pub(super) async fn prepare_profile_spawn_for_thread(
@@ -45,22 +80,9 @@ impl EngineRuntime {
             base_spawn = base_spawn.with_auth_method(method);
         }
 
-        let (driver_scope_key, isolation, track_pod) = match cfg.isolation.backend {
-            IsolationBackend::Podman => (
-                format!("pod:{scope_key}"),
-                Arc::clone(&self.podman_isolation),
-                true,
-            ),
-            IsolationBackend::Host => {
-                let driver_key =
-                    if cfg.isolation.isolate_host_config || cfg.name != DEFAULT_PROFILE_NAME {
-                        format!("profile:{}", cfg.name)
-                    } else {
-                        DEFAULT_PROFILE_NAME.to_string()
-                    };
-                (driver_key, Arc::clone(&self.host_isolation), false)
-            }
-        };
+        let isolation = self.driver_registry.isolation_for(cfg.isolation.backend);
+        let driver_scope_key = isolation.driver_scope_key(&cfg, &scope_key);
+        let track_pod = isolation.tracks_pod_scope();
 
         let state_dir = self.state_dir();
         let scope_for_task = scope_key.clone();
@@ -72,22 +94,17 @@ impl EngineRuntime {
         .map_err(EngineError::Transport)?;
 
         if track_pod && prepared.pod_name.is_some() {
-            if let Ok(mut pods) = self.active_pod_scopes.lock() {
-                pods.insert(scope_key);
-            }
+            self.driver_registry.track_pod_scope(scope_key);
         }
 
         Ok((driver_scope_key, prepared))
     }
 
     pub(super) async fn teardown_pod_scope_async(&self, scope_key: &str) {
-        let should_teardown = self
-            .active_pod_scopes
-            .lock()
-            .map(|mut set| set.remove(scope_key))
-            .unwrap_or(false);
-        if should_teardown {
-            let isolation = Arc::clone(&self.podman_isolation);
+        if !self.driver_registry.take_pod_scope(scope_key) {
+            return;
+        }
+        for isolation in self.driver_registry.pod_tracking_isolations() {
             let scope = scope_key.to_string();
             match tokio::task::spawn_blocking(move || isolation.teardown_scope(&scope)).await {
                 Ok(Ok(())) => {}
@@ -102,34 +119,41 @@ impl EngineRuntime {
     }
 
     pub(super) fn teardown_all_pod_scopes(&self) {
-        let scopes: Vec<String> = self
-            .active_pod_scopes
-            .lock()
-            .map(|mut set| set.drain().collect())
-            .unwrap_or_default();
+        let scopes = self.driver_registry.drain_pod_scopes();
+        if scopes.is_empty() {
+            return;
+        }
+        let isolations = self.driver_registry.pod_tracking_isolations();
         for scope in scopes {
-            if let Err(err) = self.podman_isolation.teardown_scope(&scope) {
-                tracing::warn!(scope = %scope, error = %err, "failed to teardown podman scope on shutdown");
+            for isolation in &isolations {
+                if let Err(err) = isolation.teardown_scope(&scope) {
+                    tracing::warn!(scope = %scope, error = %err, "failed to teardown podman scope on shutdown");
+                }
             }
         }
     }
 
     pub(super) async fn teardown_all_pod_scopes_async(&self) {
-        let scopes: Vec<String> = self
-            .active_pod_scopes
-            .lock()
-            .map(|mut set| set.drain().collect())
-            .unwrap_or_default();
+        let scopes = self.driver_registry.drain_pod_scopes();
+        if scopes.is_empty() {
+            return;
+        }
+        let isolations = self.driver_registry.pod_tracking_isolations();
         for scope in scopes {
-            let isolation = Arc::clone(&self.podman_isolation);
-            let scope_for_log = scope.clone();
-            match tokio::task::spawn_blocking(move || isolation.teardown_scope(&scope)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => {
-                    tracing::warn!(scope = %scope_for_log, error = %err, "failed to teardown podman scope on shutdown");
-                }
-                Err(err) => {
-                    tracing::warn!(scope = %scope_for_log, error = %err, "podman teardown task panicked");
+            for isolation in &isolations {
+                let isolation = Arc::clone(isolation);
+                let scope_for_task = scope.clone();
+                let scope_for_log = scope.clone();
+                match tokio::task::spawn_blocking(move || isolation.teardown_scope(&scope_for_task))
+                    .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => {
+                        tracing::warn!(scope = %scope_for_log, error = %err, "failed to teardown podman scope on shutdown");
+                    }
+                    Err(err) => {
+                        tracing::warn!(scope = %scope_for_log, error = %err, "podman teardown task panicked");
+                    }
                 }
             }
         }
@@ -182,7 +206,11 @@ impl EngineRuntime {
             if cached_mode == &mode && cached_cfg == &profile_cfg.policy {
                 return Some(Arc::clone(gate) as Arc<dyn PermissionPolicyPort>);
             }
-            let updated = build_profile_runtime_policy(&mode, &canonical_ws, &profile_cfg);
+            let updated = self.policy_resolver.build_profile_runtime_policy(
+                &mode,
+                &canonical_ws,
+                &profile_cfg,
+            );
             gate.set_policy(updated);
             let gate_arc = Arc::clone(gate);
             guard.insert(
@@ -192,7 +220,11 @@ impl EngineRuntime {
             return Some(gate_arc as Arc<dyn PermissionPolicyPort>);
         }
 
-        let computed = build_profile_runtime_policy(&mode, &canonical_ws, &profile_cfg);
+        let computed = self.policy_resolver.build_profile_runtime_policy(
+            &mode,
+            &canonical_ws,
+            &profile_cfg,
+        );
         let gate = Arc::new(PolicyGate::new(computed));
         guard.insert(cache_key, (mode, profile_cfg.policy, Arc::clone(&gate)));
         Some(gate as Arc<dyn PermissionPolicyPort>)
@@ -230,7 +262,7 @@ impl EngineRuntime {
             *mode_guard = mode.to_string();
         }
         if let Some(policy_gate) = self.policy.as_ref() {
-            policy_gate.set_policy(build_runtime_policy(mode, &self.cwd));
+            policy_gate.set_policy(self.policy_resolver.build_runtime_policy(mode, &self.cwd));
         }
         let entries: Vec<((String, PathBuf), Arc<PolicyGate>)> = guard
             .iter()
@@ -238,7 +270,9 @@ impl EngineRuntime {
             .collect();
         for ((profile_name, ws_dir), gate) in entries {
             let cfg = self.resolve_profile_config_or_default(&profile_name);
-            let updated = build_profile_runtime_policy(mode, &ws_dir, &cfg);
+            let updated = self
+                .policy_resolver
+                .build_profile_runtime_policy(mode, &ws_dir, &cfg);
             gate.set_policy(updated);
             guard.insert((profile_name, ws_dir), (mode.to_string(), cfg.policy, gate));
         }
@@ -248,7 +282,8 @@ impl EngineRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{EngineDependencies, InProcessEngine};
+    use crate::bootstrap::policy::{build_runtime_policy, BootstrapPolicyResolver};
+    use crate::engine::{EngineDependencies, InProcessEngine, ThreadUseCasePort};
     use grein_acp::{PolicyDecision, ToolInvocationRequest};
     use grein_core::port::outbound::SessionRepository;
     use grein_core::storage::sqlite::SqliteStorage;
@@ -273,6 +308,7 @@ mod tests {
             None,
         );
         deps.policy = Some(Arc::new(PolicyGate::new(build_runtime_policy("safe", &ws_a))));
+        deps.policy_resolver = Arc::new(BootstrapPolicyResolver);
         let engine = InProcessEngine::with_dependencies(deps).expect("engine");
 
         let root_a = engine

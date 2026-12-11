@@ -1,7 +1,10 @@
+mod preference_sync;
 mod profiles;
 mod providers;
 mod session_ops;
+mod stream_bridge;
 mod tui_to_engine;
+mod turn_error_dedup;
 
 #[cfg(test)]
 mod tests;
@@ -428,6 +431,9 @@ macro_rules! impl_default_auxiliary_ports {
                 unreachable!()
             }
         }
+        impl crate::engine::ProfileUseCasePort for $ty {}
+        impl crate::engine::ServerInfoPort for $ty {}
+        impl crate::engine::AgentSessionPort for $ty {}
         impl crate::engine::TerminalPtyUseCasePort for $ty {}
         impl crate::engine::WorktreeUseCasePort for $ty {}
         impl crate::engine::AutocompleteContextPort for $ty {}

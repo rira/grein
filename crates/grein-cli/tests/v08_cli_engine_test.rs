@@ -19,8 +19,8 @@ use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPr
 use grein_cli::daemon::{pid_path_for_socket, run_daemon_with_engine};
 use grein_cli::engine::{
     dispatch_json_rpc, AgentTurnPort, EngineClient, EngineDependencies, EngineError,
-    ImageAttachment, InProcessEngine, RegisteredAgentProvider, ThreadUseCasePort,
-    UnixSocketEngineClient,
+    ImageAttachment, InProcessEngine, RegisteredAgentProvider, ShellUseCasePort,
+    TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_cli::sandbox_prefs::SandboxPreferenceRepository;
 use grein_cli::subagent_watch::NoopSubagentObserver;

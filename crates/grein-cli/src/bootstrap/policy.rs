@@ -77,3 +77,21 @@ pub fn build_profile_runtime_policy(
     let patch = profile_policy_patch(&profile.policy);
     base.apply_patch(&patch)
 }
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct BootstrapPolicyResolver;
+
+impl crate::engine::PolicyResolverPort for BootstrapPolicyResolver {
+    fn build_runtime_policy(&self, mode: &str, cwd: &Path) -> SecurityPolicy {
+        build_runtime_policy(mode, cwd)
+    }
+
+    fn build_profile_runtime_policy(
+        &self,
+        global_mode: &str,
+        cwd: &Path,
+        profile: &ProfileConfig,
+    ) -> SecurityPolicy {
+        build_profile_runtime_policy(global_mode, cwd, profile)
+    }
+}

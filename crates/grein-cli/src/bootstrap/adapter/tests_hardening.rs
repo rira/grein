@@ -294,6 +294,9 @@ impl WorktreeUseCasePort for MockPortEngine {
     }
 }
 
+impl crate::engine::ProfileUseCasePort for MockPortEngine {}
+impl crate::engine::ServerInfoPort for MockPortEngine {}
+impl crate::engine::AgentSessionPort for MockPortEngine {}
 impl AutocompleteContextPort for MockPortEngine {}
 
 #[async_trait::async_trait]
@@ -463,7 +466,7 @@ async fn test_live_stream_error_dedup_buffer_flush_ttl_and_double_subscribe() {
 
     // Seed expired >5s entry directly into suppressed_sync_errors -> must be evicted and forwarded
     {
-        let mut sup = port.suppressed_sync_errors.lock().unwrap();
+        let mut sup = port.turn_dedup.suppressed_sync_errors.lock().unwrap();
         sup.push((
             "transport error: expired-sync".into(),
             Instant::now() - Duration::from_secs(6),

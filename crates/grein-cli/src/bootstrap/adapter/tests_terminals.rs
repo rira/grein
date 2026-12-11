@@ -319,7 +319,7 @@ async fn test_engine_client_port_send_turn_cancellation_decrements_in_flight_and
     }
 
     assert_eq!(
-        port.in_flight_turns.load(Ordering::SeqCst),
+        port.turn_dedup.in_flight_turns.load(Ordering::SeqCst),
         0,
         "cancelling send_turn must decrement in_flight_turns back to 0"
     );

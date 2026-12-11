@@ -1,23 +1,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grein_acp::{filter_supported_mcp_servers, AgentDriverError, DriverEvent};
-use grein_core::model::{AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind};
+use grein_acp::{filter_supported_mcp_servers, AgentDriverError};
+use grein_core::model::{AuthorRole, ConversationNode, Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::{
-    AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, ContextUsage,
-    EngineStreamEvent, HydratedTurn, PlanEntry, PlanEntryStatus,
+    AgentSessionListResult, AgentSessionSummary, EngineStreamEvent, HydratedTurn,
 };
-use tokio::sync::mpsc;
 
 use super::super::types::{
-    acp_config_option_to_core, extract_model_mode_effort_from_options, format_driver_failure,
-    is_internal_root_node, is_mode_option, is_model_option, is_unsupported_method_error,
-    merge_updated_config_options, parse_typed_id, storage_err, thread_to_summary, EngineError,
-    ThreadSummary,
+    format_driver_failure, is_unsupported_method_error, parse_typed_id, storage_err,
+    thread_to_summary, EngineError, ThreadSummary,
 };
-use super::acp::ReplaySessionSeed;
 use super::providers::AcpProviderRuntime;
-use super::{EngineRuntime, InProcessEngine};
+use super::session_replay::{drain_load_replay_events, thread_has_non_system_turns};
+use super::EngineRuntime;
 
 fn is_generic_thread_title(title: &str) -> bool {
     let trimmed = title.trim();
@@ -35,19 +31,6 @@ fn is_generic_thread_title(title: &str) -> bool {
         return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
     }
     false
-}
-
-fn thread_has_non_system_turns(
-    runtime: &EngineRuntime,
-    thread: &Thread,
-) -> Result<bool, EngineError> {
-    let trunk = runtime
-        .storage
-        .get_trunk_path(&thread.active_leaf_id)
-        .map_err(storage_err)?;
-    Ok(trunk
-        .iter()
-        .any(|n| !is_internal_root_node(n) && n.role != AuthorRole::System))
 }
 
 fn canonicalize_dir_arg(cwd: Option<&str>) -> Result<Option<String>, EngineError> {
@@ -71,188 +54,32 @@ fn canonicalize_dir_arg(cwd: Option<&str>) -> Result<Option<String>, EngineError
     Ok(Some(s))
 }
 
-struct ReplayOutcome {
-    leaf_id: NodeId,
-    seed: ReplaySessionSeed,
-    session_title: Option<String>,
-}
-
-fn flush_replay_chunk(
-    runtime: &EngineRuntime,
-    tid: ThreadId,
-    leaf_id: &mut NodeId,
-    pending_role: &mut Option<AuthorRole>,
-    pending_text: &mut String,
-    persist_history: bool,
-) -> Result<(), EngineError> {
-    let Some(role) = pending_role.take() else {
-        pending_text.clear();
-        return Ok(());
-    };
-    let text = std::mem::take(pending_text);
-    if persist_history && !text.trim().is_empty() {
-        *leaf_id = runtime.persist_node_and_advance_leaf(tid, *leaf_id, role, text)?;
-    }
-    Ok(())
-}
-
-async fn drain_load_replay_events(
-    runtime: &EngineRuntime,
-    tid: ThreadId,
-    initial_leaf_id: NodeId,
-    events_rx: &mut mpsc::UnboundedReceiver<DriverEvent>,
-    persist_history: bool,
-) -> Result<ReplayOutcome, EngineError> {
-    let mut leaf_id = initial_leaf_id;
-    let mut seed = ReplaySessionSeed::default();
-    let mut session_title = None;
-    let mut pending_role: Option<AuthorRole> = None;
-    let mut pending_text = String::new();
-
-    for pass in 0..2 {
-        if pass > 0 {
-            tokio::task::yield_now().await;
-        }
-        while let Ok(ev) = events_rx.try_recv() {
-            match ev {
-                DriverEvent::UserMessageChunk { text, .. } => {
-                    if pending_role != Some(AuthorRole::User) {
-                        flush_replay_chunk(
-                            runtime,
-                            tid,
-                            &mut leaf_id,
-                            &mut pending_role,
-                            &mut pending_text,
-                            persist_history,
-                        )?;
-                        pending_role = Some(AuthorRole::User);
-                    }
-                    pending_text.push_str(&text);
-                }
-                DriverEvent::StreamChunk { text, .. } => {
-                    if pending_role != Some(AuthorRole::Assistant) {
-                        flush_replay_chunk(
-                            runtime,
-                            tid,
-                            &mut leaf_id,
-                            &mut pending_role,
-                            &mut pending_text,
-                            persist_history,
-                        )?;
-                        pending_role = Some(AuthorRole::Assistant);
-                    }
-                    pending_text.push_str(&text);
-                }
-                DriverEvent::AvailableCommandsUpdate { commands, .. } => {
-                    seed.available_commands = commands
-                        .into_iter()
-                        .map(|c| AgentSlashCommand {
-                            name: c.name,
-                            description: c.description,
-                        })
-                        .collect();
-                }
-                DriverEvent::PlanUpdate { entries, .. } => {
-                    seed.plan_entries = entries
-                        .into_iter()
-                        .map(|e| PlanEntry {
-                            content: e.content,
-                            status: PlanEntryStatus::parse_lossy(&e.status),
-                            priority: e.priority,
-                        })
-                        .collect();
-                }
-                DriverEvent::ConfigOptionUpdate { config_options, .. } => {
-                    let incoming: Vec<_> = config_options
-                        .iter()
-                        .map(acp_config_option_to_core)
-                        .collect();
-                    let (merged, _, _) =
-                        merge_updated_config_options(&seed.config_options, incoming, false, false);
-                    let (m, md, ef) = extract_model_mode_effort_from_options(
-                        &merged,
-                        seed.model.clone(),
-                        seed.mode.clone(),
-                        seed.effort.clone(),
-                    );
-                    seed.config_options = merged;
-                    seed.model = m;
-                    seed.mode = md;
-                    seed.effort = ef;
-                }
-                DriverEvent::CurrentModeUpdate {
-                    current_mode_id, ..
-                } => {
-                    if !current_mode_id.trim().is_empty() {
-                        for opt in &mut seed.config_options {
-                            if is_mode_option(opt) {
-                                opt.current_value = current_mode_id.clone();
-                            }
-                        }
-                        seed.mode = Some(current_mode_id);
-                    }
-                }
-                DriverEvent::CurrentModelUpdate { model_id, .. } => {
-                    if !model_id.trim().is_empty() {
-                        for opt in &mut seed.config_options {
-                            if is_model_option(opt) {
-                                opt.current_value = model_id.clone();
-                            }
-                        }
-                        seed.model = Some(model_id);
-                    }
-                }
-                DriverEvent::SessionInfoUpdate { title, .. } => {
-                    let trimmed = title.trim();
-                    if !trimmed.is_empty() {
-                        session_title = Some(trimmed.to_string());
-                    }
-                }
-                DriverEvent::UsageUpdate {
-                    used,
-                    size,
-                    parent_tool_use_id: None,
-                    ..
-                } => {
-                    seed.context_usage = Some(ContextUsage::new(used, size));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    flush_replay_chunk(
-        runtime,
-        tid,
-        &mut leaf_id,
-        &mut pending_role,
-        &mut pending_text,
-        persist_history,
-    )?;
-
-    Ok(ReplayOutcome {
-        leaf_id,
-        seed,
-        session_title,
-    })
-}
-
 impl EngineRuntime {
     fn resolve_session_provider(
         &self,
         thread: &Thread,
     ) -> Result<Option<Arc<AcpProviderRuntime>>, EngineError> {
         let provider = if thread.kind == ThreadKind::Agent {
-            self.resolve_runtime_for_thread(thread)?
+            self.driver_registry
+                .resolve_runtime_for_thread(thread, self.prefs.as_ref())?
         } else {
-            self.effective_available_default_provider()
+            self.driver_registry
+                .effective_available_default_provider(self.prefs.as_ref())
         };
         Ok(provider.filter(|p| p.acp_config(&self.cwd).is_some()))
     }
 }
 
-impl InProcessEngine {
-    pub(super) async fn list_agent_sessions_impl(
+pub(super) struct AgentSessionService {
+    runtime: Arc<EngineRuntime>,
+}
+
+impl AgentSessionService {
+    pub(super) fn new(runtime: Arc<EngineRuntime>) -> Self {
+        Self { runtime }
+    }
+
+    pub(super) async fn list_agent_sessions(
         &self,
         thread_id: &str,
         cwd: Option<&str>,
@@ -285,7 +112,7 @@ impl InProcessEngine {
             .ensure_driver_with_caps(
                 &driver_scope_key,
                 &prepared.spawn_config,
-                &self.runtime.driver_gen_seq,
+                self.runtime.driver_registry.next_generation_seq(),
             )
             .await?;
 
@@ -405,7 +232,7 @@ impl InProcessEngine {
             (group_id, effective_cwd, ws_root)
         } else {
             let (_, _, canonical_cwd_str, target_root_str) =
-                self.resolve_canonical_dir_input(effective_cwd.as_deref())?;
+                self.runtime.resolve_canonical_dir_input(effective_cwd.as_deref())?;
             let (root_group, group_created) = self.runtime.ensure_profile_root_group(
                 PathBuf::from(&canonical_cwd_str).as_path(),
                 PathBuf::from(&target_root_str).as_path(),
@@ -420,7 +247,7 @@ impl InProcessEngine {
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let default_title = match explicit_title.map(str::trim).filter(|s| !s.is_empty()) {
             Some(t) => t.to_string(),
-            None => self.next_child_agent_title(&existing_threads, false),
+            None => self.runtime.next_child_agent_title(&existing_threads, false),
         };
 
         let root_node = ConversationNode::new_root(AuthorRole::System, "");
@@ -445,7 +272,7 @@ impl InProcessEngine {
         Ok(created)
     }
 
-    pub(super) async fn resume_agent_session_impl(
+    pub(super) async fn resume_agent_session(
         &self,
         thread_id: &str,
         session_id: &str,
@@ -623,7 +450,7 @@ impl InProcessEngine {
             .ensure_driver_with_caps(
                 &driver_scope_key,
                 &prepared.spawn_config,
-                &self.runtime.driver_gen_seq,
+                self.runtime.driver_registry.next_generation_seq(),
             )
             .await?;
 

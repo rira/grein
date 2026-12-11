@@ -3,7 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use grein_cli::engine::{
-    AcpBackendConfig, EngineError, InProcessEngine, PermissionDecisionPayload,
+    AcpBackendConfig, AgentTurnPort, EngineError, InProcessEngine, PermissionDecisionPayload,
+    ShellUseCasePort, ThreadUseCasePort,
 };
 use grein_core::blackboard::{BlackboardEntry, BlackboardEntryKind};
 use grein_core::storage::sqlite::SqliteStorage;

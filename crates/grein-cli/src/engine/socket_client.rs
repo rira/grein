@@ -3,28 +3,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use grein_core::model::{ThreadId, ThreadKind};
-use grein_core::port::dto::{
-    AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent, PtyScreenSnapshot, ThreadMeta,
-    WorktreeEntry,
-};
 use grein_core::port::ServerInfo;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::UnixStream;
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::sync::Mutex as AsyncMutex;
 
-use super::ports::{
-    AgentTurnPort, AutocompleteContextPort, EngineEventPort, ShellUseCasePort,
-    TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
-};
 use super::reconnect;
-use super::types::{
-    parse_typed_id, AgentMetaEntry, EngineError, EngineEvent, ImageAttachment,
-    PermissionDecisionPayload, SessionSnapshot, ShellCommandResult, ThreadSummary,
-    TranscriptEntry, TurnDispatchResult,
-};
+use super::types::{parse_typed_id, EngineError};
 
 struct SocketIo {
     reader: BufReader<OwnedReadHalf>,
@@ -305,10 +293,6 @@ impl UnixSocketEngineClient {
         Ok(())
     }
 
-    pub async fn ping(&self) -> Result<(), EngineError> {
-        EngineEventPort::ping(self).await
-    }
-
     pub async fn fetch_server_info(&self) -> Result<ServerInfo, EngineError> {
         self.call_typed("session.ping", json!({})).await
     }
@@ -362,281 +346,11 @@ impl UnixSocketEngineClient {
         parse_typed_id(raw)
             .ok_or_else(|| EngineError::Protocol(format!("invalid thread_id `{raw}`")))
     }
-
-    pub async fn subscribe_events(
-        &self,
-    ) -> Result<Option<mpsc::UnboundedReceiver<EngineStreamEvent>>, EngineError> {
-        EngineEventPort::subscribe_events(self).await
-    }
-
-    pub async fn ensure_main_thread(&self) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::ensure_main_thread(self).await
-    }
-
-    pub async fn send_turn(&self, prompt: &str) -> Result<TurnDispatchResult, EngineError> {
-        AgentTurnPort::send_turn(self, prompt).await
-    }
-
-    pub async fn send_turn_for_thread(
-        &self,
-        thread_id: &str,
-        prompt: &str,
-    ) -> Result<TurnDispatchResult, EngineError> {
-        AgentTurnPort::send_turn_for_thread(self, thread_id, prompt).await
-    }
-
-    pub async fn send_turn_with_attachments(
-        &self,
-        thread_id: &str,
-        prompt: &str,
-        attachments: &[ImageAttachment],
-    ) -> Result<(), EngineError> {
-        AgentTurnPort::send_turn_with_attachments(self, thread_id, prompt, attachments).await
-    }
-
-    pub async fn fork_thread(
-        &self,
-        parent_node_id: Option<&str>,
-    ) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::fork_thread(self, parent_node_id).await
-    }
-
-    pub async fn fork_thread_with_title(
-        &self,
-        source_thread_or_node: Option<&str>,
-        title: Option<&str>,
-    ) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::fork_thread_with_title(self, source_thread_or_node, title).await
-    }
-
-    pub async fn fork_thread_with_provider(
-        &self,
-        source_thread_or_node: Option<&str>,
-        title: Option<&str>,
-        agent_provider: Option<&str>,
-    ) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::fork_thread_with_provider(
-            self,
-            source_thread_or_node,
-            title,
-            agent_provider,
-        )
-        .await
-    }
-
-    pub async fn create_root_thread(&self, title: Option<&str>) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::create_root_thread(self, title).await
-    }
-
-    pub async fn create_root_thread_in_cwd(
-        &self,
-        title: Option<&str>,
-        cwd: Option<&str>,
-    ) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::create_root_thread_in_cwd(self, title, cwd).await
-    }
-
-    pub async fn create_agent_thread(
-        &self,
-        title: Option<&str>,
-        cwd: Option<&str>,
-        parent_thread_id: Option<&str>,
-        agent_provider: Option<&str>,
-    ) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::create_agent_thread(self, title, cwd, parent_thread_id, agent_provider)
-            .await
-    }
-
-    pub async fn rename_thread(
-        &self,
-        thread_id: &str,
-        title: &str,
-    ) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::rename_thread(self, thread_id, title).await
-    }
-
-    pub async fn list_threads(&self) -> Result<Vec<ThreadSummary>, EngineError> {
-        ThreadUseCasePort::list_threads(self).await
-    }
-
-    pub async fn get_transcript(&self) -> Result<Vec<TranscriptEntry>, EngineError> {
-        ThreadUseCasePort::get_transcript(self).await
-    }
-
-    pub async fn get_thread_transcript(
-        &self,
-        thread_id: &str,
-    ) -> Result<Vec<TranscriptEntry>, EngineError> {
-        ThreadUseCasePort::get_thread_transcript(self, thread_id).await
-    }
-
-    pub async fn merge_thread(&self, thread_id: &str) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::merge_thread(self, thread_id).await
-    }
-
-    pub async fn merge_thread_with_summary(
-        &self,
-        source_id: &str,
-        target_id: Option<&str>,
-        summary: Option<&str>,
-    ) -> Result<ThreadSummary, EngineError> {
-        ThreadUseCasePort::merge_thread_with_summary(self, source_id, target_id, summary).await
-    }
-
-    pub async fn snapshot(&self) -> Result<SessionSnapshot, EngineError> {
-        ThreadUseCasePort::snapshot(self).await
-    }
-
-    pub async fn resolve_permission(
-        &self,
-        decision: PermissionDecisionPayload,
-    ) -> Result<EngineEvent, EngineError> {
-        AgentTurnPort::resolve_permission(self, decision).await
-    }
-
-    pub async fn cancel_turn(&self, thread_id: &str) -> Result<(), EngineError> {
-        AgentTurnPort::cancel_turn(self, thread_id).await
-    }
-
-    pub async fn run_shell_command(
-        &self,
-        thread_id: &str,
-        command: &str,
-    ) -> Result<ShellCommandResult, EngineError> {
-        ShellUseCasePort::run_shell_command(self, thread_id, command).await
-    }
-
-    pub async fn agent_metadata(&self) -> Result<Vec<AgentMetaEntry>, EngineError> {
-        AgentTurnPort::agent_metadata(self).await
-    }
-
-    pub async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, EngineError> {
-        ThreadUseCasePort::thread_metadata(self).await
-    }
-
-    pub async fn delete_thread(&self, thread_id: &str) -> Result<String, EngineError> {
-        ThreadUseCasePort::delete_thread(self, thread_id).await
-    }
-
-    pub async fn reset_thread_session(&self, thread_id: &str) -> Result<(), EngineError> {
-        ThreadUseCasePort::reset_thread_session(self, thread_id).await
-    }
-
-    pub async fn set_thread_cwd(&self, thread_id: &str, cwd: &str) -> Result<String, EngineError> {
-        ThreadUseCasePort::set_thread_cwd(self, thread_id, cwd).await
-    }
-
-    pub async fn agent_options(&self, thread_id: &str) -> Result<AgentOptionsSnapshot, EngineError> {
-        AgentTurnPort::agent_options(self, thread_id).await
-    }
-
-    pub async fn set_agent_config(
-        &self,
-        thread_id: &str,
-        config_id: &str,
-        value: &str,
-        set_default: bool,
-    ) -> Result<AgentOptionsSnapshot, EngineError> {
-        AgentTurnPort::set_agent_config(self, thread_id, config_id, value, set_default).await
-    }
-
-    pub async fn list_agent_providers(&self) -> Result<Vec<AgentProviderInfo>, EngineError> {
-        AgentTurnPort::list_agent_providers(self).await
-    }
-
-    pub async fn switch_thread_provider(
-        &self,
-        thread_id: &str,
-        provider: &str,
-    ) -> Result<String, EngineError> {
-        AgentTurnPort::switch_thread_provider(self, thread_id, provider).await
-    }
-
-    pub async fn create_terminal(
-        &self,
-        parent_thread_id: Option<&str>,
-        title: Option<&str>,
-        cwd: Option<&str>,
-        rows: u16,
-        cols: u16,
-    ) -> Result<ThreadSummary, EngineError> {
-        TerminalPtyUseCasePort::create_terminal(self, parent_thread_id, title, cwd, rows, cols)
-            .await
-    }
-
-    pub async fn pty_write(&self, thread_id: &str, bytes: Vec<u8>) -> Result<(), EngineError> {
-        TerminalPtyUseCasePort::pty_write(self, thread_id, bytes).await
-    }
-
-    pub async fn pty_resize(&self, thread_id: &str, rows: u16, cols: u16) -> Result<(), EngineError> {
-        TerminalPtyUseCasePort::pty_resize(self, thread_id, rows, cols).await
-    }
-
-    pub async fn pty_snapshot(
-        &self,
-        thread_id: &str,
-        rows: u16,
-        cols: u16,
-    ) -> Result<PtyScreenSnapshot, EngineError> {
-        TerminalPtyUseCasePort::pty_snapshot(self, thread_id, rows, cols).await
-    }
-
-    pub async fn ensure_thread_worktree(&self, thread_id: &str) -> Result<String, EngineError> {
-        WorktreeUseCasePort::ensure_thread_worktree(self, thread_id).await
-    }
-
-    pub async fn list_worktrees(&self) -> Result<Vec<WorktreeEntry>, EngineError> {
-        WorktreeUseCasePort::list_worktrees(self).await
-    }
-
-    pub async fn switch_thread_worktree(
-        &self,
-        thread_id: &str,
-        target_path: &str,
-    ) -> Result<String, EngineError> {
-        WorktreeUseCasePort::switch_thread_worktree(self, thread_id, target_path).await
-    }
-
-    pub async fn remove_worktree(&self, path: &str, force: bool) -> Result<(), EngineError> {
-        WorktreeUseCasePort::remove_worktree(self, path, force).await
-    }
-
-    pub async fn worktree_diff_preview(&self, path: &str) -> Result<String, EngineError> {
-        WorktreeUseCasePort::worktree_diff_preview(self, path).await
-    }
-
-    pub async fn prune_worktrees(&self) -> Result<String, EngineError> {
-        WorktreeUseCasePort::prune_worktrees(self).await
-    }
-
-    pub async fn pty_scroll(
-        &self,
-        thread_id: &str,
-        delta: isize,
-    ) -> Result<PtyScreenSnapshot, EngineError> {
-        TerminalPtyUseCasePort::pty_scroll(self, thread_id, delta).await
-    }
-
-    pub async fn pty_restart(
-        &self,
-        thread_id: &str,
-        rows: u16,
-        cols: u16,
-    ) -> Result<PtyScreenSnapshot, EngineError> {
-        TerminalPtyUseCasePort::pty_restart(self, thread_id, rows, cols).await
-    }
-
-    pub async fn list_recent_user_prompts(&self, limit: usize) -> Result<Vec<String>, EngineError> {
-        AutocompleteContextPort::list_recent_user_prompts(self, limit).await
-    }
-
-    pub async fn list_workspace_files(&self, root: Option<&str>) -> Result<Vec<String>, EngineError> {
-        AutocompleteContextPort::list_workspace_files(self, root).await
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::ports::{EngineEventPort, TerminalPtyUseCasePort};
     use super::*;
 
     #[test]

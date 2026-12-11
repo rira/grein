@@ -409,6 +409,14 @@ impl PodmanPodIsolationProvider {
 }
 
 impl AgentIsolationPort for PodmanPodIsolationProvider {
+    fn driver_scope_key(&self, _profile: &ProfileConfig, scope_key: &str) -> String {
+        format!("pod:{scope_key}")
+    }
+
+    fn tracks_pod_scope(&self) -> bool {
+        true
+    }
+
     fn prepare_spawn(
         &self,
         profile: &ProfileConfig,

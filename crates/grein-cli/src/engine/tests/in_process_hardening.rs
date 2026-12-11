@@ -15,7 +15,10 @@ use grein_workspace::port::{
 use tokio::time::timeout;
 
 use super::super::types::parse_typed_id;
-use super::super::{AcpBackendConfig, EngineDependencies, EngineError, InProcessEngine};
+use super::super::{
+    AcpBackendConfig, AgentTurnPort, EngineDependencies, EngineError, InProcessEngine,
+    ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
+};
 use super::write_executable_script;
 
 fn init_git_repo(dir: &std::path::Path) {

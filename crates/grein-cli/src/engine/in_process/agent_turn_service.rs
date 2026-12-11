@@ -8,17 +8,15 @@ use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId, ThreadKi
 use grein_core::port::dto::{
     EngineStreamEvent, ImageAttachment, PermissionDecisionScope, PlanEntryStatus,
 };
-use grein_workspace::port::ShellExecOptions;
 use tokio::sync::oneshot;
 
-use super::super::ports::{AgentTurnPort, ThreadUseCasePort};
 use super::super::types::{
-    decode_base64, image_extension_for_mime, parse_typed_id,
-    select_permission_option_for_payload, storage_err, strip_base64_data_prefix, EngineError,
-    EngineEvent, PermissionDecisionPayload, ShellCommandResult, TurnDispatchResult,
-    SHELL_COMMAND_TIMEOUT, SHELL_MAX_OUTPUT_BYTES,
+    decode_base64, image_extension_for_mime, parse_typed_id, select_permission_option_for_payload,
+    storage_err, strip_base64_data_prefix, EngineError, EngineEvent, PermissionDecisionPayload,
+    TurnDispatchResult,
 };
-use super::{ActiveSessionHandle, InProcessEngine, SessionListenerCmd};
+use super::profile_service::ProfileService;
+use super::{ActiveSessionHandle, EngineRuntime, SessionListenerCmd};
 
 fn is_llm_inline_image_mime(mime_type: &str) -> bool {
     let base = mime_type
@@ -80,12 +78,21 @@ fn save_attachments_to_state_dir(
     Ok(paths)
 }
 
-impl InProcessEngine {
-    pub(super) async fn send_turn_impl(
-        &self,
-        prompt: &str,
-    ) -> Result<TurnDispatchResult, EngineError> {
-        if !self.runtime.has_any_available_provider() {
+pub(super) struct AgentTurnService {
+    pub(super) runtime: Arc<EngineRuntime>,
+    profile_service: ProfileService,
+}
+
+impl AgentTurnService {
+    pub(super) fn new(runtime: Arc<EngineRuntime>, profile_service: ProfileService) -> Self {
+        Self {
+            runtime,
+            profile_service,
+        }
+    }
+
+    pub(super) async fn send_turn(&self, prompt: &str) -> Result<TurnDispatchResult, EngineError> {
+        if !self.runtime.driver_registry.has_any_available_provider() {
             let mut state = self.runtime.lock()?;
             let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
             let target_agent = threads.iter().find(|t| t.kind == ThreadKind::Agent);
@@ -119,11 +126,11 @@ impl InProcessEngine {
             });
         }
 
-        let main = ThreadUseCasePort::ensure_main_thread(self).await?;
-        AgentTurnPort::send_turn_for_thread(self, &main.thread_id, prompt).await
+        let main = self.profile_service.ensure_main_thread_profile().await?;
+        self.send_turn_for_thread(&main.thread_id, prompt).await
     }
 
-    pub(super) async fn send_turn_for_thread_impl(
+    pub(super) async fn send_turn_for_thread(
         &self,
         thread_id: &str,
         prompt: &str,
@@ -131,7 +138,7 @@ impl InProcessEngine {
         self.send_turn_inner(thread_id, prompt, &[]).await
     }
 
-    pub(super) async fn send_turn_with_attachments_impl(
+    pub(super) async fn send_turn_with_attachments(
         &self,
         thread_id: &str,
         prompt: &str,
@@ -229,7 +236,11 @@ impl InProcessEngine {
             status: "streaming".to_string(),
         });
 
-        let provider_opt = match self.runtime.resolve_runtime_for_thread(&thread) {
+        let provider_opt = match self
+            .runtime
+            .driver_registry
+            .resolve_runtime_for_thread(&thread, self.runtime.prefs.as_ref())
+        {
             Ok(Some(provider)) => provider
                 .acp_config(&self.runtime.cwd)
                 .map(|cfg| (provider, cfg)),
@@ -263,7 +274,7 @@ impl InProcessEngine {
             .ensure_driver(
                 &driver_scope_key,
                 &prepared.spawn_config,
-                &self.runtime.driver_gen_seq,
+                self.runtime.driver_registry.next_generation_seq(),
             )
             .await
         {
@@ -499,7 +510,7 @@ impl InProcessEngine {
         }
     }
 
-    pub(super) async fn resolve_permission_impl(
+    pub(super) async fn resolve_permission(
         &self,
         decision: PermissionDecisionPayload,
     ) -> Result<EngineEvent, EngineError> {
@@ -537,7 +548,7 @@ impl InProcessEngine {
         })
     }
 
-    pub(super) async fn cancel_turn_impl(&self, thread_id: &str) -> Result<(), EngineError> {
+    pub(super) async fn cancel_turn(&self, thread_id: &str) -> Result<(), EngineError> {
         let session_info = {
             let state = self.runtime.lock()?;
             state.active_acp_sessions.get(thread_id).map(|s| {
@@ -551,75 +562,9 @@ impl InProcessEngine {
         let Some((sid, provider_id, driver_scope_key)) = session_info else {
             return Ok(());
         };
-        if let Some(provider) = self.runtime.providers.get(&provider_id) {
+        if let Some(provider) = self.runtime.driver_registry.get(&provider_id) {
             provider.cancel_session(&driver_scope_key, &sid).await?;
         }
         Ok(())
-    }
-
-    pub(super) async fn run_shell_command_impl(
-        &self,
-        thread_id: &str,
-        command: &str,
-    ) -> Result<ShellCommandResult, EngineError> {
-        if command.trim().is_empty() {
-            return Err(EngineError::InvalidParams(
-                "command must not be empty".to_string(),
-            ));
-        }
-        let cwd = parse_typed_id::<ThreadId>(thread_id)
-            .as_ref()
-            .and_then(|tid| self.runtime.storage.get_thread(tid).ok().flatten())
-            .map(|t| self.runtime.resolve_thread_cwd(&t))
-            .unwrap_or_else(|| self.runtime.cwd.clone());
-        let options = if let Some(prefs) = self.runtime.prefs.as_ref() {
-            ShellExecOptions {
-                interactive: prefs.bang_interactive_shell().unwrap_or(false),
-                rc_file: prefs
-                    .bang_shell_rc()
-                    .ok()
-                    .flatten()
-                    .map(std::path::PathBuf::from),
-            }
-        } else {
-            ShellExecOptions::default()
-        };
-        let cmd = command.to_string();
-        let shell = Arc::clone(&self.runtime.shell);
-        let mut result = tokio::task::spawn_blocking(move || {
-            shell.run_shell_command_with_options(
-                &cwd,
-                &cmd,
-                SHELL_COMMAND_TIMEOUT,
-                SHELL_MAX_OUTPUT_BYTES,
-                &options,
-            )
-        })
-        .await
-        .map_err(|e| EngineError::Transport(format!("shell task panicked: {e}")))?
-        .map_err(|e| EngineError::Transport(format!("shell execution failed: {e}")))?;
-
-        if result.timed_out {
-            let notice = format!(
-                "[command timed out after {}s]",
-                SHELL_COMMAND_TIMEOUT.as_secs()
-            );
-            let trimmed_stderr = result.stderr.trim_end_matches(['\r', '\n']);
-            if trimmed_stderr.trim().is_empty() {
-                result.stderr = notice;
-            } else {
-                result.stderr = format!("{trimmed_stderr}\n{notice}");
-            }
-        }
-
-        self.runtime.emit_tui(EngineStreamEvent::ShellOutput {
-            thread_id: thread_id.to_string(),
-            command: result.command.clone(),
-            stdout: result.stdout.clone(),
-            stderr: result.stderr.clone(),
-            exit_code: result.exit_code,
-        });
-        self.runtime.spawn_background_metadata_refresh();
-        Ok(result)
     }
 }

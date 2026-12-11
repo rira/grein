@@ -17,7 +17,10 @@ use grein_cli::discovery::{
     discover_acp_agents, resolve_agents_configuration, AcpAgentKind, DiscoveryError,
 };
 use grein_cli::doctor::{collect_doctor_report, handle_doctor, CheckStatus};
-use grein_cli::engine::{EngineDependencies, InProcessEngine, UnixSocketEngineClient};
+use grein_cli::engine::{
+    EngineDependencies, EngineEventPort, InProcessEngine, ShellUseCasePort,
+    TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
+};
 use grein_cli::headless::{handle_agents, handle_status, handle_threads};
 use grein_cli::settings_cmd::{handle_settings, handle_theme};
 use grein_cli::standalone::{

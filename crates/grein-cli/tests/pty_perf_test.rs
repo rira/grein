@@ -3,7 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use grein_cli::daemon::{run_daemon_with_engine, run_daemon_with_socket_and_db};
-use grein_cli::engine::{GreinEngine, InProcessEngine, UnixSocketEngineClient};
+use grein_cli::engine::{
+    EngineEventPort, GreinEngine, InProcessEngine, TerminalPtyUseCasePort, ThreadUseCasePort,
+    UnixSocketEngineClient,
+};
 use grein_core::port::dto::{EngineStreamEvent, PtyCell, PtyColor, PtyScreenSnapshot};
 use tokio::net::UnixStream;
 use tokio::time::timeout;

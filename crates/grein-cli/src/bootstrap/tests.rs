@@ -3,11 +3,11 @@ use crate::args::{
     AttachArgs, Command, DaemonArgs, SettingsCommand, SettingsExportArgs, StatusArgs, ThreadsArgs,
 };
 use crate::doctor::collect_doctor_report_with;
-use crate::engine::UnixSocketEngineClient;
+use crate::engine::{AgentTurnPort, ThreadUseCasePort, UnixSocketEngineClient};
 use crate::headless::{collect_status_output_with, collect_threads_output_with};
 use crate::settings_cmd::handle_settings_with;
 use crate::standalone::spawn_standalone_pair_with_engine;
-use reload::{resolve_daemon_paths, run_daemon_session};
+use session_runner::{resolve_daemon_paths, run_daemon_session};
 
 #[tokio::test]
 async fn bootstrap_composes_registry_dependencies_and_command_adapters() {
@@ -395,7 +395,7 @@ async fn explicit_profile_error_propagates_in_standalone_and_attached_sessions()
 
     let prefs: Arc<dyn PreferenceRepository> =
         Arc::new(UserPrefsStore::in_memory().expect("in_memory prefs"));
-    let attached_err = reload::run_attached_tui_session(&sock_path, &config, prefs)
+    let attached_err = session_runner::run_attached_tui_session(&sock_path, &config, prefs)
         .await
         .expect_err("explicit unknown profile must fail attached startup");
     assert!(
@@ -539,11 +539,11 @@ async fn sandbox_isolates_worktrees_shadow_prefs_and_rejects_terminal_mutations(
     }
 
     assert_eq!(
-        reload::in_process_exit_disposition(grein_tui::TuiExitReason::Reload),
+        exec_reload::in_process_exit_disposition(grein_tui::TuiExitReason::Reload),
         ExitDisposition::Reload
     );
     assert_eq!(
-        reload::in_process_exit_disposition(grein_tui::TuiExitReason::Quit),
+        exec_reload::in_process_exit_disposition(grein_tui::TuiExitReason::Quit),
         ExitDisposition::Exit
     );
 }
