@@ -1017,11 +1017,18 @@ fn test_drop_kills_orphaned_grandchild_after_shell_exit() {
             .expect("spawn pty session");
 
     session
-        .write_bytes(b"set +m; sleep 30 >/dev/null 2>&1 & echo \"GC_PID=$!\"; exit 0\n")
+        .write_bytes(
+            b"set +m; sleep 30 >/dev/null 2>&1 & pid=$! ; printf 'GC_PID=%s\\n' \"$pid\"; exit 0\n",
+        )
         .expect("spawn grandchild in process group and exit shell");
 
     let snap = signal.wait_for(&session, Duration::from_secs(5), |s| {
-        s.exited && s.plain_text().contains("GC_PID=")
+        s.exited
+            && s.plain_text().lines().any(|line| {
+                line.trim()
+                    .strip_prefix("GC_PID=")
+                    .is_some_and(|rest| !rest.trim().is_empty() && rest.trim().chars().all(|c| c.is_ascii_digit()))
+            })
     });
     let gc_pid: libc::pid_t = snap
         .plain_text()

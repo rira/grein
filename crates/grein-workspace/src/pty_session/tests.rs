@@ -803,10 +803,43 @@ fn test_try_write_bytes_nonblocking_and_would_block_when_contended() {
     .expect("spawn sh");
 
     assert_eq!(session.try_write_bytes(b"").expect("empty"), 0);
-    let written = session
-        .try_write_bytes(b"printf 'INLINE_OK\\n'\n")
-        .expect("inline write");
-    assert_eq!(written, b"printf 'INLINE_OK\\n'\n".len());
+    let cmd = b"stty -echo; printf 'INLINE_OK\\n'; exec sleep 30\n";
+    let written = session.try_write_bytes(cmd).expect("inline write");
+    assert_eq!(written, cmd.len());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if session
+            .snapshot()
+            .plain_text()
+            .lines()
+            .any(|l| l.trim() == "INLINE_OK")
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        session
+            .snapshot()
+            .plain_text()
+            .lines()
+            .any(|l| l.trim() == "INLINE_OK"),
+        "expected INLINE_OK before lock contention test"
+    );
+
+    let mut prev_updates = updates.load(Ordering::SeqCst);
+    let mut stable_since = std::time::Instant::now();
+    while stable_since.elapsed() < std::time::Duration::from_millis(120)
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let now_updates = updates.load(Ordering::SeqCst);
+        if now_updates != prev_updates {
+            prev_updates = now_updates;
+            stable_since = std::time::Instant::now();
+        }
+    }
 
     {
         let mut guard = session.state.lock().unwrap();
@@ -836,6 +869,4 @@ fn test_try_write_bytes_nonblocking_and_would_block_when_contended() {
     assert_eq!(session.state.lock().unwrap().scrollback_offset, 1);
     assert_eq!(updates.load(Ordering::SeqCst), updates_before);
     session.exited.store(false, Ordering::Release);
-
-    session.write_bytes(b"exit 0\n").expect("clean exit");
 }
