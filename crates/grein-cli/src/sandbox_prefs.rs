@@ -48,7 +48,7 @@ pub struct SandboxPreferenceRepository {
 impl SandboxPreferenceRepository {
     pub fn from_path(path: Option<&Path>) -> CoreResult<Self> {
         let overlay = match path.filter(|p| p.exists()) {
-            Some(prefs_path) => UserPrefsStore::open_read_only_snapshot(prefs_path)?,
+            Some(prefs_path) => UserPrefsStore::open_writable_in_memory_snapshot(prefs_path)?,
             None => UserPrefsStore::in_memory()?,
         };
         Ok(Self { overlay })
@@ -275,5 +275,24 @@ mod tests {
             repo.tool_approval_policy().expect("after clear_ui_prefs"),
             "safe"
         );
+    }
+
+    #[test]
+    fn sandbox_prefs_from_path_absorbs_mutations_without_touching_disk() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("prefs.db");
+        let disk = UserPrefsStore::open(&db_path).expect("open disk store");
+        disk.set_theme("nord").expect("seed theme");
+        drop(disk);
+
+        let sandbox = SandboxPreferenceRepository::from_path(Some(&db_path)).expect("from_path");
+        assert_eq!(sandbox.theme().expect("read seeded"), Some("nord".to_string()));
+        sandbox
+            .set_theme("dracula")
+            .expect("sandbox writes stay writable in memory");
+        assert_eq!(sandbox.theme().expect("updated"), Some("dracula".to_string()));
+
+        let reopened = UserPrefsStore::open(&db_path).expect("reopen disk store");
+        assert_eq!(reopened.theme().expect("disk unchanged"), Some("nord".to_string()));
     }
 }

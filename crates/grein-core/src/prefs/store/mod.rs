@@ -129,8 +129,20 @@ impl UserPrefsStore {
     }
 
     pub fn open_read_only_snapshot(path: &Path) -> Result<Self> {
+        Self::open_snapshot_with_mode(path, true)
+    }
+
+    pub fn open_writable_in_memory_snapshot(path: &Path) -> Result<Self> {
+        Self::open_snapshot_with_mode(path, false)
+    }
+
+    fn open_snapshot_with_mode(path: &Path, read_only: bool) -> Result<Self> {
         if !path.exists() {
-            return Self::in_memory_read_only();
+            return if read_only {
+                Self::in_memory_read_only()
+            } else {
+                Self::in_memory()
+            };
         }
 
         let ro_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -140,7 +152,11 @@ impl UserPrefsStore {
             Err(err) => return Err(err.into()),
         };
 
-        let mut snapshot = Self::in_memory_read_only()?;
+        let mut snapshot = if read_only {
+            Self::in_memory_read_only()?
+        } else {
+            Self::in_memory()?
+        };
         if !entries.is_empty() || !profiles.is_empty() {
             let mem_conn = snapshot.conn.get_mut().map_err(|_| {
                 CoreError::SyncError("preferences connection mutex poisoned".to_string())
