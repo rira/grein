@@ -1,12 +1,16 @@
 mod driver;
-mod driver_sessions;
 mod parser;
 mod process;
 mod protocol;
+mod provider_ext;
+mod rpc_client;
+mod session_router;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_claude_acp;
+#[cfg(test)]
+mod tests_transport;
 #[cfg(test)]
 mod tests_v0102;
 #[cfg(test)]
@@ -25,6 +29,7 @@ pub use protocol::{
     AgentDriverError, AgentDriverFactory, DriverEvent, JsonRpcError, JsonRpcMessage,
     JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, StdioRunnerError,
 };
+pub use rpc_client::JsonRpcTransport;
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex

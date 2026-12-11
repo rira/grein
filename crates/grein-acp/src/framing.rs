@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::fmt;
 
 pub(crate) const JSONRPC_VERSION: &str = "2.0";
 
@@ -13,71 +12,26 @@ fn jsonrpc_envelope_map() -> serde_json::Map<String, serde_json::Value> {
 }
 
 /// Error hierarchy for ACP domain operations.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum AcpError {
-    Framing(FramingError),
-    Io(std::io::Error),
-    Serialization(serde_json::Error),
+    #[error("Framing error: {0}")]
+    Framing(#[from] FramingError),
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("Serialization error: {0}")]
+    Serialization(#[from] serde_json::Error),
+    #[error("Subprocess error: {0}")]
     Subprocess(String),
 }
 
-impl fmt::Display for AcpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Framing(err) => write!(f, "Framing error: {err}"),
-            Self::Io(err) => write!(f, "IO error: {err}"),
-            Self::Serialization(err) => write!(f, "Serialization error: {err}"),
-            Self::Subprocess(msg) => write!(f, "Subprocess error: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for AcpError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Framing(err) => Some(err),
-            Self::Io(err) => Some(err),
-            Self::Serialization(err) => Some(err),
-            Self::Subprocess(_) => None,
-        }
-    }
-}
-
-impl From<FramingError> for AcpError {
-    fn from(err: FramingError) -> Self {
-        Self::Framing(err)
-    }
-}
-
-impl From<std::io::Error> for AcpError {
-    fn from(err: std::io::Error) -> Self {
-        Self::Io(err)
-    }
-}
-
-impl From<serde_json::Error> for AcpError {
-    fn from(err: serde_json::Error) -> Self {
-        Self::Serialization(err)
-    }
-}
-
 /// Specific errors encountered while framing or unframing JSON-RPC streams.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FramingError {
+    #[error("Invalid payload: {0}")]
     InvalidPayload(String),
+    #[error("Protocol violation: {0}")]
     ProtocolViolation(String),
 }
-
-impl fmt::Display for FramingError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidPayload(msg) => write!(f, "Invalid payload: {msg}"),
-            Self::ProtocolViolation(msg) => write!(f, "Protocol violation: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for FramingError {}
 
 /// JSON-RPC Identifier representing numeric or string identifiers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -1,7 +1,10 @@
 use super::protocol::{
     AcpConfigOption, AcpInitializeResult, AcpMcpCapabilities, AcpPermissionOption, AcpPlanEntry,
-    AcpSessionCapabilities, AcpSessionInfo, AcpSessionSummary, AcpUsage, DriverEvent,
-    JsonRpcNotification, JsonRpcRequest, StdioRunnerError,
+    AcpSessionCapabilities, AcpSessionInfo, AcpSessionSummary, DriverEvent, JsonRpcNotification,
+    JsonRpcRequest, StdioRunnerError,
+};
+use super::provider_ext::{
+    default_provider_extension, extract_prompt_usage, non_empty_str, trimmed_non_empty_str,
 };
 
 pub(super) fn format_rpc_error(err: &serde_json::Value) -> String {
@@ -44,10 +47,8 @@ pub(super) fn parse_initialize_result(
         .pointer("/agentInfo/version")
         .and_then(|v| v.as_str())
         .map(str::to_string);
-    let supports_system_prompt_append = result
-        .pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let supports_system_prompt_append =
+        default_provider_extension().supports_system_prompt_append(result);
     let supports_image_prompts = result
         .pointer("/agentCapabilities/promptCapabilities/image")
         .and_then(|v| v.as_bool())
@@ -192,16 +193,7 @@ pub(super) fn build_prompt_completed(session_id: &str, result: &serde_json::Valu
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("end_turn")
         .to_string();
-    let usage = result
-        .get("usage")
-        .filter(|v| !v.is_null())
-        .or_else(|| result.pointer("/_meta/usage").filter(|v| !v.is_null()))
-        .or_else(|| {
-            result
-                .pointer("/_meta/claudeCode/usage")
-                .filter(|v| !v.is_null())
-        })
-        .and_then(|v| serde_json::from_value::<AcpUsage>(v.clone()).ok());
+    let usage = extract_prompt_usage(default_provider_extension(), result);
     DriverEvent::PromptCompleted {
         session_id: session_id.to_string(),
         stop_reason,
@@ -217,45 +209,29 @@ fn str_field(value: &serde_json::Value, key: &str) -> String {
         .unwrap_or_default()
 }
 
-fn non_empty_str(value: Option<&serde_json::Value>) -> Option<String> {
-    value
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
-}
-
-fn trimmed_non_empty_str(value: Option<&serde_json::Value>) -> Option<String> {
-    value
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
 fn extract_claude_tool_name(
     params: &serde_json::Value,
     update: &serde_json::Value,
 ) -> Option<String> {
-    non_empty_str(update.pointer("/_meta/claudeCode/toolName"))
-        .or_else(|| non_empty_str(params.pointer("/_meta/claudeCode/toolName")))
+    default_provider_extension().extract_tool_name(params, update)
 }
 
 fn extract_parent_tool_use_id(
     params: &serde_json::Value,
     update: &serde_json::Value,
 ) -> Option<String> {
-    [
-        update.pointer("/_meta/claudeCode/parentToolUseId"),
-        update.pointer("/_meta/claudeCode/parent_tool_use_id"),
-        params.pointer("/_meta/claudeCode/parentToolUseId"),
-        params.pointer("/_meta/claudeCode/parent_tool_use_id"),
-        update.get("parentToolUseId"),
-        update.get("parent_tool_use_id"),
-        params.get("parentToolUseId"),
-        params.get("parent_tool_use_id"),
-    ]
-    .into_iter()
-    .find_map(trimmed_non_empty_str)
+    default_provider_extension()
+        .extract_parent_tool_use_id(params, update)
+        .or_else(|| {
+            [
+                update.get("parentToolUseId"),
+                update.get("parent_tool_use_id"),
+                params.get("parentToolUseId"),
+                params.get("parent_tool_use_id"),
+            ]
+            .into_iter()
+            .find_map(trimmed_non_empty_str)
+        })
 }
 
 fn extract_raw_input(update: &serde_json::Value) -> Option<serde_json::Value> {

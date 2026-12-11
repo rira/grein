@@ -1,0 +1,229 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::mpsc;
+
+use super::lock;
+use super::protocol::{DriverEvent, JsonRpcMessage};
+
+const MAX_EARLY_EVENTS_PER_SESSION: usize = 64;
+
+type SinkMap = HashMap<String, mpsc::UnboundedSender<DriverEvent>>;
+pub(super) type SessionSinkMap = Arc<Mutex<SinkMap>>;
+
+#[derive(Default)]
+pub(super) struct PersistentSinkState {
+    pub(super) sinks: SinkMap,
+    pub(super) early_events: HashMap<String, VecDeque<DriverEvent>>,
+}
+
+pub(super) type PersistentSinkStateMap = Arc<Mutex<PersistentSinkState>>;
+
+fn remove_sink_from_map_if_same(
+    sinks: &mut SinkMap,
+    session_id: &str,
+    expected: &mpsc::UnboundedSender<DriverEvent>,
+) {
+    if sinks
+        .get(session_id)
+        .is_some_and(|existing| existing.same_channel(expected))
+    {
+        sinks.remove(session_id);
+    }
+}
+
+fn buffer_early_event(state: &mut PersistentSinkState, session_id: &str, event: DriverEvent) {
+    let queue = state
+        .early_events
+        .entry(session_id.to_string())
+        .or_default();
+    if queue.len() >= MAX_EARLY_EVENTS_PER_SESSION {
+        queue.pop_front();
+    }
+    queue.push_back(event);
+}
+
+#[derive(Clone, Default)]
+pub(super) struct SessionRouter {
+    session_sinks: SessionSinkMap,
+    persistent_state: PersistentSinkStateMap,
+}
+
+impl SessionRouter {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn register_prompt_sink(
+        &self,
+        session_id: &str,
+        tx: mpsc::UnboundedSender<DriverEvent>,
+    ) {
+        lock(&self.session_sinks).insert(session_id.to_string(), tx);
+    }
+
+    pub(super) fn remove_prompt_sink_if_same(
+        &self,
+        session_id: &str,
+        expected: &mpsc::UnboundedSender<DriverEvent>,
+    ) {
+        let mut guard = lock(&self.session_sinks);
+        remove_sink_from_map_if_same(&mut guard, session_id, expected);
+    }
+
+    pub(super) fn register_temp_load_sink(
+        &self,
+        session_id: &str,
+    ) -> Option<(
+        mpsc::UnboundedSender<DriverEvent>,
+        mpsc::UnboundedReceiver<DriverEvent>,
+    )> {
+        let mut state = lock(&self.persistent_state);
+        if state.sinks.contains_key(session_id) {
+            return None;
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        state.sinks.insert(session_id.to_string(), tx.clone());
+        Some((tx, rx))
+    }
+
+    pub(super) fn finish_temp_load_sink(
+        &self,
+        session_id: &str,
+        temp: Option<(
+            mpsc::UnboundedSender<DriverEvent>,
+            mpsc::UnboundedReceiver<DriverEvent>,
+        )>,
+    ) {
+        let Some((tx, mut rx)) = temp else {
+            return;
+        };
+        let mut state = lock(&self.persistent_state);
+        remove_sink_from_map_if_same(&mut state.sinks, session_id, &tx);
+        drop(tx);
+        let queue = state
+            .early_events
+            .entry(session_id.to_string())
+            .or_default();
+        while let Ok(ev) = rx.try_recv() {
+            queue.push_back(ev);
+        }
+    }
+
+    pub(super) fn subscribe_session(
+        &self,
+        session_id: &str,
+        sender: &Mutex<Option<mpsc::Sender<JsonRpcMessage>>>,
+    ) -> mpsc::UnboundedReceiver<DriverEvent> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        loop {
+            let buffered = {
+                let sender_guard = lock(sender);
+                if sender_guard.is_none() {
+                    return rx;
+                }
+                let mut state = lock(&self.persistent_state);
+                match state.early_events.remove(session_id) {
+                    Some(events) if !events.is_empty() => events,
+                    _ => {
+                        state.sinks.insert(session_id.to_string(), tx);
+                        return rx;
+                    }
+                }
+            };
+            for event in buffered {
+                let _ = tx.send(event);
+            }
+        }
+    }
+
+    pub(super) fn remove_session(&self, session_id: &str) {
+        let mut state = lock(&self.persistent_state);
+        state.sinks.remove(session_id);
+        state.early_events.remove(session_id);
+    }
+
+    pub(super) fn clear(&self) {
+        lock(&self.session_sinks).clear();
+        let mut state = lock(&self.persistent_state);
+        state.sinks.clear();
+        state.early_events.clear();
+    }
+
+    fn send_or_prune_prompt(
+        &self,
+        session_id: &str,
+        tx: &mpsc::UnboundedSender<DriverEvent>,
+        event: DriverEvent,
+    ) {
+        if tx.send(event).is_err() {
+            self.remove_prompt_sink_if_same(session_id, tx);
+        }
+    }
+
+    fn send_or_prune_persistent(
+        &self,
+        session_id: &str,
+        tx: &mpsc::UnboundedSender<DriverEvent>,
+        event: DriverEvent,
+    ) {
+        if tx.send(event).is_err() {
+            let mut state = lock(&self.persistent_state);
+            remove_sink_from_map_if_same(&mut state.sinks, session_id, tx);
+        }
+    }
+
+    pub(super) fn dispatch_to_persistent(&self, session_id: &str, event: DriverEvent) {
+        let tx = {
+            let mut state = lock(&self.persistent_state);
+            if let Some(tx) = state.sinks.get(session_id).cloned() {
+                tx
+            } else {
+                buffer_early_event(&mut state, session_id, event);
+                return;
+            }
+        };
+        self.send_or_prune_persistent(session_id, &tx, event);
+    }
+
+    pub(super) fn dispatch(&self, session_id: &str, event: DriverEvent) {
+        let session_tx = lock(&self.session_sinks).get(session_id).cloned();
+        let persistent_tx = {
+            let mut state = lock(&self.persistent_state);
+            if let Some(ptx) = state.sinks.get(session_id).cloned() {
+                Some(ptx)
+            } else if session_tx.is_none() {
+                buffer_early_event(&mut state, session_id, event);
+                return;
+            } else {
+                None
+            }
+        };
+        match (persistent_tx, session_tx) {
+            (Some(ptx), Some(stx)) => {
+                self.send_or_prune_persistent(session_id, &ptx, event.clone());
+                self.send_or_prune_prompt(session_id, &stx, event);
+            }
+            (Some(ptx), None) => {
+                self.send_or_prune_persistent(session_id, &ptx, event);
+            }
+            (None, Some(stx)) => self.send_or_prune_prompt(session_id, &stx, event),
+            (None, None) => {}
+        }
+    }
+
+    pub(super) fn broadcast_error(&self, message: String) {
+        let mut sinks: Vec<_> = lock(&self.persistent_state)
+            .sinks
+            .values()
+            .cloned()
+            .collect();
+        sinks.extend(lock(&self.session_sinks).values().cloned());
+        for tx in sinks {
+            let _ = tx.send(DriverEvent::Error {
+                session_id: None,
+                message: message.clone(),
+            });
+        }
+    }
+}
