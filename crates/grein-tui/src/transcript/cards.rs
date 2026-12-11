@@ -138,7 +138,7 @@ pub(super) fn render_join_landmark(
         return;
     }
 
-    let text_style = Style::default().fg(theme.text);
+    let text_style = crate::render::theme_text_style(theme);
     let raw_lines: Vec<Line<'static>> = clean_summary
         .split('\n')
         .map(|l| Line::from(Span::styled(l.trim_end_matches('\r').to_string(), text_style)))

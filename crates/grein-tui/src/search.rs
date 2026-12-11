@@ -1,3 +1,5 @@
+use crate::render::contrast_fg_for_bg;
+use crate::theme::ThemePalette;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -144,6 +146,54 @@ pub fn highlight_lines_with_matches(
     matches: &[SearchMatch],
     current_index: Option<usize>,
 ) -> Vec<Line<'static>> {
+    let inactive_style = Style::default().bg(Color::DarkGray).fg(Color::White);
+    let active_style = Style::default()
+        .bg(Color::Yellow)
+        .fg(Color::Black)
+        .add_modifier(Modifier::BOLD);
+    highlight_lines_with_styles(lines, matches, current_index, inactive_style, active_style)
+}
+
+pub fn highlight_lines_with_matches_themed(
+    lines: Vec<Line<'static>>,
+    matches: &[SearchMatch],
+    current_index: Option<usize>,
+    theme: &ThemePalette,
+) -> Vec<Line<'static>> {
+    let inactive_style = if theme.selection_bg != Color::Reset {
+        let fg = if theme.selection_fg != Color::Reset && theme.selection_fg != theme.selection_bg {
+            theme.selection_fg
+        } else {
+            contrast_fg_for_bg(theme.selection_bg, theme)
+        };
+        Style::default().bg(theme.selection_bg).fg(fg)
+    } else {
+        Style::default()
+            .fg(theme.muted)
+            .add_modifier(Modifier::REVERSED)
+    };
+    let active_bg = if theme.accent != Color::Reset {
+        theme.accent
+    } else if theme.selection_bg != Color::Reset {
+        theme.selection_bg
+    } else {
+        Color::Cyan
+    };
+    let active_fg = contrast_fg_for_bg(active_bg, theme);
+    let active_style = Style::default()
+        .bg(active_bg)
+        .fg(active_fg)
+        .add_modifier(Modifier::BOLD);
+    highlight_lines_with_styles(lines, matches, current_index, inactive_style, active_style)
+}
+
+fn highlight_lines_with_styles(
+    lines: Vec<Line<'static>>,
+    matches: &[SearchMatch],
+    current_index: Option<usize>,
+    inactive_style: Style,
+    active_style: Style,
+) -> Vec<Line<'static>> {
     if matches.is_empty() || lines.is_empty() {
         return lines;
     }
@@ -166,12 +216,6 @@ pub fn highlight_lines_with_matches(
     }
 
     tagged.sort_by_key(|m| (m.line_index, m.byte_start, m.byte_end, !m.is_active));
-
-    let inactive_style = Style::default().bg(Color::DarkGray).fg(Color::White);
-    let active_style = Style::default()
-        .bg(Color::Yellow)
-        .fg(Color::Black)
-        .add_modifier(Modifier::BOLD);
 
     let mut cursor = 0usize;
     lines

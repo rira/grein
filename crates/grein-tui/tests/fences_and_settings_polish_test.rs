@@ -93,6 +93,10 @@ fn plain_unlabeled_and_console_code_fences_render_gutter_and_inline_code_color()
     assert_eq!(unlab_lines[1].spans[0].style.fg, Some(palette.muted));
     assert_eq!(unlab_lines[1].spans[1].content, "echo hello");
     assert_eq!(unlab_lines[1].spans[1].style.fg, Some(palette.inline_code));
+    assert!(unlab_lines[1].spans[1]
+        .style
+        .add_modifier
+        .contains(Modifier::DIM));
     assert_eq!(unlab_lines[4].spans[0].style.fg, Some(palette.muted));
 
     let console_md = "```console\n$ cargo test -p grein-tui\ntest result: ok.\n```";

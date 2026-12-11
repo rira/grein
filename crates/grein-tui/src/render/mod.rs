@@ -33,7 +33,11 @@ pub(crate) use composer::{
 pub use help_modal::{fuzzy_match_positions, HelpEntry};
 pub(crate) use layout::apply_composer_auto_grow;
 pub(crate) use layout::rounded_block;
-pub use layout::{border_style, compute_app_layout, compute_sidebar_width, render_markdown_lines};
+pub use layout::{
+    border_style, compute_app_layout, compute_sidebar_width, render_markdown_lines, theme_text_fg,
+    theme_text_style,
+};
+pub(crate) use layout::contrast_fg_for_bg;
 pub use panes::{build_transcript_wrapped_lines, build_transcript_wrapped_lines_with_meta};
 pub(crate) use profile_modal::badge_tone_color;
 pub use settings_modal::SettingsModalHitMap;
@@ -70,7 +74,7 @@ use modals::{
     render_config_picker_modal, render_quit_confirm_modal, render_theme_picker_modal,
     render_thread_delete_modal, render_worktree_delete_modal,
 };
-use panes::{render_agent_transcript_pane, render_terminal_pane, render_worktree_diff_pane};
+use panes::{render_agent_transcript_pane, render_terminal_pane_with_color_support, render_worktree_diff_pane};
 use permission_modal::render_permission_modal;
 use quick_switcher_modal::render_quick_switcher_modal;
 use session_picker::render_session_picker_modal;
@@ -464,7 +468,7 @@ fn render_app_inner(
         rendered_lines = diff_res.lines;
         rendered_meta = diff_res.meta;
     } else if display_is_terminal {
-        right_inner = render_terminal_pane(
+        right_inner = render_terminal_pane_with_color_support(
             f,
             layout.transcript_area,
             state,
@@ -472,6 +476,7 @@ fn render_app_inner(
             display_thread_id,
             preview.map(|(_, title)| title),
             terminal_focused,
+            truecolor,
             home_dir,
         );
         terminal_inner_size = right_inner.map(|r| (r.height, r.width));

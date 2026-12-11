@@ -3,7 +3,89 @@ mod syntect_adapter;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use crate::theme::ThemePalette;
 use syntect_adapter::SyntectCodeHighlighter;
+
+/// Semantic syntax-highlighting token palette derived from an active [`ThemePalette`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntaxPalette {
+    pub keyword: Color,
+    pub type_name: Color,
+    pub string: Color,
+    pub number: Color,
+    pub comment: Color,
+    pub attribute: Color,
+    pub diff_add: Color,
+    pub diff_remove: Color,
+    pub diff_hunk: Color,
+    pub diff_meta: Color,
+}
+
+impl Default for SyntaxPalette {
+    fn default() -> Self {
+        Self {
+            keyword: Color::Magenta,
+            type_name: Color::Cyan,
+            string: Color::Green,
+            number: Color::LightYellow,
+            comment: Color::DarkGray,
+            attribute: Color::LightBlue,
+            diff_add: Color::Green,
+            diff_remove: Color::Red,
+            diff_hunk: Color::Cyan,
+            diff_meta: Color::Yellow,
+        }
+    }
+}
+
+impl SyntaxPalette {
+    /// Derives a contrast-safe syntax palette from `theme`, preserving crisp ANSI
+    /// terminal defaults when `theme` uses transparent/reset terminal colors.
+    pub fn from_theme(theme: &ThemePalette) -> Self {
+        let is_ansi_terminal = theme.bg == Color::Reset
+            && theme.panel_bg == Color::Reset
+            && theme.text == Color::Reset
+            && !matches!(theme.accent, Color::Rgb(..));
+        if is_ansi_terminal {
+            return Self {
+                keyword: theme.accent_secondary,
+                type_name: theme.accent,
+                string: theme.success,
+                number: Color::LightYellow,
+                comment: theme.code_comment,
+                attribute: Color::LightBlue,
+                diff_add: theme.diff_add,
+                diff_remove: theme.diff_del,
+                diff_hunk: theme.diff_hunk,
+                diff_meta: theme.warning,
+            };
+        }
+        let attribute = if theme.border_focused != theme.accent {
+            theme.border_focused
+        } else if theme.diff_hunk != theme.accent {
+            theme.diff_hunk
+        } else {
+            theme.dirty
+        };
+        Self {
+            keyword: theme.accent_secondary,
+            type_name: theme.accent,
+            string: theme.success,
+            number: theme.warning,
+            comment: theme.code_comment,
+            attribute,
+            diff_add: theme.diff_add,
+            diff_remove: theme.diff_del,
+            diff_hunk: theme.diff_hunk,
+            diff_meta: theme.warning,
+        }
+    }
+
+    pub fn with_comment_color(mut self, comment: Color) -> Self {
+        self.comment = comment;
+        self
+    }
+}
 
 /// Narrow outbound port for syntax-highlighting source code lines and blocks.
 pub trait CodeSyntaxHighlighter: Send + Sync {
@@ -26,6 +108,27 @@ pub trait CodeSyntaxHighlighter: Send + Sync {
         code: &str,
         comment_color: Color,
     ) -> Vec<Line<'static>>;
+
+    /// Highlights a single source line using a full [`SyntaxPalette`].
+    fn highlight_line_with_palette(
+        &self,
+        lang: Lang,
+        line: &str,
+        in_block_comment: &mut bool,
+        palette: &SyntaxPalette,
+    ) -> Line<'static> {
+        self.highlight_line_with_comment_color(lang, line, in_block_comment, palette.comment)
+    }
+
+    /// Highlights an entire code block using a full [`SyntaxPalette`].
+    fn highlight_block_with_palette(
+        &self,
+        lang_tag: &str,
+        code: &str,
+        palette: &SyntaxPalette,
+    ) -> Vec<Line<'static>> {
+        self.highlight_block(lang_tag, code, palette.comment)
+    }
 }
 
 static DEFAULT_HIGHLIGHTER: SyntectCodeHighlighter = SyntectCodeHighlighter;
@@ -78,22 +181,22 @@ impl Lang {
     }
 }
 
-pub(super) fn kw_style() -> Style {
+pub(super) fn kw_style(color: Color) -> Style {
     Style::default()
-        .fg(Color::Magenta)
+        .fg(color)
         .add_modifier(Modifier::BOLD)
 }
 
-pub(super) fn type_style() -> Style {
-    Style::default().fg(Color::Cyan)
+pub(super) fn type_style(color: Color) -> Style {
+    Style::default().fg(color)
 }
 
-pub(super) fn string_style() -> Style {
-    Style::default().fg(Color::Green)
+pub(super) fn string_style(color: Color) -> Style {
+    Style::default().fg(color)
 }
 
-pub(super) fn number_style() -> Style {
-    Style::default().fg(Color::LightYellow)
+pub(super) fn number_style(color: Color) -> Style {
+    Style::default().fg(color)
 }
 
 pub(super) fn comment_style(comment_color: Color) -> Style {
@@ -102,8 +205,8 @@ pub(super) fn comment_style(comment_color: Color) -> Style {
         .add_modifier(Modifier::ITALIC)
 }
 
-pub(super) fn attr_style() -> Style {
-    Style::default().fg(Color::LightBlue)
+pub(super) fn attr_style(color: Color) -> Style {
+    Style::default().fg(color)
 }
 
 pub(super) fn plain_style() -> Style {
@@ -143,6 +246,14 @@ pub fn highlight_code_lines(lang: &str, code: &str) -> Vec<Line<'static>> {
     default_highlighter().highlight_block(lang, code, Color::DarkGray)
 }
 
+pub fn highlight_code_lines_with_palette(
+    lang: &str,
+    code: &str,
+    palette: &SyntaxPalette,
+) -> Vec<Line<'static>> {
+    default_highlighter().highlight_block_with_palette(lang, code, palette)
+}
+
 pub fn highlight_code_line(
     lang: &str,
     line: &str,
@@ -168,6 +279,15 @@ pub fn highlight_code_line_with_comment_color(
         in_block_comment,
         comment_color,
     )
+}
+
+pub fn highlight_code_line_with_palette(
+    kind: Lang,
+    line: &str,
+    in_block_comment: &mut bool,
+    palette: &SyntaxPalette,
+) -> Line<'static> {
+    default_highlighter().highlight_line_with_palette(kind, line, in_block_comment, palette)
 }
 
 #[cfg(test)]
@@ -237,5 +357,26 @@ mod tests {
         assert!(nix[1].spans.iter().any(|s| s.content == "let" && s.style.fg == Some(Color::Magenta)));
         assert!(nix[1].spans.iter().any(|s| s.content == "with" && s.style.fg == Some(Color::Magenta)));
         assert!(nix[1].spans.iter().any(|s| s.content == "\"ok\"" && s.style.fg == Some(Color::Green)));
+
+        let latte = ThemePalette::from_preset(crate::theme::ThemePreset::CatppuccinLatte);
+        let latte_syn = SyntaxPalette::from_theme(&latte);
+        let themed_nix = hl.highlight_block_with_palette(
+            "nix",
+            "let x = \"ok\"; in x # note",
+            &latte_syn,
+        );
+        assert!(themed_nix[0].spans.iter().any(|s| s.content == "let" && s.style.fg == Some(latte_syn.keyword)));
+        assert!(themed_nix[0].spans.iter().any(|s| s.content == "\"ok\"" && s.style.fg == Some(latte_syn.string)));
+        assert!(themed_nix[0].spans.iter().any(|s| s.content == "# note" && s.style.fg == Some(latte_syn.comment)));
+
+        let themed_diff = hl.highlight_block_with_palette(
+            "diff",
+            "--- a/f\n@@ -1 +1 @@\n-old\n+new\n ctx",
+            &latte_syn,
+        );
+        assert_eq!(themed_diff[0].spans[0].style.fg, Some(latte_syn.diff_meta));
+        assert_eq!(themed_diff[1].spans[0].style.fg, Some(latte_syn.diff_hunk));
+        assert_eq!(themed_diff[2].spans[0].style.fg, Some(latte_syn.diff_remove));
+        assert_eq!(themed_diff[3].spans[0].style.fg, Some(latte_syn.diff_add));
     }
 }

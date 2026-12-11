@@ -2,6 +2,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use vte::{Params, Parser, Perform};
 
+use crate::theme::ThemePalette;
+
 use super::wrap::{char_display_width, push_merged_span};
 
 /// Narrow outbound port for rendering ANSI-escaped lines into styled ratatui lines.
@@ -9,11 +11,33 @@ pub trait AnsiLineRenderer: Send + Sync {
     /// Renders a single line of ANSI output while carrying SGR style across lines.
     fn render_ansi_line(&self, line: &str, active_style: &mut Style) -> Line<'static>;
 
+    /// Renders a single line of ANSI output with a themed `[stderr]` marker color.
+    fn render_ansi_line_with_stderr_color(
+        &self,
+        line: &str,
+        active_style: &mut Style,
+        _stderr_color: Color,
+    ) -> Line<'static> {
+        self.render_ansi_line(line, active_style)
+    }
+
     /// Renders multi-line ANSI output into styled lines.
     fn render_ansi_text(&self, text: &str) -> Vec<Line<'static>> {
         let mut style = Style::default();
         text.lines()
             .map(|line| self.render_ansi_line(line, &mut style))
+            .collect()
+    }
+
+    /// Renders multi-line ANSI output into styled lines with a themed `[stderr]` marker color.
+    fn render_ansi_text_with_stderr_color(
+        &self,
+        text: &str,
+        stderr_color: Color,
+    ) -> Vec<Line<'static>> {
+        let mut style = Style::default();
+        text.lines()
+            .map(|line| self.render_ansi_line_with_stderr_color(line, &mut style, stderr_color))
             .collect()
     }
 }
@@ -31,13 +55,26 @@ pub fn render_ansi_text(text: &str) -> Vec<Line<'static>> {
     default_ansi_renderer().render_ansi_text(text)
 }
 
+pub fn render_ansi_text_with_theme(text: &str, theme: &ThemePalette) -> Vec<Line<'static>> {
+    default_ansi_renderer().render_ansi_text_with_stderr_color(text, theme.error)
+}
+
 impl AnsiLineRenderer for VteAnsiRenderer {
     fn render_ansi_line(&self, line: &str, active_style: &mut Style) -> Line<'static> {
+        self.render_ansi_line_with_stderr_color(line, active_style, Color::Red)
+    }
+
+    fn render_ansi_line_with_stderr_color(
+        &self,
+        line: &str,
+        active_style: &mut Style,
+        stderr_color: Color,
+    ) -> Line<'static> {
         if line.trim_end_matches('\r') == "[stderr]" {
             *active_style = Style::default();
             return Line::from(Span::styled(
                 "[stderr]".to_string(),
-                Style::default().fg(Color::Red),
+                Style::default().fg(stderr_color),
             ));
         }
         let spans = parse_ansi_spans(line, active_style);
@@ -460,5 +497,9 @@ mod tests {
         assert_eq!(line.spans[0].style.fg, Some(Color::Yellow));
         assert_eq!(line.spans[1].style.fg, Some(Color::Rgb(12, 34, 56)));
         assert!(line.spans[1].style.add_modifier.contains(Modifier::UNDERLINED));
+
+        let tokyo = ThemePalette::from_preset(crate::theme::ThemePreset::TokyoNight);
+        let themed_stderr = render_ansi_text_with_theme("[stderr]\nboom", &tokyo);
+        assert_eq!(themed_stderr[0].spans[0].style.fg, Some(tokyo.error));
     }
 }

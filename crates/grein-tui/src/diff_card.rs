@@ -6,6 +6,8 @@ use ratatui::widgets::Widget;
 use std::sync::Arc;
 
 use crate::pager::{DefaultPagerRunner, PagerRunner};
+use crate::render::theme_text_fg;
+use crate::theme::ThemePalette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffCardAction {
@@ -65,11 +67,21 @@ pub struct DiffCard {
     reply_anchor: Option<String>,
     max_preview_lines: usize,
     pager_runner: Arc<dyn PagerRunner>,
+    theme: Option<ThemePalette>,
 }
 
 impl DiffCard {
     pub fn builder() -> DiffCardBuilder {
         DiffCardBuilder::new()
+    }
+
+    pub fn with_theme(mut self, theme: &ThemePalette) -> Self {
+        self.theme = Some(theme.clone());
+        self
+    }
+
+    pub fn theme(self, theme: &ThemePalette) -> Self {
+        self.with_theme(theme)
     }
 
     pub fn diff_content(&self) -> &str {
@@ -106,7 +118,11 @@ impl DiffCard {
     pub fn render_badge(&self, buffer: &mut Buffer, area: Rect) {
         if let Some(ref anchor) = self.reply_anchor {
             let badge_text = format!("[Replying to: {}]", anchor);
-            buffer.set_string(area.x, area.y, badge_text, Style::default());
+            let style = self
+                .theme
+                .as_ref()
+                .map_or_else(Style::default, |t| Style::default().fg(t.accent));
+            buffer.set_string(area.x, area.y, badge_text, style);
         }
     }
 
@@ -140,11 +156,22 @@ impl Widget for &DiffCard {
             if y >= area.bottom() {
                 break;
             }
-            let style = match line.kind() {
-                DiffLineKind::Addition => Style::default().fg(Color::Green),
-                DiffLineKind::Deletion => Style::default().fg(Color::Red),
-                DiffLineKind::Header => Style::default().fg(Color::Cyan),
-                DiffLineKind::Context => Style::default().fg(Color::DarkGray),
+            let style = if let Some(ref theme) = self.theme {
+                match line.kind() {
+                    DiffLineKind::Addition => Style::default().fg(theme.diff_add),
+                    DiffLineKind::Deletion => Style::default().fg(theme.diff_del),
+                    DiffLineKind::Header => Style::default().fg(theme.accent),
+                    DiffLineKind::Context => {
+                        Style::default().fg(theme_text_fg(theme).unwrap_or(theme.muted))
+                    }
+                }
+            } else {
+                match line.kind() {
+                    DiffLineKind::Addition => Style::default().fg(Color::Green),
+                    DiffLineKind::Deletion => Style::default().fg(Color::Red),
+                    DiffLineKind::Header => Style::default().fg(Color::Cyan),
+                    DiffLineKind::Context => Style::default().fg(Color::DarkGray),
+                }
             };
             buf.set_string(area.x, y, line.content(), style);
             y += 1;
@@ -163,6 +190,7 @@ pub struct DiffCardBuilder {
     reply_anchor: Option<String>,
     max_preview_lines: usize,
     pager_runner: Option<Arc<dyn PagerRunner>>,
+    theme: Option<ThemePalette>,
 }
 
 impl Default for DiffCardBuilder {
@@ -172,6 +200,7 @@ impl Default for DiffCardBuilder {
             reply_anchor: None,
             max_preview_lines: 50,
             pager_runner: None,
+            theme: None,
         }
     }
 }
@@ -201,6 +230,11 @@ impl DiffCardBuilder {
         self
     }
 
+    pub fn theme(mut self, theme: &ThemePalette) -> Self {
+        self.theme = Some(theme.clone());
+        self
+    }
+
     pub fn build(self) -> DiffCard {
         let pager = self
             .pager_runner
@@ -211,6 +245,7 @@ impl DiffCardBuilder {
             reply_anchor: self.reply_anchor,
             max_preview_lines: self.max_preview_lines,
             pager_runner: pager,
+            theme: self.theme,
         }
     }
 }
