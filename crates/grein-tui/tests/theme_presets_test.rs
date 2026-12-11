@@ -264,7 +264,7 @@ fn from_prefs_overrides_work_on_new_presets() {
 fn all_presets_have_readable_distinct_ghost_text_and_256color_separation() {
     assert_eq!(
         ThemePalette::from_preset(ThemePreset::Ansi).ghost_text,
-        Color::Indexed(244)
+        Color::DarkGray
     );
 
     for &preset in ThemePreset::all() {
@@ -434,7 +434,7 @@ fn color_caps_detection_and_render_256color_fallback() {
 fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
     let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
     assert_eq!(ansi.user_text, Color::Green);
-    assert_eq!(ansi.inline_code, Color::White);
+    assert_eq!(ansi.inline_code, Color::Magenta);
     assert_eq!(ansi.inline_code_bg, Color::Reset);
     assert_eq!(ansi.code_comment, Color::DarkGray);
 
@@ -443,7 +443,7 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
     assert_eq!(map.get("user_text").map(String::as_str), Some("green"));
     assert_eq!(
         map.get("inline_code").map(String::as_str),
-        Some("white")
+        Some("magenta")
     );
     assert_eq!(
         map.get("inline_code_bg").map(String::as_str),
@@ -483,7 +483,7 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
     for &preset in ThemePreset::all() {
         let palette = ThemePalette::from_preset(preset);
         if preset == ThemePreset::Ansi {
-            assert_eq!(palette.inline_code, Color::White);
+            assert_eq!(palette.inline_code, Color::Magenta);
             assert_eq!(palette.inline_code_bg, Color::Reset);
             assert_ne!(palette.inline_code, palette.heading);
             assert_ne!(palette.inline_code, palette.accent);
@@ -591,14 +591,22 @@ fn table_border_table_header_and_heading_tokens_across_all_presets() {
             palette.table_header, palette.accent_secondary,
             "Preset {preset:?} table_header must default to accent_secondary"
         );
-        assert_eq!(
-            palette.heading, palette.accent,
-            "Preset {preset:?} heading must default to accent"
-        );
 
         if preset == ThemePreset::Ansi {
             continue;
         }
+        assert_ne!(
+            palette.heading, palette.accent,
+            "Preset {preset:?} heading must be differentiated from accent"
+        );
+        assert_ne!(
+            palette.code_comment, palette.muted,
+            "Preset {preset:?} code_comment must be distinct from muted"
+        );
+        assert_ne!(
+            palette.ghost_text, palette.muted,
+            "Preset {preset:?} ghost_text must be distinct from muted"
+        );
         for (name, color) in [
             ("table_border", palette.table_border),
             ("table_header", palette.table_header),

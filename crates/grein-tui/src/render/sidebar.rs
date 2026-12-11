@@ -22,7 +22,7 @@ fn thread_status_glyph(
     depth: usize,
 ) -> Option<(&'static str, Color)> {
     match status.unwrap_or("idle") {
-        "streaming" | "executing" | "thinking" => Some(("●", theme.warning)),
+        "streaming" | "executing" | "thinking" => Some(("●", theme.accent)),
         "permission" | "permission_required" | "error" => Some(("⚠", theme.error)),
         _ if depth == 0 => Some(("ᛉ", theme.success)),
         _ => None,

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use ratatui::layout::{Alignment, Rect};
-use ratatui::style::Style;
-use ratatui::text::Line;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
@@ -50,7 +50,17 @@ fn render_empty_stage_pane(
     if area.width == 0 || area.height == 0 {
         return None;
     }
-    let block = rounded_block(theme, pane_focused).title(" Stage ");
+    let title_style = if pane_focused {
+        Style::default()
+            .fg(theme.text)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme.muted)
+    };
+    let block = rounded_block(theme, pane_focused).title(Line::from(Span::styled(
+        " Stage ",
+        title_style,
+    )));
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {

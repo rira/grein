@@ -213,7 +213,7 @@ pub(super) fn render_session_picker_modal(
                 .add_modifier(Modifier::BOLD)
         } else {
             Style::default()
-                .fg(theme.warning)
+                .fg(theme.accent_secondary)
                 .add_modifier(Modifier::BOLD)
         };
         let scope_pill = if modal.only_this_dir {
@@ -293,7 +293,7 @@ pub(super) fn render_session_picker_modal(
                 f.render_widget(
                     Paragraph::new(Line::from(Span::styled(
                         row1,
-                        Style::default().fg(theme.warning),
+                        Style::default().fg(theme.muted),
                     ))),
                     Rect::new(inner.x, list_y + 1, inner.width, 1),
                 );

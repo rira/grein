@@ -32,7 +32,7 @@ pub(super) fn render_sidebar_title(state: &AppState, theme: &ThemePalette) -> Li
     if state.worktree_panel.sidebar_view == SidebarView::Worktrees && !state.worktree_panel.worktree_filter_query.is_empty() {
         spans.push(Span::styled(
             format!(" /{}", state.worktree_panel.worktree_filter_query),
-            Style::default().fg(theme.warning),
+            Style::default().fg(theme.accent_secondary),
         ));
     }
     spans.push(Span::raw(" "));

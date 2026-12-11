@@ -430,7 +430,7 @@ fn status_badge_for_match(
     } else if item.unread_badge == Some(UnreadBadge::Completed) {
         Some((" ✓", theme.success, false))
     } else if item.status.is_running() {
-        Some((" ●", theme.warning, false))
+        Some((" ●", theme.accent, false))
     } else {
         None
     }

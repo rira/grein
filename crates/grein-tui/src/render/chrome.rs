@@ -176,7 +176,7 @@ pub(super) fn render_subagent_strip(
     let mut lines: Vec<Line<'static>> = Vec::new();
     for sa in subagents.iter().take(5) {
         let (glyph, color, default_act) = match sa.status {
-            SubagentStatus::Running => ("●", theme.warning, "working"),
+            SubagentStatus::Running => ("●", theme.accent, "working"),
             SubagentStatus::Completed => ("✓", theme.success, "done"),
             SubagentStatus::Failed => ("✖", theme.error, "failed"),
         };
@@ -616,7 +616,7 @@ pub(super) fn render_status_bar_with_theme(
         let counter_color = if search.matches.is_empty() && !search.query.is_empty() {
             theme.error
         } else {
-            theme.warning
+            theme.accent
         };
         let cursor_idx = crate::search::clamp_char_boundary(&search.query, search.cursor);
         let before_cursor = &search.query[..cursor_idx];
