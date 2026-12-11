@@ -851,8 +851,10 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     app.composer.input_buffer.clear();
     app.composer.cursor_position = 0;
 
-    // Submit /? and /help in Composer -> opens modal; dismiss with q, ?, Enter
+    // Submit /? and /help in Composer -> opens modal; dismiss with q, ? (bare Enter stays open)
     app.submit_composer_prompt("/:? ");
+    assert!(app.is_help_active());
+    app.handle_key_event(key(KeyCode::Enter));
     assert!(app.is_help_active());
     app.handle_key_event(key(KeyCode::Char('q')));
     assert!(!app.is_help_active());
@@ -864,7 +866,7 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     assert!(!app.is_help_active());
     assert_eq!(app.composer_input(), "");
 
-    // In MANAGE (Tree): '?' opens Help modal and Enter closes, '/' opens Forward Search
+    // In MANAGE (Tree): '?' opens Help modal, '/' opens Forward Search
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('/')));
     assert!(!app.is_help_active());
@@ -879,6 +881,8 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     app.handle_key_event(key(KeyCode::Char('?')));
     assert!(app.is_help_active());
     app.handle_key_event(key(KeyCode::Enter));
+    assert!(app.is_help_active());
+    app.handle_key_event(key(KeyCode::Esc));
     assert!(!app.is_help_active());
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 
@@ -1469,14 +1473,14 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
     assert!(help_screen.contains("/:term"), "{help_screen}");
     assert!(help_screen.contains("/:theme"), "{help_screen}");
     assert!(help_screen.contains("/:bind"), "{help_screen}");
-    assert!(help_screen.contains("Esc, q, ?, or Enter to close"), "{help_screen}");
+    assert!(help_screen.contains("Esc, q, or ? to close"), "{help_screen}");
 
     // Also fits cleanly on a standard 80x24 terminal with pinned footer
     let mut small_term = Terminal::new(TestBackend::new(80, 24)).unwrap();
     draw_frame_mut(&mut small_term, &mut app).unwrap();
     let small_help = render_screen(&small_term);
     assert!(
-        small_help.contains("Esc/q/? Close") || small_help.contains("Esc, q, ?, or Enter to close"),
+        small_help.contains("Esc/q/? Close") || small_help.contains("Esc, q, or ? to close"),
         "{small_help}"
     );
 

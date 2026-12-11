@@ -1,8 +1,10 @@
 use std::io::{self, IsTerminal};
 use std::time::Duration;
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::layout::Rect;
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
@@ -181,9 +183,27 @@ impl LaunchMenuState {
                 self.focus_row = self.focus_row.saturating_sub(1);
                 LaunchMenuAction::Continue
             }
+            (KeyCode::Char('p' | 'P'), _) if ctrl && !alt => {
+                self.focus_row = self.focus_row.saturating_sub(1);
+                LaunchMenuAction::Continue
+            }
             (KeyCode::Down, false) | (KeyCode::Char('j' | 'J'), _) if no_ctrl_alt => {
                 let max_row = self.row_count().saturating_sub(1);
                 self.focus_row = (self.focus_row + 1).min(max_row);
+                LaunchMenuAction::Continue
+            }
+            (KeyCode::Char('n' | 'N'), _) if ctrl && !alt => {
+                let max_row = self.row_count().saturating_sub(1);
+                self.focus_row = (self.focus_row + 1).min(max_row);
+                LaunchMenuAction::Continue
+            }
+            (KeyCode::PageUp, false) if no_ctrl_alt => {
+                self.focus_row = self.focus_row.saturating_sub(10);
+                LaunchMenuAction::Continue
+            }
+            (KeyCode::PageDown, false) if no_ctrl_alt => {
+                let max_row = self.row_count().saturating_sub(1);
+                self.focus_row = (self.focus_row + 10).min(max_row);
                 LaunchMenuAction::Continue
             }
             (KeyCode::Home, _) if no_ctrl_alt => {
@@ -257,6 +277,165 @@ impl LaunchMenuState {
             }
         }
     }
+
+    pub fn handle_mouse(&mut self, mouse: MouseEvent, area: Rect) -> LaunchMenuAction {
+        let Some(geom) = launch_menu_geometry(area, self) else {
+            return LaunchMenuAction::Continue;
+        };
+        let pos = Position::new(mouse.column, mouse.row);
+        match mouse.kind {
+            MouseEventKind::ScrollUp => {
+                self.focus_row = self.focus_row.saturating_sub(1);
+                LaunchMenuAction::Continue
+            }
+            MouseEventKind::ScrollDown => {
+                let max_row = self.row_count().saturating_sub(1);
+                self.focus_row = (self.focus_row + 1).min(max_row);
+                LaunchMenuAction::Continue
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if !geom.popup_area.contains(pos) {
+                    return LaunchMenuAction::Cancel;
+                }
+                if geom.mode_rect.contains(pos) {
+                    if self.focus_row == 0 {
+                        self.sandbox = !self.sandbox;
+                    } else {
+                        self.focus_row = 0;
+                    }
+                    return LaunchMenuAction::Continue;
+                }
+                if geom.pane_rect.contains(pos) {
+                    if self.focus_row == 1 {
+                        self.start_in_agent = !self.start_in_agent;
+                    } else {
+                        self.focus_row = 1;
+                    }
+                    return LaunchMenuAction::Continue;
+                }
+                if geom.list_rect.contains(pos) {
+                    let profile_idx = geom.scroll_y as usize + usize::from(pos.y - geom.list_rect.y);
+                    if profile_idx < self.profiles.len() {
+                        if self.focus_row == 2 + profile_idx
+                            && self.selected_profile_idx == profile_idx
+                        {
+                            return LaunchMenuAction::Confirm;
+                        }
+                        self.focus_row = 2 + profile_idx;
+                        self.selected_profile_idx = profile_idx;
+                    }
+                }
+                LaunchMenuAction::Continue
+            }
+            _ => LaunchMenuAction::Continue,
+        }
+    }
+}
+
+struct LaunchMenuGeometry {
+    popup_area: Rect,
+    inner: Rect,
+    mode_rect: Rect,
+    pane_rect: Rect,
+    header_y: u16,
+    show_header: bool,
+    desc_rows: u16,
+    footer_rows: u16,
+    list_rect: Rect,
+    scroll_y: u16,
+}
+
+fn launch_menu_geometry(area: Rect, state: &LaunchMenuState) -> Option<LaunchMenuGeometry> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let focused_profile = match state.focused_section() {
+        LaunchMenuSection::Profile(idx) => state.profiles.get(idx),
+        _ => state.selected_profile(),
+    };
+    let active_desc = focused_profile
+        .and_then(|p| p.description.as_deref())
+        .map(str::trim)
+        .filter(|d| !d.is_empty());
+
+    let popup_width = if area.width < 54 {
+        area.width
+            .saturating_sub(2)
+            .max(area.width.min(42))
+            .min(area.width)
+    } else {
+        area.width.saturating_sub(4).clamp(42, 82).min(area.width)
+    };
+    let desired_inner = 2 + 1 + state.profiles.len().max(1) + usize::from(active_desc.is_some()) + 2;
+    let popup_height = (desired_inner as u16 + 2)
+        .min(area.height.saturating_sub(2).max(8))
+        .min(area.height.max(1));
+    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
+    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
+    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let inner = if popup_area.width <= 2 || popup_area.height <= 2 {
+        Rect::default()
+    } else {
+        Rect::new(
+            popup_area.x + 1,
+            popup_area.y + 1,
+            popup_area.width - 2,
+            popup_area.height - 2,
+        )
+    };
+    let mode_rect = if inner.width > 0 && inner.height >= 1 {
+        Rect::new(inner.x, inner.y, inner.width, 1)
+    } else {
+        Rect::default()
+    };
+    let pane_rect = if inner.width > 0 && inner.height >= 2 {
+        Rect::new(inner.x, inner.y + 1, inner.width, 1)
+    } else {
+        Rect::default()
+    };
+    let spacer_top = u16::from(inner.height >= 9);
+    let show_header = inner.height >= 5;
+    let footer_rows = u16::from(inner.height >= 5);
+    let header_y = inner.y + 2 + spacer_top;
+    let desc_rows = u16::from(active_desc.is_some() && inner.height >= 7);
+    let list_y = header_y + u16::from(show_header);
+    let bottom_reserved = footer_rows + desc_rows;
+    let list_h = (inner.y + inner.height)
+        .saturating_sub(list_y)
+        .saturating_sub(bottom_reserved) as usize;
+    let list_rect = if inner.width > 0 && list_h > 0 && inner.height > 2 {
+        Rect::new(inner.x, list_y, inner.width, list_h as u16)
+    } else {
+        Rect::default()
+    };
+    let focused_profile_idx = match state.focused_section() {
+        LaunchMenuSection::Profile(idx) => idx,
+        _ => state.selected_profile_idx,
+    };
+    let total = state.profiles.len();
+    let scroll_y = if list_h == 0 || total <= list_h {
+        0
+    } else {
+        let max_s = total - list_h;
+        if focused_profile_idx >= list_h {
+            (focused_profile_idx + 1 - list_h).min(max_s) as u16
+        } else {
+            0
+        }
+    };
+
+    Some(LaunchMenuGeometry {
+        popup_area,
+        inner,
+        mode_rect,
+        pane_rect,
+        header_y,
+        show_header,
+        desc_rows,
+        footer_rows,
+        list_rect,
+        scroll_y,
+    })
 }
 
 fn render_toggle_row(
@@ -450,9 +629,9 @@ pub fn render_launch_menu(
     state: &LaunchMenuState,
     theme: &ThemePalette,
 ) {
-    if area.width == 0 || area.height == 0 {
+    let Some(geom) = launch_menu_geometry(area, state) else {
         return;
-    }
+    };
 
     if theme.bg != Color::Reset {
         f.render_widget(
@@ -470,19 +649,7 @@ pub fn render_launch_menu(
         .map(str::trim)
         .filter(|d| !d.is_empty());
 
-    let popup_width = if area.width < 54 {
-        area.width.saturating_sub(2).max(area.width.min(42)).min(area.width)
-    } else {
-        area.width.saturating_sub(4).clamp(42, 82).min(area.width)
-    };
-    let desired_inner = 2 + 1 + state.profiles.len().max(1) + usize::from(active_desc.is_some()) + 2;
-    let popup_height = (desired_inner as u16 + 2)
-        .min(area.height.saturating_sub(2).max(8))
-        .min(area.height.max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
-
+    let popup_area = geom.popup_area;
     f.render_widget(Clear, popup_area);
     let block = rounded_block(theme, true).title(" Grein Launch ");
     let inner = block.inner(popup_area);
@@ -522,11 +689,7 @@ pub fn render_launch_menu(
         return;
     }
 
-    let spacer_top = u16::from(inner.height >= 9);
-    let show_header = inner.height >= 5;
-    let footer_rows = u16::from(inner.height >= 5);
-    let header_y = inner.y + 2 + spacer_top;
-    if show_header && header_y < inner.y + inner.height {
+    if geom.show_header && geom.header_y < geom.inner.y + geom.inner.height {
         let header = Line::from(Span::styled(
             " Profiles:",
             Style::default()
@@ -535,18 +698,11 @@ pub fn render_launch_menu(
         ));
         f.render_widget(
             Paragraph::new(header),
-            Rect::new(inner.x, header_y, inner.width, 1),
+            Rect::new(inner.x, geom.header_y, inner.width, 1),
         );
     }
 
-    let desc_rows = u16::from(active_desc.is_some() && inner.height >= 7);
-    let list_y = header_y + u16::from(show_header);
-    let bottom_reserved = footer_rows + desc_rows;
-    let list_h = (inner.y + inner.height)
-        .saturating_sub(list_y)
-        .saturating_sub(bottom_reserved) as usize;
-
-    if list_h > 0 {
+    if geom.list_rect.height > 0 {
         let profile_lines: Vec<Line<'static>> = state
             .profiles
             .iter()
@@ -561,27 +717,13 @@ pub fn render_launch_menu(
                 )
             })
             .collect();
-        let focused_profile_idx = match state.focused_section() {
-            LaunchMenuSection::Profile(idx) => idx,
-            _ => state.selected_profile_idx,
-        };
-        let scroll_y = if profile_lines.len() <= list_h {
-            0
-        } else {
-            let max_s = profile_lines.len() - list_h;
-            if focused_profile_idx >= list_h {
-                (focused_profile_idx + 1 - list_h).min(max_s) as u16
-            } else {
-                0
-            }
-        };
         f.render_widget(
-            Paragraph::new(profile_lines).scroll((scroll_y, 0)),
-            Rect::new(inner.x, list_y, inner.width, list_h as u16),
+            Paragraph::new(profile_lines).scroll((geom.scroll_y, 0)),
+            geom.list_rect,
         );
     }
 
-    if desc_rows == 1 {
+    if geom.desc_rows == 1 {
         if let Some(desc) = active_desc {
             let desc_line = Line::from(Span::styled(
                 format!("  {desc}"),
@@ -589,12 +731,17 @@ pub fn render_launch_menu(
             ));
             f.render_widget(
                 Paragraph::new(desc_line),
-                Rect::new(inner.x, inner.y + inner.height - 1 - footer_rows, inner.width, 1),
+                Rect::new(
+                    inner.x,
+                    inner.y + inner.height - 1 - geom.footer_rows,
+                    inner.width,
+                    1,
+                ),
             );
         }
     }
 
-    if footer_rows == 1 {
+    if geom.footer_rows == 1 {
         let footer = Line::from(Span::styled(
             " ↑/↓/j/k Navigate · ←/→/Space Select · Enter Launch · Esc/q Cancel",
             Style::default().fg(theme.muted),
@@ -624,7 +771,7 @@ pub fn run_launch_menu_with_tty_check(
         adapter,
         env,
         TerminalSessionOptions {
-            mouse_capture: false,
+            mouse_capture: true,
             ..TerminalSessionOptions::default()
         },
     )?;
@@ -638,9 +785,13 @@ pub fn run_launch_menu_with_tty_check(
         .theme
         .adapt_for_color_support(crate::theme::detect_terminal_truecolor());
     let mut state = LaunchMenuState::new(opts);
+    let mut last_area = Rect::default();
 
     let outcome = loop {
-        terminal.draw(|f| render_launch_menu(f, f.area(), &state, &theme))?;
+        terminal.draw(|f| {
+            last_area = f.area();
+            render_launch_menu(f, f.area(), &state, &theme);
+        })?;
         let decoded = match reader.read_next_outcome(Duration::from_millis(100))? {
             ReadNextOutcome::Event(ev) => ev,
             ReadNextOutcome::Timeout => continue,
@@ -648,6 +799,11 @@ pub fn run_launch_menu_with_tty_check(
         };
         match decoded.event {
             Event::Key(key) => match state.handle_key(key) {
+                LaunchMenuAction::Continue => {}
+                LaunchMenuAction::Confirm => break Some(state.selection()),
+                LaunchMenuAction::Cancel => break None,
+            },
+            Event::Mouse(mouse) => match state.handle_mouse(mouse, last_area) {
                 LaunchMenuAction::Continue => {}
                 LaunchMenuAction::Confirm => break Some(state.selection()),
                 LaunchMenuAction::Cancel => break None,

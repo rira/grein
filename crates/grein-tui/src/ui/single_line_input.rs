@@ -149,6 +149,15 @@ pub fn apply_edit_key_to(
                 SingleLineEditOutcome::Unhandled
             }
         }
+        (KeyCode::Char('k' | 'K'), true, false) => {
+            if pos < buf.len() {
+                buf.truncate(pos);
+                *cursor = pos;
+                SingleLineEditOutcome::TextChanged
+            } else {
+                SingleLineEditOutcome::Unhandled
+            }
+        }
         (KeyCode::Char('w' | 'W'), true, false) => {
             if pos > 0 {
                 let start = prev_word_boundary(buf, pos);
@@ -205,5 +214,9 @@ mod tests {
         assert_eq!(input.buffer, "héllo ");
         assert!(input.insert_single_line("rust\nlang"));
         assert_eq!(input.buffer, "héllo rustlang");
+        assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL), true), SingleLineEditOutcome::CursorMoved);
+        assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), true), SingleLineEditOutcome::CursorMoved);
+        assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL), true), SingleLineEditOutcome::TextChanged);
+        assert_eq!(input.buffer, "h");
     }
 }

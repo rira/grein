@@ -51,20 +51,31 @@ impl TranscriptViewport {
     }
 
     pub fn set_max_scroll(&mut self, max_scroll: usize) {
+        let was_at_bottom =
+            self.auto_scroll || (self.max_scroll > 0 && self.scroll_offset >= self.max_scroll);
         self.max_scroll = max_scroll;
-        if self.auto_scroll {
+        if was_at_bottom {
             self.scroll_offset = max_scroll;
         } else {
             self.scroll_offset = self.scroll_offset.min(max_scroll);
         }
+        if max_scroll > 0 && self.scroll_offset >= max_scroll {
+            self.auto_scroll = true;
+        }
     }
 
     pub fn scroll_up(&mut self, lines: usize) {
+        if lines == 0 {
+            return;
+        }
         self.scroll_offset = self.scroll_offset.saturating_sub(lines);
         self.auto_scroll = self.max_scroll == 0;
     }
 
     pub fn scroll_down(&mut self, lines: usize) {
+        if lines == 0 {
+            return;
+        }
         self.scroll_offset = self
             .scroll_offset
             .saturating_add(lines)

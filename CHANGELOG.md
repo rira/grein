@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.6] - 2026-12-11
+
+### Added
+- **Shell-Only Prompt History & Agent-Repo-Scoped `@` Fuzzy File Picker (`grein-cli`, `grein-tui`):**
+  - Gated `PromptHistoryProvider` strictly to interactive `WRITE · SHELL` and inline `!cmd` prompts so normal agent prose uses `EnglishDictionaryProvider`, transcript symbols, and `@` files instead of repeating old prompts.
+  - Scoped `ThreadService::list_workspace_files` via `GitRepository::discover` to the active agent's containing git repository or linked worktree root, refreshed `autocomplete_workspace_files` dynamically on thread/worktree/metadata switches, and added fuzzy `@` file matching across full repo-relative paths inserting `@repo/relative/path`.
+- **Auto-Generated OS-Aware Help & `:keybinds` (`grein-tui`):** Generated Help keybindings dynamically from `Keymap`/`BindableAction` with OS-aware `Opt+`/`Cmd+`/`Alt+` labels, aligned `help_max_scroll` to wrapped line geometry, and updated `:keybinds` (`/:keybinds [query]`) to open Help filtered to keybindings (keeping `:keybinds custom` status summary).
+
+### Changed
+- **Modal, Launch Menu & `SingleLineInput` Consistency (`grein-tui`):**
+  - Added unified mouse wheel scroll, item click-to-select/activate, and outside-click dismiss across all list modals (`Palette`, `ProfilePicker`, `AgentPicker`, `ConfigPicker`, `SessionPicker`, `QuickSwitcher`, `PinSlotPicker`, `Settings`, `Help`) and `--menu` (`launch_menu`), plus uniform `Ctrl+N`/`Ctrl+P` and `PgUp`/`PgDn` navigation (including `/:wt` autocomplete).
+  - Normalized Help filter, Settings color input, Worktree filter, Transcript search, and Rename prompt onto `SingleLineInput` with mid-buffer cursor movement and editing (`Left`/`Right`/`Home`/`End`/`Ctrl+A`/`E`/`W`/`U`/`K`), restored prior pane focus after `:rename`, removed `SessionPicker` `Ctrl+A` scope hijack (`Tab` toggles), stopped empty `Palette` `Backspace` and inactive `Help` `Enter` from closing modals, and harmonized `MANAGE` Grein vs Worktrees keys.
+- **Split Workspace, Shell & Completion Ergonomics (`grein-tui`):**
+  - Rendered `Stage` and `📌 #1`..`📌 #3` badges on split headers and `PinSlotPicker` cards, preserved bottom scroll anchor across Composer focus swaps and split resizes, and rendered the subagent strip in split mode for the focused pane.
+  - Moved inline completion chords off Emacs/terminal conflicts (`Tab` accept, `Ctrl+N`/`Ctrl+P` cycle, `Esc` dismiss — freeing `Ctrl+E`, `Ctrl+Y`, and `Shift+Tab`), added `/:<cmd>` guidance for single `/<known_command>`, added `! shell` Composer indicator and dynamic-keymap empty Composer/transcript onboarding hints, enabled Group Overview preview scrolling / `[Enter]` hints / Group zoom (`z`), forwarded live shell `Ctrl+C` directly to `SIGINT` (`Ctrl+Shift+C` copies selection), and added exited-shell scrolling + footer guidance.
+- **256-Color Perceptual Palette Adaptation & Chrome Polish (`grein-tui`):**
+  - Upgraded `rgb_to_xterm256` to perceptual redmean color distance with collision nudging ensuring distinct `selection_bg`, `status_bar_bg`, `panel_bg`, `text`, `muted`, and `inline_code` indices across all 16 presets and adapted Settings/ThemePicker swatches.
+  - Replaced error string-sniffing with typed `StatusNotice` metadata, preserved `mouse:off` warning on narrow terminals, updated selection copy hints (`Cmd+C` / `Right-click`), implemented priority telemetry and safe Unicode badge truncation, and scoped `SidebarMode::Dynamic` width strictly to the active sidebar view (`Grein` vs `Worktrees`).
+
 ## [0.13.5] - 2026-12-11
 
 ### Security

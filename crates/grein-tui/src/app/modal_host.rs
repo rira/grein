@@ -1,6 +1,14 @@
 use std::collections::VecDeque;
 
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
+
 use crate::engine_port::AgentConfigChoice;
+use crate::render::quick_switcher_modal::{
+    agent_picker_geometry, config_picker_geometry, help_modal_popup_area, palette_modal_geometry,
+    pin_slot_picker_geometry, profile_picker_geometry, quick_switcher_geometry,
+    session_picker_geometry, settings_modal_popup_area, ModalListGeometry,
+};
 use crate::split::PinSlotPickerModal;
 use crate::theme::ThemePickerModal;
 use crate::ui::SingleLineInput;
@@ -9,6 +17,7 @@ use super::permissions::PendingPermission;
 use super::profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
 use super::quick_switcher::QuickSwitcherModal;
 use super::session_picker::SessionPickerModal;
+use super::types::{App, OverlayModal as AppOverlayModal};
 use super::worktree_panel::PendingWorktreeDelete;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -450,5 +459,419 @@ impl ModalHost {
         if clear_overlay {
             self.active = None;
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListModalMouseAction {
+    Ignored,
+    Consumed,
+    Dismiss,
+    Select(usize),
+    Activate(usize),
+}
+
+fn eval_list_modal_mouse(
+    mouse: MouseEvent,
+    geom: Option<ModalListGeometry>,
+    selected_idx: usize,
+    item_count: usize,
+) -> ListModalMouseAction {
+    let pos = Position::new(mouse.column, mouse.row);
+    match mouse.kind {
+        MouseEventKind::ScrollUp => {
+            if item_count == 0 {
+                ListModalMouseAction::Consumed
+            } else {
+                ListModalMouseAction::Select(selected_idx.saturating_sub(1))
+            }
+        }
+        MouseEventKind::ScrollDown => {
+            if item_count == 0 {
+                ListModalMouseAction::Consumed
+            } else {
+                ListModalMouseAction::Select((selected_idx + 1).min(item_count - 1))
+            }
+        }
+        MouseEventKind::Down(MouseButton::Left) => {
+            let Some(geom) = geom else {
+                return ListModalMouseAction::Ignored;
+            };
+            if !geom.popup_area.contains(pos) {
+                return ListModalMouseAction::Dismiss;
+            }
+            if geom.list_area.contains(pos) {
+                let row = geom.scroll_offset + usize::from(pos.y - geom.list_area.y);
+                if row < geom.item_count {
+                    if row == selected_idx {
+                        return ListModalMouseAction::Activate(row);
+                    }
+                    return ListModalMouseAction::Select(row);
+                }
+            }
+            ListModalMouseAction::Consumed
+        }
+        _ => ListModalMouseAction::Ignored,
+    }
+}
+
+impl App {
+    pub(super) fn handle_active_modal_mouse(&mut self, mouse: MouseEvent) -> Option<bool> {
+        let top_modal = self.top_modal()?;
+        let area = self.interaction.last_frame_area;
+        let pos = Position::new(mouse.column, mouse.row);
+
+        let handled = match top_modal {
+            ActiveModal::Permission => match mouse.kind {
+                MouseEventKind::ScrollUp => {
+                    self.modals.permission_scroll_offset =
+                        self.modals.permission_scroll_offset.saturating_sub(3);
+                    true
+                }
+                MouseEventKind::ScrollDown => {
+                    self.modals.permission_scroll_offset = self
+                        .modals
+                        .permission_scroll_offset
+                        .saturating_add(3)
+                        .min(self.modals.permission_max_scroll);
+                    true
+                }
+                _ => false,
+            },
+            ActiveModal::ProfileEnterConfirm
+            | ActiveModal::WorktreeDelete
+            | ActiveModal::ThreadDelete
+            | ActiveModal::QuitConfirm => false,
+            ActiveModal::Settings => {
+                if let Some(handled) = self.handle_settings_modal_mouse(mouse) {
+                    handled
+                } else {
+                    match mouse.kind {
+                        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                            let is_up = matches!(mouse.kind, MouseEventKind::ScrollUp);
+                            self.step_settings_modal_selection(is_up);
+                            true
+                        }
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            if let Some(popup_area) = area.and_then(settings_modal_popup_area) {
+                                if !popup_area.contains(pos) {
+                                    self.close_settings_modal_reverting();
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        _ => false,
+                    }
+                }
+            }
+            ActiveModal::Help => match mouse.kind {
+                MouseEventKind::ScrollUp => {
+                    if let Some(help) = self.modals.help_mut() {
+                        help.scroll_offset = help.scroll_offset.saturating_sub(3);
+                    }
+                    true
+                }
+                MouseEventKind::ScrollDown => {
+                    if let Some(help) = self.modals.help_mut() {
+                        help.scroll_offset =
+                            help.scroll_offset.saturating_add(3).min(help.max_scroll);
+                    }
+                    true
+                }
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(popup_area) = area.and_then(|a| help_modal_popup_area(a, self)) {
+                        if !popup_area.contains(pos) {
+                            self.modals.active = None;
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            },
+            ActiveModal::PinSlotPicker => {
+                let geom = area.and_then(|a| {
+                    self.modals
+                        .pin_slot_picker()
+                        .and_then(|m| pin_slot_picker_geometry(a, m))
+                });
+                match mouse.kind {
+                    MouseEventKind::ScrollUp => {
+                        if let Some(modal) = self.modals.pin_slot_picker_mut() {
+                            modal.cycle_prev();
+                        }
+                        true
+                    }
+                    MouseEventKind::ScrollDown => {
+                        if let Some(modal) = self.modals.pin_slot_picker_mut() {
+                            modal.cycle_next();
+                        }
+                        true
+                    }
+                    MouseEventKind::Down(MouseButton::Left) => {
+                        let Some(geom) = geom else {
+                            return Some(false);
+                        };
+                        if !geom.popup_area.contains(pos) {
+                            self.modals.active = None;
+                            self.interaction.status_notice = Some("Pin cancelled".to_string());
+                            return Some(true);
+                        }
+                        if let Some(card_idx) =
+                            geom.card_rects.iter().position(|r| r.contains(pos))
+                        {
+                            let already_selected = self
+                                .modals
+                                .pin_slot_picker()
+                                .is_some_and(|m| m.selected_index == card_idx);
+                            if already_selected {
+                                if let Some(AppOverlayModal::PinSlotPicker(modal)) =
+                                    self.modals.active.take()
+                                {
+                                    if let Some(opt) = modal.options.get(card_idx) {
+                                        self.apply_pin_slot_option(
+                                            &modal.target_thread_id,
+                                            &modal.target_title,
+                                            opt,
+                                        );
+                                    }
+                                }
+                            } else if let Some(modal) = self.modals.pin_slot_picker_mut() {
+                                modal.selected_index = card_idx;
+                            }
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            ActiveModal::Palette => {
+                let geom = area.and_then(|a| palette_modal_geometry(a, self)).map(|(g, _)| g);
+                let entries_len = self
+                    .palette_arg_candidates()
+                    .map_or_else(|| self.palette_entries().len(), |(_, _, _, c)| c.len());
+                let selected_idx = self
+                    .modals
+                    .palette()
+                    .map_or(0, |p| p.match_idx.min(entries_len.saturating_sub(1)));
+                match eval_list_modal_mouse(mouse, geom, selected_idx, entries_len) {
+                    ListModalMouseAction::Ignored => false,
+                    ListModalMouseAction::Consumed => true,
+                    ListModalMouseAction::Dismiss => {
+                        self.modals.active = None;
+                        true
+                    }
+                    ListModalMouseAction::Select(idx) => {
+                        if let Some(p) = self.modals.palette_mut() {
+                            p.match_idx = idx;
+                        }
+                        true
+                    }
+                    ListModalMouseAction::Activate(idx) => {
+                        if let Some(p) = self.modals.palette_mut() {
+                            p.match_idx = idx;
+                        }
+                        self.confirm_palette_selection(true);
+                        true
+                    }
+                }
+            }
+            ActiveModal::ProfilePicker => {
+                let geom = area.and_then(|a| {
+                    self.modals
+                        .profile_picker()
+                        .and_then(|p| profile_picker_geometry(a, p))
+                });
+                let (selected_idx, count) = self
+                    .modals
+                    .profile_picker()
+                    .map_or((0, 0), |p| (p.selected_idx, p.profiles.len()));
+                match eval_list_modal_mouse(mouse, geom, selected_idx, count) {
+                    ListModalMouseAction::Ignored => false,
+                    ListModalMouseAction::Consumed => true,
+                    ListModalMouseAction::Dismiss => {
+                        self.modals.active = None;
+                        true
+                    }
+                    ListModalMouseAction::Select(idx) => {
+                        if let Some(p) = self.modals.profile_picker_mut() {
+                            p.selected_idx = idx;
+                        }
+                        true
+                    }
+                    ListModalMouseAction::Activate(idx) => {
+                        if let Some(p) = self.modals.profile_picker_mut() {
+                            p.selected_idx = idx;
+                        }
+                        self.confirm_profile_picker_selection();
+                        true
+                    }
+                }
+            }
+            ActiveModal::AgentPicker => {
+                let geom = area.and_then(|a| {
+                    self.modals
+                        .agent_picker()
+                        .and_then(|p| agent_picker_geometry(a, p, self))
+                });
+                let count = self.ui_prefs.agent_providers.len();
+                let selected_idx = self
+                    .modals
+                    .agent_picker()
+                    .map_or(0, |p| p.selected_idx.min(count.saturating_sub(1)));
+                match eval_list_modal_mouse(mouse, geom, selected_idx, count) {
+                    ListModalMouseAction::Ignored => false,
+                    ListModalMouseAction::Consumed => true,
+                    ListModalMouseAction::Dismiss => {
+                        self.modals.active = None;
+                        true
+                    }
+                    ListModalMouseAction::Select(idx) => {
+                        if let Some(p) = self.modals.agent_picker_mut() {
+                            p.selected_idx = idx;
+                        }
+                        true
+                    }
+                    ListModalMouseAction::Activate(idx) => {
+                        if let Some(p) = self.modals.agent_picker_mut() {
+                            p.selected_idx = idx;
+                        }
+                        self.confirm_agent_picker_selection();
+                        true
+                    }
+                }
+            }
+            ActiveModal::ConfigPicker => {
+                let geom_and_scope = area.and_then(|a| {
+                    self.modals
+                        .config_picker()
+                        .and_then(|p| config_picker_geometry(a, p))
+                });
+                let (geom, scope_rect) = match geom_and_scope {
+                    Some((g, s)) => (Some(g), Some(s)),
+                    None => (None, None),
+                };
+                if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    && scope_rect.is_some_and(|r| r.contains(pos))
+                {
+                    if let Some(p) = self.modals.config_picker_mut() {
+                        p.set_default = !p.set_default;
+                    }
+                    return Some(true);
+                }
+                let (selected_idx, count) = self
+                    .modals
+                    .config_picker()
+                    .map_or((0, 0), |p| (p.selected_index, p.options.len()));
+                match eval_list_modal_mouse(mouse, geom, selected_idx, count) {
+                    ListModalMouseAction::Ignored => false,
+                    ListModalMouseAction::Consumed => true,
+                    ListModalMouseAction::Dismiss => {
+                        self.modals.active = None;
+                        true
+                    }
+                    ListModalMouseAction::Select(idx) => {
+                        if let Some(p) = self.modals.config_picker_mut() {
+                            p.selected_index = idx;
+                        }
+                        true
+                    }
+                    ListModalMouseAction::Activate(idx) => {
+                        if let Some(p) = self.modals.config_picker_mut() {
+                            p.selected_index = idx;
+                        }
+                        self.confirm_config_picker_selection();
+                        true
+                    }
+                }
+            }
+            ActiveModal::SessionPicker => {
+                let geom_and_scope = area.and_then(|a| {
+                    self.modals
+                        .session_picker()
+                        .and_then(|m| session_picker_geometry(a, m))
+                });
+                let (geom, scope_rect) = match geom_and_scope {
+                    Some((g, s)) => (Some(g), Some(s)),
+                    None => (None, None),
+                };
+                if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    && scope_rect.is_some_and(|r| r.contains(pos))
+                {
+                    if let Some(m) = self.modals.session_picker_mut() {
+                        m.only_this_dir = !m.only_this_dir;
+                        m.selected_idx = 0;
+                        m.scroll_offset = 0;
+                        m.clamp_selection();
+                    }
+                    return Some(true);
+                }
+                let (selected_idx, count) = self.modals.session_picker().map_or((0, 0), |m| {
+                    if m.loading || m.error.is_some() || !m.supported {
+                        (0, 0)
+                    } else {
+                        (m.selected_idx, m.filtered_sessions().len())
+                    }
+                });
+                match eval_list_modal_mouse(mouse, geom, selected_idx, count) {
+                    ListModalMouseAction::Ignored => false,
+                    ListModalMouseAction::Consumed => true,
+                    ListModalMouseAction::Dismiss => {
+                        self.modals.active = None;
+                        true
+                    }
+                    ListModalMouseAction::Select(idx) => {
+                        if let Some(m) = self.modals.session_picker_mut() {
+                            m.selected_idx = idx;
+                        }
+                        true
+                    }
+                    ListModalMouseAction::Activate(idx) => {
+                        if let Some(m) = self.modals.session_picker_mut() {
+                            m.selected_idx = idx;
+                        }
+                        self.confirm_session_picker_selection();
+                        true
+                    }
+                }
+            }
+            ActiveModal::QuickSwitcher => {
+                let geom = area.and_then(|a| {
+                    self.modals
+                        .quick_switcher()
+                        .and_then(|m| quick_switcher_geometry(a, m))
+                });
+                let (selected_idx, count) = self
+                    .modals
+                    .quick_switcher()
+                    .map_or((0, 0), |m| (m.selected_idx, m.filtered_matches().len()));
+                match eval_list_modal_mouse(mouse, geom, selected_idx, count) {
+                    ListModalMouseAction::Ignored => false,
+                    ListModalMouseAction::Consumed => true,
+                    ListModalMouseAction::Dismiss => {
+                        self.modals.active = None;
+                        true
+                    }
+                    ListModalMouseAction::Select(idx) => {
+                        if let Some(m) = self.modals.quick_switcher_mut() {
+                            m.selected_idx = idx;
+                        }
+                        true
+                    }
+                    ListModalMouseAction::Activate(idx) => {
+                        if let Some(m) = self.modals.quick_switcher_mut() {
+                            m.selected_idx = idx;
+                        }
+                        self.confirm_quick_switcher_selection(false);
+                        true
+                    }
+                }
+            }
+        };
+        let _ = Rect::default();
+        Some(handled)
     }
 }

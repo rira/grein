@@ -116,14 +116,14 @@ fn test_active_selection_status_hint_presets_clearing_and_error_precedence() {
     app.interaction.pane_selection = make_sel();
     let std_line = render_bar(&app);
     assert!(
-        std_line.contains("Selection active · Ctrl+Shift+C / Ctrl+C copy · Esc clear"),
+        std_line.contains("Selection active · Ctrl+Shift+C / Right-click copy · Esc clear"),
         "{std_line}"
     );
 
     app.ui_prefs.keymap.preset = KeymapPreset::MacOs;
     let mac_line = render_bar(&app);
     assert!(
-        mac_line.contains("Selection active · Ctrl+C copy · Esc clear"),
+        mac_line.contains("Selection active · Cmd+C / Right-click copy · Esc clear"),
         "{mac_line}"
     );
     assert!(!mac_line.contains("Ctrl+Shift+C"), "{mac_line}");
@@ -187,6 +187,7 @@ fn cjk_and_emoji_widths_fit_slash_popup_session_picker_settings_and_sidebar_layo
     let mut picker = ThemePickerModal::new(ThemePreset::TokyoNight, Default::default());
     picker.active_tab = SettingsModalTab::Colors;
     picker.color_input = Some("日本".to_string());
+    app.interaction.settings_color_cursor = "日本".len();
     app.modals.active = Some(OverlayModal::Settings(picker));
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal
@@ -244,4 +245,209 @@ fn cjk_and_emoji_widths_fit_slash_popup_session_picker_settings_and_sidebar_layo
         cjk_w > ascii_w + 10,
         "CJK sidebar width ({cjk_w}) should be significantly wider than equal-char ASCII ({ascii_w})"
     );
+}
+
+#[test]
+fn mid_buffer_cursors_render_at_cursor_offsets_for_help_settings_search_and_worktree_filter() {
+    use crate::theme::{SettingsModalTab, ThemePickerModal, ThemePreset};
+    use ratatui::backend::{Backend, TestBackend};
+    use ratatui::Terminal;
+
+    let theme = ThemePalette::default();
+
+    // 1. Help modal filter renders block cursor at mid-buffer cursor offset
+    let mut help_app = AppState::default();
+    let mut help = crate::app::HelpModalState {
+        filter_active: true,
+        ..Default::default()
+    };
+    help.filter_input.buffer = "abc".to_string();
+    help.filter_input.cursor = 1;
+    help_app.modals.active = Some(OverlayModal::Help(help));
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| {
+        super::help_modal::render_help_modal(f, Rect::new(0, 0, 100, 30), &help_app, &theme);
+    })
+    .unwrap();
+    let buf = term.backend().buffer();
+    let has_mid_cursor = (0..30u16).any(|y| {
+        let row: String = (0..100u16).map(|x| buf[(x, y)].symbol()).collect();
+        row.contains("Filter: a█bc")
+    });
+    assert!(has_mid_cursor, "expected mid-buffer 'Filter: a█bc' cursor in Help modal");
+
+    // 2. Settings color input places terminal cursor at settings_color_cursor
+    let mut settings_app = AppState::default();
+    let mut picker = ThemePickerModal::new(ThemePreset::TokyoNight, Default::default());
+    picker.active_tab = SettingsModalTab::Colors;
+    picker.color_input = Some("#112233".to_string());
+    settings_app.interaction.settings_color_cursor = 2;
+    settings_app.modals.active = Some(OverlayModal::Settings(picker));
+    let mut s_term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    s_term
+        .draw(|f| {
+            super::settings_modal::render_settings_modal(
+                f,
+                Rect::new(0, 0, 80, 24),
+                settings_app.modals.settings().unwrap(),
+                &settings_app,
+                &theme,
+            );
+        })
+        .unwrap();
+    let s_pos = s_term.backend_mut().get_cursor_position().unwrap();
+    let s_buf = s_term.backend().buffer();
+    let s_start = (0..80u16)
+        .find(|&x| s_buf[(x, s_pos.y)].symbol() == "#")
+        .unwrap();
+    assert_eq!(s_pos.x, s_start + 2);
+
+    // 3. Worktree filter places terminal cursor at worktree_filter_cursor
+    let mut wt_app = AppState::default();
+    wt_app.set_focus(crate::app::FocusedPane::Tree);
+    wt_app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+    wt_app.worktree_panel.worktree_filter_active = true;
+    wt_app.worktree_panel.worktree_filter_query = "main".to_string();
+    wt_app.worktree_panel.worktree_filter_cursor = 1;
+    let mut wt_term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    wt_term
+        .draw(|f| {
+            let result = super::sidebar_worktrees::render_worktrees_view(
+                f,
+                Rect::new(0, 0, 32, 20),
+                &wt_app,
+                true,
+                None,
+                &theme,
+            );
+            if let Some(pos) = result.cursor_pos {
+                f.set_cursor_position(pos);
+            }
+        })
+        .unwrap();
+    let wt_pos = wt_term.backend_mut().get_cursor_position().unwrap();
+    let wt_buf = wt_term.backend().buffer();
+    let slash_x = (0..32u16)
+        .find(|&x| wt_buf[(x, wt_pos.y)].symbol() == "/")
+        .unwrap();
+    assert_eq!(wt_pos.x, slash_x + 2);
+
+    // 4. Transcript search places terminal cursor at transcript_search.cursor
+    let mut search_app = AppState::default();
+    search_app.interaction.transcript_search.editing = true;
+    search_app.interaction.transcript_search.query = "findme".to_string();
+    search_app.interaction.transcript_search.cursor = 2;
+    let mut ch_term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    ch_term
+        .draw(|f| {
+            if let Some(pos) = super::chrome::render_status_bar_with_theme(
+                f,
+                Rect::new(0, 0, 100, 1),
+                &search_app,
+                0,
+                &search_app.interaction.transcript_search,
+                &theme,
+            ) {
+                f.set_cursor_position(pos);
+            }
+        })
+        .unwrap();
+    let ch_pos = ch_term.backend_mut().get_cursor_position().unwrap();
+    let ch_buf = ch_term.backend().buffer();
+    let query_slash_x = (0..100u16)
+        .find(|&x| {
+            ch_buf[(x, 0)].symbol() == "/"
+                && x + 1 < 100
+                && ch_buf[(x + 1, 0)].symbol() == "f"
+        })
+        .unwrap();
+    assert_eq!(ch_pos.x, query_slash_x + 3);
+}
+
+#[test]
+fn help_modal_popup_area_matches_rendered_narrow_popup_and_click_outside_dismisses() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    let find_rendered_popup_rect = |buf: &ratatui::buffer::Buffer| -> Rect {
+        for y in 0..buf.area.height {
+            let row_str: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+            if let Some(title_byte) = row_str.find("Keybindings & Commands") {
+                let title_col = row_str[..title_byte].chars().count() as u16;
+                let x0 = (0..=title_col)
+                    .rfind(|&x| buf[(x, y)].symbol() == "╭")
+                    .expect("expected ╭ on help modal title row");
+                let x1 = ((title_col + 1)..buf.area.width)
+                    .find(|&x| buf[(x, y)].symbol() == "╮")
+                    .expect("expected ╮ on help modal title row");
+                let y1 = ((y + 1)..buf.area.height)
+                    .find(|&yy| buf[(x0, yy)].symbol() == "╰")
+                    .expect("expected ╰ at help modal bottom-left");
+                return Rect::new(x0, y, x1 - x0 + 1, y1 - y + 1);
+            }
+        }
+        panic!("expected 'Keybindings & Commands' header in rendered buffer");
+    };
+
+    // Narrow width (< 68) triggers compact key_col_w and wrapping; filtered query gives < full height
+    for (width, height, query) in [(48u16, 36u16, "split"), (54u16, 30u16, "")] {
+        let mut app = AppState::default();
+        let mut help = crate::app::HelpModalState::default();
+        help.filter_input.buffer = query.to_string();
+        help.filter_input.cursor = query.len();
+        app.modals.active = Some(OverlayModal::Help(help));
+
+        let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+        term.draw(|f| super::render_app_mut(f, &mut app)).unwrap();
+        let rendered_rect = find_rendered_popup_rect(term.backend().buffer());
+        let expected_rect =
+            super::quick_switcher_modal::help_modal_popup_area(Rect::new(0, 0, width, height), &app)
+                .expect("help_modal_popup_area");
+        assert_eq!(
+            expected_rect, rendered_rect,
+            "narrow width ({width}x{height}, query={query:?}) help_modal_popup_area mismatch"
+        );
+
+        if rendered_rect.y > 0 {
+            // Click just inside top border keeps modal open
+            app.handle_mouse_event(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: rendered_rect.x + 1,
+                row: rendered_rect.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+            assert!(app.is_help_active());
+
+            // Click just above top border dismisses modal
+            app.handle_mouse_event(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: rendered_rect.x + 1,
+                row: rendered_rect.y - 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+            assert!(
+                !app.is_help_active(),
+                "click outside narrow help modal above top border must dismiss"
+            );
+        } else if rendered_rect.x > 0 {
+            app.handle_mouse_event(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: rendered_rect.x,
+                row: rendered_rect.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+            assert!(app.is_help_active());
+            app.handle_mouse_event(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: rendered_rect.x - 1,
+                row: rendered_rect.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+            assert!(
+                !app.is_help_active(),
+                "click outside narrow help modal left of border must dismiss"
+            );
+        }
+    }
 }

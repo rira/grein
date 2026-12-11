@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::editing::{is_altgr_char, is_paste_key, prev_word_boundary};
+use super::editing::is_paste_key;
 use super::types::{ActiveModal, App, AppAction, UrgentModal};
 
 impl App {
@@ -89,12 +89,57 @@ impl App {
             ActiveModal::ConfigPicker => self.handle_key_config_picker(key),
             ActiveModal::SessionPicker => self.handle_key_session_picker(key),
             ActiveModal::QuickSwitcher => self.handle_key_quick_switcher(key),
-            ActiveModal::PinSlotPicker => self.handle_key_pin_slot_picker(key),
+            ActiveModal::PinSlotPicker => self.handle_key_pin_slot_picker_with_nav(key, ctrl, alt, shift),
             ActiveModal::Help => self.handle_key_help_modal(key, ctrl, alt, shift),
         }
 
         self.sync_focus_out();
         true
+    }
+
+    fn handle_key_pin_slot_picker_with_nav(
+        &mut self,
+        key: KeyEvent,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+    ) {
+        match (key.code, ctrl, alt, shift) {
+            (KeyCode::Char('n' | 'N'), true, false, _) => {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
+                    modal.cycle_next();
+                }
+            }
+            (KeyCode::Char('p' | 'P'), true, false, _) => {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
+                    modal.cycle_prev();
+                }
+            }
+            (KeyCode::PageDown, false, false, false) => {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
+                    if !modal.options.is_empty() {
+                        modal.selected_index =
+                            (modal.selected_index + 4).min(modal.options.len() - 1);
+                    }
+                }
+            }
+            (KeyCode::PageUp, false, false, false) => {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
+                    modal.selected_index = modal.selected_index.saturating_sub(4);
+                }
+            }
+            (KeyCode::Home, false, false, false) => {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
+                    modal.selected_index = 0;
+                }
+            }
+            (KeyCode::End, false, false, false) => {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
+                    modal.selected_index = modal.options.len().saturating_sub(1);
+                }
+            }
+            _ => self.handle_key_pin_slot_picker(key),
+        }
     }
 
     fn handle_key_help_modal(&mut self, key: KeyEvent, ctrl: bool, alt: bool, shift: bool) {
@@ -127,32 +172,6 @@ impl App {
                         help.filter_active = false;
                     }
                 }
-                (KeyCode::Backspace, false, false) => {
-                    if let Some(help) = self.modals.help_mut() {
-                        help.filter_input.buffer.pop();
-                        help.filter_input.cursor = help.filter_input.buffer.len();
-                        help.scroll_offset = 0;
-                    }
-                }
-                (KeyCode::Char('u' | 'U'), true, false) => {
-                    if let Some(help) = self.modals.help_mut() {
-                        help.filter_input.clear();
-                        help.scroll_offset = 0;
-                    }
-                }
-                (KeyCode::Char('w' | 'W'), true, false) => {
-                    if let Some(help) = self.modals.help_mut() {
-                        let trimmed_len = help.filter_input.buffer.trim_end().len();
-                        help.filter_input.buffer.truncate(trimmed_len);
-                        let start = prev_word_boundary(
-                            &help.filter_input.buffer,
-                            help.filter_input.buffer.len(),
-                        );
-                        help.filter_input.buffer.truncate(start);
-                        help.filter_input.cursor = start;
-                        help.scroll_offset = 0;
-                    }
-                }
                 (KeyCode::Up, false, false) | (KeyCode::Char('p' | 'P'), true, false)
                     if !shift || key.code != KeyCode::Up =>
                 {
@@ -177,33 +196,24 @@ impl App {
                         help.scroll_offset = clamp_help(help.scroll_offset.saturating_add(10));
                     }
                 }
-                (KeyCode::Home, false, false) => {
-                    if let Some(help) = self.modals.help_mut() {
-                        help.scroll_offset = 0;
-                    }
-                }
-                (KeyCode::End, false, false) => {
-                    if let Some(help) = self.modals.help_mut() {
-                        help.scroll_offset = max_scroll;
-                    }
-                }
                 _ if is_paste_key(key) => {
                     self.paste_from_clipboard();
                 }
-                (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
+                _ => {
                     if let Some(help) = self.modals.help_mut() {
-                        help.filter_input.buffer.push(c);
-                        help.filter_input.cursor = help.filter_input.buffer.len();
-                        help.scroll_offset = 0;
+                        let outcome = help.filter_input.apply_key(key, true);
+                        if outcome.text_changed() {
+                            help.scroll_offset = 0;
+                        }
                     }
                 }
-                _ => {}
             }
         } else {
             match (key.code, shift) {
                 (KeyCode::Char('/'), _) if no_ctrl_alt => {
                     if let Some(help) = self.modals.help_mut() {
                         help.filter_active = true;
+                        help.filter_input.cursor = help.filter_input.buffer.len();
                     }
                 }
                 (KeyCode::Esc, _) if no_ctrl_alt => {
@@ -220,7 +230,7 @@ impl App {
                         self.modals.active = None;
                     }
                 }
-                (KeyCode::Enter | KeyCode::Char('q' | 'Q' | '?'), _) if no_ctrl_alt => {
+                (KeyCode::Char('q' | 'Q' | '?'), _) if no_ctrl_alt => {
                     self.modals.active = None;
                 }
                 (KeyCode::Char('c' | 'C'), _) if ctrl && !alt => {

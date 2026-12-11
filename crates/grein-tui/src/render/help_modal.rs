@@ -1,5 +1,5 @@
 use crate::app::AppState;
-use crate::keymap::{BindableAction, KeyChord, Keymap};
+use crate::keymap::{BindableAction, KeyChord, Keymap, KeymapPreset};
 use crate::theme::ThemePalette;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -55,11 +55,31 @@ pub(super) fn highlight_spans(
     spans
 }
 
+pub(super) fn format_chord_os_aware(chord: &KeyChord, preset: KeymapPreset) -> String {
+    let raw = chord.display_label();
+    match preset {
+        KeymapPreset::MacOs => raw.replace("Alt+", "Opt+").replace("Super+", "Cmd+"),
+        KeymapPreset::Standard => raw,
+    }
+}
+
+pub(super) fn format_action_os_aware(km: &Keymap, action: BindableAction) -> String {
+    let chords = km.chords_for(action);
+    if chords.is_empty() {
+        return "unbound".to_string();
+    }
+    chords
+        .iter()
+        .map(|c| format_chord_os_aware(c, km.preset))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
 fn join_bound_chords(km: &Keymap, actions: &[BindableAction], sep: &str) -> Option<String> {
     let parts: Vec<String> = actions
         .iter()
         .filter(|&&a| !km.chords_for(a).is_empty())
-        .map(|&a| km.display_for(a))
+        .map(|&a| format_action_os_aware(km, a))
         .collect();
     (!parts.is_empty()).then(|| parts.join(sep))
 }
@@ -105,7 +125,7 @@ fn format_split_focus_keys(km: &Keymap) -> String {
 fn format_completion_keys(km: &Keymap) -> String {
     let compact = |a: BindableAction| -> Option<String> {
         (!km.chords_for(a).is_empty()).then(|| {
-            km.display_for(a)
+            format_action_os_aware(km, a)
                 .replace("Ctrl+", "C-")
                 .replace("Shift+Tab", "S-Tab")
                 .replace(", ", "/")
@@ -128,29 +148,55 @@ fn format_completion_keys(km: &Keymap) -> String {
     }
 }
 
+const GROUPED_WRITE_ACTIONS: &[BindableAction] = &[
+    BindableAction::EnterManageMode,
+    BindableAction::ToggleZoom,
+    BindableAction::CommandPalette,
+    BindableAction::QuickSwitch,
+    BindableAction::ScrollUp,
+    BindableAction::ScrollDown,
+    BindableAction::PrevSibling,
+    BindableAction::NextSibling,
+    BindableAction::TreeUp,
+    BindableAction::TreeDown,
+    BindableAction::TreeParent,
+    BindableAction::TreeChild,
+    BindableAction::ToggleCards,
+    BindableAction::AcceptCompletion,
+    BindableAction::NextCompletion,
+    BindableAction::PrevCompletion,
+    BindableAction::DismissCompletion,
+    BindableAction::FocusPaneLeft,
+    BindableAction::FocusPaneRight,
+    BindableAction::FocusPaneUp,
+    BindableAction::FocusPaneDown,
+    BindableAction::FocusNextPane,
+    BindableAction::FocusPrevPane,
+];
+
 pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
     let km = &state.ui_prefs.keymap;
-    let enter_manage = km.display_for(BindableAction::EnterManageMode);
+    let enter_manage = format_action_os_aware(km, BindableAction::EnterManageMode);
     let manage_first = km
         .chords_for(BindableAction::EnterManageMode)
         .first()
-        .map(KeyChord::display_label)
+        .map(|c| format_chord_os_aware(c, km.preset))
         .unwrap_or_else(|| "Ctrl+G".to_string());
     let quick_switch_key = if km.chords_for(BindableAction::QuickSwitch).is_empty() {
         ":switch".to_string()
     } else {
-        km.display_for(BindableAction::QuickSwitch)
+        format_action_os_aware(km, BindableAction::QuickSwitch)
     };
     let palette_key = if km.chords_for(BindableAction::CommandPalette).is_empty() {
         format!("{manage_first} :")
     } else {
-        km.display_for(BindableAction::CommandPalette)
+        format_action_os_aware(km, BindableAction::CommandPalette)
     };
     let palette_desc = format!("Command palette ({manage_first} :)");
     let zoom_key = if km.chords_for(BindableAction::ToggleZoom).is_empty() {
         format!("{manage_first} z")
     } else {
-        km.display_for(BindableAction::ToggleZoom)
+        format_action_os_aware(km, BindableAction::ToggleZoom)
     };
     let scroll_pair = join_bound_chords(
         km,
@@ -179,12 +225,22 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         (None, Some(t)) => t,
         (None, None) => format!("{manage_first} Ctrl+P/N, [/]"),
     };
-    let toggle_cards_key = km.display_for(BindableAction::ToggleCards);
+    let toggle_cards_key = format_action_os_aware(km, BindableAction::ToggleCards);
     let split_focus_key = format_split_focus_keys(km);
     let ac_label = format_completion_keys(km);
     let manage_scroll_desc = match scroll_slash {
         Some(ref s) => format!("Full/half-page preview; {s}"),
         None => "Full/half-page preview scroll".to_string(),
+    };
+    let (copy_keys, copy_desc) = match km.preset {
+        KeymapPreset::MacOs => (
+            "Cmd+C, Ctrl+Shift+C, Fn+drag".to_string(),
+            "Copy sel (right-click, Ctrl+C, :mouse off)".to_string(),
+        ),
+        KeymapPreset::Standard => (
+            "Ctrl+Shift+C/Ctrl+C, Fn+drag".to_string(),
+            "Copy sel (right-click, Cmd+C :mouse off/drag)".to_string(),
+        ),
     };
 
     const WRITE_SEC: &str = "── WRITE Mode (Terminal & Composer) ──";
@@ -192,126 +248,140 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
     const WT_SEC: &str = "── Worktrees View ──";
     const CMD_SEC: &str = "── Palette & Slash Commands ──";
 
-    vec![
+    let mut entries = vec![
         HelpEntry {
             section: WRITE_SEC,
             keys: enter_manage,
             description: "Toggle WRITE <-> MANAGE (sidebar)".to_string(),
-            keywords: "hide show sidebar tree focus write manage switch",
+            keywords: "keybind hide show sidebar tree focus write manage switch",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: zoom_key,
             description: "Toggle sidebar zoom (full width)".to_string(),
-            keywords: "hide show sidebar zoom fullscreen collapse pane",
+            keywords: "keybind hide show sidebar zoom fullscreen collapse pane",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: palette_key,
             description: palette_desc,
-            keywords: "command palette actions commands ctrl+shift+p alt+p",
+            keywords: "keybind command palette actions commands ctrl+shift+p alt+p opt+p",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: quick_switch_key,
             description: "Quick-switcher (:switch, Tab pin)".to_string(),
-            keywords: "quick switcher fuzzy switch jump thread shell ctrl+shift+o alt+o tab pin",
+            keywords: "keybind quick switcher fuzzy switch jump thread shell ctrl+shift+o alt+o opt+o tab pin",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: scroll_label,
             description: scroll_desc,
-            keywords: "scroll viewport page pgup pgdn root",
+            keywords: "keybind scroll viewport page pgup pgdn root",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: sib_label,
             description: "Prev/next sibling; tree parent/child".to_string(),
-            keywords: "sibling prev next cycle thread switch tree parent child up down left right shift",
+            keywords: "keybind sibling prev next cycle thread switch tree parent child up down left right shift",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: "Shift+Enter / Ctrl+J, Ctrl+C".to_string(),
             description: "Newline (Enter send) / cancel / clear".to_string(),
-            keywords: "newline enter send cancel clear turn composer",
+            keywords: "keybind newline enter send cancel clear turn composer",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: "Ctrl+A/E/B/F/W/U/K/Y, Ctrl+V".to_string(),
             description: "Readline edit; ↑/↓ lines; paste text/image".to_string(),
-            keywords: "readline cursor kill yank move line paste image ctrl+v",
+            keywords: "keybind readline cursor kill yank move line paste image ctrl+v",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: toggle_cards_key,
             description: "Expand/collapse tool calls & cards".to_string(),
-            keywords: "ctrl+o toggle cards tool call shell expand collapse",
+            keywords: "keybind ctrl+o toggle cards tool call shell expand collapse",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: ac_label,
             description: "Autocomplete (@file): accept/cycle/dismiss".to_string(),
-            keywords: "autocomplete ghost @ file branch tab shift+tab ctrl+y ctrl+n ctrl+p ctrl+e completion word vim",
+            keywords: "keybind autocomplete ghost @ file branch tab shift+tab ctrl+y ctrl+n ctrl+p ctrl+e esc completion word vim",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: split_focus_key,
             description: "Directional split pane focus (w cycles)".to_string(),
-            keywords: "split pane focus directional ctrl+shift arrows up down left right navigate cycle",
+            keywords: "keybind split pane focus directional ctrl+shift arrows up down left right navigate cycle",
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: "Ctrl+Shift+C/Ctrl+C, Fn+drag".to_string(),
-            description: "Copy sel (right-click, Cmd+C :mouse off/drag)".to_string(),
-            keywords: "copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c fn+drag :mouse off",
+            keys: copy_keys,
+            description: copy_desc,
+            keywords: "keybind copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c fn+drag :mouse off",
         },
+    ];
+
+    for &action in BindableAction::all() {
+        if !GROUPED_WRITE_ACTIONS.contains(&action) && !km.chords_for(action).is_empty() {
+            entries.push(HelpEntry {
+                section: WRITE_SEC,
+                keys: format_action_os_aware(km, action),
+                description: action.description().to_string(),
+                keywords: "keybind custom bind action",
+            });
+        }
+    }
+
+    entries.extend([
         HelpEntry {
             section: MANAGE_SEC,
             keys: "Tab, gg / G, 1..9".to_string(),
             description: "Grein<->Worktrees; top/bot; root 1..9".to_string(),
-            keywords: "tab switch grein worktrees sidebar view top bottom jump root",
+            keywords: "keybind tab switch grein worktrees sidebar view top bottom jump root",
         },
         HelpEntry {
             section: MANAGE_SEC,
             keys: "j/k/↑/↓, →/l, ↵".to_string(),
             description: "Move / unfold or child / enter WRITE".to_string(),
-            keywords: "move navigate down up child enter write",
+            keywords: "keybind move navigate down up child enter write",
         },
         HelpEntry {
             section: MANAGE_SEC,
             keys: "h/←/Space, H/L, J/K, [/]".to_string(),
             description: "Fold / expand all / root / sibling".to_string(),
-            keywords: "fold collapse expand root sibling switch",
+            keywords: "keybind fold collapse expand root sibling switch",
         },
         HelpEntry {
             section: MANAGE_SEC,
             keys: "Ctrl+F/B, Ctrl+U/D, PgUp/Dn".to_string(),
             description: manage_scroll_desc,
-            keywords: "scroll preview half full page pgup pgdn",
+            keywords: "keybind scroll preview half full page pgup pgdn",
         },
         HelpEntry {
             section: MANAGE_SEC,
             keys: "a / f / r / d".to_string(),
             description: "Sibling agent / child fork / rename / delete".to_string(),
-            keywords: "new agent sibling root fork child branch rename delete",
+            keywords: "keybind new agent sibling root fork child branch rename delete",
         },
         HelpEntry {
             section: MANAGE_SEC,
             keys: "s, p, w, :, /, ?, z, q, o, m".to_string(),
             description: "Shell, pin, pane, cmd, /, ?, zoom, q, switch, mouse".to_string(),
-            keywords: "shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quit quick switcher mouse capture",
+            keywords: "keybind shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quit quick switcher mouse capture",
         },
         HelpEntry {
             section: WT_SEC,
             keys: "Enter, n, s, r, d, p/:/ /".to_string(),
             description: "Attach/new/shell/refresh/del; palette/filter".to_string(),
-            keywords: "worktree attach new agent shell branch cwd refresh delete fold collapse expand repo palette command filter search",
+            keywords: "keybind worktree attach new agent shell branch cwd refresh delete fold collapse expand repo palette command filter search",
         },
         HelpEntry {
             section: CMD_SEC,
             keys: "/:theme /:sidebar /:bind".to_string(),
             description: "/:keymap /:mouse /:reload Footer/Header --sandbox".to_string(),
-            keywords: "theme color colors settings footer header checkbox checkboxes palette dark light swatch sidebar width dynamic fixed overflow keymap preset macos standard bind unbind keybind mouse capture reload server sandbox",
+            keywords: "theme color colors settings footer header checkbox checkboxes palette dark light swatch sidebar width dynamic fixed overflow keymap preset macos standard bind unbind mouse capture reload server sandbox",
         },
         HelpEntry {
             section: CMD_SEC,
@@ -331,7 +401,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             description: "/:copy /:usage /:commands /:pin /:zoom /:quit".to_string(),
             keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands switch jump go pin unpin unpin-all split zoom hide show quit exit",
         },
-    ]
+    ]);
+
+    entries
 }
 
 struct MatchedHelpEntry<'a> {
@@ -382,14 +454,24 @@ fn entry_matches<'a>(entry: &'a HelpEntry, query: &str) -> Option<MatchedHelpEnt
     })
 }
 
-pub(super) fn render_help_modal(
-    f: &mut Frame,
+pub(super) struct HelpModalLayout {
+    #[allow(dead_code)]
+    pub(super) key_col_w: usize,
+    pub(super) wrapped_body: Vec<Line<'static>>,
+    pub(super) popup_area: Rect,
+    pub(super) matched_count: usize,
+    pub(super) total_count: usize,
+    pub(super) is_filtered: bool,
+    pub(super) filter_bar_h: u16,
+}
+
+pub(super) fn compute_help_modal_layout(
     area: Rect,
     state: &AppState,
     theme: &ThemePalette,
-) -> (u16, u16) {
+) -> Option<HelpModalLayout> {
     if area.width == 0 || area.height == 0 {
-        return (0, 0);
+        return None;
     }
     let section_style = Style::default()
         .fg(theme.warning)
@@ -411,7 +493,6 @@ pub(super) fn render_help_modal(
     let total_count = entries.len();
     let query = help_state.map_or("", |h| h.filter_input.buffer.as_str());
     let help_filter_active = help_state.is_some_and(|h| h.filter_active);
-    let help_scroll_offset = help_state.map_or(0, |h| h.scroll_offset);
     let is_filtered = !query.trim().is_empty();
 
     let matched: Vec<MatchedHelpEntry<'_>> = entries
@@ -419,6 +500,14 @@ pub(super) fn render_help_modal(
         .filter_map(|e| entry_matches(e, query))
         .collect();
     let matched_count = matched.len();
+
+    let popup_width = area.width.saturating_sub(6).clamp(30, 84).min(area.width);
+    let inner_width = popup_width.saturating_sub(2) as usize;
+    let key_col_w = if inner_width >= 60 {
+        28
+    } else {
+        (inner_width / 2).max(12)
+    };
 
     let mut raw_body: Vec<Line<'static>> = Vec::new();
     let mut current_section: Option<&'static str> = None;
@@ -442,8 +531,8 @@ pub(super) fn render_help_modal(
             key_style,
             key_hl_style,
         ));
-        let key_chars = item.entry.keys.chars().count();
-        let pad = 28usize.saturating_sub(key_chars) + 1;
+        let key_w = super::chrome::display_width(&item.entry.keys);
+        let pad = key_col_w.saturating_sub(key_w) + 1;
         spans.push(Span::raw(" ".repeat(pad)));
         spans.extend(highlight_spans(
             &item.entry.description,
@@ -461,11 +550,7 @@ pub(super) fn render_help_modal(
         )));
     }
 
-    let show_filter_bar = help_filter_active || !query.is_empty();
-    let filter_bar_h = u16::from(show_filter_bar);
-
-    let popup_width = area.width.saturating_sub(6).clamp(30, 84).min(area.width);
-    let inner_width = popup_width.saturating_sub(2) as usize;
+    let filter_bar_h = u16::from(help_filter_active || !query.is_empty());
     let wrapped_body = crate::markdown::wrap_styled_lines(raw_body, inner_width);
 
     let popup_height = (wrapped_body.len() as u16 + 3 + filter_bar_h).min(area.height.max(1));
@@ -473,8 +558,40 @@ pub(super) fn render_help_modal(
     let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
     let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
 
-    let title = if is_filtered {
-        format!(" Keybindings & Commands ({matched_count}/{total_count}) ")
+    Some(HelpModalLayout {
+        key_col_w,
+        wrapped_body,
+        popup_area,
+        matched_count,
+        total_count,
+        is_filtered,
+        filter_bar_h,
+    })
+}
+
+pub(super) fn render_help_modal(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &ThemePalette,
+) -> (u16, u16) {
+    let Some(layout) = compute_help_modal_layout(area, state, theme) else {
+        return (0, 0);
+    };
+
+    let help_state = state.modals.help();
+    let query = help_state.map_or("", |h| h.filter_input.buffer.as_str());
+    let help_filter_active = help_state.is_some_and(|h| h.filter_active);
+    let help_scroll_offset = help_state.map_or(0, |h| h.scroll_offset);
+    let show_filter_bar = layout.filter_bar_h == 1;
+    let popup_area = layout.popup_area;
+    let wrapped_body = layout.wrapped_body;
+
+    let title = if layout.is_filtered {
+        format!(
+            " Keybindings & Commands ({}/{}) ",
+            layout.matched_count, layout.total_count
+        )
     } else {
         " Keybindings & Commands ".to_string()
     };
@@ -489,8 +606,13 @@ pub(super) fn render_help_modal(
     }
 
     if show_filter_bar && inner.height >= 2 {
+        let cursor_idx = crate::search::clamp_char_boundary(
+            query,
+            help_state.map_or(query.len(), |h| h.filter_input.cursor),
+        );
         let filter_text = if help_filter_active {
-            format!(" Filter: {query}█ ")
+            let (before, after) = query.split_at(cursor_idx);
+            format!(" Filter: {before}█{after} ")
         } else {
             format!(" Filter: {query} ")
         };
@@ -533,11 +655,11 @@ pub(super) fn render_help_modal(
     let footer_text = if help_filter_active {
         " Type to filter · Enter lock · ↑/↓/Ctrl+N/P scroll · Esc clear"
     } else if !query.is_empty() {
-        " / Edit filter · Esc clear · j/k scroll · q/?/Enter close"
+        " / Edit filter · Esc clear · j/k scroll · Esc/q/? close"
     } else if max_scroll > 0 {
         " / Filter · Esc/q/? Close · ↑/↓/j/k/Ctrl+U/D/F/B/g/G Scroll"
     } else {
-        " / Filter · Esc, q, ?, or Enter to close"
+        " / Filter · Esc, q, or ? to close"
     };
     f.render_widget(
         Paragraph::new(Line::from(Span::styled(

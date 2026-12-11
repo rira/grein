@@ -415,6 +415,22 @@ impl App {
         true
     }
 
+    pub(super) fn confirm_quick_switcher_selection(&mut self, pin: bool) {
+        let selected_id = self
+            .modals
+            .quick_switcher()
+            .and_then(QuickSwitcherModal::selected_thread_id)
+            .map(str::to_string);
+        self.modals.active = None;
+        if let Some(thread_id) = selected_id {
+            if pin {
+                self.toggle_pin_for_thread(&thread_id);
+            } else {
+                let _ = self.request_activate_thread(&thread_id, true);
+            }
+        }
+    }
+
     pub(super) fn handle_key_quick_switcher(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -437,19 +453,7 @@ impl App {
             || (key.code == KeyCode::Tab && !ctrl && !alt && !shift)
         {
             let pin = alt || key.code == KeyCode::Tab;
-            let selected_id = self
-                .modals
-                .quick_switcher()
-                .and_then(QuickSwitcherModal::selected_thread_id)
-                .map(str::to_string);
-            self.modals.active = None;
-            if let Some(thread_id) = selected_id {
-                if pin {
-                    self.toggle_pin_for_thread(&thread_id);
-                } else {
-                    let _ = self.request_activate_thread(&thread_id, true);
-                }
-            }
+            self.confirm_quick_switcher_selection(pin);
             return;
         }
 

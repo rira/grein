@@ -97,6 +97,8 @@ pub(super) fn process_runner_local_event(
                     rebuild_nodes(app);
                     app.sync_focus_for_active_thread();
                     app.maybe_request_pty_snapshot(&active);
+                    let prev_cwd = app.composer.last_autocomplete_cwd.clone();
+                    app.refresh_autocomplete_context_for_active(prev_cwd);
                 }
             } else {
                 app.thread_store.thread_meta.insert(meta.thread_id.clone(), meta);
@@ -105,6 +107,8 @@ pub(super) fn process_runner_local_event(
                 rebuild_nodes(app);
                 app.sync_focus_for_active_thread();
                 app.maybe_request_pty_snapshot(&active);
+                let prev_cwd = app.composer.last_autocomplete_cwd.clone();
+                app.refresh_autocomplete_context_for_active(prev_cwd);
             }
         }
         RunnerLocalEvent::StatusNotice(notice) => {
@@ -148,6 +152,14 @@ pub(super) fn process_runner_local_event(
                 meta.cwd = Some(path.clone());
             }
             app.set_positive_toast(format!("Worktree ready: {path}"));
+            if thread_id == app.thread_store.active_thread_id {
+                if app.composer.last_autocomplete_cwd.as_deref() != Some(path.as_str()) {
+                    app.composer.autocomplete_workspace_files.clear();
+                    app.composer.composer_completion = None;
+                    app.composer.last_autocomplete_cwd = Some(path.clone());
+                }
+                app.queue_autocomplete_context_fetch(Some(path));
+            }
         }
         RunnerLocalEvent::WorktreesListed(entries) => {
             app.worktree_panel.worktree_list_in_flight = false;
@@ -168,11 +180,14 @@ pub(super) fn process_runner_local_event(
                 meta.cwd = Some(path.clone());
             }
             if thread_id == app.thread_store.active_thread_id {
-                app.composer.last_autocomplete_cwd = Some(path.clone());
+                if app.composer.last_autocomplete_cwd.as_deref() != Some(path.as_str()) {
+                    app.composer.autocomplete_workspace_files.clear();
+                    app.composer.composer_completion = None;
+                    app.composer.last_autocomplete_cwd = Some(path.clone());
+                }
+                app.queue_autocomplete_context_fetch(Some(path.clone()));
             }
             app.set_positive_toast(format!("Switched worktree: {path}"));
-            app.pending_actions
-                .push_back(AppAction::FetchAutocompleteContext { cwd: Some(path) });
         }
         RunnerLocalEvent::WorktreeRemoved { path } => {
             app.worktree_panel.worktrees.retain(|w| w.path != path);
@@ -214,10 +229,11 @@ pub(super) fn process_runner_local_event(
         }
         RunnerLocalEvent::AutocompleteContextLoaded {
             cwd,
+            generation,
             prompts,
             files,
         } => {
-            reconnect::apply_autocomplete_context_loaded(app, cwd, prompts, files);
+            reconnect::apply_autocomplete_context_loaded(app, cwd, generation, prompts, files);
         }
         RunnerLocalEvent::SessionHydrated { session, meta } => {
             dispatch_state.requested_agent_options.clear();

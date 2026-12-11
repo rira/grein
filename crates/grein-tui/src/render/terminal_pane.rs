@@ -70,6 +70,7 @@ pub(super) fn render_terminal_pane(
         false,
         true,
         None,
+        None,
         home_dir,
     )
 }
@@ -87,6 +88,7 @@ pub(super) fn render_terminal_pane_opts(
     is_pinned: bool,
     selection_active: bool,
     slot_id: Option<SlotId>,
+    slot_badge: Option<&str>,
     home_dir: Option<&str>,
 ) -> Option<Rect> {
     if area.width == 0 || area.height == 0 {
@@ -120,11 +122,17 @@ pub(super) fn render_terminal_pane_opts(
         (None, Some(cwd)) => cwd.to_string(),
         (None, None) => parts.auto_label,
     };
-    let pin_prefix = if is_pinned { "📌 " } else { "" };
-    let left_title = if is_preview {
-        format!(" {pin_prefix}>_ {label} (Preview) ")
+    let badge_prefix = if let Some(badge) = slot_badge {
+        format!("{badge} · ")
+    } else if is_pinned {
+        "📌 ".to_string()
     } else {
-        format!(" {pin_prefix}>_ {label} ")
+        String::new()
+    };
+    let left_title = if is_preview {
+        format!(" {badge_prefix}>_ {label} (Preview) ")
+    } else {
+        format!(" {badge_prefix}>_ {label} ")
     };
     let status_pill = match state.terminal_exit_code(display_thread_id) {
         Some(Some(0)) => Some((" ✓ exit 0 ".to_string(), theme.success)),
@@ -152,10 +160,24 @@ pub(super) fn render_terminal_pane_opts(
             .right_aligned(),
         );
     }
-    if let Some(footer_line) =
-        super::pane_telemetry::format_shell_footer_line(state, display_thread_id, area.width, theme)
-    {
-        block = block.title_bottom(footer_line.right_aligned());
+    let footer_line = super::pane_telemetry::format_shell_footer_line(
+        state,
+        display_thread_id,
+        area.width,
+        theme,
+    );
+    let footer_used_w = footer_line
+        .as_ref()
+        .map_or(0u16, |line| (line.width() as u16).saturating_add(2));
+    if let Some(line) = footer_line {
+        block = block.title_bottom(line.right_aligned());
+    }
+    if state.terminal_exit_code(display_thread_id).is_some() && !is_preview {
+        let avail_w = area.width.saturating_sub(footer_used_w);
+        if let Some(hint_line) = super::pane_telemetry::format_exited_shell_hint_line(avail_w, theme)
+        {
+            block = block.title_bottom(hint_line.left_aligned());
+        }
     }
     let inner = block.inner(area);
     f.render_widget(block, area);

@@ -907,6 +907,7 @@ fn status_bar_search_cursor_aligns_with_rendered_query_across_pills_and_reconnec
     group_app.interaction.focused_pane = FocusedPane::Tree;
     group_app.interaction.transcript_search.editing = true;
     group_app.interaction.transcript_search.query = "abc".to_string();
+    group_app.interaction.transcript_search.cursor = 3;
     render_and_check(&group_app, "MANAGE GROUP pill");
 
     let mut shell_app = App {
@@ -933,6 +934,7 @@ fn status_bar_search_cursor_aligns_with_rendered_query_across_pills_and_reconnec
     shell_app.interaction.focused_pane = FocusedPane::Transcript;
     shell_app.interaction.transcript_search.editing = true;
     shell_app.interaction.transcript_search.query = "abc".to_string();
+    shell_app.interaction.transcript_search.cursor = 3;
     shell_app.daemon_disconnected = Some("down".to_string());
     render_and_check(&shell_app, "WRITE SHELL + disconnected badge");
 }

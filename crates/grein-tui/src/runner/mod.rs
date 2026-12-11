@@ -502,8 +502,7 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         .iter()
         .any(|a| matches!(a, AppAction::FetchAutocompleteContext { .. }))
     {
-        app.pending_actions
-            .push_back(AppAction::FetchAutocompleteContext { cwd: initial_cwd });
+        app.queue_autocomplete_context_fetch(initial_cwd);
     }
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     let dispatch_ports = RunnerDispatchPorts {

@@ -519,6 +519,18 @@ impl App {
         }
     }
 
+    pub(super) fn confirm_profile_picker_selection(&mut self) {
+        if let Some(OverlayModal::ProfilePicker(picker)) = self.modals.active.take() {
+            if let Some(profile) = picker
+                .profiles
+                .get(picker.selected_idx)
+                .or_else(|| picker.profiles.first())
+            {
+                self.switch_or_create_profile_root(&profile.name, picker.cwd_override);
+            }
+        }
+    }
+
     pub(super) fn handle_key_profile_picker(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -535,10 +547,34 @@ impl App {
                     picker.selected_idx = picker.selected_idx.saturating_sub(1);
                 }
             }
+            (KeyCode::Char('p' | 'P'), _) if ctrl && !alt => {
+                if let Some(picker) = self.modals.profile_picker_mut() {
+                    picker.selected_idx = picker.selected_idx.saturating_sub(1);
+                }
+            }
             (KeyCode::Down, false) | (KeyCode::Char('j' | 'J'), _) if no_ctrl_alt => {
                 if let Some(picker) = self.modals.profile_picker_mut() {
                     if count > 0 {
                         picker.selected_idx = (picker.selected_idx + 1).min(count - 1);
+                    }
+                }
+            }
+            (KeyCode::Char('n' | 'N'), _) if ctrl && !alt => {
+                if let Some(picker) = self.modals.profile_picker_mut() {
+                    if count > 0 {
+                        picker.selected_idx = (picker.selected_idx + 1).min(count - 1);
+                    }
+                }
+            }
+            (KeyCode::PageUp, false) if no_ctrl_alt => {
+                if let Some(picker) = self.modals.profile_picker_mut() {
+                    picker.selected_idx = picker.selected_idx.saturating_sub(10);
+                }
+            }
+            (KeyCode::PageDown, false) if no_ctrl_alt => {
+                if let Some(picker) = self.modals.profile_picker_mut() {
+                    if count > 0 {
+                        picker.selected_idx = (picker.selected_idx + 10).min(count - 1);
                     }
                 }
             }
@@ -555,15 +591,7 @@ impl App {
                 }
             }
             (KeyCode::Enter, _) if no_ctrl_alt => {
-                if let Some(OverlayModal::ProfilePicker(picker)) = self.modals.active.take() {
-                    if let Some(profile) = picker
-                        .profiles
-                        .get(picker.selected_idx)
-                        .or_else(|| picker.profiles.first())
-                    {
-                        self.switch_or_create_profile_root(&profile.name, picker.cwd_override);
-                    }
-                }
+                self.confirm_profile_picker_selection();
             }
             (KeyCode::Char('n' | 'N'), _) if no_ctrl_alt => {
                 if let Some(OverlayModal::ProfilePicker(picker)) = self.modals.active.take() {

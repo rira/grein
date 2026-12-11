@@ -413,9 +413,9 @@ fn test_composer_popups_single_line_and_unbound_shift_arrow_guards() {
     assert!(app.handle_key_event(shift(KeyCode::Down)));
     assert_eq!(app.active_thread_id(), "r2");
 
-    // Active inline ghost-text autocomplete does NOT block Shift+Up tree navigation
-    app.composer.autocomplete_recent_prompts = vec!["hello_world_prompt".to_string()];
-    app.composer.input_buffer = "hello".to_string();
+    // Active inline ghost-text autocomplete (!cmd shell history) does NOT block Shift+Up tree navigation
+    app.composer.autocomplete_recent_prompts = vec!["!hello_world_prompt".to_string()];
+    app.composer.input_buffer = "!hello".to_string();
     app.composer.cursor_position = app.composer.input_buffer.len();
     app.sync_composer_completion();
     assert!(app.composer.composer_completion.is_some());
@@ -503,7 +503,7 @@ fn test_help_modal_at_110x30_fits_without_scroll_and_displays_shift_arrows() {
         "Help modal must display Shift+↑/↓/←/→ hint:\n{screen}"
     );
     assert!(
-        screen.contains("Esc, q, ?, or Enter to close"),
+        screen.contains("Esc, q, or ? to close"),
         "Help modal must fit cleanly without scrolling at 110x30:\n{screen}"
     );
 }

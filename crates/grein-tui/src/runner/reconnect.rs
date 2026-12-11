@@ -82,6 +82,7 @@ pub(super) fn dispatch_fork_branch(
 pub(super) fn dispatch_fetch_autocomplete_context(
     engine: Arc<dyn TuiEnginePort>,
     cwd: Option<String>,
+    generation: u64,
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
 ) {
     tokio::spawn(async move {
@@ -91,6 +92,7 @@ pub(super) fn dispatch_fetch_autocomplete_context(
         );
         let _ = local_ev_tx.send(RunnerLocalEvent::AutocompleteContextLoaded {
             cwd,
+            generation,
             prompts: prompts_res.unwrap_or_default(),
             files: files_res.unwrap_or_default(),
         });
@@ -116,6 +118,7 @@ pub(super) fn dispatch_set_thread_cwd(
                 );
                 let _ = local_ev_tx.send(RunnerLocalEvent::AutocompleteContextLoaded {
                     cwd: Some(resolved),
+                    generation: 0,
                     prompts: prompts_res.unwrap_or_default(),
                     files: files_res.unwrap_or_default(),
                 });
@@ -132,10 +135,13 @@ pub(super) fn dispatch_set_thread_cwd(
 pub(super) fn apply_autocomplete_context_loaded(
     app: &mut App,
     cwd: Option<String>,
+    generation: u64,
     prompts: Vec<String>,
     files: Vec<String>,
 ) {
-    if cwd != app.effective_thread_cwd(&app.thread_store.active_thread_id) {
+    if generation != app.composer.autocomplete_context_generation
+        || cwd != app.effective_thread_cwd(&app.thread_store.active_thread_id)
+    {
         return;
     }
     app.composer.last_autocomplete_cwd = cwd;
@@ -246,13 +252,20 @@ pub(super) fn apply_reconnected_session(
         app.maybe_request_pty_snapshot(&tid);
     }
     let cwd = app.effective_thread_cwd(&active);
+    if cwd != app.composer.last_autocomplete_cwd {
+        app.composer.autocomplete_workspace_files.clear();
+        app.composer.composer_completion = None;
+    }
     app.composer.last_autocomplete_cwd = cwd.clone();
     let already_queued = app.pending_actions.iter().any(|a| {
-        matches!(a, AppAction::FetchAutocompleteContext { cwd: q } if q == &cwd)
+        matches!(
+            a,
+            AppAction::FetchAutocompleteContext { cwd: q, generation }
+                if q == &cwd && *generation == app.composer.autocomplete_context_generation
+        )
     });
     if !already_queued {
-        app.pending_actions
-            .push_back(AppAction::FetchAutocompleteContext { cwd });
+        app.queue_autocomplete_context_fetch(cwd);
     }
 }
 
@@ -489,7 +502,7 @@ mod tests {
             .any(|a| matches!(a, AppAction::PtySnapshot { thread_id, .. } if thread_id == "term-2")));
         assert!(app.pending_actions.iter().any(|a| matches!(
             a,
-            AppAction::FetchAutocompleteContext { cwd: Some(c) } if c == "/repo-b"
+            AppAction::FetchAutocompleteContext { cwd: Some(c), .. } if c == "/repo-b"
         )));
     }
 
@@ -554,6 +567,7 @@ mod tests {
         apply_autocomplete_context_loaded(
             &mut app,
             Some("/repo-a".to_string()),
+            0,
             vec!["old prompt".to_string()],
             vec!["a.rs".to_string()],
         );
@@ -562,12 +576,101 @@ mod tests {
         apply_autocomplete_context_loaded(
             &mut app,
             Some("/repo-b".to_string()),
+            0,
             vec!["new prompt".to_string()],
             vec!["b2.rs".to_string()],
         );
         assert_eq!(app.composer.autocomplete_workspace_files, vec!["b2.rs"]);
         assert_eq!(app.composer.autocomplete_recent_prompts, vec!["new prompt"]);
         assert_eq!(app.composer.last_autocomplete_cwd.as_deref(), Some("/repo-b"));
+    }
+
+    #[test]
+    fn autocomplete_context_loaded_discards_stale_generation_even_for_matching_cwd() {
+        let mut app = App::new();
+        app.thread_store.threads = vec![
+            crate::app::ThreadItem {
+                id: "thread-a".to_string(),
+                title: "A".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            },
+            crate::app::ThreadItem {
+                id: "thread-b".to_string(),
+                title: "B".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            },
+        ];
+        app.thread_store.thread_meta.insert(
+            "thread-a".to_string(),
+            ThreadMeta {
+                thread_id: "thread-a".to_string(),
+                kind: ThreadKind::Agent,
+                cwd: Some("/repo-a".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.thread_meta.insert(
+            "thread-b".to_string(),
+            ThreadMeta {
+                thread_id: "thread-b".to_string(),
+                kind: ThreadKind::Agent,
+                cwd: Some("/repo-b".to_string()),
+                ..ThreadMeta::default()
+            },
+        );
+        app.thread_store.active_thread_id = "thread-a".to_string();
+        app.queue_autocomplete_context_fetch(Some("/repo-a".to_string()));
+        let gen_1 = app.composer.autocomplete_context_generation;
+        assert_eq!(gen_1, 1);
+
+        // Switch repo A -> repo B -> repo A before gen 1 resolves
+        app.switch_thread("thread-b");
+        let gen_2 = app.composer.autocomplete_context_generation;
+        assert_eq!(gen_2, 2);
+
+        app.switch_thread("thread-a");
+        let gen_3 = app.composer.autocomplete_context_generation;
+        assert_eq!(gen_3, 3);
+        assert_eq!(
+            app.pending_actions.back(),
+            Some(&AppAction::FetchAutocompleteContext {
+                cwd: Some("/repo-a".to_string()),
+                generation: 3,
+            })
+        );
+
+        // Stale gen 1 arrives for /repo-a after switching back -> must be discarded!
+        apply_autocomplete_context_loaded(
+            &mut app,
+            Some("/repo-a".to_string()),
+            gen_1,
+            vec!["stale prompt".to_string()],
+            vec!["stale_a.rs".to_string()],
+        );
+        assert!(app.composer.autocomplete_workspace_files.is_empty());
+
+        // Stale gen 2 arrives for /repo-b -> must be discarded!
+        apply_autocomplete_context_loaded(
+            &mut app,
+            Some("/repo-b".to_string()),
+            gen_2,
+            vec!["b prompt".to_string()],
+            vec!["b.rs".to_string()],
+        );
+        assert!(app.composer.autocomplete_workspace_files.is_empty());
+
+        // Current gen 3 arrives for /repo-a -> must be applied!
+        apply_autocomplete_context_loaded(
+            &mut app,
+            Some("/repo-a".to_string()),
+            gen_3,
+            vec!["fresh prompt".to_string()],
+            vec!["fresh_a.rs".to_string()],
+        );
+        assert_eq!(app.composer.autocomplete_workspace_files, vec!["fresh_a.rs"]);
+        assert_eq!(app.composer.autocomplete_recent_prompts, vec!["fresh prompt"]);
     }
 
     struct ForkMockEngine;

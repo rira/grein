@@ -516,7 +516,7 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
         "/:agent",
         "a / f / r / d",
         "s, p, w, :, /, ?, z, q",
-        "Esc, q, ?, or Enter to close",
+        "Esc, q, or ? to close",
     ] {
         assert!(
             help_screen.contains(expected),

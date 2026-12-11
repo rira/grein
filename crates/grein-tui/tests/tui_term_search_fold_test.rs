@@ -1040,7 +1040,7 @@ fn test_help_modal_documents_search_folding_pty_scroll_restart_and_git_badge() {
         "Shift+↑/↓/←/→",
         "Ctrl+F/B, Ctrl+U/D",
         "h/←/Space",
-        "Esc, q, ?, or Enter to close",
+        "Esc, q, or ? to close",
     ] {
         assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");
     }
@@ -1329,12 +1329,12 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
         "a / f / r / d",
         "Sibling agent / child fork / rename / delete",
         "s, p, w, :, /, ?, z, q",
-        "Esc, q, ?, or Enter to close",
+        "Esc, q, or ? to close",
     ] {
         assert!(help.contains(expected), "Help modal missing {expected:?}:\n{help}");
     }
     assert!(
-        !help.contains("Scroll") || help.contains("Esc, q, ?, or Enter to close"),
+        !help.contains("Scroll") || help.contains("Esc, q, or ? to close"),
         "Help modal must fit cleanly in 110x30 without overflow scroll prompt:\n{help}"
     );
 }

@@ -1,6 +1,6 @@
 use std::path::{Component, PathBuf};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::autocomplete::provider::shell_path::expand_tilde_with_home;
 use crate::engine_port::{AgentSessionListResult, AgentSessionSummary};
@@ -250,25 +250,27 @@ impl App {
         true
     }
 
-    pub(super) fn handle_mouse_session_picker(&mut self, mouse: MouseEvent) -> bool {
-        let Some(modal) = self.modals.session_picker_mut() else {
-            return false;
+    pub(super) fn confirm_session_picker_selection(&mut self) {
+        let Some(modal) = self.modals.session_picker() else {
+            return;
         };
-        let len = modal.filtered_sessions().len();
-        match mouse.kind {
-            MouseEventKind::ScrollUp => {
-                if len > 0 {
-                    modal.selected_idx = modal.selected_idx.saturating_sub(1);
-                }
-                true
-            }
-            MouseEventKind::ScrollDown => {
-                if len > 0 {
-                    modal.selected_idx = (modal.selected_idx + 1).min(len - 1);
-                }
-                true
-            }
-            _ => false,
+        if modal.loading || !modal.supported {
+            return;
+        }
+        let selected = modal
+            .filtered_sessions()
+            .get(modal.selected_idx)
+            .map(|s| (*s).clone());
+        let thread_id = modal.thread_id.clone();
+        if let Some(session) = selected {
+            self.modals.active = None;
+            self.interaction.status_notice = Some("Resuming session...".to_string());
+            self.pending_actions.push_back(AppAction::ResumeAgentSession {
+                thread_id,
+                session_id: session.session_id,
+                cwd: session.cwd,
+                title: session.title,
+            });
         }
     }
 
@@ -308,7 +310,7 @@ impl App {
         let len = modal.filtered_sessions().len();
 
         match (key.code, ctrl, alt) {
-            (KeyCode::Tab, false, false) | (KeyCode::Char('a' | 'A'), true, false) => {
+            (KeyCode::Tab, false, false) => {
                 modal.only_this_dir = !modal.only_this_dir;
                 modal.selected_idx = 0;
                 modal.scroll_offset = 0;
@@ -339,28 +341,11 @@ impl App {
                 }
             }
             (KeyCode::Enter, false, false) => {
-                if modal.loading || !modal.supported {
-                    return;
-                }
-                let selected = modal
-                    .filtered_sessions()
-                    .get(modal.selected_idx)
-                    .map(|s| (*s).clone());
-                if let Some(session) = selected {
-                    let thread_id = modal.thread_id.clone();
-                    self.modals.active = None;
-                    self.interaction.status_notice = Some("Resuming session...".to_string());
-                    self.pending_actions.push_back(AppAction::ResumeAgentSession {
-                        thread_id,
-                        session_id: session.session_id,
-                        cwd: session.cwd,
-                        title: session.title,
-                    });
-                }
+                self.confirm_session_picker_selection();
             }
             _ => {
                 let outcome =
-                    apply_edit_key_to(&mut modal.query, &mut modal.cursor, key, false);
+                    apply_edit_key_to(&mut modal.query, &mut modal.cursor, key, true);
                 if outcome.text_changed() {
                     modal.selected_idx = 0;
                     modal.scroll_offset = 0;

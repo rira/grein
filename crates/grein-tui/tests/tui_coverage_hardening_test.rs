@@ -456,7 +456,9 @@ fn test_sidebar_commands_layout_prefs_and_bind_actions() {
 
     app.pending_actions.clear();
     app.execute_sidebar_command("bind");
-    assert!(app.interaction.status_notice.as_deref().unwrap().contains("WRITE keybinds"));
+    assert!(app.is_help_active(), ":bind without args must open Help pre-filtered to keybindings");
+    assert_eq!(app.modals.help().unwrap().filter_input.buffer, "keybind");
+    app.modals.active = None;
     app.execute_sidebar_command("keybinds custom");
     assert_eq!(
         app.interaction.status_notice.as_deref(),
@@ -553,6 +555,8 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
     app.handle_key_event(ctrl('u'));
     assert_eq!(app.modals.palette().unwrap().input.buffer, "");
     app.handle_key_event(plain(KeyCode::Backspace));
+    assert!(app.is_palette_active());
+    app.handle_key_event(plain(KeyCode::Esc));
     assert!(!app.is_palette_active());
 
     // Paste event: modal blocks, Composer mid-UTF-8 clamps, Tree ignores

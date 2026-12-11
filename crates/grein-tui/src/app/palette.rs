@@ -273,6 +273,40 @@ impl App {
         }
     }
 
+    pub(super) fn confirm_palette_selection(&mut self, from_mouse_click: bool) {
+        let entries = self.palette_entries();
+        if from_mouse_click {
+            if let Some((arg_start, end_pos, _, cands)) = self.palette_arg_candidates() {
+                if let Some(p) = self.modals.palette_mut() {
+                    let idx = p.match_idx.min(cands.len() - 1);
+                    let chosen = &cands[idx];
+                    p.input.buffer.replace_range(arg_start..end_pos, chosen);
+                    p.input.cursor = arg_start + chosen.len();
+                    p.match_idx = 0;
+                }
+                return;
+            }
+        }
+        let Some(OverlayModal::Palette(mut p)) = self.modals.active.take() else {
+            return;
+        };
+        let raw = std::mem::take(&mut p.input.buffer);
+        let match_idx = p.match_idx;
+        let trimmed = raw.trim().trim_start_matches([':', '/']).trim();
+        if !trimmed.is_empty() {
+            let has_args = trimmed.contains(char::is_whitespace);
+            let cmd_to_run = if !has_args && !entries.is_empty() {
+                entries[match_idx.min(entries.len() - 1)].name.clone()
+            } else {
+                trimmed.to_string()
+            };
+            self.execute_palette_command(&cmd_to_run, true);
+        } else if !entries.is_empty() {
+            let cmd_to_run = entries[match_idx.min(entries.len() - 1)].name.clone();
+            self.execute_palette_command(&cmd_to_run, true);
+        }
+    }
+
     pub(super) fn handle_key_palette(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -281,7 +315,6 @@ impl App {
             return;
         };
         let pos = p.input.clamped_cursor();
-        let input_empty = p.input.buffer.is_empty();
         let entries = self.palette_entries();
         let arg_completion = self.palette_arg_candidates();
         let nav_len = arg_completion
@@ -293,25 +326,7 @@ impl App {
                 self.modals.active = None;
             }
             (KeyCode::Enter, false, false) => {
-                let Some(OverlayModal::Palette(mut p)) = self.modals.active.take() else {
-                    return;
-                };
-                let raw = std::mem::take(&mut p.input.buffer);
-                let from_palette = true;
-                let match_idx = p.match_idx;
-                let trimmed = raw.trim().trim_start_matches([':', '/']).trim();
-                if !trimmed.is_empty() {
-                    let has_args = trimmed.contains(char::is_whitespace);
-                    let cmd_to_run = if !has_args && !entries.is_empty() {
-                        entries[match_idx.min(entries.len() - 1)].name.clone()
-                    } else {
-                        trimmed.to_string()
-                    };
-                    self.execute_palette_command(&cmd_to_run, from_palette);
-                } else if !entries.is_empty() {
-                    let cmd_to_run = entries[match_idx.min(entries.len() - 1)].name.clone();
-                    self.execute_palette_command(&cmd_to_run, from_palette);
-                }
+                self.confirm_palette_selection(false);
             }
             (KeyCode::Tab, false, false) => {
                 if let Some((arg_start, end_pos, _, cands)) = arg_completion {
@@ -370,8 +385,19 @@ impl App {
                     }
                 }
             }
-            (KeyCode::Backspace, false, false) if input_empty => {
-                self.modals.active = None;
+            (KeyCode::PageUp, false, false) => {
+                if nav_len > 0 {
+                    if let Some(p) = self.modals.palette_mut() {
+                        p.match_idx = p.match_idx.saturating_sub(10);
+                    }
+                }
+            }
+            (KeyCode::PageDown, false, false) => {
+                if nav_len > 0 {
+                    if let Some(p) = self.modals.palette_mut() {
+                        p.match_idx = (p.match_idx + 10).min(nav_len - 1);
+                    }
+                }
             }
             _ if is_paste_key(key) => {
                 self.paste_from_clipboard();

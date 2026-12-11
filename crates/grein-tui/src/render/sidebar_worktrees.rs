@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::chrome::truncate_single_line;
+use super::chrome::{display_width, truncate_line_spans_to_width, truncate_single_line};
 use super::layout::rounded_block;
 use super::sidebar::TreeRenderResult;
 
@@ -201,7 +201,7 @@ pub(super) fn render_sidebar_bottom_panel(
         let prompt_rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
         let prompt_line = Line::from(vec![
             Span::styled(
-                "Rename: ",
+                " Rename: ",
                 Style::default()
                     .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
@@ -221,7 +221,7 @@ pub(super) fn render_sidebar_bottom_panel(
             let prefix = &rename.buffer[..clamp_char_boundary(&rename.buffer, rename.cursor)];
             let cw = Span::raw(prefix).width() as u16;
             Some(Position::new(
-                prompt_rect.x + (8 + cw).min(inner.width.saturating_sub(1)),
+                prompt_rect.x + (9 + cw).min(inner.width.saturating_sub(1)),
                 prompt_rect.y,
             ))
         } else {
@@ -230,33 +230,51 @@ pub(super) fn render_sidebar_bottom_panel(
         return (1, cursor_pos);
     }
 
-    let footer_text = match state.worktree_panel.sidebar_view {
-        SidebarView::Grein => {
-            let text = super::group_pane::format_grein_sidebar_footer(state);
-            truncate_single_line(&text, inner.width as usize)
-        }
-        SidebarView::Worktrees => {
-            let repos: BTreeSet<&str> = state
-                .worktree_panel.worktrees
-                .iter()
-                .map(|w| w.repo_root.as_str())
-                .collect();
-            let target_id = state.active_thread_id();
-            let raw_title = state
-                .thread_store.threads
-                .iter()
-                .find(|t| t.id == target_id)
-                .map(|t| t.title.as_str())
-                .unwrap_or(target_id);
-            let target_title = state.display_title_for_with_home(target_id, raw_title, home_dir);
-            let counts = format!(" · {} repos · {} wt", repos.len(), state.worktree_panel.worktrees.len());
-            let max_title = (inner.width as usize)
-                .saturating_sub(8 + counts.chars().count())
-                .max(6);
-            let short_title = truncate_single_line(&target_title, max_title);
-            let text = format!("Target: {short_title}{counts}");
-            truncate_single_line(&text, inner.width as usize)
-        }
+    let inner_w = inner.width as usize;
+    let footer_text = if inner_w <= 1 {
+        String::new()
+    } else {
+        let avail = inner_w - 1;
+        let body = match state.worktree_panel.sidebar_view {
+            SidebarView::Grein => {
+                truncate_single_line(&super::group_pane::format_grein_sidebar_footer(state), avail)
+            }
+            SidebarView::Worktrees => {
+                let repos: BTreeSet<&str> = state
+                    .worktree_panel.worktrees
+                    .iter()
+                    .map(|w| w.repo_root.as_str())
+                    .collect();
+                let target_id = state.active_thread_id();
+                let raw_title = state
+                    .thread_store.threads
+                    .iter()
+                    .find(|t| t.id == target_id)
+                    .map(|t| t.title.as_str())
+                    .unwrap_or(target_id);
+                let target_title = state.display_title_for_with_home(target_id, raw_title, home_dir);
+                let counts = format!(
+                    " · {} repos · {} wt",
+                    repos.len(),
+                    state.worktree_panel.worktrees.len()
+                );
+                let counts_w = display_width(&counts);
+                let prefix = "Target: ";
+                let prefix_w = display_width(prefix);
+                if avail >= prefix_w + counts_w + 2 {
+                    let max_title = avail - prefix_w - counts_w;
+                    let short_title = truncate_single_line(&target_title, max_title);
+                    format!("{prefix}{short_title}{counts}")
+                } else if avail >= counts_w + 2 {
+                    let max_title = avail - counts_w;
+                    let short_title = truncate_single_line(&target_title, max_title);
+                    format!("{short_title}{counts}")
+                } else {
+                    truncate_single_line(&format!("{prefix}{target_title}{counts}"), avail)
+                }
+            }
+        };
+        format!(" {body}")
     };
     let footer_rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
     f.render_widget(
@@ -323,7 +341,10 @@ pub(super) fn render_worktrees_view(
             && !state.has_active_modal()
             && !state.interaction.transcript_search.editing
         {
-            let q_w = Span::raw(&state.worktree_panel.worktree_filter_query).width() as u16;
+            let q = &state.worktree_panel.worktree_filter_query;
+            let cursor_idx =
+                crate::search::clamp_char_boundary(q, state.worktree_panel.worktree_filter_cursor);
+            let q_w = Span::raw(&q[..cursor_idx]).width() as u16;
             let cursor_x = inner.x + (1 + q_w).min(inner.width.saturating_sub(1));
             cursor_pos = Some(Position::new(cursor_x, inner.y));
         }
@@ -403,8 +424,12 @@ pub(super) fn render_worktrees_view(
         None
     };
 
+    let display_lines: Vec<Line<'static>> = lines
+        .into_iter()
+        .map(|l| truncate_line_spans_to_width(l, list_area.width as usize))
+        .collect();
     f.render_widget(
-        Paragraph::new(lines).scroll((scroll_offset, 0)),
+        Paragraph::new(display_lines).scroll((scroll_offset, 0)),
         list_area,
     );
     TreeRenderResult {

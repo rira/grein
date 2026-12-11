@@ -268,7 +268,10 @@ impl App {
             return false;
         };
         let pos = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
-        if !is_full_line && !full_text.starts_with(&prefix) && prefix.starts_with(['~', '.', '/']) {
+        if !is_full_line
+            && (prefix.starts_with('@')
+                || (!full_text.starts_with(&prefix) && prefix.starts_with(['~', '.', '/'])))
+        {
             let start = clamp_char_boundary(&self.composer.input_buffer, token_start);
             self.composer.input_buffer.replace_range(start..pos, &full_text);
             self.composer.cursor_position = start + full_text.len();

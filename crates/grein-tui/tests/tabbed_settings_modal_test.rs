@@ -1066,3 +1066,33 @@ fn settings_colors_tab_persists_heading_table_header_and_table_border_overrides(
     assert_eq!(app.ui_prefs.theme_palette.table_header, Color::Rgb(0xa6, 0xe3, 0xa1));
     assert_eq!(app.ui_prefs.theme_palette.table_border, Color::Rgb(0xa6, 0xe3, 0xa1));
 }
+
+#[test]
+fn settings_keyboard_transitions_invalidate_hit_map_before_redraw() {
+    let mut app = App::new();
+    app.open_theme_picker_on_tab(SettingsModalTab::Themes);
+    let _ = render_screen(&mut app, 90, 26);
+    assert!(app.interaction.settings_modal_hit_map.is_some());
+
+    // Keyboard tab switch invalidates stale hit map
+    app.handle_key_event(key(KeyCode::Right));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
+    assert!(app.interaction.settings_modal_hit_map.is_none());
+
+    // Re-render and verify keyboard scroll invalidates hit map
+    let _ = render_screen(&mut app, 90, 26);
+    assert!(app.interaction.settings_modal_hit_map.is_some());
+    app.handle_key_event(key(KeyCode::Down));
+    assert!(app.interaction.settings_modal_hit_map.is_none());
+
+    // Re-render, open color input, re-render, and verify Esc cancel invalidates hit map
+    let _ = render_screen(&mut app, 90, 26);
+    app.handle_key_event(key(KeyCode::Enter));
+    assert!(app.theme_picker().unwrap().color_input.is_some());
+
+    let _ = render_screen(&mut app, 90, 26);
+    assert!(app.interaction.settings_modal_hit_map.is_some());
+    app.handle_key_event(key(KeyCode::Esc));
+    assert!(app.theme_picker().unwrap().color_input.is_none());
+    assert!(app.interaction.settings_modal_hit_map.is_none());
+}

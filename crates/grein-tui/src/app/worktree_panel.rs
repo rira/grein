@@ -44,6 +44,7 @@ pub struct WorktreePanelState {
     pub collapsed_worktree_repos: HashSet<String>,
     pub worktree_filter_active: bool,
     pub worktree_filter_query: String,
+    pub worktree_filter_cursor: usize,
     pub worktree_autocomplete_open: bool,
     pub worktree_autocomplete_idx: usize,
     pub worktree_list_in_flight: bool,

@@ -127,24 +127,11 @@ pub(super) fn render_session_picker_modal(
     theme: &ThemePalette,
     home_dir: Option<&str>,
 ) {
-    if area.width == 0 || area.height == 0 {
+    let Some((geom, _)) = super::quick_switcher_modal::session_picker_geometry(area, modal) else {
         return;
-    }
-    let filtered = modal.filtered_sessions();
-
-    let desired_rows = if modal.loading || modal.error.is_some() || !modal.supported {
-        3usize
-    } else {
-        filtered.len().clamp(1, 12)
     };
-    let content_rows = 2 + desired_rows + 1;
-    let popup_width = area.width.saturating_sub(6).clamp(40, 92).min(area.width);
-    let popup_height = (content_rows as u16 + 2)
-        .min(area.height.saturating_sub(2).max(8))
-        .min(area.height.max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let filtered = modal.filtered_sessions();
+    let popup_area = geom.popup_area;
 
     let title = match modal
         .provider_id
@@ -235,9 +222,9 @@ pub(super) fn render_session_picker_modal(
             "[all dirs]"
         };
         let toggle_hint = if modal.only_this_dir {
-            "Tab/Ctrl+A: all dirs"
+            "Tab: all dirs"
         } else {
-            "Tab/Ctrl+A: this dir"
+            "Tab: this dir"
         };
         let mut scope_spans = vec![
             Span::styled(" Scope: ", Style::default().fg(theme.muted)),
@@ -344,7 +331,7 @@ pub(super) fn render_session_picker_modal(
             let empty_msg = if modal.sessions.is_empty() {
                 " No previous sessions found.".to_string()
             } else if modal.only_this_dir && modal.query.trim().is_empty() {
-                " No sessions in this dir — press Tab or Ctrl+A for [all dirs].".to_string()
+                " No sessions in this dir — press Tab for [all dirs].".to_string()
             } else {
                 format!(" No sessions matching '{}'.", modal.query.trim())
             };
@@ -381,7 +368,7 @@ pub(super) fn render_session_picker_modal(
         let footer_text = if modal.stale_daemon && state.attached_to_daemon {
             " R / Ctrl+R Restart daemon · Esc Close"
         } else {
-            " ↑/↓/PgUp/PgDn Select · Enter Resume · Tab/Ctrl+A Scope · Esc Close"
+            " ↑/↓/PgUp/PgDn Select · Enter Resume · Tab Scope · Esc Close"
         };
         let footer = truncate_single_line(footer_text, inner.width as usize);
         f.render_widget(

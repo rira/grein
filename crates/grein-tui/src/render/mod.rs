@@ -280,7 +280,26 @@ fn render_app_inner(
         .unwrap_or(&[]);
 
     if state.split.is_split() {
-        let layout = compute_app_layout_with_home(state, f.area(), 0, true, home_dir);
+        let split_focus_tid = if !tree_focused {
+            state
+                .split
+                .focused_thread_id()
+                .filter(|tid| !state.is_terminal_thread(tid) && !state.is_group_thread(tid))
+                .or_else(|| {
+                    (!active_id.is_empty()
+                        && !state.is_terminal_thread(active_id)
+                        && !state.is_group_thread(active_id))
+                    .then_some(active_id)
+                })
+        } else {
+            None
+        };
+        let split_subagents: &[SubagentSnapshot] = split_focus_tid
+            .and_then(|tid| state.thread_store.thread_subagents.get(tid))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let split_strip_h = subagent_strip_height(split_subagents.len());
+        let layout = compute_app_layout_with_home(state, f.area(), split_strip_h, true, home_dir);
         let tree_result = if state.ui_prefs.sidebar_hidden || layout.tree_area.width == 0 {
             TreeRenderResult {
                 tree_scroll: state.thread_store.tree.scroll_offset,
@@ -307,6 +326,9 @@ fn render_app_inner(
             cache,
         );
         render_sidebar_overflow_overlay(f, state, tree_focused, &tree_result, theme);
+        if let Some(strip_area) = layout.subagent_strip_area {
+            render_subagent_strip(f, strip_area, split_subagents, theme);
+        }
         let effective_search = split_out
             .updated_search
             .as_ref()
@@ -315,7 +337,7 @@ fn render_app_inner(
             f,
             layout.status_bar_area,
             state,
-            active_subagents.len(),
+            split_subagents.len(),
             &tree_result,
             effective_search,
             theme,
@@ -328,6 +350,7 @@ fn render_app_inner(
             f,
             state,
             theme,
+            truecolor,
             home_dir,
             &mut rendered_help_scroll,
             &mut help_max_scroll,
@@ -453,7 +476,7 @@ fn render_app_inner(
         );
         terminal_inner_size = right_inner.map(|r| (r.height, r.width));
     } else if display_is_group {
-        right_inner = render_group_pane(
+        let g_res = render_group_pane(
             f,
             layout.transcript_area,
             state,
@@ -463,9 +486,13 @@ fn render_app_inner(
                 is_preview: preview.is_some(),
                 focused: tree_focused,
                 borders: Borders::ALL,
+                slot_badge: None,
                 home_dir,
             },
         );
+        max_scroll_usize = g_res.max_scroll;
+        transcript_scroll_y_usize = g_res.scroll_y;
+        right_inner = g_res.inner_rect;
     } else {
         let transcript_borders = if state.ui_prefs.sidebar_hidden {
             Borders::TOP | Borders::BOTTOM
@@ -545,6 +572,7 @@ fn render_app_inner(
         f,
         state,
         theme,
+        truecolor,
         home_dir,
         &mut rendered_help_scroll,
         &mut help_max_scroll,
@@ -591,6 +619,7 @@ fn render_active_modal_overlay(
     f: &mut Frame,
     state: &AppState,
     theme: &ThemePalette,
+    truecolor: bool,
     home_dir: Option<&str>,
     rendered_help_scroll: &mut u16,
     help_max_scroll: &mut u16,
@@ -633,7 +662,7 @@ fn render_active_modal_overlay(
             }
             OverlayModal::Settings(picker) => {
                 settings_modal_hit_map =
-                    render_theme_picker_modal(f, f.area(), picker, state, theme);
+                    render_theme_picker_modal(f, f.area(), picker, state, theme, truecolor);
             }
             OverlayModal::AgentPicker(picker) => {
                 render_agent_picker_modal(f, f.area(), picker, state, theme);

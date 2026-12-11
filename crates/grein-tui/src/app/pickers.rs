@@ -220,6 +220,23 @@ impl App {
         true
     }
 
+    pub(super) fn confirm_config_picker_selection(&mut self) {
+        if let Some(OverlayModal::ConfigPicker(picker)) = self.modals.active.take() {
+            if let Some(choice) = picker
+                .options
+                .get(picker.selected_index)
+                .or_else(|| picker.options.first())
+            {
+                self.pending_actions.push_back(AppAction::SetAgentConfig {
+                    thread_id: picker.thread_id,
+                    config_id: picker.config_id,
+                    value: choice.value.clone(),
+                    set_default: picker.set_default,
+                });
+            }
+        }
+    }
+
     pub(super) fn handle_key_config_picker(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -232,11 +249,49 @@ impl App {
                     picker.selected_index = picker.selected_index.saturating_sub(1);
                 }
             }
+            (KeyCode::Char('p' | 'P'), _) if ctrl && !alt => {
+                if let Some(picker) = self.modals.config_picker_mut() {
+                    picker.selected_index = picker.selected_index.saturating_sub(1);
+                }
+            }
             (KeyCode::Down, false) | (KeyCode::Char('j' | 'J'), _) if no_ctrl_alt => {
                 if let Some(picker) = self.modals.config_picker_mut() {
                     if !picker.options.is_empty() {
                         picker.selected_index =
                             (picker.selected_index + 1).min(picker.options.len() - 1);
+                    }
+                }
+            }
+            (KeyCode::Char('n' | 'N'), _) if ctrl && !alt => {
+                if let Some(picker) = self.modals.config_picker_mut() {
+                    if !picker.options.is_empty() {
+                        picker.selected_index =
+                            (picker.selected_index + 1).min(picker.options.len() - 1);
+                    }
+                }
+            }
+            (KeyCode::PageUp, false) if no_ctrl_alt => {
+                if let Some(picker) = self.modals.config_picker_mut() {
+                    picker.selected_index = picker.selected_index.saturating_sub(10);
+                }
+            }
+            (KeyCode::PageDown, false) if no_ctrl_alt => {
+                if let Some(picker) = self.modals.config_picker_mut() {
+                    if !picker.options.is_empty() {
+                        picker.selected_index =
+                            (picker.selected_index + 10).min(picker.options.len() - 1);
+                    }
+                }
+            }
+            (KeyCode::Home, _) if no_ctrl_alt => {
+                if let Some(picker) = self.modals.config_picker_mut() {
+                    picker.selected_index = 0;
+                }
+            }
+            (KeyCode::End, _) if no_ctrl_alt => {
+                if let Some(picker) = self.modals.config_picker_mut() {
+                    if !picker.options.is_empty() {
+                        picker.selected_index = picker.options.len() - 1;
                     }
                 }
             }
@@ -246,20 +301,7 @@ impl App {
                 }
             }
             (KeyCode::Enter, _) if no_ctrl_alt => {
-                if let Some(OverlayModal::ConfigPicker(picker)) = self.modals.active.take() {
-                    if let Some(choice) = picker
-                        .options
-                        .get(picker.selected_index)
-                        .or_else(|| picker.options.first())
-                    {
-                        self.pending_actions.push_back(AppAction::SetAgentConfig {
-                            thread_id: picker.thread_id,
-                            config_id: picker.config_id,
-                            value: choice.value.clone(),
-                            set_default: picker.set_default,
-                        });
-                    }
-                }
+                self.confirm_config_picker_selection();
             }
             (KeyCode::Esc | KeyCode::Char('q' | 'Q'), _) if no_ctrl_alt => {
                 self.modals.active = None;
@@ -296,6 +338,9 @@ impl App {
             .unwrap_or_default();
         if self.modals.is_palette_active() {
             self.modals.active = None;
+        }
+        if self.interaction.rename_prompt.is_none() {
+            self.interaction.rename_previous_focus = Some(self.interaction.focused_pane);
         }
         self.worktree_panel.worktree_filter_active = false;
         self.worktree_panel.sidebar_view = SidebarView::Grein;
@@ -464,12 +509,18 @@ impl App {
         match (key.code, ctrl, alt) {
             (KeyCode::Esc, false, false) | (KeyCode::Char('c' | 'C'), true, false) => {
                 self.interaction.rename_prompt = None;
+                if let Some(prev) = self.interaction.rename_previous_focus.take() {
+                    self.interaction.focused_pane = prev;
+                }
                 self.interaction.status_notice = Some("Rename cancelled".to_string());
             }
             (KeyCode::Enter, false, false) => {
                 let Some(prompt) = self.interaction.rename_prompt.take() else {
                     return;
                 };
+                if let Some(prev) = self.interaction.rename_previous_focus.take() {
+                    self.interaction.focused_pane = prev;
+                }
                 let new_title = prompt.buffer.trim().to_string();
                 self.interaction.status_notice = None;
                 self.pending_actions.push_back(AppAction::RenameThread {

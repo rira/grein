@@ -5,7 +5,7 @@ use crate::theme::{
     ThemePreset,
 };
 
-use super::editing::{is_altgr_char, is_paste_key};
+use super::editing::is_paste_key;
 use super::settings_rows::settings_modal_rows;
 use super::types::{App, AppAction, OverlayModal};
 
@@ -15,6 +15,7 @@ impl App {
         let mut modal = ThemePickerModal::new(self.ui_prefs.theme_preset, self.ui_prefs.theme_overrides.clone());
         modal.active_tab = tab;
         self.interaction.settings_modal_hit_map = None;
+        self.interaction.settings_color_cursor = 0;
         self.modals.active = Some(OverlayModal::Settings(modal));
     }
 
@@ -44,6 +45,7 @@ impl App {
             picker.active_tab = tab;
             picker.color_input = None;
             picker.color_error = None;
+            self.interaction.settings_color_cursor = 0;
         } else {
             preset_orig = None;
             overrides_orig = None;
@@ -60,6 +62,7 @@ impl App {
     pub(crate) fn confirm_selected_theme(&mut self) {
         if let Some(OverlayModal::Settings(picker)) = self.modals.active.take() {
             self.interaction.settings_modal_hit_map = None;
+            self.interaction.settings_color_cursor = 0;
             let preset = ThemePreset::all()
                 .get(picker.selected_idx)
                 .copied()
@@ -90,6 +93,7 @@ impl App {
                 return;
             };
             self.interaction.settings_modal_hit_map = None;
+            self.interaction.settings_color_cursor = 0;
             let had_uncommitted_preview = self.ui_prefs.theme_preset != picker.original_preset;
             self.ui_prefs.theme_preset = picker.original_preset;
             self.ui_prefs.theme_overrides = picker.original_overrides;
@@ -252,9 +256,11 @@ impl App {
                     .map(ThemePalette::format_color)
                     .unwrap_or_else(|| "default".to_string())
             });
+        let cursor_init = current_text.len();
         if let Some(picker) = self.modals.settings_mut() {
             picker.color_input = Some(current_text);
             picker.color_error = None;
+            self.interaction.settings_color_cursor = cursor_init;
         }
     }
 
@@ -276,6 +282,7 @@ impl App {
                 picker.color_input = None;
                 picker.color_error = None;
             }
+            self.interaction.settings_color_cursor = 0;
             self.apply_color_override_value(token, None);
             return;
         }
@@ -284,6 +291,7 @@ impl App {
                 picker.color_input = None;
                 picker.color_error = None;
             }
+            self.interaction.settings_color_cursor = 0;
             self.apply_color_override_value(token, Some(trimmed.to_string()));
         } else if let Some(picker) = self.modals.settings_mut() {
             picker.color_error = Some(format!(
@@ -310,38 +318,29 @@ impl App {
                         picker.color_input = None;
                         picker.color_error = None;
                     }
+                    self.interaction.settings_color_cursor = 0;
+                    self.interaction.settings_modal_hit_map = None;
                 }
                 (KeyCode::Enter, false, false) => {
                     self.commit_color_input();
-                }
-                (KeyCode::Backspace, false, false) => {
-                    if let Some(picker) = self.modals.settings_mut() {
-                        if let Some(ref mut buf) = picker.color_input {
-                            buf.pop();
-                        }
-                        picker.color_error = None;
-                    }
-                }
-                (KeyCode::Char('u' | 'U'), true, false) => {
-                    if let Some(picker) = self.modals.settings_mut() {
-                        if let Some(ref mut buf) = picker.color_input {
-                            buf.clear();
-                        }
-                        picker.color_error = None;
-                    }
+                    self.interaction.settings_modal_hit_map = None;
                 }
                 _ if is_paste_key(key) => {
                     self.paste_from_clipboard();
                 }
-                (KeyCode::Char(ch), _, _) if is_altgr_char(ch, ctrl, alt) => {
+                _ => {
+                    let mut cursor = self.interaction.settings_color_cursor;
                     if let Some(picker) = self.modals.settings_mut() {
                         if let Some(ref mut buf) = picker.color_input {
-                            buf.push(ch);
+                            let outcome =
+                                crate::ui::apply_edit_key_to(buf, &mut cursor, key, true);
+                            if outcome.text_changed() {
+                                picker.color_error = None;
+                            }
                         }
-                        picker.color_error = None;
                     }
+                    self.interaction.settings_color_cursor = cursor;
                 }
-                _ => {}
             }
             return;
         }
@@ -357,56 +356,87 @@ impl App {
             | (KeyCode::Tab, true)
                 if no_ctrl_alt =>
             {
+                self.interaction.settings_modal_hit_map = None;
                 self.switch_settings_modal_tab(active_tab.prev());
             }
             (KeyCode::Right, false) | (KeyCode::Char('l' | 'L'), _) | (KeyCode::Tab, false)
                 if no_ctrl_alt =>
             {
+                self.interaction.settings_modal_hit_map = None;
                 self.switch_settings_modal_tab(active_tab.next());
             }
             (KeyCode::Up, false) | (KeyCode::Char('k' | 'K'), _) if no_ctrl_alt => {
+                self.interaction.settings_modal_hit_map = None;
+                self.step_settings_modal_selection(true);
+            }
+            (KeyCode::Char('p' | 'P'), _) if ctrl && !alt => {
+                self.interaction.settings_modal_hit_map = None;
                 self.step_settings_modal_selection(true);
             }
             (KeyCode::Down, false) | (KeyCode::Char('j' | 'J'), _) if no_ctrl_alt => {
+                self.interaction.settings_modal_hit_map = None;
                 self.step_settings_modal_selection(false);
             }
-            (KeyCode::Home, _) if no_ctrl_alt => match active_tab {
-                SettingsModalTab::Themes => self.preview_theme_at(0),
-                SettingsModalTab::Colors => {
-                    if let Some(picker) = self.modals.settings_mut() {
-                        picker.color_selected = 0;
+            (KeyCode::Char('n' | 'N'), _) if ctrl && !alt => {
+                self.interaction.settings_modal_hit_map = None;
+                self.step_settings_modal_selection(false);
+            }
+            (KeyCode::PageUp, false) if no_ctrl_alt => {
+                self.interaction.settings_modal_hit_map = None;
+                for _ in 0..10 {
+                    self.step_settings_modal_selection(true);
+                }
+            }
+            (KeyCode::PageDown, false) if no_ctrl_alt => {
+                self.interaction.settings_modal_hit_map = None;
+                for _ in 0..10 {
+                    self.step_settings_modal_selection(false);
+                }
+            }
+            (KeyCode::Home, _) if no_ctrl_alt => {
+                self.interaction.settings_modal_hit_map = None;
+                match active_tab {
+                    SettingsModalTab::Themes => self.preview_theme_at(0),
+                    SettingsModalTab::Colors => {
+                        if let Some(picker) = self.modals.settings_mut() {
+                            picker.color_selected = 0;
+                        }
+                    }
+                    SettingsModalTab::Settings => {
+                        if let Some(picker) = self.modals.settings_mut() {
+                            picker.settings_selected = 0;
+                        }
                     }
                 }
-                SettingsModalTab::Settings => {
-                    if let Some(picker) = self.modals.settings_mut() {
-                        picker.settings_selected = 0;
+            }
+            (KeyCode::End, _) if no_ctrl_alt => {
+                self.interaction.settings_modal_hit_map = None;
+                match active_tab {
+                    SettingsModalTab::Themes => {
+                        let count = ThemePreset::all().len();
+                        if count > 0 {
+                            self.preview_theme_at(count - 1);
+                        }
+                    }
+                    SettingsModalTab::Colors => {
+                        let count = ordered_color_fields().len();
+                        if let Some(picker) = self.modals.settings_mut() {
+                            picker.color_selected = count.saturating_sub(1);
+                        }
+                    }
+                    SettingsModalTab::Settings => {
+                        let count = settings_modal_rows(self).len();
+                        if let Some(picker) = self.modals.settings_mut() {
+                            picker.settings_selected = count.saturating_sub(1);
+                        }
                     }
                 }
-            },
-            (KeyCode::End, _) if no_ctrl_alt => match active_tab {
-                SettingsModalTab::Themes => {
-                    let count = ThemePreset::all().len();
-                    if count > 0 {
-                        self.preview_theme_at(count - 1);
-                    }
-                }
-                SettingsModalTab::Colors => {
-                    let count = ordered_color_fields().len();
-                    if let Some(picker) = self.modals.settings_mut() {
-                        picker.color_selected = count.saturating_sub(1);
-                    }
-                }
-                SettingsModalTab::Settings => {
-                    let count = settings_modal_rows(self).len();
-                    if let Some(picker) = self.modals.settings_mut() {
-                        picker.settings_selected = count.saturating_sub(1);
-                    }
-                }
-            },
+            }
             (KeyCode::Enter, _) if no_ctrl_alt => match active_tab {
                 SettingsModalTab::Themes => self.confirm_selected_theme(),
                 SettingsModalTab::Colors => self.open_selected_color_input(),
                 SettingsModalTab::Settings => {
+                    self.interaction.settings_modal_hit_map = None;
                     let idx = self
                         .modals
                         .settings()
@@ -415,25 +445,30 @@ impl App {
                     self.toggle_setting_at(idx);
                 }
             },
-            (KeyCode::Char(' '), _) if no_ctrl_alt => match active_tab {
-                SettingsModalTab::Themes => {}
-                SettingsModalTab::Colors => self.cycle_selected_color_swatch(),
-                SettingsModalTab::Settings => {
-                    let idx = self
-                        .modals
-                        .settings()
-                        .map(|p| p.settings_selected)
-                        .unwrap_or(0);
-                    self.toggle_setting_at(idx);
+            (KeyCode::Char(' '), _) if no_ctrl_alt => {
+                self.interaction.settings_modal_hit_map = None;
+                match active_tab {
+                    SettingsModalTab::Themes => {}
+                    SettingsModalTab::Colors => self.cycle_selected_color_swatch(),
+                    SettingsModalTab::Settings => {
+                        let idx = self
+                            .modals
+                            .settings()
+                            .map(|p| p.settings_selected)
+                            .unwrap_or(0);
+                        self.toggle_setting_at(idx);
+                    }
                 }
-            },
+            }
             (KeyCode::Char('c' | 'C'), _) if no_ctrl_alt => {
                 if active_tab == SettingsModalTab::Colors {
+                    self.interaction.settings_modal_hit_map = None;
                     self.cycle_selected_color_swatch();
                 }
             }
             (KeyCode::Char('r' | 'R') | KeyCode::Backspace | KeyCode::Delete, _) if no_ctrl_alt => {
                 if active_tab == SettingsModalTab::Colors {
+                    self.interaction.settings_modal_hit_map = None;
                     self.reset_selected_color_override();
                 }
             }

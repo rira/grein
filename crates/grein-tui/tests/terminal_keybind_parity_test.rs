@@ -1002,7 +1002,7 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         assert!(!app.has_copyable_selection());
         assert!(app.pending_actions.is_empty());
     }
-    // 4b. Active selection in WRITE · SHELL copies instead of forwarding SIGINT (\x03)
+    // 4b. In live WRITE · SHELL: Ctrl+Shift+C copies selection, while Ctrl+C ALWAYS forwards SIGINT (\x03)
     {
         let (mut app, clip) = build_parity_app();
         app.switch_thread("s1");
@@ -1045,13 +1045,26 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         assert!(app.has_copyable_selection());
         app.pending_actions.clear();
 
+        // Ctrl+C with active selection in live shell STILL sends SIGINT (\x03) and keeps selection
         feed_wire_to_app(&mut app, b"\x03");
+        assert!(clip.copies().is_empty());
+        assert!(app.has_copyable_selection());
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::PtyWrite {
+                thread_id: "s1".to_string(),
+                bytes: b"\x03".to_vec(),
+            })
+        );
+
+        // Ctrl+Shift+C copies active selection in live shell without forwarding to PTY
+        assert!(app.handle_key_event(KeyEvent::new(
+            KeyCode::Char('C'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        )));
         assert_eq!(clip.copies(), vec![text.to_string()]);
         assert!(!app.has_copyable_selection());
-        assert!(
-            app.pending_actions.is_empty(),
-            "Ctrl+C with active selection must NOT forward SIGINT to PTY"
-        );
+        assert!(app.pending_actions.is_empty());
 
         // 4c. Without selection in WRITE · SHELL, Ctrl+C sends raw SIGINT (b"\x03") to PTY
         feed_wire_to_app(&mut app, b"\x03");

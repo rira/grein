@@ -1,8 +1,9 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::keymap::UNSUPPORTED_KEY_MODIFIERS;
+use crate::ui::apply_edit_key_to;
 
-use super::editing::{is_altgr_char, is_paste_key};
+use super::editing::is_paste_key;
 use super::types::{App, AppAction, FocusedPane, PendingThreadDelete, TreeAction};
 
 impl App {
@@ -19,18 +20,20 @@ impl App {
                     self.recompute_transcript_search_and_scroll();
                 }
             }
-            (KeyCode::Backspace, false, false) => {
-                self.interaction.transcript_search.query.pop();
-                self.recompute_transcript_search_and_scroll();
-            }
             _ if is_paste_key(key) => {
                 self.paste_from_clipboard();
             }
-            (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
-                self.interaction.transcript_search.query.push(c);
-                self.recompute_transcript_search_and_scroll();
+            _ => {
+                let outcome = apply_edit_key_to(
+                    &mut self.interaction.transcript_search.query,
+                    &mut self.interaction.transcript_search.cursor,
+                    key,
+                    true,
+                );
+                if outcome.text_changed() {
+                    self.recompute_transcript_search_and_scroll();
+                }
             }
-            _ => {}
         }
         self.sync_focus_out();
     }
@@ -112,6 +115,29 @@ impl App {
             }
             (KeyCode::Char('K'), _) if no_ctrl_alt => {
                 self.switch_root(false);
+                None
+            }
+            (KeyCode::Home, false) if no_ctrl_alt => {
+                if !self.thread_store.tree.nodes.is_empty() {
+                    if self.thread_store.tree.selected_index() != Some(0) {
+                        self.clear_pane_selection();
+                    }
+                    self.thread_store.tree.select_index(0);
+                    let (sel_id, _) = self.selected_tree_thread_info();
+                    self.maybe_request_pty_snapshot(&sel_id);
+                }
+                None
+            }
+            (KeyCode::End, false) if no_ctrl_alt => {
+                if !self.thread_store.tree.nodes.is_empty() {
+                    let last = self.thread_store.tree.nodes.len() - 1;
+                    if self.thread_store.tree.selected_index() != Some(last) {
+                        self.clear_pane_selection();
+                    }
+                    self.thread_store.tree.select_index(last);
+                    let (sel_id, _) = self.selected_tree_thread_info();
+                    self.maybe_request_pty_snapshot(&sel_id);
+                }
                 None
             }
             (KeyCode::Char('g'), _) if no_ctrl_alt => {

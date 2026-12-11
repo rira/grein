@@ -523,6 +523,18 @@ fn test_pty_sgr_forwarding_vs_alt_drag_override_and_frozen_snapshot() {
         KeyCode::Char('c'),
         KeyModifiers::CONTROL,
     )));
+    assert!(app.interaction.last_copied_text.is_none());
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(grein_tui::app::AppAction::PtyWrite {
+            thread_id: "term1".to_string(),
+            bytes: vec![0x03],
+        })
+    );
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('C'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+    )));
     assert_eq!(app.interaction.last_copied_text.as_deref(), Some("echo hi 🦀!"));
     assert!(app.pending_actions.is_empty());
 
@@ -569,7 +581,7 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
         Some("hi")
     );
 
-    // Triple-click marks whole trimmed row without auto-copying; Ctrl+C copies it.
+    // Triple-click marks whole trimmed row without auto-copying; Ctrl+C sends SIGINT, Ctrl+Shift+C copies it.
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         hi_x,
@@ -586,6 +598,11 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Char('c'),
         KeyModifiers::CONTROL,
+    )));
+    assert!(app.interaction.last_copied_text.is_none());
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('C'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
     )));
     assert_eq!(app.interaction.last_copied_text.as_deref(), Some("echo hi 🦀!"));
 

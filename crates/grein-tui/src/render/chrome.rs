@@ -1,6 +1,7 @@
+use crate::app::render_cache::StatusNoticeKind;
 use crate::app::{AppState, SidebarView};
 use crate::engine_port::{SubagentSnapshot, SubagentStatus};
-use crate::keymap::{BindableAction, KeyChord};
+use crate::keymap::BindableAction;
 use crate::search::{SearchDirection, TranscriptSearchState};
 use crate::status::now_epoch_ms;
 use crate::theme::ThemePalette;
@@ -10,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use super::help_modal::format_chord_os_aware;
 use super::layout::rounded_block;
 
 pub(super) const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -74,6 +76,46 @@ pub(super) fn truncate_single_line(text: &str, max_width: usize) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     UnicodeTextDisplayMetrics.truncate_with_ellipsis(&sanitized, max_width)
+}
+
+pub(super) fn truncate_spans_to_width(
+    spans: Vec<Span<'static>>,
+    max_width: usize,
+) -> Vec<Span<'static>> {
+    if max_width == 0 {
+        return Vec::new();
+    }
+    let total_w: usize = spans.iter().map(|s| display_width(&s.content)).sum();
+    if total_w <= max_width {
+        return spans;
+    }
+    let mut out = Vec::with_capacity(spans.len());
+    let mut used = 0usize;
+    for span in spans {
+        let remaining = max_width.saturating_sub(used);
+        if remaining == 0 {
+            break;
+        }
+        let span_w = display_width(&span.content);
+        if span_w <= remaining {
+            used += span_w;
+            out.push(span);
+        } else {
+            let clipped = UnicodeTextDisplayMetrics.truncate_with_ellipsis(&span.content, remaining);
+            if !clipped.is_empty() {
+                out.push(Span::styled(clipped, span.style));
+            }
+            break;
+        }
+    }
+    out
+}
+
+pub(super) fn truncate_line_spans_to_width(
+    line: Line<'static>,
+    max_width: usize,
+) -> Line<'static> {
+    Line::from(truncate_spans_to_width(line.spans, max_width))
 }
 
 pub(super) fn tail_single_line(text: &str, max_chars: usize) -> String {
@@ -225,11 +267,17 @@ fn format_write_status_hints(
     is_busy: bool,
 ) -> String {
     let km = &state.ui_prefs.keymap;
-    let manage_key = km
-        .chords_for(BindableAction::EnterManageMode)
-        .first()
-        .map(KeyChord::display_label)
+    let first_chord = |action: BindableAction| -> Option<String> {
+        km.chords_for(action)
+            .first()
+            .map(|c| format_chord_os_aware(c, km.preset))
+    };
+    let manage_key = first_chord(BindableAction::EnterManageMode)
         .unwrap_or_else(|| "Ctrl+G".to_string());
+    let help_segment = match first_chord(BindableAction::Help) {
+        Some(h) => format!("{h} help"),
+        None => "/:help".to_string(),
+    };
     if state.ui_prefs.chrome_visibility.compact_hints {
         if active_is_terminal {
             if terminal_exited {
@@ -240,11 +288,8 @@ fn format_write_status_hints(
         if is_busy {
             return format!("Esc cancel · {manage_key} manage");
         }
-        return format!("{manage_key} manage · /:help");
+        return format!("{manage_key} manage · {help_segment}");
     }
-    let first_chord = |action: BindableAction| -> Option<String> {
-        km.chords_for(action).first().map(KeyChord::display_label)
-    };
     let palette_segment = match first_chord(BindableAction::CommandPalette) {
         Some(p) => format!("{p} palette"),
         None => format!("{manage_key} : palette"),
@@ -311,25 +356,53 @@ fn format_write_status_hints(
         Some(zoom_segment),
         scroll_segment,
         nav_segment,
-        Some("/:help".to_string()),
+        Some(help_segment),
     ])
-}
-
-fn is_error_status_notice(notice: &str) -> bool {
-    notice.starts_with("Error:")
-        || notice.starts_with("✖ ")
-        || notice.contains("failed")
-        || notice.starts_with("Unknown ")
-        || notice.starts_with("Cannot ")
 }
 
 fn active_selection_hint(preset: crate::keymap::KeymapPreset) -> &'static str {
     match preset {
-        crate::keymap::KeymapPreset::MacOs => "Selection active · Ctrl+C copy · Esc clear",
+        crate::keymap::KeymapPreset::MacOs => {
+            "Selection active · Cmd+C / Right-click copy · Esc clear"
+        }
         crate::keymap::KeymapPreset::Standard => {
-            "Selection active · Ctrl+Shift+C / Ctrl+C copy · Esc clear"
+            "Selection active · Ctrl+Shift+C / Right-click copy · Esc clear"
         }
     }
+}
+
+fn compact_manage_chord_label(state: &AppState) -> String {
+    let km = &state.ui_prefs.keymap;
+    let Some(chord) = km.chords_for(BindableAction::EnterManageMode).first() else {
+        return "C-g".to_string();
+    };
+    let full = format_chord_os_aware(chord, km.preset);
+    if full == "Ctrl+G" {
+        "C-g".to_string()
+    } else if let Some(rest) = full.strip_prefix("Ctrl+") {
+        format!("C-{}", rest.to_ascii_lowercase())
+    } else {
+        full
+    }
+}
+
+#[derive(Clone)]
+struct RightTelemetrySegment {
+    text: String,
+    compact: Option<String>,
+    style: Style,
+    priority: u8,
+}
+
+fn right_segments_width(segments: &[RightTelemetrySegment]) -> usize {
+    if segments.is_empty() {
+        return 0;
+    }
+    segments
+        .iter()
+        .map(|s| display_width(&s.text))
+        .sum::<usize>()
+        + segments.len().saturating_sub(1) * 3
 }
 
 pub(super) fn render_status_bar_with_theme(
@@ -414,12 +487,16 @@ pub(super) fn render_status_bar_with_theme(
 
     let vis = &state.ui_prefs.chrome_visibility;
     let muted_style = Style::default().fg(theme.muted).bg(bar_bg);
-    let mut right_segments: Vec<(String, Style)> = Vec::new();
-    if !state.ui_prefs.mouse_capture {
-        right_segments.push((
-            "mouse:off".to_string(),
-            Style::default().fg(theme.warning).bg(bar_bg),
-        ));
+    let mut right_segments: Vec<RightTelemetrySegment> = Vec::new();
+    let mouse_off_label = (!state.ui_prefs.mouse_capture)
+        .then(|| format!("mouse:off ({} m)", compact_manage_chord_label(state)));
+    if let Some(ref label) = mouse_off_label {
+        right_segments.push(RightTelemetrySegment {
+            text: label.clone(),
+            compact: Some("mouse:off".to_string()),
+            style: Style::default().fg(theme.warning).bg(bar_bg),
+            priority: 0,
+        });
     }
     if state.split.is_split() {
         let split_badge = match state.split.layout {
@@ -429,26 +506,34 @@ pub(super) fn render_status_bar_with_theme(
             crate::split::SplitLayout::ThreeLeftTwoRightOne => "split 2+1",
             crate::split::SplitLayout::FourGrid => "split 2×2",
         };
-        right_segments.push((
-            split_badge.to_string(),
-            Style::default().fg(theme.accent).bg(bar_bg),
-        ));
+        right_segments.push(RightTelemetrySegment {
+            text: split_badge.to_string(),
+            compact: None,
+            style: Style::default().fg(theme.accent).bg(bar_bg),
+            priority: 2,
+        });
     }
 
     let show_subagents = !active_is_group
         && vis.show_subagents
         && !(vis.hide_zero_subagents && subagent_count == 0);
     if active_is_group {
-        right_segments.push(("group".to_string(), muted_style));
+        right_segments.push(RightTelemetrySegment {
+            text: "group".to_string(),
+            compact: None,
+            style: muted_style,
+            priority: 1,
+        });
     } else if show_subagents {
-        right_segments.push((sa_label.clone(), muted_style));
+        right_segments.push(RightTelemetrySegment {
+            text: sa_label.clone(),
+            compact: None,
+            style: muted_style,
+            priority: if subagent_count > 0 { 1 } else { 2 },
+        });
     }
 
-    let total_right_chars: usize = right_segments
-        .iter()
-        .map(|(s, _)| display_width(s))
-        .sum::<usize>()
-        + right_segments.len().saturating_sub(1) * 3;
+    let total_right_chars = right_segments_width(&right_segments);
 
     let mut spans = vec![
         Span::styled(
@@ -501,15 +586,18 @@ pub(super) fn render_status_bar_with_theme(
         spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
         left_len += display_width(badge) + 1;
     }
-    let tail_subagent = (show_subagents && subagent_count > 0 && right_segments.len() > 1)
-        .then(|| format!(" · {sa_label}"));
     let mut min_right_reserve = if show_subagents && subagent_count > 0 {
         (display_width(&sa_label) + 4).min(total_right_chars + 3)
     } else {
         0
     };
-    if !state.ui_prefs.mouse_capture {
-        min_right_reserve = min_right_reserve.max(display_width("mouse:off") + 2);
+    if let Some(ref label) = mouse_off_label {
+        let desired = if width >= 34 {
+            display_width(label) + 2
+        } else {
+            display_width("mouse:off") + 2
+        };
+        min_right_reserve = min_right_reserve.max(desired);
     }
 
     let mut search_cursor_pos = None;
@@ -530,9 +618,11 @@ pub(super) fn render_status_bar_with_theme(
         } else {
             theme.warning
         };
-        let query_end_col = left_len + display_width(&query_part);
+        let cursor_idx = crate::search::clamp_char_boundary(&search.query, search.cursor);
+        let before_cursor = &search.query[..cursor_idx];
+        let query_cursor_col = left_len + 1 + display_width(before_cursor);
         if search.editing && !state.has_active_modal() && area.width > 1 {
-            let cursor_x = area.x + query_end_col.min(width.saturating_sub(1)) as u16;
+            let cursor_x = area.x + query_cursor_col.min(width.saturating_sub(1)) as u16;
             search_cursor_pos = Some(Position::new(cursor_x, area.y));
         }
         spans.push(Span::styled(
@@ -576,10 +666,10 @@ pub(super) fn render_status_bar_with_theme(
         };
 
         let avail_for_left_extra = width.saturating_sub(left_len + min_right_reserve);
-        let is_error_notice = state
-            .interaction.status_notice
-            .as_deref()
-            .is_some_and(is_error_status_notice);
+        let active_notice = state.status_notice();
+        let is_error_notice = active_notice
+            .as_ref()
+            .is_some_and(|n| n.kind == StatusNoticeKind::Error);
         if state.has_copyable_selection() && !is_error_notice {
             let sel_hint = active_selection_hint(state.ui_prefs.keymap.preset);
             let ideal_hint = width.saturating_sub(left_len + total_right_chars + 1);
@@ -595,31 +685,18 @@ pub(super) fn render_status_bar_with_theme(
                         .add_modifier(Modifier::BOLD),
                 ));
             }
-        } else if let Some(notice) = state.interaction.status_notice.as_deref() {
+        } else if let Some(notice) = active_notice {
             let max_notice_inner = avail_for_left_extra.saturating_sub(2);
             if max_notice_inner > 0 {
-                let clamped_notice = truncate_single_line(notice, max_notice_inner);
+                let clamped_notice = truncate_single_line(&notice.text, max_notice_inner);
                 if !clamped_notice.is_empty() {
                     let notice_text = format!(" {clamped_notice} ");
                     left_len += display_width(&notice_text);
-                    let notice_fg = if clamped_notice.starts_with("✓ ")
-                        || clamped_notice.starts_with("Copied ")
-                        || clamped_notice.starts_with("Joined ")
-                        || clamped_notice.starts_with("Resumed:")
-                        || clamped_notice.starts_with("Expanded ")
-                        || clamped_notice.starts_with("Collapsed ")
-                        || clamped_notice.starts_with("Sidebar ")
-                        || clamped_notice.starts_with("Switched ")
-                        || clamped_notice.starts_with("Worktree ready:")
-                        || clamped_notice.starts_with("Deleted worktree:")
-                        || clamped_notice.starts_with("Set ")
-                        || clamped_notice.starts_with("Reconnected ")
-                    {
-                        theme.success
-                    } else if is_error_status_notice(&clamped_notice) {
-                        theme.error
-                    } else {
-                        theme.warning
+                    let notice_fg = match notice.kind {
+                        StatusNoticeKind::Success => theme.success,
+                        StatusNoticeKind::Error => theme.error,
+                        StatusNoticeKind::Warning => theme.warning,
+                        StatusNoticeKind::Info => theme.accent,
                     };
                     spans.push(Span::styled(
                         notice_text,
@@ -657,58 +734,50 @@ pub(super) fn render_status_bar_with_theme(
     if left_len + 1 + total_right_chars <= width {
         let gap = width - left_len - total_right_chars;
         spans.push(Span::styled(" ".repeat(gap), Style::default().bg(bar_bg)));
-        for (idx, (text, style)) in right_segments.into_iter().enumerate() {
+        for (idx, seg) in right_segments.into_iter().enumerate() {
             if idx > 0 {
                 spans.push(Span::styled(" · ", muted_style));
             }
-            spans.push(Span::styled(text, style));
+            spans.push(Span::styled(seg.text, seg.style));
         }
-    } else if left_len < width {
+    } else if left_len < width && !right_segments.is_empty() {
         let remaining = width - left_len;
         if remaining >= 2 {
             spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
             let avail = remaining - 1;
-            if let Some(ref tail) = tail_subagent {
-                let tail_chars = display_width(tail);
-                if avail >= tail_chars + 2 {
-                    let head_joined = right_segments[..right_segments.len() - 1]
-                        .iter()
-                        .map(|(s, _)| s.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    let head_trunc = truncate_single_line(&head_joined, avail - tail_chars);
-                    let used = display_width(&head_trunc) + tail_chars;
-                    spans.push(Span::styled(head_trunc, muted_style));
-                    spans.push(Span::styled(tail.clone(), muted_style));
-                    let pad = avail.saturating_sub(used);
-                    if pad > 0 {
-                        spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
-                    }
-                } else {
-                    let compact_sa = format!("· {sa_label}");
-                    let candidate = if avail >= display_width(&compact_sa) {
-                        compact_sa
-                    } else {
-                        truncate_single_line(&sa_label, avail)
+            for drop_prio in [2u8, 1u8] {
+                while right_segments.len() > 1 && right_segments_width(&right_segments) > avail {
+                    let Some(idx) = right_segments.iter().rposition(|s| s.priority == drop_prio) else {
+                        break;
                     };
-                    let pad = avail.saturating_sub(display_width(&candidate));
-                    spans.push(Span::styled(candidate, muted_style));
-                    if pad > 0 {
-                        spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
+                    right_segments.remove(idx);
+                }
+            }
+            if right_segments_width(&right_segments) > avail {
+                for seg in &mut right_segments {
+                    if let Some(compact) = seg.compact.take() {
+                        seg.text = compact;
                     }
                 }
-            } else {
-                let full_right = right_segments
-                    .iter()
-                    .map(|(s, _)| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                let compact_right = truncate_single_line(&full_right, avail);
-                let pad = avail.saturating_sub(display_width(&compact_right));
-                spans.push(Span::styled(compact_right, muted_style));
-                if pad > 0 {
-                    spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bar_bg)));
+            }
+            while right_segments.len() > 1 && right_segments_width(&right_segments) > avail {
+                right_segments.pop();
+            }
+            if let Some(only) = right_segments.first_mut() {
+                if display_width(&only.text) > avail {
+                    only.text = truncate_single_line(&only.text, avail);
                 }
+            }
+            let final_w = right_segments_width(&right_segments);
+            let lead_pad = avail.saturating_sub(final_w);
+            if lead_pad > 0 {
+                spans.push(Span::styled(" ".repeat(lead_pad), Style::default().bg(bar_bg)));
+            }
+            for (idx, seg) in right_segments.into_iter().enumerate() {
+                if idx > 0 {
+                    spans.push(Span::styled(" · ", muted_style));
+                }
+                spans.push(Span::styled(seg.text, seg.style));
             }
         }
     }

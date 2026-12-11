@@ -1,7 +1,9 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::engine_port::WorktreeEntry;
+use crate::ui::apply_edit_key_to;
 
+use super::editing::is_paste_key;
 use super::types::{
     App, AppAction, FocusedPane, PendingWorktreeDelete, SidebarView, WorktreeAutocompleteItem,
     WorktreeRow,
@@ -373,6 +375,7 @@ impl App {
         self.worktree_panel.sidebar_view = SidebarView::Worktrees;
         self.worktree_panel.worktree_filter_active = false;
         self.worktree_panel.worktree_filter_query = filter_query.unwrap_or_default();
+        self.worktree_panel.worktree_filter_cursor = self.worktree_panel.worktree_filter_query.len();
         self.worktree_panel.worktree_selected_idx = 0;
         self.worktree_panel.worktree_scroll_offset = 0;
         self.clamp_worktree_selection();
@@ -420,6 +423,44 @@ impl App {
         }
     }
 
+    pub(super) fn handle_key_worktree_filter(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+
+        match (key.code, ctrl, alt) {
+            (KeyCode::Esc, false, false) | (KeyCode::Char('c' | 'C'), true, false) => {
+                self.worktree_panel.worktree_filter_active = false;
+                self.worktree_panel.worktree_filter_query.clear();
+                self.worktree_panel.worktree_filter_cursor = 0;
+                self.clamp_worktree_selection();
+                self.maybe_fetch_selected_worktree_diff(false);
+            }
+            (KeyCode::Enter | KeyCode::Down | KeyCode::Up, false, false)
+                if !shift || key.code == KeyCode::Enter =>
+            {
+                self.worktree_panel.worktree_filter_active = false;
+                self.clamp_worktree_selection();
+                self.maybe_fetch_selected_worktree_diff(false);
+            }
+            _ if is_paste_key(key) => {
+                self.paste_from_clipboard();
+            }
+            _ => {
+                let outcome = apply_edit_key_to(
+                    &mut self.worktree_panel.worktree_filter_query,
+                    &mut self.worktree_panel.worktree_filter_cursor,
+                    key,
+                    true,
+                );
+                if outcome.text_changed() {
+                    self.clamp_worktree_selection();
+                    self.maybe_fetch_selected_worktree_diff(false);
+                }
+            }
+        }
+    }
+
     pub(super) fn handle_key_worktree_autocomplete(&mut self, key: KeyEvent) -> bool {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -430,23 +471,23 @@ impl App {
         }
         let idx = self.worktree_panel.worktree_autocomplete_idx.min(candidates.len() - 1);
 
-        match key.code {
-            KeyCode::Down if !ctrl && !alt && !shift => {
+        match (key.code, ctrl, alt, shift) {
+            (KeyCode::Down, false, false, false) | (KeyCode::Char('n' | 'N'), true, false, _) => {
                 self.composer.composer_desired_col = None;
                 self.worktree_panel.worktree_autocomplete_idx = (idx + 1) % candidates.len();
                 true
             }
-            KeyCode::Up if !ctrl && !alt && !shift => {
+            (KeyCode::Up, false, false, false) | (KeyCode::Char('p' | 'P'), true, false, _) => {
                 self.composer.composer_desired_col = None;
                 self.worktree_panel.worktree_autocomplete_idx = (idx + candidates.len() - 1) % candidates.len();
                 true
             }
-            KeyCode::BackTab if !ctrl && !alt => {
+            (KeyCode::BackTab, false, false, _) => {
                 self.composer.composer_desired_col = None;
                 self.worktree_panel.worktree_autocomplete_idx = (idx + candidates.len() - 1) % candidates.len();
                 true
             }
-            KeyCode::Tab if !ctrl && !alt && !shift => {
+            (KeyCode::Tab, false, false, false) => {
                 match &candidates[idx] {
                     WorktreeAutocompleteItem::CreateNew => {
                         self.composer.input_buffer = "/:worktree".to_string();
@@ -461,7 +502,7 @@ impl App {
                 self.worktree_panel.worktree_autocomplete_idx = 0;
                 true
             }
-            KeyCode::Enter if !ctrl && !alt && !shift => {
+            (KeyCode::Enter, false, false, false) => {
                 let selected = candidates[idx].clone();
                 self.composer.input_buffer.clear();
                 self.composer.cursor_position = 0;
@@ -488,7 +529,7 @@ impl App {
                 }
                 true
             }
-            KeyCode::Esc if !ctrl && !alt => {
+            (KeyCode::Esc, false, false, _) => {
                 self.worktree_panel.worktree_autocomplete_open = false;
                 true
             }
@@ -497,16 +538,35 @@ impl App {
     }
 
     pub(super) fn handle_key_worktrees_tree(&mut self, key: KeyEvent, had_g_prefix: bool) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        let no_ctrl_alt = !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        if !no_ctrl_alt {
-            return;
-        }
+        let no_ctrl_alt = !ctrl && !alt;
 
         let rows = self.visible_worktree_rows();
         let selected_row = rows.get(self.worktree_panel.worktree_selected_idx).cloned();
+
+        if ctrl && !alt {
+            match key.code {
+                KeyCode::Char('n' | 'N') => {
+                    if !rows.is_empty() && self.worktree_panel.worktree_selected_idx + 1 < rows.len()
+                    {
+                        self.worktree_panel.worktree_selected_idx += 1;
+                        self.maybe_fetch_selected_worktree_diff(false);
+                    }
+                }
+                KeyCode::Char('p' | 'P') => {
+                    self.worktree_panel.worktree_selected_idx =
+                        self.worktree_panel.worktree_selected_idx.saturating_sub(1);
+                    self.maybe_fetch_selected_worktree_diff(false);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if !no_ctrl_alt {
+            return;
+        }
 
         match (key.code, shift) {
             (KeyCode::Down, false) | (KeyCode::Char('j'), _) => {
@@ -518,6 +578,16 @@ impl App {
             (KeyCode::Up, false) | (KeyCode::Char('k'), _) => {
                 self.worktree_panel.worktree_selected_idx = self.worktree_panel.worktree_selected_idx.saturating_sub(1);
                 self.maybe_fetch_selected_worktree_diff(false);
+            }
+            (KeyCode::Home, false) => {
+                self.worktree_panel.worktree_selected_idx = 0;
+                self.maybe_fetch_selected_worktree_diff(false);
+            }
+            (KeyCode::End, false) => {
+                if !rows.is_empty() {
+                    self.worktree_panel.worktree_selected_idx = rows.len() - 1;
+                    self.maybe_fetch_selected_worktree_diff(false);
+                }
             }
             (KeyCode::Char('g'), _) => {
                 if had_g_prefix {

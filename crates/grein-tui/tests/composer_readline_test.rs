@@ -403,7 +403,7 @@ fn test_preservations_non_composer_isolation_and_help_modal() {
     assert!(screen.contains("MANAGE Mode"), "Missing MANAGE Mode in help:\n{screen}");
     assert!(screen.contains("Ctrl+A/E/B/F/W/U/K/Y"), "Missing Readline in help:\n{screen}");
     assert!(
-        screen.contains("Esc/q/? Close") || screen.contains("Esc, q, ?, or Enter to close"),
+        screen.contains("Esc/q/? Close") || screen.contains("Esc, q, or ? to close"),
         "Help modal footer clipped:\n{screen}"
     );
 }

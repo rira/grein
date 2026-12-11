@@ -1789,7 +1789,7 @@ async fn test_e2e_minimal_composer_and_help_modal_triggers_dismissal() {
         assert!(full_text.contains("/:join"));
         assert!(full_text.contains("/:theme"));
         assert!(full_text.contains("/:bind"));
-        assert!(full_text.contains("Esc, q, ?, or Enter to close"));
+        assert!(full_text.contains("Esc, q, or ? to close"));
         assert!(engine.recorded_turns().is_empty());
     }
 
@@ -1835,10 +1835,11 @@ async fn test_e2e_minimal_composer_and_help_modal_triggers_dismissal() {
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     send_key(&key_tx, KeyCode::Char('?'), KeyModifiers::NONE);
 
-    // Open with '/:help', dismiss with Enter
+    // Open with '/:help', bare Enter does NOT close Help (filter inactive), dismiss with Esc
     send_text(&key_tx, "/:help");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
+    send_key(&key_tx, KeyCode::Esc, KeyModifiers::NONE);
 
     // Verify Composer remains focused & functional after all modal dismissals
     send_text(&key_tx, "still interactive");

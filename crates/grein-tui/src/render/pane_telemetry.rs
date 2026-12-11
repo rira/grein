@@ -360,3 +360,23 @@ pub fn format_shell_footer_line(
 
     fit_segments_to_budget(segments, border_width, theme)
 }
+
+/// Concise footer guidance for an exited PTY shell pane.
+pub fn format_exited_shell_hint_line(
+    available_width: u16,
+    theme: &ThemePalette,
+) -> Option<Line<'static>> {
+    let text = if available_width >= 48 {
+        " [Enter] restart · j/k/PgUp/PgDn scroll · Esc tree "
+    } else if available_width >= 30 {
+        " [Enter] restart · j/k scroll "
+    } else if available_width >= 18 {
+        " [Enter] restart "
+    } else {
+        return None;
+    };
+    Some(Line::from(Span::styled(
+        text.to_string(),
+        Style::default().fg(theme.muted),
+    )))
+}

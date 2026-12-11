@@ -242,6 +242,12 @@ impl ThemePalette {
         presets::palette_for_preset(preset)
     }
 
+    pub fn has_rgb_colors(&self) -> bool {
+        THEME_TOKEN_SPECS
+            .iter()
+            .any(|spec| matches!((spec.get)(self), Color::Rgb(..)))
+    }
+
     pub fn adapt_for_color_support(&self, truecolor: bool) -> Self {
         let mut adapted = self.clone();
         if truecolor {
@@ -253,6 +259,75 @@ impl ThemePalette {
                 *slot = Color::Indexed(color_caps::rgb_to_xterm256(r, g, b));
             }
         }
+
+        fn nudge_if_collides(orig: Color, slot: &mut Color, avoid: &[Color]) {
+            let Color::Rgb(r, g, b) = orig else {
+                return;
+            };
+            if !avoid.contains(slot) {
+                return;
+            }
+            let excluded: Vec<u8> = avoid
+                .iter()
+                .filter_map(|c| match c {
+                    Color::Indexed(idx) => Some(*idx),
+                    _ => None,
+                })
+                .collect();
+            *slot = Color::Indexed(color_caps::rgb_to_xterm256_excluding(r, g, b, &excluded));
+        }
+
+        nudge_if_collides(self.status_bar_bg, &mut adapted.status_bar_bg, &[adapted.panel_bg]);
+        nudge_if_collides(
+            self.selection_bg,
+            &mut adapted.selection_bg,
+            &[adapted.panel_bg, adapted.status_bar_bg],
+        );
+        nudge_if_collides(
+            self.inline_code_bg,
+            &mut adapted.inline_code_bg,
+            &[adapted.panel_bg, adapted.status_bar_bg, adapted.selection_bg],
+        );
+        nudge_if_collides(
+            self.text,
+            &mut adapted.text,
+            &[adapted.panel_bg, adapted.bg],
+        );
+        nudge_if_collides(
+            self.muted,
+            &mut adapted.muted,
+            &[adapted.text, adapted.panel_bg, adapted.status_bar_bg],
+        );
+        nudge_if_collides(
+            self.ghost_text,
+            &mut adapted.ghost_text,
+            &[adapted.text, adapted.panel_bg],
+        );
+        nudge_if_collides(
+            self.inline_code,
+            &mut adapted.inline_code,
+            &[adapted.text, adapted.panel_bg, adapted.inline_code_bg],
+        );
+        nudge_if_collides(self.user_text, &mut adapted.user_text, &[adapted.panel_bg]);
+        nudge_if_collides(self.code_comment, &mut adapted.code_comment, &[adapted.panel_bg]);
+        nudge_if_collides(self.table_header, &mut adapted.table_header, &[adapted.panel_bg]);
+        nudge_if_collides(self.heading, &mut adapted.heading, &[adapted.panel_bg]);
+        nudge_if_collides(
+            self.selection_fg,
+            &mut adapted.selection_fg,
+            &[adapted.selection_bg],
+        );
+        nudge_if_collides(
+            self.pill_write_fg,
+            &mut adapted.pill_write_fg,
+            &[adapted.pill_write_bg],
+        );
+        nudge_if_collides(
+            self.pill_manage_fg,
+            &mut adapted.pill_manage_fg,
+            &[adapted.pill_manage_bg],
+        );
+
         adapted
     }
 

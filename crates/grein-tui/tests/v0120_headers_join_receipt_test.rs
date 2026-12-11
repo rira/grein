@@ -143,6 +143,7 @@ fn diff_stats_render_colored_on_agent_header_worktree_sidebar_and_diff_header() 
     dirty_wt.added_lines = 128;
     dirty_wt.deleted_lines = 45;
 
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     app.worktree_panel.worktrees = vec![clean_wt];
     let width_without_stats = compute_sidebar_width(&app, 200);
     app.worktree_panel.worktrees = vec![dirty_wt];

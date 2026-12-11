@@ -452,6 +452,12 @@ impl App {
 
         let (pane, display_thread_id) = self.visible_right_pane_target();
         if self.is_group_thread(&display_thread_id) {
+            let vp = self.transcript_viewport_mut(&display_thread_id);
+            if is_up {
+                vp.scroll_up(3);
+            } else {
+                vp.scroll_down(3);
+            }
             return true;
         }
         if pane == SelectionPane::Terminal {
@@ -498,7 +504,7 @@ impl App {
         true
     }
 
-    fn handle_settings_modal_mouse(&mut self, mouse: MouseEvent) -> Option<bool> {
+    pub(super) fn handle_settings_modal_mouse(&mut self, mouse: MouseEvent) -> Option<bool> {
         if self.top_modal() != Some(super::types::ActiveModal::Settings) {
             return None;
         }
@@ -605,69 +611,11 @@ impl App {
 
     pub fn handle_mouse_event(&mut self, mouse: MouseEvent) -> bool {
         self.sync_focus_in();
-        if let Some(handled) = self.handle_settings_modal_mouse(mouse) {
-            self.sync_focus_out();
-            return handled;
-        }
         let top_modal = self.top_modal();
-        if self.has_active_modal()
-            && !matches!(
-                top_modal,
-                Some(
-                    super::types::ActiveModal::Help
-                        | super::types::ActiveModal::Permission
-                        | super::types::ActiveModal::SessionPicker
-                )
-            )
-        {
-            self.clear_pane_selection_dragging();
-            self.sync_focus_out();
-            return false;
-        }
-        if top_modal == Some(super::types::ActiveModal::SessionPicker) {
-            let handled = self.handle_mouse_session_picker(mouse);
-            self.clear_pane_selection_dragging();
-            self.sync_focus_out();
-            return handled;
-        }
-        if top_modal == Some(super::types::ActiveModal::Permission) {
-            let handled = match mouse.kind {
-                MouseEventKind::ScrollUp => {
-                    self.modals.permission_scroll_offset =
-                        self.modals.permission_scroll_offset.saturating_sub(3);
-                    true
-                }
-                MouseEventKind::ScrollDown => {
-                    self.modals.permission_scroll_offset = self
-                        .modals
-                        .permission_scroll_offset
-                        .saturating_add(3)
-                        .min(self.modals.permission_max_scroll);
-                    true
-                }
-                _ => false,
-            };
-            self.clear_pane_selection_dragging();
-            self.sync_focus_out();
-            return handled;
-        }
-        if top_modal == Some(super::types::ActiveModal::Help) {
-            let handled = match mouse.kind {
-                MouseEventKind::ScrollUp => {
-                    if let Some(help) = self.modals.help_mut() {
-                        help.scroll_offset = help.scroll_offset.saturating_sub(3);
-                    }
-                    true
-                }
-                MouseEventKind::ScrollDown => {
-                    if let Some(help) = self.modals.help_mut() {
-                        help.scroll_offset =
-                            help.scroll_offset.saturating_add(3).min(help.max_scroll);
-                    }
-                    true
-                }
-                _ => false,
-            };
+        if let Some(handled) = self.handle_active_modal_mouse(mouse) {
+            if top_modal != Some(super::types::ActiveModal::Help) {
+                self.clear_pane_selection_dragging();
+            }
             self.sync_focus_out();
             return handled;
         }

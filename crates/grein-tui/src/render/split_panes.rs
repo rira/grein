@@ -203,7 +203,7 @@ pub(super) fn render_split_workspace(
         };
 
         if state.is_group_thread(tid) {
-            let inner = render_group_pane_with_borders(
+            let g_res = render_group_pane_with_borders(
                 f,
                 slot.rect,
                 state,
@@ -213,23 +213,31 @@ pub(super) fn render_split_workspace(
                     is_preview,
                     focused: pane_focused,
                     borders: Borders::ALL,
+                    slot_badge: Some(slot.label.as_str()),
                     home_dir,
                 },
             );
-            if pane_focused || right_inner_fallback.is_none() {
-                right_inner_fallback = inner;
+            agent_max_scrolls.push((tid.to_string(), g_res.max_scroll));
+            if pane_focused || tid == active_id || right_inner_fallback.is_none() {
+                if pane_focused || tid == active_id {
+                    primary_thread_id = tid.to_string();
+                    primary_max_scroll = g_res.max_scroll;
+                    primary_transcript_inner_height = slot.rect.height.saturating_sub(2);
+                    primary_scroll_y = g_res.scroll_y;
+                }
+                right_inner_fallback = g_res.inner_rect;
             }
             rendered_panes.push(SplitPaneHit {
                 slot_id: slot.slot_id,
                 outer_rect: slot.rect,
-                content_inner: inner,
+                content_inner: g_res.inner_rect,
                 composer_inner: None,
                 thread_id: Some(tid.to_string()),
                 kind: SplitPaneKind::Group,
                 is_pinned: slot.is_pinned,
                 is_focused: pane_focused,
                 is_preview,
-                scroll_y: 0,
+                scroll_y: g_res.scroll_y,
                 rendered_lines: Arc::new(Vec::new()),
                 rendered_meta: Arc::new(Vec::new()),
             });
@@ -250,6 +258,7 @@ pub(super) fn render_split_workspace(
                 slot.is_pinned,
                 selection_active,
                 Some(slot.slot_id),
+                Some(slot.label.as_str()),
                 home_dir,
             );
             if !is_preview {
@@ -343,6 +352,7 @@ pub(super) fn render_split_workspace(
             allow_search,
             selection_active,
             Some(slot.slot_id),
+            Some(slot.label.as_str()),
             show_transcript_footer,
             capture_lines,
             truecolor,

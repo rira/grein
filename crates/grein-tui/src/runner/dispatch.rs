@@ -90,6 +90,7 @@ pub(super) enum RunnerLocalEvent {
     WorktreesPruned(String),
     AutocompleteContextLoaded {
         cwd: Option<String>,
+        generation: u64,
         prompts: Vec<String>,
         files: Vec<String>,
     },
@@ -577,8 +578,13 @@ pub(super) fn dispatch_action(
                 }
             });
         }
-        AppAction::FetchAutocompleteContext { cwd } => {
-            super::reconnect::dispatch_fetch_autocomplete_context(engine, cwd, local_ev_tx);
+        AppAction::FetchAutocompleteContext { cwd, generation } => {
+            super::reconnect::dispatch_fetch_autocomplete_context(
+                engine,
+                cwd,
+                generation,
+                local_ev_tx,
+            );
         }
         AppAction::SendPromptWithAttachments {
             thread_id,

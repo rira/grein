@@ -6,7 +6,8 @@ use ratatui::Frame;
 
 use crate::app::{settings_modal_rows, AppState};
 use crate::theme::{
-    ordered_color_fields, SettingsModalTab, ThemePalette, ThemePickerModal, ThemePreset,
+    ordered_color_fields, rgb_to_xterm256, SettingsModalTab, ThemePalette, ThemePickerModal,
+    ThemePreset,
 };
 
 use super::layout::rounded_block;
@@ -127,6 +128,7 @@ fn build_theme_lines(
     picker: &ThemePickerModal,
     theme: &ThemePalette,
     width: usize,
+    truecolor: bool,
 ) -> Vec<Line<'static>> {
     let presets = ThemePreset::all();
     let mut lines = Vec::with_capacity(presets.len());
@@ -134,7 +136,7 @@ fn build_theme_lines(
         let is_selected = idx == picker.selected_idx;
         let is_original = *preset == picker.original_preset;
         let suffix = if is_original { " (saved)" } else { "" };
-        let preset_palette = ThemePalette::from_preset(*preset);
+        let preset_palette = ThemePalette::from_preset(*preset).adapt_for_color_support(truecolor);
         let swatch = preset_palette.swatch_colors();
         let tone_label = preset.tone().label();
         let name = preset.display_name();
@@ -197,6 +199,7 @@ fn build_color_lines(
     state: &AppState,
     theme: &ThemePalette,
     width: usize,
+    truecolor: bool,
 ) -> Vec<Line<'static>> {
     let fields = ordered_color_fields();
     let selected = picker.color_selected.min(fields.len().saturating_sub(1));
@@ -204,7 +207,14 @@ fn build_color_lines(
 
     for (idx, &(token, desc)) in fields.iter().enumerate() {
         let is_selected = idx == selected;
-        let color = theme.color_for_field(token).unwrap_or(Color::Reset);
+        let raw_color = theme.color_for_field(token).unwrap_or(Color::Reset);
+        let color = if truecolor {
+            raw_color
+        } else if let Color::Rgb(r, g, b) = raw_color {
+            Color::Indexed(rgb_to_xterm256(r, g, b))
+        } else {
+            raw_color
+        };
         let override_val = state.ui_prefs.theme_overrides.get(token);
         let is_custom = override_val.is_some();
         let val_label = override_val
@@ -407,12 +417,24 @@ fn build_settings_lines(
     lines
 }
 
+#[cfg(test)]
 pub(super) fn render_settings_modal(
     f: &mut Frame,
     area: Rect,
     picker: &ThemePickerModal,
     state: &AppState,
     theme: &ThemePalette,
+) -> Option<SettingsModalHitMap> {
+    render_settings_modal_with_color_support(f, area, picker, state, theme, true)
+}
+
+pub(super) fn render_settings_modal_with_color_support(
+    f: &mut Frame,
+    area: Rect,
+    picker: &ThemePickerModal,
+    state: &AppState,
+    theme: &ThemePalette,
+    truecolor: bool,
 ) -> Option<SettingsModalHitMap> {
     if area.width == 0 || area.height == 0 {
         return None;
@@ -450,12 +472,12 @@ pub(super) fn render_settings_modal(
 
     let (lines, selected, item_count) = match picker.active_tab {
         SettingsModalTab::Themes => {
-            let lines = build_theme_lines(picker, theme, inner.width as usize);
+            let lines = build_theme_lines(picker, theme, inner.width as usize, truecolor);
             let len = lines.len();
             (lines, picker.selected_idx.min(len.saturating_sub(1)), len)
         }
         SettingsModalTab::Colors => {
-            let lines = build_color_lines(picker, state, theme, inner.width as usize);
+            let lines = build_color_lines(picker, state, theme, inner.width as usize, truecolor);
             let len = lines.len();
             (lines, picker.color_selected.min(len.saturating_sub(1)), len)
         }
@@ -497,8 +519,11 @@ pub(super) fn render_settings_modal(
                 Span::styled(input_buf.clone(), Style::default().fg(theme.text)),
             ]);
             f.render_widget(Paragraph::new(input_line), input_area);
+            let cursor_idx =
+                crate::search::clamp_char_boundary(input_buf, state.interaction.settings_color_cursor);
+            let before_cursor = &input_buf[..cursor_idx];
             let cursor_offset = (super::chrome::display_width(&prefix)
-                + super::chrome::display_width(input_buf)) as u16;
+                + super::chrome::display_width(before_cursor)) as u16;
             let cursor_x = input_area.x + cursor_offset.min(input_area.width.saturating_sub(1));
             f.set_cursor_position(Position::new(cursor_x, input_area.y));
         }

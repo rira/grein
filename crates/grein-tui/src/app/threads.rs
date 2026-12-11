@@ -397,6 +397,37 @@ impl App {
         }
     }
 
+    pub(crate) fn terminal_scroll_page_lines(&self) -> isize {
+        let (rows, _) = self.current_terminal_dims_or_default();
+        (rows.saturating_sub(1) / 2).max(5) as isize
+    }
+
+    pub(crate) fn queue_autocomplete_context_fetch(&mut self, cwd: Option<String>) {
+        self.composer.autocomplete_context_generation =
+            self.composer.autocomplete_context_generation.wrapping_add(1);
+        let generation = self.composer.autocomplete_context_generation;
+        self.pending_actions
+            .retain(|a| !matches!(a, AppAction::FetchAutocompleteContext { .. }));
+        self.pending_actions
+            .push_back(AppAction::FetchAutocompleteContext { cwd, generation });
+    }
+
+    pub(crate) fn refresh_autocomplete_context_for_active(&mut self, prev_cwd: Option<String>) {
+        let active_id = self.thread_store.active_thread_id.clone();
+        let active_is_agent =
+            !self.is_terminal_thread(&active_id) && !self.is_group_thread(&active_id);
+        if !active_is_agent {
+            return;
+        }
+        let new_cwd = self.effective_thread_cwd(&active_id);
+        if new_cwd != prev_cwd {
+            self.composer.autocomplete_workspace_files.clear();
+            self.composer.composer_completion = None;
+            self.composer.last_autocomplete_cwd = new_cwd.clone();
+            self.queue_autocomplete_context_fetch(new_cwd);
+        }
+    }
+
     pub(crate) fn dispatch_create_terminal(
         &mut self,
         parent_thread_id: Option<String>,
@@ -466,23 +497,12 @@ impl App {
             .get(&self.thread_store.active_thread_id)
             .cloned()
             .unwrap_or_default();
-        self.thread_store.thread_viewports
-            .entry(self.thread_store.active_thread_id.clone())
-            .or_default();
         let active_id = self.thread_store.active_thread_id.clone();
+        self.transcript_viewport_mut(&active_id);
         self.split.sync_active_selection(active_id.clone());
         self.clear_unread_badge(&active_id);
         self.clear_copy_flash();
-        let active_is_agent =
-            !self.is_terminal_thread(&active_id) && !self.is_group_thread(&active_id);
-        if active_is_agent {
-            let new_cwd = self.effective_thread_cwd(&active_id);
-            if new_cwd != prev_cwd {
-                self.composer.last_autocomplete_cwd = new_cwd.clone();
-                self.pending_actions
-                    .push_back(AppAction::FetchAutocompleteContext { cwd: new_cwd });
-            }
-        }
+        self.refresh_autocomplete_context_for_active(prev_cwd);
         self.unfold_ancestors_for(&active_id);
         self.sync_anchors();
         self.select_active_thread_in_tree();

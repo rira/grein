@@ -155,6 +155,41 @@ impl App {
                     ranked.push((tier, idx, cand));
                 }
             }
+            if ranked.is_empty() && !query_low.is_empty() {
+                let mut colon_pool: Vec<SlashPopupCandidate> = Vec::new();
+                for spec in COMMAND_SPECS {
+                    push_unique_candidate(
+                        &mut colon_pool,
+                        SlashPopupCandidate {
+                            command: format!("/:{}", spec.name),
+                            arg_hint: spec.arg_hint,
+                            description: format!("Grein command (use /:{}) — {}", spec.name, spec.description),
+                        },
+                    );
+                }
+                for spec in COMMAND_SPECS {
+                    for &alias in spec.aliases {
+                        push_unique_candidate(
+                            &mut colon_pool,
+                            SlashPopupCandidate {
+                                command: format!("/:{alias}"),
+                                arg_hint: spec.arg_hint,
+                                description: format!(
+                                    "Grein command (use /:{alias}) — {}",
+                                    spec.description
+                                ),
+                            },
+                        );
+                    }
+                }
+                let colon_query = format!("/:{after_slash}");
+                for (idx, cand) in colon_pool.into_iter().enumerate() {
+                    if let Some(tier) = rank_command_match(&cand.command, &colon_query, &query_low)
+                    {
+                        ranked.push((tier, idx, cand));
+                    }
+                }
+            }
         }
 
         ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
@@ -386,6 +421,16 @@ impl App {
                         return false;
                     }
                     let selected = &candidates[idx];
+                    if !self.composer.input_buffer.trim_start().starts_with("/:")
+                        && selected.command.starts_with("/:")
+                        && self
+                            .composer
+                            .input_buffer
+                            .trim()
+                            .eq_ignore_ascii_case(&selected.command.replacen("/:", "/", 1))
+                    {
+                        return false;
+                    }
                     if self
                         .composer.input_buffer
                         .trim()

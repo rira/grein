@@ -259,18 +259,10 @@ impl BindableAction {
                 KeyCode::Down,
                 KeyModifiers::CONTROL | KeyModifiers::SHIFT,
             )],
-            Self::AcceptCompletion => vec![
-                KeyChord::new(KeyCode::Tab, KeyModifiers::NONE),
-                KeyChord::new(KeyCode::Char('y'), KeyModifiers::CONTROL),
-            ],
-            Self::NextCompletion => vec![
-                KeyChord::new(KeyCode::BackTab, KeyModifiers::NONE),
-                KeyChord::new(KeyCode::Char('n'), KeyModifiers::CONTROL),
-            ],
+            Self::AcceptCompletion => vec![KeyChord::new(KeyCode::Tab, KeyModifiers::NONE)],
+            Self::NextCompletion => vec![KeyChord::new(KeyCode::Char('n'), KeyModifiers::CONTROL)],
             Self::PrevCompletion => vec![KeyChord::new(KeyCode::Char('p'), KeyModifiers::CONTROL)],
-            Self::DismissCompletion => {
-                vec![KeyChord::new(KeyCode::Char('e'), KeyModifiers::CONTROL)]
-            }
+            Self::DismissCompletion => vec![KeyChord::new(KeyCode::Esc, KeyModifiers::NONE)],
             _ => Vec::new(),
         }
     }

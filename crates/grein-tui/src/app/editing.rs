@@ -100,6 +100,8 @@ impl App {
         if let Some(modal) = self.top_modal() {
             let handled = match modal {
                 ActiveModal::Settings => {
+                    let mut cursor = self.interaction.settings_color_cursor;
+                    let mut updated = false;
                     if let Some(picker) = self.modals.settings_mut() {
                         if picker.active_tab == crate::theme::SettingsModalTab::Colors {
                             if let Some(ref mut buf) = picker.color_input {
@@ -107,18 +109,16 @@ impl App {
                                 if clean.is_empty() {
                                     return false;
                                 }
-                                buf.push_str(&clean);
+                                crate::ui::insert_single_line_into(buf, &mut cursor, &clean);
                                 picker.color_error = None;
-                                true
-                            } else {
-                                false
+                                updated = true;
                             }
-                        } else {
-                            false
                         }
-                    } else {
-                        false
                     }
+                    if updated {
+                        self.interaction.settings_color_cursor = cursor;
+                    }
+                    updated
                 }
                 ActiveModal::Palette => {
                     if let Some(p) = self.modals.palette_mut() {
@@ -135,11 +135,7 @@ impl App {
                 ActiveModal::Help => {
                     if let Some(help) = self.modals.help_mut() {
                         if help.filter_active {
-                            let single_line: String =
-                                text.chars().filter(|&c| c != '\r' && c != '\n').collect();
-                            if !single_line.is_empty() {
-                                help.filter_input.buffer.push_str(&single_line);
-                                help.filter_input.cursor = help.filter_input.buffer.len();
+                            if help.filter_input.insert_single_line(text) {
                                 help.scroll_offset = 0;
                             }
                             true
@@ -184,23 +180,32 @@ impl App {
             return true;
         }
         if self.interaction.focused_pane == FocusedPane::Tree {
-            let single_line: String = text.chars().filter(|&c| c != '\r' && c != '\n').collect();
             if let Some(ref mut prompt) = self.interaction.rename_prompt {
-                let pos = clamp_char_boundary(&prompt.buffer, prompt.cursor);
-                prompt.buffer.insert_str(pos, &single_line);
-                prompt.cursor = pos + single_line.len();
+                let _ = crate::ui::insert_single_line_into(
+                    &mut prompt.buffer,
+                    &mut prompt.cursor,
+                    text,
+                );
                 self.sync_focus_out();
                 return true;
             }
             if self.worktree_panel.sidebar_view == SidebarView::Worktrees && self.worktree_panel.worktree_filter_active {
-                self.worktree_panel.worktree_filter_query.push_str(&single_line);
+                let _ = crate::ui::insert_single_line_into(
+                    &mut self.worktree_panel.worktree_filter_query,
+                    &mut self.worktree_panel.worktree_filter_cursor,
+                    text,
+                );
                 self.clamp_worktree_selection();
                 self.maybe_fetch_selected_worktree_diff(false);
                 self.sync_focus_out();
                 return true;
             }
             if self.interaction.transcript_search.editing {
-                self.interaction.transcript_search.query.push_str(&single_line);
+                let _ = crate::ui::insert_single_line_into(
+                    &mut self.interaction.transcript_search.query,
+                    &mut self.interaction.transcript_search.cursor,
+                    text,
+                );
                 self.recompute_transcript_search_and_scroll();
                 self.sync_focus_out();
                 return true;
@@ -208,8 +213,11 @@ impl App {
             return false;
         }
         if self.interaction.transcript_search.editing {
-            let single_line: String = text.chars().filter(|&c| c != '\r' && c != '\n').collect();
-            self.interaction.transcript_search.query.push_str(&single_line);
+            let _ = crate::ui::insert_single_line_into(
+                &mut self.interaction.transcript_search.query,
+                &mut self.interaction.transcript_search.cursor,
+                text,
+            );
             self.recompute_transcript_search_and_scroll();
             self.sync_focus_out();
             return true;
