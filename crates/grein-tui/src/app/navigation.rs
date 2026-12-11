@@ -395,6 +395,8 @@ impl App {
                     FocusedPane::Composer
                 };
                 self.sync_focus_out();
+            } else if self.ui_prefs.sidebar_hidden {
+                self.focus_tree();
             } else {
                 let _ = self.activate_selected_tree_node();
             }

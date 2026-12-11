@@ -7,7 +7,8 @@ use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::RoutingWorkspaceIsolator;
 
 use super::super::ports::{
-    ServerInfoPort, TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
+    AutocompleteContextPort, ServerInfoPort, TerminalPtyUseCasePort, ThreadUseCasePort,
+    WorktreeUseCasePort,
 };
 use super::super::types::parse_typed_id;
 use super::{EngineDependencies, InProcessEngine};
@@ -400,4 +401,74 @@ async fn focus_or_create_workspace_root_preserves_existing_terminal_root() {
         .focus_or_create_workspace_for_mode(&canon_a, grein_core::model::ThreadKind::Group)
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn list_workspace_files_discovers_agent_repo_or_worktree_root_never_launch_cwd() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
+
+    let launch_repo = init_git_repo(&temp.path().join("launch-repo"));
+    std::fs::write(launch_repo.join("launch_only.rs"), "pub fn launch() {}\n").unwrap();
+
+    let agent_repo = init_git_repo(&temp.path().join("agent-repo"));
+    std::fs::create_dir_all(agent_repo.join("src")).unwrap();
+    std::fs::write(agent_repo.join("src/server.rs"), "pub fn serve() {}\n").unwrap();
+    std::fs::write(agent_repo.join("Cargo.toml"), "[package]\nname = \"agent\"\n").unwrap();
+
+    let wt_dir = temp.path().join("agent-wt");
+    assert!(Command::new("git")
+        .args(["worktree", "add", "-b", "wt-files-branch"])
+        .arg(&wt_dir)
+        .current_dir(&agent_repo)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .status()
+        .expect("git worktree add")
+        .success());
+    let wt_canon = std::fs::canonicalize(&wt_dir).expect("canon wt");
+    std::fs::create_dir_all(wt_canon.join("nested")).unwrap();
+    std::fs::write(wt_canon.join("wt_only.rs"), "pub fn wt() {}\n").unwrap();
+
+    let db_path = temp.path().join("ws_files.db");
+    let engine = hybrid_engine(&db_path, launch_repo.clone());
+
+    let sub_files = engine
+        .list_workspace_files(Some(agent_repo.join("src").to_str().unwrap()))
+        .await
+        .expect("list agent repo files from subdir");
+    assert!(
+        sub_files.contains(&"src/server.rs".to_string()),
+        "must discover repo root and return repo-relative path: {sub_files:?}"
+    );
+    assert!(
+        sub_files.contains(&"Cargo.toml".to_string()),
+        "must include repo root Cargo.toml when cwd is subdir: {sub_files:?}"
+    );
+    assert!(
+        !sub_files.contains(&"launch_only.rs".to_string()),
+        "must never fall back to launch_repo files: {sub_files:?}"
+    );
+
+    let wt_files = engine
+        .list_workspace_files(Some(wt_canon.join("nested").to_str().unwrap()))
+        .await
+        .expect("list linked worktree files from subdir");
+    assert!(
+        wt_files.contains(&"wt_only.rs".to_string()),
+        "must discover linked worktree root from nested subdir: {wt_files:?}"
+    );
+    assert!(
+        !wt_files.contains(&"launch_only.rs".to_string()),
+        "worktree listing must not leak launch_repo files: {wt_files:?}"
+    );
+
+    let fallback_files = engine
+        .list_workspace_files(Some("/nonexistent/grein/missing_dir_xyz"))
+        .await
+        .expect("fallback list");
+    assert!(
+        fallback_files.contains(&"launch_only.rs".to_string()),
+        "nonexistent explicit root falls back to engine launch cwd: {fallback_files:?}"
+    );
 }

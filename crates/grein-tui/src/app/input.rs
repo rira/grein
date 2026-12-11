@@ -109,7 +109,14 @@ impl App {
             return true;
         }
 
-        if ctrl && !alt && !shift && matches!(key.code, KeyCode::Char('c' | 'C'))
+        let live_terminal_focused = self.interaction.focused_pane == FocusedPane::Terminal
+            && !self.active_is_group()
+            && !self.is_terminal_exited(&self.thread_store.active_thread_id);
+        if ctrl
+            && !alt
+            && !shift
+            && matches!(key.code, KeyCode::Char('c' | 'C'))
+            && !live_terminal_focused
             && self.has_copyable_selection()
         {
             self.interaction.pending_g_prefix = false;
@@ -148,6 +155,7 @@ impl App {
 
             if self.interaction.focused_pane == FocusedPane::Terminal {
                 if self.is_terminal_exited(&self.thread_store.active_thread_id) {
+                    let tid = self.thread_store.active_thread_id.clone();
                     if key.code == KeyCode::Esc && no_ctrl_alt {
                         if self.interaction.pane_selection.is_some() {
                             self.clear_pane_selection();
@@ -160,9 +168,36 @@ impl App {
                     if key.code == KeyCode::Enter && no_ctrl_alt && !shift {
                         let (rows, cols) = self.current_terminal_dims_or_default();
                         self.pending_actions.push_back(AppAction::PtyRestart {
-                            thread_id: self.thread_store.active_thread_id.clone(),
+                            thread_id: tid,
                             rows,
                             cols,
+                        });
+                        self.sync_focus_out();
+                        return true;
+                    }
+                    let scroll_delta: Option<isize> = if no_ctrl_alt {
+                        match key.code {
+                            KeyCode::Up | KeyCode::Char('k') if !shift => Some(1),
+                            KeyCode::Down | KeyCode::Char('j') if !shift => Some(-1),
+                            KeyCode::PageUp => Some(self.terminal_scroll_page_lines()),
+                            KeyCode::PageDown => Some(-self.terminal_scroll_page_lines()),
+                            KeyCode::Home | KeyCode::Char('g') if !shift => Some(1_000_000),
+                            KeyCode::End | KeyCode::Char('G') => Some(-1_000_000),
+                            _ => None,
+                        }
+                    } else if ctrl && !alt && !shift {
+                        match key.code {
+                            KeyCode::Char('u' | 'U') => Some(self.terminal_scroll_page_lines()),
+                            KeyCode::Char('d' | 'D') => Some(-self.terminal_scroll_page_lines()),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(delta) = scroll_delta {
+                        self.pending_actions.push_back(AppAction::PtyScroll {
+                            thread_id: tid,
+                            delta,
                         });
                         self.sync_focus_out();
                         return true;
@@ -238,6 +273,15 @@ impl App {
                     self.composer.slash_popup_dismissed = true;
                     self.composer.composer_completion = None;
                     self.composer.composer_completion_dismissed = true;
+                } else if self
+                    .composer
+                    .composer_completion
+                    .as_ref()
+                    .and_then(|c| c.active())
+                    .is_some()
+                {
+                    self.composer.composer_completion = None;
+                    self.composer.composer_completion_dismissed = true;
                 } else if self.active_thread_is_busy() {
                     self.interaction.status_notice = Some("Cancelling active turn...".to_string());
                     self.pending_actions.push_back(AppAction::CancelTurn {
@@ -263,6 +307,15 @@ impl App {
                     .and_then(|c| c.active())
                     .is_some()
             {
+                if no_ctrl_alt
+                    && !shift
+                    && key.code == KeyCode::Right
+                    && self.composer.cursor_position == self.composer.input_buffer.len()
+                {
+                    self.accept_composer_completion();
+                    self.sync_focus_out();
+                    return true;
+                }
                 if let Some(action) = self.ui_prefs.keymap.match_composer_completion_key(key) {
                     match action {
                         BindableAction::AcceptCompletion => {
@@ -552,6 +605,8 @@ impl App {
                             self.clear_pane_selection();
                         } else if !self.interaction.transcript_search.query.is_empty() {
                             self.interaction.transcript_search.clear();
+                        } else if self.ui_prefs.sidebar_hidden {
+                            self.focus_tree();
                         } else {
                             let _ = self.activate_selected_tree_node();
                         }

@@ -8,7 +8,7 @@ pub(in crate::runner) use hydrate::apply_resumed_thread;
 
 use crate::app::{
     find_config_option, normalize_custom_name, ActiveToolActivity,
-    App, AppAction, FocusedPane, SidebarView, ThreadItem,
+    App, FocusedPane, SidebarView, ThreadItem,
 };
 use crate::engine_port::{ThreadMeta, TuiEngineEvent};
 
@@ -490,16 +490,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.sync_focus_for_active_thread();
             app.maybe_request_pty_snapshot(&active);
             app.maybe_queue_terminal_resize();
-            let active_is_agent =
-                !app.is_terminal_thread(&active) && !app.is_group_thread(&active);
-            if active_is_agent {
-                let new_cwd = app.effective_thread_cwd(&active);
-                if new_cwd != app.composer.last_autocomplete_cwd {
-                    app.composer.last_autocomplete_cwd = new_cwd.clone();
-                    app.pending_actions
-                        .push_back(AppAction::FetchAutocompleteContext { cwd: new_cwd });
-                }
-            }
+            let prev_cwd = app.composer.last_autocomplete_cwd.clone();
+            app.refresh_autocomplete_context_for_active(prev_cwd);
         }
         TuiEngineEvent::ThreadDeleted {
             thread_id,
@@ -586,6 +578,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.select_active_thread_in_tree();
             app.sync_focus_for_active_thread();
             app.composer.composer_completion_dismissed = false;
+            let prev_cwd = app.composer.last_autocomplete_cwd.clone();
+            app.refresh_autocomplete_context_for_active(prev_cwd);
             app.sync_composer_completion();
             let active = app.thread_store.active_thread_id.clone();
             app.maybe_request_pty_snapshot(&active);

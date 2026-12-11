@@ -1,5 +1,5 @@
 use crate::autocomplete::spi::{
-    is_colon_command_line, is_shell_command_line, push_unique, strip_prefix_ci, CompletionMode,
+    is_colon_command_line, is_shell_command_line, push_unique, CompletionMode,
     CompletionProvider, CompletionRequest, Suggestion, SuggestionTier, MAX_MATCHES,
 };
 
@@ -15,113 +15,53 @@ impl CompletionProvider for PromptHistoryProvider {
     }
 
     fn complete(&self, req: &CompletionRequest<'_>, matches: &mut Vec<Suggestion>) {
-        if matches.len() >= MAX_MATCHES
+        let is_shell = req.mode == CompletionMode::Shell || is_shell_command_line(req.before_cursor);
+        if !is_shell
             || is_colon_command_line(req.before_cursor)
             || (req.is_first_token && req.prefix.starts_with('/'))
-            || req.prefix.chars().count() < 2
+            || matches.len() >= MAX_MATCHES
         {
             return;
         }
 
-        let is_shell = req.mode == CompletionMode::Shell || is_shell_command_line(req.before_cursor);
-        let at_full_line_pos = req.token_start == 0
-            && !req.input[req.cursor_byte..].contains('\n')
-            && !req.input[req.cursor_byte..].contains('\r')
+        let at_full_line_pos = !req.input.contains('\n')
+            && !req.input.contains('\r')
             && req.input.len() == req.cursor_byte
+            && req.before_cursor.trim_start().chars().count() >= 2
             && !req.prefix.starts_with('/');
 
-        if at_full_line_pos {
-            let input_has_bang = req.input.trim_start().starts_with('!');
-            for prompt in req.recent_prompts {
-                if prompt.contains('\n') || prompt.contains('\r') {
-                    continue;
-                }
-                let trimmed = prompt.trim_start();
-                if is_shell {
-                    if !trimmed.starts_with('!') {
-                        continue;
-                    }
-                    let cand = if input_has_bang {
-                        prompt.as_str()
-                    } else {
-                        trimmed.strip_prefix('!').unwrap_or(trimmed)
-                    };
-                    if let Some(rem) = cand.strip_prefix(req.input) {
-                        if !rem.is_empty() {
-                            push_unique(
-                                matches,
-                                Suggestion {
-                                    full_text: cand.to_string(),
-                                    insert_suffix: rem.to_string(),
-                                    tier: SuggestionTier::TranscriptOrHistory,
-                                    is_full_line: true,
-                                },
-                            );
-                            if matches.len() >= MAX_MATCHES {
-                                return;
-                            }
-                        }
-                    }
-                } else {
-                    if trimmed.starts_with('/') || trimmed.starts_with('!') {
-                        continue;
-                    }
-                    if let Some(rem) = prompt.strip_prefix(req.input) {
-                        if !rem.is_empty() {
-                            push_unique(
-                                matches,
-                                Suggestion {
-                                    full_text: prompt.clone(),
-                                    insert_suffix: rem.to_string(),
-                                    tier: SuggestionTier::TranscriptOrHistory,
-                                    is_full_line: true,
-                                },
-                            );
-                            if matches.len() >= MAX_MATCHES {
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if is_shell || req.prefix.starts_with('@') || req.history_words.is_empty() {
+        if !at_full_line_pos {
             return;
         }
 
-        for cand in req.history_words {
-            if let Some(rem) = cand.strip_prefix(req.prefix) {
+        let input_has_bang = req.input.trim_start().starts_with('!');
+        for prompt in req.recent_prompts {
+            if prompt.contains('\n') || prompt.contains('\r') {
+                continue;
+            }
+            let trimmed = prompt.trim_start();
+            if !trimmed.starts_with('!') {
+                continue;
+            }
+            let cand = if input_has_bang {
+                prompt.as_str()
+            } else {
+                trimmed.strip_prefix('!').unwrap_or(trimmed)
+            };
+            if let Some(rem) = cand.strip_prefix(req.input) {
                 if !rem.is_empty() {
                     push_unique(
                         matches,
                         Suggestion {
-                            full_text: cand.clone(),
+                            full_text: cand.to_string(),
                             insert_suffix: rem.to_string(),
                             tier: SuggestionTier::TranscriptOrHistory,
-                            is_full_line: false,
+                            is_full_line: true,
                         },
                     );
                     if matches.len() >= MAX_MATCHES {
                         return;
                     }
-                }
-            }
-        }
-
-        for cand in req.history_words {
-            if let Some(rem) = strip_prefix_ci(cand, req.prefix) {
-                push_unique(
-                    matches,
-                    Suggestion {
-                        full_text: format!("{}{rem}", req.prefix),
-                        insert_suffix: rem.to_string(),
-                        tier: SuggestionTier::TranscriptOrHistory,
-                        is_full_line: false,
-                    },
-                );
-                if matches.len() >= MAX_MATCHES {
-                    return;
                 }
             }
         }

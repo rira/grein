@@ -640,10 +640,25 @@ pub(super) fn render_composer_pane(
         .and_then(|ac| ac.active())
         .map(|s| s.insert_suffix.as_str());
     let mut composer_block = super::layout::rounded_block(theme, composer_focused);
+    if state.composer.input_buffer.trim_start().starts_with('!') && composer_area.width >= 14 {
+        composer_block = composer_block.title_top(
+            Line::from(Span::styled(
+                " ! shell ",
+                Style::default()
+                    .fg(theme.warning)
+                    .add_modifier(Modifier::BOLD),
+            ))
+            .left_aligned(),
+        );
+    }
     if let Some(ac) = active_completion {
         let counter = format!("{}/{}", ac.selected_idx + 1, ac.matches.len());
+        let accept_key = state
+            .ui_prefs
+            .keymap
+            .display_for(crate::keymap::BindableAction::AcceptCompletion);
         let hint = if composer_inner_width >= 34 {
-            format!(" Tab/C-y accept · {counter} ")
+            format!(" {accept_key} accept · {counter} ")
         } else {
             format!(" {counter} ")
         };
@@ -702,11 +717,42 @@ pub(super) fn render_composer_pane(
             inner.width.saturating_sub(gutter_w),
             content_h,
         );
-        f.render_widget(
-            ratatui::widgets::Paragraph::new(composer_layout.lines)
-                .scroll((composer_scroll_y, 0)),
-            text_area,
-        );
+        if state.composer.input_buffer.is_empty()
+            && state.composer.pending_attachments.is_empty()
+            && text_area.width >= 12
+            && text_area.height > 0
+        {
+            let manage = state
+                .ui_prefs
+                .keymap
+                .display_for(crate::keymap::BindableAction::EnterManageMode);
+            let palette = state
+                .ui_prefs
+                .keymap
+                .display_for(crate::keymap::BindableAction::CommandPalette);
+            let placeholder = if text_area.width >= 58 {
+                format!(
+                    "Message agent... (@ file, /: cmd, ! shell, {manage} nav, {palette} palette)"
+                )
+            } else if text_area.width >= 32 {
+                "Message agent (@ file, /: cmd, !)".to_string()
+            } else {
+                "Message...".to_string()
+            };
+            let placeholder_line = Line::from(Span::styled(
+                placeholder,
+                Style::default()
+                    .fg(theme.muted)
+                    .add_modifier(Modifier::ITALIC),
+            ));
+            f.render_widget(ratatui::widgets::Paragraph::new(placeholder_line), text_area);
+        } else {
+            f.render_widget(
+                ratatui::widgets::Paragraph::new(composer_layout.lines)
+                    .scroll((composer_scroll_y, 0)),
+                text_area,
+            );
+        }
 
         if composer_focused
             && !state.has_active_modal()

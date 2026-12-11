@@ -246,6 +246,10 @@ pub(super) fn apply_reconnected_session(
         app.maybe_request_pty_snapshot(&tid);
     }
     let cwd = app.effective_thread_cwd(&active);
+    if cwd != app.composer.last_autocomplete_cwd {
+        app.composer.autocomplete_workspace_files.clear();
+        app.composer.composer_completion = None;
+    }
     app.composer.last_autocomplete_cwd = cwd.clone();
     let already_queued = app.pending_actions.iter().any(|a| {
         matches!(a, AppAction::FetchAutocompleteContext { cwd: q } if q == &cwd)

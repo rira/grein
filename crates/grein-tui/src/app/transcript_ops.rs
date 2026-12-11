@@ -104,6 +104,19 @@ impl App {
         }
         let target_id = self.transcript_scroll_target_id();
         if self.is_group_thread(&target_id) {
+            self.thread_store
+                .thread_viewports
+                .entry(target_id.clone())
+                .or_insert_with(|| TranscriptViewport {
+                    auto_scroll: false,
+                    ..TranscriptViewport::default()
+                });
+            let action = if forward {
+                TranscriptScroll::Down(lines)
+            } else {
+                TranscriptScroll::Up(lines)
+            };
+            self.scroll_target_transcript(action);
             return;
         }
         if self.is_terminal_thread(&target_id) {
@@ -213,7 +226,7 @@ impl App {
     }
 
     pub(crate) fn toggle_manage_zoom_from_z(&mut self) {
-        if self.ui_prefs.sidebar_unhidden_by_manage {
+        if self.ui_prefs.sidebar_unhidden_by_manage && !self.active_is_group() {
             self.ui_prefs.sidebar_unhidden_by_manage = false;
             self.toggle_composer_tree_focus();
             self.set_positive_toast("Sidebar shown");
@@ -428,6 +441,19 @@ impl App {
 
     pub fn current_transcript_inner_width(&self) -> usize {
         if let Some(area) = self.interaction.last_frame_area {
+            if self.split.is_split() {
+                if let Some(pane) = self
+                    .split
+                    .rendered_panes
+                    .iter()
+                    .find(|p| p.thread_id.as_deref() == Some(self.thread_store.active_thread_id.as_str()))
+                {
+                    let w = pane.outer_rect.width.saturating_sub(2);
+                    if w >= 1 {
+                        return w as usize;
+                    }
+                }
+            }
             let sub_count = self
                 .thread_store.thread_subagents
                 .get(&self.thread_store.active_thread_id)
@@ -490,7 +516,7 @@ impl App {
             cur
         };
         vp.scroll_offset = new_offset;
-        vp.auto_scroll = false;
+        vp.auto_scroll = eff_max > 0 && new_offset >= eff_max;
     }
 
     pub(super) fn recompute_transcript_search_and_scroll(&mut self) {

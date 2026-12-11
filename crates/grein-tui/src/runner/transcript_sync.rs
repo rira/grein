@@ -2,6 +2,7 @@ use grein_core::model::{AuthorRole, ThreadId};
 
 pub use crate::status::now_epoch_ms;
 
+use crate::state::COMMAND_SPECS;
 use crate::app::{AnchorItem, App, AppAction, ThreadItem};
 use crate::engine_port::{AgentSlashCommand, HydratedTurn};
 use crate::transcript::{ThreadTranscript, TranscriptBlock};
@@ -384,7 +385,40 @@ impl App {
             .push_user(&display_prompt);
         sync_thread_blocks_md(self, &active_id);
         self.transcript_viewport_mut(&active_id).scroll_to_bottom();
-        self.interaction.status_notice = None;
+        let slash_tip = trimmed
+            .strip_prefix('/')
+            .filter(|rest| !rest.starts_with(':'))
+            .and_then(|rest| rest.split_whitespace().next())
+            .filter(|cmd| !cmd.is_empty())
+            .filter(|cmd| {
+                !matches!(
+                    cmd.to_ascii_lowercase().as_str(),
+                    "clear" | "resume" | "conversation" | "conversations"
+                )
+            })
+            .filter(|cmd| {
+                !self
+                    .thread_store
+                    .thread_commands
+                    .get(&active_id)
+                    .is_some_and(|cmds| {
+                        cmds.iter()
+                            .any(|c| c.name.trim_start_matches('/').eq_ignore_ascii_case(cmd))
+                    })
+            })
+            .and_then(|cmd| {
+                COMMAND_SPECS.iter().find(|s| {
+                    s.name.eq_ignore_ascii_case(cmd)
+                        || s.aliases.iter().any(|a| a.eq_ignore_ascii_case(cmd))
+                })
+            })
+            .map(|spec| {
+                format!(
+                    "Sent /{} to agent (tip: use /:{} for Grein's command)",
+                    spec.name, spec.name
+                )
+            });
+        self.interaction.status_notice = slash_tip;
         self.thread_store.thread_active_tool.remove(&active_id);
         self.thread_store.thread_active_tools.remove(&active_id);
         self.dopamine.turn_metrics.clear_thread(&active_id);

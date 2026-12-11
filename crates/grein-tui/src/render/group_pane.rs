@@ -2,7 +2,7 @@ use crate::app::{is_generic_agent_placeholder, shorten_terminal_cwd_with_home, A
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Borders, Paragraph, Wrap};
+use ratatui::widgets::{Borders, Paragraph};
 use ratatui::Frame;
 
 use super::layout::{rounded_block_styled, themed_border_style};
@@ -45,12 +45,14 @@ pub(super) fn push_diff_stat_spans(
     ));
 }
 
-pub(super) fn format_agent_pane_title_with_pin(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn format_agent_pane_title_with_badge(
     state: &AppState,
     theme: &crate::theme::ThemePalette,
     display_thread_id: &str,
     is_preview: bool,
     is_pinned: bool,
+    slot_badge: Option<&str>,
     home_dir: Option<&str>,
     initial_cwd: Option<&str>,
 ) -> Line<'static> {
@@ -133,11 +135,17 @@ pub(super) fn format_agent_pane_title_with_pin(
         }
     }
 
-    let pin_prefix = if is_pinned { "📌 " } else { "" };
-    let head = if is_preview {
-        format!(" {pin_prefix}✦ {label} (Preview)")
+    let badge_prefix = if let Some(badge) = slot_badge {
+        format!("{badge} · ")
+    } else if is_pinned {
+        "📌 ".to_string()
     } else {
-        format!(" {pin_prefix}✦ {label}")
+        String::new()
+    };
+    let head = if is_preview {
+        format!(" {badge_prefix}✦ {label} (Preview)")
+    } else {
+        format!(" {badge_prefix}✦ {label}")
     };
     let mut spans = vec![Span::raw(head)];
     if let Some(m) = meta.filter(|m| m.git_added > 0 || m.git_deleted > 0) {
@@ -182,7 +190,14 @@ pub(super) struct GroupPaneOptions<'a> {
     pub is_preview: bool,
     pub focused: bool,
     pub borders: Borders,
+    pub slot_badge: Option<&'a str>,
     pub home_dir: Option<&'a str>,
+}
+
+pub(super) struct GroupPaneRenderResult {
+    pub(super) inner_rect: Option<Rect>,
+    pub(super) max_scroll: usize,
+    pub(super) scroll_y: usize,
 }
 
 pub(super) fn render_group_pane(
@@ -191,7 +206,7 @@ pub(super) fn render_group_pane(
     state: &AppState,
     theme: &crate::theme::ThemePalette,
     mut opts: GroupPaneOptions<'_>,
-) -> Option<Rect> {
+) -> GroupPaneRenderResult {
     opts.borders = if state.ui_prefs.sidebar_hidden {
         Borders::TOP | Borders::BOTTOM
     } else {
@@ -206,16 +221,21 @@ pub(super) fn render_group_pane_with_borders(
     state: &AppState,
     theme: &crate::theme::ThemePalette,
     opts: GroupPaneOptions<'_>,
-) -> Option<Rect> {
+) -> GroupPaneRenderResult {
     let GroupPaneOptions {
         group_id,
         is_preview,
         focused,
         borders,
+        slot_badge,
         home_dir,
     } = opts;
     if area.width == 0 || area.height == 0 {
-        return None;
+        return GroupPaneRenderResult {
+            inner_rect: None,
+            max_scroll: 0,
+            scroll_y: 0,
+        };
     }
     let raw_title = state
         .thread_store.threads
@@ -224,10 +244,11 @@ pub(super) fn render_group_pane_with_borders(
         .map(|t| t.title.as_str())
         .unwrap_or("Group");
     let group_label = state.display_title_for_with_home(group_id, raw_title, home_dir);
+    let badge_prefix = slot_badge.map_or_else(String::new, |b| format!("{b} · "));
     let title = if is_preview {
-        format!(" Group Overview: {group_label} (Preview) ")
+        format!(" {badge_prefix}Group Overview: {group_label} (Preview) ")
     } else {
-        format!(" Group Overview: {group_label} ")
+        format!(" {badge_prefix}Group Overview: {group_label} ")
     };
 
     let children: Vec<&crate::app::ThreadItem> = state
@@ -342,7 +363,7 @@ pub(super) fn render_group_pane_with_borders(
                         child_label,
                         Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled("  [group]", Style::default().fg(theme.muted)),
+                    Span::styled("  [group · Enter]", Style::default().fg(theme.muted)),
                 ]));
             } else if state.is_terminal_thread(&child.id) {
                 let (status_label, status_color) = match state.terminal_exit_code(&child.id) {
@@ -399,15 +420,43 @@ pub(super) fn render_group_pane_with_borders(
         Style::default().fg(theme.text),
     )));
     lines.push(Line::from(Span::styled(
-        "   [r] rename   [d] delete   [Space] fold/unfold   [Enter] toggle",
+        "   [r] rename · [d] delete · [Space] fold · [Enter] open/fold · [z] zoom",
         Style::default().fg(theme.muted),
     )));
 
-    let block = rounded_block_styled(theme, borders, themed_border_style(theme, focused)).title(title);
+    let mut block = rounded_block_styled(theme, borders, themed_border_style(theme, focused)).title(title);
     let inner = block.inner(area);
-    let widget = Paragraph::new(lines)
-        .block(block)
-        .wrap(Wrap { trim: false });
-    f.render_widget(widget, area);
-    (inner.width > 0 && inner.height > 0).then_some(inner)
+    let inner_rect = (inner.width > 0 && inner.height > 0).then_some(inner);
+    let wrap_w = inner.width.max(1) as usize;
+    let (wrapped, _) = crate::markdown::wrap_styled_lines_plain_with_meta(lines, wrap_w);
+    let max_scroll = wrapped.len().saturating_sub(inner.height as usize);
+    let scroll_y = state
+        .thread_store
+        .thread_viewports
+        .get(group_id)
+        .map_or(0, |vp| {
+            if vp.auto_scroll() {
+                max_scroll
+            } else {
+                vp.scroll_offset().min(max_scroll)
+            }
+        });
+    if max_scroll > 0 {
+        let scroll_hint = format!(" [scroll {}/{} · j/k] ", scroll_y, max_scroll);
+        block = block.title_bottom(
+            Line::from(Span::styled(scroll_hint, Style::default().fg(theme.muted)))
+                .right_aligned(),
+        );
+    }
+    let start = scroll_y.min(wrapped.len());
+    let end = start
+        .saturating_add(inner.height as usize)
+        .min(wrapped.len());
+    let visible: Vec<Line<'static>> = wrapped[start..end].to_vec();
+    f.render_widget(Paragraph::new(visible).block(block), area);
+    GroupPaneRenderResult {
+        inner_rect,
+        max_scroll,
+        scroll_y,
+    }
 }

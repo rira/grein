@@ -123,7 +123,11 @@ fn enforces_tier_thresholds() {
 
     assert_eq!(compute_completions("see /th", 7, &ctx), None);
 
-    assert_eq!(compute_completions("@", 1, &ctx), None);
+    let bare_at = compute_completions("@", 1, &ctx).expect("bare @ lists top repo files");
+    assert_eq!(
+        bare_at.active().map(|s| s.full_text.as_str()),
+        Some("@crates/grein-tui/src/lib.rs")
+    );
     let at_one = compute_completions("@c", 2, &ctx).expect("@ requires >= 1 char after @");
     assert_eq!(at_one.prefix, "@c");
     assert_eq!(
@@ -135,14 +139,10 @@ fn enforces_tier_thresholds() {
         Some("rates/grein-tui/src/lib.rs")
     );
 
-    let at_base = compute_completions("@key", 4, &ctx).expect("@ basename");
+    let at_base = compute_completions("@key", 4, &ctx).expect("@ fuzzy path match");
     assert_eq!(
         at_base.active().map(|s| s.full_text.as_str()),
-        Some("@keymap.rs")
-    );
-    assert_eq!(
-        at_base.active().map(|s| s.insert_suffix.as_str()),
-        Some("map.rs")
+        Some("@crates/grein-tui/src/keymap.rs")
     );
 
     let at_branch = compute_completions("@ma", 3, &ctx).expect("@ matches git branch");
@@ -221,7 +221,7 @@ fn respects_tier_precedence_and_deduplicates_highest_tier() {
             .collect::<Vec<_>>(),
         vec![
             ("@implementation", SuggestionTier::SlashOrWorkspace),
-            ("@implementation.rs", SuggestionTier::SlashOrWorkspace),
+            ("@src/implementation.rs", SuggestionTier::SlashOrWorkspace),
             ("@implement-branch", SuggestionTier::SlashOrWorkspace),
         ]
     );
@@ -271,9 +271,9 @@ fn requires_at_or_path_prefix_for_workspace_and_branch_completions() {
         vec!["@src/update_handler.rs", "@src/lib.rs"]
     );
 
-    let at_upd = compute_completions("@upd", 4, &ctx).expect("@upd matches file and basename");
+    let at_upd = compute_completions("@upd", 4, &ctx).expect("@upd matches repo-relative paths");
     assert!(at_upd.matches.iter().any(|m| m.full_text == "@update_notes.md"));
-    assert!(at_upd.matches.iter().any(|m| m.full_text == "@update_handler.rs"));
+    assert!(at_upd.matches.iter().any(|m| m.full_text == "@src/update_handler.rs"));
 
     let at_main = compute_completions("@ma", 3, &ctx).expect("@ma matches file and git branches");
     assert!(at_main.matches.iter().any(|m| m.full_text == "@main.rs"));
@@ -317,25 +317,50 @@ fn requires_at_or_path_prefix_for_workspace_and_branch_completions() {
 }
 
 #[test]
-fn col0_full_line_recent_prompt_match() {
-    let ctx = default_ctx();
-    let res = compute_completions("ref", 3, &ctx).expect("full-line recent prompt match");
-    let first = res.active().expect("has active");
+fn shell_only_prompt_history_fires_for_shell_and_bang_never_prose() {
+    let mut ctx = default_ctx();
+    ctx.recent_prompts = vec![
+        "refactor the autocomplete engine".into(),
+        "!git status --short".into(),
+        "!cargo test --workspace".into(),
+    ];
+
+    // Regular prose must NEVER trigger PromptHistoryProvider (neither full line nor history_words)
+    assert_eq!(compute_completions("re", 2, &ctx), None);
+    let ref_prose = compute_completions("ref", 3, &ctx).expect("dictionary only");
+    assert!(
+        ref_prose
+            .matches
+            .iter()
+            .all(|m| !m.is_full_line && m.tier != SuggestionTier::TranscriptOrHistory),
+        "PromptHistoryProvider must not fire in prose: {:?}",
+        ref_prose.matches
+    );
+    let com_prose = compute_completions("com", 3, &ctx).expect("transcript token only");
+    assert!(
+        !com_prose.matches.iter().any(|m| m.full_text == "composer"),
+        "history_words must not fire in prose: {:?}",
+        com_prose.matches
+    );
+
+    // Inline !cmd triggers shell prompt history
+    let bang_res = compute_completions("!git status --", 14, &ctx)
+        .expect("inline !cmd matches shell history");
+    let first = bang_res.active().expect("has active");
     assert!(first.is_full_line);
     assert_eq!(first.tier, SuggestionTier::TranscriptOrHistory);
-    assert_eq!(first.full_text, "refactor the autocomplete engine");
-    assert_eq!(first.insert_suffix, "actor the autocomplete engine");
-    assert_eq!(res.token_start, 0);
-    assert_eq!(res.token_end, 3);
+    assert_eq!(first.full_text, "!git status --short");
+    assert_eq!(first.insert_suffix, "short");
 
-    let non_col0 = compute_completions("please ref", 10, &ctx).expect("word completion");
-    assert!(non_col0.matches.iter().all(|s| !s.is_full_line));
-
-    let with_newline = compute_completions("ref\nmore", 3, &ctx).expect("word before newline");
-    assert!(with_newline.matches.iter().all(|s| !s.is_full_line));
-
-    let slash_prompt = compute_completions("/th", 3, &ctx).expect("slash command");
-    assert!(slash_prompt.matches.iter().all(|s| !s.is_full_line));
+    // CompletionMode::Shell triggers shell prompt history without leading !
+    let host = super::AutocompleteFactory::for_mode(super::CompletionMode::Shell);
+    let shell_res = host
+        .complete_from_context(super::CompletionMode::Shell, "cargo test --w", 14, &ctx)
+        .expect("Shell mode matches !cargo history");
+    assert_eq!(
+        shell_res.active().map(|s| s.full_text.as_str()),
+        Some("cargo test --workspace")
+    );
 }
 
 #[test]
@@ -359,10 +384,46 @@ fn preserves_capitalized_and_typed_casing() {
         .iter()
         .any(|s| s.full_text == "IMPLEMENTATION" && s.insert_suffix == "MENTATION"));
 
-    let tier2 = compute_completions("con", 3, &ctx).expect("tier 2 casing");
+    let mut casing_ctx = default_ctx();
+    casing_ctx.transcript_tokens.push("config_map".into());
+    casing_ctx.transcript_tokens.push("ConfigOption".into());
+    let tier2 = compute_completions("con", 3, &casing_ctx).expect("tier 2 casing");
     assert_eq!(tier2.matches[0].full_text, "config_map");
     assert_eq!(tier2.matches[1].full_text, "configOption");
     assert_eq!(tier2.matches[1].insert_suffix, "figOption");
+}
+
+#[test]
+fn fuzzy_at_matches_full_repo_relative_paths_and_bare_at() {
+    let ctx = AutocompleteContext {
+        workspace_files: vec![
+            "src/server.rs".into(),
+            "src/service_router.rs".into(),
+            "crates/api/src/handler.rs".into(),
+            "README.md".into(),
+        ],
+        git_branches: vec!["main".into()],
+        ..Default::default()
+    };
+
+    let bare = compute_completions("@", 1, &ctx).expect("bare @ lists top files");
+    assert_eq!(bare.matches[0].full_text, "@src/server.rs");
+    assert_eq!(bare.matches[0].insert_suffix, "src/server.rs");
+
+    let fuzzy = compute_completions("check @srv.rs", 13, &ctx).expect("fuzzy @srv.rs");
+    assert!(
+        fuzzy.matches.iter().any(|m| m.full_text == "@src/server.rs"),
+        "expected @src/server.rs in {:?}",
+        fuzzy.matches
+    );
+    assert!(
+        fuzzy
+            .matches
+            .iter()
+            .all(|m| !m.insert_suffix.is_empty() && m.full_text.starts_with('@')),
+        "all @ suggestions must have non-empty suffix and @<path>: {:?}",
+        fuzzy.matches
+    );
 }
 
 #[test]

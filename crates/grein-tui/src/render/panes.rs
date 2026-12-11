@@ -16,7 +16,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph};
 use ratatui::Frame;
 
-use super::group_pane::format_agent_pane_title_with_pin;
+use super::group_pane::format_agent_pane_title_with_badge;
 use super::layout::{
     right_pane_border_style_for_slot, right_pane_selection_colors, rounded_block,
     rounded_block_styled,
@@ -499,6 +499,7 @@ pub(super) fn render_agent_transcript_pane(
         allow_search,
         selection_active,
         None,
+        None,
         show_footer,
         capture_lines,
         truecolor,
@@ -522,6 +523,7 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     allow_search: bool,
     selection_active: bool,
     slot_id: Option<SlotId>,
+    slot_badge: Option<&str>,
     show_footer: bool,
     capture_lines: bool,
     truecolor: bool,
@@ -629,12 +631,13 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         vp.scroll_offset().min(max_scroll)
     };
 
-    let title = format_agent_pane_title_with_pin(
+    let title = format_agent_pane_title_with_badge(
         state,
         theme,
         display_thread_id,
         is_preview,
         is_pinned,
+        slot_badge,
         home_dir,
         initial_cwd,
     );
@@ -663,7 +666,36 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     let end = start
         .saturating_add(inner.height as usize)
         .min(display_lines.len());
-    let visible_lines: Vec<Line<'static>> = display_lines[start..end].to_vec();
+    let visible_lines: Vec<Line<'static>> = if display_lines.is_empty()
+        && inner.width >= 16
+        && inner.height >= 2
+    {
+        let manage = state
+            .ui_prefs
+            .keymap
+            .display_for(crate::keymap::BindableAction::EnterManageMode);
+        let palette = state
+            .ui_prefs
+            .keymap
+            .display_for(crate::keymap::BindableAction::CommandPalette);
+        let switch = state
+            .ui_prefs
+            .keymap
+            .display_for(crate::keymap::BindableAction::QuickSwitch);
+        let muted = Style::default().fg(theme.muted);
+        let mut hints = vec![Line::default()];
+        hints.push(Line::from(Span::styled(
+            "  Ready — type a prompt, @ for repo files, or !cmd for shell",
+            muted,
+        )));
+        hints.push(Line::from(Span::styled(
+            format!("  [{manage}] sidebar · [{palette}] palette · [{switch}] switch · /:help"),
+            muted,
+        )));
+        hints
+    } else {
+        display_lines[start..end].to_vec()
+    };
     let lines = if capture_lines {
         display_lines
     } else {

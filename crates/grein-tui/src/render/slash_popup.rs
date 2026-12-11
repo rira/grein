@@ -88,12 +88,27 @@ pub(super) fn render_slash_popup(
     let popup_y = composer_area.y.saturating_sub(popup_height);
     let popup_area = Rect::new(composer_area.x, popup_y, composer_area.width, popup_height);
 
-    let is_shell = state.composer.input_buffer.trim_start().starts_with('!');
-    let title = match (is_shell, popup_area.width >= 54) {
-        (true, true) => " Shell (↑/↓ · Tab/→ complete · Enter run · Esc hide) ",
-        (true, false) => " Shell ",
-        (false, true) => " Commands (↑/↓ · Tab/→ complete · Enter run · Esc hide) ",
-        (false, false) => " Commands ",
+    let trimmed = state.composer.input_buffer.trim();
+    let is_shell = trimmed.starts_with('!');
+    let has_colon_guidance = !is_shell
+        && !trimmed.starts_with("/:")
+        && candidates.iter().any(|c| c.command.starts_with("/:"));
+    let title = if is_shell {
+        if popup_area.width >= 54 {
+            " Shell (↑/↓ · Tab/→ complete · Enter run · Esc hide) "
+        } else {
+            " Shell "
+        }
+    } else if has_colon_guidance {
+        if popup_area.width >= 60 {
+            " Grein command: use /:<cmd> (Tab accept · Enter send to agent) "
+        } else {
+            " Use /:<cmd> "
+        }
+    } else if popup_area.width >= 54 {
+        " Commands (↑/↓ · Tab/→ complete · Enter run · Esc hide) "
+    } else {
+        " Commands "
     };
 
     f.render_widget(Clear, popup_area);
