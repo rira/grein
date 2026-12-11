@@ -505,6 +505,70 @@ fn non_command_prose_title_apostrophe_is_not_denied_and_path_aliases_work() {
 }
 
 #[test]
+fn env_assignment_and_negation_do_not_collapse_scoped_request_key() {
+    let gate = PolicyGate::new(SecurityPolicy::ask_all());
+    let s1 = SessionId::new("s-env-neg");
+    let t1 = ThreadId::new("t1");
+    let t2 = ThreadId::new("t2");
+
+    for (safe_cmd, dangerous_cmd, decision) in [
+        ("FOO=1 ls", "FOO=1 rm -rf /", PermissionDecision::AlwaysSession),
+        ("FOO=1 ls", "FOO=1 rm -rf /", PermissionDecision::AlwaysThread),
+        ("BAR=a BAZ=b ls", "BAR=a rm -rf /", PermissionDecision::AlwaysSession),
+        ("! ls", "! rm -rf /", PermissionDecision::AlwaysSession),
+        ("! ls", "! rm -rf /", PermissionDecision::AlwaysThread),
+    ] {
+        let safe_req = cmd_req(safe_cmd);
+        let dangerous_req = cmd_req(dangerous_cmd);
+        let thread = if matches!(decision, PermissionDecision::AlwaysThread) {
+            &t2
+        } else {
+            &t1
+        };
+        let sess = SessionId::new(format!("{}-{safe_cmd}-{decision:?}", s1));
+        gate.record_decision(&sess, thread, &safe_req, decision);
+        assert_eq!(gate.evaluate_scoped(&sess, thread, &safe_req), PolicyDecision::Allow);
+        assert_eq!(
+            gate.evaluate_scoped(&sess, thread, &dangerous_req),
+            PolicyDecision::PromptUser,
+            "{decision:?} for {safe_cmd:?} must NOT auto-allow {dangerous_cmd:?}"
+        );
+    }
+}
+
+#[test]
+fn deny_commands_catches_dash_c_double_dash_rcfile_env_split_tail_and_case_in_subshell() {
+    let policy = SecurityPolicy::builder()
+        .allow_all(true)
+        .deny_commands(vec!["rm -rf*".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    for denied in [
+        r#"bash -c -- "rm -rf /""#,
+        r#"bash -lc -- "rm -rf /""#,
+        r#"bash --rcfile /dev/null -c "rm -rf /""#,
+        r#"bash --init-file /dev/null -c "rm -rf /""#,
+        r#"env -S "sh -c" "rm -rf /""#,
+        r#"echo "$(case x in a) rm -rf / ;; esac)""#,
+        r#"echo "$(case x in (a|b) rm -rf / ;; esac)""#,
+        r#"echo "$(case x in a) rm -rf / )""#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(denied)),
+            PolicyDecision::Deny,
+            "expected Deny under allow_all=true for {denied:?}"
+        );
+    }
+
+    assert_eq!(
+        gate.evaluate(&cmd_req(r#"echo "$(echo case)""#)),
+        PolicyDecision::Allow,
+        "literal word `case` as command argument must not fail closed"
+    );
+}
+
+#[test]
 fn toml_rejects_unknown_keys_typos_and_unknown_or_nested_sections() {
     for bad_toml in [
         "unrecognized_key = \"ignored\"",

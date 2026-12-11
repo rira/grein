@@ -51,6 +51,7 @@ impl ContainerCommandRunner for SystemContainerCommandRunner {
 
         let mut cmd = Command::new(program);
         cmd.args(args);
+        cmd.env("LC_ALL", "C");
         for (key, value) in env {
             cmd.env(key, value);
         }

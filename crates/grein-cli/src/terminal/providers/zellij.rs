@@ -47,7 +47,9 @@ fn strip_kdl_comments_in_line(line: &str, in_block_comment: &mut bool) -> String
             continue;
         }
         if in_string {
-            let ch = line[i..].chars().next().unwrap();
+            let Some(ch) = line[i..].chars().next() else {
+                break;
+            };
             out.push(ch);
             if escaped {
                 escaped = false;
@@ -67,7 +69,9 @@ fn strip_kdl_comments_in_line(line: &str, in_block_comment: &mut bool) -> String
             i += 2;
             continue;
         }
-        let ch = line[i..].chars().next().unwrap();
+        let Some(ch) = line[i..].chars().next() else {
+            break;
+        };
         if ch == '"' {
             in_string = true;
         }

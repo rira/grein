@@ -688,3 +688,28 @@ fn test_switch_thread_triggers_autocomplete_fetch_when_cwd_differs() {
         })
     );
 }
+
+#[test]
+fn help_modal_paste_target_requires_filter_active() {
+    let mut app = App::default();
+    app.modals.active = Some(super::OverlayModal::Help(Default::default()));
+    assert_eq!(app.current_paste_modal_tag(), super::PasteModalTag::None);
+
+    let target_without_filter = app.capture_paste_target();
+    app.modals.help_mut().unwrap().filter_active = true;
+    assert_eq!(
+        app.current_paste_modal_tag(),
+        super::PasteModalTag::HelpFilter
+    );
+    assert!(
+        !app.matches_paste_target(&target_without_filter),
+        "activating Help filter must invalidate paste target captured while filter was inactive"
+    );
+
+    let target_with_filter = app.capture_paste_target();
+    app.modals.help_mut().unwrap().filter_active = false;
+    assert!(
+        !app.matches_paste_target(&target_with_filter),
+        "deactivating Help filter must invalidate HelpFilter paste target"
+    );
+}

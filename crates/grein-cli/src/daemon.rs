@@ -90,89 +90,20 @@ pub(crate) fn ensure_secure_socket_parent(socket_path: &Path) -> std::io::Result
         return Ok(());
     }
 
-    match std::fs::symlink_metadata(parent) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                #[cfg(unix)]
-                if let Ok(target_meta) = std::fs::metadata(parent) {
-                    if target_meta.is_dir() && is_shared_sticky_temp_dir(parent, &target_meta) {
-                        return Ok(());
-                    }
-                }
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    format!("refusing symlink runtime directory {}", parent.display()),
-                ));
-            }
-            if !meta.is_dir() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    format!("runtime path {} is not a directory", parent.display()),
-                ));
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::{MetadataExt, PermissionsExt};
-                if is_shared_sticky_temp_dir(parent, &meta) {
+    #[cfg(unix)]
+    if let Ok(meta) = std::fs::symlink_metadata(parent) {
+        if meta.file_type().is_symlink() {
+            if let Ok(target_meta) = std::fs::metadata(parent) {
+                if target_meta.is_dir() && is_shared_sticky_temp_dir(parent, &target_meta) {
                     return Ok(());
                 }
-                let expected_uid = current_euid();
-                if meta.uid() != expected_uid {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!(
-                            "runtime directory {} is owned by uid {}, expected {}",
-                            parent.display(),
-                            meta.uid(),
-                            expected_uid
-                        ),
-                    ));
-                }
-                if (meta.permissions().mode() & 0o077) != 0 {
-                    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
-                }
             }
-            Ok(())
+        } else if meta.is_dir() && is_shared_sticky_temp_dir(parent, &meta) {
+            return Ok(());
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            let mut builder = std::fs::DirBuilder::new();
-            builder.recursive(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            builder.create(parent)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::{MetadataExt, PermissionsExt};
-                let meta = std::fs::symlink_metadata(parent)?;
-                if meta.file_type().is_symlink() || !meta.is_dir() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!("refusing unsafe runtime directory {}", parent.display()),
-                    ));
-                }
-                let expected_uid = current_euid();
-                if meta.uid() != expected_uid {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!(
-                            "runtime directory {} is owned by uid {}, expected {}",
-                            parent.display(),
-                            meta.uid(),
-                            expected_uid
-                        ),
-                    ));
-                }
-                if (meta.permissions().mode() & 0o077) != 0 {
-                    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
-                }
-            }
-            Ok(())
-        }
-        Err(err) => Err(err),
     }
+
+    grein_core::paths::ensure_private_dir(parent)
 }
 
 fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {

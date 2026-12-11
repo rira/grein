@@ -559,6 +559,20 @@ fn system_runner_executes_command_detects_missing_and_enforces_timeout() {
         )
         .expect("run_with_env succeeds");
     assert_eq!(env_out.stdout, "-e GREIN_TEST_SECRET|top-secret-xyz");
+
+    let lc_default = runner
+        .run("sh", &["-c".to_string(), "printf '%s' \"$LC_ALL\"".to_string()])
+        .expect("run LC_ALL check");
+    assert_eq!(lc_default.stdout, "C");
+
+    let lc_override = runner
+        .run_with_env(
+            "sh",
+            &["-c".to_string(), "printf '%s' \"$LC_ALL\"".to_string()],
+            &[("LC_ALL".to_string(), "C.UTF-8".to_string())],
+        )
+        .expect("run_with_env LC_ALL override");
+    assert_eq!(lc_override.stdout, "C.UTF-8");
 }
 
 #[test]
@@ -733,6 +747,10 @@ fn command_failed_redacts_env_secrets() {
         extra_args: vec![
             "--env=INLINE_SECRET=top-secret-456".to_string(),
             "-eSHORT_SECRET=short-secret-789".to_string(),
+            "-te".to_string(),
+            "BUNDLED_SPACE_SECRET=bundled-space-secret-111".to_string(),
+            "-te=BUNDLED_EQ_SECRET=bundled-eq-secret-222".to_string(),
+            "-teBUNDLED_INLINE_SECRET=bundled-inline-secret-333".to_string(),
         ],
         ..Default::default()
     };
@@ -744,9 +762,15 @@ fn command_failed_redacts_env_secrets() {
     assert!(!command.contains("super-secret-token-123"), "leaked secret: {command}");
     assert!(!command.contains("top-secret-456"), "leaked secret: {command}");
     assert!(!command.contains("short-secret-789"), "leaked secret: {command}");
+    assert!(!command.contains("bundled-space-secret-111"), "leaked secret: {command}");
+    assert!(!command.contains("bundled-eq-secret-222"), "leaked secret: {command}");
+    assert!(!command.contains("bundled-inline-secret-333"), "leaked secret: {command}");
     assert!(!command.contains("value=with=equals"), "leaked secret: {command}");
     assert!(command.contains("-e API_SECRET"), "missing env key flag: {command}");
     assert!(!command.contains("API_SECRET="), "secret assignment must not be in argv: {command}");
     assert!(command.contains("--env=INLINE_SECRET=[REDACTED]"), "missing redacted form: {command}");
     assert!(command.contains("-eSHORT_SECRET=[REDACTED]"), "missing redacted form: {command}");
+    assert!(command.contains("-te BUNDLED_SPACE_SECRET=[REDACTED]"), "missing bundled -te form: {command}");
+    assert!(command.contains("-te=BUNDLED_EQ_SECRET=[REDACTED]"), "missing bundled -te= form: {command}");
+    assert!(command.contains("-teBUNDLED_INLINE_SECRET=[REDACTED]"), "missing bundled inline -te form: {command}");
 }

@@ -866,3 +866,50 @@ fn table_respects_backtick_pipes_and_guards_wide_chars_in_col1() {
         );
     }
 }
+
+#[test]
+fn inline_nested_list_marker_does_not_leak_outer_dash() {
+    let md = "- - nested\n- - - deep";
+    let lines = render_markdown_lines_with_width_and_theme(md, 60, &ThemePalette::default());
+    let plain = lines_text(&lines);
+    let joined = plain.join("\n");
+    assert!(
+        plain.iter().any(|l| l.trim() == "• nested"),
+        "nested list item should render `• nested` without leaking `- `:\n{joined}"
+    );
+    assert!(
+        plain.iter().any(|l| l.trim() == "• deep"),
+        "deeply nested list item should render `• deep` without leaking `- `:\n{joined}"
+    );
+    assert!(
+        !joined.contains("• - "),
+        "outer dash leaked into nested list item:\n{joined}"
+    );
+}
+
+#[test]
+fn table_truncation_does_not_split_zwj_emoji_sequence() {
+    use unicode_width::UnicodeWidthStr;
+
+    let md = "| A | B |\n| - | - |\n| \u{1f469}\u{200d}\u{1f52c} | x |";
+    // max_width = 9 -> chrome = 7, budget = 2 -> col A = 1, col B = 1
+    let lines = render_markdown_lines_with_width_and_theme(md, 9, &ThemePalette::default());
+    let plain = lines_text(&lines);
+    let joined = plain.join("\n");
+    let top_w = plain[0].width();
+    for row in &plain {
+        assert_eq!(
+            row.width(),
+            top_w,
+            "ZWJ table row overflowed border width:\n{joined}"
+        );
+    }
+    assert!(
+        !joined.contains('\u{200d}'),
+        "ZWJ emoji sequence must not be split mid-grapheme:\n{joined}"
+    );
+    assert!(
+        joined.contains('…'),
+        "expected clean grapheme-aware truncation `…`:\n{joined}"
+    );
+}

@@ -324,6 +324,36 @@ fn redact_env_kv(token: &str) -> String {
     }
 }
 
+fn format_bundled_short_env_arg(arg: &str) -> Option<(String, bool)> {
+    let short = arg.strip_prefix('-')?;
+    if short.is_empty() || short.starts_with('-') {
+        return None;
+    }
+    let mut offset = 0usize;
+    while offset < short.len() {
+        let rest = &short[offset..];
+        let ch = rest.chars().next()?;
+        if ALLOWED_SHORT_BOOL_FLAGS.contains(&ch) {
+            offset += ch.len_utf8();
+            continue;
+        }
+        if ch == 'e' {
+            let prefix_end = 1 + offset + ch.len_utf8();
+            let prefix = &arg[..prefix_end];
+            let after_e = &arg[prefix_end..];
+            if after_e.is_empty() {
+                return Some((arg.to_string(), true));
+            }
+            if let Some(after_eq) = after_e.strip_prefix('=') {
+                return Some((format!("{prefix}={}", redact_env_kv(after_eq)), false));
+            }
+            return Some((format!("{prefix}{}", redact_env_kv(after_e)), false));
+        }
+        return None;
+    }
+    None
+}
+
 pub(super) fn format_redacted_command(program: &str, args: &[String]) -> String {
     let mut redacted = Vec::with_capacity(args.len());
     let mut redact_next_env = false;
@@ -336,14 +366,9 @@ pub(super) fn format_redacted_command(program: &str, args: &[String]) -> String 
             redacted.push(arg.clone());
         } else if let Some(rest) = arg.strip_prefix("--env=") {
             redacted.push(format!("--env={}", redact_env_kv(rest)));
-        } else if let Some(rest) = arg.strip_prefix("-e") {
-            if rest.is_empty() {
-                redacted.push(arg.clone());
-            } else if let Some(after_eq) = rest.strip_prefix('=') {
-                redacted.push(format!("-e={}", redact_env_kv(after_eq)));
-            } else {
-                redacted.push(format!("-e{}", redact_env_kv(rest)));
-            }
+        } else if let Some((formatted, next_env)) = format_bundled_short_env_arg(arg) {
+            redact_next_env = next_env;
+            redacted.push(formatted);
         } else {
             redacted.push(arg.clone());
         }

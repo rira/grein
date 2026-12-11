@@ -209,7 +209,7 @@ impl App {
             Some(OverlayModal::Palette(_)) => PasteModalTag::Palette,
             Some(OverlayModal::SessionPicker(_)) => PasteModalTag::SessionPicker,
             Some(OverlayModal::QuickSwitcher(_)) => PasteModalTag::QuickSwitcher,
-            Some(OverlayModal::Help(_)) => PasteModalTag::HelpFilter,
+            Some(OverlayModal::Help(h)) if h.filter_active => PasteModalTag::HelpFilter,
             Some(OverlayModal::ConfigPicker(_)) => PasteModalTag::ConfigPicker,
             Some(OverlayModal::AgentPicker(_)) => PasteModalTag::AgentPicker,
             _ if self.interaction.rename_prompt.is_some() => PasteModalTag::RenamePrompt,

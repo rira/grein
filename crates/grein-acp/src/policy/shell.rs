@@ -85,14 +85,88 @@ pub(super) fn split_top_level_pipes(cmd: &str) -> Option<Vec<&str>> {
     Some(segments)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaseStage {
+    ExpectWord { base_depth: usize },
+    ExpectIn { base_depth: usize },
+    Pattern { base_depth: usize, has_open_paren: bool },
+    Body { base_depth: usize },
+}
+
+fn flush_case_word(
+    word: &mut String,
+    word_has_quotes: &mut bool,
+    word_at_cmd_pos: bool,
+    depth: usize,
+    cmd_pos: &mut bool,
+    case_stack: &mut Vec<CaseStage>,
+) {
+    if word.is_empty() && !*word_has_quotes {
+        return;
+    }
+    let unquoted = !*word_has_quotes;
+    match case_stack.last_mut() {
+        Some(stage @ CaseStage::ExpectWord { .. }) => {
+            if let CaseStage::ExpectWord { base_depth } = *stage {
+                if base_depth == depth {
+                    *stage = CaseStage::ExpectIn { base_depth };
+                }
+            }
+        }
+        Some(CaseStage::ExpectIn { base_depth }) if *base_depth == depth => {
+            let bd = *base_depth;
+            if unquoted && word == "in" {
+                if let Some(top) = case_stack.last_mut() {
+                    *top = CaseStage::Pattern {
+                        base_depth: bd,
+                        has_open_paren: false,
+                    };
+                }
+            } else {
+                case_stack.pop();
+            }
+        }
+        Some(CaseStage::Pattern { base_depth, .. } | CaseStage::Body { base_depth })
+            if *base_depth == depth && unquoted && word_at_cmd_pos && word == "esac" =>
+        {
+            case_stack.pop();
+        }
+        _ => {
+            if unquoted && word_at_cmd_pos && word == "case" {
+                case_stack.push(CaseStage::ExpectWord { base_depth: depth });
+            }
+        }
+    }
+    *cmd_pos = unquoted
+        && matches!(
+            word.as_str(),
+            "then" | "do" | "else" | "elif" | "!" | "{"
+        );
+    word.clear();
+    *word_has_quotes = false;
+}
+
 fn extract_dollar_paren(s: &str, start_after_open: usize) -> Option<(&str, usize)> {
     let mut depth = 1usize;
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
+    let mut in_comment = false;
+    let mut cmd_pos = true;
+    let mut word = String::new();
+    let mut word_has_quotes = false;
+    let mut word_at_cmd_pos = false;
+    let mut case_stack: Vec<CaseStage> = Vec::new();
 
     for (rel_idx, ch) in s[start_after_open..].char_indices() {
         let abs_idx = start_after_open + rel_idx;
+        if in_comment {
+            if ch == '\n' {
+                in_comment = false;
+                cmd_pos = true;
+            }
+            continue;
+        }
         if escaped {
             escaped = false;
             continue;
@@ -112,17 +186,150 @@ fn extract_dollar_paren(s: &str, start_after_open: usize) -> Option<(&str, usize
             continue;
         }
         match ch {
-            '\\' => escaped = true,
-            '\'' => in_single = true,
-            '"' => in_double = true,
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((&s[start_after_open..abs_idx], abs_idx + 1));
+            '\\' => {
+                if word.is_empty() && !word_has_quotes {
+                    word_at_cmd_pos = cmd_pos;
+                }
+                word_has_quotes = true;
+                escaped = true;
+            }
+            '\'' => {
+                if word.is_empty() && !word_has_quotes {
+                    word_at_cmd_pos = cmd_pos;
+                }
+                word_has_quotes = true;
+                in_single = true;
+            }
+            '"' => {
+                if word.is_empty() && !word_has_quotes {
+                    word_at_cmd_pos = cmd_pos;
+                }
+                word_has_quotes = true;
+                in_double = true;
+            }
+            '#' if word.is_empty() && !word_has_quotes => {
+                in_comment = true;
+            }
+            c if c.is_whitespace() => {
+                flush_case_word(
+                    &mut word,
+                    &mut word_has_quotes,
+                    word_at_cmd_pos,
+                    depth,
+                    &mut cmd_pos,
+                    &mut case_stack,
+                );
+                if c == '\n' || c == '\r' {
+                    cmd_pos = true;
                 }
             }
-            _ => {}
+            ';' | '&' | '|' => {
+                flush_case_word(
+                    &mut word,
+                    &mut word_has_quotes,
+                    word_at_cmd_pos,
+                    depth,
+                    &mut cmd_pos,
+                    &mut case_stack,
+                );
+                if ch == ';'
+                    && (s[abs_idx..].starts_with(";;") || s[abs_idx..].starts_with(";&"))
+                {
+                    if let Some(stage @ CaseStage::Body { .. }) = case_stack.last_mut() {
+                        if let CaseStage::Body { base_depth } = *stage {
+                            if base_depth == depth {
+                                *stage = CaseStage::Pattern {
+                                    base_depth,
+                                    has_open_paren: false,
+                                };
+                            }
+                        }
+                    }
+                }
+                cmd_pos = true;
+            }
+            '{' | '}' => {
+                flush_case_word(
+                    &mut word,
+                    &mut word_has_quotes,
+                    word_at_cmd_pos,
+                    depth,
+                    &mut cmd_pos,
+                    &mut case_stack,
+                );
+                cmd_pos = ch == '{';
+            }
+            '(' => {
+                let leading_pattern_paren = word.is_empty()
+                    && !word_has_quotes
+                    && matches!(
+                        case_stack.last(),
+                        Some(CaseStage::Pattern { base_depth, has_open_paren: false })
+                            if *base_depth == depth
+                    );
+                flush_case_word(
+                    &mut word,
+                    &mut word_has_quotes,
+                    word_at_cmd_pos,
+                    depth,
+                    &mut cmd_pos,
+                    &mut case_stack,
+                );
+                if leading_pattern_paren {
+                    if let Some(CaseStage::Pattern { has_open_paren, .. }) = case_stack.last_mut()
+                    {
+                        *has_open_paren = true;
+                    }
+                } else {
+                    depth += 1;
+                    cmd_pos = true;
+                }
+            }
+            ')' => {
+                flush_case_word(
+                    &mut word,
+                    &mut word_has_quotes,
+                    word_at_cmd_pos,
+                    depth,
+                    &mut cmd_pos,
+                    &mut case_stack,
+                );
+                match case_stack.last_mut() {
+                    Some(stage @ CaseStage::Pattern { .. }) => {
+                        if let CaseStage::Pattern { base_depth, .. } = *stage {
+                            if base_depth == depth {
+                                *stage = CaseStage::Body { base_depth };
+                                cmd_pos = true;
+                                continue;
+                            }
+                        }
+                        depth -= 1;
+                        if depth == 0 {
+                            return None;
+                        }
+                        cmd_pos = false;
+                    }
+                    Some(CaseStage::Body { base_depth }) if *base_depth == depth => {
+                        return None;
+                    }
+                    _ => {
+                        depth -= 1;
+                        if depth == 0 {
+                            if !case_stack.is_empty() {
+                                return None;
+                            }
+                            return Some((&s[start_after_open..abs_idx], abs_idx + 1));
+                        }
+                        cmd_pos = false;
+                    }
+                }
+            }
+            _ => {
+                if word.is_empty() && !word_has_quotes {
+                    word_at_cmd_pos = cmd_pos;
+                }
+                word.push(ch);
+            }
         }
     }
     None
@@ -440,7 +647,7 @@ fn collect_subcommands_inner(input: &str, out: &mut Vec<String>, depth: usize) -
     Some(())
 }
 
-fn is_env_assignment(token: &str) -> bool {
+pub(super) fn is_env_assignment(token: &str) -> bool {
     let Some((name, _)) = token.split_once('=') else {
         return false;
     };
@@ -492,7 +699,8 @@ fn join_payload_with_tail(payload: &str, tail: &[String]) -> String {
     if tail.is_empty() {
         payload.to_string()
     } else {
-        format!("{payload} {}", tail.join(" "))
+        let quoted_tail: Vec<_> = tail.iter().map(|arg| shell_words::quote(arg)).collect();
+        format!("{payload} {}", quoted_tail.join(" "))
     }
 }
 
@@ -623,14 +831,24 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
             if tok == "--" {
                 break;
             }
-            if matches!(tok, "-o" | "+o" | "-O" | "+O") {
+            if matches!(
+                tok,
+                "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file"
+            ) {
                 cur += 2;
                 continue;
             }
             if tok == "-c" || (tok.starts_with('-') && !tok.starts_with("--") && tok.contains('c'))
             {
+                let payload_idx =
+                    if words.get(cur + 1).map(String::as_str) == Some("--") && cur + 2 < words.len()
+                    {
+                        cur + 2
+                    } else {
+                        cur + 1
+                    };
                 return words
-                    .get(cur + 1)
+                    .get(payload_idx)
                     .map(|script| WrapperUnwrap::Reparse(script.clone()));
             }
             if tok.starts_with('-') || tok.starts_with('+') {

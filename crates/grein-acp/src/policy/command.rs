@@ -1,6 +1,6 @@
 use super::shell::{
-    collect_subcommands, has_forbidden_shell_operator, shell_words_checked, split_top_level_pipes,
-    subcommand_candidates,
+    collect_subcommands, has_forbidden_shell_operator, is_env_assignment, shell_words_checked,
+    split_top_level_pipes, subcommand_candidates,
 };
 use super::SecurityPolicy;
 
@@ -30,8 +30,33 @@ pub(super) const DEFAULT_SAFE_COMMAND_PREFIXES: &[&str] = &[
 const INTERPRETER_OR_WRAPPER_BINS: &[&str] = &[
     "sh", "bash", "zsh", "dash", "fish", "python", "python3", "node", "perl", "ruby", "sudo",
     "env", "xargs", "find", "command", "exec", "nohup", "nice", "time", "timeout", "stdbuf",
-    "eval",
+    "eval", "doas", "pkexec", "su", "strace", "ltrace", "ionice", "chrt", "taskset", "setsid",
+    "watch", "builtin", "source", ".", "awk", "gawk", "mawk", "osascript", "pwsh", "powershell",
 ];
+
+fn is_shell_prefix_or_keyword(token: &str, base_lower: &str) -> bool {
+    is_env_assignment(token)
+        || token.contains('=')
+        || token.starts_with(['!', '{', '}', '(', ')', '\'', '"', '\\'])
+        || matches!(
+            base_lower,
+            "if" | "then"
+                | "elif"
+                | "else"
+                | "fi"
+                | "case"
+                | "esac"
+                | "for"
+                | "while"
+                | "until"
+                | "select"
+                | "do"
+                | "done"
+                | "function"
+                | "coproc"
+                | "[["
+        )
+}
 
 fn wildcard_matches_with(pattern: &str, candidate: &str, eq: fn(char, char) -> bool) -> bool {
     let pat: Vec<char> = pattern.chars().collect();
@@ -83,7 +108,10 @@ pub(super) fn extract_base_command(cmd: &str) -> String {
     };
     let first_lower = first.to_ascii_lowercase();
     let first_base = first_lower.rsplit('/').next().unwrap_or(&first_lower);
-    if INTERPRETER_OR_WRAPPER_BINS.contains(&first_base) || first_base.starts_with("python") {
+    if is_shell_prefix_or_keyword(first, first_base)
+        || INTERPRETER_OR_WRAPPER_BINS.contains(&first_base)
+        || first_base.starts_with("python")
+    {
         return normalized;
     }
 

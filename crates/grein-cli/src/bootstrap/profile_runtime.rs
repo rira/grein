@@ -651,6 +651,10 @@ impl AgentIsolationPort for PodmanPodIsolationProvider {
     }
 
     fn teardown_scope(&self, scope_key: &str) -> Result<(), String> {
+        let scope_lock = self.scope_lock(scope_key)?;
+        let _scope_guard = scope_lock
+            .lock()
+            .map_err(|_| "podman scope lock poisoned".to_string())?;
         let scope = self
             .managed_pods
             .lock()
@@ -865,5 +869,129 @@ mod tests {
             !mcp_json.exists(),
             "teardown_scope must remove mcp.json secrets"
         );
+    }
+
+    #[test]
+    fn podman_teardown_scope_serializes_with_prepare_spawn_via_scope_lock() {
+        use grein_core::profiles::{IsolationConfig, PodmanProfileConfig};
+        use grein_workspace::{ContainerError, ContainerExecSpec, ContainerRuntimeStatus, PodInfo};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc;
+
+        struct BlockingTeardownRuntime {
+            remove_started: Mutex<Option<mpsc::Sender<()>>>,
+            allow_remove_finish: Mutex<Option<mpsc::Receiver<()>>>,
+            ensure_called: AtomicBool,
+        }
+
+        impl ContainerRuntimePort for BlockingTeardownRuntime {
+            fn runtime_name(&self) -> &str {
+                "podman-stub"
+            }
+            fn check_availability(&self) -> ContainerRuntimeStatus {
+                unreachable!()
+            }
+            fn ensure_pod(&self, spec: &PodSpec) -> Result<String, ContainerError> {
+                self.ensure_called.store(true, Ordering::SeqCst);
+                Ok(spec.name.clone())
+            }
+            fn start_sidecar(&self, spec: &ContainerRunSpec) -> Result<String, ContainerError> {
+                Ok(spec.container_name.clone().unwrap_or_default())
+            }
+            fn build_stdio_command(
+                &self,
+                spec: &ContainerRunSpec,
+            ) -> Result<(String, Vec<String>), ContainerError> {
+                Ok(("podman".into(), spec.command.clone()))
+            }
+            fn build_exec_command(
+                &self,
+                _spec: &ContainerExecSpec,
+            ) -> Result<(String, Vec<String>), ContainerError> {
+                unreachable!()
+            }
+            fn remove_pod(&self, _pod_name: &str, _force: bool) -> Result<(), ContainerError> {
+                if let Some(tx) = self.remove_started.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = self.allow_remove_finish.lock().unwrap().take() {
+                    let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+                }
+                Ok(())
+            }
+            fn list_managed_pods(&self) -> Result<Vec<PodInfo>, ContainerError> {
+                Ok(Vec::new())
+            }
+        }
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let rt = Arc::new(BlockingTeardownRuntime {
+            remove_started: Mutex::new(Some(started_tx)),
+            allow_remove_finish: Mutex::new(Some(release_rx)),
+            ensure_called: AtomicBool::new(false),
+        });
+        let provider = Arc::new(PodmanPodIsolationProvider::new(
+            Arc::clone(&rt) as Arc<dyn ContainerRuntimePort>,
+        ));
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let state_dir = temp.path().join("state");
+        let mut prof = ProfileConfig::builtin_default();
+        prof.name = "lock-test".to_string();
+        prof.isolation = IsolationConfig {
+            backend: grein_core::profiles::IsolationBackend::Podman,
+            isolate_host_config: true,
+            podman: Some(PodmanProfileConfig {
+                image: "ghcr.io/grein/dev:1".into(),
+                network: "none".into(),
+                workspace_mount: WorkspaceMountMode::ReadOnly,
+                encapsulate_shell: false,
+                auth_mounts: Vec::new(),
+                extra_args: Vec::new(),
+            }),
+        };
+
+        // Seed the scope so teardown_scope executes remove_pod while holding the scope lock.
+        provider
+            .prepare_spawn(
+                &prof,
+                "scope-lock-1",
+                temp.path(),
+                AcpSpawnConfig::new("claude", Vec::<String>::new()),
+                &state_dir,
+            )
+            .expect("initial prepare_spawn");
+        rt.ensure_called.store(false, Ordering::SeqCst);
+
+        let prov_teardown = Arc::clone(&provider);
+        let teardown_handle = std::thread::spawn(move || prov_teardown.teardown_scope("scope-lock-1"));
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("teardown entered remove_pod");
+
+        let prov_spawn = Arc::clone(&provider);
+        let ws_path = temp.path().to_path_buf();
+        let state_clone = state_dir.clone();
+        let spawn_handle = std::thread::spawn(move || {
+            prov_spawn.prepare_spawn(
+                &prof,
+                "scope-lock-1",
+                &ws_path,
+                AcpSpawnConfig::new("claude", Vec::<String>::new()),
+                &state_clone,
+            )
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        assert!(
+            !rt.ensure_called.load(Ordering::SeqCst),
+            "prepare_spawn must block on scope_lock until teardown_scope completes"
+        );
+
+        let _ = release_tx.send(());
+        teardown_handle.join().unwrap().expect("teardown_scope");
+        spawn_handle.join().unwrap().expect("prepare_spawn");
+        assert!(rt.ensure_called.load(Ordering::SeqCst));
     }
 }

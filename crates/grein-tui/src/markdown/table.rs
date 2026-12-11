@@ -5,7 +5,10 @@ use crate::theme::ThemePalette;
 
 use super::inline::parse_inline_spans_with_ranges;
 use super::table_meta::{InlineCodeRange, TableCellMeta, TableRowMeta};
-use super::wrap::{spans_display_width, wrap_spans_to_width_with_ranges, WrappableLine};
+use super::wrap::{
+    next_grapheme_len, spans_display_width, str_display_width, wrap_spans_to_width_with_ranges,
+    WrappableLine,
+};
 use super::{
     is_horizontal_rule, parse_opening_fence, strip_blockquote_prefix, strip_heading_prefix,
 };
@@ -446,11 +449,15 @@ fn clamp_cell_spans_to_width(spans: &[Span<'static>], col_w: usize) -> Vec<Span<
     let mut used = 0usize;
     for sp in spans {
         let mut buf = String::new();
-        for ch in sp.content.chars() {
-            let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-            if used + cw <= col_w {
-                buf.push(ch);
-                used += cw;
+        let mut rest = sp.content.as_ref();
+        while !rest.is_empty() {
+            let g_len = next_grapheme_len(rest);
+            let grapheme = &rest[..g_len];
+            let gw = str_display_width(grapheme);
+            if used + gw <= col_w {
+                buf.push_str(grapheme);
+                used += gw;
+                rest = &rest[g_len..];
             } else {
                 if used < col_w {
                     buf.push('…');
@@ -537,4 +544,22 @@ fn build_table_content_line(
     });
     w.inline_code_ranges = row_inline_ranges;
     w
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_cell_spans_steps_by_grapheme_without_splitting_zwj() {
+        let zwj = "a\u{1f469}\u{200d}\u{1f52c}z";
+        let spans = vec![Span::raw(zwj)];
+        let clamped_w3 = clamp_cell_spans_to_width(&spans, 3);
+        let text_w3: String = clamped_w3.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text_w3, "a\u{1f469}\u{200d}\u{1f52c}");
+
+        let clamped_w2 = clamp_cell_spans_to_width(&spans, 2);
+        let text_w2: String = clamped_w2.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text_w2, "a…");
+    }
 }

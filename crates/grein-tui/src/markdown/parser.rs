@@ -508,9 +508,12 @@ fn render_list_item(
     item_range: Range<usize>,
     ctx: &mut RenderCtx<'_>,
 ) {
-    let line_start = ctx.src[..item_range.start]
+    let mut line_start = ctx.src[..item_range.start]
         .rfind('\n')
         .map_or(0, |pos| pos + 1);
+    if !ctx.src[line_start..item_range.start].trim().is_empty() {
+        line_start = item_range.start;
+    }
     let first_line_end = ctx.src[line_start..]
         .find('\n')
         .map_or(ctx.src.len(), |rel| line_start + rel);
