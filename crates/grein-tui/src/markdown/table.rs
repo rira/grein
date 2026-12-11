@@ -106,7 +106,9 @@ fn split_table_row(line: &str) -> Vec<String> {
                 ended_with_unescaped_pipe = false;
                 continue;
             } else {
-                let ch = trimmed[i..].chars().next().unwrap();
+                let Some(ch) = trimmed[i..].chars().next() else {
+                    break;
+                };
                 cur.push(ch);
                 i += ch.len_utf8();
                 ended_with_unescaped_pipe = false;
@@ -136,7 +138,9 @@ fn split_table_row(line: &str) -> Vec<String> {
             ended_with_unescaped_pipe = true;
             i += 1;
         } else {
-            let ch = trimmed[i..].chars().next().unwrap();
+            let Some(ch) = trimmed[i..].chars().next() else {
+                break;
+            };
             cur.push(ch);
             ended_with_unescaped_pipe = false;
             i += ch.len_utf8();

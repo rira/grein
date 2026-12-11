@@ -585,3 +585,87 @@ fn toml_rejects_unknown_keys_typos_and_unknown_or_nested_sections() {
         );
     }
 }
+
+#[test]
+fn dash_c_option_scanning_handles_post_c_flags_and_bundled_c() {
+    let policy = SecurityPolicy::builder()
+        .allow_all(true)
+        .deny_commands(vec!["rm -rf*".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    for denied in [
+        r#"sh -c -e "rm -rf /""#,
+        r#"bash -c -x "rm -rf /""#,
+        r#"bash -c -o errexit "rm -rf /""#,
+        r#"bash -c +e "rm -rf /""#,
+        r#"bash -ce "rm -rf /""#,
+        r#"bash -ec "rm -rf /""#,
+        r#"bash -c -o errexit -- "rm -rf /""#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(denied)),
+            PolicyDecision::Deny,
+            "expected Deny for {denied:?}"
+        );
+    }
+
+    assert_eq!(
+        gate.evaluate(&cmd_req(r#"sh -c -e "echo ok""#)),
+        PolicyDecision::Allow
+    );
+}
+
+#[test]
+fn env_split_string_strips_embedded_env_flags_without_recursing_on_dash_s() {
+    let policy = SecurityPolicy::builder()
+        .allow_all(true)
+        .deny_commands(vec!["rm -rf*".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    for denied in [
+        r#"env -S "-i rm -rf /""#,
+        r#"env -S "-u PATH /bin/rm -rf /""#,
+        r#"env -S "-C /tmp rm -rf /""#,
+        r#"env -S "-- rm -rf /""#,
+        r#"env --split-string="-i rm -rf /""#,
+        r#"env -S "--unset=PATH /bin/rm -rf /""#,
+        r#"env -S "--chdir=/tmp rm -rf /""#,
+        r#"env -S "--argv0=fake rm -rf /""#,
+        r#"env -S "-a fake rm -rf /""#,
+        r#"env -S "-i -0 -v FOO=1 rm -rf /""#,
+        r#"env -S "-S -i rm -rf /""#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(denied)),
+            PolicyDecision::Deny,
+            "expected Deny for {denied:?}"
+        );
+    }
+
+    assert_eq!(
+        gate.evaluate(&cmd_req(r#"env -S "-i echo ok""#)),
+        PolicyDecision::Allow
+    );
+}
+
+#[test]
+fn nested_dollar_paren_inside_double_quotes_does_not_false_deny_and_catches_nested_deny() {
+    let policy = SecurityPolicy::builder()
+        .allow_all(true)
+        .deny_commands(vec!["rm -rf*".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    assert_eq!(
+        gate.evaluate(&cmd_req(r#"echo "$(echo "$(echo ")")")""#)),
+        PolicyDecision::Allow,
+        "valid nested subshell inside double quotes must not fail closed"
+    );
+    assert_eq!(
+        gate.evaluate(&cmd_req(r#"echo "$(echo "$(rm -rf /)")""#)),
+        PolicyDecision::Deny,
+        "nested denied command inside double-quoted subshell must still be denied"
+    );
+}

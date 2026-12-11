@@ -3,6 +3,7 @@ mod shell;
 #[cfg(test)]
 mod tests;
 mod toml;
+mod wrappers;
 
 use crate::permissions::{PermissionDecision, ToolInvocationRequest};
 use crate::session::{SessionId, ThreadId};

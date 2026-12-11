@@ -1,7 +1,7 @@
 use super::shell::{
-    collect_subcommands, has_forbidden_shell_operator, is_env_assignment, shell_words_checked,
-    split_top_level_pipes, subcommand_candidates,
+    collect_subcommands, has_forbidden_shell_operator, shell_words_checked, split_top_level_pipes,
 };
+use super::wrappers::{is_env_assignment, subcommand_candidates};
 use super::SecurityPolicy;
 
 pub(super) const DEFAULT_SAFE_COMMAND_PREFIXES: &[&str] = &[
