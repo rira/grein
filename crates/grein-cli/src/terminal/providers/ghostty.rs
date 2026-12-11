@@ -8,7 +8,7 @@ use crate::terminal::port::{
 };
 use crate::terminal::providers::{
     apply_two_file_setup, detect_two_file_status, home_dir, plan_two_file_setup,
-    remove_matching_line, revert_main_file_and_snippet, xdg_config_dir, TwoFileIncludeSpec,
+    revert_two_file_setup, xdg_config_dir, LineIncludeHook, TwoFileIncludeSpec,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -38,13 +38,20 @@ fn config_dir(fs: &dyn ConfigFsPort) -> Result<PathBuf, TerminalSetupError> {
 
 fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetupError> {
     let dir = config_dir(fs)?;
+    let manual_steps = vec![
+        "Reload Ghostty configuration (Cmd+Shift+, on macOS or Ctrl+Shift+, on Linux)."
+            .to_string(),
+    ];
     Ok(TwoFileIncludeSpec {
         kind: TerminalKind::Ghostty,
+        display_name: "Ghostty",
         main_config_path: dir.join("config"),
         snippet_path: dir.join("grein.conf"),
         snippet_content: GHOSTTY_SNIPPET.to_string(),
-        include_line: GHOSTTY_INCLUDE_LINE.to_string(),
-        manual_steps: vec!["Reload Ghostty configuration (Cmd+Shift+, on macOS or Ctrl+Shift+, on Linux).".to_string()],
+        snippet_plan_summary: "Write Grein terminal settings snippet".to_string(),
+        plan_manual_steps: manual_steps.clone(),
+        apply_manual_steps: manual_steps,
+        main_hook: Box::new(LineIncludeHook::new(GHOSTTY_INCLUDE_LINE)),
     })
 }
 
@@ -57,27 +64,32 @@ impl TerminalSetupProvider for GhosttySetupProvider {
         "Ghostty"
     }
 
+    fn matches_active(&self, env: &TerminalEnv) -> Option<u8> {
+        if env.ghostty_resources_dir.is_some()
+            || env
+                .term
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case("xterm-ghostty"))
+        {
+            Some(75)
+        } else if env
+            .term_program
+            .as_deref()
+            .is_some_and(|tp| tp.eq_ignore_ascii_case("ghostty"))
+        {
+            Some(70)
+        } else {
+            None
+        }
+    }
+
     fn detect_status(
         &self,
         env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<TerminalStatusEntry, TerminalSetupError> {
         let spec = build_spec(fs)?;
-        let install_status = detect_two_file_status(&spec, fs)?;
-        let active_detected = env.ghostty_resources_dir.is_some()
-            || env
-                .term_program
-                .as_deref()
-                .is_some_and(|tp| tp.eq_ignore_ascii_case("ghostty"));
-
-        Ok(TerminalStatusEntry {
-            kind: self.kind(),
-            display_name: self.display_name().to_string(),
-            active_detected,
-            install_status,
-            config_paths: vec![spec.main_config_path, spec.snippet_path],
-            notes: Vec::new(),
-        })
+        detect_two_file_status(&spec, self.matches_active(env).is_some(), fs)
     }
 
     fn plan_setup(
@@ -104,12 +116,6 @@ impl TerminalSetupProvider for GhosttySetupProvider {
         fs: &dyn ConfigFsPort,
     ) -> Result<RevertReceipt, TerminalSetupError> {
         let spec = build_spec(fs)?;
-        revert_main_file_and_snippet(
-            self.kind(),
-            &spec.main_config_path,
-            &spec.snippet_path,
-            fs,
-            |content| remove_matching_line(content, &spec.include_line),
-        )
+        revert_two_file_setup(&spec, fs)
     }
 }

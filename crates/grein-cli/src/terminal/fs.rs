@@ -26,6 +26,34 @@ fn map_io_err(path: &Path, err: io::Error) -> TerminalSetupError {
     }
 }
 
+fn resolve_atomic_write_target(path: &Path) -> Result<PathBuf, TerminalSetupError> {
+    const MAX_SYMLINK_HOPS: usize = 40;
+    let mut current = path.to_path_buf();
+    for _ in 0..MAX_SYMLINK_HOPS {
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let target = std::fs::read_link(&current).map_err(|err| map_io_err(&current, err))?;
+                current = if target.is_absolute() {
+                    target
+                } else {
+                    current
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(target)
+                };
+            }
+            Ok(_) => return Ok(current),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(current),
+            Err(err) => return Err(map_io_err(&current, err)),
+        }
+    }
+    Err(TerminalSetupError::Io {
+        path: path.to_path_buf(),
+        message: "too many levels of symbolic links".to_string(),
+    })
+}
+
 impl ConfigFsPort for RealConfigFs {
     fn home_dir(&self) -> Option<PathBuf> {
         non_empty_env_path("HOME")
@@ -70,13 +98,20 @@ impl ConfigFsPort for RealConfigFs {
     }
 
     fn write_bytes_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), TerminalSetupError> {
-        let parent = path
+        let target_path = resolve_atomic_write_target(path)?;
+        let existing_permissions = match std::fs::metadata(&target_path) {
+            Ok(meta) => Some(meta.permissions()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(err) => return Err(map_io_err(&target_path, err)),
+        };
+
+        let parent = target_path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(parent).map_err(|err| map_io_err(parent, err))?;
 
-        let file_name = path
+        let file_name = target_path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("config");
@@ -87,8 +122,15 @@ impl ConfigFsPort for RealConfigFs {
 
         tmp.write_all(bytes)
             .and_then(|_| tmp.flush())
+            .and_then(|_| tmp.as_file().sync_all())
             .map_err(|err| map_io_err(tmp.path(), err))?;
-        tmp.persist(path).map_err(|err| map_io_err(path, err.error))?;
+        if let Some(perms) = existing_permissions {
+            tmp.as_file()
+                .set_permissions(perms)
+                .map_err(|err| map_io_err(tmp.path(), err))?;
+        }
+        tmp.persist(&target_path)
+            .map_err(|err| map_io_err(&target_path, err.error))?;
         Ok(())
     }
 
@@ -151,5 +193,99 @@ impl ConfigFsPort for RealConfigFs {
                 message,
             })
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    use super::*;
+
+    #[test]
+    fn write_bytes_atomic_preserves_existing_permissions() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("config.toml");
+        std::fs::write(&target, b"old\n").expect("seed");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640))
+            .expect("chmod 0640");
+
+        let fs = RealConfigFs::new();
+        fs.write_bytes_atomic(&target, b"new\n").expect("atomic write");
+
+        assert_eq!(std::fs::read(&target).expect("read"), b"new\n");
+        let mode = std::fs::metadata(&target).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+    }
+
+    #[test]
+    fn write_bytes_atomic_preserves_symlink_and_target_permissions() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dotfiles = dir.path().join("dotfiles");
+        let config_dir = dir.path().join("config");
+        std::fs::create_dir_all(&dotfiles).expect("dotfiles dir");
+        std::fs::create_dir_all(&config_dir).expect("config dir");
+
+        let real_target = dotfiles.join("kitty.conf");
+        std::fs::write(&real_target, b"font_size 12\n").expect("seed target");
+        std::fs::set_permissions(&real_target, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod 0644");
+
+        let link_path = config_dir.join("kitty.conf");
+        symlink("../dotfiles/kitty.conf", &link_path).expect("create relative symlink");
+
+        let fs = RealConfigFs::new();
+        fs.write_bytes_atomic(&link_path, b"font_size 12\ninclude grein.conf\n")
+            .expect("atomic write via symlink");
+
+        assert!(
+            std::fs::symlink_metadata(&link_path)
+                .expect("link meta")
+                .file_type()
+                .is_symlink(),
+            "symlink must remain a symlink"
+        );
+        assert_eq!(
+            std::fs::read(&real_target).expect("read target"),
+            b"font_size 12\ninclude grein.conf\n"
+        );
+        let mode = std::fs::metadata(&real_target)
+            .expect("target meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o644);
+    }
+
+    #[test]
+    fn write_bytes_atomic_handles_dangling_symlink_and_rejects_loop() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing_target = dir.path().join("nested/target.conf");
+        let dangling_link = dir.path().join("dangling.conf");
+        symlink(&missing_target, &dangling_link).expect("create dangling symlink");
+
+        let fs = RealConfigFs::new();
+        fs.write_bytes_atomic(&dangling_link, b"hello\n")
+            .expect("write through dangling symlink");
+
+        assert!(
+            std::fs::symlink_metadata(&dangling_link)
+                .expect("link meta")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            std::fs::read(&missing_target).expect("read created target"),
+            b"hello\n"
+        );
+
+        let loop_a = dir.path().join("loop_a");
+        let loop_b = dir.path().join("loop_b");
+        symlink(&loop_b, &loop_a).expect("loop a");
+        symlink(&loop_a, &loop_b).expect("loop b");
+        let err = fs
+            .write_bytes_atomic(&loop_a, b"fail")
+            .expect_err("symlink loop must error");
+        assert!(matches!(err, TerminalSetupError::Io { .. }));
     }
 }

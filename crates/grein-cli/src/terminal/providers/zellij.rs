@@ -3,12 +3,13 @@ use std::path::PathBuf;
 use grein_tui::terminal::{TerminalEnv, TerminalKind};
 
 use crate::terminal::port::{
-    ChangeAction, ConfigFsPort, InstallStatus, PlannedChange, RevertReceipt, SetupPlan,
-    SetupReceipt, TerminalSetupError, TerminalSetupProvider, TerminalStatusEntry,
+    ConfigFsPort, RevertReceipt, SetupPlan, SetupReceipt, TerminalSetupError,
+    TerminalSetupProvider, TerminalStatusEntry,
 };
 use crate::terminal::providers::{
-    ensure_backup_if_needed, has_marked_block, revert_main_file_and_snippet, strip_marked_block,
-    upsert_marked_block, xdg_config_dir,
+    apply_two_file_setup, detect_two_file_status, has_marked_block, plan_two_file_setup,
+    revert_two_file_setup, strip_marked_block, upsert_marked_block, xdg_config_dir,
+    MainConfigHook, MainPlanChange, MainUpdateResult, TwoFileIncludeSpec,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -27,6 +28,53 @@ fn resolve_paths(fs: &dyn ConfigFsPort) -> Result<(PathBuf, PathBuf), TerminalSe
     Ok((dir.join("config.kdl"), dir.join("grein-snippet.kdl")))
 }
 
+struct ZellijBlockHook;
+
+impl MainConfigHook for ZellijBlockHook {
+    fn is_configured(&self, content: &str) -> bool {
+        has_marked_block(content, BEGIN_MARKER, END_MARKER) && content.contains(KDL_SETTING)
+    }
+
+    fn plan_change(&self, _existing: Option<&str>) -> Result<MainPlanChange, TerminalSetupError> {
+        Ok(MainPlanChange {
+            summary: "Insert marked support_kitty_keyboard_protocol block into config.kdl"
+                .to_string(),
+            snippet: format!("{BEGIN_MARKER}\n{KDL_SETTING}\n{END_MARKER}"),
+            warning: None,
+        })
+    }
+
+    fn apply_update(&self, existing: Option<&str>) -> Result<MainUpdateResult, TerminalSetupError> {
+        Ok(MainUpdateResult {
+            content: upsert_marked_block(existing, BEGIN_MARKER, END_MARKER, KDL_SETTING),
+            warning: None,
+        })
+    }
+
+    fn strip(&self, content: &str) -> String {
+        strip_marked_block(content, BEGIN_MARKER, END_MARKER)
+    }
+}
+
+fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetupError> {
+    let (main_config_path, snippet_path) = resolve_paths(fs)?;
+    Ok(TwoFileIncludeSpec {
+        kind: TerminalKind::Zellij,
+        display_name: "Zellij",
+        main_config_path,
+        snippet_path,
+        snippet_content: ZELLIJ_SNIPPET.to_string(),
+        snippet_plan_summary: "Write Zellij grein-snippet.kdl".to_string(),
+        plan_manual_steps: vec![
+            "Restart Zellij sessions for config.kdl changes to take effect.".to_string(),
+        ],
+        apply_manual_steps: vec![
+            "Restart Zellij sessions to apply updated config.kdl.".to_string(),
+        ],
+        main_hook: Box::new(ZellijBlockHook),
+    })
+}
+
 impl TerminalSetupProvider for ZellijSetupProvider {
     fn kind(&self) -> TerminalKind {
         TerminalKind::Zellij
@@ -36,136 +84,45 @@ impl TerminalSetupProvider for ZellijSetupProvider {
         "Zellij"
     }
 
+    fn matches_active(&self, env: &TerminalEnv) -> Option<u8> {
+        if env.zellij.is_some() || env.zellij_session_name.is_some() {
+            Some(88)
+        } else if env
+            .term_program
+            .as_deref()
+            .is_some_and(|tp| tp.eq_ignore_ascii_case("zellij"))
+        {
+            Some(85)
+        } else {
+            None
+        }
+    }
+
     fn detect_status(
         &self,
         env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<TerminalStatusEntry, TerminalSetupError> {
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        let snippet_ok = fs
-            .read_to_string(&snippet_path)?
-            .is_some_and(|c| c == ZELLIJ_SNIPPET);
-        let main_ok = fs
-            .read_to_string(&main_path)?
-            .is_some_and(|c| has_marked_block(&c, BEGIN_MARKER, END_MARKER) && c.contains(KDL_SETTING));
-
-        let install_status = if snippet_ok && main_ok {
-            InstallStatus::Configured
-        } else if snippet_ok || main_ok || fs.exists(&snippet_path) {
-            InstallStatus::Partial
-        } else {
-            InstallStatus::NotConfigured
-        };
-
-        let active_detected = env.zellij.is_some()
-            || env.zellij_session_name.is_some()
-            || env
-                .term_program
-                .as_deref()
-                .is_some_and(|tp| tp.eq_ignore_ascii_case("zellij"));
-
-        Ok(TerminalStatusEntry {
-            kind: self.kind(),
-            display_name: self.display_name().to_string(),
-            active_detected,
-            install_status,
-            config_paths: vec![main_path, snippet_path],
-            notes: Vec::new(),
-        })
+        let spec = build_spec(fs)?;
+        detect_two_file_status(&spec, self.matches_active(env).is_some(), fs)
     }
 
     fn plan_setup(
         &self,
-        env: &TerminalEnv,
+        _env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<SetupPlan, TerminalSetupError> {
-        let status = self.detect_status(env, fs)?;
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        let mut changes = Vec::new();
-
-        let existing_snippet = fs.read_to_string(&snippet_path)?;
-        if existing_snippet.as_deref() != Some(ZELLIJ_SNIPPET) {
-            changes.push(PlannedChange {
-                path: snippet_path,
-                action: if existing_snippet.is_some() {
-                    ChangeAction::Update
-                } else {
-                    ChangeAction::Create
-                },
-                summary: "Write Zellij grein-snippet.kdl".to_string(),
-                snippet: ZELLIJ_SNIPPET.to_string(),
-            });
-        }
-
-        let existing_main = fs.read_to_string(&main_path)?;
-        let main_ok = existing_main
-            .as_deref()
-            .is_some_and(|c| has_marked_block(c, BEGIN_MARKER, END_MARKER) && c.contains(KDL_SETTING));
-        if !main_ok {
-            changes.push(PlannedChange {
-                path: main_path,
-                action: if existing_main.is_some() {
-                    ChangeAction::Update
-                } else {
-                    ChangeAction::Create
-                },
-                summary: "Insert marked support_kitty_keyboard_protocol block into config.kdl"
-                    .to_string(),
-                snippet: format!("{BEGIN_MARKER}\n{KDL_SETTING}\n{END_MARKER}"),
-            });
-        }
-
-        Ok(SetupPlan {
-            terminal: self.kind(),
-            dry_run: true,
-            status_before: status.install_status,
-            changes,
-            warnings: Vec::new(),
-            manual_steps: vec!["Restart Zellij sessions for config.kdl changes to take effect.".to_string()],
-        })
+        let spec = build_spec(fs)?;
+        plan_two_file_setup(&spec, fs)
     }
 
     fn apply_setup(
         &self,
-        env: &TerminalEnv,
+        _env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<SetupReceipt, TerminalSetupError> {
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        let mut changed_paths = Vec::new();
-        let mut backup_paths = Vec::new();
-
-        let existing_snippet = fs.read_to_string(&snippet_path)?;
-        if existing_snippet.as_deref() != Some(ZELLIJ_SNIPPET) {
-            ensure_backup_if_needed(fs, &snippet_path, &mut backup_paths)?;
-            fs.write_atomic(&snippet_path, ZELLIJ_SNIPPET)?;
-            changed_paths.push(snippet_path);
-        }
-
-        let existing_main = fs.read_to_string(&main_path)?;
-        let main_ok = existing_main
-            .as_deref()
-            .is_some_and(|c| has_marked_block(c, BEGIN_MARKER, END_MARKER) && c.contains(KDL_SETTING));
-        if !main_ok {
-            ensure_backup_if_needed(fs, &main_path, &mut backup_paths)?;
-            let updated = upsert_marked_block(
-                existing_main.as_deref(),
-                BEGIN_MARKER,
-                END_MARKER,
-                KDL_SETTING,
-            );
-            fs.write_atomic(&main_path, &updated)?;
-            changed_paths.push(main_path);
-        }
-
-        Ok(SetupReceipt {
-            terminal: self.kind(),
-            applied: !changed_paths.is_empty(),
-            status_after: self.detect_status(env, fs)?.install_status,
-            changed_paths,
-            backup_paths,
-            warnings: Vec::new(),
-            manual_steps: vec!["Restart Zellij sessions to apply updated config.kdl.".to_string()],
-        })
+        let spec = build_spec(fs)?;
+        apply_two_file_setup(&spec, fs)
     }
 
     fn revert_setup(
@@ -173,13 +130,7 @@ impl TerminalSetupProvider for ZellijSetupProvider {
         _env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<RevertReceipt, TerminalSetupError> {
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        revert_main_file_and_snippet(
-            self.kind(),
-            &main_path,
-            &snippet_path,
-            fs,
-            |content| strip_marked_block(content, BEGIN_MARKER, END_MARKER),
-        )
+        let spec = build_spec(fs)?;
+        revert_two_file_setup(&spec, fs)
     }
 }

@@ -13,7 +13,7 @@ use grein_tui::terminal::TerminalKind;
 
 use crate::terminal::port::{
     ChangeAction, ConfigFsPort, InstallStatus, PlannedChange, RevertReceipt, SetupPlan,
-    SetupReceipt, TerminalSetupError, TerminalSetupProvider,
+    SetupReceipt, TerminalSetupError, TerminalSetupProvider, TerminalStatusEntry,
 };
 
 pub use alacritty::AlacrittySetupProvider;
@@ -170,16 +170,89 @@ pub(crate) fn upsert_marked_block(
     }
 }
 
+pub(crate) struct MainPlanChange {
+    pub summary: String,
+    pub snippet: String,
+    pub warning: Option<String>,
+}
+
+pub(crate) struct MainUpdateResult {
+    pub content: String,
+    pub warning: Option<String>,
+}
+
+pub(crate) trait MainConfigHook {
+    fn is_configured(&self, content: &str) -> bool;
+    fn plan_change(&self, existing: Option<&str>) -> Result<MainPlanChange, TerminalSetupError>;
+    fn apply_update(&self, existing: Option<&str>) -> Result<MainUpdateResult, TerminalSetupError>;
+    fn strip(&self, content: &str) -> String;
+}
+
+pub(crate) struct LineIncludeHook {
+    include_line: String,
+    legacy_lines: Vec<String>,
+}
+
+impl LineIncludeHook {
+    pub(crate) fn new(include_line: impl Into<String>) -> Self {
+        Self {
+            include_line: include_line.into(),
+            legacy_lines: Vec::new(),
+        }
+    }
+
+    pub(crate) fn with_legacy_line(mut self, line: impl Into<String>) -> Self {
+        self.legacy_lines.push(line.into());
+        self
+    }
+}
+
+impl MainConfigHook for LineIncludeHook {
+    fn is_configured(&self, content: &str) -> bool {
+        contains_line_trimmed(content, &self.include_line)
+            || self
+                .legacy_lines
+                .iter()
+                .any(|legacy| contains_line_trimmed(content, legacy))
+    }
+
+    fn plan_change(&self, _existing: Option<&str>) -> Result<MainPlanChange, TerminalSetupError> {
+        Ok(MainPlanChange {
+            summary: format!("Add `{}` directive", self.include_line),
+            snippet: self.include_line.clone(),
+            warning: None,
+        })
+    }
+
+    fn apply_update(&self, existing: Option<&str>) -> Result<MainUpdateResult, TerminalSetupError> {
+        Ok(MainUpdateResult {
+            content: append_line_idempotent(existing, &self.include_line),
+            warning: None,
+        })
+    }
+
+    fn strip(&self, content: &str) -> String {
+        let mut stripped = remove_matching_line(content, &self.include_line);
+        for legacy in &self.legacy_lines {
+            stripped = remove_matching_line(&stripped, legacy);
+        }
+        stripped
+    }
+}
+
 pub(crate) struct TwoFileIncludeSpec {
     pub kind: TerminalKind,
+    pub display_name: &'static str,
     pub main_config_path: PathBuf,
     pub snippet_path: PathBuf,
     pub snippet_content: String,
-    pub include_line: String,
-    pub manual_steps: Vec<String>,
+    pub snippet_plan_summary: String,
+    pub plan_manual_steps: Vec<String>,
+    pub apply_manual_steps: Vec<String>,
+    pub main_hook: Box<dyn MainConfigHook>,
 }
 
-pub(crate) fn detect_two_file_status(
+pub(crate) fn detect_two_file_install_status(
     spec: &TwoFileIncludeSpec,
     fs: &dyn ConfigFsPort,
 ) -> Result<InstallStatus, TerminalSetupError> {
@@ -188,7 +261,7 @@ pub(crate) fn detect_two_file_status(
         .is_some_and(|c| c == spec.snippet_content);
     let main_ok = fs
         .read_to_string(&spec.main_config_path)?
-        .is_some_and(|c| contains_line_trimmed(&c, &spec.include_line));
+        .is_some_and(|c| spec.main_hook.is_configured(&c));
 
     if snippet_ok && main_ok {
         Ok(InstallStatus::Configured)
@@ -199,12 +272,29 @@ pub(crate) fn detect_two_file_status(
     }
 }
 
+pub(crate) fn detect_two_file_status(
+    spec: &TwoFileIncludeSpec,
+    active_detected: bool,
+    fs: &dyn ConfigFsPort,
+) -> Result<TerminalStatusEntry, TerminalSetupError> {
+    let install_status = detect_two_file_install_status(spec, fs)?;
+    Ok(TerminalStatusEntry {
+        kind: spec.kind,
+        display_name: spec.display_name.to_string(),
+        active_detected,
+        install_status,
+        config_paths: vec![spec.main_config_path.clone(), spec.snippet_path.clone()],
+        notes: Vec::new(),
+    })
+}
+
 pub(crate) fn plan_two_file_setup(
     spec: &TwoFileIncludeSpec,
     fs: &dyn ConfigFsPort,
 ) -> Result<SetupPlan, TerminalSetupError> {
-    let status_before = detect_two_file_status(spec, fs)?;
+    let status_before = detect_two_file_install_status(spec, fs)?;
     let mut changes = Vec::new();
+    let mut warnings = Vec::new();
 
     let existing_snippet = fs.read_to_string(&spec.snippet_path)?;
     if existing_snippet.as_deref() != Some(spec.snippet_content.as_str()) {
@@ -215,16 +305,20 @@ pub(crate) fn plan_two_file_setup(
             } else {
                 ChangeAction::Create
             },
-            summary: "Write Grein terminal settings snippet".to_string(),
+            summary: spec.snippet_plan_summary.clone(),
             snippet: spec.snippet_content.clone(),
         });
     }
 
     let existing_main = fs.read_to_string(&spec.main_config_path)?;
-    let main_has_line = existing_main
+    let main_configured = existing_main
         .as_deref()
-        .is_some_and(|c| contains_line_trimmed(c, &spec.include_line));
-    if !main_has_line {
+        .is_some_and(|c| spec.main_hook.is_configured(c));
+    if !main_configured {
+        let detail = spec.main_hook.plan_change(existing_main.as_deref())?;
+        if let Some(warning) = detail.warning {
+            warnings.push(warning);
+        }
         changes.push(PlannedChange {
             path: spec.main_config_path.clone(),
             action: if existing_main.is_some() {
@@ -232,8 +326,8 @@ pub(crate) fn plan_two_file_setup(
             } else {
                 ChangeAction::Create
             },
-            summary: format!("Add `{}` directive", spec.include_line),
-            snippet: spec.include_line.clone(),
+            summary: detail.summary,
+            snippet: detail.snippet,
         });
     }
 
@@ -242,8 +336,8 @@ pub(crate) fn plan_two_file_setup(
         dry_run: true,
         status_before,
         changes,
-        warnings: Vec::new(),
-        manual_steps: spec.manual_steps.clone(),
+        warnings,
+        manual_steps: spec.plan_manual_steps.clone(),
     })
 }
 
@@ -253,6 +347,7 @@ pub(crate) fn apply_two_file_setup(
 ) -> Result<SetupReceipt, TerminalSetupError> {
     let mut changed_paths = Vec::new();
     let mut backup_paths = Vec::new();
+    let mut warnings = Vec::new();
 
     let existing_snippet = fs.read_to_string(&spec.snippet_path)?;
     if existing_snippet.as_deref() != Some(spec.snippet_content.as_str()) {
@@ -262,26 +357,63 @@ pub(crate) fn apply_two_file_setup(
     }
 
     let existing_main = fs.read_to_string(&spec.main_config_path)?;
-    let main_has_line = existing_main
+    let main_configured = existing_main
         .as_deref()
-        .is_some_and(|c| contains_line_trimmed(c, &spec.include_line));
-    if !main_has_line {
+        .is_some_and(|c| spec.main_hook.is_configured(c));
+    if !main_configured {
+        let update = spec.main_hook.apply_update(existing_main.as_deref())?;
         ensure_backup_if_needed(fs, &spec.main_config_path, &mut backup_paths)?;
-        let updated = append_line_idempotent(existing_main.as_deref(), &spec.include_line);
-        fs.write_atomic(&spec.main_config_path, &updated)?;
+        fs.write_atomic(&spec.main_config_path, &update.content)?;
+        if let Some(warning) = update.warning {
+            warnings.push(warning);
+        }
         changed_paths.push(spec.main_config_path.clone());
     }
 
-    let status_after = detect_two_file_status(spec, fs)?;
+    let status_after = detect_two_file_install_status(spec, fs)?;
     Ok(SetupReceipt {
         terminal: spec.kind,
         applied: !changed_paths.is_empty(),
         status_after,
         changed_paths,
         backup_paths,
-        warnings: Vec::new(),
-        manual_steps: spec.manual_steps.clone(),
+        warnings,
+        manual_steps: spec.apply_manual_steps.clone(),
     })
+}
+
+pub(crate) fn revert_two_file_setup(
+    spec: &TwoFileIncludeSpec,
+    fs: &dyn ConfigFsPort,
+) -> Result<RevertReceipt, TerminalSetupError> {
+    revert_main_file_and_snippet(
+        spec.kind,
+        &spec.main_config_path,
+        &spec.snippet_path,
+        fs,
+        spec.main_hook.as_ref(),
+    )
+}
+
+fn apply_surgical_strip(
+    main_config_path: &Path,
+    content: &str,
+    hook: &dyn MainConfigHook,
+    fs: &dyn ConfigFsPort,
+    restored_paths: &mut Vec<PathBuf>,
+    removed_paths: &mut Vec<PathBuf>,
+) -> Result<(), TerminalSetupError> {
+    let stripped = hook.strip(content);
+    if stripped != content {
+        if stripped.trim().is_empty() {
+            fs.remove_file(main_config_path)?;
+            removed_paths.push(main_config_path.to_path_buf());
+        } else {
+            fs.write_atomic(main_config_path, &stripped)?;
+            restored_paths.push(main_config_path.to_path_buf());
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn revert_main_file_and_snippet(
@@ -289,28 +421,59 @@ pub(crate) fn revert_main_file_and_snippet(
     main_config_path: &Path,
     snippet_path: &Path,
     fs: &dyn ConfigFsPort,
-    strip_main: impl FnOnce(&str) -> String,
+    hook: &dyn MainConfigHook,
 ) -> Result<RevertReceipt, TerminalSetupError> {
     let mut restored_paths = Vec::new();
     let mut removed_paths = Vec::new();
+    let mut warnings = Vec::new();
 
     let main_backup = backup_path_for(main_config_path);
     if fs.exists(&main_backup) {
-        fs.copy_file(&main_backup, main_config_path)?;
-        fs.remove_file(&main_backup)?;
-        restored_paths.push(main_config_path.to_path_buf());
-        removed_paths.push(main_backup);
-    } else if let Some(content) = fs.read_to_string(main_config_path)? {
-        let stripped = strip_main(&content);
-        if stripped != content {
-            if stripped.trim().is_empty() {
-                fs.remove_file(main_config_path)?;
-                removed_paths.push(main_config_path.to_path_buf());
-            } else {
-                fs.write_atomic(main_config_path, &stripped)?;
-                restored_paths.push(main_config_path.to_path_buf());
+        let backup_content = fs.read_to_string(&main_backup)?;
+        let current_content = fs.read_to_string(main_config_path)?;
+        let diverged = match (backup_content.as_deref(), current_content.as_deref()) {
+            (Some(backup), Some(current)) => {
+                let stripped_matches_backup = hook.strip(current) == backup;
+                let matches_expected_apply = hook
+                    .apply_update(Some(backup))
+                    .is_ok_and(|expected| expected.content == current);
+                !(stripped_matches_backup || matches_expected_apply)
             }
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+
+        if diverged {
+            if let Some(current) = current_content.as_deref() {
+                apply_surgical_strip(
+                    main_config_path,
+                    current,
+                    hook,
+                    fs,
+                    &mut restored_paths,
+                    &mut removed_paths,
+                )?;
+            }
+            warnings.push(format!(
+                "{} was modified after --apply; surgically stripped Grein changes and preserved backup at {}",
+                main_config_path.display(),
+                main_backup.display()
+            ));
+        } else {
+            fs.copy_file(&main_backup, main_config_path)?;
+            fs.remove_file(&main_backup)?;
+            restored_paths.push(main_config_path.to_path_buf());
+            removed_paths.push(main_backup);
         }
+    } else if let Some(content) = fs.read_to_string(main_config_path)? {
+        apply_surgical_strip(
+            main_config_path,
+            &content,
+            hook,
+            fs,
+            &mut restored_paths,
+            &mut removed_paths,
+        )?;
     }
 
     let snippet_backup = backup_path_for(snippet_path);
@@ -330,6 +493,9 @@ pub(crate) fn revert_main_file_and_snippet(
         reverted,
         restored_paths,
         removed_paths,
-        warnings: Vec::new(),
+        warnings,
     })
 }
+
+#[cfg(test)]
+mod tests;
