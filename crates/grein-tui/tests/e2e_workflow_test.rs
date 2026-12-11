@@ -1789,7 +1789,7 @@ async fn test_e2e_minimal_composer_and_help_modal_triggers_dismissal() {
         assert!(full_text.contains("/:join"));
         assert!(full_text.contains("/:theme"));
         assert!(full_text.contains("/:bind"));
-        assert!(full_text.contains("Esc, q, ?, or Enter to close"));
+        assert!(full_text.contains("Esc, q, or ? to close"));
         assert!(engine.recorded_turns().is_empty());
     }
 

@@ -555,6 +555,8 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
     app.handle_key_event(ctrl('u'));
     assert_eq!(app.modals.palette().unwrap().input.buffer, "");
     app.handle_key_event(plain(KeyCode::Backspace));
+    assert!(app.is_palette_active());
+    app.handle_key_event(plain(KeyCode::Esc));
     assert!(!app.is_palette_active());
 
     // Paste event: modal blocks, Composer mid-UTF-8 clamps, Tree ignores

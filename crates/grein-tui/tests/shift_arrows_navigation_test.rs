@@ -503,7 +503,7 @@ fn test_help_modal_at_110x30_fits_without_scroll_and_displays_shift_arrows() {
         "Help modal must display Shift+↑/↓/←/→ hint:\n{screen}"
     );
     assert!(
-        screen.contains("Esc, q, ?, or Enter to close"),
+        screen.contains("Esc, q, or ? to close"),
         "Help modal must fit cleanly without scrolling at 110x30:\n{screen}"
     );
 }

@@ -1473,14 +1473,14 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
     assert!(help_screen.contains("/:term"), "{help_screen}");
     assert!(help_screen.contains("/:theme"), "{help_screen}");
     assert!(help_screen.contains("/:bind"), "{help_screen}");
-    assert!(help_screen.contains("Esc, q, ?, or Enter to close"), "{help_screen}");
+    assert!(help_screen.contains("Esc, q, or ? to close"), "{help_screen}");
 
     // Also fits cleanly on a standard 80x24 terminal with pinned footer
     let mut small_term = Terminal::new(TestBackend::new(80, 24)).unwrap();
     draw_frame_mut(&mut small_term, &mut app).unwrap();
     let small_help = render_screen(&small_term);
     assert!(
-        small_help.contains("Esc/q/? Close") || small_help.contains("Esc, q, ?, or Enter to close"),
+        small_help.contains("Esc/q/? Close") || small_help.contains("Esc, q, or ? to close"),
         "{small_help}"
     );
 

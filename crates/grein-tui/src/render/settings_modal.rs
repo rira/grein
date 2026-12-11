@@ -539,8 +539,11 @@ pub(super) fn render_settings_modal_with_color_support(
                 Span::styled(input_buf.clone(), Style::default().fg(theme.text)),
             ]);
             f.render_widget(Paragraph::new(input_line), input_area);
+            let cursor_idx =
+                crate::search::clamp_char_boundary(input_buf, state.interaction.settings_color_cursor);
+            let before_cursor = &input_buf[..cursor_idx];
             let cursor_offset = (super::chrome::display_width(&prefix)
-                + super::chrome::display_width(input_buf)) as u16;
+                + super::chrome::display_width(before_cursor)) as u16;
             let cursor_x = input_area.x + cursor_offset.min(input_area.width.saturating_sub(1));
             f.set_cursor_position(Position::new(cursor_x, input_area.y));
         }

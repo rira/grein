@@ -567,8 +567,13 @@ pub(super) fn render_help_modal(
     }
 
     if show_filter_bar && inner.height >= 2 {
+        let cursor_idx = crate::search::clamp_char_boundary(
+            query,
+            help_state.map_or(query.len(), |h| h.filter_input.cursor),
+        );
         let filter_text = if help_filter_active {
-            format!(" Filter: {query}█ ")
+            let (before, after) = query.split_at(cursor_idx);
+            format!(" Filter: {before}█{after} ")
         } else {
             format!(" Filter: {query} ")
         };

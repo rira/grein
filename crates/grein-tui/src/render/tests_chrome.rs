@@ -187,6 +187,7 @@ fn cjk_and_emoji_widths_fit_slash_popup_session_picker_settings_and_sidebar_layo
     let mut picker = ThemePickerModal::new(ThemePreset::TokyoNight, Default::default());
     picker.active_tab = SettingsModalTab::Colors;
     picker.color_input = Some("日本".to_string());
+    app.interaction.settings_color_cursor = "日本".len();
     app.modals.active = Some(OverlayModal::Settings(picker));
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal
@@ -244,4 +245,121 @@ fn cjk_and_emoji_widths_fit_slash_popup_session_picker_settings_and_sidebar_layo
         cjk_w > ascii_w + 10,
         "CJK sidebar width ({cjk_w}) should be significantly wider than equal-char ASCII ({ascii_w})"
     );
+}
+
+#[test]
+fn mid_buffer_cursors_render_at_cursor_offsets_for_help_settings_search_and_worktree_filter() {
+    use crate::theme::{SettingsModalTab, ThemePickerModal, ThemePreset};
+    use ratatui::backend::{Backend, TestBackend};
+    use ratatui::Terminal;
+
+    let theme = ThemePalette::default();
+
+    // 1. Help modal filter renders block cursor at mid-buffer cursor offset
+    let mut help_app = AppState::default();
+    let mut help = crate::app::HelpModalState {
+        filter_active: true,
+        ..Default::default()
+    };
+    help.filter_input.buffer = "abc".to_string();
+    help.filter_input.cursor = 1;
+    help_app.modals.active = Some(OverlayModal::Help(help));
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| {
+        super::help_modal::render_help_modal(f, Rect::new(0, 0, 100, 30), &help_app, &theme);
+    })
+    .unwrap();
+    let buf = term.backend().buffer();
+    let has_mid_cursor = (0..30u16).any(|y| {
+        let row: String = (0..100u16).map(|x| buf[(x, y)].symbol()).collect();
+        row.contains("Filter: a█bc")
+    });
+    assert!(has_mid_cursor, "expected mid-buffer 'Filter: a█bc' cursor in Help modal");
+
+    // 2. Settings color input places terminal cursor at settings_color_cursor
+    let mut settings_app = AppState::default();
+    let mut picker = ThemePickerModal::new(ThemePreset::TokyoNight, Default::default());
+    picker.active_tab = SettingsModalTab::Colors;
+    picker.color_input = Some("#112233".to_string());
+    settings_app.interaction.settings_color_cursor = 2;
+    settings_app.modals.active = Some(OverlayModal::Settings(picker));
+    let mut s_term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    s_term
+        .draw(|f| {
+            super::settings_modal::render_settings_modal(
+                f,
+                Rect::new(0, 0, 80, 24),
+                settings_app.modals.settings().unwrap(),
+                &settings_app,
+                &theme,
+            );
+        })
+        .unwrap();
+    let s_pos = s_term.backend_mut().get_cursor_position().unwrap();
+    let s_buf = s_term.backend().buffer();
+    let s_start = (0..80u16)
+        .find(|&x| s_buf[(x, s_pos.y)].symbol() == "#")
+        .unwrap();
+    assert_eq!(s_pos.x, s_start + 2);
+
+    // 3. Worktree filter places terminal cursor at worktree_filter_cursor
+    let mut wt_app = AppState::default();
+    wt_app.set_focus(crate::app::FocusedPane::Tree);
+    wt_app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+    wt_app.worktree_panel.worktree_filter_active = true;
+    wt_app.worktree_panel.worktree_filter_query = "main".to_string();
+    wt_app.worktree_panel.worktree_filter_cursor = 1;
+    let mut wt_term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    wt_term
+        .draw(|f| {
+            let result = super::sidebar_worktrees::render_worktrees_view(
+                f,
+                Rect::new(0, 0, 32, 20),
+                &wt_app,
+                true,
+                None,
+                &theme,
+            );
+            if let Some(pos) = result.cursor_pos {
+                f.set_cursor_position(pos);
+            }
+        })
+        .unwrap();
+    let wt_pos = wt_term.backend_mut().get_cursor_position().unwrap();
+    let wt_buf = wt_term.backend().buffer();
+    let slash_x = (0..32u16)
+        .find(|&x| wt_buf[(x, wt_pos.y)].symbol() == "/")
+        .unwrap();
+    assert_eq!(wt_pos.x, slash_x + 2);
+
+    // 4. Transcript search places terminal cursor at transcript_search.cursor
+    let mut search_app = AppState::default();
+    search_app.interaction.transcript_search.editing = true;
+    search_app.interaction.transcript_search.query = "findme".to_string();
+    search_app.interaction.transcript_search.cursor = 2;
+    let mut ch_term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    ch_term
+        .draw(|f| {
+            if let Some(pos) = super::chrome::render_status_bar_with_theme(
+                f,
+                Rect::new(0, 0, 100, 1),
+                &search_app,
+                0,
+                &search_app.interaction.transcript_search,
+                &theme,
+            ) {
+                f.set_cursor_position(pos);
+            }
+        })
+        .unwrap();
+    let ch_pos = ch_term.backend_mut().get_cursor_position().unwrap();
+    let ch_buf = ch_term.backend().buffer();
+    let query_slash_x = (0..100u16)
+        .find(|&x| {
+            ch_buf[(x, 0)].symbol() == "/"
+                && x + 1 < 100
+                && ch_buf[(x + 1, 0)].symbol() == "f"
+        })
+        .unwrap();
+    assert_eq!(ch_pos.x, query_slash_x + 3);
 }

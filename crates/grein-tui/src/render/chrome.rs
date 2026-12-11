@@ -618,9 +618,11 @@ pub(super) fn render_status_bar_with_theme(
         } else {
             theme.warning
         };
-        let query_end_col = left_len + display_width(&query_part);
+        let cursor_idx = crate::search::clamp_char_boundary(&search.query, search.cursor);
+        let before_cursor = &search.query[..cursor_idx];
+        let query_cursor_col = left_len + 1 + display_width(before_cursor);
         if search.editing && !state.has_active_modal() && area.width > 1 {
-            let cursor_x = area.x + query_end_col.min(width.saturating_sub(1)) as u16;
+            let cursor_x = area.x + query_cursor_col.min(width.saturating_sub(1)) as u16;
             search_cursor_pos = Some(Position::new(cursor_x, area.y));
         }
         spans.push(Span::styled(

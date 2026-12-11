@@ -1241,7 +1241,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
         "/:model",
         "/:copy",
         "/:quit",
-        "Esc, q, ?, or Enter to close",
+        "Esc, q, or ? to close",
     ] {
         assert!(
             full_help.contains(expected),

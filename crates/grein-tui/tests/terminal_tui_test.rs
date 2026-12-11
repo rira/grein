@@ -1906,7 +1906,7 @@ fn test_composer_status_bar_and_help_modal_document_terminal_shortcuts() {
         "/:term",
         "→/l, ↵",
         "Ctrl+F/B, Ctrl+U/D",
-        "Esc, q, ?, or Enter to close",
+        "Esc, q, or ? to close",
     ] {
         assert!(
             help_screen.contains(expected),

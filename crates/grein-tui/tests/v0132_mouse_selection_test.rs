@@ -349,7 +349,7 @@ fn single_pane_terminal_drag_from_manage_defers_focus_and_click_focuses() {
     term.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let std_bar = status_row_text(&term);
     assert!(
-        std_bar.contains("Selection active · Ctrl+Shift+C / Ctrl+C copy · Esc clear"),
+        std_bar.contains("Selection active · Ctrl+Shift+C / Right-click copy · Esc clear"),
         "{std_bar}"
     );
 
@@ -357,7 +357,7 @@ fn single_pane_terminal_drag_from_manage_defers_focus_and_click_focuses() {
     term.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let mac_bar = status_row_text(&term);
     assert!(
-        mac_bar.contains("Selection active · Ctrl+C copy · Esc clear"),
+        mac_bar.contains("Selection active · Cmd+C / Right-click copy · Esc clear"),
         "{mac_bar}"
     );
 

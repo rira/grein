@@ -341,7 +341,10 @@ pub(super) fn render_worktrees_view(
             && !state.has_active_modal()
             && !state.interaction.transcript_search.editing
         {
-            let q_w = Span::raw(&state.worktree_panel.worktree_filter_query).width() as u16;
+            let q = &state.worktree_panel.worktree_filter_query;
+            let cursor_idx =
+                crate::search::clamp_char_boundary(q, state.worktree_panel.worktree_filter_cursor);
+            let q_w = Span::raw(&q[..cursor_idx]).width() as u16;
             let cursor_x = inner.x + (1 + q_w).min(inner.width.saturating_sub(1));
             cursor_pos = Some(Position::new(cursor_x, inner.y));
         }
