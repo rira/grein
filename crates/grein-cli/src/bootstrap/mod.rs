@@ -124,11 +124,20 @@ pub fn build_registry(config: &BootstrapConfig) -> Result<FrozenPluginRegistry, 
     let resolved: Vec<AcpAgent> = if disabled {
         Vec::new()
     } else {
-        resolve_agents_configuration(
+        match resolve_agents_configuration(
             config.acp_config_path.as_deref(),
             config.search_path.as_deref(),
-        )
-        .unwrap_or_else(|_| discover_acp_agents(config.search_path.as_deref()))
+        ) {
+            Ok(agents) => agents,
+            Err(err) => {
+                tracing::warn!(
+                    path = ?config.acp_config_path,
+                    error = ?err,
+                    "failed to parse agent configuration; falling back to auto-discovery"
+                );
+                discover_acp_agents(config.search_path.as_deref())
+            }
+        }
     };
 
     let mut agy_path = None;
@@ -160,30 +169,27 @@ pub fn build_registry(config: &BootstrapConfig) -> Result<FrozenPluginRegistry, 
     Ok(builder.freeze())
 }
 
-pub fn build_prefs_repository(config: &BootstrapConfig) -> Arc<dyn PreferenceRepository> {
+pub fn build_prefs_repository(
+    config: &BootstrapConfig,
+) -> grein_core::error::Result<Arc<dyn PreferenceRepository>> {
     if config.sandbox {
-        if let Ok(repo) = SandboxPreferenceRepository::from_path(config.prefs_db_path.as_deref())
-        {
-            return Arc::new(repo);
-        }
-        if let Ok(empty) = SandboxPreferenceRepository::empty() {
-            return Arc::new(empty);
-        }
+        let repo = SandboxPreferenceRepository::from_path(config.prefs_db_path.as_deref())?;
+        return Ok(Arc::new(repo));
     }
-    Arc::new(LazyPrefsRepository::for_path(config.prefs_db_path.clone()))
+    Ok(Arc::new(LazyPrefsRepository::for_path(
+        config.prefs_db_path.clone(),
+    )))
 }
 
 pub fn build_engine_dependencies(
     storage: Arc<dyn SessionRepository>,
     config: &BootstrapConfig,
     registry: &FrozenPluginRegistry,
-) -> EngineDependencies {
-    build_engine_dependencies_with_prefs(
-        storage,
-        config,
-        registry,
-        build_prefs_repository(config),
-    )
+) -> Result<EngineDependencies, EngineError> {
+    let prefs = build_prefs_repository(config).map_err(|e| EngineError::Storage(e.to_string()))?;
+    Ok(build_engine_dependencies_with_prefs(
+        storage, config, registry, prefs,
+    ))
 }
 
 pub fn build_engine_dependencies_with_prefs(
@@ -295,6 +301,8 @@ pub fn build_engine_dependencies_with_prefs(
         isolation_backends,
         policy_resolver: Arc::new(policy::BootstrapPolicyResolver),
         profile_name: config.profile_name.clone(),
+        worktrees_base_dir: config.worktrees_base_dir.clone(),
+        shadow_base_dir: config.shadow_base_dir.clone(),
     }
 }
 
@@ -303,7 +311,8 @@ pub fn build_engine_for_db(
     config: &BootstrapConfig,
     registry: &FrozenPluginRegistry,
 ) -> Result<InProcessEngine, EngineError> {
-    build_engine_for_db_with_prefs(db_path, config, registry, build_prefs_repository(config))
+    let prefs = build_prefs_repository(config).map_err(|e| EngineError::Storage(e.to_string()))?;
+    build_engine_for_db_with_prefs(db_path, config, registry, prefs)
 }
 
 pub fn build_engine_for_db_with_prefs(
@@ -351,11 +360,8 @@ pub fn build_in_memory_engine(
 ) -> Result<Arc<dyn GreinEngine>, EngineError> {
     let storage =
         SqliteStorage::in_memory().map_err(|e| EngineError::Storage(e.to_string()))?;
-    let engine = InProcessEngine::with_dependencies(build_engine_dependencies(
-        Arc::new(storage),
-        config,
-        registry,
-    ))?;
+    let deps = build_engine_dependencies(Arc::new(storage), config, registry)?;
+    let engine = InProcessEngine::with_dependencies(deps)?;
     engine.set_state_dir(config.state_dir.clone());
     Ok(Arc::new(engine))
 }
@@ -408,6 +414,9 @@ pub fn build_headless_deps(
         .unwrap_or_else(|| Arc::new(GitCliInspector::new()));
     let search_path = config.search_path.clone();
 
+    let worktrees_base_dir = config.worktrees_base_dir.clone();
+    let shadow_base_dir = config.shadow_base_dir.clone();
+
     HeadlessDeps {
         cwd: config.cwd.clone(),
         state_dir: config.state_dir.clone(),
@@ -444,6 +453,8 @@ pub fn build_headless_deps(
                 isolation_backends,
                 policy_resolver: Arc::new(policy::BootstrapPolicyResolver),
                 profile_name: None,
+                worktrees_base_dir: worktrees_base_dir.clone(),
+                shadow_base_dir: shadow_base_dir.clone(),
             };
             let engine = InProcessEngine::with_dependencies(deps)?;
             Ok(Arc::new(engine) as Arc<dyn ThreadUseCasePort>)
@@ -515,7 +526,7 @@ where
     F: FnOnce(Arc<EngineClientPort<Arc<InProcessEngine>>>) -> Fut,
     Fut: std::future::Future<Output = Result<(), Box<dyn std::error::Error + Send + Sync>>>,
 {
-    let prefs = build_prefs_repository(config);
+    let prefs = build_prefs_repository(config)?;
     run_standalone_tui_session_with_prefs(config, registry, prefs, runner).await
 }
 
@@ -598,7 +609,7 @@ pub async fn run_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + 
             config.prefs_db_path.as_deref(),
         )?)
     } else {
-        build_prefs_repository(&config)
+        build_prefs_repository(&config)?
     };
 
     let registry = build_registry(&config)?;

@@ -11,7 +11,7 @@ use crate::ui::tree::compute_tree_scroll_offset;
 use super::chrome::truncate_single_line;
 use super::layout::rounded_block;
 
-fn format_slash_popup_row(
+pub(super) fn format_slash_popup_row(
     cand: &SlashPopupCandidate,
     is_sel: bool,
     width: usize,
@@ -36,20 +36,22 @@ fn format_slash_popup_row(
     let muted_style = with_bg(Style::default().fg(theme.muted));
 
     let cmd_text = truncate_single_line(&cand.command, width.saturating_sub(2));
-    let mut used = 2 + cmd_text.chars().count();
+    let mut used = 2 + super::chrome::display_width(&cmd_text);
     let mut spans = vec![marker, Span::styled(cmd_text, cmd_style)];
 
-    if !cand.arg_hint.is_empty() && width > used + cand.arg_hint.len() + 6 {
+    let arg_w = super::chrome::display_width(cand.arg_hint);
+    if !cand.arg_hint.is_empty() && width > used + arg_w + 6 {
         spans.push(Span::styled(format!(" {}", cand.arg_hint), muted_style));
-        used += 1 + cand.arg_hint.chars().count();
+        used += 1 + arg_w;
     }
 
     if !cand.description.is_empty() && width > used + 4 {
         let sep = " — ";
-        let avail = width.saturating_sub(used + sep.len());
+        let sep_w = super::chrome::display_width(sep);
+        let avail = width.saturating_sub(used + sep_w);
         if avail > 0 {
             let desc_text = truncate_single_line(&cand.description, avail);
-            used += sep.len() + desc_text.chars().count();
+            used += sep_w + super::chrome::display_width(&desc_text);
             spans.push(Span::styled(sep, muted_style));
             spans.push(Span::styled(desc_text, muted_style));
         }

@@ -192,3 +192,21 @@ fn test_composer_gutter_width_and_prompt_render() {
     assert_eq!(buf[(0, 1)].fg, theme.muted);
     assert!(!buf[(0, 1)].modifier.contains(Modifier::BOLD));
 }
+
+#[test]
+fn composer_layout_preserves_zwj_grapheme_and_wide_cursor_col() {
+    let input = "👨‍👩‍👧a";
+    let cursor_at_a = "👨‍👩‍👧".len();
+    let layout = layout_composer_visual_rows(input, cursor_at_a, Some(2));
+    let rendered: Vec<String> = layout
+        .lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec!["👨‍👩‍👧", "a"],
+        "ZWJ emoji must not split across wrapped lines: {rendered:?}"
+    );
+    assert_eq!((layout.cursor_row, layout.cursor_col), (1, 0));
+}

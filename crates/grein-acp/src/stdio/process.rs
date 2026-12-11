@@ -7,8 +7,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-#[cfg(test)]
-use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 use tokio::process::Command;
 use tokio::sync::{mpsc, Notify};
 use tokio::task::JoinHandle;
@@ -20,10 +18,11 @@ use super::protocol::{AgentDriverError, JsonRpcMessage, JsonRpcNotification, Std
 use super::rpc_client::JsonRpcTransport;
 
 const CHANNEL_CAPACITY: usize = 100;
+const RAW_CHANNEL_CAPACITY: usize = 256;
 const NOTIFICATION_CAPACITY: usize = 256;
 const STDERR_BUFFER_LINES: usize = 256;
 pub(super) const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
-const SHRINK_BUF_CAPACITY: usize = 64 * 1024;
+pub(super) const SHRINK_BUF_CAPACITY: usize = 64 * 1024;
 
 impl From<StdioRunnerError> for AgentDriverError {
     fn from(err: StdioRunnerError) -> Self {
@@ -92,7 +91,7 @@ pub struct StdioProcessRunner {
     child: Arc<Mutex<Option<tokio::process::Child>>>,
     pid: Option<u32>,
     stdin_tx: Arc<Mutex<Option<mpsc::Sender<JsonRpcMessage>>>>,
-    raw_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<JsonRpcMessage>>>>,
+    raw_rx: Arc<Mutex<Option<mpsc::Receiver<JsonRpcMessage>>>>,
     splitter_started: Arc<AtomicBool>,
     notification_tx: Option<mpsc::Sender<JsonRpcNotification>>,
     stdout_tx: Option<mpsc::Sender<JsonRpcMessage>>,
@@ -107,13 +106,13 @@ pub struct StdioProcessRunner {
 }
 
 #[derive(Default)]
-struct LossyBoundedLineCodec {
+pub(super) struct LossyBoundedLineCodec {
     next_index: usize,
     discarding: bool,
 }
 
 impl LossyBoundedLineCodec {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::default()
     }
 
@@ -205,15 +204,15 @@ impl Decoder for LossyBoundedLineCodec {
     }
 }
 
-struct LossyLineReader<R> {
+pub(super) struct LossyLineReader<R> {
     reader: R,
-    buf: BytesMut,
+    pub(super) buf: BytesMut,
     codec: LossyBoundedLineCodec,
     eof: bool,
 }
 
 impl<R: AsyncRead + Unpin> LossyLineReader<R> {
-    fn new(reader: R) -> Self {
+    pub(super) fn new(reader: R) -> Self {
         Self {
             reader,
             buf: BytesMut::with_capacity(8 * 1024),
@@ -222,67 +221,33 @@ impl<R: AsyncRead + Unpin> LossyLineReader<R> {
         }
     }
 
-    async fn next_line(&mut self) -> Option<String> {
+    pub(super) async fn next_line(&mut self) -> Option<String> {
         loop {
             if self.eof {
-                return self.codec.decode_eof(&mut self.buf).ok().flatten();
+                return match self.codec.decode_eof(&mut self.buf) {
+                    Ok(line) => line,
+                    Err(err) => {
+                        tracing::debug!("stdio line codec eof error: {err}");
+                        None
+                    }
+                };
             }
             match self.codec.decode(&mut self.buf) {
                 Ok(Some(line)) => return Some(line),
                 Ok(None) => {}
-                Err(_) => return None,
+                Err(err) => {
+                    tracing::debug!("stdio line codec decode error: {err}");
+                    return None;
+                }
             }
             match self.reader.read_buf(&mut self.buf).await {
                 Ok(0) => self.eof = true,
                 Ok(_) => {}
-                Err(_) => return None,
+                Err(err) => {
+                    tracing::debug!("stdio reader I/O error: {err}");
+                    return None;
+                }
             }
-        }
-    }
-}
-
-#[cfg(test)]
-fn shrink_oversized_buf(buf: &mut Vec<u8>) {
-    buf.clear();
-    if buf.capacity() > SHRINK_BUF_CAPACITY {
-        buf.shrink_to(SHRINK_BUF_CAPACITY);
-    }
-}
-
-#[cfg(test)]
-pub(super) async fn read_lossy_line<R: AsyncBufRead + Unpin>(
-    reader: &mut R,
-    buf: &mut Vec<u8>,
-) -> Option<String> {
-    shrink_oversized_buf(buf);
-    let mut codec = LossyBoundedLineCodec::new();
-    let mut bytes = BytesMut::new();
-
-    loop {
-        let available = match reader.fill_buf().await {
-            Ok(chunk) => chunk,
-            Err(_) => {
-                shrink_oversized_buf(buf);
-                return None;
-            }
-        };
-
-        if available.is_empty() {
-            let res = codec.decode_eof(&mut bytes).ok().flatten();
-            shrink_oversized_buf(buf);
-            return res;
-        }
-
-        let consume_len = available
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(available.len(), |pos| pos + 1);
-        bytes.extend_from_slice(&available[..consume_len]);
-        reader.consume(consume_len);
-
-        if let Ok(Some(line)) = codec.decode(&mut bytes) {
-            shrink_oversized_buf(buf);
-            return Some(line);
         }
     }
 }
@@ -359,7 +324,7 @@ impl StdioProcessRunner {
             .ok_or_else(|| StdioRunnerError::CommunicationError("stderr not piped".into()))?;
 
         let (stdin_tx, mut stdin_rx) = mpsc::channel::<JsonRpcMessage>(CHANNEL_CAPACITY);
-        let (raw_tx, raw_rx) = mpsc::unbounded_channel::<JsonRpcMessage>();
+        let (raw_tx, raw_rx) = mpsc::channel::<JsonRpcMessage>(RAW_CHANNEL_CAPACITY);
         let (stdout_tx, stdout_rx) = mpsc::channel::<JsonRpcMessage>(CHANNEL_CAPACITY);
         let (notification_tx, notification_rx) =
             mpsc::channel::<JsonRpcNotification>(NOTIFICATION_CAPACITY);
@@ -384,7 +349,12 @@ impl StdioProcessRunner {
                     }
                 };
                 bytes.push(b'\n');
-                if stdin.write_all(&bytes).await.is_err() || stdin.flush().await.is_err() {
+                if let Err(err) = stdin.write_all(&bytes).await {
+                    tracing::debug!("stdio writer write error: {err}");
+                    break;
+                }
+                if let Err(err) = stdin.flush().await {
+                    tracing::debug!("stdio writer flush error: {err}");
                     break;
                 }
             }
@@ -411,7 +381,7 @@ impl StdioProcessRunner {
                     tracing::debug!("rejecting frame with unsupported jsonrpc version");
                     continue;
                 }
-                if raw_tx.send(msg).is_err() {
+                if raw_tx.send(msg).await.is_err() {
                     tracing::debug!("raw message receiver closed");
                     break;
                 }
@@ -474,7 +444,20 @@ impl StdioProcessRunner {
             return;
         };
         let splitter_handle = tokio::spawn(async move {
-            while let Some(msg) = raw_rx.recv().await {
+            loop {
+                let msg = tokio::select! {
+                    biased;
+                    _ = stdout_tx.closed() => {
+                        tracing::debug!("message receiver closed");
+                        break;
+                    }
+                    maybe_msg = raw_rx.recv() => {
+                        match maybe_msg {
+                            Some(msg) => msg,
+                            None => break,
+                        }
+                    }
+                };
                 match msg {
                     JsonRpcMessage::Notification(notification) => {
                         if let Err(err) = notification_tx.try_send(notification) {
@@ -484,6 +467,7 @@ impl StdioProcessRunner {
                     other => {
                         if stdout_tx.send(other).await.is_err() {
                             tracing::debug!("message receiver closed");
+                            break;
                         }
                     }
                 }
@@ -498,7 +482,7 @@ impl StdioProcessRunner {
         }
     }
 
-    pub(super) fn take_raw_rx(&mut self) -> Option<mpsc::UnboundedReceiver<JsonRpcMessage>> {
+    pub(super) fn take_raw_rx(&mut self) -> Option<mpsc::Receiver<JsonRpcMessage>> {
         self.splitter_started.store(true, Ordering::SeqCst);
         self.notification_tx.take();
         self.stdout_tx.take();
@@ -515,7 +499,10 @@ impl StdioProcessRunner {
                 self.is_running_flag.store(false, Ordering::SeqCst);
                 Some(false)
             }
-            Err(_) => Some(false),
+            Err(err) => {
+                tracing::debug!("child try_wait failed: {err}");
+                Some(false)
+            }
         }
     }
 
@@ -596,16 +583,29 @@ impl StdioProcessRunner {
         if let Some(mut child) = maybe_child {
             let status = match tokio::time::timeout(timeout_dur, child.wait()).await {
                 Ok(Ok(status)) => status,
-                Ok(Err(err)) => return Err(StdioRunnerError::SpawnFailed(err)),
+                Ok(Err(err)) => {
+                    self.abort_tasks();
+                    return Err(StdioRunnerError::SpawnFailed(err));
+                }
                 Err(_) => {
-                    let _ = child.start_kill();
-                    child.wait().await.map_err(StdioRunnerError::SpawnFailed)?
+                    if let Err(err) = child.start_kill() {
+                        tracing::debug!("child start_kill failed during terminate: {err}");
+                    }
+                    match child.wait().await {
+                        Ok(status) => status,
+                        Err(err) => {
+                            self.abort_tasks();
+                            return Err(StdioRunnerError::SpawnFailed(err));
+                        }
+                    }
                 }
             };
             *lock(&self.last_exit_status) = Some(status);
             self.is_running_flag.store(false, Ordering::SeqCst);
+            self.abort_tasks();
             Ok(status)
         } else {
+            self.abort_tasks();
             Err(StdioRunnerError::ProcessTerminated(
                 "Subprocess already terminated or claimed".into(),
             ))
@@ -619,7 +619,7 @@ impl StdioProcessRunner {
         mut self,
     ) -> (mpsc::Sender<JsonRpcMessage>, mpsc::Receiver<JsonRpcMessage>) {
         self.ensure_splitter_started();
-        lock(&self.task_handles).clear();
+        let handles: Vec<JoinHandle<()>> = lock(&self.task_handles).drain(..).collect();
         let stdin_tx = lock(&self.stdin_tx)
             .take()
             .unwrap_or_else(|| mpsc::channel(1).0);
@@ -627,11 +627,48 @@ impl StdioProcessRunner {
             .take()
             .unwrap_or_else(|| mpsc::channel(1).1);
         if let Some(mut child) = lock(&self.child).take() {
+            let mut iter = handles.into_iter();
+            let writer_handle = iter.next();
+            let reader_handle = iter.next();
+            let stderr_handle = iter.next();
+            let splitter_handle = iter.next();
+            let remaining: Vec<_> = iter.collect();
             tokio::spawn(async move {
-                let _ = child.wait().await;
+                let channels_closed = async {
+                    if let Some(h) = writer_handle {
+                        let _ = h.await;
+                    }
+                    if let Some(h) = splitter_handle {
+                        let _ = h.await;
+                    }
+                };
+                tokio::select! {
+                    res = child.wait() => {
+                        if let Err(err) = res {
+                            tracing::debug!("into_channels child wait error: {err}");
+                        }
+                    }
+                    _ = channels_closed => {
+                        if let Err(err) = child.start_kill() {
+                            tracing::debug!("into_channels child kill error: {err}");
+                        }
+                        if let Err(err) = child.wait().await {
+                            tracing::debug!("into_channels child reap error: {err}");
+                        }
+                        for h in [reader_handle, stderr_handle].into_iter().flatten().chain(remaining) {
+                            h.abort();
+                        }
+                    }
+                }
             });
         }
         (stdin_tx, stdout_rx)
+    }
+}
+
+impl Drop for StdioProcessRunner {
+    fn drop(&mut self) {
+        self.abort_tasks();
     }
 }
 
@@ -641,7 +678,7 @@ impl JsonRpcTransport for StdioProcessRunner {
         StdioProcessRunner::sender(self)
     }
 
-    fn take_incoming(&mut self) -> Option<mpsc::UnboundedReceiver<JsonRpcMessage>> {
+    fn take_incoming(&mut self) -> Option<mpsc::Receiver<JsonRpcMessage>> {
         self.take_raw_rx()
     }
 
@@ -678,12 +715,97 @@ impl JsonRpcTransport for StdioProcessRunner {
 
 #[cfg(test)]
 mod tests {
-    use super::is_etxtbsy;
+    use super::{is_etxtbsy, StdioProcessConfig, StdioProcessRunner};
+    use std::time::Duration;
+    use tokio::time::timeout;
 
     #[cfg(unix)]
     #[test]
     fn is_etxtbsy_matches_errno_26_and_rejects_enoent() {
         assert!(is_etxtbsy(&std::io::Error::from_raw_os_error(26)));
         assert!(!is_etxtbsy(&std::io::Error::from_raw_os_error(2)));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_pid_dead(pid: u32) -> bool {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+            Ok(stat) => stat
+                .rsplit_once(')')
+                .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')),
+            Err(_) => false,
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "linux")))]
+    fn is_pid_dead(pid: u32) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .output()
+            .is_ok_and(|o| !o.status.success())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn terminate_and_drop_abort_background_task_handles() {
+        let runner = StdioProcessRunner::spawn(StdioProcessConfig::new("sleep", ["60"]))
+            .await
+            .expect("spawn sleep");
+        runner
+            .terminate(Duration::from_millis(50))
+            .await
+            .expect("terminate");
+        assert!(
+            super::lock(&runner.task_handles).is_empty(),
+            "terminate() must abort and drain task_handles"
+        );
+
+        let runner2 = StdioProcessRunner::spawn(StdioProcessConfig::new("sleep", ["60"]))
+            .await
+            .expect("spawn sleep 2");
+        let handles_ref = std::sync::Arc::clone(&runner2.task_handles);
+        drop(runner2);
+        assert!(
+            super::lock(&handles_ref).is_empty(),
+            "Drop must abort and drain task_handles"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn into_channels_kills_and_reaps_child_when_channels_dropped() {
+        let runner = StdioProcessRunner::spawn(StdioProcessConfig::new("sleep", ["60"]))
+            .await
+            .expect("spawn sleep");
+        let pid = runner.pid().expect("pid");
+        let (tx, rx) = runner.into_channels();
+        drop(tx);
+        drop(rx);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !is_pid_dead(pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            is_pid_dead(pid),
+            "into_channels child {pid} must be killed/reaped after both channels drop"
+        );
+    }
+
+    #[tokio::test]
+    async fn splitter_exits_when_stdout_rx_is_dropped() {
+        let mut runner = StdioProcessRunner::spawn(StdioProcessConfig::new("sleep", ["60"]))
+            .await
+            .expect("spawn sleep");
+        let rx = runner.take_message_rx().expect("stdout_rx");
+        drop(rx);
+
+        let splitter = super::lock(&runner.task_handles)
+            .pop()
+            .expect("splitter handle");
+        timeout(Duration::from_secs(2), splitter)
+            .await
+            .expect("splitter must exit promptly when stdout_rx drops")
+            .expect("splitter join ok");
     }
 }

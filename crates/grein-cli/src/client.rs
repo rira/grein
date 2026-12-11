@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::UnixStream;
 
@@ -44,7 +44,12 @@ impl DaemonClient {
         self.writer.flush().await?;
 
         let mut line = String::new();
-        let _ = self.reader.read_line(&mut line).await?;
+        let _ = crate::daemon::read_bounded_line(
+            &mut self.reader,
+            &mut line,
+            crate::daemon::MAX_NDJSON_FRAME_BYTES,
+        )
+        .await?;
         serde_json::from_str(line.trim())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
@@ -385,7 +390,12 @@ impl DaemonClient {
         self.writer.flush().await?;
 
         let mut line = String::new();
-        let _ = self.reader.read_line(&mut line).await?;
+        let _ = crate::daemon::read_bounded_line(
+            &mut self.reader,
+            &mut line,
+            crate::daemon::MAX_NDJSON_FRAME_BYTES,
+        )
+        .await?;
         Ok(line.trim().to_string())
     }
 }

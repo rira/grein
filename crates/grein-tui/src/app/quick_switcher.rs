@@ -257,6 +257,7 @@ impl QuickSwitcherModal {
             self.scroll_offset = 0;
         } else {
             self.selected_idx = self.selected_idx.min(len - 1);
+            self.scroll_offset = self.scroll_offset.min(len - 1);
         }
     }
 

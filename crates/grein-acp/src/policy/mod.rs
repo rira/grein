@@ -1,7 +1,9 @@
 mod command;
+mod shell;
 #[cfg(test)]
 mod tests;
 mod toml;
+mod wrappers;
 
 use crate::permissions::{PermissionDecision, ToolInvocationRequest};
 use crate::session::{SessionId, ThreadId};
@@ -9,9 +11,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, RwLock};
 
 use command::{
-    extract_base_command, has_forbidden_shell_operator, is_command_allowed, is_command_denied,
-    split_top_level_pipes, wildcard_matches_ci, DEFAULT_SAFE_COMMAND_PREFIXES,
+    extract_base_command, is_command_allowed, is_command_denied, wildcard_matches_ci,
+    DEFAULT_SAFE_COMMAND_PREFIXES,
 };
+use shell::{has_forbidden_shell_operator, split_top_level_pipes};
 
 /// Outbound port for decoding serialized policy configuration into a patch.
 pub trait PolicyConfigDecoder: Send + Sync {
@@ -332,7 +335,7 @@ impl PolicyGate {
     }
 
     pub fn evaluate_scoped(
-        &mut self,
+        &self,
         session_id: &SessionId,
         thread_id: &ThreadId,
         request: &ToolInvocationRequest,
@@ -341,7 +344,7 @@ impl PolicyGate {
     }
 
     pub fn record_decision(
-        &mut self,
+        &self,
         session_id: &SessionId,
         thread_id: &ThreadId,
         request: &ToolInvocationRequest,
@@ -459,12 +462,11 @@ impl PermissionPolicyPort for PolicyGate {
 
 fn is_denied_by_policy(policy: &SecurityPolicy, request: &ToolInvocationRequest) -> bool {
     if let Some(cmd) = request.command_line().map(str::trim) {
-        if is_command_denied(policy.deny_commands(), cmd) {
+        if is_command_denied(policy.deny_commands(), cmd, true) {
             return true;
         }
-    }
-    if let Some(deny_cmd) = request.command_line_for_deny().map(str::trim) {
-        if is_command_denied(policy.deny_commands(), deny_cmd) {
+    } else if let Some(title) = request.title().map(str::trim).filter(|s| !s.is_empty()) {
+        if is_command_denied(policy.deny_commands(), title, request.is_command_tool()) {
             return true;
         }
     }

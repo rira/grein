@@ -17,6 +17,7 @@ impl WorkspaceFileEnumerator for IgnoreFileEnumerator {
             .hidden(false)
             .require_git(false)
             .follow_links(false)
+            .sort_by_file_path(|a, b| a.cmp(b))
             .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != ".git");
 
         let mut files = Vec::new();
@@ -38,6 +39,9 @@ impl WorkspaceFileEnumerator for IgnoreFileEnumerator {
                 files.push(rel_str.replace('\\', "/"));
             } else {
                 files.push(rel_str.into_owned());
+            }
+            if files.len() >= max_entries {
+                break;
             }
         }
 

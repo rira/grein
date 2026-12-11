@@ -104,6 +104,22 @@ impl App {
         )));
     }
 
+    fn sync_focus_from_split_focused_pane(&mut self) {
+        match self.split.focused_thread_id().map(str::to_string) {
+            Some(focused_id) if focused_id != self.thread_store.active_thread_id => {
+                self.switch_thread(focused_id);
+            }
+            Some(_) => {
+                self.sync_focus_for_active_thread();
+            }
+            None => {
+                if self.interaction.focused_pane != FocusedPane::Tree {
+                    self.focus_tree();
+                }
+            }
+        }
+    }
+
     pub(super) fn apply_pin_slot_option(
         &mut self,
         target_id: &str,
@@ -114,6 +130,7 @@ impl App {
         match self.split.pin_with_option(target_id, option) {
             Ok(()) => {
                 self.split.rendered_panes.clear();
+                self.sync_focus_from_split_focused_pane();
                 self.maybe_request_pty_snapshot(target_id);
                 self.maybe_queue_terminal_resize();
                 self.set_positive_toast(format!("✓ Pinned {display_title} ({})", option.title));
@@ -135,6 +152,7 @@ impl App {
         let display_title = self.display_title_for(target_id, fallback_title);
         if self.split.unpin(target_id) {
             self.split.rendered_panes.clear();
+            self.sync_focus_from_split_focused_pane();
             self.maybe_queue_terminal_resize();
             self.set_positive_toast(format!("✓ Unpinned {display_title}"));
             true
@@ -432,6 +450,7 @@ impl App {
             self.interaction.status_notice = Some("No panes are pinned".to_string());
         } else {
             self.split.rendered_panes.clear();
+            self.sync_focus_from_split_focused_pane();
             self.maybe_queue_terminal_resize();
             self.set_positive_toast(format!("✓ Unpinned all ({removed}) pane(s)"));
         }

@@ -374,6 +374,11 @@ fn test_scanner_intermediate_ignore_dcs_overflow_and_utf8_recovery() {
     assert_eq!(scanner.feed_byte(0x1b), None);
     assert_eq!(scanner.feed_byte(b'c'), Some(ScannerEvent::Reset));
 
+    // Interrupted 2-byte UTF-8 sequence followed immediately by ESC must re-dispatch ESC in Ground
+    assert_eq!(scanner.feed_byte(0xc3), None);
+    assert_eq!(scanner.feed_byte(0x1b), None);
+    assert_eq!(scanner.feed_byte(b'c'), Some(ScannerEvent::Reset));
+
     // Invalid hex nibble in OSC 7 percent-encoding stays literal
     assert_eq!(
         parse_osc7_cwd(b"file:///tmp/100%ZZok%"),
@@ -391,11 +396,17 @@ fn test_pty_state_resize_clamping_eviction_and_cols_one_wrap() {
     state.vt.set_scroll_region(5, 3);
     assert!(!state.vt.scroll_region_active());
 
-    // Bottom=0 means max_row; resizing shrinks scroll_bottom and resets scroll_top when inverted
+    // Bottom=0 means max_row; resizing shrinks scroll_bottom and resets scroll_top when inverted or collapsed (<=)
     state.vt.set_scroll_region(4, 0);
     assert!(state.vt.scroll_region_active());
     state.resize(6, 20);
     assert!(state.vt.scroll_region_active());
+    state.resize(4, 20);
+    assert!(
+        !state.vt.scroll_region_active(),
+        "scroll region collapsing to scroll_bottom == scroll_top must reset"
+    );
+    state.vt.set_scroll_region(4, 0);
     state.resize(2, 20);
     assert!(!state.vt.scroll_region_active());
 
@@ -771,16 +782,23 @@ fn test_scrubbed_terminal_env_vars_includes_columns_and_lines() {
 #[test]
 fn test_try_write_bytes_nonblocking_and_would_block_when_contended() {
     use std::io::ErrorKind;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
     let temp = tempfile::tempdir().expect("tempdir");
+    let updates = Arc::new(AtomicUsize::new(0));
+    let updates_cb = {
+        let updates = Arc::clone(&updates);
+        Arc::new(move || {
+            updates.fetch_add(1, Ordering::SeqCst);
+        })
+    };
     let session = InteractivePtySession::spawn(
         temp.path(),
         24,
         80,
         Some("/bin/sh"),
-        Arc::new(|| {}),
+        updates_cb,
     )
     .expect("spawn sh");
 
@@ -790,7 +808,14 @@ fn test_try_write_bytes_nonblocking_and_would_block_when_contended() {
         .expect("inline write");
     assert_eq!(written, b"printf 'INLINE_OK\\n'\n".len());
 
-    // Contended write_lock must return WouldBlock without blocking.
+    {
+        let mut guard = session.state.lock().unwrap();
+        guard.push_scrollback_row(vec![PtyCell::default()], false);
+        guard.scrollback_offset = 1;
+    }
+    let updates_before = updates.load(Ordering::SeqCst);
+
+    // Contended write_lock must return WouldBlock without resetting scrollback or firing on_update.
     {
         let _guard = session.write_lock.lock().unwrap();
         let err = session
@@ -798,13 +823,18 @@ fn test_try_write_bytes_nonblocking_and_would_block_when_contended() {
             .expect_err("contended write_lock must return WouldBlock");
         assert_eq!(err.kind(), ErrorKind::WouldBlock);
     }
+    assert_eq!(session.state.lock().unwrap().scrollback_offset, 1);
+    assert_eq!(updates.load(Ordering::SeqCst), updates_before);
 
-    // Shutdown/exited returns BrokenPipe immediately.
+    // Shutdown/exited returns BrokenPipe immediately and is_exited reflects AtomicBool directly.
     session.exited.store(true, Ordering::Release);
+    assert!(session.is_exited());
     let err = session
         .try_write_bytes(b"y")
         .expect_err("exited session must return BrokenPipe");
     assert_eq!(err.kind(), ErrorKind::BrokenPipe);
+    assert_eq!(session.state.lock().unwrap().scrollback_offset, 1);
+    assert_eq!(updates.load(Ordering::SeqCst), updates_before);
     session.exited.store(false, Ordering::Release);
 
     session.write_bytes(b"exit 0\n").expect("clean exit");

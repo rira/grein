@@ -327,3 +327,183 @@ fn test_merge_conflict_detection() {
         other => panic!("expected conflict merge result, got: {:?}", other),
     }
 }
+
+#[test]
+fn test_transition_uses_dash_b_with_collision_retry_without_overwriting_existing_branch() {
+    let temp_repo = init_test_git_repo();
+    let repo_root = temp_repo.path();
+    let wt_base = TempDir::new().expect("wt base");
+
+    // Pre-create worktree-collide-1 with a distinct commit that must NOT be overwritten.
+    let status = Command::new("git")
+        .args(["checkout", "-b", "worktree-collide-1"])
+        .current_dir(repo_root)
+        .status()
+        .expect("git checkout -b");
+    assert!(status.success());
+    fs::write(repo_root.join("precious.txt"), "do not lose\n").expect("write precious");
+    let status = Command::new("git")
+        .args(["add", "."])
+        .current_dir(repo_root)
+        .status()
+        .expect("git add");
+    assert!(status.success());
+    let status = Command::new("git")
+        .args(["commit", "-m", "Precious commit"])
+        .current_dir(repo_root)
+        .status()
+        .expect("git commit");
+    assert!(status.success());
+    let precious_sha = git_output(repo_root, &["rev-parse", "worktree-collide-1"])
+        .trim()
+        .to_string();
+
+    let status = Command::new("git")
+        .args(["checkout", "-"])
+        .current_dir(repo_root)
+        .status()
+        .expect("git checkout -");
+    assert!(status.success());
+
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::discover(repo_root).expect("discover"),
+        wt_base.path().to_path_buf(),
+    );
+    let mut session = allocator
+        .open_session(ThreadId::from("collide-1"))
+        .expect("open session");
+    session
+        .transition_to_isolated_worktree()
+        .expect("transition must retry past existing branch without overwriting");
+
+    assert_eq!(
+        git_output(repo_root, &["rev-parse", "worktree-collide-1"]).trim(),
+        precious_sha,
+        "existing branch commit must NOT be clobbered by -B"
+    );
+    assert_eq!(session.branch_name(), "worktree-collide-1-2");
+    assert_eq!(
+        session.worktree_dir(),
+        wt_base.path().join("collide-1-2").as_path()
+    );
+    assert!(session.working_directory().is_dir());
+}
+
+#[test]
+fn test_merge_to_primary_returns_git_error_on_non_conflict_failures() {
+    let temp_repo = init_test_git_repo();
+    let repo_root = temp_repo.path();
+    let wt_base = TempDir::new().expect("wt base");
+
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::discover(repo_root).expect("discover"),
+        wt_base.path().to_path_buf(),
+    );
+
+    // 1. Missing branch must return GitError, NOT MergeResult::Conflict.
+    let missing_session = allocator
+        .open_session(ThreadId::from("never-created"))
+        .expect("open session");
+    let missing_err = missing_session
+        .merge_to_primary()
+        .expect_err("merging nonexistent branch must return GitError");
+    assert!(matches!(missing_err, WorkspaceError::GitError(_)));
+
+    // 2. Dirty primary worktree blocking merge must return GitError, NOT MergeResult::Conflict.
+    let mut session = allocator
+        .open_session(ThreadId::from("dirty-primary-block"))
+        .expect("open session");
+    session
+        .transition_to_isolated_worktree()
+        .expect("isolate");
+    fs::write(
+        session.working_directory().join("main.rs"),
+        "fn main() { println!(\"from-wt\"); }\n",
+    )
+    .expect("write wt");
+    session.commit("WT change").expect("commit wt");
+
+    fs::write(
+        repo_root.join("main.rs"),
+        "fn main() { println!(\"dirty-uncommitted\"); }\n",
+    )
+    .expect("dirty primary");
+    let dirty_err = session
+        .merge_to_primary()
+        .expect_err("dirty primary blocking merge must return GitError");
+    assert!(matches!(dirty_err, WorkspaceError::GitError(_)));
+    assert!(
+        fs::read_to_string(repo_root.join("main.rs"))
+            .expect("read primary")
+            .contains("dirty-uncommitted"),
+        "dirty primary change must not be clobbered"
+    );
+}
+
+#[test]
+fn test_autoprune_clean_keeps_worktree_with_unmerged_commits() {
+    let temp_repo = init_test_git_repo();
+    let repo_root = temp_repo.path();
+    let wt_base = TempDir::new().expect("wt base");
+
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::discover(repo_root).expect("discover"),
+        wt_base.path().to_path_buf(),
+    );
+    let mut session = allocator
+        .open_session(ThreadId::from("unmerged-commit-keep"))
+        .expect("open session");
+    session
+        .transition_to_isolated_worktree()
+        .expect("isolate");
+
+    let wt_dir = session.working_directory().to_path_buf();
+    fs::write(wt_dir.join("feature.rs"), "pub fn feat() {}\n").expect("write feature");
+    session.commit("Unmerged feature commit").expect("commit");
+
+    let outcome = session
+        .close(TeardownAction::AutoPruneClean)
+        .expect("AutoPruneClean must succeed by keeping unmerged worktree");
+    assert_eq!(outcome, TeardownOutcome::Kept);
+    assert!(
+        wt_dir.is_dir(),
+        "worktree with unmerged commits must NOT be pruned"
+    );
+    let branches = git_output(repo_root, &["branch", "--list", "worktree-unmerged-commit-keep"]);
+    assert!(
+        branches.contains("worktree-unmerged-commit-keep"),
+        "branch with unmerged commits must NOT be deleted: {branches}"
+    );
+}
+
+#[test]
+fn test_discard_propagates_cleanup_errors_instead_of_swallowing() {
+    let temp_repo = init_test_git_repo();
+    let repo_root = temp_repo.path();
+    let wt_base = TempDir::new().expect("wt base");
+
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::discover(repo_root).expect("discover"),
+        wt_base.path().to_path_buf(),
+    );
+    let mut session = allocator
+        .open_session(ThreadId::from("locked-wt-discard"))
+        .expect("open session");
+    session
+        .transition_to_isolated_worktree()
+        .expect("isolate");
+
+    let wt_dir = session.working_directory().to_path_buf();
+    let lock_status = Command::new("git")
+        .args(["worktree", "lock", wt_dir.to_str().expect("utf8")])
+        .current_dir(repo_root)
+        .status()
+        .expect("git worktree lock");
+    assert!(lock_status.success());
+
+    let err = session
+        .close(TeardownAction::Discard)
+        .expect_err("locked worktree removal failure must propagate as error");
+    assert!(matches!(err, WorkspaceError::GitError(_)));
+    assert_eq!(session.mode(), WorktreeMode::IsolatedWorktree);
+}

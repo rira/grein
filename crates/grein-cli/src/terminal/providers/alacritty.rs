@@ -45,7 +45,12 @@ trait TomlImportEditor {
         targets: &[String],
         preferred: &str,
     ) -> Result<String, TerminalSetupError>;
-    fn remove_import(&self, content: &str, targets: &[String]) -> String;
+    fn remove_import(
+        &self,
+        content: &str,
+        main_path: &Path,
+        targets: &[String],
+    ) -> Result<String, TerminalSetupError>;
 }
 
 struct TomlEditImportEditor;
@@ -108,13 +113,19 @@ impl TomlImportEditor for TomlEditImportEditor {
             })?;
             match general.get_mut("import") {
                 Some(import_item) => {
-                    let arr = import_item.as_array_mut().ok_or_else(|| {
-                        TerminalSetupError::InvalidConfig {
+                    if let Some(existing_str) = import_item.as_str().map(str::to_string) {
+                        let mut arr = toml_edit::Array::new();
+                        arr.push(existing_str);
+                        arr.push(preferred);
+                        *import_item = toml_edit::value(arr);
+                    } else if let Some(arr) = import_item.as_array_mut() {
+                        arr.push(preferred);
+                    } else {
+                        return Err(TerminalSetupError::InvalidConfig {
                             path: main_path.to_path_buf(),
-                            message: "`general.import` must be a TOML array".to_string(),
-                        }
-                    })?;
-                    arr.push(preferred);
+                            message: "`general.import` must be a TOML array or string".to_string(),
+                        });
+                    }
                 }
                 None => {
                     let mut arr = toml_edit::Array::new();
@@ -136,10 +147,18 @@ impl TomlImportEditor for TomlEditImportEditor {
         Ok(doc.to_string())
     }
 
-    fn remove_import(&self, content: &str, targets: &[String]) -> String {
-        let Ok(mut doc) = content.parse::<toml_edit::DocumentMut>() else {
-            return content.to_string();
-        };
+    fn remove_import(
+        &self,
+        content: &str,
+        main_path: &Path,
+        targets: &[String],
+    ) -> Result<String, TerminalSetupError> {
+        let mut doc = content.parse::<toml_edit::DocumentMut>().map_err(|err| {
+            TerminalSetupError::InvalidConfig {
+                path: main_path.to_path_buf(),
+                message: err.to_string(),
+            }
+        })?;
 
         let mut changed = false;
         let mut remove_general = false;
@@ -148,7 +167,13 @@ impl TomlImportEditor for TomlEditImportEditor {
             .and_then(|item| item.as_table_like_mut())
         {
             if let Some(import_item) = general.get_mut("import") {
-                if let Some(arr) = import_item.as_array_mut() {
+                if import_item
+                    .as_str()
+                    .is_some_and(|s| targets.iter().any(|t| t == s))
+                {
+                    general.remove("import");
+                    changed = true;
+                } else if let Some(arr) = import_item.as_array_mut() {
                     let orig_len = arr.len();
                     arr.retain(|val| {
                         !val.as_str()
@@ -180,9 +205,9 @@ impl TomlImportEditor for TomlEditImportEditor {
             doc.remove("general");
         }
         if !changed {
-            return content.to_string();
+            return Ok(content.to_string());
         }
-        doc.to_string()
+        Ok(doc.to_string())
     }
 }
 
@@ -204,11 +229,12 @@ fn add_import_to_alacritty_toml(
 
 fn remove_import_from_alacritty_toml(
     content: &str,
+    main_path: &Path,
     home_dir: Option<&Path>,
     snippet_path: &Path,
-) -> String {
+) -> Result<String, TerminalSetupError> {
     let targets = target_import_entries(home_dir, snippet_path);
-    TomlEditImportEditor.remove_import(content, &targets)
+    TomlEditImportEditor.remove_import(content, main_path, &targets)
 }
 
 struct AlacrittyImportHook {
@@ -249,8 +275,13 @@ impl MainConfigHook for AlacrittyImportHook {
         })
     }
 
-    fn strip(&self, content: &str) -> String {
-        remove_import_from_alacritty_toml(content, self.home_dir.as_deref(), &self.snippet_path)
+    fn strip(&self, content: &str) -> Result<String, TerminalSetupError> {
+        remove_import_from_alacritty_toml(
+            content,
+            &self.main_path,
+            self.home_dir.as_deref(),
+            &self.snippet_path,
+        )
     }
 }
 
@@ -363,7 +394,8 @@ mod tests {
         assert!(added.contains("# keep opacity"));
         assert!(has_import_entry(&added, Some(home), snippet_path));
 
-        let reverted = remove_import_from_alacritty_toml(&added, Some(home), snippet_path);
+        let reverted = remove_import_from_alacritty_toml(&added, main_path, Some(home), snippet_path)
+            .expect("remove import");
         assert_eq!(reverted, initial);
     }
 }

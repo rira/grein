@@ -498,7 +498,7 @@ async fn sandbox_isolates_worktrees_shadow_prefs_and_rejects_terminal_mutations(
     );
 
     // Sandbox prefs & settings deps never mutate real_prefs_db on disk.
-    let prefs = build_prefs_repository(&config);
+    let prefs = build_prefs_repository(&config).expect("sandbox prefs");
     prefs.set_theme("dracula").expect("sandbox theme write");
     let settings_deps = build_settings_deps(&config, false).expect("settings deps");
     settings_deps
@@ -546,4 +546,21 @@ async fn sandbox_isolates_worktrees_shadow_prefs_and_rejects_terminal_mutations(
         exec_reload::in_process_exit_disposition(grein_tui::TuiExitReason::Quit),
         ExitDisposition::Exit
     );
+}
+
+#[test]
+fn build_prefs_repository_returns_err_when_sandbox_store_fails_without_falling_back() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let bad_prefs_dir = temp.path().join("prefs_is_a_dir");
+    std::fs::create_dir_all(&bad_prefs_dir).expect("mkdir");
+
+    let mut config = BootstrapConfig::from_env(InitialSessionMode::Agent);
+    config.sandbox = true;
+    config.prefs_db_path = Some(bad_prefs_dir);
+
+    let err = match build_prefs_repository(&config) {
+        Ok(_) => panic!("sandbox prefs failure must return Err instead of falling back to real prefs DB"),
+        Err(err) => err,
+    };
+    assert!(!err.to_string().is_empty());
 }

@@ -57,11 +57,12 @@ impl PodmanCliRuntime {
         }
     }
 
-    fn run_checked(
+    fn run_checked_with_env(
         &self,
         args: &[String],
+        env: &[(String, String)],
     ) -> Result<ContainerCommandOutput, ContainerError> {
-        let out = self.runner.run(&self.program, args)?;
+        let out = self.runner.run_with_env(&self.program, args, env)?;
         if out.status_code == 0 {
             return Ok(out);
         }
@@ -70,6 +71,13 @@ impl PodmanCliRuntime {
             code: out.status_code,
             stderr: out.stderr.trim().to_string(),
         })
+    }
+
+    fn run_checked(
+        &self,
+        args: &[String],
+    ) -> Result<ContainerCommandOutput, ContainerError> {
+        self.run_checked_with_env(args, &[])
     }
 
     fn build_run_args(
@@ -133,9 +141,9 @@ impl PodmanCliRuntime {
             args.push("-v".to_string());
             args.push(format_mount_arg(mount));
         }
-        for (k, v) in &spec.env {
+        for (k, _) in &spec.env {
             args.push("-e".to_string());
-            args.push(format!("{k}={v}"));
+            args.push(k.clone());
         }
         args.extend(spec.extra_args.iter().cloned());
         args.push(image.to_string());
@@ -256,18 +264,24 @@ impl ContainerRuntimePort for PodmanCliRuntime {
             create_args.push(format!("{k}={v}"));
         }
 
-        let create_out = self.run_checked(&create_args)?;
-        let created = create_out.stdout.trim();
-        if created.is_empty() {
-            Ok(pod_name.to_string())
-        } else {
-            Ok(created.to_string())
+        let create_out = self.runner.run(&self.program, &create_args)?;
+        if create_out.status_code == 0 {
+            return Ok(pod_name.to_string());
         }
+        let err_lower = create_out.stderr.to_ascii_lowercase();
+        if err_lower.contains("already exists") || err_lower.contains("is in use") {
+            return Ok(pod_name.to_string());
+        }
+        Err(ContainerError::CommandFailed {
+            command: format_redacted_command(&self.program, &create_args),
+            code: create_out.status_code,
+            stderr: create_out.stderr.trim().to_string(),
+        })
     }
 
     fn start_sidecar(&self, spec: &ContainerRunSpec) -> Result<String, ContainerError> {
         let args = self.build_run_args(spec, true, false)?;
-        let out = self.run_checked(&args)?;
+        let out = self.run_checked_with_env(&args, &spec.env)?;
         Ok(out.stdout.trim().to_string())
     }
 
@@ -304,9 +318,9 @@ impl ContainerRuntimePort for PodmanCliRuntime {
             args.push("-w".to_string());
             args.push(wd.clone());
         }
-        for (k, v) in &spec.env {
+        for (k, _) in &spec.env {
             args.push("-e".to_string());
-            args.push(format!("{k}={v}"));
+            args.push(k.clone());
         }
         args.push(container_name.to_string());
         args.extend(spec.command.iter().cloned());

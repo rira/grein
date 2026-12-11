@@ -210,6 +210,8 @@ impl App {
         self.thread_store.thread_active_tools.remove(&target_id);
         self.thread_store.streaming_assistant_threads.remove(&target_id);
         self.thread_store.thread_turn_started_ms.remove(&target_id);
+        self.render_cache.remove_thread(&target_id);
+        self.clear_unread_badge(&target_id);
         self.dopamine.turn_metrics.clear_thread(&target_id);
         self.thread_store.thread_agent_meta.remove(&target_id);
         self.thread_store.thread_config_options.remove(&target_id);
@@ -228,6 +230,7 @@ impl App {
         }
 
         self.interaction.status_notice = Some("Cleared session & transcript".to_string());
+        self.bump_paste_context_generation();
         self.pending_actions
             .push_back(AppAction::ResetThreadSession {
                 thread_id: target_id,

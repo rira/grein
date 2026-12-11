@@ -1,0 +1,656 @@
+use super::shell::{collect_subcommands_inner, shell_words_checked, MAX_PARSE_DEPTH};
+
+pub(super) fn is_env_assignment(token: &str) -> bool {
+    let Some((name, _)) = token.split_once('=') else {
+        return false;
+    };
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn push_basename_candidate(words: &[String], out: &mut Vec<String>) {
+    let Some(head) = words.first() else {
+        return;
+    };
+    if let Some(base) = head.rsplit('/').next().filter(|b| !b.is_empty() && *b != head) {
+        let mut rebuilt = Vec::with_capacity(words.len());
+        rebuilt.push(base.to_string());
+        rebuilt.extend(words[1..].iter().cloned());
+        out.push(rebuilt.join(" "));
+    }
+}
+
+fn skip_flag_args(words: &[String], mut idx: usize, value_flags: &[&str]) -> usize {
+    idx += 1;
+    while idx < words.len() {
+        let tok = words[idx].as_str();
+        if tok == "--" {
+            return idx + 1;
+        }
+        if value_flags.contains(&tok) {
+            idx += 2;
+            continue;
+        }
+        if tok.starts_with('-') {
+            idx += 1;
+            continue;
+        }
+        break;
+    }
+    idx
+}
+
+fn word_basename(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
+}
+
+fn join_payload_with_tail(payload: &str, tail: &[String]) -> String {
+    if tail.is_empty() {
+        payload.to_string()
+    } else {
+        let quoted_tail: Vec<_> = tail.iter().map(|arg| shell_words::quote(arg)).collect();
+        let tail_str = quoted_tail.join(" ");
+        if payload.is_empty() {
+            tail_str
+        } else {
+            format!("{payload} {tail_str}")
+        }
+    }
+}
+
+enum ShellWordSpan {
+    Eof,
+    Word(String, usize),
+    Unclosed,
+}
+
+fn skip_ws(s: &str, mut pos: usize) -> usize {
+    while let Some(ch) = s[pos..].chars().next() {
+        if ch.is_whitespace() {
+            pos += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    pos
+}
+
+fn next_shell_word_span(s: &str, pos: usize) -> ShellWordSpan {
+    let mut pos = skip_ws(s, pos);
+    if pos >= s.len() {
+        return ShellWordSpan::Eof;
+    }
+
+    let mut word = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+
+    while let Some(ch) = s[pos..].chars().next() {
+        let ch_len = ch.len_utf8();
+        if escaped {
+            if in_double && !matches!(ch, '"' | '\\' | '$' | '`' | '\n') {
+                word.push('\\');
+            }
+            if !(in_double && ch == '\n') {
+                word.push(ch);
+            }
+            escaped = false;
+            pos += ch_len;
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                word.push(ch);
+            }
+            pos += ch_len;
+            continue;
+        }
+        if in_double {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            } else {
+                word.push(ch);
+            }
+            pos += ch_len;
+            continue;
+        }
+        match ch {
+            c if c.is_whitespace() => break,
+            '\\' => {
+                escaped = true;
+                pos += ch_len;
+            }
+            '\'' => {
+                in_single = true;
+                pos += ch_len;
+            }
+            '"' => {
+                in_double = true;
+                pos += ch_len;
+            }
+            _ => {
+                word.push(ch);
+                pos += ch_len;
+            }
+        }
+    }
+
+    if in_single || in_double || escaped {
+        return ShellWordSpan::Unclosed;
+    }
+    ShellWordSpan::Word(word, pos)
+}
+
+const MAX_SPLIT_DEPTH: usize = 8;
+
+enum ShortEnvAction<'a> {
+    FlagOnly,
+    TakeNextArg,
+    SplitInline(&'a str),
+    SplitNextArg,
+}
+
+fn parse_short_env_bundle(tok: &str) -> Option<ShortEnvAction<'_>> {
+    let flags = tok.strip_prefix('-')?;
+    if flags.is_empty() || flags.starts_with('-') {
+        return None;
+    }
+    let mut chars = flags.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            'u' | 'C' | 'a' => {
+                return Some(if chars.as_str().is_empty() {
+                    ShortEnvAction::TakeNextArg
+                } else {
+                    ShortEnvAction::FlagOnly
+                });
+            }
+            'S' => {
+                let rest = chars.as_str();
+                return Some(if rest.is_empty() {
+                    ShortEnvAction::SplitNextArg
+                } else {
+                    ShortEnvAction::SplitInline(rest)
+                });
+            }
+            _ => {}
+        }
+    }
+    Some(ShortEnvAction::FlagOnly)
+}
+
+fn truncate_env_split_comment(s: &str) -> Option<&str> {
+    let mut pos = 0usize;
+    loop {
+        let word_start = skip_ws(s, pos);
+        if s[word_start..].starts_with('#') {
+            return Some(&s[..word_start]);
+        }
+        match next_shell_word_span(s, word_start) {
+            ShellWordSpan::Word(_, next_pos) => pos = next_pos,
+            ShellWordSpan::Eof => return Some(s),
+            ShellWordSpan::Unclosed => return None,
+        }
+    }
+}
+
+fn join_split_segments(first: &str, second: &str) -> String {
+    let a = first.trim_end();
+    let b = second.trim_start();
+    match (a.is_empty(), b.is_empty()) {
+        (true, _) => b.to_string(),
+        (_, true) => a.to_string(),
+        (false, false) => format!("{a} {b}"),
+    }
+}
+
+fn strip_env_tail(tail: &[String], depth: usize) -> Option<String> {
+    if tail.is_empty() {
+        Some(String::new())
+    } else {
+        strip_env_split_options(&join_payload_with_tail("", tail), &[], depth, false)
+    }
+}
+
+fn consume_next_env_arg(input: &str, pos: &mut usize, tail: &mut &[String]) -> bool {
+    if let ShellWordSpan::Word(_, after_val) = next_shell_word_span(input, *pos) {
+        *pos = after_val;
+        return true;
+    }
+    if let Some((_, rest_tail)) = tail.split_first() {
+        *tail = rest_tail;
+        return true;
+    }
+    false
+}
+
+fn strip_nested_split_next_arg(
+    input: &str,
+    after_flag_pos: usize,
+    tail: &[String],
+    depth: usize,
+) -> Option<String> {
+    match next_shell_word_span(input, after_flag_pos) {
+        ShellWordSpan::Word(payload, after_val) => {
+            let clean_inner = truncate_env_split_comment(&payload)?;
+            let combined = join_split_segments(clean_inner, &input[after_val..]);
+            strip_env_split_options(&combined, tail, depth + 1, true)
+        }
+        ShellWordSpan::Eof => match tail.split_first() {
+            Some((payload, rest_tail)) => {
+                let clean_inner = truncate_env_split_comment(payload)?;
+                strip_env_split_options(clean_inner, rest_tail, depth + 1, true)
+            }
+            None => Some(String::new()),
+        },
+        ShellWordSpan::Unclosed => None,
+    }
+}
+
+fn strip_env_split_options(
+    input: &str,
+    mut tail: &[String],
+    depth: usize,
+    allow_hash_comments: bool,
+) -> Option<String> {
+    if depth > MAX_SPLIT_DEPTH {
+        return None;
+    }
+    let mut pos = 0usize;
+    loop {
+        let word_start = skip_ws(input, pos);
+        if allow_hash_comments && input[word_start..].starts_with('#') {
+            return strip_env_tail(tail, depth);
+        }
+        let ShellWordSpan::Word(tok, next_pos) = next_shell_word_span(input, word_start) else {
+            break;
+        };
+        if tok == "--" {
+            return Some(join_payload_with_tail(input[next_pos..].trim_start(), tail));
+        }
+        if tok == "--split-string" {
+            return strip_nested_split_next_arg(input, next_pos, tail, depth);
+        }
+        if let Some(payload) = tok.strip_prefix("--split-string=") {
+            let clean_inner = truncate_env_split_comment(payload)?;
+            let combined = join_split_segments(clean_inner, &input[next_pos..]);
+            return strip_env_split_options(&combined, tail, depth + 1, true);
+        }
+        if matches!(tok.as_str(), "--unset" | "--chdir" | "--argv0") {
+            pos = next_pos;
+            if consume_next_env_arg(input, &mut pos, &mut tail) {
+                continue;
+            }
+            break;
+        }
+        if tok.starts_with("--") {
+            pos = next_pos;
+            continue;
+        }
+        if let Some(action) = parse_short_env_bundle(&tok) {
+            match action {
+                ShortEnvAction::FlagOnly => {
+                    pos = next_pos;
+                    continue;
+                }
+                ShortEnvAction::TakeNextArg => {
+                    pos = next_pos;
+                    if consume_next_env_arg(input, &mut pos, &mut tail) {
+                        continue;
+                    }
+                    break;
+                }
+                ShortEnvAction::SplitInline(payload) => {
+                    let clean_inner = truncate_env_split_comment(payload)?;
+                    let combined = join_split_segments(clean_inner, &input[next_pos..]);
+                    return strip_env_split_options(&combined, tail, depth + 1, true);
+                }
+                ShortEnvAction::SplitNextArg => {
+                    return strip_nested_split_next_arg(input, next_pos, tail, depth);
+                }
+            }
+        }
+        if tok.starts_with('-') || is_env_assignment(&tok) {
+            pos = next_pos;
+            continue;
+        }
+        return Some(join_payload_with_tail(input[pos..].trim_start(), tail));
+    }
+    let rest = input[pos..].trim_start();
+    if rest.is_empty() && !tail.is_empty() {
+        strip_env_tail(tail, depth)
+    } else {
+        Some(join_payload_with_tail(rest, tail))
+    }
+}
+
+fn env_split_reparse(payload: &str, tail: &[String]) -> WrapperUnwrap {
+    match strip_env_split_options(payload, tail, 0, true) {
+        Some(stripped) => WrapperUnwrap::Reparse(stripped),
+        None => WrapperUnwrap::FailClosed,
+    }
+}
+
+enum WrapperUnwrap {
+    Advance(usize),
+    Reparse(String),
+    FailClosed,
+}
+
+trait WrapperUnwrapper: Send + Sync {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap>;
+}
+
+struct EnvAssignmentUnwrapper;
+
+impl WrapperUnwrapper for EnvAssignmentUnwrapper {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
+        is_env_assignment(words[idx].as_str()).then_some(WrapperUnwrap::Advance(idx + 1))
+    }
+}
+
+struct NegationUnwrapper;
+
+impl WrapperUnwrapper for NegationUnwrapper {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
+        (words[idx] == "!").then_some(WrapperUnwrap::Advance(idx + 1))
+    }
+}
+
+struct EnvCommandUnwrapper;
+
+impl WrapperUnwrapper for EnvCommandUnwrapper {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
+        if word_basename(words[idx].as_str()) != "env" {
+            return None;
+        }
+        let mut cur = idx + 1;
+        while cur < words.len() {
+            let tok = words[cur].as_str();
+            if tok == "--" {
+                return Some(WrapperUnwrap::Advance(cur + 1));
+            }
+            if tok == "--split-string" {
+                return Some(match words.get(cur + 1) {
+                    Some(payload) => env_split_reparse(payload, &words[cur + 2..]),
+                    None => WrapperUnwrap::Advance(cur + 1),
+                });
+            }
+            if let Some(payload) = tok.strip_prefix("--split-string=") {
+                return Some(env_split_reparse(payload, &words[cur + 1..]));
+            }
+            if matches!(tok, "--unset" | "--chdir" | "--argv0") {
+                cur += 2;
+                continue;
+            }
+            if tok.starts_with("--") {
+                cur += 1;
+                continue;
+            }
+            if let Some(action) = parse_short_env_bundle(tok) {
+                match action {
+                    ShortEnvAction::FlagOnly => {
+                        cur += 1;
+                        continue;
+                    }
+                    ShortEnvAction::TakeNextArg => {
+                        cur += 2;
+                        continue;
+                    }
+                    ShortEnvAction::SplitInline(payload) => {
+                        return Some(env_split_reparse(payload, &words[cur + 1..]));
+                    }
+                    ShortEnvAction::SplitNextArg => {
+                        return Some(match words.get(cur + 1) {
+                            Some(payload) => env_split_reparse(payload, &words[cur + 2..]),
+                            None => WrapperUnwrap::Advance(cur + 1),
+                        });
+                    }
+                }
+            }
+            if tok.starts_with('-') || is_env_assignment(tok) {
+                cur += 1;
+                continue;
+            }
+            break;
+        }
+        Some(WrapperUnwrap::Advance(cur))
+    }
+}
+
+struct FlagSkipWrapper {
+    names: &'static [&'static str],
+    value_flags: &'static [&'static str],
+    skip_positional_count: usize,
+}
+
+impl WrapperUnwrapper for FlagSkipWrapper {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
+        let base = word_basename(words[idx].as_str());
+        if !self.names.contains(&base) {
+            return None;
+        }
+        let next = skip_flag_args(words, idx, self.value_flags) + self.skip_positional_count;
+        Some(WrapperUnwrap::Advance(next))
+    }
+}
+
+struct EvalUnwrapper;
+
+impl WrapperUnwrapper for EvalUnwrapper {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
+        if word_basename(words[idx].as_str()) != "eval" {
+            return None;
+        }
+        let mut cur = idx + 1;
+        if words.get(cur).map(String::as_str) == Some("--") {
+            cur += 1;
+        }
+        (cur < words.len()).then(|| WrapperUnwrap::Reparse(words[cur..].join(" ")))
+    }
+}
+
+fn is_single_dash_bash_long_flag(tok: &str) -> bool {
+    tok.starts_with("-rcfile=")
+        || tok.starts_with("-init-file=")
+        || matches!(
+            tok,
+            "-norc"
+                | "-noprofile"
+                | "-posix"
+                | "-login"
+                | "-restricted"
+                | "-noediting"
+                | "-debugger"
+                | "-dump-strings"
+                | "-dump-po-strings"
+                | "-verbose"
+                | "-version"
+                | "-help"
+                | "-pretty-print"
+        )
+}
+
+struct ShellDashCUnwrapper;
+
+impl WrapperUnwrapper for ShellDashCUnwrapper {
+    fn unwrap(&self, words: &[String], idx: usize) -> Option<WrapperUnwrap> {
+        let base = word_basename(words[idx].as_str());
+        if !matches!(base, "sh" | "bash" | "zsh" | "dash") {
+            return None;
+        }
+        let mut cur = idx + 1;
+        let mut saw_dash_c = false;
+        while cur < words.len() {
+            let tok = words[cur].as_str();
+            if tok == "--" || tok == "-" {
+                cur += 1;
+                break;
+            }
+            if tok == "+" {
+                cur += 1;
+                continue;
+            }
+            if matches!(tok, "--rcfile" | "--init-file" | "-rcfile" | "-init-file") {
+                cur += 2;
+                continue;
+            }
+            if tok.starts_with("--") || is_single_dash_bash_long_flag(tok) {
+                cur += 1;
+                continue;
+            }
+            if let Some((is_dash, flags)) = tok
+                .strip_prefix('-')
+                .map(|s| (true, s))
+                .or_else(|| tok.strip_prefix('+').map(|s| (false, s)))
+            {
+                let mut chars = flags.chars();
+                let mut consumed_next = false;
+                while let Some(ch) = chars.next() {
+                    if is_dash && ch == 'c' {
+                        saw_dash_c = true;
+                    } else if matches!(ch, 'o' | 'O') {
+                        if chars.as_str().is_empty() {
+                            consumed_next = true;
+                        }
+                        break;
+                    }
+                }
+                cur += if consumed_next { 2 } else { 1 };
+                continue;
+            }
+            break;
+        }
+        if saw_dash_c {
+            words
+                .get(cur)
+                .map(|script| WrapperUnwrap::Reparse(script.clone()))
+        } else {
+            None
+        }
+    }
+}
+
+static SUDO_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
+    names: &["sudo"],
+    value_flags: &["-u", "-g", "-p", "-C", "-D", "-h", "-r", "-t", "-U", "-T"],
+    skip_positional_count: 0,
+};
+static COMMAND_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
+    names: &["command"],
+    value_flags: &[],
+    skip_positional_count: 0,
+};
+static EXEC_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
+    names: &["exec"],
+    value_flags: &["-a"],
+    skip_positional_count: 0,
+};
+static NOHUP_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
+    names: &["nohup"],
+    value_flags: &[],
+    skip_positional_count: 0,
+};
+static NICE_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
+    names: &["nice"],
+    value_flags: &["-n", "--adjustment"],
+    skip_positional_count: 0,
+};
+static TIME_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
+    names: &["time"],
+    value_flags: &["-f", "--format", "-o", "--output"],
+    skip_positional_count: 0,
+};
+static TIMEOUT_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
+    names: &["timeout"],
+    value_flags: &["-k", "--kill-after", "-s", "--signal"],
+    skip_positional_count: 1,
+};
+static STDBUF_UNWRAPPER: FlagSkipWrapper = FlagSkipWrapper {
+    names: &["stdbuf"],
+    value_flags: &["-i", "--input", "-o", "--output", "-e", "--error"],
+    skip_positional_count: 0,
+};
+
+static WRAPPER_UNWRAPPERS: &[&dyn WrapperUnwrapper] = &[
+    &EnvAssignmentUnwrapper,
+    &NegationUnwrapper,
+    &EnvCommandUnwrapper,
+    &SUDO_UNWRAPPER,
+    &COMMAND_UNWRAPPER,
+    &EXEC_UNWRAPPER,
+    &NOHUP_UNWRAPPER,
+    &NICE_UNWRAPPER,
+    &TIME_UNWRAPPER,
+    &TIMEOUT_UNWRAPPER,
+    &STDBUF_UNWRAPPER,
+    &EvalUnwrapper,
+    &ShellDashCUnwrapper,
+];
+
+fn collect_candidates_for_segment(
+    seg: &str,
+    depth: usize,
+    candidates: &mut Vec<String>,
+) -> Option<()> {
+    if depth > MAX_PARSE_DEPTH {
+        return None;
+    }
+    let words = shell_words_checked(seg)?;
+    let collapsed_raw = seg.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !collapsed_raw.is_empty() {
+        candidates.push(collapsed_raw);
+    }
+    if words.is_empty() {
+        return Some(());
+    }
+    candidates.push(words.join(" "));
+    push_basename_candidate(&words, candidates);
+
+    let mut idx = 0usize;
+    while idx < words.len() {
+        let Some(action) = WRAPPER_UNWRAPPERS
+            .iter()
+            .find_map(|unwrapper| unwrapper.unwrap(&words, idx))
+        else {
+            break;
+        };
+        match action {
+            WrapperUnwrap::Advance(next_idx) => {
+                if next_idx <= idx || next_idx >= words.len() {
+                    break;
+                }
+                idx = next_idx;
+                let tail = &words[idx..];
+                candidates.push(tail.join(" "));
+                push_basename_candidate(tail, candidates);
+            }
+            WrapperUnwrap::Reparse(payload) => {
+                let mut nested = Vec::new();
+                collect_subcommands_inner(&payload, &mut nested, depth + 1)?;
+                for sub in nested {
+                    collect_candidates_for_segment(&sub, depth + 1, candidates)?;
+                }
+                break;
+            }
+            WrapperUnwrap::FailClosed => return None,
+        }
+    }
+
+    Some(())
+}
+
+pub(super) fn subcommand_candidates(seg: &str) -> Option<Vec<String>> {
+    let mut candidates = Vec::new();
+    collect_candidates_for_segment(seg, 0, &mut candidates)?;
+    Some(candidates)
+}

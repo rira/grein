@@ -288,13 +288,16 @@ impl AgentSessionService {
 
         let anchor_tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let anchor_id_str = anchor_tid.0.to_string();
+        let resolved_cwd = canonicalize_dir_arg(cwd)?;
+
+        let anchor_guard = self.runtime.acquire_thread_turn_lock(&anchor_id_str).await?;
         let anchor_thread = self
             .runtime
             .storage
             .get_thread(&anchor_tid)
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-        let resolved_cwd = canonicalize_dir_arg(cwd)?;
 
         let existing_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let dedup_match = existing_threads
@@ -302,45 +305,60 @@ impl AgentSessionService {
             .find(|t| t.kind == ThreadKind::Agent && t.acp_session_id.as_deref() == Some(trimmed_sid))
             .cloned();
 
-        let (target_thread, newly_created, already_attached) = if let Some(existing) = dedup_match {
-            let existing_id = existing.id.0.to_string();
-            let attached = {
-                let state = self.runtime.lock()?;
-                state
-                    .active_acp_sessions
-                    .get(&existing_id)
-                    .is_some_and(|s| s.session_id == trimmed_sid && !s.cmd_tx.is_closed())
-            };
-            (existing, false, attached)
-        } else {
-            let reusable = anchor_thread.kind == ThreadKind::Agent
-                && anchor_thread.acp_session_id.is_none()
-                && !thread_has_non_system_turns(&self.runtime, &anchor_thread)?;
-            if reusable {
-                if let Some(dir) = resolved_cwd.as_deref() {
-                    self.runtime
-                        .storage
-                        .update_thread_cwd(&anchor_thread.id, Some(dir))
-                        .map_err(storage_err)?;
-                }
-                let refreshed = self
+        let (_turn_guard, target_thread, newly_created, already_attached) =
+            if let Some(existing) = dedup_match {
+                let existing_id = existing.id.0.to_string();
+                let guard = if existing.id == anchor_tid {
+                    anchor_guard
+                } else {
+                    drop(anchor_guard);
+                    self.runtime.acquire_thread_turn_lock(&existing_id).await?
+                };
+                let fresh_existing = self
                     .runtime
                     .storage
-                    .get_thread(&anchor_thread.id)
+                    .get_thread(&existing.id)
                     .map_err(storage_err)?
-                    .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
-                (refreshed, false, false)
+                    .ok_or_else(|| EngineError::NotFound(format!("thread {existing_id}")))?;
+                let attached = {
+                    let state = self.runtime.lock()?;
+                    state
+                        .active_acp_sessions
+                        .get(&existing_id)
+                        .is_some_and(|s| s.session_id == trimmed_sid && !s.cmd_tx.is_closed())
+                };
+                (guard, fresh_existing, false, attached)
             } else {
-                let created = self
-                    .create_resume_target_thread(&anchor_thread, resolved_cwd, title)
-                    .await?;
-                (created, true, false)
-            }
-        };
+                let reusable = anchor_thread.kind == ThreadKind::Agent
+                    && anchor_thread.acp_session_id.is_none()
+                    && !thread_has_non_system_turns(&self.runtime, &anchor_thread)?;
+                if reusable {
+                    if let Some(dir) = resolved_cwd.as_deref() {
+                        self.runtime
+                            .storage
+                            .update_thread_cwd(&anchor_thread.id, Some(dir))
+                            .map_err(storage_err)?;
+                    }
+                    let refreshed = self
+                        .runtime
+                        .storage
+                        .get_thread(&anchor_thread.id)
+                        .map_err(storage_err)?
+                        .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+                    (anchor_guard, refreshed, false, false)
+                } else {
+                    let created = self
+                        .create_resume_target_thread(&anchor_thread, resolved_cwd, title)
+                        .await?;
+                    drop(anchor_guard);
+                    let created_id_str = created.id.0.to_string();
+                    let guard = self.runtime.acquire_thread_turn_lock(&created_id_str).await?;
+                    (guard, created, true, false)
+                }
+            };
 
         let target_tid = target_thread.id;
         let target_id_str = target_tid.0.to_string();
-        let _turn_guard = self.runtime.acquire_thread_turn_lock(&target_id_str).await?;
 
         let target_thread = self
             .runtime

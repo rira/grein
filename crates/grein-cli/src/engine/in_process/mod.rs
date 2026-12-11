@@ -94,6 +94,8 @@ pub struct EngineDependencies {
     pub isolation_backends: HashMap<IsolationBackendKey, Arc<dyn AgentIsolationPort>>,
     pub policy_resolver: Arc<dyn PolicyResolverPort>,
     pub profile_name: Option<String>,
+    pub worktrees_base_dir: Option<PathBuf>,
+    pub shadow_base_dir: Option<PathBuf>,
 }
 
 impl EngineDependencies {
@@ -120,6 +122,8 @@ impl EngineDependencies {
             isolation_backends: HashMap::new(),
             policy_resolver: Arc::new(profile_spawn::DefaultPolicyResolver),
             profile_name: None,
+            worktrees_base_dir: None,
+            shadow_base_dir: None,
         }
     }
 }
@@ -133,6 +137,8 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) shell: Arc<dyn ShellExecutorPort>,
     pub(super) subagent_observer: Arc<dyn SubagentObserverPort>,
     pub(super) cwd: PathBuf,
+    pub(super) worktrees_base_dir: Option<PathBuf>,
+    pub(super) shadow_base_dir: Option<PathBuf>,
     pub(super) started_at: String,
     pub(super) state_dir: Mutex<PathBuf>,
     pub(super) allow_legacy_migration: AtomicBool,
@@ -188,6 +194,18 @@ impl EngineRuntime {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_else(|p| p.into_inner().clone())
+    }
+
+    pub(super) fn effective_worktrees_base(&self) -> PathBuf {
+        self.worktrees_base_dir
+            .clone()
+            .unwrap_or_else(grein_core::paths::worktrees_base_dir)
+    }
+
+    pub(super) fn effective_shadow_base(&self) -> PathBuf {
+        self.shadow_base_dir
+            .clone()
+            .unwrap_or_else(grein_core::paths::shadow_base_dir)
     }
 
     pub(super) fn quiet_timeout(&self) -> Duration {
@@ -327,6 +345,8 @@ impl InProcessEngine {
             shell: deps.shell,
             subagent_observer: deps.subagent_observer,
             cwd: deps.cwd,
+            worktrees_base_dir: deps.worktrees_base_dir,
+            shadow_base_dir: deps.shadow_base_dir,
             started_at,
             state_dir: Mutex::new(default_state_dir),
             allow_legacy_migration: AtomicBool::new(false),
@@ -464,6 +484,20 @@ impl InProcessEngine {
     pub async fn shutdown(&self) {
         if let Ok(mut state) = self.runtime.state.lock() {
             state.active_acp_sessions.clear();
+        }
+        if let Ok(mut handle) = self.runtime.pty_notifier_handle.lock() {
+            if let Some(h) = handle.take() {
+                h.abort();
+            }
+        }
+        let sessions: Vec<Arc<dyn TerminalPtyHandle>> = self
+            .runtime
+            .active_pty_sessions
+            .lock()
+            .map(|mut map| map.drain().map(|(_, s)| s).collect())
+            .unwrap_or_default();
+        if !sessions.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || drop(sessions)).await;
         }
         self.runtime.event_bus.clear();
         self.runtime.driver_registry.shutdown_all_drivers().await;

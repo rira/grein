@@ -1166,6 +1166,13 @@ done
         .await
         .expect_err("JSON-RPC error must return Err");
     assert!(err.to_string().contains("rate limited"), "unexpected error: {err}");
+    assert_eq!(
+        timeout(Duration::from_secs(2), new_rx.recv()).await.unwrap(),
+        Some(DriverEvent::Error {
+            session_id: Some("sess-err".into()),
+            message: "JSON-RPC error -32000: rate limited".into(),
+        })
+    );
 
     driver
         .submit_prompt("sess-err", "recover")

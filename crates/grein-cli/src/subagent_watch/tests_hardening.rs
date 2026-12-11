@@ -1,18 +1,19 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use grein_core::port::dto::{SubagentSnapshot, SubagentStatus, TuiEngineEvent};
 use serde_json::json;
 
 use super::parser::{
     detect_child_terminal_state, extract_child_activity, extract_created_subagent,
-    extract_message_senders, find_matching_unlinked_key, read_complete_lines_from,
-    resolve_truncated_line, shorten_model_name,
+    extract_message_senders, find_matching_unlinked_key, index_truncated_steps,
+    read_complete_lines_from, read_complete_lines_from_bounded, resolve_truncated_line,
+    shorten_model_name,
 };
-use super::{SubagentWatcher, TrackedEntry};
+use super::{MAX_BRAIN_DIR_ENTRIES, SubagentWatcher, TrackedEntry, scan_brain_dir_candidates};
 
 fn make_snap(id: &str, role: &str, agent_type: &str) -> SubagentSnapshot {
     SubagentSnapshot {
@@ -437,5 +438,117 @@ fn default_brain_root_and_outside_runtime_mark_terminal() {
         TuiEngineEvent::SubagentUpdated { subagent, .. }
             if subagent.id == "sa-sync" && subagent.activity.as_deref() == Some("done")
     )));
+    watcher.shutdown();
+}
+
+#[test]
+fn read_complete_lines_from_bounded_skips_oversized_line_without_stalling() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("transcript.jsonl");
+    let oversized = "x".repeat(128);
+    let content = format!("{oversized}\n{{\"ok\":true}}\n");
+    fs::write(&path, content.as_bytes()).expect("write transcript");
+
+    let (off1, lines1) = read_complete_lines_from_bounded(&path, 0, 64);
+    assert_eq!(off1, 129);
+    assert!(lines1.is_empty());
+
+    let (off2, lines2) = read_complete_lines_from_bounded(&path, off1, 64);
+    assert_eq!(off2, content.len() as u64);
+    assert_eq!(lines2, vec!["{\"ok\":true}".to_string()]);
+}
+
+#[test]
+fn index_truncated_steps_resolves_multiple_steps_single_pass() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let compact_path = temp.path().join("transcript.jsonl");
+    let full_path = temp.path().join("transcript_full.jsonl");
+    let full_lines = [
+        json!({"step_index": 1, "payload": "first"}).to_string(),
+        "{not-json".to_string(),
+        json!({"step_index": 2, "payload": "second"}).to_string(),
+        json!({"step_index": 3, "payload": "third"}).to_string(),
+    ];
+    fs::write(&full_path, format!("{}\n", full_lines.join("\n"))).expect("write full");
+
+    let needed = HashSet::from([1_u64, 3_u64]);
+    let indexed = index_truncated_steps(&compact_path, &needed);
+    assert_eq!(indexed.len(), 2);
+    assert_eq!(
+        indexed.get(&1).and_then(|v| v.get("payload")).and_then(|v| v.as_str()),
+        Some("first")
+    );
+    assert_eq!(
+        indexed.get(&3).and_then(|v| v.get("payload")).and_then(|v| v.as_str()),
+        Some("third")
+    );
+    assert!(!indexed.contains_key(&2));
+}
+
+#[test]
+fn scan_brain_dir_candidates_caps_huge_directories() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let total = MAX_BRAIN_DIR_ENTRIES + 25;
+    for idx in 0..total {
+        let dir = temp.path().join(format!("conv-{idx}"));
+        let logs = dir.join(".system_generated").join("logs");
+        fs::create_dir_all(&logs).expect("mkdir");
+        fs::write(logs.join("transcript.jsonl"), "{}\n").expect("write");
+    }
+
+    let cutoff = SystemTime::now() - Duration::from_secs(60);
+    let candidates = scan_brain_dir_candidates(temp.path(), cutoff, MAX_BRAIN_DIR_ENTRIES);
+    assert_eq!(candidates.len(), MAX_BRAIN_DIR_ENTRIES);
+}
+
+#[test]
+fn is_confirmed_running_works_in_multithread_tokio_runtime() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let parent_logs = temp.path().join("parent-conv").join(".system_generated").join("logs");
+    let child_logs = temp.path().join("child-conv").join(".system_generated").join("logs");
+    fs::create_dir_all(&parent_logs).expect("mkdir parent");
+    fs::create_dir_all(&child_logs).expect("mkdir child");
+    fs::write(
+        parent_logs.join("transcript.jsonl"),
+        format!(
+            "{}\n{}\n",
+            json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "tool_calls": [{"name": "invoke_subagent", "args": {"Role": "Role", "TypeName": "research"}}]
+            }),
+            json!({
+                "step_index": 2,
+                "type": "GENERIC",
+                "status": "DONE",
+                "content": "Created the following subagent:\n{\"conversationId\":\"child-conv\"}"
+            })
+        ),
+    )
+    .expect("write parent");
+    fs::write(child_logs.join("transcript.jsonl"), "{}\n").expect("write child");
+
+    let events = Arc::new(Mutex::new(Vec::<TuiEngineEvent>::new()));
+    let events_cb = Arc::clone(&events);
+    let watcher = SubagentWatcher::new(
+        temp.path().to_path_buf(),
+        Arc::new(move |ev| events_cb.lock().unwrap().push(ev)),
+    );
+    watcher.register_subagent("t-rt", make_snap("sa-rt", "Role", "research"));
+    watcher.poll_once();
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let w_clone = watcher.clone();
+    let confirmed = rt.block_on(async move {
+        tokio::task::spawn(async move { w_clone.is_confirmed_running("t-rt", "sa-rt") })
+            .await
+            .expect("join")
+    });
+    assert!(confirmed);
     watcher.shutdown();
 }

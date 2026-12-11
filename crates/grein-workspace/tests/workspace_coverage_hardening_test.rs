@@ -725,3 +725,39 @@ fn shell_bash_auto_interactive_bashrc_alias_and_unknown_exit_127_isolated() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn relative_dot_git_discovery_in_nested_subdir_isolated() {
+    const FLAG: &str = "GREIN_TEST_RELATIVE_DOT_GIT";
+    if let Some(subdir) = std::env::var_os(FLAG) {
+        std::env::set_current_dir(&subdir).expect("set_current_dir to subdir");
+        let status = detect_environment(".");
+        assert!(
+            status.git_repo_detected,
+            "EnvironmentDetector::detect(\".\") must find ancestor .git from nested subdir"
+        );
+        let discovered =
+            GitRepository::discover(".").expect("GitRepository::discover(\".\") must find ancestor .git");
+        assert!(discovered.root().join(".git").exists());
+        return;
+    }
+
+    let repo_dir = init_git_repo();
+    let nested = repo_dir.path().join("nested").join("deep");
+    fs::create_dir_all(&nested).expect("mkdir nested");
+
+    let exe = std::env::current_exe().expect("test binary");
+    let out = Command::new(exe)
+        .arg("--exact")
+        .arg("relative_dot_git_discovery_in_nested_subdir_isolated")
+        .arg("--nocapture")
+        .env(FLAG, &nested)
+        .output()
+        .expect("run isolated relative dot git test");
+    assert!(
+        out.status.success(),
+        "isolated relative dot git test failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

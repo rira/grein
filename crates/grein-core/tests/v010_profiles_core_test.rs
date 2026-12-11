@@ -13,9 +13,10 @@ use grein_core::port::dto::{
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::profiles::{
     parse_profile_json, parse_profile_toml, render_mcp_servers_json, render_profile_json,
-    render_profile_template_toml, render_profile_toml, validate_profile_name, BadgeTone,
-    IsolationBackend, IsolationConfig, McpServerConfig, McpTransport, MountSpec,
-    PodmanProfileConfig, ProfileConfig, ProfilePolicyConfig, ProfileSummary, WorkspaceMountMode,
+    render_profile_template_toml, render_profile_toml, try_render_mcp_servers_json,
+    validate_profile_name, BadgeTone, IsolationBackend, IsolationConfig, McpServerConfig,
+    McpTransport, MountSpec, PodmanProfileConfig, ProfileConfig, ProfilePolicyConfig,
+    ProfileSummary, WorkspaceMountMode,
 };
 use grein_core::storage::SqliteStorage;
 use grein_core::UserPrefsStore;
@@ -1001,4 +1002,114 @@ fn sqlite_dangling_parent_reparent_and_profile_root_backfill() {
     assert!(target.get_node(orphan_node_id.0).unwrap().is_none());
     assert!(target.get_thread(valid_tid).unwrap().is_some());
     assert!(target.get_thread(orphan_tid).unwrap().is_none());
+}
+
+#[test]
+fn migrate_legacy_root_threads_terminates_on_cyclic_parent_thread_id() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = TempDirGuard::new("cyclic-cte");
+    let db_path = dir.path.join("cyclic.db");
+    let root_node_id = NodeId::new_v7();
+    let anchor_id = AnchorId::new_v7();
+    let root_tid = ThreadId::new_v7();
+    let child_a = ThreadId::new_v7();
+    let child_b = ThreadId::new_v7();
+
+    {
+        let raw = Connection::open(&db_path).expect("open raw db");
+        raw.execute_batch(
+            "CREATE TABLE nodes (
+                id TEXT PRIMARY KEY NOT NULL,
+                parent_id TEXT,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE threads (
+                id TEXT NOT NULL,
+                parent_node_id TEXT NOT NULL,
+                anchor_id TEXT NOT NULL,
+                active_leaf_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                parent_thread_id TEXT,
+                workspace_root TEXT
+            );",
+        )
+        .expect("create legacy schema");
+        raw.execute(
+            "INSERT INTO nodes (id, parent_id, role, content, created_at) VALUES (?1, NULL, 'system', 'root', 1)",
+            params![root_node_id.to_string()],
+        )
+        .expect("insert root node");
+        raw.execute(
+            "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, parent_thread_id, workspace_root)
+             VALUES
+                (?1, ?2, ?3, ?2, 'idle', 1, NULL, '/repo/cyclic'),
+                (?4, ?2, ?3, ?2, 'idle', 2, ?1, NULL),
+                (?5, ?2, ?3, ?2, 'idle', 3, ?4, NULL),
+                (?4, ?2, ?3, ?2, 'idle', 4, ?5, NULL)",
+            params![
+                root_tid.to_string(),
+                root_node_id.to_string(),
+                anchor_id.to_string(),
+                child_a.to_string(),
+                child_b.to_string(),
+            ],
+        )
+        .expect("insert cyclic threads");
+    }
+
+    let (tx, rx) = mpsc::channel();
+    let db_path_clone = db_path.clone();
+    std::thread::spawn(move || {
+        let storage = SqliteStorage::open(&db_path_clone).expect("open storage");
+        let res = storage.migrate_legacy_root_threads_to_profile_roots("default");
+        let _ = tx.send(res.map(|migrated| (migrated, storage.get_thread(child_b).unwrap())));
+    });
+    let (migrated, child_b_loaded) = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("cyclic parent_thread_id migration must terminate without infinite loop")
+        .expect("migration result");
+    assert_eq!(migrated, 1);
+    let child_b_loaded = child_b_loaded.expect("child_b exists");
+    assert_eq!(child_b_loaded.workspace_root.as_deref(), Some("/repo/cyclic"));
+    assert_eq!(child_b_loaded.profile_id.as_deref(), Some("default"));
+}
+
+#[test]
+fn render_profile_template_toml_preserves_multiline_description_with_bracket_lines() {
+    let mut cfg = ProfileConfig::builtin_default();
+    cfg.name = "multiline-test".into();
+    cfg.description = Some("Header line\n[policy]\nenv_remove = []\nFooter line".into());
+    cfg.env.insert("FOO".into(), "bar".into());
+
+    let rendered = render_profile_template_toml(&cfg).expect("render template");
+    let parsed = parse_profile_toml(&rendered).expect("rendered template must round-trip as valid TOML");
+    assert_eq!(parsed.name, "multiline-test");
+    assert_eq!(parsed.description, cfg.description);
+    assert_eq!(parsed.env.get("FOO").map(String::as_str), Some("bar"));
+}
+
+#[test]
+fn try_render_mcp_servers_json_returns_result_and_errors_on_invalid_container() {
+    let valid = vec![McpServerConfig {
+        name: "ok".into(),
+        transport: McpTransport::Stdio,
+        command: Some("mcp-ok".into()),
+        ..McpServerConfig::default()
+    }];
+    let rendered = try_render_mcp_servers_json(&valid, &BTreeMap::new()).expect("valid mcp json");
+    let parsed: Value = serde_json::from_str(&rendered).expect("valid json");
+    assert_eq!(parsed["mcpServers"]["ok"]["command"], "mcp-ok");
+
+    let invalid = vec![McpServerConfig {
+        name: "broken-ctr".into(),
+        transport: McpTransport::Container,
+        image: Some("--privileged".into()),
+        ..McpServerConfig::default()
+    }];
+    assert!(try_render_mcp_servers_json(&invalid, &BTreeMap::new()).is_err());
 }

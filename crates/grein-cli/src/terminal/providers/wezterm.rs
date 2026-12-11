@@ -56,32 +56,299 @@ end\n\
     )
 }
 
-fn find_return_ident(content: &str) -> Option<(usize, String)> {
-    let lines: Vec<&str> = content.lines().collect();
-    for (idx, line) in lines.iter().enumerate().rev() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with("--") {
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_prefix("return ") {
-            let ident = rest.trim().trim_end_matches(';').trim();
-            if !ident.is_empty()
-                && ident
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            {
-                return Some((idx, ident.to_string()));
+fn skip_lua_long_bracket(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'[') {
+        return None;
+    }
+    let mut i = start + 1;
+    let mut eq_count = 0usize;
+    while bytes.get(i) == Some(&b'=') {
+        eq_count += 1;
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'[') {
+        return None;
+    }
+    i += 1;
+    while i < bytes.len() {
+        if bytes[i] == b']' {
+            let mut matched = 0usize;
+            while matched < eq_count && bytes.get(i + 1 + matched) == Some(&b'=') {
+                matched += 1;
+            }
+            if matched == eq_count && bytes.get(i + 1 + eq_count) == Some(&b']') {
+                return Some(i + 2 + eq_count);
             }
         }
-        break;
+        i += 1;
     }
-    None
+    Some(bytes.len())
+}
+
+fn skip_lua_quoted_string(bytes: &[u8], start: usize, quote: u8) -> usize {
+    let mut i = start + 1;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if bytes[i] == quote {
+            return i + 1;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+fn skip_lua_comment(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'-') || bytes.get(start + 1) != Some(&b'-') {
+        return None;
+    }
+    if let Some(end) = skip_lua_long_bracket(bytes, start + 2) {
+        return Some(end);
+    }
+    let mut i = start + 2;
+    while i < bytes.len() && bytes[i] != b'\n' {
+        i += 1;
+    }
+    Some(i)
+}
+
+fn find_top_level_return_offset(content: &str) -> Option<usize> {
+    let bytes = content.as_bytes();
+    let mut i = 0usize;
+    let mut depth = 0usize;
+    let mut prev_dot_or_colon = false;
+    let mut last_return = None;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if let Some(end) = skip_lua_comment(bytes, i) {
+            i = end;
+            continue;
+        }
+        if let Some(end) = skip_lua_long_bracket(bytes, i) {
+            prev_dot_or_colon = false;
+            i = end;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            prev_dot_or_colon = false;
+            i = skip_lua_quoted_string(bytes, i, b);
+            continue;
+        }
+        if b == b'{' || b == b'(' {
+            depth += 1;
+            prev_dot_or_colon = false;
+            i += 1;
+            continue;
+        }
+        if b == b'}' || b == b')' {
+            depth = depth.saturating_sub(1);
+            prev_dot_or_colon = false;
+            i += 1;
+            continue;
+        }
+        if b == b'.' || b == b':' {
+            prev_dot_or_colon = true;
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = &content[start..i];
+            if !prev_dot_or_colon {
+                match ident {
+                    "function" | "if" | "do" | "repeat" => depth += 1,
+                    "end" | "until" => depth = depth.saturating_sub(1),
+                    "return" if depth == 0 => last_return = Some(start),
+                    _ => {}
+                }
+            }
+            prev_dot_or_colon = false;
+            continue;
+        }
+        prev_dot_or_colon = false;
+        i += 1;
+    }
+
+    last_return
+}
+
+fn is_lua_identifier(ident: &str) -> bool {
+    let mut bytes = ident.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    if !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return false;
+    }
+    !matches!(
+        ident,
+        "and"
+            | "break"
+            | "do"
+            | "else"
+            | "elseif"
+            | "end"
+            | "false"
+            | "for"
+            | "function"
+            | "goto"
+            | "if"
+            | "in"
+            | "local"
+            | "nil"
+            | "not"
+            | "or"
+            | "repeat"
+            | "return"
+            | "then"
+            | "true"
+            | "until"
+            | "while"
+    )
+}
+
+fn analyze_return_tail(after_return: &str) -> Result<(&str, &str), String> {
+    let bytes = after_return.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+        } else if let Some(end) = skip_lua_comment(bytes, i) {
+            i = end;
+        } else {
+            break;
+        }
+    }
+    let expr_start = i;
+    let mut depth = 0usize;
+    let mut prev_dot_or_colon = false;
+    let mut last_token_end = expr_start;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if let Some(end) = skip_lua_comment(bytes, i) {
+            i = end;
+            continue;
+        }
+        if depth == 0 && b == b';' {
+            break;
+        }
+        if depth == 0 && b == b',' {
+            return Err(
+                "top-level `return` returns multiple values; cannot automatically inject Grein config"
+                    .to_string(),
+            );
+        }
+        if let Some(end) = skip_lua_long_bracket(bytes, i) {
+            prev_dot_or_colon = false;
+            i = end;
+            last_token_end = i;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            prev_dot_or_colon = false;
+            i = skip_lua_quoted_string(bytes, i, b);
+            last_token_end = i;
+            continue;
+        }
+        if b == b'{' || b == b'(' {
+            depth += 1;
+            prev_dot_or_colon = false;
+            i += 1;
+            last_token_end = i;
+            continue;
+        }
+        if b == b'}' || b == b')' {
+            depth = depth.saturating_sub(1);
+            prev_dot_or_colon = false;
+            i += 1;
+            last_token_end = i;
+            continue;
+        }
+        if b == b'.' || b == b':' {
+            prev_dot_or_colon = true;
+            i += 1;
+            last_token_end = i;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = &after_return[start..i];
+            if !prev_dot_or_colon {
+                match ident {
+                    "function" | "if" | "do" | "repeat" => depth += 1,
+                    "end" | "until" => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            prev_dot_or_colon = false;
+            last_token_end = i;
+            continue;
+        }
+        prev_dot_or_colon = false;
+        i += 1;
+        last_token_end = i;
+    }
+
+    let expr = after_return[expr_start..last_token_end].trim();
+    if expr.is_empty() {
+        return Err(
+            "bare top-level `return` has no config value; cannot automatically inject Grein config"
+                .to_string(),
+        );
+    }
+    let trailing = &after_return[last_token_end..];
+    Ok((expr, trailing))
+}
+
+fn unwrap_grein_return(content: &str) -> String {
+    let Some(start) = content.find("local _grein_config = ") else {
+        return content.to_string();
+    };
+    let rest = &content[start + "local _grein_config = ".len()..];
+    let Some(ret_rel) = rest.rfind("return _grein_config") else {
+        return content.to_string();
+    };
+    let expr_part = rest[..ret_rel].trim_end();
+    let tail_part = &rest[ret_rel + "return _grein_config".len()..];
+    let mut out = String::with_capacity(content.len());
+    out.push_str(&content[..start]);
+    out.push_str("return ");
+    out.push_str(expr_part);
+    out.push_str(tail_part);
+    if !out.ends_with('\n') && !out.is_empty() {
+        out.push('\n');
+    }
+    out
 }
 
 fn build_updated_wezterm_lua(
     existing: Option<&str>,
+    main_path: &Path,
     snippet_path: &Path,
-) -> (String, Option<String>) {
+) -> Result<(String, Option<String>), TerminalSetupError> {
     let Some(prev) = existing else {
         let block = loader_block(snippet_path, "config");
         let content = format!(
@@ -90,22 +357,49 @@ local config = wezterm.config_builder and wezterm.config_builder() or {{}}\n\n\
 {block}\n\n\
 return config\n"
         );
-        return (content, None);
+        return Ok((content, None));
     };
 
-    let cleaned = strip_marked_block(prev, BEGIN_MARKER, END_MARKER);
-    if let Some((ret_idx, ident)) = find_return_ident(&cleaned) {
-        let block = loader_block(snippet_path, &ident);
-        let lines: Vec<&str> = cleaned.lines().collect();
-        let mut out = Vec::with_capacity(lines.len() + 6);
-        out.extend(lines[..ret_idx].iter().copied());
-        if !out.last().is_some_and(|l| l.trim().is_empty()) && !out.is_empty() {
-            out.push("");
+    let cleaned = unwrap_grein_return(&strip_marked_block(prev, BEGIN_MARKER, END_MARKER));
+    if let Some(ret_offset) = find_top_level_return_offset(&cleaned) {
+        let after_ret = &cleaned[ret_offset + "return".len()..];
+        let (expr, trailing) =
+            analyze_return_tail(after_ret).map_err(|message| TerminalSetupError::InvalidConfig {
+                path: main_path.to_path_buf(),
+                message,
+            })?;
+        if is_lua_identifier(expr) {
+            let block = loader_block(snippet_path, expr);
+            let line_start = cleaned[..ret_offset].rfind('\n').map_or(0, |p| p + 1);
+            let mut out = String::with_capacity(cleaned.len() + block.len() + 4);
+            let before_line = cleaned[..line_start].trim_end_matches('\n');
+            if !before_line.is_empty() {
+                out.push_str(before_line);
+                out.push_str("\n\n");
+            }
+            out.push_str(&block);
+            out.push_str("\n\n");
+            out.push_str(&cleaned[line_start..]);
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            return Ok((out, None));
         }
-        out.push(&block);
-        out.push("");
-        out.extend(lines[ret_idx..].iter().copied());
-        return (format!("{}\n", out.join("\n")), None);
+
+        let block = loader_block(snippet_path, "_grein_config");
+        let prefix = &cleaned[..ret_offset];
+        let mut out = String::with_capacity(cleaned.len() + block.len() + 64);
+        out.push_str(prefix);
+        out.push_str("local _grein_config = ");
+        out.push_str(expr);
+        out.push_str("\n\n");
+        out.push_str(&block);
+        out.push_str("\n\nreturn _grein_config");
+        out.push_str(trailing);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        return Ok((out, None));
     }
 
     let block = loader_block(snippet_path, "config");
@@ -119,10 +413,11 @@ return config\n"
         "Could not detect a trailing `return <config>` identifier in wezterm.lua; ensure `_grein.apply_to_config(...)` runs on your returned config table."
             .to_string(),
     );
-    (out, warning)
+    Ok((out, warning))
 }
 
 struct WezTermBlockHook {
+    main_path: PathBuf,
     snippet_path: PathBuf,
 }
 
@@ -132,7 +427,8 @@ impl MainConfigHook for WezTermBlockHook {
     }
 
     fn plan_change(&self, existing: Option<&str>) -> Result<MainPlanChange, TerminalSetupError> {
-        let (updated, warning) = build_updated_wezterm_lua(existing, &self.snippet_path);
+        let (updated, warning) =
+            build_updated_wezterm_lua(existing, &self.main_path, &self.snippet_path)?;
         Ok(MainPlanChange {
             summary: "Insert marked Grein loader block into wezterm.lua".to_string(),
             snippet: updated,
@@ -141,18 +437,24 @@ impl MainConfigHook for WezTermBlockHook {
     }
 
     fn apply_update(&self, existing: Option<&str>) -> Result<MainUpdateResult, TerminalSetupError> {
-        let (content, warning) = build_updated_wezterm_lua(existing, &self.snippet_path);
+        let (content, warning) =
+            build_updated_wezterm_lua(existing, &self.main_path, &self.snippet_path)?;
         Ok(MainUpdateResult { content, warning })
     }
 
-    fn strip(&self, content: &str) -> String {
-        strip_marked_block(content, BEGIN_MARKER, END_MARKER)
+    fn strip(&self, content: &str) -> Result<String, TerminalSetupError> {
+        Ok(unwrap_grein_return(&strip_marked_block(
+            content,
+            BEGIN_MARKER,
+            END_MARKER,
+        )))
     }
 }
 
 fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetupError> {
     let (main_config_path, snippet_path) = resolve_paths(fs)?;
     let hook = WezTermBlockHook {
+        main_path: main_config_path.clone(),
         snippet_path: snippet_path.clone(),
     };
     Ok(TwoFileIncludeSpec {

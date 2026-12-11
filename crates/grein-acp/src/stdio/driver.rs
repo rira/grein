@@ -45,7 +45,7 @@ impl AcpStdioDriver {
     pub fn from_transport<T: JsonRpcTransport + 'static>(mut transport: T) -> Self {
         let messages = transport
             .take_incoming()
-            .unwrap_or_else(|| mpsc::unbounded_channel().1);
+            .unwrap_or_else(|| mpsc::channel(1).1);
         let sender = Arc::new(Mutex::new(transport.sender()));
         let transport: Arc<dyn JsonRpcTransport> = Arc::new(transport);
         let rpc = Arc::new(RpcClient::new(transport, sender));
@@ -160,9 +160,16 @@ impl AcpStdioDriver {
             "mcpServers": filtered_mcp,
         });
         let rpc_res = self.rpc.call("session/load", Some(params)).await;
-        self.router.finish_temp_load_sink(session_id, temp_rx);
-        let result = rpc_res?;
-        parse_session_info_with_fallback(&result, Some(session_id))
+        match rpc_res {
+            Ok(result) => {
+                self.router.finish_temp_load_sink(session_id, temp_rx);
+                parse_session_info_with_fallback(&result, Some(session_id))
+            }
+            Err(err) => {
+                self.router.discard_temp_load_sink(session_id, temp_rx);
+                Err(err)
+            }
+        }
     }
 
     pub async fn resume_session(
@@ -546,7 +553,7 @@ impl AgentDriverFactory for StdioAgentDriverFactory {
 }
 
 async fn pump(
-    mut messages: mpsc::UnboundedReceiver<JsonRpcMessage>,
+    mut messages: mpsc::Receiver<JsonRpcMessage>,
     rpc: Weak<RpcClient>,
     router: SessionRouter,
 ) {
@@ -564,7 +571,17 @@ async fn pump(
                 if let Some((session_id, event)) = parse_permission_request(&req) {
                     router.dispatch(&session_id, event);
                 } else {
-                    tracing::debug!("ignoring server-initiated request: {}", req.method);
+                    tracing::debug!("unsupported server-initiated request: {}", req.method);
+                    if let Err(err) = rpc_client
+                        .send_error(req.id, -32601, "Method not found")
+                        .await
+                    {
+                        tracing::debug!(
+                            method = %req.method,
+                            error = %err,
+                            "failed to send JSON-RPC Method not found error"
+                        );
+                    }
                 }
             }
             JsonRpcMessage::Response(resp) => {
@@ -582,6 +599,15 @@ async fn pump(
                 let message = format_rpc_error(&err.error);
                 if let Some(id) = err.id.as_ref().and_then(|v| v.as_u64()) {
                     if let Some(pending) = rpc_client.take_pending(id) {
+                        if let Some(session_id) = pending.persistent_prompt_session {
+                            router.dispatch_to_persistent(
+                                &session_id,
+                                DriverEvent::Error {
+                                    session_id: Some(session_id.clone()),
+                                    message: message.clone(),
+                                },
+                            );
+                        }
                         let _ = pending.tx.send(Err(message));
                         continue;
                     }

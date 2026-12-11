@@ -1007,6 +1007,93 @@ fn test_scrollback_navigation_and_write_snaps_back_concurrent_stress() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn test_drop_kills_orphaned_grandchild_after_shell_exit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let signal = UpdateSignal::new();
+    let session =
+        InteractivePtySession::spawn(dir.path(), 24, 120, Some("/bin/sh"), signal.callback())
+            .expect("spawn pty session");
+
+    session
+        .write_bytes(b"set +m; sleep 30 >/dev/null 2>&1 & echo \"GC_PID=$!\"; exit 0\n")
+        .expect("spawn grandchild in process group and exit shell");
+
+    let snap = signal.wait_for(&session, Duration::from_secs(5), |s| {
+        s.exited && s.plain_text().contains("GC_PID=")
+    });
+    let gc_pid: libc::pid_t = snap
+        .plain_text()
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("GC_PID=")
+                .and_then(|rest| rest.trim().parse().ok())
+        })
+        .expect("GC_PID printed in PTY output");
+
+    drop(session);
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let rc = unsafe { libc::kill(gc_pid, 0) };
+        if rc == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            unsafe {
+                libc::kill(gc_pid, libc::SIGKILL);
+            }
+            panic!("orphaned grandchild {gc_pid} survived Drop after shell exit");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn test_write_bytes_and_try_write_bytes_preserve_scrollback_on_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let signal = UpdateSignal::new();
+    let session =
+        InteractivePtySession::spawn(dir.path(), 10, 80, Some("/bin/sh"), signal.callback())
+            .expect("spawn pty session");
+
+    session
+        .write_bytes(
+            b"printf '\\n'; i=1; while [ \"$i\" -le 30 ]; do printf 'LINE_%02d\\n' \"$i\"; i=$((i+1)); done; printf 'DONE_FLOOD\\n'\n",
+        )
+        .expect("flood lines");
+    signal.wait_for(&session, Duration::from_secs(5), |s| {
+        s.plain_text().lines().any(|line| line.trim() == "DONE_FLOOD")
+    });
+
+    session.write_bytes(b"exit 0\n").expect("exit shell");
+    signal.wait_for(&session, Duration::from_secs(5), |s| s.exited);
+    assert!(session.is_exited());
+
+    let offset = session.scroll_by(10);
+    assert!(offset > 0, "expected non-zero scrollback offset");
+    let updates_before = *signal.counter.lock().expect("counter lock");
+
+    let try_err = session
+        .try_write_bytes(b"a")
+        .expect_err("try_write_bytes must fail after exit");
+    assert_eq!(try_err.kind(), std::io::ErrorKind::BrokenPipe);
+    assert_eq!(session.snapshot().scrollback_offset, offset);
+
+    let write_err = session
+        .write_bytes(b"a")
+        .expect_err("write_bytes must fail after exit");
+    assert_eq!(write_err.kind(), std::io::ErrorKind::BrokenPipe);
+    assert_eq!(session.snapshot().scrollback_offset, offset);
+    assert_eq!(
+        *signal.counter.lock().expect("counter lock"),
+        updates_before,
+        "failed writes must not emit on_update"
+    );
+}
+
 fn find_colored_emoji_cell(snapshot: &PtyScreenSnapshot) -> Option<(usize, usize)> {
     for (r, row) in snapshot.cells.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {

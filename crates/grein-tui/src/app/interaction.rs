@@ -92,6 +92,31 @@ pub struct RenamePromptState {
     pub cursor: usize,
 }
 
+use std::collections::VecDeque;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteModalTag {
+    None,
+    Palette,
+    SettingsColorInput,
+    SessionPicker,
+    QuickSwitcher,
+    HelpFilter,
+    ConfigPicker,
+    AgentPicker,
+    RenamePrompt,
+    WorktreeFilter,
+    TranscriptSearch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasteTarget {
+    pub target_thread_id: String,
+    pub target_pane: FocusedPane,
+    pub modal_tag: PasteModalTag,
+    pub generation: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InteractionState {
     pub focused_pane: FocusedPane,
@@ -112,6 +137,9 @@ pub struct InteractionState {
     pub last_copied_text: Option<String>,
     pub rename_prompt: Option<RenamePromptState>,
     pub settings_modal_hit_map: Option<SettingsModalHitMap>,
+    pub paste_context_generation: u64,
+    pub last_observed_paste_context: Option<(String, FocusedPane, PasteModalTag)>,
+    pub pending_paste_targets: VecDeque<PasteTarget>,
 }
 
 impl Default for InteractionState {
@@ -135,6 +163,9 @@ impl Default for InteractionState {
             last_copied_text: None,
             rename_prompt: None,
             settings_modal_hit_map: None,
+            paste_context_generation: 0,
+            last_observed_paste_context: None,
+            pending_paste_targets: VecDeque::new(),
         }
     }
 }

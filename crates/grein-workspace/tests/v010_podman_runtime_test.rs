@@ -13,6 +13,7 @@ use grein_workspace::{
 struct RecordedCall {
     program: String,
     args: Vec<String>,
+    env: Vec<(String, String)>,
 }
 
 struct ScriptedCommandRunner {
@@ -35,9 +36,19 @@ impl ScriptedCommandRunner {
 
 impl ContainerCommandRunner for ScriptedCommandRunner {
     fn run(&self, program: &str, args: &[String]) -> Result<ContainerCommandOutput, ContainerError> {
+        self.run_with_env(program, args, &[])
+    }
+
+    fn run_with_env(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(String, String)],
+    ) -> Result<ContainerCommandOutput, ContainerError> {
         self.calls.lock().expect("calls lock").push(RecordedCall {
             program: program.to_string(),
             args: args.to_vec(),
+            env: env.to_vec(),
         });
         self.responses
             .lock()
@@ -79,6 +90,7 @@ fn check_availability_handles_present_failed_and_missing_binary() {
         vec![RecordedCall {
             program: "podman".to_string(),
             args: vec!["--version".to_string()],
+            env: vec![],
         }]
     );
 
@@ -116,7 +128,7 @@ fn ensure_pod_creates_when_missing_and_is_idempotent_when_present() {
     ]));
     let runtime = PodmanCliRuntime::with_runner("podman", runner_create.clone());
     let created = runtime.ensure_pod(&spec).expect("create pod");
-    assert_eq!(created, "pod-id-999");
+    assert_eq!(created, "grein-pod-strict-abc123");
 
     assert_eq!(
         runner_create.calls(),
@@ -128,6 +140,7 @@ fn ensure_pod_creates_when_missing_and_is_idempotent_when_present() {
                     "exists".to_string(),
                     "grein-pod-strict-abc123".to_string(),
                 ],
+                env: vec![],
             },
             RecordedCall {
                 program: "podman".to_string(),
@@ -143,6 +156,7 @@ fn ensure_pod_creates_when_missing_and_is_idempotent_when_present() {
                     "--label".to_string(),
                     "grein.profile=strict".to_string(),
                 ],
+                env: vec![],
             },
         ]
     );
@@ -152,6 +166,20 @@ fn ensure_pod_creates_when_missing_and_is_idempotent_when_present() {
     let existing = runtime_exists.ensure_pod(&spec).expect("existing pod");
     assert_eq!(existing, "grein-pod-strict-abc123");
     assert_eq!(runner_exists.calls().len(), 1);
+
+    let runner_race = Arc::new(ScriptedCommandRunner::new(vec![
+        err_out(1, ""),
+        err_out(
+            125,
+            "Error: adding pod to state: name \"grein-pod-strict-abc123\" is in use: pod already exists",
+        ),
+    ]));
+    let runtime_race = PodmanCliRuntime::with_runner("podman", runner_race.clone());
+    let raced = runtime_race
+        .ensure_pod(&spec)
+        .expect("ensure_pod must recover from concurrent create race");
+    assert_eq!(raced, "grein-pod-strict-abc123");
+    assert_eq!(runner_race.calls().len(), 2);
 }
 
 #[test]
@@ -199,7 +227,7 @@ fn start_sidecar_passes_hardened_pod_flags_and_returns_container_id() {
                 "-v",
                 "/host/repo:/workspace:ro",
                 "-e",
-                "RUST_LOG=info",
+                "RUST_LOG",
                 "--pids-limit=64",
                 "ghcr.io/grein/sidecar:v1",
                 "sleep",
@@ -208,6 +236,7 @@ fn start_sidecar_passes_hardened_pod_flags_and_returns_container_id() {
             .into_iter()
             .map(str::to_string)
             .collect(),
+            env: vec![("RUST_LOG".to_string(), "info".to_string())],
         }]
     );
 }
@@ -263,7 +292,7 @@ fn build_stdio_command_supports_pod_and_standalone_and_validates_inputs() {
             "-v",
             "/repo:/workspace:rw",
             "-e",
-            "GREIN_PROFILE=sandboxed",
+            "GREIN_PROFILE",
             "ghcr.io/grein/mcp:latest",
             "mcp-server",
             "--stdio",
@@ -343,7 +372,7 @@ fn build_exec_command_handles_tty_and_non_tty_and_validates() {
             "-w",
             "/workspace",
             "-e",
-            "TERM=xterm-256color",
+            "TERM",
             "grein-agent-1",
             "bash",
             "-l",
@@ -515,6 +544,35 @@ fn system_runner_executes_command_detects_missing_and_enforces_timeout() {
         "timeout cleanup must not block on grandchild pipe FDs: {:?}",
         started.elapsed()
     );
+
+    let env_out = runner
+        .run_with_env(
+            "sh",
+            &[
+                "-c".to_string(),
+                "printf '%s|%s' \"$*\" \"$GREIN_TEST_SECRET\"".to_string(),
+                "sh".to_string(),
+                "-e".to_string(),
+                "GREIN_TEST_SECRET".to_string(),
+            ],
+            &[("GREIN_TEST_SECRET".to_string(), "top-secret-xyz".to_string())],
+        )
+        .expect("run_with_env succeeds");
+    assert_eq!(env_out.stdout, "-e GREIN_TEST_SECRET|top-secret-xyz");
+
+    let lc_default = runner
+        .run("sh", &["-c".to_string(), "printf '%s' \"$LC_ALL\"".to_string()])
+        .expect("run LC_ALL check");
+    assert_eq!(lc_default.stdout, "C");
+
+    let lc_override = runner
+        .run_with_env(
+            "sh",
+            &["-c".to_string(), "printf '%s' \"$LC_ALL\"".to_string()],
+            &[("LC_ALL".to_string(), "C.UTF-8".to_string())],
+        )
+        .expect("run_with_env LC_ALL override");
+    assert_eq!(lc_override.stdout, "C.UTF-8");
 }
 
 #[test]
@@ -554,6 +612,26 @@ fn build_run_args_rejects_escalation_flags_dangling_args_and_invalid_mounts() {
         vec!["-m".into()],
         vec!["evil-override-image".into()],
         vec!["--".into()],
+        vec!["--no-hostname".into(), "--privileged".into()],
+        vec!["--replace".into(), "--volume=/:/host".into()],
+        vec!["--pids-limit".into(), "--privileged".into()],
+        vec!["-m".into(), "--volume=/:/host".into()],
+        vec!["-e".into(), "--privileged".into()],
+        vec!["--memory=--privileged".into()],
+        vec!["-p".into(), "8080:80".into()],
+        vec!["-p8080:80".into()],
+        vec!["-P".into()],
+        vec!["-tP".into()],
+        vec!["--publish=8080:80".into()],
+        vec!["--publish-all".into()],
+        vec!["--group-add=wheel".into()],
+        vec!["--uidmap=0:1000:1".into()],
+        vec!["--gidmap=0:1000:1".into()],
+        vec!["--rootfs=/tmp/root".into()],
+        vec!["--secret=my_secret".into()],
+        vec!["--hooks-dir=/tmp/hooks".into()],
+        vec!["--oci-runtime=/usr/bin/crun".into()],
+        vec!["--cgroups=disabled".into()],
     ];
 
     for extra_args in forbidden_cases {
@@ -669,6 +747,10 @@ fn command_failed_redacts_env_secrets() {
         extra_args: vec![
             "--env=INLINE_SECRET=top-secret-456".to_string(),
             "-eSHORT_SECRET=short-secret-789".to_string(),
+            "-te".to_string(),
+            "BUNDLED_SPACE_SECRET=bundled-space-secret-111".to_string(),
+            "-te=BUNDLED_EQ_SECRET=bundled-eq-secret-222".to_string(),
+            "-teBUNDLED_INLINE_SECRET=bundled-inline-secret-333".to_string(),
         ],
         ..Default::default()
     };
@@ -680,8 +762,15 @@ fn command_failed_redacts_env_secrets() {
     assert!(!command.contains("super-secret-token-123"), "leaked secret: {command}");
     assert!(!command.contains("top-secret-456"), "leaked secret: {command}");
     assert!(!command.contains("short-secret-789"), "leaked secret: {command}");
+    assert!(!command.contains("bundled-space-secret-111"), "leaked secret: {command}");
+    assert!(!command.contains("bundled-eq-secret-222"), "leaked secret: {command}");
+    assert!(!command.contains("bundled-inline-secret-333"), "leaked secret: {command}");
     assert!(!command.contains("value=with=equals"), "leaked secret: {command}");
-    assert!(command.contains("-e API_SECRET=[REDACTED]"), "missing redacted form: {command}");
+    assert!(command.contains("-e API_SECRET"), "missing env key flag: {command}");
+    assert!(!command.contains("API_SECRET="), "secret assignment must not be in argv: {command}");
     assert!(command.contains("--env=INLINE_SECRET=[REDACTED]"), "missing redacted form: {command}");
     assert!(command.contains("-eSHORT_SECRET=[REDACTED]"), "missing redacted form: {command}");
+    assert!(command.contains("-te BUNDLED_SPACE_SECRET=[REDACTED]"), "missing bundled -te form: {command}");
+    assert!(command.contains("-te=BUNDLED_EQ_SECRET=[REDACTED]"), "missing bundled -te= form: {command}");
+    assert!(command.contains("-teBUNDLED_INLINE_SECRET=[REDACTED]"), "missing bundled inline -te form: {command}");
 }

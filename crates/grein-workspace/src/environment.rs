@@ -61,7 +61,16 @@ impl EnvironmentDetector {
 
     pub fn detect<P: AsRef<Path>>(&self, path: P) -> GitEnvironmentStatus {
         let path = path.as_ref();
-        let git_repo_detected = path.ancestors().any(|p| p.join(".git").exists());
+        let resolved = if path.is_relative() {
+            std::fs::canonicalize(path).unwrap_or_else(|_| {
+                std::env::current_dir()
+                    .map(|cwd| cwd.join(path))
+                    .unwrap_or_else(|_| path.to_path_buf())
+            })
+        } else {
+            path.to_path_buf()
+        };
+        let git_repo_detected = resolved.ancestors().any(|p| p.join(".git").exists());
         let git_binary_present = self.git_binary_available;
 
         let environment = if git_repo_detected && git_binary_present {

@@ -265,6 +265,7 @@ pub struct ChainedClipboardDriver {
     clipboard_readers: Vec<Arc<dyn ClipboardReaderBackend>>,
     primary_readers: Vec<Arc<dyn ClipboardReaderBackend>>,
     image_readers: Vec<Arc<dyn ClipboardImageReaderBackend>>,
+    native_copy_lock: Arc<Mutex<()>>,
 }
 
 impl ChainedClipboardDriver {
@@ -278,6 +279,7 @@ impl ChainedClipboardDriver {
             clipboard_readers,
             primary_readers,
             image_readers: Vec::new(),
+            native_copy_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -432,6 +434,7 @@ impl ClipboardPort for ChainedClipboardDriver {
     }
 
     fn copy_native_only(&self, text: &str) -> Result<String, String> {
+        let _guard = self.native_copy_lock.lock().ok();
         let mut errors = Vec::new();
         for writer in self.writers.iter().filter(|w| !w.is_fallback()) {
             match writer.write(text) {

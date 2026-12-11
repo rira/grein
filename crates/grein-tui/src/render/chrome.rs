@@ -4,7 +4,7 @@ use crate::keymap::{BindableAction, KeyChord};
 use crate::search::{SearchDirection, TranscriptSearchState};
 use crate::status::now_epoch_ms;
 use crate::theme::ThemePalette;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -339,9 +339,9 @@ pub(super) fn render_status_bar_with_theme(
     subagent_count: usize,
     search: &TranscriptSearchState,
     theme: &ThemePalette,
-) {
+) -> Option<Position> {
     if area.height == 0 || area.width == 0 {
-        return;
+        return None;
     }
 
     let bar_bg = theme.status_bar_bg;
@@ -512,6 +512,7 @@ pub(super) fn render_status_bar_with_theme(
         min_right_reserve = min_right_reserve.max(display_width("mouse:off") + 2);
     }
 
+    let mut search_cursor_pos = None;
     if search.is_visible() {
         let prefix = match search.direction {
             SearchDirection::Forward => '/',
@@ -529,6 +530,11 @@ pub(super) fn render_status_bar_with_theme(
         } else {
             theme.warning
         };
+        let query_end_col = left_len + display_width(&query_part);
+        if search.editing && !state.has_active_modal() && area.width > 1 {
+            let cursor_x = area.x + query_end_col.min(width.saturating_sub(1)) as u16;
+            search_cursor_pos = Some(Position::new(cursor_x, area.y));
+        }
         spans.push(Span::styled(
             query_part.clone(),
             Style::default()
@@ -709,4 +715,5 @@ pub(super) fn render_status_bar_with_theme(
 
     let widget = Paragraph::new(Line::from(spans)).style(Style::default().bg(bar_bg));
     f.render_widget(widget, area);
+    search_cursor_pos
 }

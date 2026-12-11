@@ -5,7 +5,10 @@ use crate::theme::ThemePalette;
 
 use super::inline::parse_inline_spans_with_ranges;
 use super::table_meta::{InlineCodeRange, TableCellMeta, TableRowMeta};
-use super::wrap::{spans_display_width, wrap_spans_to_width_with_ranges, WrappableLine};
+use super::wrap::{
+    next_grapheme_len, spans_display_width, str_display_width, wrap_spans_to_width_with_ranges,
+    WrappableLine,
+};
 use super::{
     is_horizontal_rule, parse_opening_fence, strip_blockquote_prefix, strip_heading_prefix,
 };
@@ -26,44 +29,122 @@ pub(super) struct TableData {
     rows: Vec<Vec<String>>,
 }
 
+fn find_closing_backtick_run(bytes: &[u8], start: usize, run_len: usize) -> Option<usize> {
+    let mut i = start;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let run_start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            if i - run_start == run_len {
+                return Some(i);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
 fn contains_unescaped_pipe(line: &str) -> bool {
-    let mut chars = line.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' && chars.peek() == Some(&'|') {
-            chars.next();
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut code_end: Option<usize> = None;
+    while i < bytes.len() {
+        if let Some(end) = code_end {
+            if i >= end {
+                code_end = None;
+            } else {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'|' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'|' {
+            i += 2;
             continue;
         }
-        if ch == '|' {
+        if bytes[i] == b'`' {
+            let run_start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            let run_len = i - run_start;
+            if let Some(close_end) = find_closing_backtick_run(bytes, i, run_len) {
+                code_end = Some(close_end);
+            }
+            continue;
+        }
+        if bytes[i] == b'|' {
             return true;
         }
+        i += 1;
     }
     false
 }
 
 fn split_table_row(line: &str) -> Vec<String> {
     let trimmed = line.trim();
+    let bytes = trimmed.as_bytes();
     let mut cells = Vec::new();
     let mut cur = String::new();
-    let mut chars = trimmed.chars().peekable();
-    let mut idx = 0usize;
+    let mut i = 0usize;
     let mut ended_with_unescaped_pipe = false;
+    let mut code_end: Option<usize> = None;
 
-    while let Some(ch) = chars.next() {
-        if ch == '\\' && chars.peek() == Some(&'|') {
-            chars.next();
+    while i < bytes.len() {
+        if let Some(end) = code_end {
+            if i >= end {
+                code_end = None;
+            } else if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'|' {
+                cur.push('|');
+                i += 2;
+                ended_with_unescaped_pipe = false;
+                continue;
+            } else {
+                let Some(ch) = trimmed[i..].chars().next() else {
+                    break;
+                };
+                cur.push(ch);
+                i += ch.len_utf8();
+                ended_with_unescaped_pipe = false;
+                continue;
+            }
+        }
+        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'|' {
             cur.push('|');
+            i += 2;
             ended_with_unescaped_pipe = false;
-        } else if ch == '|' {
-            if idx > 0 {
+        } else if bytes[i] == b'`' {
+            let run_start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                cur.push('`');
+                i += 1;
+            }
+            let run_len = i - run_start;
+            if let Some(close_end) = find_closing_backtick_run(bytes, i, run_len) {
+                code_end = Some(close_end);
+            }
+            ended_with_unescaped_pipe = false;
+        } else if bytes[i] == b'|' {
+            if i > 0 {
                 cells.push(cur.trim().replace('\t', " "));
             }
             cur.clear();
             ended_with_unescaped_pipe = true;
+            i += 1;
         } else {
+            let Some(ch) = trimmed[i..].chars().next() else {
+                break;
+            };
             cur.push(ch);
             ended_with_unescaped_pipe = false;
+            i += ch.len_utf8();
         }
-        idx += 1;
     }
 
     if !ended_with_unescaped_pipe || !cur.is_empty() {
@@ -359,7 +440,43 @@ fn build_border_line(
         }
     }
     s.push(right);
-    WrappableLine::plain(Line::from(Span::styled(s, style)))
+    let mut w = WrappableLine::plain(Line::from(Span::styled(s, style)));
+    w.no_wrap = true;
+    w
+}
+
+fn clamp_cell_spans_to_width(spans: &[Span<'static>], col_w: usize) -> Vec<Span<'static>> {
+    if spans_display_width(spans) <= col_w {
+        return spans.to_vec();
+    }
+    let mut out: Vec<Span<'static>> = Vec::new();
+    let mut used = 0usize;
+    for sp in spans {
+        let mut buf = String::new();
+        let mut rest = sp.content.as_ref();
+        while !rest.is_empty() {
+            let g_len = next_grapheme_len(rest);
+            let grapheme = &rest[..g_len];
+            let gw = str_display_width(grapheme);
+            if used + gw <= col_w {
+                buf.push_str(grapheme);
+                used += gw;
+                rest = &rest[g_len..];
+            } else {
+                if used < col_w {
+                    buf.push('…');
+                }
+                if !buf.is_empty() {
+                    out.push(Span::styled(buf, sp.style));
+                }
+                return out;
+            }
+        }
+        if !buf.is_empty() {
+            out.push(Span::styled(buf, sp.style));
+        }
+    }
+    out
 }
 
 fn build_table_content_line(
@@ -378,9 +495,10 @@ fn build_table_content_line(
 
     for (c, &col_w) in col_widths.iter().enumerate() {
         let (cell_lines, cell_joined, cell_ranges_all) = &wrapped_row[c];
-        let cell_spans = cell_lines.get(subline).map(Vec::as_slice).unwrap_or(&[]);
+        let raw_cell_spans = cell_lines.get(subline).map(Vec::as_slice).unwrap_or(&[]);
+        let cell_spans = clamp_cell_spans_to_width(raw_cell_spans, col_w);
         let joined_by_space = cell_joined.get(subline).copied().unwrap_or(false);
-        let cell_w = spans_display_width(cell_spans);
+        let cell_w = spans_display_width(&cell_spans);
         let pad_total = col_w.saturating_sub(cell_w);
         let (pad_left, pad_right) = match alignments[c] {
             Alignment::Left => (0, pad_total),
@@ -396,11 +514,13 @@ fn build_table_content_line(
         if let Some(cell_ranges) = cell_ranges_all.get(subline) {
             let cell_ns = ((c as u32) + 1) << 16;
             for r in cell_ranges {
-                row_inline_ranges.push(InlineCodeRange {
-                    id: cell_ns | (r.id & 0xffff),
-                    col_start: r.col_start + content_start,
-                    col_end: r.col_end + content_start,
-                });
+                if r.col_start < cell_w {
+                    row_inline_ranges.push(InlineCodeRange {
+                        id: cell_ns | (r.id & 0xffff),
+                        col_start: r.col_start + content_start,
+                        col_end: r.col_end.min(cell_w.saturating_sub(1)) + content_start,
+                    });
+                }
             }
         }
         let total_cell_w = left_pad_w + cell_w + right_pad_w;
@@ -415,16 +535,35 @@ fn build_table_content_line(
         });
 
         spans.push(Span::styled(" ".repeat(left_pad_w), cell_pad_style));
-        spans.extend(cell_spans.iter().cloned());
+        spans.extend(cell_spans);
         spans.push(Span::styled(" ".repeat(right_pad_w), cell_pad_style));
         spans.push(Span::styled("│", border_style));
     }
 
     let mut w = WrappableLine::plain(Line::from(spans));
+    w.no_wrap = true;
     w.table_row = Some(TableRowMeta {
         is_continuation: subline > 0,
         cells,
     });
     w.inline_code_ranges = row_inline_ranges;
     w
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_cell_spans_steps_by_grapheme_without_splitting_zwj() {
+        let zwj = "a\u{1f469}\u{200d}\u{1f52c}z";
+        let spans = vec![Span::raw(zwj)];
+        let clamped_w3 = clamp_cell_spans_to_width(&spans, 3);
+        let text_w3: String = clamped_w3.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text_w3, "a\u{1f469}\u{200d}\u{1f52c}");
+
+        let clamped_w2 = clamp_cell_spans_to_width(&spans, 2);
+        let text_w2: String = clamped_w2.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text_w2, "a…");
+    }
 }

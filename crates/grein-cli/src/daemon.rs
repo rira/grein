@@ -8,6 +8,60 @@ use tokio::net::UnixListener;
 
 use crate::engine::{dispatch_json_rpc, GreinEngine, InProcessEngine};
 
+pub(crate) const MAX_NDJSON_FRAME_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const SPAWN_LOCK_PPID_ENV: &str = "GREIN_DAEMON_LOCK_PPID";
+
+pub(crate) async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    out: &mut String,
+    max_bytes: usize,
+) -> std::io::Result<usize> {
+    out.clear();
+    let mut raw = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            break;
+        }
+        if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
+            let take_len = nl_pos + 1;
+            if raw.len() + take_len > max_bytes {
+                reader.consume(take_len);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("NDJSON frame exceeds maximum size of {max_bytes} bytes"),
+                ));
+            }
+            raw.extend_from_slice(&available[..take_len]);
+            reader.consume(take_len);
+            break;
+        }
+        if raw.len() + available.len() > max_bytes {
+            let avail_len = available.len();
+            reader.consume(avail_len);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("NDJSON frame exceeds maximum size of {max_bytes} bytes"),
+            ));
+        }
+        raw.extend_from_slice(available);
+        let avail_len = available.len();
+        reader.consume(avail_len);
+    }
+    if raw.is_empty() {
+        return Ok(0);
+    }
+    let s = String::from_utf8(raw).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("invalid UTF-8 in NDJSON frame: {e}"),
+        )
+    })?;
+    let len = s.len();
+    *out = s;
+    Ok(len)
+}
+
 #[cfg(unix)]
 pub(crate) fn current_euid() -> u32 {
     crate::daemon_ctl::current_euid()
@@ -36,135 +90,69 @@ pub(crate) fn ensure_secure_socket_parent(socket_path: &Path) -> std::io::Result
         return Ok(());
     }
 
-    match std::fs::symlink_metadata(parent) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                #[cfg(unix)]
-                if let Ok(target_meta) = std::fs::metadata(parent) {
-                    if target_meta.is_dir() && is_shared_sticky_temp_dir(parent, &target_meta) {
-                        return Ok(());
-                    }
-                }
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    format!("refusing symlink runtime directory {}", parent.display()),
-                ));
-            }
-            if !meta.is_dir() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    format!("runtime path {} is not a directory", parent.display()),
-                ));
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::{MetadataExt, PermissionsExt};
-                if is_shared_sticky_temp_dir(parent, &meta) {
+    #[cfg(unix)]
+    if let Ok(meta) = std::fs::symlink_metadata(parent) {
+        if meta.file_type().is_symlink() {
+            if let Ok(target_meta) = std::fs::metadata(parent) {
+                if target_meta.is_dir() && is_shared_sticky_temp_dir(parent, &target_meta) {
                     return Ok(());
                 }
-                let expected_uid = current_euid();
-                if meta.uid() != expected_uid {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!(
-                            "runtime directory {} is owned by uid {}, expected {}",
-                            parent.display(),
-                            meta.uid(),
-                            expected_uid
-                        ),
-                    ));
-                }
-                if (meta.permissions().mode() & 0o077) != 0 {
-                    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
-                }
             }
-            Ok(())
+        } else if meta.is_dir() && is_shared_sticky_temp_dir(parent, &meta) {
+            return Ok(());
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            let mut builder = std::fs::DirBuilder::new();
-            builder.recursive(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            builder.create(parent)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::{MetadataExt, PermissionsExt};
-                let meta = std::fs::symlink_metadata(parent)?;
-                if meta.file_type().is_symlink() || !meta.is_dir() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!("refusing unsafe runtime directory {}", parent.display()),
-                    ));
-                }
-                let expected_uid = current_euid();
-                if meta.uid() != expected_uid {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!(
-                            "runtime directory {} is owned by uid {}, expected {}",
-                            parent.display(),
-                            meta.uid(),
-                            expected_uid
-                        ),
-                    ));
-                }
-                if (meta.permissions().mode() & 0o077) != 0 {
-                    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
-                }
-            }
-            Ok(())
-        }
-        Err(err) => Err(err),
     }
+
+    grein_core::paths::ensure_private_dir(parent)
 }
 
 fn write_pid_file(pid_path: &Path, pid: u32) -> std::io::Result<()> {
-    match std::fs::symlink_metadata(pid_path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    format!("refusing symlink pid path {}", pid_path.display()),
-                ));
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                let expected_uid = current_euid();
-                if meta.uid() != expected_uid {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!(
-                            "pid file {} is owned by uid {}, expected {}",
-                            pid_path.display(),
-                            meta.uid(),
-                            expected_uid
-                        ),
-                    ));
-                }
-            }
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(err),
-    }
-
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
+        opts.custom_flags(libc::O_NOFOLLOW);
     }
-    let mut file = opts.open(pid_path)?;
-    writeln!(file, "{pid}")?;
+    let mut file = match opts.open(pid_path) {
+        Ok(f) => f,
+        #[cfg(unix)]
+        Err(err) if err.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("refusing symlink pid path {}", pid_path.display()),
+            ));
+        }
+        Err(err) => return Err(err),
+    };
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(pid_path, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("pid path {} is not a regular file", pid_path.display()),
+            ));
+        }
+        let expected_uid = current_euid();
+        if meta.uid() != expected_uid {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "pid file {} is owned by uid {}, expected {}",
+                    pid_path.display(),
+                    meta.uid(),
+                    expected_uid
+                ),
+            ));
+        }
+        if (meta.permissions().mode() & 0o077) != 0 {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
     }
+    writeln!(file, "{pid}")?;
     Ok(())
 }
 
@@ -371,26 +359,85 @@ pub async fn run_daemon_with_engine(
     .await
 }
 
+fn is_spawned_under_parent_lock() -> bool {
+    #[cfg(unix)]
+    {
+        let raw = std::env::var(SPAWN_LOCK_PPID_ENV).ok();
+        std::env::remove_var(SPAWN_LOCK_PPID_ENV);
+        if let Some(ppid_str) = raw {
+            if let Ok(expected_ppid) = ppid_str.trim().parse::<u32>() {
+                return expected_ppid == std::os::unix::process::parent_id();
+            }
+        }
+    }
+    false
+}
+
+fn bind_socket_with_private_permissions(socket_path: &Path) -> std::io::Result<UnixListener> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let parent = socket_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let staging_dir = tempfile::Builder::new().prefix(".gs").tempdir_in(parent)?;
+        std::fs::set_permissions(staging_dir.path(), std::fs::Permissions::from_mode(0o700))?;
+        let staged_sock = staging_dir.path().join("s");
+        if staged_sock.as_os_str().len() < 100 {
+            let listener = UnixListener::bind(&staged_sock)?;
+            std::fs::set_permissions(&staged_sock, std::fs::Permissions::from_mode(0o600))?;
+            std::fs::rename(&staged_sock, socket_path)?;
+            return Ok(listener);
+        }
+        let listener = UnixListener::bind(socket_path)?;
+        std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(listener)
+    }
+    #[cfg(not(unix))]
+    {
+        UnixListener::bind(socket_path)
+    }
+}
+
+fn socket_file_identity(socket_path: &Path) -> Option<(u64, u64)> {
+    let meta = std::fs::symlink_metadata(socket_path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        Some((0, 0))
+    }
+}
+
 async fn run_daemon_accept_loop<S>(
     socket_path: &Path,
     engine: Arc<dyn GreinEngine>,
     shutdown_signal: S,
-    bound: &mut bool,
+    bound_identity: &mut Option<(u64, u64)>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
 where
     S: std::future::Future<Output = ()>,
 {
+    let _spawn_lock = if is_spawned_under_parent_lock() {
+        None
+    } else {
+        Some(crate::daemon_spawn::acquire_spawn_lock_for_direct_start(
+            socket_path,
+        )?)
+    };
+
     prepare_daemon_socket(socket_path)?;
 
-    let listener = UnixListener::bind(socket_path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    *bound = true;
+    let listener = bind_socket_with_private_permissions(socket_path)?;
+    *bound_identity = socket_file_identity(socket_path);
     let pid_path = pid_path_for_socket(socket_path);
     write_pid_file(&pid_path, std::process::id())?;
+    drop(_spawn_lock);
     tokio::pin!(shutdown_signal);
     let mut conn_tasks = tokio::task::JoinSet::new();
 
@@ -403,8 +450,25 @@ where
                         let engine = Arc::clone(&engine);
                         conn_tasks.spawn(async move {
                             let (reader, mut writer) = stream.into_split();
-                            let mut lines = BufReader::new(reader).lines();
-                            while let Ok(Some(line)) = lines.next_line().await {
+                            let mut buf_reader = BufReader::new(reader);
+                            let mut line = String::new();
+                            loop {
+                                match read_bounded_line(&mut buf_reader, &mut line, MAX_NDJSON_FRAME_BYTES).await {
+                                    Ok(0) => break,
+                                    Ok(_) => {}
+                                    Err(err) => {
+                                        if err.kind() == std::io::ErrorKind::InvalidData {
+                                            let resp = json!({
+                                                "jsonrpc": "2.0",
+                                                "id": Value::Null,
+                                                "error": {"code": -32600, "message": err.to_string()}
+                                            });
+                                            let _ = writer.write_all(format!("{resp}\n").as_bytes()).await;
+                                            let _ = writer.flush().await;
+                                        }
+                                        break;
+                                    }
+                                }
                                 let trimmed = line.trim();
                                 if trimmed.is_empty() {
                                     continue;
@@ -513,14 +577,17 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    let mut bound = false;
-    let res = run_daemon_accept_loop(&socket_path, engine, shutdown_signal, &mut bound).await;
+    let mut bound_identity = None;
+    let res =
+        run_daemon_accept_loop(&socket_path, engine, shutdown_signal, &mut bound_identity).await;
 
-    if bound && std::fs::symlink_metadata(&socket_path).is_ok() {
-        let _ = std::fs::remove_file(&socket_path);
+    if let Some(expected_id) = bound_identity {
+        if socket_file_identity(&socket_path) == Some(expected_id) {
+            let _ = std::fs::remove_file(&socket_path);
+        }
     }
     on_shutdown().await;
-    if bound {
+    if bound_identity.is_some() {
         let pid_path = pid_path_for_socket(&socket_path);
         if crate::daemon_ctl::read_pid_file(&pid_path) == Some(std::process::id()) {
             let _ = std::fs::remove_file(&pid_path);

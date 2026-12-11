@@ -19,25 +19,124 @@ pub fn render_profile_toml(cfg: &ProfileConfig) -> Result<String> {
         .map_err(|err| CoreError::SyncError(format!("failed to serialize profile TOML: {err}")))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TomlMultiline {
+    Basic,
+    Literal,
+}
+
+fn advance_toml_multiline_line(line: &str, state: &mut Option<TomlMultiline>) {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match state {
+            Some(TomlMultiline::Basic) => {
+                if bytes[i] == b'\\' {
+                    let next = i + 1;
+                    i = match line.get(next..).and_then(|s| s.chars().next()) {
+                        Some(ch) => next + ch.len_utf8(),
+                        None => bytes.len(),
+                    };
+                    continue;
+                }
+                if bytes[i..].starts_with(b"\"\"\"") {
+                    i += 3;
+                    while i < bytes.len() && bytes[i] == b'"' {
+                        i += 1;
+                    }
+                    *state = None;
+                    continue;
+                }
+                i += 1;
+            }
+            Some(TomlMultiline::Literal) => {
+                if bytes[i..].starts_with(b"'''") {
+                    i += 3;
+                    while i < bytes.len() && bytes[i] == b'\'' {
+                        i += 1;
+                    }
+                    *state = None;
+                    continue;
+                }
+                i += 1;
+            }
+            None => match bytes[i] {
+                b'#' => break,
+                b'"' if bytes[i..].starts_with(b"\"\"\"") => {
+                    *state = Some(TomlMultiline::Basic);
+                    i += 3;
+                }
+                b'\'' if bytes[i..].starts_with(b"'''") => {
+                    *state = Some(TomlMultiline::Literal);
+                    i += 3;
+                }
+                b'"' => {
+                    i += 1;
+                    while i < bytes.len() {
+                        if bytes[i] == b'\\' {
+                            let next = i + 1;
+                            i = match line.get(next..).and_then(|s| s.chars().next()) {
+                                Some(ch) => next + ch.len_utf8(),
+                                None => bytes.len(),
+                            };
+                        } else if bytes[i] == b'"' {
+                            i += 1;
+                            break;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+                b'\'' => {
+                    i += 1;
+                    while i < bytes.len() && bytes[i] != b'\'' {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            },
+        }
+    }
+}
+
+fn split_top_and_tables(base: &str) -> (&str, &str) {
+    let mut state: Option<TomlMultiline> = None;
+    let mut offset = 0usize;
+    for chunk in base.split_inclusive('\n') {
+        let line = chunk.trim_end_matches(['\r', '\n']);
+        if state.is_none() && line.trim_start().starts_with('[') {
+            return (&base[..offset], &base[offset..]);
+        }
+        advance_toml_multiline_line(line, &mut state);
+        offset += chunk.len();
+    }
+    (base, "")
+}
+
 /// Renders a profile as TOML together with commented reference sections showing all
 /// available configuration options (MCP transports, Podman encapsulation, policy globs,
 /// and env overrides) so new and default profiles serve as self-documenting templates.
 pub fn render_profile_template_toml(cfg: &ProfileConfig) -> Result<String> {
     let base = render_profile_toml(cfg)?;
-    let (top_raw, tables_raw) = match base.find("\n[") {
-        Some(idx) => (&base[..idx], &base[idx + 1..]),
-        None => (base.as_str(), ""),
-    };
+    let (top_raw, tables_raw) = split_top_and_tables(&base);
 
-    let top_lines: Vec<&str> = top_raw
-        .lines()
-        .filter(|line| {
-            let trimmed = line.trim();
-            !(cfg.mcp_servers.is_empty() && trimmed == "mcp_servers = []")
-                && !(cfg.env_from_host.is_empty() && trimmed == "env_from_host = []")
-                && !(cfg.env_remove.is_empty() && trimmed == "env_remove = []")
-        })
-        .collect();
+    let mut top_state: Option<TomlMultiline> = None;
+    let mut top_lines: Vec<&str> = Vec::new();
+    for line in top_raw.lines() {
+        let outside_multiline = top_state.is_none();
+        let trimmed = line.trim();
+        let skip = outside_multiline
+            && ((cfg.mcp_servers.is_empty() && trimmed == "mcp_servers = []")
+                || (cfg.env_from_host.is_empty() && trimmed == "env_from_host = []")
+                || (cfg.env_remove.is_empty() && trimmed == "env_remove = []"));
+        advance_toml_multiline_line(line, &mut top_state);
+        if !skip {
+            top_lines.push(line);
+        }
+    }
 
     let mut top_ref = String::from(
         "# ── Reference template (uncomment and customize as needed) ───────────────────\n",
@@ -57,19 +156,26 @@ pub fn render_profile_template_toml(cfg: &ProfileConfig) -> Result<String> {
 
     let mut filtered_tables = String::new();
     let mut skip_empty_section = false;
+    let mut table_state: Option<TomlMultiline> = None;
     for line in tables_raw.lines() {
+        let outside_multiline = table_state.is_none();
         let trimmed = line.trim();
-        if trimmed == "[policy]" && cfg.policy == Default::default() {
-            skip_empty_section = true;
-            continue;
+        if outside_multiline {
+            if trimmed == "[policy]" && cfg.policy == Default::default() {
+                skip_empty_section = true;
+                advance_toml_multiline_line(line, &mut table_state);
+                continue;
+            }
+            if trimmed == "[env]" && cfg.env.is_empty() {
+                skip_empty_section = true;
+                advance_toml_multiline_line(line, &mut table_state);
+                continue;
+            }
+            if trimmed.starts_with('[') {
+                skip_empty_section = false;
+            }
         }
-        if trimmed == "[env]" && cfg.env.is_empty() {
-            skip_empty_section = true;
-            continue;
-        }
-        if trimmed.starts_with('[') {
-            skip_empty_section = false;
-        }
+        advance_toml_multiline_line(line, &mut table_state);
         if !skip_empty_section {
             filtered_tables.push_str(line);
             filtered_tables.push('\n');
@@ -224,10 +330,11 @@ fn render_container_args(
     Some(args)
 }
 
-pub fn render_mcp_servers_json(
+fn render_mcp_servers_json_inner(
     servers: &[McpServerConfig],
     host_env: &BTreeMap<String, String>,
-) -> String {
+    reject_invalid_container: bool,
+) -> Result<String> {
     let mut entries: BTreeMap<String, Value> = BTreeMap::new();
 
     for server in servers {
@@ -277,6 +384,12 @@ pub fn render_mcp_servers_json(
             }
             McpTransport::Container => {
                 let Some(args) = render_container_args(server, &resolved_env) else {
+                    if reject_invalid_container {
+                        return Err(CoreError::SyncError(format!(
+                            "invalid container MCP server configuration '{}'",
+                            server.name
+                        )));
+                    }
                     tracing::warn!(
                         server = %server.name,
                         "skipping invalid container MCP server configuration"
@@ -305,5 +418,19 @@ pub fn render_mcp_servers_json(
     let mut root = Map::new();
     root.insert("mcpServers".to_string(), Value::Object(servers_map));
 
-    serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_else(|_| "{}".to_string())
+    Ok(serde_json::to_string_pretty(&Value::Object(root))?)
+}
+
+pub fn try_render_mcp_servers_json(
+    servers: &[McpServerConfig],
+    host_env: &BTreeMap<String, String>,
+) -> Result<String> {
+    render_mcp_servers_json_inner(servers, host_env, true)
+}
+
+pub fn render_mcp_servers_json(
+    servers: &[McpServerConfig],
+    host_env: &BTreeMap<String, String>,
+) -> String {
+    render_mcp_servers_json_inner(servers, host_env, false).unwrap_or_else(|_| "{}".to_string())
 }

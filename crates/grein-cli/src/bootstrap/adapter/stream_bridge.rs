@@ -19,7 +19,17 @@ pub(super) fn spawn_event_bridge(
     tokio::spawn(async move {
         let mut saw_disconnected = false;
         let mut receiver_closed = false;
-        while let Some(ev) = engine_rx.recv().await {
+        loop {
+            let ev_opt = tokio::select! {
+                _ = tx.closed() => {
+                    receiver_closed = true;
+                    break;
+                }
+                ev_opt = engine_rx.recv() => ev_opt,
+            };
+            let Some(ev) = ev_opt else {
+                break;
+            };
             match &ev {
                 TuiEngineEvent::DaemonDisconnected { .. } => {
                     saw_disconnected = true;
@@ -291,5 +301,26 @@ impl<E: GreinEngine> EngineClientPort<E> {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn stream_bridge_exits_promptly_when_receiver_drops() {
+        let (engine_tx, engine_rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let dedup = Arc::new(TurnErrorDedup::default());
+
+        spawn_event_bridge(engine_rx, tx, dedup);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(rx);
+
+        tokio::time::timeout(Duration::from_millis(200), engine_tx.closed())
+            .await
+            .expect("stream_bridge must close engine_rx promptly when TUI rx drops");
     }
 }

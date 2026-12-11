@@ -26,6 +26,16 @@ pub enum ContainerError {
 
 pub trait ContainerCommandRunner: Send + Sync {
     fn run(&self, program: &str, args: &[String]) -> Result<ContainerCommandOutput, ContainerError>;
+
+    fn run_with_env(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(String, String)],
+    ) -> Result<ContainerCommandOutput, ContainerError> {
+        let _ = env;
+        self.run(program, args)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

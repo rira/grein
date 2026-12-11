@@ -12,10 +12,16 @@ pub(super) fn spawn_copy_to_clipboard(
     text: String,
     osc52_copied: bool,
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+    prev_done: Option<tokio::sync::oneshot::Receiver<()>>,
+    done_tx: tokio::sync::oneshot::Sender<()>,
 ) -> tokio::task::JoinHandle<()> {
     let char_count = text.chars().count();
     tokio::spawn(async move {
+        if let Some(prev) = prev_done {
+            let _ = prev.await;
+        }
         let result = tokio::task::spawn_blocking(move || clipboard.copy_native_only(&text)).await;
+        let _ = done_tx.send(());
         match result {
             Ok(Ok(backend)) => {
                 let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
@@ -86,6 +92,8 @@ pub(super) fn spawn_paste_clipboard(
     clipboard: Arc<dyn ClipboardPort>,
     prefer_image: bool,
     primary: bool,
+    token: u64,
+    target: crate::app::PasteTarget,
     local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -100,6 +108,8 @@ pub(super) fn spawn_paste_clipboard(
         .await;
         let event = match res {
             Ok((image, text, err)) => RunnerLocalEvent::ClipboardPasted {
+                token,
+                target: Some(target),
                 prefer_image,
                 primary,
                 image,
@@ -107,6 +117,8 @@ pub(super) fn spawn_paste_clipboard(
                 err,
             },
             Err(join_err) => RunnerLocalEvent::ClipboardPasted {
+                token,
+                target: Some(target),
                 prefer_image,
                 primary,
                 image: None,

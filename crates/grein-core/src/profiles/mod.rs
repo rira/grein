@@ -9,7 +9,7 @@ use crate::error::{CoreError, Result};
 
 pub use codec::{
     parse_profile_json, parse_profile_toml, render_mcp_servers_json, render_profile_json,
-    render_profile_template_toml, render_profile_toml,
+    render_profile_template_toml, render_profile_toml, try_render_mcp_servers_json,
 };
 
 pub const DEFAULT_PROFILE_NAME: &str = "default";

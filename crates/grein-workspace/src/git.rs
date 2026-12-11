@@ -23,7 +23,16 @@ impl GitRepository {
     }
 
     pub fn discover(path: impl AsRef<Path>) -> Result<Self, GitError> {
-        let mut current = path.as_ref().to_path_buf();
+        let path_ref = path.as_ref();
+        let mut current = if path_ref.is_relative() {
+            std::fs::canonicalize(path_ref).unwrap_or_else(|_| {
+                std::env::current_dir()
+                    .map(|cwd| cwd.join(path_ref))
+                    .unwrap_or_else(|_| path_ref.to_path_buf())
+            })
+        } else {
+            path_ref.to_path_buf()
+        };
         loop {
             if current.join(".git").exists() {
                 return Ok(Self { root: current });
@@ -91,6 +100,17 @@ pub(crate) fn run_command_with_timeout(
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+pub(crate) fn build_git_readonly_command(path: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(path)
+        .args(args)
+        .env("LC_ALL", "C")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    cmd
+}
+
 pub(crate) fn run_git_readonly_with_timeout(
     path: &Path,
     args: &[&str],
@@ -103,12 +123,7 @@ pub(crate) fn run_git_readonly_with_timeout(
         )));
     }
 
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(path)
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0");
+    let cmd = build_git_readonly_command(path, args);
     run_command_with_timeout(cmd, timeout)
 }
 
@@ -464,5 +479,17 @@ mod tests {
             run_git_readonly_with_timeout(&missing, &["status"], Duration::from_millis(50)),
             Err(GitError::CommandFailed(_))
         ));
+    }
+
+    #[test]
+    fn git_readonly_enforces_lc_all_c() {
+        let dir = TempDir::new().expect("tempdir");
+        let cmd = super::build_git_readonly_command(dir.path(), &["status"]);
+        let lc_all = cmd
+            .get_envs()
+            .find(|(k, _)| *k == std::ffi::OsStr::new("LC_ALL"))
+            .and_then(|(_, v)| v)
+            .and_then(|v| v.to_str());
+        assert_eq!(lc_all, Some("C"));
     }
 }

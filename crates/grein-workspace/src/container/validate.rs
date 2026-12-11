@@ -2,28 +2,7 @@ use std::collections::HashSet;
 
 use super::port::{ContainerError, ContainerMount};
 
-const FORBIDDEN_EXTRA_FLAGS: &[&str] = &[
-    "--privileged",
-    "--cap-add",
-    "--pid",
-    "--ipc",
-    "--uts",
-    "--userns",
-    "--cgroupns",
-    "--net",
-    "--network",
-    "--security-opt",
-    "--device",
-    "--volume",
-    "--volumes-from",
-    "--mount",
-    "--entrypoint",
-    "--user",
-    "--pod",
-    "--env-file",
-];
-
-const SAFE_BOOLEAN_EXTRA_FLAGS: &[&str] = &[
+const ALLOWED_LONG_BOOL_FLAGS: &[&str] = &[
     "--init",
     "--read-only",
     "--read-only-tmpfs",
@@ -32,15 +11,44 @@ const SAFE_BOOLEAN_EXTRA_FLAGS: &[&str] = &[
     "--oom-kill-disable",
     "--sig-proxy",
     "--quiet",
-    "-q",
     "--tty",
-    "-t",
     "--interactive",
-    "-i",
     "--detach",
-    "-d",
     "--rm",
 ];
+
+const ALLOWED_LONG_VALUE_FLAGS: &[&str] = &[
+    "--pids-limit",
+    "--memory",
+    "--memory-reservation",
+    "--memory-swap",
+    "--memory-swappiness",
+    "--cpus",
+    "--cpu-shares",
+    "--cpu-period",
+    "--cpu-quota",
+    "--cpuset-cpus",
+    "--cpuset-mems",
+    "--blkio-weight",
+    "--ulimit",
+    "--shm-size",
+    "--tmpfs",
+    "--hostname",
+    "--stop-signal",
+    "--stop-timeout",
+    "--restart",
+    "--log-driver",
+    "--log-opt",
+    "--label",
+    "--env",
+    "--cap-drop",
+    "--dns",
+    "--dns-opt",
+    "--dns-search",
+];
+
+const ALLOWED_SHORT_BOOL_FLAGS: &[char] = &['t', 'i', 'd', 'q'];
+const ALLOWED_SHORT_VALUE_FLAGS: &[char] = &['m', 'e', 'l'];
 
 fn sanitize_slug_part(raw: &str, max_len: usize, fallback: &str) -> String {
     let mut out = String::with_capacity(raw.len().min(max_len));
@@ -214,16 +222,30 @@ pub(super) fn validate_mounts(mounts: &[ContainerMount]) -> Result<(), Container
     Ok(())
 }
 
+fn validate_extra_value(val: &str, context: &str) -> Result<(), ContainerError> {
+    if val.is_empty() {
+        return Err(ContainerError::InvalidSpec(format!(
+            "empty value for podman flag `{context}` in extra_args"
+        )));
+    }
+    if val.starts_with('-') {
+        return Err(ContainerError::InvalidSpec(format!(
+            "value `{val}` for podman flag `{context}` must not start with `-`"
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn validate_extra_args(extra_args: &[String]) -> Result<(), ContainerError> {
-    let mut expecting_value = false;
+    let mut expecting_value_for: Option<&str> = None;
     for arg in extra_args {
         if arg.contains(['\0', '\n', '\r']) {
             return Err(ContainerError::InvalidSpec(
                 "extra_args contains control characters".to_string(),
             ));
         }
-        if expecting_value {
-            expecting_value = false;
+        if let Some(flag_name) = expecting_value_for.take() {
+            validate_extra_value(arg, flag_name)?;
             continue;
         }
         if !arg.starts_with('-') || arg == "-" || arg == "--" {
@@ -232,37 +254,62 @@ pub(super) fn validate_extra_args(extra_args: &[String]) -> Result<(), Container
             )));
         }
         if arg.starts_with("--") {
-            let flag_name = arg.split('=').next().unwrap_or(arg);
-            if FORBIDDEN_EXTRA_FLAGS.contains(&flag_name) {
-                return Err(ContainerError::InvalidSpec(format!(
-                    "forbidden podman flag `{flag_name}` in extra_args"
-                )));
-            }
-            if !arg.contains('=') && !SAFE_BOOLEAN_EXTRA_FLAGS.contains(&flag_name) {
-                expecting_value = true;
-            }
-            continue;
-        }
-        let short = &arg[1..];
-        let before_eq = short.split('=').next().unwrap_or(short);
-        let has_eq = short.contains('=');
-        let mut chars = before_eq.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if matches!(ch, 'v' | 'u') {
-                return Err(ContainerError::InvalidSpec(format!(
-                    "forbidden podman flag `-{ch}` in extra_args"
-                )));
-            }
-            if matches!(ch, 't' | 'i' | 'd' | 'q' | 'P') {
+            let (flag_name, inline_val) = match arg.split_once('=') {
+                Some((name, val)) => (name, Some(val)),
+                None => (arg.as_str(), None),
+            };
+            if ALLOWED_LONG_BOOL_FLAGS.contains(&flag_name) {
+                if inline_val.is_some() {
+                    return Err(ContainerError::InvalidSpec(format!(
+                        "boolean podman flag `{flag_name}` does not take a value"
+                    )));
+                }
                 continue;
             }
-            if chars.peek().is_none() && !has_eq {
-                expecting_value = true;
+            if ALLOWED_LONG_VALUE_FLAGS.contains(&flag_name) {
+                if let Some(val) = inline_val {
+                    validate_extra_value(val, flag_name)?;
+                } else {
+                    expecting_value_for = Some(flag_name);
+                }
+                continue;
             }
-            break;
+            return Err(ContainerError::InvalidSpec(format!(
+                "disallowed podman flag `{flag_name}` in extra_args"
+            )));
+        }
+        let short = &arg[1..];
+        let mut idx = 0;
+        while idx < short.len() {
+            let rest = &short[idx..];
+            let Some(ch) = rest.chars().next() else {
+                break;
+            };
+            if ALLOWED_SHORT_BOOL_FLAGS.contains(&ch) {
+                idx += ch.len_utf8();
+                continue;
+            }
+            if ALLOWED_SHORT_VALUE_FLAGS.contains(&ch) {
+                let after = &rest[ch.len_utf8()..];
+                if after.is_empty() {
+                    expecting_value_for = Some(match ch {
+                        'm' => "-m",
+                        'e' => "-e",
+                        'l' => "-l",
+                        _ => "-?",
+                    });
+                } else {
+                    let val = after.strip_prefix('=').unwrap_or(after);
+                    validate_extra_value(val, &format!("-{ch}"))?;
+                }
+                break;
+            }
+            return Err(ContainerError::InvalidSpec(format!(
+                "disallowed podman flag `-{ch}` in extra_args"
+            )));
         }
     }
-    if expecting_value {
+    if expecting_value_for.is_some() {
         return Err(ContainerError::InvalidSpec(
             "dangling value-taking flag at end of extra_args".to_string(),
         ));
@@ -277,6 +324,36 @@ fn redact_env_kv(token: &str) -> String {
     }
 }
 
+fn format_bundled_short_env_arg(arg: &str) -> Option<(String, bool)> {
+    let short = arg.strip_prefix('-')?;
+    if short.is_empty() || short.starts_with('-') {
+        return None;
+    }
+    let mut offset = 0usize;
+    while offset < short.len() {
+        let rest = &short[offset..];
+        let ch = rest.chars().next()?;
+        if ALLOWED_SHORT_BOOL_FLAGS.contains(&ch) {
+            offset += ch.len_utf8();
+            continue;
+        }
+        if ch == 'e' {
+            let prefix_end = 1 + offset + ch.len_utf8();
+            let prefix = &arg[..prefix_end];
+            let after_e = &arg[prefix_end..];
+            if after_e.is_empty() {
+                return Some((arg.to_string(), true));
+            }
+            if let Some(after_eq) = after_e.strip_prefix('=') {
+                return Some((format!("{prefix}={}", redact_env_kv(after_eq)), false));
+            }
+            return Some((format!("{prefix}{}", redact_env_kv(after_e)), false));
+        }
+        return None;
+    }
+    None
+}
+
 pub(super) fn format_redacted_command(program: &str, args: &[String]) -> String {
     let mut redacted = Vec::with_capacity(args.len());
     let mut redact_next_env = false;
@@ -289,14 +366,9 @@ pub(super) fn format_redacted_command(program: &str, args: &[String]) -> String 
             redacted.push(arg.clone());
         } else if let Some(rest) = arg.strip_prefix("--env=") {
             redacted.push(format!("--env={}", redact_env_kv(rest)));
-        } else if let Some(rest) = arg.strip_prefix("-e") {
-            if rest.is_empty() {
-                redacted.push(arg.clone());
-            } else if let Some(after_eq) = rest.strip_prefix('=') {
-                redacted.push(format!("-e={}", redact_env_kv(after_eq)));
-            } else {
-                redacted.push(format!("-e{}", redact_env_kv(rest)));
-            }
+        } else if let Some((formatted, next_env)) = format_bundled_short_env_arg(arg) {
+            redact_next_env = next_env;
+            redacted.push(formatted);
         } else {
             redacted.push(arg.clone());
         }

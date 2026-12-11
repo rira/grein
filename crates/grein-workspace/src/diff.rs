@@ -42,19 +42,23 @@ fn collect_all_relative_files(
     let active_excludes: Vec<PathBuf> = if exclude_paths.is_empty() {
         Vec::new()
     } else {
-        exclude_paths
-            .iter()
-            .filter(|ex| {
-                let ex_canon = fs::canonicalize(ex).unwrap_or_else(|_| (*ex).clone());
-                !(dir == ex.as_path()
-                    || dir.starts_with(ex)
-                    || dir_canon == **ex
-                    || dir_canon.starts_with(ex)
-                    || dir_canon == ex_canon
-                    || dir_canon.starts_with(&ex_canon))
-            })
-            .cloned()
-            .collect()
+        let mut expanded = Vec::with_capacity(exclude_paths.len() * 2);
+        for ex in exclude_paths {
+            let ex_canon = fs::canonicalize(ex).unwrap_or_else(|_| ex.clone());
+            let covers_dir = dir == ex.as_path()
+                || dir.starts_with(ex)
+                || dir_canon == *ex
+                || dir_canon.starts_with(ex)
+                || dir_canon == ex_canon
+                || dir_canon.starts_with(&ex_canon);
+            if !covers_dir {
+                expanded.push(ex.clone());
+                if ex_canon != *ex {
+                    expanded.push(ex_canon);
+                }
+            }
+        }
+        expanded
     };
 
     let walker = walkdir::WalkDir::new(&dir_canon)
@@ -190,29 +194,55 @@ pub fn compute_directory_diff_with_differ(
 
     let mut diff_output = String::new();
     for rel_path in all_files {
+        let in_primary = primary_files.contains(&rel_path);
+        let in_shadow = shadow_files.contains(&rel_path);
         let p_path = primary.join(&rel_path);
         let s_path = shadow.join(&rel_path);
-        if primary_files.contains(&rel_path)
-            && shadow_files.contains(&rel_path)
-            && files_equal(&p_path, &s_path)?
-        {
-            continue;
-        }
 
-        let p_len = regular_file_len(&p_path)?.unwrap_or(0);
-        let s_len = regular_file_len(&s_path)?.unwrap_or(0);
+        let p_len = if in_primary {
+            regular_file_len(&p_path)?
+        } else {
+            None
+        };
+        let s_len = if in_shadow {
+            regular_file_len(&s_path)?
+        } else {
+            None
+        };
         let rel_str = rel_path.to_string_lossy();
-        if p_len > MAX_DIFF_FILE_BYTES as u64 || s_len > MAX_DIFF_FILE_BYTES as u64 {
+        if p_len.is_some_and(|l| l > MAX_DIFF_FILE_BYTES as u64)
+            || s_len.is_some_and(|l| l > MAX_DIFF_FILE_BYTES as u64)
+        {
+            if in_primary && in_shadow && p_len == s_len && files_equal(&p_path, &s_path)? {
+                continue;
+            }
             diff_output.push_str(&format!(
                 "--- a/{rel_str}\n+++ b/{rel_str}\n@@ -0,0 +0,0 @@\n... (diff omitted: file exceeds {MAX_DIFF_FILE_BYTES} byte limit)\n"
             ));
             continue;
         }
 
-        let p_bytes = read_or_empty(&p_path)?;
-        let s_bytes = read_or_empty(&s_path)?;
+        let p_bytes = if in_primary {
+            read_or_empty(&p_path)?
+        } else {
+            Vec::new()
+        };
+        let s_bytes = if in_shadow {
+            read_or_empty(&s_path)?
+        } else {
+            Vec::new()
+        };
 
-        if p_bytes == s_bytes {
+        if in_primary && in_shadow && p_bytes == s_bytes {
+            continue;
+        }
+
+        if (!in_primary || !in_shadow) && p_bytes.is_empty() && s_bytes.is_empty() {
+            if !in_primary {
+                diff_output.push_str(&format!("--- /dev/null\n+++ b/{rel_str}\n"));
+            } else {
+                diff_output.push_str(&format!("--- a/{rel_str}\n+++ /dev/null\n"));
+            }
             continue;
         }
 

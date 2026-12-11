@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 use crate::error::{CoreError, Result};
 use crate::paths::{non_empty_trimmed, resolve_config_base_from_env};
@@ -13,7 +13,7 @@ use crate::paths::{non_empty_trimmed, resolve_config_base_from_env};
 use super::helpers::{
     is_readonly_or_cantopen, normalize_keymap_profile_lossy, normalize_tool_approval_policy_lossy,
     read_prefs_from_path, read_prefs_immutable, upsert_preference, validate_keymap_profile,
-    validate_tool_approval_policy, wal_sidecar_path,
+    validate_tool_approval_policy,
 };
 use super::policy::{
     validate_theme_color_override, PreferencePolicyRegistry, BANG_INTERACTIVE_SHELL_KEY,
@@ -47,12 +47,13 @@ pub fn default_prefs_db_path() -> Option<PathBuf> {
 #[derive(Debug)]
 pub struct UserPrefsStore {
     conn: Mutex<rusqlite::Connection>,
+    read_only: bool,
 }
 
 impl UserPrefsStore {
-    fn init_connection(conn: Connection, enable_wal: bool) -> Result<Self> {
+    fn init_connection(conn: Connection, enable_wal: bool, read_only: bool) -> Result<Self> {
         if enable_wal {
-            conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
+            conn.execute_batch("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;")?;
         } else {
             conn.execute_batch("PRAGMA busy_timeout=5000;")?;
         }
@@ -72,7 +73,21 @@ impl UserPrefsStore {
         )?;
         Ok(Self {
             conn: Mutex::new(conn),
+            read_only,
         })
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    pub(in crate::prefs) fn ensure_writable(&self) -> Result<()> {
+        if self.read_only {
+            return Err(CoreError::SyncError(
+                "cannot mutate read-only preferences snapshot".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     pub(in crate::prefs) fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
@@ -93,7 +108,7 @@ impl UserPrefsStore {
             }
         }
         let conn = Connection::open(path)?;
-        Self::init_connection(conn, true)
+        Self::init_connection(conn, true, false)
     }
 
     pub fn open_default() -> Result<Option<Self>> {
@@ -105,36 +120,48 @@ impl UserPrefsStore {
 
     pub fn in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
-        Self::init_connection(conn, false)
+        Self::init_connection(conn, false, false)
+    }
+
+    fn in_memory_read_only() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        Self::init_connection(conn, false, true)
     }
 
     pub fn open_read_only_snapshot(path: &Path) -> Result<Self> {
+        Self::open_snapshot_with_mode(path, true)
+    }
+
+    pub fn open_writable_in_memory_snapshot(path: &Path) -> Result<Self> {
+        Self::open_snapshot_with_mode(path, false)
+    }
+
+    fn open_snapshot_with_mode(path: &Path, read_only: bool) -> Result<Self> {
         if !path.exists() {
-            return Self::in_memory();
+            return if read_only {
+                Self::in_memory_read_only()
+            } else {
+                Self::in_memory()
+            };
         }
 
         let ro_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let has_nonempty_wal = wal_sidecar_path(path)
-            .metadata()
-            .map(|m| m.len() > 0)
-            .unwrap_or(false);
-
-        let (entries, profiles) = if !has_nonempty_wal {
-            read_prefs_immutable(path, ro_flags)?
-        } else {
-            match read_prefs_from_path(path, ro_flags) {
-                Ok(entries) => entries,
-                Err(err) if is_readonly_or_cantopen(&err) => {
-                    read_prefs_immutable(path, ro_flags)?
-                }
-                Err(err) => return Err(err.into()),
-            }
+        let (entries, profiles) = match read_prefs_from_path(path, ro_flags) {
+            Ok(rows) => rows,
+            Err(err) if is_readonly_or_cantopen(&err) => read_prefs_immutable(path, ro_flags)?,
+            Err(err) => return Err(err.into()),
         };
 
-        let snapshot = Self::in_memory()?;
+        let mut snapshot = if read_only {
+            Self::in_memory_read_only()?
+        } else {
+            Self::in_memory()?
+        };
         if !entries.is_empty() || !profiles.is_empty() {
-            let mut mem_conn = snapshot.lock()?;
-            let tx = mem_conn.transaction()?;
+            let mem_conn = snapshot.conn.get_mut().map_err(|_| {
+                CoreError::SyncError("preferences connection mutex poisoned".to_string())
+            })?;
+            let tx = mem_conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             for (namespace, key, value) in entries {
                 upsert_preference(&tx, &namespace, &key, &value)?;
             }
@@ -170,12 +197,17 @@ impl UserPrefsStore {
     }
 
     pub fn set(&self, namespace: &str, key: &str, value: &str) -> Result<()> {
+        self.ensure_writable()?;
         let (namespace, key) = PreferencePolicyRegistry::validate_namespace_and_key(namespace, key)?;
-        let conn = self.lock()?;
-        PreferencePolicyRegistry::apply_write(&conn, namespace, key, value)
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        PreferencePolicyRegistry::apply_write(&tx, namespace, key, value)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn delete(&self, namespace: &str, key: &str) -> Result<bool> {
+        self.ensure_writable()?;
         let conn = self.lock()?;
         let affected = conn.execute(
             "DELETE FROM preferences WHERE namespace = ?1 AND key = ?2",
@@ -200,6 +232,7 @@ impl UserPrefsStore {
     }
 
     fn clear_namespace(&self, namespace: &str) -> Result<usize> {
+        self.ensure_writable()?;
         let conn = self.lock()?;
         let affected = conn.execute(
             "DELETE FROM preferences WHERE namespace = ?1",
@@ -273,8 +306,9 @@ impl UserPrefsStore {
     }
 
     pub fn set_chrome_visibility(&self, prefs: &ChromeVisibilityPrefs) -> Result<()> {
+        self.ensure_writable()?;
         let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for (key, value) in prefs.to_entries() {
             upsert_preference(&tx, CHROME_NAMESPACE, &key, &value)?;
         }

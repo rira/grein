@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.5] - 2026-12-11
+
+### Security
+- **ACP Policy Gate & Container Isolation Hardening (`grein-acp`, `grein-workspace`):**
+  - Closed unquoted escaped-quote pipe-splitting bypass (`PipeQuoteState::step_is_unquoted`), `env -S` split-string payload skip, brace/negation/redirection & shell-wrapper (`command`, `exec`, `nohup`, `nice`, `time`, `timeout`, `stdbuf`, `eval`, `-c`) bypasses in `deny_commands`, unsafe `git log --output/--ext-diff/--textconv` auto-allow, and flagged-subcommand (`git -C ...`) approval key collapse.
+  - Replaced Podman `extra_args` denylist with a strict flag/arity allowlist rejecting `-`-prefixed values and escalation flags, moved container env secrets out of CLI `argv`, and avoided false fail-closed denies on apostrophes in non-command prose tool titles.
+- **Daemon, Runtime Directories & Terminal Setup Safety (`grein-core`, `grein-cli`):**
+  - Eliminated `/tmp` symlink TOCTOU races with `O_NOFOLLOW | O_DIRECTORY` + `fstat`/`fchmod` in `ensure_private_dir`, uid-tagged Unix runtime fallback directories, `O_NOFOLLOW` PID/lock opens, private `0o700` staging for Unix socket binding, spawn lock acquisition on direct start, process-identity checks before `SIGTERM` in `stop_daemon`, and socket `(dev, ino)` verification before unlink.
+  - Prevented WezTerm `--apply` Lua syntax corruption on table/builder/commented `return` configs, backed up live `cfprefsd` bytes instead of stale disk plists in Apple Terminal `--apply`, preserved post-apply user edits on surgical `--revert` + symlink targets on atomic writes, and prevented Podman rollback from deleting live sibling pods while passing `/workspace` as containerized ACP session cwd.
+
+### Fixed
+- **Storage, Worktree, Shadow Copy & PTY Lifecycle (`grein-core`, `grein-workspace`, `grein-cli`):**
+  - Fixed infinite recursive CTE loop on cyclic `parent_thread_id` rows (`UNION`), SQLite `busy_timeout = 5000` ordering before `WAL`, `IMMEDIATE` write transactions, missing schema indexes, O(N) migration sort, strict read-only snapshots paired with writable in-memory sandbox clones, and removed fallback out of `--sandbox` prefs.
+  - Fixed orphaned grandchild cleanup on `InteractivePtySession::drop`, scrollback reset before write success, macOS `lsof` global lock stall, `AutoPruneClean` deleting unmerged branches, `git worktree add -B` branch clobbering, `merge_to_primary` misclassifying non-conflict errors, atomic shadow copy staging + `NotFound`-only primary deletion + Linux `FICLONE` CoW copies, `LC_ALL=C` git output parsing, bounded socket/pipe reads, lock-free bounded `SubagentWatcher`, idle event-forwarder/PTY shutdown leaks, and turn/DAG listener synchronization races.
+- **ACP Protocol, TUI Stability & Markdown (`grein-acp`, `grein-tui`):**
+  - Added JSON-RPC `-32601` replies to unknown server-initiated requests, fixed `load_session` replay races & `StdioProcessRunner` task/child cleanup, replaced vacuous `read_lossy_line` test duplicate, and tightened TOML policy validation.
+  - Eliminated 100% CPU busy-spin on stdin EOF/`POLLHUP`, added target/generation gating on async clipboard pastes, synced active thread/focus on split pin/unpin, cleared stale modals/permissions/theme previews on reconnect & `ThreadDeleted`, restored full terminal disable sequences without short-circuiting, handled standalone `Alt+[`, fixed tight Markdown list/sentinel/table pipe/`usize` scroll/search-cache/status-cursor bugs, and switched width/wrapping to Unicode display widths & grapheme clusters.
+
+### Changed
+- **Cross-Crate Structural Refactoring:** Segregated outbound storage/preference/engine/driver traits, extracted unified subprocess & VT100 tracker helpers, decomposed `App` sub-stores + `ModalHost` + render layout outputs, split `EngineRuntime` into per-port services + `TurnPhase` listener state machine, eliminated `engine` -> `bootstrap` dependency inversion, and closed `arch_rules_test` gaps.
+
 ## [0.13.4] - 2026-12-10
 
 ### Changed

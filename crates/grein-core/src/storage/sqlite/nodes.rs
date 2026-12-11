@@ -1,7 +1,7 @@
 use std::borrow::Borrow;
 use std::collections::HashSet;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use uuid::Uuid;
 
 use crate::blackboard::{BlackboardEntry, BlackboardEntryKind};
@@ -169,7 +169,7 @@ impl SqliteStorage {
 
     pub fn insert_node(&self, node: &ConversationNode) -> Result<()> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         insert_node_with_conn(&tx, node)?;
         tx.commit()?;
         Ok(())

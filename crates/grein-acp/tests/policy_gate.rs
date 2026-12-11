@@ -49,7 +49,7 @@ fn test_approves_allowlisted_command_prefixes() {
 #[test]
 fn test_emits_interactive_permission_decisions_for_unlisted_tools() {
     let policy = SecurityPolicy::default();
-    let mut gate = PolicyGate::new(policy);
+    let gate = PolicyGate::new(policy);
 
     let thread_id = ThreadId::from("branch-dag-1");
     let session_id = SessionId::from("session-alpha");
@@ -249,7 +249,7 @@ fn test_worktree_auto_allow_writes_requires_isolated_worktree() {
 
 #[test]
 fn test_allow_once_is_single_use() {
-    let mut gate = PolicyGate::new(SecurityPolicy::default());
+    let gate = PolicyGate::new(SecurityPolicy::default());
     let thread_id = ThreadId::from("branch-once");
     let session_id = SessionId::from("session-once");
     let request = ToolInvocationRequest::new("write_file", serde_json::json!({"Path": "b.rs"}));
@@ -584,7 +584,7 @@ fn test_allow_all_preset_allows_non_denied_and_respects_deny_commands() {
 
 #[test]
 fn test_scoped_always_thread_and_session_key_granularity() {
-    let mut gate = PolicyGate::new(SecurityPolicy::ask_all());
+    let gate = PolicyGate::new(SecurityPolicy::ask_all());
     let s1 = SessionId::new("s1");
     let t1 = ThreadId::new("t1");
     let t2 = ThreadId::new("t2");

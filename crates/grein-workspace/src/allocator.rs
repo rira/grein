@@ -96,7 +96,7 @@ impl WorktreeAllocator {
         let branch_name = format!("worktree-{tid}");
 
         Ok(WorktreeSession {
-            repo: self.repo.clone(),
+            repo: GitRepository::new(primary_root),
             worktree_dir,
             branch_name,
             mode: WorktreeMode::SharedRead,
@@ -183,6 +183,29 @@ pub struct WorktreeSession {
 
 pub type Session = WorktreeSession;
 
+fn git_stderr_or_status(output: &ProcessOutput, label: &str) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if stderr.is_empty() {
+        format!("{label} failed with status {}", output.status)
+    } else {
+        stderr
+    }
+}
+
+fn suffixed_worktree_dir(base_dir: &Path, attempt: usize) -> PathBuf {
+    if attempt <= 1 {
+        return base_dir.to_path_buf();
+    }
+    let name = base_dir
+        .file_name()
+        .map(|n| format!("{}-{attempt}", n.to_string_lossy()))
+        .unwrap_or_else(|| format!("worktree-{attempt}"));
+    match base_dir.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(name),
+        _ => PathBuf::from(name),
+    }
+}
+
 impl WorktreeSession {
     pub fn mode(&self) -> WorktreeMode {
         self.mode
@@ -207,6 +230,7 @@ impl WorktreeSession {
         let mut cmd = Command::new("git");
         cmd.current_dir(dir)
             .args(args)
+            .env("LC_ALL", "C")
             .env("GIT_TERMINAL_PROMPT", "0");
         process_runner::run_command(cmd, &ProcessRunOptions::default()).map_err(|err| match err {
             ProcessError::Spawn(io_err)
@@ -220,8 +244,10 @@ impl WorktreeSession {
         let add_output = Self::git_output(dir, &["add", "-A"])?;
 
         if !add_output.status.success() {
-            let stderr = String::from_utf8_lossy(&add_output.stderr).to_string();
-            return Err(WorkspaceError::GitError(stderr));
+            return Err(WorkspaceError::GitError(git_stderr_or_status(
+                &add_output,
+                "git add",
+            )));
         }
 
         Ok(())
@@ -233,18 +259,30 @@ impl WorktreeSession {
             .to_str()
             .ok_or(WorkspaceError::InvalidPath)?;
 
-        let _ = Self::git_output(
+        let wt_out = Self::git_output(
             self.repo.root(),
             &["worktree", "remove", "--force", "--", worktree_path_str],
-        );
+        )?;
+        if !wt_out.status.success() {
+            return Err(WorkspaceError::GitError(git_stderr_or_status(
+                &wt_out,
+                "git worktree remove",
+            )));
+        }
 
-        let _ = Self::git_output(
+        let br_out = Self::git_output(
             self.repo.root(),
             &["branch", "-D", "--", self.branch_name.as_str()],
-        );
+        )?;
+        if !br_out.status.success() {
+            return Err(WorkspaceError::GitError(git_stderr_or_status(
+                &br_out,
+                "git branch -D",
+            )));
+        }
 
         if fs::symlink_metadata(&self.worktree_dir).is_ok() {
-            let _ = fs::remove_dir_all(&self.worktree_dir);
+            fs::remove_dir_all(&self.worktree_dir)?;
         }
         Ok(())
     }
@@ -258,31 +296,56 @@ impl WorktreeSession {
             fs::create_dir_all(parent)?;
         }
 
-        let worktree_path_str = self
-            .worktree_dir
-            .to_str()
-            .ok_or(WorkspaceError::InvalidPath)?;
+        for attempt in 1..=MAX_AUTO_NAMED_ATTEMPTS {
+            let candidate_branch = if attempt == 1 {
+                self.branch_name.clone()
+            } else {
+                format!("{}-{attempt}", self.branch_name)
+            };
+            let candidate_dir = suffixed_worktree_dir(&self.worktree_dir, attempt);
 
-        let output = Self::git_output(
-            self.repo.root(),
-            &[
-                "worktree",
-                "add",
-                "-B",
-                self.branch_name.as_str(),
-                "--",
-                worktree_path_str,
-                "HEAD",
-            ],
-        )?;
+            if candidate_dir.exists() || branch_ref_exists(self.repo.root(), &candidate_branch) {
+                continue;
+            }
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+            let candidate_path_str = candidate_dir
+                .to_str()
+                .ok_or(WorkspaceError::InvalidPath)?;
+
+            let output = Self::git_output(
+                self.repo.root(),
+                &[
+                    "worktree",
+                    "add",
+                    "-b",
+                    candidate_branch.as_str(),
+                    "--",
+                    candidate_path_str,
+                    "HEAD",
+                ],
+            )?;
+
+            if output.status.success() {
+                self.branch_name = candidate_branch;
+                self.worktree_dir = candidate_dir;
+                self.mode = WorktreeMode::IsolatedWorktree;
+                return Ok(());
+            }
+
+            let stderr = git_stderr_or_status(&output, "git worktree add");
+            let lower = stderr.to_ascii_lowercase();
+            if lower.contains("already exists")
+                || lower.contains("already registered")
+                || lower.contains("is already used by worktree")
+            {
+                continue;
+            }
             return Err(WorkspaceError::GitError(stderr));
         }
 
-        self.mode = WorktreeMode::IsolatedWorktree;
-        Ok(())
+        Err(WorkspaceError::GitError(format!(
+            "exhausted {MAX_AUTO_NAMED_ATTEMPTS} worktree branch candidates"
+        )))
     }
 
     pub fn commit(&self, message: &str) -> Result<(), WorkspaceError> {
@@ -293,8 +356,10 @@ impl WorktreeSession {
         let commit_output = Self::git_output(dir, &["commit", "-m", message])?;
 
         if !commit_output.status.success() {
-            let stderr = String::from_utf8_lossy(&commit_output.stderr).to_string();
-            return Err(WorkspaceError::GitError(stderr));
+            return Err(WorkspaceError::GitError(git_stderr_or_status(
+                &commit_output,
+                "git commit",
+            )));
         }
 
         Ok(())
@@ -304,51 +369,85 @@ impl WorktreeSession {
         let output = Self::git_output(self.repo.root(), &["merge", "--", self.branch_name.as_str()])?;
 
         if output.status.success() {
-            Ok(MergeResult::Success)
-        } else {
-            let diff_output = Self::git_output(
-                self.repo.root(),
-                &["diff", "--name-only", "--diff-filter=U"],
-            )?;
-
-            let files_str = String::from_utf8_lossy(&diff_output.stdout);
-            let conflicting_files: Vec<String> = files_str
-                .lines()
-                .map(|line| line.trim().to_string())
-                .filter(|line| !line.is_empty())
-                .collect();
-
-            let _ = Self::git_output(self.repo.root(), &["merge", "--abort"]);
-
-            Ok(MergeResult::Conflict { conflicting_files })
+            return Ok(MergeResult::Success);
         }
+
+        let merge_head_exists = Self::git_output(
+            self.repo.root(),
+            &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+        )?
+        .status
+        .success();
+
+        let diff_output = Self::git_output(
+            self.repo.root(),
+            &["diff", "--name-only", "--diff-filter=U"],
+        )?;
+        let files_str = String::from_utf8_lossy(&diff_output.stdout);
+        let conflicting_files: Vec<String> = files_str
+            .lines()
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty())
+            .collect();
+
+        if merge_head_exists || !conflicting_files.is_empty() {
+            let abort_out = Self::git_output(self.repo.root(), &["merge", "--abort"])?;
+            if !abort_out.status.success() {
+                return Err(WorkspaceError::GitError(git_stderr_or_status(
+                    &abort_out,
+                    "git merge --abort",
+                )));
+            }
+            return Ok(MergeResult::Conflict { conflicting_files });
+        }
+
+        Err(WorkspaceError::GitError(git_stderr_or_status(
+            &output,
+            "git merge",
+        )))
     }
 
     pub fn close(&mut self, action: TeardownAction) -> Result<TeardownOutcome, WorkspaceError> {
         match action {
             TeardownAction::AutoPruneClean => {
                 if self.mode == WorktreeMode::IsolatedWorktree {
-                    let status_output = Self::git_output(&self.worktree_dir, &["status", "--porcelain"])?;
+                    let status_output =
+                        Self::git_output(&self.worktree_dir, &["status", "--porcelain"])?;
 
                     if !status_output.status.success() {
-                        let stderr = String::from_utf8_lossy(&status_output.stderr)
-                            .trim()
-                            .to_string();
-                        return Err(WorkspaceError::GitError(if stderr.is_empty() {
-                            format!("git status failed with status {}", status_output.status)
-                        } else {
-                            stderr
-                        }));
+                        return Err(WorkspaceError::GitError(git_stderr_or_status(
+                            &status_output,
+                            "git status",
+                        )));
                     }
 
                     let stdout = String::from_utf8_lossy(&status_output.stdout);
-                    if stdout.trim().is_empty() {
-                        self.remove_worktree_and_branch()?;
-                        self.mode = WorktreeMode::SharedRead;
-                        Ok(TeardownOutcome::Pruned)
-                    } else {
-                        Ok(TeardownOutcome::Kept)
+                    if !stdout.trim().is_empty() {
+                        return Ok(TeardownOutcome::Kept);
                     }
+
+                    let rev_range = format!("HEAD..refs/heads/{}", self.branch_name);
+                    let rev_output =
+                        Self::git_output(self.repo.root(), &["rev-list", "--count", &rev_range])?;
+                    if !rev_output.status.success() {
+                        return Err(WorkspaceError::GitError(git_stderr_or_status(
+                            &rev_output,
+                            "git rev-list",
+                        )));
+                    }
+                    let ahead_count: usize = String::from_utf8_lossy(&rev_output.stdout)
+                        .trim()
+                        .parse()
+                        .map_err(|err| {
+                            WorkspaceError::GitError(format!("invalid rev-list count: {err}"))
+                        })?;
+                    if ahead_count > 0 {
+                        return Ok(TeardownOutcome::Kept);
+                    }
+
+                    self.remove_worktree_and_branch()?;
+                    self.mode = WorktreeMode::SharedRead;
+                    Ok(TeardownOutcome::Pruned)
                 } else {
                     Ok(TeardownOutcome::Pruned)
                 }

@@ -596,3 +596,135 @@ fn test_shadow_create_replaces_dangling_symlink_and_writes_meta_atomically() {
         .collect();
     assert!(leftovers.is_empty(), "temp meta files should be cleaned up");
 }
+
+#[cfg(unix)]
+#[test]
+fn test_shadow_create_is_atomic_on_copy_error_leaving_no_partial_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir().expect("tempdir");
+    let primary = temp.path().join("primary");
+    let shadow_base = temp.path().join("shadow_base");
+    fs::create_dir_all(&primary).expect("mkdir primary");
+    fs::write(primary.join("ok.txt"), "ok\n").expect("write ok");
+    let secret = primary.join("unreadable.txt");
+    fs::write(&secret, "secret\n").expect("write secret");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+
+    let res = ShadowSnapshot::create_in_base(&primary, &shadow_base, "atomic-tid");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o644)).expect("restore perms");
+
+    // Note: if running as root in some containers, 000 might still be readable; guard accordingly.
+    if res.is_err() {
+        assert!(
+            !shadow_base.join("atomic-tid").exists(),
+            "failed shadow creation must not leave partial target directory"
+        );
+        let staging_leftovers: Vec<_> = fs::read_dir(&shadow_base)
+            .expect("read shadow_base")
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains("staging"))
+            .collect();
+        assert!(
+            staging_leftovers.is_empty(),
+            "staging dir must be cleaned up on failure: {staging_leftovers:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_merge_back_does_not_delete_primary_file_on_eacces_in_shadow() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir().expect("tempdir");
+    let primary = temp.path().join("primary");
+    let shadow_base = temp.path().join("shadow_base");
+    fs::create_dir_all(primary.join("nested")).expect("mkdir primary/nested");
+    let keep = primary.join("nested/keep.txt");
+    fs::write(&keep, "must survive\n").expect("write keep");
+
+    let shadow = ShadowSnapshot::create_in_base(&primary, &shadow_base, "eacces-tid")
+        .expect("create shadow");
+
+    // Empty shadow/nested and set mode 0o444 (read without search/execute):
+    // copy_directory_recursive read_dir succeeds, while symlink_metadata(shadow/nested/keep.txt) fails with EACCES.
+    let shadow_nested = shadow.shadow_path().join("nested");
+    fs::remove_file(shadow_nested.join("keep.txt")).expect("remove shadow file");
+    fs::set_permissions(&shadow_nested, fs::Permissions::from_mode(0o444)).expect("chmod 0444");
+
+    let merge_res = shadow.merge_back();
+    fs::set_permissions(&shadow_nested, fs::Permissions::from_mode(0o755)).expect("restore 0755");
+
+    assert!(
+        merge_res.is_err(),
+        "merge_back must propagate EACCES instead of deleting primary file"
+    );
+    assert!(
+        keep.exists(),
+        "primary file must NOT be deleted when shadow stat fails with EACCES"
+    );
+    assert_eq!(fs::read_to_string(&keep).expect("read keep"), "must survive\n");
+}
+
+#[test]
+fn test_empty_file_add_and_delete_align_between_count_dirty_files_and_diff() {
+    use grein_workspace::diff::count_dirty_files;
+    use grein_workspace::driver::ShadowCopyIsolator;
+    use grein_workspace::port::WorkspaceIsolationPort;
+
+    let temp = tempdir().expect("tempdir");
+    let primary = temp.path().join("primary");
+    let shadow_base = temp.path().join("shadow_base");
+    fs::create_dir_all(&primary).expect("mkdir primary");
+    fs::write(primary.join("empty_deleted.txt"), "").expect("write empty deleted");
+
+    let isolator = ShadowCopyIsolator::with_shadow_base(&shadow_base);
+    let shadow_dir = isolator
+        .open_thread_worktree(&primary, "empty-diff-tid", None)
+        .expect("open shadow");
+
+    fs::remove_file(shadow_dir.join("empty_deleted.txt")).expect("delete empty file");
+    fs::write(shadow_dir.join("empty_added.txt"), "").expect("add empty file");
+
+    let dirty = count_dirty_files(&primary, &shadow_dir, &[]).expect("count dirty");
+    assert_eq!(dirty, 2);
+
+    let diff = compute_directory_diff(&primary, &shadow_dir).expect("compute diff");
+    assert!(
+        diff.contains("empty_added.txt"),
+        "diff must include newly added empty file:\n{diff}"
+    );
+    assert!(
+        diff.contains("empty_deleted.txt"),
+        "diff must include deleted empty file:\n{diff}"
+    );
+
+    let rm_err = isolator
+        .remove_worktree(&primary, &shadow_dir, false, false)
+        .expect_err("non-force remove_worktree must refuse shadow with added/deleted empty files");
+    assert!(rm_err.to_string().contains("uncommitted changes"));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_shadow_copy_preserves_executable_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir().expect("tempdir");
+    let primary = temp.path().join("primary");
+    let shadow_base = temp.path().join("shadow_base");
+    fs::create_dir_all(&primary).expect("mkdir primary");
+    let script = primary.join("run.sh");
+    fs::write(&script, "#!/bin/sh\necho hi\n").expect("write script");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod 755");
+
+    let shadow = ShadowSnapshot::create_in_base(&primary, &shadow_base, "mode-tid")
+        .expect("create shadow");
+    let mode = fs::metadata(shadow.shadow_path().join("run.sh"))
+        .expect("meta")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o755);
+}

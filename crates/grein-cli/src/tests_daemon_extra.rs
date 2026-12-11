@@ -418,3 +418,86 @@ async fn test_daemon_subscribe_events_errors_before_sending_ack() {
         let _ = server.await;
     }
 }
+
+#[tokio::test]
+async fn daemon_shutdown_does_not_unlink_replaced_socket_with_different_inode() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let sock = temp.path().join("replace.sock");
+    let engine = Arc::new(crate::engine::InProcessEngine::in_memory().expect("engine"));
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let sock_clone = sock.clone();
+    let handle = tokio::spawn(async move {
+        run_daemon_with_engine_until(
+            sock_clone,
+            engine,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+            || async {},
+        )
+        .await
+    });
+
+    wait_for_socket_ready(&sock).await;
+    // Simulate another daemon replacing the socket file on disk with a new inode.
+    std::fs::remove_file(&sock).expect("remove original sock");
+    let replacement = std::os::unix::net::UnixListener::bind(&sock).expect("bind replacement sock");
+    use std::os::unix::fs::MetadataExt;
+    let replacement_ino = std::fs::symlink_metadata(&sock).unwrap().ino();
+
+    let _ = shutdown_tx.send(());
+    handle.await.expect("join").expect("clean daemon exit");
+
+    assert!(
+        sock.exists(),
+        "old daemon shutdown must NOT unlink replacement socket with different inode"
+    );
+    assert_eq!(std::fs::symlink_metadata(&sock).unwrap().ino(), replacement_ino);
+    drop(replacement);
+}
+
+#[tokio::test]
+async fn daemon_rejects_oversized_ndjson_request_line() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let sock = temp.path().join("oversized.sock");
+    let engine = Arc::new(crate::engine::InProcessEngine::in_memory().expect("engine"));
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let sock_clone = sock.clone();
+    let handle = tokio::spawn(async move {
+        run_daemon_with_engine_until(
+            sock_clone,
+            engine,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+            || async {},
+        )
+        .await
+    });
+
+    wait_for_socket_ready(&sock).await;
+    let mut stream = UnixStream::connect(&sock).await.expect("connect");
+    let oversized_len = crate::daemon::MAX_NDJSON_FRAME_BYTES + 1024;
+    let mut payload = Vec::with_capacity(oversized_len + 2);
+    payload.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session.ping\",\"params\":{\"pad\":\"");
+    payload.resize(oversized_len, b'a');
+    payload.extend_from_slice(b"\"}}\n");
+    let _ = stream.write_all(&payload).await;
+    let _ = stream.flush().await;
+
+    let mut reader = BufReader::new(stream);
+    let mut resp = String::new();
+    let n = timeout(Duration::from_secs(2), reader.read_line(&mut resp))
+        .await
+        .expect("daemon must respond or close promptly")
+        .unwrap_or(0);
+    if n > 0 {
+        let val: Value = serde_json::from_str(resp.trim()).expect("valid error json");
+        assert!(val.get("error").is_some(), "expected error response, got: {val}");
+    }
+
+    let _ = shutdown_tx.send(());
+    handle.await.expect("join").expect("clean exit");
+}

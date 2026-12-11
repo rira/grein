@@ -602,7 +602,8 @@ async fn test_list_agent_providers_and_bootstrap_registry_injection() {
         Arc::clone(&storage) as Arc<dyn SessionRepository>,
         &cfg,
         &frozen,
-    );
+    )
+    .expect("build_engine_dependencies");
     assert_eq!(deps.providers.len(), 3);
     let engine = InProcessEngine::with_dependencies(deps).expect("with_dependencies");
 

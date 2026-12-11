@@ -424,16 +424,16 @@ async fn test_engine_client_port_preferences_handle_unset_and_unwritable_home_sa
     assert_eq!(unset_prefs.profiles.len(), 1);
     port.save_theme_preference("nord")
         .await
-        .expect("save_theme_preference with None path");
+        .expect_err("save_theme_preference with None path must error");
     port.save_keybinding_preference("quit", "q")
         .await
-        .expect("save_keybinding_preference with None path");
+        .expect_err("save_keybinding_preference with None path must error");
     port.remove_keybinding_preference("quit")
         .await
-        .expect("remove_keybinding_preference with None path");
+        .expect_err("remove_keybinding_preference with None path must error");
     port.save_ui_preference("sidebar_width", "32")
         .await
-        .expect("save_ui_preference with None path");
+        .expect_err("save_ui_preference with None path must error");
 
     // Simulates Nix homeless-shelter read-only HOME when prefs.db does not exist.
     std::env::set_var("HOME", "/nonexistent/grein-homeless-shelter");
@@ -521,4 +521,17 @@ async fn test_tool_approval_policy_round_trip_persists_across_restart_and_sandbo
         disk_repo.tool_approval_policy().expect("disk unchanged"),
         "auto"
     );
+}
+
+#[test]
+fn lazy_prefs_repository_returns_core_error_on_write_when_path_is_none() {
+    use super::LazyPrefsRepository;
+    use grein_core::error::CoreError;
+    use grein_core::port::outbound::PreferenceRepository;
+
+    let repo = LazyPrefsRepository::for_path(None);
+    let err = repo
+        .set_theme("nord")
+        .expect_err("write without backing path must return CoreError");
+    assert!(matches!(err, CoreError::Storage(_)));
 }

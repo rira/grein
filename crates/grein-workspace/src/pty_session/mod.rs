@@ -16,7 +16,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(unix)]
@@ -30,8 +30,8 @@ use self::reader::{spawn_reader_thread, PtyReaderContext};
 use self::state::PtyState;
 
 // Work around upstream vt100-0.15.2 Grid::col_wrap unsigned underflow/panic on 1-row or 1-col screens.
-pub(super) const MIN_PTY_ROWS: u16 = 2;
-pub(super) const MIN_PTY_COLS: u16 = 2;
+pub(crate) const MIN_PTY_ROWS: u16 = 2;
+pub(crate) const MIN_PTY_COLS: u16 = 2;
 #[cfg(unix)]
 use self::unix::{
     build_pty_command, create_wake_pipe, lock_pty_spawn, open_pty_pair, reset_child_signals,
@@ -51,20 +51,18 @@ const DROP_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(unix)]
-fn reap_child_with_timeout(child: &Mutex<ChildProcess>, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    loop {
-        let done = {
-            let mut guard = child.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.reaped || guard.try_wait().is_some()
-        };
-        if done {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(DROP_POLL_INTERVAL);
+fn process_group_alive(pgid: libc::pid_t) -> bool {
+    if pgid <= 1 {
+        return false;
+    }
+    let rc = unsafe { libc::kill(-pgid, 0) };
+    rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(unix)]
+fn signal_process_group_only(pgid: libc::pid_t, sig: libc::c_int) {
+    if pgid > 1 {
+        let _ = unsafe { libc::kill(-pgid, sig) };
     }
 }
 
@@ -77,15 +75,14 @@ pub fn live_process_cwd(pid: u32) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let pid_str = pid.to_string();
-        let output = {
-            let _spawn_guard = lock_pty_spawn();
-            Command::new("lsof")
-                .args(["-a", "-d", "cwd", "-p", &pid_str, "-Fn"])
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()
-        }
-        .ok()?;
+        let mut cmd = Command::new("lsof");
+        cmd.args(["-a", "-d", "cwd", "-p", &pid_str, "-Fn"]);
+        let options = crate::process_runner::ProcessRunOptions {
+            timeout: Some(Duration::from_millis(500)),
+            isolate_process_group: true,
+            ..crate::process_runner::ProcessRunOptions::default()
+        };
+        let output = crate::process_runner::run_command(cmd, &options).ok()?;
         if !output.status.success() {
             return None;
         }
@@ -259,7 +256,17 @@ impl InteractivePtySession {
             Ok(handle) => handle,
             Err(err) => {
                 send_signal_to_process_group(pid_t, libc::SIGKILL);
-                let _ = reap_child_with_timeout(&child_proc, DROP_SIGKILL_GRACE);
+                let deadline = Instant::now() + DROP_SIGKILL_GRACE;
+                loop {
+                    let done = {
+                        let mut guard = child_proc.lock().unwrap_or_else(PoisonError::into_inner);
+                        guard.reaped || guard.try_wait().is_some()
+                    };
+                    if done || Instant::now() >= deadline {
+                        break;
+                    }
+                    thread::sleep(DROP_POLL_INTERVAL);
+                }
                 return Err(err);
             }
         };
@@ -290,6 +297,14 @@ impl InteractivePtySession {
     pub fn write_bytes(&self, bytes: &[u8]) -> io::Result<()> {
         #[cfg(unix)]
         {
+            write_all_to_fd(
+                self.master.as_raw_fd(),
+                &self.write_lock,
+                &self.shutdown,
+                &self.exited,
+                bytes,
+                WRITE_TIMEOUT,
+            )?;
             if !bytes.is_empty() {
                 let snapped = {
                     let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -304,14 +319,7 @@ impl InteractivePtySession {
                     (self.on_update)();
                 }
             }
-            write_all_to_fd(
-                self.master.as_raw_fd(),
-                &self.write_lock,
-                &self.shutdown,
-                &self.exited,
-                bytes,
-                WRITE_TIMEOUT,
-            )
+            Ok(())
         }
         #[cfg(not(unix))]
         {
@@ -330,50 +338,39 @@ impl InteractivePtySession {
             if bytes.is_empty() {
                 return Ok(0);
             }
-            if self.shutdown.load(Ordering::Acquire) {
-                return Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "pty session is shutting down",
-                ));
-            }
-            if self.exited.load(Ordering::Acquire) {
-                return Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "pty child has exited",
-                ));
-            }
-            let snapped = match self.state.try_lock() {
-                Ok(mut guard) => {
-                    if guard.scrollback_offset > 0 {
-                        guard.scrollback_offset = 0;
-                        true
-                    } else {
-                        false
-                    }
-                }
-                Err(std::sync::TryLockError::WouldBlock) => {
-                    return Err(io::Error::from(io::ErrorKind::WouldBlock));
-                }
-                Err(std::sync::TryLockError::Poisoned(p)) => {
-                    let mut guard = p.into_inner();
-                    if guard.scrollback_offset > 0 {
-                        guard.scrollback_offset = 0;
-                        true
-                    } else {
-                        false
-                    }
-                }
-            };
-            if snapped {
-                (self.on_update)();
-            }
-            try_write_to_fd(
+            let written = try_write_to_fd(
                 self.master.as_raw_fd(),
                 &self.write_lock,
                 &self.shutdown,
                 &self.exited,
                 bytes,
-            )
+            )?;
+            if written > 0 {
+                let snapped = match self.state.try_lock() {
+                    Ok(mut guard) => {
+                        if guard.scrollback_offset > 0 {
+                            guard.scrollback_offset = 0;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => false,
+                    Err(std::sync::TryLockError::Poisoned(p)) => {
+                        let mut guard = p.into_inner();
+                        if guard.scrollback_offset > 0 {
+                            guard.scrollback_offset = 0;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                };
+                if snapped {
+                    (self.on_update)();
+                }
+            }
+            Ok(written)
         }
         #[cfg(not(unix))]
         {
@@ -441,10 +438,7 @@ impl InteractivePtySession {
 
     /// Returns whether the spawned child process has exited.
     pub fn is_exited(&self) -> bool {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .exited
+        self.exited.load(Ordering::Acquire)
     }
 
     /// Returns the live OS working directory of the child process while running.
@@ -488,6 +482,9 @@ impl InteractivePtySession {
 
     /// Polls the child process OS working directory as a fallback when OSC 7 is unavailable.
     pub fn poll_os_cwd(&self) -> Option<String> {
+        if self.is_exited() {
+            return None;
+        }
         {
             let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if guard.exited {
@@ -527,26 +524,50 @@ impl Drop for InteractivePtySession {
             }
 
             let fg_pgid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
-            let pid_to_kill = {
+            let (pid, mut already_reaped) = {
                 let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-                if child.reaped || child.try_wait().is_some() {
-                    None
-                } else {
-                    Some(child.pid)
+                let reaped = child.reaped || child.try_wait().is_some();
+                (child.pid, reaped)
+            };
+
+            if !already_reaped {
+                send_signal_to_process_group(pid, libc::SIGHUP);
+            } else {
+                signal_process_group_only(pid, libc::SIGHUP);
+            }
+            if fg_pgid > 1 && fg_pgid != pid {
+                signal_process_group_only(fg_pgid, libc::SIGHUP);
+            }
+
+            let wait_for_teardown = |reaped: &mut bool, timeout: Duration| {
+                let deadline = Instant::now() + timeout;
+                loop {
+                    if !*reaped {
+                        let mut guard = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+                        *reaped = guard.reaped || guard.try_wait().is_some();
+                    }
+                    let group_alive = process_group_alive(pid)
+                        || (fg_pgid != pid && process_group_alive(fg_pgid));
+                    if *reaped && !group_alive {
+                        return true;
+                    }
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    thread::sleep(DROP_POLL_INTERVAL);
                 }
             };
-            if let Some(pid) = pid_to_kill {
-                send_signal_to_process_group(pid, libc::SIGHUP);
-                if fg_pgid > 1 && fg_pgid != pid {
-                    send_signal_to_process_group(fg_pgid, libc::SIGHUP);
-                }
-                if !reap_child_with_timeout(&self.child, DROP_SIGHUP_GRACE) {
+
+            if !wait_for_teardown(&mut already_reaped, DROP_SIGHUP_GRACE) {
+                if !already_reaped {
                     send_signal_to_process_group(pid, libc::SIGKILL);
-                    if fg_pgid > 1 && fg_pgid != pid {
-                        send_signal_to_process_group(fg_pgid, libc::SIGKILL);
-                    }
-                    let _ = reap_child_with_timeout(&self.child, DROP_SIGKILL_GRACE);
+                } else {
+                    signal_process_group_only(pid, libc::SIGKILL);
                 }
+                if fg_pgid > 1 && fg_pgid != pid {
+                    signal_process_group_only(fg_pgid, libc::SIGKILL);
+                }
+                let _ = wait_for_teardown(&mut already_reaped, DROP_SIGKILL_GRACE);
             }
         }
 

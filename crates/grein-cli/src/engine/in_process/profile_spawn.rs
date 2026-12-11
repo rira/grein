@@ -121,7 +121,6 @@ impl EngineRuntime {
 
         let isolation = self.driver_registry.isolation_for(cfg.isolation.backend);
         let driver_scope_key = isolation.driver_scope_key(&cfg, &scope_key);
-        let track_pod = isolation.tracks_pod_scope();
 
         let state_dir = self.state_dir();
         let scope_for_task = scope_key.clone();
@@ -132,9 +131,7 @@ impl EngineRuntime {
         .map_err(|e| EngineError::Transport(format!("prepare_spawn task panicked: {e}")))?
         .map_err(EngineError::Transport)?;
 
-        if track_pod && prepared.pod_name.is_some() {
-            self.driver_registry.track_pod_scope(scope_key);
-        }
+        self.driver_registry.track_pod_scope(scope_key);
 
         Ok((driver_scope_key, prepared))
     }
@@ -143,15 +140,15 @@ impl EngineRuntime {
         if !self.driver_registry.take_pod_scope(scope_key) {
             return;
         }
-        for isolation in self.driver_registry.pod_tracking_isolations() {
+        for isolation in self.driver_registry.all_isolations() {
             let scope = scope_key.to_string();
             match tokio::task::spawn_blocking(move || isolation.teardown_scope(&scope)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(err)) => {
-                    tracing::warn!(scope = scope_key, error = %err, "failed to teardown podman scope");
+                    tracing::warn!(scope = scope_key, error = %err, "failed to teardown isolation scope");
                 }
                 Err(err) => {
-                    tracing::warn!(scope = scope_key, error = %err, "podman teardown task panicked");
+                    tracing::warn!(scope = scope_key, error = %err, "isolation teardown task panicked");
                 }
             }
         }
@@ -162,11 +159,11 @@ impl EngineRuntime {
         if scopes.is_empty() {
             return;
         }
-        let isolations = self.driver_registry.pod_tracking_isolations();
+        let isolations = self.driver_registry.all_isolations();
         for scope in scopes {
             for isolation in &isolations {
                 if let Err(err) = isolation.teardown_scope(&scope) {
-                    tracing::warn!(scope = %scope, error = %err, "failed to teardown podman scope on shutdown");
+                    tracing::warn!(scope = %scope, error = %err, "failed to teardown isolation scope on shutdown");
                 }
             }
         }
@@ -177,7 +174,7 @@ impl EngineRuntime {
         if scopes.is_empty() {
             return;
         }
-        let isolations = self.driver_registry.pod_tracking_isolations();
+        let isolations = self.driver_registry.all_isolations();
         for scope in scopes {
             for isolation in &isolations {
                 let isolation = Arc::clone(isolation);
@@ -293,27 +290,39 @@ impl EngineRuntime {
     }
 
     pub(super) fn refresh_policies_for_mode(&self, mode: &str) {
-        let mut guard = self
-            .profile_policy_gates
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
         if let Ok(mut mode_guard) = self.policy_mode.lock() {
             *mode_guard = mode.to_string();
         }
         if let Some(policy_gate) = self.policy.as_ref() {
             policy_gate.set_policy(self.policy_resolver.build_runtime_policy(mode, &self.cwd));
         }
-        let entries: Vec<((String, PathBuf), Arc<PolicyGate>)> = guard
-            .iter()
-            .map(|(k, (_, _, gate))| (k.clone(), Arc::clone(gate)))
-            .collect();
+        let entries: Vec<((String, PathBuf), Arc<PolicyGate>)> = {
+            let guard = self
+                .profile_policy_gates
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            guard
+                .iter()
+                .map(|(k, (_, _, gate))| (k.clone(), Arc::clone(gate)))
+                .collect()
+        };
+        let mut updates = Vec::with_capacity(entries.len());
         for ((profile_name, ws_dir), gate) in entries {
             let cfg = self.resolve_profile_config_or_default(&profile_name);
             let updated = self
                 .policy_resolver
                 .build_profile_runtime_policy(mode, &ws_dir, &cfg);
             gate.set_policy(updated);
-            guard.insert((profile_name, ws_dir), (mode.to_string(), cfg.policy, gate));
+            updates.push(((profile_name, ws_dir), cfg.policy, gate));
+        }
+        let mut guard = self
+            .profile_policy_gates
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        for (key, policy_cfg, gate) in updates {
+            if guard.contains_key(&key) {
+                guard.insert(key, (mode.to_string(), policy_cfg, gate));
+            }
         }
     }
 }

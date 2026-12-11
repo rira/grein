@@ -188,6 +188,9 @@ impl ListenerContext {
                 self.phase = TurnPhase::idle();
                 let _ = ack_tx.send(already_emitted);
             }
+            SessionListenerCmd::SyncLeaf(leaf_id) => {
+                self.current_leaf_id = leaf_id;
+            }
         }
     }
 
@@ -198,6 +201,11 @@ impl ListenerContext {
                 None,
                 Some(&self.session_id),
             );
+            if let Some(entry) = state.active_acp_sessions.get(&self.thread_id) {
+                if entry.session_id == self.session_id {
+                    entry.commands_notify.notify_waiters();
+                }
+            }
         }
         match std::mem::replace(&mut self.phase, TurnPhase::idle()) {
             TurnPhase::Solicited { mut done_tx, .. } => {

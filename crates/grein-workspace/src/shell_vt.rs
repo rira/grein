@@ -84,6 +84,8 @@ impl ShellVtEmulator {
     }
 
     pub(crate) fn with_scrollback_limit(rows: u16, cols: u16, max_scrollback_lines: usize) -> Self {
+        let rows = rows.max(crate::pty_session::MIN_PTY_ROWS);
+        let cols = cols.max(crate::pty_session::MIN_PTY_COLS);
         Self {
             vt: TrackedVtParser::new(rows, cols),
             scanner: TerminalScanner::default(),
@@ -394,5 +396,13 @@ mod tests {
         let large_flood = "x\r\n".repeat(4000);
         large_cap.push(large_flood.as_bytes());
         assert_eq!(large_cap.emulator.scrollback.completed_scrollback.len(), 2048);
+    }
+
+    #[test]
+    fn test_shell_vt_clamps_minimum_dimensions_to_2x2() {
+        let mut emu = ShellVtEmulator::with_scrollback_limit(0, 1, 16);
+        assert_eq!(emu.vt.screen().size(), (2, 2));
+        emu.process(b"abcd\xf0\x9f\x93\xa6\r\n");
+        assert!(!emu.render().is_empty());
     }
 }

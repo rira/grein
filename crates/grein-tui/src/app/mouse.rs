@@ -150,7 +150,7 @@ impl App {
         match pane {
             SelectionPane::Terminal => 0,
             SelectionPane::Transcript => self.interaction.last_transcript_scroll_y,
-            SelectionPane::WorktreeDiff => self.worktree_panel.worktree_diff_scroll as usize,
+            SelectionPane::WorktreeDiff => self.worktree_panel.worktree_diff_scroll,
         }
     }
 

@@ -80,13 +80,18 @@ impl ListenerContext {
             })
             .collect();
         let mut updated = false;
+        let mut notify = None;
         if let Ok(mut state) = self.runtime.lock() {
             if let Some(entry) = state.active_acp_sessions.get_mut(&self.thread_id) {
                 if entry.session_id == self.session_id {
                     entry.available_commands = converted.clone();
+                    notify = Some(std::sync::Arc::clone(&entry.commands_notify));
                     updated = true;
                 }
             }
+        }
+        if let Some(notify) = notify {
+            notify.notify_waiters();
         }
         if updated {
             self.runtime
@@ -177,7 +182,11 @@ pub(super) fn is_thread_in_isolated_worktree(runtime: &EngineRuntime, tid: Threa
             return true;
         }
     }
-    super::pty_notifier::is_isolated_worktree_path(path)
+    super::pty_notifier::is_isolated_worktree_path_with_bases(
+        path,
+        &runtime.effective_worktrees_base(),
+        &runtime.effective_shadow_base(),
+    )
 }
 
 fn normalize_acp_mode(mode: &str) -> String {

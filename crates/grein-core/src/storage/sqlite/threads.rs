@@ -96,7 +96,7 @@ pub(super) fn insert_thread_with_conn(conn: &Connection, thread: &Thread) -> Res
 impl SqliteStorage {
     pub fn insert_thread(&self, thread: &Thread) -> Result<()> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         insert_thread_with_conn(&tx, thread)?;
         tx.commit()?;
         Ok(())
@@ -364,16 +364,18 @@ impl SqliteStorage {
     ) -> Result<()> {
         let t_ref = thread_id.borrow();
         let l_ref = leaf_id.borrow();
-        let conn = self.lock()?;
-        ensure_node_exists(&conn, l_ref)?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure_node_exists(&tx, l_ref)?;
 
-        let rows = conn.execute(
+        let rows = tx.execute(
             "UPDATE threads SET active_leaf_id = ?1 WHERE id = ?2",
             params![l_ref.to_string(), t_ref.to_string()],
         )?;
         if rows == 0 {
             return Err(CoreError::ThreadNotFound(t_ref.to_string()));
         }
+        tx.commit()?;
         Ok(())
     }
 

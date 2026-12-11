@@ -1474,6 +1474,8 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         ]),
         policy_resolver: Arc::new(grein_cli::bootstrap::policy::BootstrapPolicyResolver),
         profile_name: None,
+        worktrees_base_dir: None,
+        shadow_base_dir: None,
     };
 
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("with_dependencies"));

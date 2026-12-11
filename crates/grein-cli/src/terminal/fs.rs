@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::terminal::port::{ConfigFsPort, OsFamily, TerminalSetupError};
+use crate::terminal::port::{ConfigFsPort, OsFamily, TempConfigPath, TerminalSetupError};
 
 #[derive(Debug, Clone, Default)]
 pub struct RealConfigFs;
@@ -52,6 +52,10 @@ fn resolve_atomic_write_target(path: &Path) -> Result<PathBuf, TerminalSetupErro
         path: path.to_path_buf(),
         message: "too many levels of symbolic links".to_string(),
     })
+}
+
+pub(crate) fn pgrep_args_for_process<'a>(name: &'a str, uid: &'a str) -> [&'a str; 4] {
+    ["-u", uid, "-x", name]
 }
 
 impl ConfigFsPort for RealConfigFs {
@@ -153,23 +157,31 @@ impl ConfigFsPort for RealConfigFs {
     fn is_process_running(&self, name: &str) -> bool {
         #[cfg(unix)]
         {
-            let user = std::env::var("USER")
-                .ok()
-                .map(|u| u.trim().to_string())
-                .filter(|u| !u.is_empty());
-            let mut cmd = Command::new("pgrep");
-            if let Some(user) = user.as_deref() {
-                cmd.args(["-u", user, "-x", name]);
-            } else {
-                cmd.args(["-x", name]);
-            }
-            cmd.output().is_ok_and(|out| out.status.success())
+            // SAFETY: `geteuid` has no preconditions and cannot fail.
+            let uid = unsafe { libc::geteuid() }.to_string();
+            let args = pgrep_args_for_process(name, &uid);
+            Command::new("pgrep")
+                .args(args)
+                .output()
+                .is_ok_and(|out| out.status.success())
         }
         #[cfg(not(unix))]
         {
             let _ = name;
             false
         }
+    }
+
+    fn create_temp_path(
+        &self,
+        label: &str,
+        filename: &str,
+    ) -> Result<TempConfigPath, TerminalSetupError> {
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("grein-{label}-"))
+            .tempdir()
+            .map_err(|err| map_io_err(&std::env::temp_dir(), err))?;
+        Ok(TempConfigPath::from_temp_dir(dir, filename))
     }
 
     fn run_command(&self, program: &str, args: &[&str]) -> Result<String, TerminalSetupError> {
@@ -287,5 +299,13 @@ mod tests {
             .write_bytes_atomic(&loop_a, b"fail")
             .expect_err("symlink loop must error");
         assert!(matches!(err, TerminalSetupError::Io { .. }));
+    }
+
+    #[test]
+    fn pgrep_args_use_effective_uid_ignoring_user_env() {
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        let expected_uid = unsafe { libc::geteuid() }.to_string();
+        let args = pgrep_args_for_process("Terminal", &expected_uid);
+        assert_eq!(args.as_slice(), &["-u", expected_uid.as_str(), "-x", "Terminal"]);
     }
 }

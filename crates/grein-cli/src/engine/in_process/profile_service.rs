@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, Thread, ThreadId, ThreadKind};
-use grein_core::port::dto::ProfileSummary;
+use grein_core::port::dto::{EngineStreamEvent, ProfileSummary};
 use grein_core::profiles::{validate_profile_name, ProfileConfig, DEFAULT_PROFILE_NAME};
 
 use super::super::types::{
@@ -136,6 +136,27 @@ impl ProfileService {
             .await
     }
 
+    fn rollback_created_root_group(&self, root_group: &Thread) {
+        let _ = self.runtime.storage.delete_thread(&root_group.id);
+        let next_active_thread_id = self
+            .runtime
+            .storage
+            .list_threads()
+            .ok()
+            .and_then(|remaining| {
+                remaining
+                    .iter()
+                    .find(|t| t.kind != ThreadKind::Group)
+                    .or_else(|| remaining.first())
+                    .map(|t| t.id.0.to_string())
+            })
+            .unwrap_or_default();
+        self.runtime.emit_tui(EngineStreamEvent::ThreadDeleted {
+            thread_id: root_group.id.0.to_string(),
+            next_active_thread_id,
+        });
+    }
+
     pub(super) async fn create_root_with_profile_and_provider(
         &self,
         title: Option<&str>,
@@ -164,11 +185,16 @@ impl ProfileService {
         let default_title = self.runtime.next_child_agent_title(&existing_threads, false);
 
         let root_node = ConversationNode::new_root(AuthorRole::System, "");
-        self.runtime
+        if let Err(err) = self
+            .runtime
             .storage
             .insert_node(&root_node)
-            .map_err(storage_err)?;
-        let created = self.runtime.insert_new_thread_with_anchor_and_profile(
+            .map_err(storage_err)
+        {
+            self.rollback_created_root_group(&root_group);
+            return Err(err);
+        }
+        let created = match self.runtime.insert_new_thread_with_anchor_and_profile(
             root_node.id,
             default_title,
             explicit_custom,
@@ -178,7 +204,13 @@ impl ProfileService {
             resolved_provider,
             Some(target_root_str),
             Some(profile_cfg.name),
-        )?;
+        ) {
+            Ok(created) => created,
+            Err(err) => {
+                self.rollback_created_root_group(&root_group);
+                return Err(err);
+            }
+        };
         if let Ok(mut state) = self.runtime.lock() {
             state.last_node = Some(root_node.id);
         }
@@ -276,7 +308,7 @@ impl ProfileService {
                 Ok(created) => created,
                 Err(err) => {
                     if group_created {
-                        let _ = self.runtime.storage.delete_thread(&root_group.id);
+                        self.rollback_created_root_group(&root_group);
                     }
                     return Err(err);
                 }
@@ -285,7 +317,7 @@ impl ProfileService {
                 Some(tid) => Ok(tid),
                 None => {
                     if group_created {
-                        let _ = self.runtime.storage.delete_thread(&root_group.id);
+                        self.rollback_created_root_group(&root_group);
                     }
                     Err(EngineError::Storage(
                         "created terminal thread id invalid".to_string(),
@@ -298,15 +330,31 @@ impl ProfileService {
             self.runtime.emit_group_created(&root_group);
         }
         let child_title = root_title_for_workspace(&target_root);
-        let resolved_provider = self
+        let resolved_provider = match self
             .runtime
-            .resolve_default_provider_for_profile(&profile_cfg, None)?;
+            .resolve_default_provider_for_profile(&profile_cfg, None)
+        {
+            Ok(p) => p,
+            Err(err) => {
+                if group_created {
+                    self.rollback_created_root_group(&root_group);
+                }
+                return Err(err);
+            }
+        };
         let root_node = ConversationNode::new_root(AuthorRole::System, "");
-        self.runtime
+        if let Err(err) = self
+            .runtime
             .storage
             .insert_node(&root_node)
-            .map_err(storage_err)?;
-        let created = self.runtime.insert_new_thread_with_anchor_and_profile(
+            .map_err(storage_err)
+        {
+            if group_created {
+                self.rollback_created_root_group(&root_group);
+            }
+            return Err(err);
+        }
+        let created = match self.runtime.insert_new_thread_with_anchor_and_profile(
             root_node.id,
             child_title,
             None,
@@ -316,7 +364,15 @@ impl ProfileService {
             resolved_provider,
             Some(target_root_str),
             Some(profile_cfg.name),
-        )?;
+        ) {
+            Ok(created) => created,
+            Err(err) => {
+                if group_created {
+                    self.rollback_created_root_group(&root_group);
+                }
+                return Err(err);
+            }
+        };
         if let Ok(mut state) = self.runtime.lock() {
             state.last_node = Some(root_node.id);
         }

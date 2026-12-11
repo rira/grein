@@ -159,7 +159,7 @@ fn wait_and_collect(
             }
         }
         let _ = child.kill();
-        let _ = child.wait();
+        let _ = child.wait_timeout(Duration::from_millis(500));
         stdout_reader.signal_child_exited();
         let drain_deadline = Instant::now() + TIMEOUT_DRAIN_WAIT;
         Ok(ShellCommandOutput {

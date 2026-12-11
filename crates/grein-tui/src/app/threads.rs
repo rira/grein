@@ -494,6 +494,7 @@ impl App {
         self.sync_composer_completion();
         self.maybe_request_pty_snapshot(&active_id);
         self.maybe_queue_terminal_resize();
+        self.bump_paste_context_generation();
     }
 
     pub fn select_active_thread_in_tree(&mut self) {
@@ -714,19 +715,20 @@ impl App {
                 depth,
                 home_dir,
             );
-            labels.primary.chars().count()
+            use unicode_width::UnicodeWidthStr;
+            labels.primary.width()
                 + labels
                     .secondary_title
                     .as_deref()
-                    .map_or(0, |s| s.chars().count())
+                    .map_or(0, UnicodeWidthStr::width)
                 + labels
                     .workspace_suffix
                     .as_deref()
-                    .map_or(0, |s| s.chars().count())
+                    .map_or(0, UnicodeWidthStr::width)
         } else {
+            use unicode_width::UnicodeWidthStr;
             self.display_title_for_item_with_home(item, home_dir)
-                .chars()
-                .count()
+                .width()
         }
     }
 

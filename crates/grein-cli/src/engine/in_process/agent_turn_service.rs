@@ -426,24 +426,33 @@ impl AgentTurnService {
             return Err(EngineError::Transport(msg));
         }
 
-        let submit_fut = async {
-            if acp_images.is_empty() {
-                driver
-                    .submit_prompt(&session_handle.session_id, &outgoing_prompt)
+        let driver_for_submit = Arc::clone(&driver);
+        let session_id_for_submit = session_handle.session_id.clone();
+        let prompt_for_submit = outgoing_prompt;
+        let images_for_submit = acp_images;
+        // Detach via tokio::spawn so dropping the JoinHandle in select! never cancels submit_prompt mid-RPC.
+        let mut submit_handle = tokio::spawn(async move {
+            if images_for_submit.is_empty() {
+                driver_for_submit
+                    .submit_prompt(&session_id_for_submit, &prompt_for_submit)
                     .await
             } else {
-                driver
+                driver_for_submit
                     .submit_prompt_with_images(
-                        &session_handle.session_id,
-                        &outgoing_prompt,
-                        &acp_images,
+                        &session_id_for_submit,
+                        &prompt_for_submit,
+                        &images_for_submit,
                     )
                     .await
             }
-        };
+        });
 
-        let submit_res = tokio::select! {
-            res = submit_fut => Some(res),
+        let submit_res: Result<(), String> = tokio::select! {
+            res = &mut submit_handle => match res {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(err)) => Err(err.to_string()),
+                Err(join_err) => Err(format!("ACP submit task failed: {join_err}")),
+            },
             done = &mut done_rx => {
                 match done {
                     Ok(Ok(leaf_id)) => {
@@ -461,7 +470,7 @@ impl AgentTurnService {
             }
         };
 
-        if let Some(Err(err)) = submit_res {
+        if let Err(err) = submit_res {
             provider
                 .invalidate_driver_if_dead(
                     &driver_scope_key,
@@ -516,32 +525,35 @@ impl AgentTurnService {
     ) -> Result<EngineEvent, EngineError> {
         let pending = {
             let mut state = self.runtime.lock()?;
-            state.decisions.push(decision.clone());
             state.pending_permissions.remove(&decision.request_id)
         };
-        if let Some(record) = pending {
-            let policy_gate = record
-                .policy_gate
-                .as_ref()
-                .cloned()
-                .or_else(|| self.runtime.resolve_policy_port_for_thread_str(&record.thread_id));
-            if let Some(policy) = policy_gate.as_ref() {
-                if let Some(recorded) = policy_decision_to_record(&decision) {
-                    policy.record_decision(
-                        &AcpSessionId::new(&record.session_id),
-                        &AcpThreadId::new(&record.thread_id),
-                        &record.request,
-                        recorded,
-                    );
-                }
+        let Some(record) = pending else {
+            return Err(EngineError::NotFound(format!(
+                "pending permission request {}",
+                decision.request_id
+            )));
+        };
+        let policy_gate = record
+            .policy_gate
+            .as_ref()
+            .cloned()
+            .or_else(|| self.runtime.resolve_policy_port_for_thread_str(&record.thread_id));
+        if let Some(policy) = policy_gate.as_ref() {
+            if let Some(recorded) = policy_decision_to_record(&decision) {
+                policy.record_decision(
+                    &AcpSessionId::new(&record.session_id),
+                    &AcpThreadId::new(&record.thread_id),
+                    &record.request,
+                    recorded,
+                );
             }
-            let option_id = select_permission_option_for_payload(&record.options, &decision);
-            record
-                .driver
-                .respond_permission(record.json_rpc_id, Some(&option_id))
-                .await
-                .map_err(|e| EngineError::Transport(format!("respond_permission failed: {e}")))?;
         }
+        let option_id = select_permission_option_for_payload(&record.options, &decision);
+        record
+            .driver
+            .respond_permission(record.json_rpc_id, Some(&option_id))
+            .await
+            .map_err(|e| EngineError::Transport(format!("respond_permission failed: {e}")))?;
         Ok(EngineEvent::PermissionResolved {
             request_id: decision.request_id,
             allow: decision.allow,
@@ -566,5 +578,50 @@ impl AgentTurnService {
             provider.cancel_session(&driver_scope_key, &sid).await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::{AgentTurnPort, EngineError, InProcessEngine, PermissionDecisionPayload, TerminalPtyUseCasePort, ThreadUseCasePort};
+
+    #[tokio::test]
+    async fn resolve_permission_unknown_request_id_returns_not_found() {
+        let engine = InProcessEngine::in_memory().expect("in_memory");
+        let err = engine
+            .resolve_permission(PermissionDecisionPayload::simple("unknown-req-123", true))
+            .await
+            .expect_err("unknown permission request_id must error");
+        assert!(matches!(err, EngineError::NotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn in_process_engine_shutdown_aborts_pty_notifier_and_clears_active_pty_sessions() {
+        let engine = InProcessEngine::in_memory().expect("in_memory");
+        let main = engine.ensure_main_thread().await.expect("main");
+        let _term = engine
+            .create_terminal(Some(&main.thread_id), Some("term"), None, 24, 80)
+            .await
+            .expect("create_terminal");
+
+        assert!(
+            !engine.runtime.active_pty_sessions.lock().unwrap().is_empty(),
+            "expected active PTY session before shutdown"
+        );
+        assert!(
+            engine.runtime.pty_notifier_handle.lock().unwrap().is_some(),
+            "expected pty_notifier_handle before shutdown"
+        );
+
+        engine.shutdown().await;
+
+        assert!(
+            engine.runtime.active_pty_sessions.lock().unwrap().is_empty(),
+            "shutdown must close active PTY sessions"
+        );
+        assert!(
+            engine.runtime.pty_notifier_handle.lock().unwrap().is_none(),
+            "shutdown must take and abort pty_notifier_handle"
+        );
     }
 }

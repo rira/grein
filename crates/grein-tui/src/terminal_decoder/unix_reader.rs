@@ -5,6 +5,13 @@ pub struct KittyProbeResult {
     pub buffered_bytes: Vec<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadNextOutcome {
+    Event(crate::terminal_decoder::parser::DecodedInput),
+    Timeout,
+    Eof,
+}
+
 #[cfg(unix)]
 mod imp {
     use std::collections::VecDeque;
@@ -16,7 +23,7 @@ mod imp {
 
     use crossterm::event::Event;
 
-    use super::KittyProbeResult;
+    use super::{KittyProbeResult, ReadNextOutcome};
     use crate::terminal_decoder::parser::{
         DecodedInput, KittyProbeScanner, TerminalInputDecoder,
     };
@@ -47,6 +54,7 @@ mod imp {
         decoder: TerminalInputDecoder,
         pending: VecDeque<DecodedInput>,
         esc_pending_since: Option<Instant>,
+        eof: bool,
     }
 
     impl UnixRawInputReader {
@@ -62,6 +70,7 @@ mod imp {
                 decoder: TerminalInputDecoder::new(),
                 pending: VecDeque::new(),
                 esc_pending_since: None,
+                eof: false,
             }
         }
 
@@ -76,9 +85,23 @@ mod imp {
         }
 
         pub fn read_next(&mut self, timeout: Duration) -> io::Result<Option<DecodedInput>> {
+            match self.read_next_outcome(timeout)? {
+                ReadNextOutcome::Event(ev) => Ok(Some(ev)),
+                ReadNextOutcome::Timeout => Ok(None),
+                ReadNextOutcome::Eof => Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "terminal input closed (EOF)",
+                )),
+            }
+        }
+
+        pub fn read_next_outcome(&mut self, timeout: Duration) -> io::Result<ReadNextOutcome> {
             self.enqueue_resize_if_pending();
             if let Some(ev) = self.pending.pop_front() {
-                return Ok(Some(ev));
+                return Ok(ReadNextOutcome::Event(ev));
+            }
+            if self.eof {
+                return Ok(ReadNextOutcome::Eof);
             }
 
             let deadline = Instant::now() + timeout;
@@ -86,7 +109,7 @@ mod imp {
 
             loop {
                 if let Some(ev) = self.maybe_flush_idle_esc() {
-                    return Ok(Some(ev));
+                    return Ok(ReadNextOutcome::Event(ev));
                 }
 
                 let now = Instant::now();
@@ -111,10 +134,12 @@ mod imp {
                     if err.raw_os_error() == Some(libc::EINTR) {
                         self.enqueue_resize_if_pending();
                         if let Some(ev) = self.pending.pop_front() {
-                            return Ok(Some(ev));
+                            return Ok(ReadNextOutcome::Event(ev));
                         }
                         if Instant::now() >= deadline {
-                            return Ok(self.maybe_flush_idle_esc());
+                            return Ok(self
+                                .maybe_flush_idle_esc()
+                                .map_or(ReadNextOutcome::Timeout, ReadNextOutcome::Event));
                         }
                         continue;
                     }
@@ -123,10 +148,10 @@ mod imp {
 
                 if poll_ret == 0 {
                     if let Some(ev) = self.maybe_flush_idle_esc() {
-                        return Ok(Some(ev));
+                        return Ok(ReadNextOutcome::Event(ev));
                     }
                     if Instant::now() >= deadline {
-                        return Ok(None);
+                        return Ok(ReadNextOutcome::Timeout);
                     }
                     continue;
                 }
@@ -138,28 +163,47 @@ mod imp {
                         if err.raw_os_error() == Some(libc::EINTR) {
                             self.enqueue_resize_if_pending();
                             if let Some(ev) = self.pending.pop_front() {
-                                return Ok(Some(ev));
+                                return Ok(ReadNextOutcome::Event(ev));
                             }
                             continue;
                         }
                         return Err(err);
                     }
                     if n == 0 {
-                        return Ok(self.decoder.flush_idle());
+                        self.eof = true;
+                        self.esc_pending_since = None;
+                        return Ok(self
+                            .decoder
+                            .flush_idle()
+                            .map_or(ReadNextOutcome::Eof, ReadNextOutcome::Event));
                     }
                     for ev in self.decoder.feed(&buf[..n as usize]) {
                         self.pending.push_back(ev);
                     }
                     self.reset_idle_timer();
                     if let Some(ev) = self.pending.pop_front() {
-                        return Ok(Some(ev));
+                        return Ok(ReadNextOutcome::Event(ev));
                     }
-                } else if (pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0 {
-                    return Ok(self.decoder.flush_idle());
+                } else if (pfd.revents & libc::POLLNVAL) != 0 {
+                    return Err(io::Error::from_raw_os_error(libc::EBADF));
+                } else if (pfd.revents & libc::POLLERR) != 0 && (pfd.revents & libc::POLLHUP) == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "terminal input poll error",
+                    ));
+                } else if (pfd.revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
+                    self.eof = true;
+                    self.esc_pending_since = None;
+                    return Ok(self
+                        .decoder
+                        .flush_idle()
+                        .map_or(ReadNextOutcome::Eof, ReadNextOutcome::Event));
                 }
 
                 if Instant::now() >= deadline {
-                    return Ok(self.maybe_flush_idle_esc());
+                    return Ok(self
+                        .maybe_flush_idle_esc()
+                        .map_or(ReadNextOutcome::Timeout, ReadNextOutcome::Event));
                 }
             }
         }
@@ -273,7 +317,7 @@ mod imp {
     use std::io;
     use std::time::Duration;
 
-    use super::KittyProbeResult;
+    use super::{KittyProbeResult, ReadNextOutcome};
     use crate::terminal_decoder::parser::DecodedInput;
 
     #[derive(Debug, Default)]
@@ -287,14 +331,25 @@ mod imp {
         pub fn push_initial_bytes(&mut self, _bytes: &[u8]) {}
 
         pub fn read_next(&mut self, timeout: Duration) -> io::Result<Option<DecodedInput>> {
+            match self.read_next_outcome(timeout)? {
+                ReadNextOutcome::Event(ev) => Ok(Some(ev)),
+                ReadNextOutcome::Timeout => Ok(None),
+                ReadNextOutcome::Eof => Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "terminal input closed (EOF)",
+                )),
+            }
+        }
+
+        pub fn read_next_outcome(&mut self, timeout: Duration) -> io::Result<ReadNextOutcome> {
             if crossterm::event::poll(timeout)? {
                 let event = crossterm::event::read()?;
-                Ok(Some(DecodedInput {
+                Ok(ReadNextOutcome::Event(DecodedInput {
                     event,
                     raw_bytes: Vec::new(),
                 }))
             } else {
-                Ok(None)
+                Ok(ReadNextOutcome::Timeout)
             }
         }
 

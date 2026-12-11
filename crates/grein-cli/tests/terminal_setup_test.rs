@@ -19,6 +19,7 @@ struct FsState {
     recorded_commands: Vec<(String, Vec<String>)>,
     command_outputs: BTreeMap<(String, Vec<String>), String>,
     fail_defaults_export: bool,
+    live_export_bytes: Option<Vec<u8>>,
 }
 
 struct InMemoryConfigFs {
@@ -228,12 +229,14 @@ impl ConfigFsPort for InMemoryConfigFs {
                             message: "simulated export failure".to_string(),
                         });
                     }
-                    let bytes = guard.files.get(&plist_path).cloned().ok_or_else(|| {
-                        TerminalSetupError::CommandFailed {
+                    let bytes = guard
+                        .live_export_bytes
+                        .clone()
+                        .or_else(|| guard.files.get(&plist_path).cloned())
+                        .ok_or_else(|| TerminalSetupError::CommandFailed {
                             program: program.to_string(),
                             message: "domain does not exist".to_string(),
-                        }
-                    })?;
+                        })?;
                     guard.files.insert(PathBuf::from(out_path), bytes);
                     return Ok(String::new());
                 }
@@ -1673,4 +1676,200 @@ fn test_cli_terminal_status_and_setup_json_blackbox() {
         String::from_utf8_lossy(&err_out.stdout)
     );
     assert!(!err_out.stderr.is_empty());
+}
+
+#[test]
+fn test_wezterm_handles_trailing_comment_table_literal_and_builder_returns() {
+    let env = TerminalEnv::default().with_term_program("WezTerm");
+
+    // 1. `return config -- comment`
+    let fs_comment = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    let src_comment = "local config = {}\nreturn config -- trailing comment\n";
+    fs_comment.seed_file("/home/alice/.wezterm.lua", src_comment);
+    let host_comment = make_host(Arc::clone(&fs_comment));
+    let receipt = host_comment.apply("wezterm", &env).expect("apply comment");
+    assert!(receipt.applied);
+    assert!(receipt.warnings.is_empty(), "warnings: {:?}", receipt.warnings);
+    let updated = fs_comment.read_file("/home/alice/.wezterm.lua").unwrap();
+    let block_pos = updated.find("-- BEGIN GREIN TERMINAL CONFIG").unwrap();
+    let ret_pos = updated.find("return config -- trailing comment").unwrap();
+    assert!(block_pos < ret_pos, "loader block must precede return:\n{updated}");
+    let rev = host_comment.revert("wezterm", &env).expect("revert comment");
+    assert!(rev.reverted);
+    assert_eq!(fs_comment.read_file("/home/alice/.wezterm.lua").as_deref(), Some(src_comment));
+
+    // 2. `return { ... }`
+    let fs_table = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    let src_table = "return {\n  font_size = 14,\n}\n";
+    fs_table.seed_file("/home/alice/.wezterm.lua", src_table);
+    let host_table = make_host(Arc::clone(&fs_table));
+    let receipt = host_table.apply("wezterm", &env).expect("apply table return");
+    assert!(receipt.applied);
+    let updated_table = fs_table.read_file("/home/alice/.wezterm.lua").unwrap();
+    let block_pos = updated_table.find("-- BEGIN GREIN TERMINAL CONFIG").unwrap();
+    let last_ret = updated_table.rfind("return ").unwrap();
+    assert!(
+        block_pos < last_ret,
+        "loader block must precede final return:\n{updated_table}"
+    );
+    assert!(
+        !updated_table[last_ret..].contains("_grein_ok"),
+        "nothing executable may appear after return:\n{updated_table}"
+    );
+    let rev = host_table.revert("wezterm", &env).expect("revert table");
+    assert!(rev.reverted);
+    assert_eq!(fs_table.read_file("/home/alice/.wezterm.lua").as_deref(), Some(src_table));
+
+    // 3. `return wezterm.config_builder()`
+    let fs_builder = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    let src_builder = "local wezterm = require('wezterm')\nreturn wezterm.config_builder()\n";
+    fs_builder.seed_file("/home/alice/.wezterm.lua", src_builder);
+    let host_builder = make_host(Arc::clone(&fs_builder));
+    let receipt = host_builder.apply("wezterm", &env).expect("apply builder");
+    assert!(receipt.applied);
+    let updated_builder = fs_builder.read_file("/home/alice/.wezterm.lua").unwrap();
+    let block_pos = updated_builder.find("-- BEGIN GREIN TERMINAL CONFIG").unwrap();
+    let last_ret = updated_builder.rfind("return ").unwrap();
+    assert!(
+        block_pos < last_ret,
+        "loader block must precede final return:\n{updated_builder}"
+    );
+    let rev = host_builder.revert("wezterm", &env).expect("revert builder");
+    assert!(rev.reverted);
+    assert_eq!(fs_builder.read_file("/home/alice/.wezterm.lua").as_deref(), Some(src_builder));
+
+    // 4. Bare / multi-value `return` must fail with InvalidConfig rather than appending after return.
+    let fs_multi = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    fs_multi.seed_file("/home/alice/.wezterm.lua", "return a, b\n");
+    let err = make_host(fs_multi)
+        .apply("wezterm", &env)
+        .expect_err("multi-value return must fail cleanly");
+    assert!(matches!(err, TerminalSetupError::InvalidConfig { .. }));
+}
+
+#[test]
+fn test_apple_terminal_backup_uses_live_cfprefsd_bytes_over_stale_disk() {
+    let fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+
+    let make_plist = |font_name: &str| {
+        let mut basic = Dictionary::new();
+        basic.insert("FontName".to_string(), Value::String(font_name.to_string()));
+        let mut ws = Dictionary::new();
+        ws.insert("Basic".to_string(), Value::Dictionary(basic));
+        let mut root = Dictionary::new();
+        root.insert("Default Window Settings".to_string(), Value::String("Basic".to_string()));
+        root.insert("Window Settings".to_string(), Value::Dictionary(ws));
+        encode_binary_plist(&Value::Dictionary(root))
+    };
+
+    let stale_disk_bytes = make_plist("StaleDiskFont");
+    let live_cfprefsd_bytes = make_plist("LiveCfprefsdFont");
+
+    fs.seed_bytes(
+        "/Users/alice/Library/Preferences/com.apple.Terminal.plist",
+        &stale_disk_bytes,
+    );
+    // Simulate cfprefsd having newer preferences in memory than the on-disk plist file.
+    // We inject a separate cached export file and hook `export`? No, let's check:
+    // InMemoryConfigFs currently reads `plist_path` on `defaults export`. Let's seed
+    // `live_cfprefsd_bytes` via `command_outputs` or an explicit live_plist override!
+    // For now, test via `defaults export` returning `live_cfprefsd_bytes`:
+    let host = make_host(Arc::clone(&fs));
+    let env = TerminalEnv::default().with_term_program("Apple_Terminal");
+    fs.state
+        .lock()
+        .unwrap()
+        .live_export_bytes = Some(live_cfprefsd_bytes.clone());
+
+    let receipt = host.apply("apple-terminal", &env).expect("apply");
+    assert!(receipt.applied);
+    let backup = fs
+        .read_bytes_file("/Users/alice/Library/Preferences/com.apple.Terminal.plist.grein.bak")
+        .expect("backup written");
+    assert_eq!(
+        backup, live_cfprefsd_bytes,
+        "backup must contain live cfprefsd bytes rather than stale on-disk bytes"
+    );
+}
+
+#[test]
+fn test_zellij_ignores_commented_out_setting_when_checking_status() {
+    let env = TerminalEnv::default().with_zellij("0");
+
+    let fs_commented = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    fs_commented.seed_file(
+        "/home/alice/.config/zellij/grein-snippet.kdl",
+        "// Grein Zellij keyboard protocol snippet\nsupport_kitty_keyboard_protocol true\n",
+    );
+    fs_commented.seed_file(
+        "/home/alice/.config/zellij/config.kdl",
+        "// BEGIN GREIN TERMINAL CONFIG\n// support_kitty_keyboard_protocol true\n// END GREIN TERMINAL CONFIG\n",
+    );
+    let status = make_host(fs_commented).status(&env).expect("status");
+    let zellij = status
+        .iter()
+        .find(|e| e.kind == TerminalKind::Zellij)
+        .expect("zellij");
+    assert_ne!(
+        zellij.install_status,
+        InstallStatus::Configured,
+        "commented-out setting inside marked block must not count as Configured"
+    );
+
+    let fs_outside = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    fs_outside.seed_file(
+        "/home/alice/.config/zellij/grein-snippet.kdl",
+        "// Grein Zellij keyboard protocol snippet\nsupport_kitty_keyboard_protocol true\n",
+    );
+    fs_outside.seed_file(
+        "/home/alice/.config/zellij/config.kdl",
+        "// support_kitty_keyboard_protocol true\n// BEGIN GREIN TERMINAL CONFIG\n// END GREIN TERMINAL CONFIG\n",
+    );
+    let status2 = make_host(fs_outside).status(&env).expect("status2");
+    let zellij2 = status2
+        .iter()
+        .find(|e| e.kind == TerminalKind::Zellij)
+        .expect("zellij2");
+    assert_ne!(
+        zellij2.install_status,
+        InstallStatus::Configured,
+        "commented-out setting outside empty marked block must not count as Configured"
+    );
+}
+
+#[test]
+fn test_alacritty_handles_string_general_import_and_parse_errors() {
+    let env = TerminalEnv::default().with_term_program("Alacritty");
+
+    let fs_str = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    fs_str.seed_file(
+        "/home/alice/.config/alacritty/alacritty.toml",
+        "[general]\nimport = \"~/.config/alacritty/theme.toml\"\n",
+    );
+    let host_str = make_host(Arc::clone(&fs_str));
+    let receipt = host_str.apply("alacritty", &env).expect("apply string import");
+    assert!(receipt.applied);
+    let updated = fs_str
+        .read_file("/home/alice/.config/alacritty/alacritty.toml")
+        .unwrap();
+    assert!(updated.contains("theme.toml"));
+    assert!(updated.contains("/home/alice/.config/alacritty/grein.toml"));
+
+    let fs_str_only = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    fs_str_only.seed_file(
+        "/home/alice/.config/alacritty/alacritty.toml",
+        "[general]\nimport = \"/home/alice/.config/alacritty/grein.toml\"\n",
+    );
+    let rev = make_host(Arc::clone(&fs_str_only))
+        .revert("alacritty", &env)
+        .expect("revert string import");
+    assert!(rev.reverted);
+    assert!(!fs_str_only.has_file("/home/alice/.config/alacritty/alacritty.toml"));
+
+    let fs_bad = Arc::new(InMemoryConfigFs::new("/home/alice", None, OsFamily::Linux));
+    fs_bad.seed_file("/home/alice/.config/alacritty/alacritty.toml", "[general\nbad =\n");
+    let err = make_host(fs_bad)
+        .revert("alacritty", &env)
+        .expect_err("invalid TOML must error on revert");
+    assert!(matches!(err, TerminalSetupError::InvalidConfig { .. }));
 }

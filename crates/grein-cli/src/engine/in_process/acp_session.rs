@@ -245,6 +245,7 @@ impl EngineRuntime {
                     plan_entries: seed.plan_entries.clone(),
                     context_usage: seed.context_usage,
                     cmd_tx,
+                    commands_notify: Arc::new(tokio::sync::Notify::new()),
                     listener_handle: None,
                 },
             );
@@ -447,11 +448,13 @@ impl EngineRuntime {
         let append_opt = (!append.trim().is_empty()).then_some(append.as_str());
 
         let thread_opt = self.storage.get_thread(&tid).map_err(storage_err)?;
-        let session_cwd = thread_opt
-            .as_ref()
-            .map(|t| self.resolve_thread_cwd(t))
-            .filter(|p| p.is_dir())
-            .unwrap_or_else(|| cfg.cwd.clone());
+        let session_cwd = prepared.session_cwd.clone().unwrap_or_else(|| {
+            thread_opt
+                .as_ref()
+                .map(|t| self.resolve_thread_cwd(t))
+                .filter(|p| p.is_dir())
+                .unwrap_or_else(|| cfg.cwd.clone())
+        });
 
         let filtered_mcp =
             filter_supported_mcp_servers(&prepared.mcp_servers, caps.mcp_capabilities.as_ref());

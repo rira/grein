@@ -88,7 +88,7 @@ fn build_tab_bar(
         } else {
             format!(" {} ", tab.label())
         };
-        let label_w = label.chars().count() as u16;
+        let label_w = super::chrome::display_width(&label) as u16;
         let rect = Rect::new(cursor_x, bar_area.y, label_w, 1).intersection(bar_area);
         tab_rects[idx] = (tab, rect);
 
@@ -139,8 +139,11 @@ fn build_theme_lines(
         let tone_label = preset.tone().label();
         let name = preset.display_name();
 
-        let used_w = 2 + 10 + name.chars().count() + suffix.chars().count();
-        let right_w = tone_label.chars().count() + 1;
+        let used_w = 2
+            + 10
+            + super::chrome::display_width(name)
+            + super::chrome::display_width(suffix);
+        let right_w = super::chrome::display_width(tone_label) + 1;
         let gap = width.saturating_sub(used_w + right_w).max(1);
 
         let mut spans = Vec::with_capacity(11);
@@ -209,8 +212,9 @@ fn build_color_lines(
             .unwrap_or_else(|| ThemePalette::format_color(color));
         let custom_tag = if is_custom { " *" } else { "" };
 
-        let left_w = 2 + 3 + desc.chars().count();
-        let right_w = val_label.chars().count() + custom_tag.chars().count() + 1;
+        let left_w = 2 + 3 + super::chrome::display_width(desc);
+        let right_w =
+            super::chrome::display_width(&val_label) + super::chrome::display_width(custom_tag) + 1;
         let gap = width.saturating_sub(left_w + right_w).max(1);
 
         let swatch_sym = if color == Color::Reset { "░░" } else { "██" };
@@ -302,11 +306,11 @@ fn build_settings_lines(
         {
             let box_str = if checked { "[x] " } else { "[ ] " };
             let box_color = if checked { theme.success } else { theme.muted };
-            let left_w = 2 + box_str.chars().count() + label.chars().count();
+            let left_w = 2 + super::chrome::display_width(box_str) + super::chrome::display_width(label);
             let right_w = if tag.is_empty() {
                 0
             } else {
-                tag.chars().count() + 1
+                super::chrome::display_width(tag) + 1
             };
             let gap = width.saturating_sub(left_w + right_w).max(1);
             if is_selected {
@@ -365,8 +369,8 @@ fn build_settings_lines(
         } else {
             theme.accent
         };
-        let left_w = 2 + label.chars().count();
-        let right_w = pill.chars().count() + 1;
+        let left_w = 2 + super::chrome::display_width(label);
+        let right_w = super::chrome::display_width(&pill) + 1;
         let gap = width.saturating_sub(left_w + right_w).max(1);
 
         if is_selected {
@@ -493,7 +497,8 @@ pub(super) fn render_settings_modal(
                 Span::styled(input_buf.clone(), Style::default().fg(theme.text)),
             ]);
             f.render_widget(Paragraph::new(input_line), input_area);
-            let cursor_offset = (prefix.chars().count() + input_buf.chars().count()) as u16;
+            let cursor_offset = (super::chrome::display_width(&prefix)
+                + super::chrome::display_width(input_buf)) as u16;
             let cursor_x = input_area.x + cursor_offset.min(input_area.width.saturating_sub(1));
             f.set_cursor_position(Position::new(cursor_x, input_area.y));
         }

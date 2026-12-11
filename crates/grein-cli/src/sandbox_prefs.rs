@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
-use std::sync::Mutex;
 
 use grein_core::error::Result as CoreResult;
 use grein_core::port::outbound::PreferenceRepository;
@@ -44,38 +43,20 @@ impl SandboxTempDir {
 /// (if present on disk) and absorbs all subsequent writes in memory only.
 pub struct SandboxPreferenceRepository {
     overlay: UserPrefsStore,
-    tool_approval_policy: Mutex<String>,
 }
 
 impl SandboxPreferenceRepository {
     pub fn from_path(path: Option<&Path>) -> CoreResult<Self> {
         let overlay = match path.filter(|p| p.exists()) {
-            Some(prefs_path) => UserPrefsStore::open_read_only_snapshot(prefs_path)?,
+            Some(prefs_path) => UserPrefsStore::open_writable_in_memory_snapshot(prefs_path)?,
             None => UserPrefsStore::in_memory()?,
         };
-        let initial_policy = overlay.tool_approval_policy()?;
-        Ok(Self {
-            overlay,
-            tool_approval_policy: Mutex::new(initial_policy),
-        })
+        Ok(Self { overlay })
     }
 
     pub fn empty() -> CoreResult<Self> {
         let overlay = UserPrefsStore::in_memory()?;
-        let initial_policy = overlay.tool_approval_policy()?;
-        Ok(Self {
-            overlay,
-            tool_approval_policy: Mutex::new(initial_policy),
-        })
-    }
-
-    fn sync_tool_approval_policy(&self) {
-        if let Ok(policy) = self.overlay.tool_approval_policy() {
-            *self
-                .tool_approval_policy
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = policy;
-        }
+        Ok(Self { overlay })
     }
 }
 
@@ -141,9 +122,7 @@ impl PreferenceRepository for SandboxPreferenceRepository {
     }
 
     fn set_ui_pref(&self, key: &str, value: &str) -> CoreResult<()> {
-        self.overlay.set_ui_pref(key, value)?;
-        self.sync_tool_approval_policy();
-        Ok(())
+        self.overlay.set_ui_pref(key, value)
     }
 
     fn clear_ui_prefs(&self) -> CoreResult<usize> {
@@ -187,21 +166,12 @@ impl PreferenceRepository for SandboxPreferenceRepository {
     }
 
     fn tool_approval_policy(&self) -> CoreResult<String> {
-        Ok(self
-            .tool_approval_policy
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone())
+        self.overlay.tool_approval_policy()
     }
 
     fn set_tool_approval_policy(&self, policy: &str) -> CoreResult<()> {
         let normalized = validate_tool_approval_policy(policy)?;
-        self.overlay.set_tool_approval_policy(normalized)?;
-        *self
-            .tool_approval_policy
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = normalized.to_string();
-        Ok(())
+        self.overlay.set_tool_approval_policy(normalized)
     }
 
     fn list_profiles(&self) -> CoreResult<Vec<ProfileConfig>> {
@@ -250,9 +220,7 @@ impl PreferenceRepository for SandboxPreferenceRepository {
         only_sections: Option<&[String]>,
         replace_all: bool,
     ) -> CoreResult<ImportReport> {
-        let report = self.overlay.import_patch(patch, only_sections, replace_all)?;
-        self.sync_tool_approval_policy();
-        Ok(report)
+        self.overlay.import_patch(patch, only_sections, replace_all)
     }
 
     fn import_str(
@@ -262,9 +230,7 @@ impl PreferenceRepository for SandboxPreferenceRepository {
         only_sections: Option<&[String]>,
         replace_all: bool,
     ) -> CoreResult<ImportReport> {
-        let report = self.overlay.import_str(raw, format, only_sections, replace_all)?;
-        self.sync_tool_approval_policy();
-        Ok(report)
+        self.overlay.import_str(raw, format, only_sections, replace_all)
     }
 
     fn import_theme_str(
@@ -296,5 +262,37 @@ mod tests {
             assert_eq!(dir_mode, 0o700);
             assert_eq!(state_mode, 0o700);
         }
+    }
+
+    #[test]
+    fn sandbox_prefs_tool_approval_policy_reflects_clear_and_direct_set() {
+        let repo = SandboxPreferenceRepository::empty().expect("empty sandbox prefs");
+        repo.set_tool_approval_policy("auto").expect("set auto");
+        assert_eq!(repo.tool_approval_policy().expect("auto"), "auto");
+
+        repo.clear_ui_prefs().expect("clear ui prefs");
+        assert_eq!(
+            repo.tool_approval_policy().expect("after clear_ui_prefs"),
+            "safe"
+        );
+    }
+
+    #[test]
+    fn sandbox_prefs_from_path_absorbs_mutations_without_touching_disk() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("prefs.db");
+        let disk = UserPrefsStore::open(&db_path).expect("open disk store");
+        disk.set_theme("nord").expect("seed theme");
+        drop(disk);
+
+        let sandbox = SandboxPreferenceRepository::from_path(Some(&db_path)).expect("from_path");
+        assert_eq!(sandbox.theme().expect("read seeded"), Some("nord".to_string()));
+        sandbox
+            .set_theme("dracula")
+            .expect("sandbox writes stay writable in memory");
+        assert_eq!(sandbox.theme().expect("updated"), Some("dracula".to_string()));
+
+        let reopened = UserPrefsStore::open(&db_path).expect("reopen disk store");
+        assert_eq!(reopened.theme().expect("disk unchanged"), Some("nord".to_string()));
     }
 }

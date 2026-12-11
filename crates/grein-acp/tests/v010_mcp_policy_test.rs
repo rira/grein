@@ -340,7 +340,7 @@ fn deny_tools_globs_override_allow_all_read_allow_tools_and_cached_grants() {
         "Read_File".into(),
     ];
 
-    let mut gate = PolicyGate::new(policy);
+    let gate = PolicyGate::new(policy);
     let sid = SessionId::new("sess-1");
     let tid = ThreadId::new("thread-1");
 
@@ -460,7 +460,7 @@ fn security_policy_patch_tightens_booleans_and_deduplicates_lists() {
 
 #[test]
 fn normalized_tool_name_prefers_claude_tool_name_for_scoped_grants() {
-    let mut gate = PolicyGate::new(SecurityPolicy::ask_all());
+    let gate = PolicyGate::new(SecurityPolicy::ask_all());
     let sid = SessionId::new("sess-mcp");
     let tid = ThreadId::new("thread-mcp");
 

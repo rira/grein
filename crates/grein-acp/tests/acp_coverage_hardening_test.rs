@@ -60,7 +60,6 @@ fn policy_parses_multiline_arrays_and_deduplicates_on_merge() {
             "rm -rf*",
             "sudo*",
         ]
-        unrecognized_key = "ignored"
     "#;
 
     let policy =
@@ -139,7 +138,7 @@ fn policy_gate_scoped_always_thread_and_deny_and_param_aliases() {
         .allow_commands(vec!["cargo test".into(), "   ".into()])
         .deny_commands(vec!["rm -rf*".into()])
         .build();
-    let mut gate = PolicyGate::new(policy);
+    let gate = PolicyGate::new(policy);
 
     let cmd_alias = run_cmd_req(json!({ "command": "cargo test --lib" }));
     assert_eq!(cmd_alias.command_line(), Some("cargo test --lib"));

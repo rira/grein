@@ -51,6 +51,7 @@ fn insert_test_acp_session(
             plan_entries: Vec::new(),
             context_usage: None,
             cmd_tx,
+            commands_notify: Arc::new(tokio::sync::Notify::new()),
             listener_handle: None,
         },
     );
@@ -367,4 +368,149 @@ async fn test_listener_permission_gate_honors_live_acp_session_mode_with_deny_ov
     drop(ev_tx);
     drop(cmd_tx);
     h.await.unwrap();
+}
+
+#[tokio::test]
+async fn is_thread_in_isolated_worktree_detects_injected_sandbox_shadow_base() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace_dir = temp.path().join("workspace");
+    let shadow_base = temp.path().join("sandbox_shadow");
+    let shadow_cwd = shadow_base.join("demo-thread");
+    std::fs::create_dir_all(&workspace_dir).expect("mkdir ws");
+    std::fs::create_dir_all(&shadow_cwd).expect("mkdir shadow");
+
+    let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
+    let mut deps = EngineDependencies::for_storage(storage, workspace_dir, None);
+    deps.shadow_base_dir = Some(shadow_base);
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    let root = engine
+        .create_root_thread_in_cwd(Some("Shadow"), Some(&shadow_cwd.to_string_lossy()))
+        .await
+        .expect("root");
+    let tid: ThreadId = parse_typed_id(&root.thread_id).expect("tid");
+
+    assert!(
+        super::listener::is_thread_in_isolated_worktree(&engine.runtime, tid),
+        "sandbox shadow path under injected shadow_base_dir must be detected as isolated worktree"
+    );
+}
+
+#[tokio::test]
+async fn merge_thread_syncs_active_listener_leaf_before_unsolicited_turn() {
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let initial_leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    insert_test_acp_session(&engine, &main.thread_id, "s-sync-leaf", None, cmd_tx.clone());
+
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-sync-leaf".into(),
+        Arc::clone(&driver),
+        initial_leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    let branch = engine
+        .fork_thread_with_title(Some(&main.thread_id), Some("child"))
+        .await
+        .expect("fork");
+    engine
+        .merge_thread_with_summary(&branch.thread_id, Some(&main.thread_id), Some("merged work"))
+        .await
+        .expect("merge");
+
+    let after_merge = engine.runtime.storage.get_thread(&tid).unwrap().unwrap();
+    let landmark_leaf = after_merge.active_leaf_id;
+    assert_ne!(landmark_leaf, initial_leaf);
+
+    // Emit unsolicited agent text after merge without any PrepareSolicited call.
+    ev_tx
+        .send(DriverEvent::StreamChunk {
+            session_id: "s-sync-leaf".into(),
+            text: "unsolicited reply after merge".into(),
+        })
+        .unwrap();
+    // Wait slightly, then close stream so listener finalizes the unsolicited turn.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.unwrap();
+
+    let after_unsolicited = engine.runtime.storage.get_thread(&tid).unwrap().unwrap();
+    let assistant_node = engine
+        .runtime
+        .storage
+        .get_node(&after_unsolicited.active_leaf_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(assistant_node.content, "unsolicited reply after merge");
+    assert_eq!(
+        assistant_node.parent_id,
+        Some(landmark_leaf),
+        "unsolicited turn after merge must chain onto landmark_leaf, not pre-merge leaf"
+    );
+}
+
+#[tokio::test]
+async fn focus_workspace_emits_thread_deleted_when_root_group_rolls_back() {
+    use grein_core::model::ThreadKind;
+    use grein_workspace::port::{PtySpawnerPort, TerminalPtyHandle};
+
+    struct FailingPtySpawner;
+    impl PtySpawnerPort for FailingPtySpawner {
+        fn spawn_with_env(
+            &self,
+            _cwd: &Path,
+            _rows: u16,
+            _cols: u16,
+            _shell_override: Option<&str>,
+            _extra_env: &[(&str, &str)],
+            _on_update: Arc<dyn Fn() + Send + Sync>,
+        ) -> std::io::Result<Arc<dyn TerminalPtyHandle>> {
+            Err(std::io::Error::other("pty spawn boom"))
+        }
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ws = temp.path().join("ws");
+    std::fs::create_dir_all(&ws).expect("mkdir ws");
+
+    let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
+    let mut deps = EngineDependencies::for_storage(storage, ws.clone(), None);
+    deps.pty_spawner = Arc::new(FailingPtySpawner);
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    let mut rx = engine.subscribe_tui_events();
+
+    let err = engine
+        .focus_or_create_workspace_for_mode_and_profile(&ws, ThreadKind::Terminal, None)
+        .await
+        .expect_err("failing pty spawner must fail focus");
+    assert!(err.to_string().contains("pty spawn boom"));
+
+    let mut created_group_id = None;
+    let mut deleted_ids = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        match ev {
+            TuiEngineEvent::ThreadCreated { thread } => {
+                created_group_id = Some(thread.id);
+            }
+            TuiEngineEvent::ThreadDeleted { thread_id, .. } => {
+                deleted_ids.push(thread_id);
+            }
+            _ => {}
+        }
+    }
+    let gid = created_group_id.expect("group ThreadCreated must have been emitted");
+    assert!(
+        deleted_ids.contains(&gid),
+        "ThreadDeleted must be emitted for rolled-back root group {gid}; got {deleted_ids:?}"
+    );
 }

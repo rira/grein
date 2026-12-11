@@ -170,7 +170,7 @@ done
         .expect("merge_thread");
     port.resolve_permission("nonexistent-perm", true)
         .await
-        .expect("resolve_permission");
+        .expect_err("unknown permission request_id must error");
 
     let next_active = port
         .delete_thread(&forked.id)

@@ -94,10 +94,11 @@ impl App {
             if forward {
                 self.worktree_panel.worktree_diff_scroll = self
                     .worktree_panel.worktree_diff_scroll
-                    .saturating_add(lines as u16)
+                    .saturating_add(lines)
                     .min(self.worktree_panel.worktree_diff_max_scroll);
             } else {
-                self.worktree_panel.worktree_diff_scroll = self.worktree_panel.worktree_diff_scroll.saturating_sub(lines as u16);
+                self.worktree_panel.worktree_diff_scroll =
+                    self.worktree_panel.worktree_diff_scroll.saturating_sub(lines);
             }
             return;
         }

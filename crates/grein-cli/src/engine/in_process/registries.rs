@@ -14,10 +14,10 @@ use grein_core::port::dto::{
 use grein_core::port::outbound::PreferenceRepository;
 use grein_core::profiles::{IsolationBackend, ProfileConfig, ProfilePolicyConfig};
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex, OwnedMutexGuard};
+use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex, Notify, OwnedMutexGuard};
 
 use super::super::ports::{AgentIsolationPort, IsolationBackendKey, PreparedSpawn};
-use super::super::types::{EngineError, PermissionDecisionPayload};
+use super::super::types::EngineError;
 use super::providers::{build_provider_registry, AcpProviderRuntime};
 use super::{EngineDependencies, EventBus};
 use crate::subagent_watch::SubagentObserverPort;
@@ -35,6 +35,7 @@ pub(super) enum SessionListenerCmd {
     AbortSolicited {
         ack_tx: oneshot::Sender<bool>,
     },
+    SyncLeaf(NodeId),
 }
 
 pub(super) struct ActiveAcpSession {
@@ -54,6 +55,7 @@ pub(super) struct ActiveAcpSession {
     pub plan_entries: Vec<PlanEntry>,
     pub context_usage: Option<ContextUsage>,
     pub(super) cmd_tx: mpsc::UnboundedSender<SessionListenerCmd>,
+    pub(super) commands_notify: Arc<Notify>,
     pub(super) listener_handle: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -100,7 +102,6 @@ pub(super) struct DriverSlot {
 #[derive(Default)]
 pub(super) struct EngineState {
     pub(super) last_node: Option<NodeId>,
-    pub(super) decisions: Vec<PermissionDecisionPayload>,
     pub(super) active_acp_sessions: HashMap<String, ActiveAcpSession>,
     pub(super) pending_permissions: HashMap<String, PendingPermissionRecord>,
     pub(super) default_config: HashMap<String, HashMap<String, String>>,
@@ -150,6 +151,7 @@ impl AgentIsolationPort for PassthroughAgentIsolation {
             spawn_config: base_spawn,
             mcp_servers: Vec::<AcpMcpServer>::new(),
             pod_name: None,
+            session_cwd: None,
         })
     }
 }
@@ -253,12 +255,8 @@ impl DriverRegistry {
             .unwrap_or_default()
     }
 
-    pub(super) fn pod_tracking_isolations(&self) -> Vec<Arc<dyn AgentIsolationPort>> {
-        self.isolation_backends
-            .values()
-            .filter(|backend| backend.tracks_pod_scope())
-            .cloned()
-            .collect()
+    pub(super) fn all_isolations(&self) -> Vec<Arc<dyn AgentIsolationPort>> {
+        self.isolation_backends.values().cloned().collect()
     }
 
     pub(super) fn get(&self, provider_id: &str) -> Option<&Arc<AcpProviderRuntime>> {

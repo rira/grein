@@ -49,7 +49,7 @@ pub struct WorktreePanelState {
     pub worktree_list_in_flight: bool,
     pub worktree_diff_path: Option<String>,
     pub worktree_diff_preview: String,
-    pub worktree_diff_scroll: u16,
-    pub worktree_diff_max_scroll: u16,
+    pub worktree_diff_scroll: usize,
+    pub worktree_diff_max_scroll: usize,
     pub worktree_diff_in_flight: Option<String>,
 }

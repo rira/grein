@@ -74,40 +74,47 @@ fn write_enter_sequence<W: Write>(
     writer.flush()
 }
 
+fn record_io_err(first_err: &mut Option<io::Error>, res: io::Result<()>) {
+    if let Err(err) = res {
+        if first_err.is_none() {
+            *first_err = Some(err);
+        }
+    }
+}
+
 pub fn restore_with_writer<W: Write>(
     writer: &mut W,
     plan: &TerminalProtocolPlan,
     modes: &mut ActiveTerminalModes,
     disable_raw: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut write_res = Ok(());
+    let mut first_err: Option<io::Error> = None;
     if !plan.leave_bytes.is_empty() {
-        write_res = writer.write_all(&plan.leave_bytes);
+        record_io_err(&mut first_err, writer.write_all(&plan.leave_bytes));
     }
-    if write_res.is_ok() && modes.focus_change {
-        write_res = queue!(writer, DisableFocusChange);
+    if modes.focus_change {
+        record_io_err(&mut first_err, queue!(writer, DisableFocusChange));
     }
-    if write_res.is_ok() && modes.mouse_capture {
-        write_res = queue!(writer, DisableMouseCapture);
+    if modes.mouse_capture {
+        record_io_err(&mut first_err, queue!(writer, DisableMouseCapture));
     }
-    if write_res.is_ok() && modes.bracketed_paste {
-        write_res = queue!(writer, DisableBracketedPaste);
+    if modes.bracketed_paste {
+        record_io_err(&mut first_err, queue!(writer, DisableBracketedPaste));
     }
-    if write_res.is_ok() && modes.alternate_screen {
-        write_res = queue!(writer, LeaveAlternateScreen);
+    if modes.alternate_screen {
+        record_io_err(&mut first_err, queue!(writer, LeaveAlternateScreen));
     }
-    if write_res.is_ok() {
-        write_res = writer.flush();
-    }
+    record_io_err(&mut first_err, writer.flush());
 
-    let raw_res = if modes.raw_mode {
-        disable_raw()
-    } else {
-        Ok(())
-    };
+    if modes.raw_mode {
+        record_io_err(&mut first_err, disable_raw());
+    }
     *modes = ActiveTerminalModes::default();
 
-    write_res.and(raw_res)
+    match first_err {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
 }
 
 pub struct TerminalSessionHost {
@@ -138,6 +145,17 @@ impl TerminalSessionHost {
         install_panic_restore_hook();
 
         enable_raw_mode()?;
+        let initial_modes = ActiveTerminalModes {
+            raw_mode: true,
+            ..ActiveTerminalModes::default()
+        };
+        if let Ok(mut guard) = PANIC_RESTORE_STATE.lock() {
+            *guard = Some(PanicRestoreState {
+                host_id,
+                plan: plan.clone(),
+                active_modes: initial_modes,
+            });
+        }
         let mut pending_input_bytes = Vec::new();
         if let Some(timeout_ms) = plan.probe_kitty_timeout_ms {
             if let Ok(probe) =
@@ -223,6 +241,17 @@ impl TerminalSessionHost {
         writer: &mut W,
         enable_raw: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<Self> {
+        Self::enter_with_writer_with_rollback(adapter, env, opts, writer, enable_raw, || Ok(()))
+    }
+
+    pub fn enter_with_writer_with_rollback<W: Write>(
+        adapter: Arc<dyn TerminalAdapter>,
+        env: TerminalEnv,
+        opts: TerminalSessionOptions,
+        writer: &mut W,
+        enable_raw: impl FnOnce() -> io::Result<()>,
+        disable_raw: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<Self> {
         let capabilities = adapter.capabilities(&env);
         let plan = adapter.protocol_plan(&env, &opts);
         enable_raw()?;
@@ -237,7 +266,7 @@ impl TerminalSessionHost {
         };
 
         if let Err(err) = write_enter_sequence(writer, &opts, &capabilities, &plan) {
-            let _ = restore_with_writer(writer, &plan, &mut active_modes, || Ok(()));
+            let _ = restore_with_writer(writer, &plan, &mut active_modes, disable_raw);
             return Err(err);
         }
 

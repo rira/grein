@@ -25,9 +25,80 @@ pub struct DaemonStatusOutput {
 }
 
 pub fn read_pid_file(pid_path: &Path) -> Option<u32> {
-    let raw = std::fs::read_to_string(pid_path).ok()?;
+    use std::io::Read;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts.open(pid_path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.uid() != current_euid() {
+            return None;
+        }
+    }
+    let mut raw = String::new();
+    file.take(64).read_to_string(&mut raw).ok()?;
     let pid = raw.trim().parse::<u32>().ok()?;
     (pid > 0).then_some(pid)
+}
+
+fn name_matches_grein(candidate: &str) -> bool {
+    let trimmed = candidate.trim();
+    let base = Path::new(trimmed)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(trimmed);
+    matches!(base, "grein" | ".grein-wrapped")
+}
+
+#[cfg(target_os = "linux")]
+fn is_grein_process(pid: u32) -> bool {
+    if let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
+        if name_matches_grein(&comm) {
+            return true;
+        }
+    }
+    if let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) {
+        if let Some(first) = cmdline.split(|&b| b == 0).next() {
+            if let Ok(arg0) = std::str::from_utf8(first) {
+                if !arg0.is_empty() && name_matches_grein(arg0) {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) {
+        if let Some(s) = exe.to_str() {
+            if name_matches_grein(s) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn is_grein_process(pid: u32) -> bool {
+    let Ok(output) = Command::new("ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    output.status.success() && name_matches_grein(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(not(unix))]
+fn is_grein_process(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -309,6 +380,20 @@ pub async fn stop_daemon(
         return Ok(());
     }
 
+    if !is_grein_process(pid) {
+        if UnixStream::connect(socket_path).is_ok() {
+            return Err(io::Error::other(format!(
+                "refusing to signal pid {pid} (not a grein process), and daemon socket {} is reachable",
+                socket_path.display()
+            ))
+            .into());
+        }
+        let _ = std::fs::remove_file(&pid_path);
+        cleanup_stale_socket(socket_path);
+        println!("Refused to signal non-grein pid {pid}; cleaned up stale daemon PID file.");
+        return Ok(());
+    }
+
     send_sigterm(pid)?;
     let deadline = Instant::now() + STOP_TIMEOUT;
     loop {
@@ -397,5 +482,48 @@ mod tests {
         assert!(std::fs::symlink_metadata(&sock).is_err());
         assert!(std::fs::symlink_metadata(&pid_path).is_err());
         assert_eq!(std::fs::read_to_string(&secret).unwrap(), "keep-me\n");
+    }
+
+    #[tokio::test]
+    async fn stop_daemon_refuses_to_signal_non_grein_pid_and_cleans_stale_pid() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let sock = temp.path().join("recycled.sock");
+        let pid_path = pid_path_for_socket(&sock);
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let sleep_pid = child.id();
+        std::fs::write(&pid_path, format!("{sleep_pid}\n")).expect("write pid");
+
+        let res = stop_daemon(&sock).await;
+        assert!(res.is_ok(), "unexpected error: {res:?}");
+        assert!(
+            is_pid_alive(sleep_pid),
+            "stop_daemon must NOT send SIGTERM to recycled non-grein PID {sleep_pid}"
+        );
+        assert!(
+            std::fs::symlink_metadata(&pid_path).is_err(),
+            "stale pid file must be cleaned up"
+        );
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn read_pid_file_rejects_symlink_with_o_nofollow() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("real.pid");
+        std::fs::write(&target, "12345\n").expect("write target");
+        let link = temp.path().join("link.pid");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+
+        assert_eq!(
+            read_pid_file(&link),
+            None,
+            "read_pid_file must refuse symlink via O_NOFOLLOW"
+        );
     }
 }

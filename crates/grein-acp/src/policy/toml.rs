@@ -15,17 +15,23 @@ pub(super) fn from_toml_configs(
     SecurityPolicy::from_configs_with_decoder(decoder(), global_toml, local_toml)
 }
 
+const ALLOWED_SECTIONS: &[&str] = &["permissions", "worktree", "policy"];
+
 impl PolicyConfigDecoder for TomlCratePolicyDecoder {
     fn decode(&self, content: &str) -> Result<SecurityPolicyPatch, PolicyError> {
         let table: toml::Table =
             toml::from_str(content).map_err(|e| PolicyError::ParseError(e.to_string()))?;
         let mut patch = SecurityPolicyPatch::default();
-        apply_table(&table, &mut patch)?;
+        apply_table(&table, &mut patch, true)?;
         Ok(patch)
     }
 }
 
-fn apply_table(table: &toml::Table, patch: &mut SecurityPolicyPatch) -> Result<(), PolicyError> {
+fn apply_table(
+    table: &toml::Table,
+    patch: &mut SecurityPolicyPatch,
+    allow_sections: bool,
+) -> Result<(), PolicyError> {
     for (key, val) in table {
         match key.as_str() {
             "allow_read_tools" | "auto_allow_read_tools" => {
@@ -54,10 +60,18 @@ fn apply_table(table: &toml::Table, patch: &mut SecurityPolicyPatch) -> Result<(
             "deny_tools" => {
                 patch.deny_tools.extend(expect_string_array(key, val)?);
             }
-            _ => {
-                if let toml::Value::Table(nested) = val {
-                    apply_table(nested, patch)?;
-                }
+            section if allow_sections && ALLOWED_SECTIONS.contains(&section) => {
+                let nested = val.as_table().ok_or_else(|| {
+                    PolicyError::ParseError(format!(
+                        "Expected table for section [{section}], got {val}"
+                    ))
+                })?;
+                apply_table(nested, patch, false)?;
+            }
+            unknown => {
+                return Err(PolicyError::ParseError(format!(
+                    "Unknown policy configuration key or section: '{unknown}'"
+                )));
             }
         }
     }
