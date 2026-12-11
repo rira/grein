@@ -6,7 +6,7 @@ use crate::app::{
     TranscriptCacheKey, TranscriptRenderCache,
 };
 use crate::markdown::{LineMeta, WrappableLine};
-use crate::search::{highlight_lines_with_matches, SearchDirection, TranscriptSearchState};
+use crate::search::{highlight_lines_with_matches_themed, SearchDirection, TranscriptSearchState};
 use crate::selection::{apply_selection_highlight, SelectionPane};
 use crate::split::SlotId;
 use crate::theme::ThemePalette;
@@ -19,7 +19,7 @@ use ratatui::Frame;
 use super::group_pane::format_agent_pane_title_with_badge;
 use super::layout::{
     right_pane_border_style_for_slot, right_pane_selection_colors, rounded_block,
-    rounded_block_styled,
+    rounded_block_styled, theme_text_style,
 };
 
 pub(super) struct TranscriptPaneRenderResult {
@@ -39,7 +39,9 @@ pub(super) struct WorktreeDiffRenderResult {
     pub(super) meta: Arc<Vec<LineMeta>>,
 }
 
-pub(super) use super::terminal_pane::{render_terminal_pane, render_terminal_pane_opts};
+pub(super) use super::terminal_pane::{
+    render_terminal_pane_opts_with_color_support, render_terminal_pane_with_color_support,
+};
 
 pub(super) fn render_worktree_diff_pane(
     f: &mut Frame,
@@ -127,7 +129,7 @@ pub(super) fn render_worktree_diff_pane_opts(
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled("  Path: ", Style::default().fg(theme.muted)),
-                Span::styled(entry.path.clone(), Style::default().fg(theme.text)),
+                Span::styled(entry.path.clone(), theme_text_style(theme)),
             ]),
             Line::from(vec![
                 Span::styled(" Attached: ", Style::default().fg(theme.muted)),
@@ -150,7 +152,7 @@ pub(super) fn render_worktree_diff_pane_opts(
                             .collect::<Vec<_>>()
                             .join(", ")
                     },
-                    Style::default().fg(theme.text),
+                    theme_text_style(theme),
                 ),
             ]),
             Line::raw(""),
@@ -184,7 +186,7 @@ pub(super) fn render_worktree_diff_pane_opts(
                 } else if diff_line.starts_with('-') {
                     Style::default().fg(theme.diff_del)
                 } else {
-                    Style::default().fg(theme.text)
+                    theme_text_style(theme)
                 };
                 lines.push(Line::from(Span::styled(diff_line.to_string(), style)));
             }
@@ -607,10 +609,11 @@ pub(super) fn render_agent_transcript_pane_for_slot(
             if let Some(cached_hl) = cache.as_deref().and_then(|c| c.get_highlighted(&hl_key)) {
                 cached_hl
             } else {
-                let highlighted = highlight_lines_with_matches(
+                let highlighted = highlight_lines_with_matches_themed(
                     (*base_lines).clone(),
                     &effective_for_hl.matches,
                     effective_for_hl.current_index,
+                    theme,
                 );
                 if let Some(ref mut c) = cache {
                     c.insert_highlighted(hl_key, highlighted)

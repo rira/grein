@@ -1,15 +1,99 @@
+use std::borrow::Cow;
+
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
-use super::layout::{centered_popup_rect, rounded_popup_block};
+use super::layout::{centered_popup_rect, rounded_popup_block, theme_text_style};
 
-use crate::app::PendingPermission;
+use crate::app::{AppState, PendingPermission};
 use crate::theme::ThemePalette;
 
-const FOOTER_HINTS: &str = "[y] Allow once · [a] Always · [t] Thread · [n] Deny";
+const FOOTER_HINTS: &str = "[y] Allow once · [a] Always · [t] Thread · [n] Deny · [Esc] Defer";
+
+fn humanize_permission_kind(kind: &str) -> Cow<'_, str> {
+    let trimmed = kind.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "allow_once" => Cow::Borrowed("Allow once"),
+        "allow_always" => Cow::Borrowed("Allow always"),
+        "allow_thread" => Cow::Borrowed("Allow in thread"),
+        "allow_session" => Cow::Borrowed("Allow in session"),
+        "reject_once" => Cow::Borrowed("Deny once"),
+        "reject_always" => Cow::Borrowed("Deny always"),
+        "deny" => Cow::Borrowed("Deny"),
+        _ => Cow::Borrowed(trimmed),
+    }
+}
+
+fn build_context_header_line(
+    perm: &PendingPermission,
+    state: &AppState,
+    theme: &ThemePalette,
+) -> Option<Line<'static>> {
+    let stored = state.modals.permission_meta(&perm.request_id);
+    let tid = perm
+        .thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let thread_title = stored
+        .and_then(|m| m.thread_title.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            tid.filter(|id| {
+                state.thread_store.threads.iter().any(|t| t.id == *id)
+                    || state.thread_store.thread_meta.contains_key(*id)
+            })
+            .map(|id| state.display_title_for(id, id))
+        });
+    let profile_name = stored
+        .and_then(|m| m.profile_name.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            tid.and_then(|id| state.thread_store.thread_meta.get(id))
+                .and_then(|m| m.profile_id.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+    let branch_name = stored
+        .and_then(|m| m.branch_name.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            tid.and_then(|id| state.thread_store.thread_meta.get(id))
+                .and_then(|m| m.git_branch.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut push_part = |label: &'static str, value: String| {
+        if !spans.is_empty() {
+            spans.push(Span::styled(" · ", Style::default().fg(theme.muted)));
+        }
+        spans.push(Span::styled(label, Style::default().fg(theme.muted)));
+        spans.push(Span::styled(value, theme_text_style(theme)));
+    };
+    if let Some(title) = thread_title {
+        push_part("Thread: ", title);
+    }
+    if let Some(profile) = profile_name {
+        push_part("Profile: ", profile);
+    }
+    if let Some(branch) = branch_name {
+        push_part("Branch: ", branch);
+    }
+    (!spans.is_empty()).then(|| Line::from(spans))
+}
 
 fn strip_duplicate_tool_prefix<'a>(description: &'a str, tool: &str) -> &'a str {
     let trimmed = description.trim_start();
@@ -58,7 +142,7 @@ fn build_wrapped_description(
     }
     let desc_lines: Vec<Line<'static>> = effective
         .lines()
-        .map(|line| Line::from(Span::styled(line.to_string(), Style::default().fg(theme.text))))
+        .map(|line| Line::from(Span::styled(line.to_string(), theme_text_style(theme))))
         .collect();
     if desc_lines.is_empty() {
         return Vec::new();
@@ -96,7 +180,12 @@ fn build_visible_option_lines(
             let kind_suffix = if opt.kind.trim().is_empty() {
                 String::new()
             } else {
-                format!(" ({})", opt.kind)
+                let human = humanize_permission_kind(&opt.kind);
+                if label.eq_ignore_ascii_case(&human) {
+                    String::new()
+                } else {
+                    format!(" ({human})")
+                }
             };
             if is_selected {
                 let bg = theme.selection_bg;
@@ -114,7 +203,7 @@ fn build_visible_option_lines(
             } else {
                 Line::from(vec![
                     Span::raw("  "),
-                    Span::styled(format!("{num}. {label}"), Style::default().fg(theme.text)),
+                    Span::styled(format!("{num}. {label}"), theme_text_style(theme)),
                     Span::styled(kind_suffix, Style::default().fg(theme.muted)),
                 ])
             }
@@ -152,6 +241,7 @@ pub(super) fn render_permission_modal(
     f: &mut Frame,
     area: Rect,
     perm: &PendingPermission,
+    state: &AppState,
     queued_after_active: usize,
     scroll_offset: u16,
     theme: &ThemePalette,
@@ -177,6 +267,27 @@ pub(super) fn render_permission_modal(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
+    let mut header_lines: Vec<Line<'static>> = Vec::new();
+    if let Some(ctx_line) = build_context_header_line(perm, state, theme) {
+        header_lines.push(ctx_line);
+    }
+    if let Some(tool) = tool_name {
+        header_lines.push(Line::from(vec![
+            Span::styled(
+                "Tool: ",
+                Style::default()
+                    .fg(theme.muted)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                tool.to_string(),
+                Style::default()
+                    .fg(theme.warning)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]));
+    }
+
     let wrapped_desc = build_wrapped_description(&perm.description, tool_name, inner_width, theme);
     let footer_raw = vec![Line::from(Span::styled(
         FOOTER_HINTS,
@@ -188,7 +299,7 @@ pub(super) fn render_permission_modal(
         crate::markdown::wrap_styled_lines_plain_with_meta(footer_raw, inner_width).0;
     let footer_h = footer_lines.len().max(1);
 
-    let header_h = usize::from(tool_name.is_some());
+    let header_h = header_lines.len();
     let desc_total_rows = wrapped_desc.len();
     let options_count = perm.options.len();
     let sep_opt_ideal = usize::from(options_count > 0 && (header_h > 0 || desc_total_rows > 0));
@@ -214,8 +325,10 @@ pub(super) fn render_permission_modal(
     let actual_footer_h = footer_h.min(avail);
     let mut rem = avail - actual_footer_h;
 
-    let actual_header_h = if header_h > 0 && (options_count == 0 || rem > 1) {
-        1.min(rem)
+    let actual_header_h = if header_h > 0 && (options_count == 0 || rem > header_h) {
+        header_h.min(rem)
+    } else if header_h > 0 && rem > 1 {
+        1
     } else {
         0
     };
@@ -263,26 +376,12 @@ pub(super) fn render_permission_modal(
     f.render_widget(popup_block, popup_area);
 
     if actual_header_h > 0 {
-        if let Some(tool) = tool_name {
-            let header_line = Line::from(vec![
-                Span::styled(
-                    "Tool: ",
-                    Style::default()
-                        .fg(theme.muted)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    tool.to_string(),
-                    Style::default()
-                        .fg(theme.warning)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            ]);
-            f.render_widget(
-                Paragraph::new(header_line),
-                Rect::new(inner.x, inner.y, inner.width, 1),
-            );
-        }
+        let visible_headers: Vec<Line<'static>> =
+            header_lines.into_iter().take(actual_header_h).collect();
+        f.render_widget(
+            Paragraph::new(visible_headers),
+            Rect::new(inner.x, inner.y, inner.width, actual_header_h as u16),
+        );
     }
 
     if desc_h > 0 {

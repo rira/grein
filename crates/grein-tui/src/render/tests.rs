@@ -534,9 +534,9 @@ fn plan_strip_anchored_connector_and_step_contrast() {
     assert_eq!(buf[(6, 1)].fg, theme.muted);
 
     assert_eq!(buf[(4, 2)].symbol(), "●");
-    assert_eq!(buf[(4, 2)].fg, theme.warning);
+    assert_eq!(buf[(4, 2)].fg, theme.accent);
     assert!(buf[(4, 2)].modifier.contains(Modifier::BOLD));
-    assert_eq!(buf[(6, 2)].fg, theme.warning);
+    assert_eq!(buf[(6, 2)].fg, theme.accent);
     assert!(buf[(6, 2)].modifier.contains(Modifier::BOLD));
 
     assert_eq!(buf[(4, 3)].symbol(), "○");

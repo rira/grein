@@ -14,7 +14,8 @@ use grein_tui::keymap::{KeymapPreset, PRESET_PREF_KEY};
 use grein_tui::render::{render_app_mut, SettingsModalHitMap};
 use grein_tui::runner::run_with_engine_events_and_services;
 use grein_tui::theme::{
-    ordered_color_fields, SettingsModalTab, ThemePalette, ThemePickerModal, ThemePreset,
+    color_swatches_for, ordered_color_fields, SettingsModalTab, ThemePalette, ThemePickerModal,
+    ThemePreset, ThemeTone,
 };
 use grein_tui::{FocusedPane, TuiServices};
 use ratatui::backend::TestBackend;
@@ -205,47 +206,41 @@ fn ordered_color_fields_puts_key_tokens_at_top_and_backwards_compat_new() {
 }
 
 #[test]
-fn colors_tab_cycle_inline_hex_validation_reset_and_esc_preserves_committed_colors() {
+fn colors_tab_cycle_inline_hex_validation_reset_and_esc_reverts_unsaved_edits() {
     let mut app = App::new();
     app.apply_preferences(&UserPreferencesSnapshot {
         theme: Some("nord".to_string()),
         ..Default::default()
     });
+    app.pending_actions.clear();
+    let nord_palette = app.ui_prefs.theme_palette.clone();
+    let user_swatches = color_swatches_for("user_text", ThemeTone::Dark);
     app.open_theme_picker_on_tab(SettingsModalTab::Colors);
 
-    // First token is user_text; Space cycles swatch from "default" -> "#a6e3a1"
+    // First token is user_text; Space cycles swatch from "default" -> swatch[1] as live draft
     app.handle_key_event(key(KeyCode::Char(' ')));
     assert_eq!(
         app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
-        Some("#a6e3a1")
+        Some(user_swatches[1])
     );
-    assert_eq!(app.ui_prefs.theme_palette.user_text, Color::Rgb(0xa6, 0xe3, 0xa1));
     assert_eq!(
-        app.pending_actions.pop_front(),
-        Some(AppAction::SaveThemeColorOverride {
-            token: "user_text".to_string(),
-            value: Some("#a6e3a1".to_string()),
-        })
+        app.ui_prefs.theme_palette.user_text,
+        ThemePalette::parse_color(user_swatches[1]).unwrap()
     );
+    assert!(app.pending_actions.is_empty());
 
-    // 'c' cycles to next swatch "#89b4fa"
+    // 'c' cycles to next swatch[2]
     app.handle_key_event(key(KeyCode::Char('c')));
     assert_eq!(
         app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
-        Some("#89b4fa")
+        Some(user_swatches[2])
     );
-    assert_eq!(
-        app.pending_actions.pop_front(),
-        Some(AppAction::SaveThemeColorOverride {
-            token: "user_text".to_string(),
-            value: Some("#89b4fa".to_string()),
-        })
-    );
+    assert!(app.pending_actions.is_empty());
 
-    // Move down to inline_code and open inline color_input via Enter
+    // Move down to inline_code and open inline color_input via 'e'
     app.handle_key_event(key(KeyCode::Down));
     assert_eq!(app.theme_picker().unwrap().color_selected, 1);
-    app.handle_key_event(key(KeyCode::Enter));
+    app.handle_key_event(key(KeyCode::Char('e')));
     assert!(app.theme_picker().unwrap().color_input.is_some());
 
     // Esc cancels inline input while staying on Colors tab
@@ -258,7 +253,7 @@ fn colors_tab_cycle_inline_hex_validation_reset_and_esc_preserves_committed_colo
     assert!(app.theme_picker().unwrap().color_input.is_none());
 
     // Re-open inline input, clear, enter invalid color -> sets color_error without closing
-    app.handle_key_event(key(KeyCode::Enter));
+    app.handle_key_event(key(KeyCode::Char('e')));
     let len = app
         .theme_picker()
         .unwrap()
@@ -277,7 +272,7 @@ fn colors_tab_cycle_inline_hex_validation_reset_and_esc_preserves_committed_colo
     assert!(app.theme_picker().unwrap().color_error.is_some());
     assert!(app.pending_actions.is_empty());
 
-    // Replace with valid #ff00aa and Enter -> commits and clears input & error
+    // Replace with valid #ff00aa and Enter -> updates live draft & clears input & error
     for _ in 0.."not-a-color".len() {
         app.handle_key_event(key(KeyCode::Backspace));
     }
@@ -295,16 +290,10 @@ fn colors_tab_cycle_inline_hex_validation_reset_and_esc_preserves_committed_colo
         app.ui_prefs.theme_palette.inline_code,
         Color::Rgb(0xff, 0x00, 0xaa)
     );
-    assert_eq!(
-        app.pending_actions.pop_front(),
-        Some(AppAction::SaveThemeColorOverride {
-            token: "inline_code".to_string(),
-            value: Some("#ff00aa".to_string()),
-        })
-    );
+    assert!(app.pending_actions.is_empty());
 
-    // Switch to Themes, preview another preset, then Esc -> reverts preset preview BUT keeps committed Colors edits!
-    app.handle_key_event(key(KeyCode::Left));
+    // Switch to Themes, preview another preset, then Esc -> reverts BOTH preset preview and unsaved Colors edits
+    app.handle_key_event(key(KeyCode::BackTab));
     assert_eq!(
         app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Themes
@@ -314,20 +303,44 @@ fn colors_tab_cycle_inline_hex_validation_reset_and_esc_preserves_committed_colo
     app.handle_key_event(key(KeyCode::Esc));
     assert!(app.theme_picker().is_none());
     assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Nord);
+    assert!(app.ui_prefs.theme_overrides.is_empty());
+    assert_eq!(app.ui_prefs.theme_palette, nord_palette);
+    assert!(app.pending_actions.is_empty());
+
+    // Re-open Colors, edit inline_code, Enter commits, then re-open and reset via 'r' + Enter
+    app.open_theme_picker_on_tab(SettingsModalTab::Colors);
+    app.handle_key_event(key(KeyCode::Down));
+    app.handle_key_event(key(KeyCode::Char('e')));
+    let len2 = app
+        .theme_picker()
+        .unwrap()
+        .color_input
+        .as_ref()
+        .unwrap()
+        .len();
+    for _ in 0..len2 {
+        app.handle_key_event(key(KeyCode::Backspace));
+    }
+    for ch in "#ff00aa".chars() {
+        app.handle_key_event(key(KeyCode::Char(ch)));
+    }
+    app.handle_key_event(key(KeyCode::Enter));
+    app.handle_key_event(key(KeyCode::Enter));
+    assert!(app.theme_picker().is_none());
     assert_eq!(
-        app.ui_prefs.theme_overrides.get("inline_code").map(String::as_str),
-        Some("#ff00aa")
-    );
-    assert_eq!(
-        app.ui_prefs.theme_palette.inline_code,
-        Color::Rgb(0xff, 0x00, 0xaa)
+        app.pending_actions.pop_front(),
+        Some(AppAction::SaveThemeColorOverride {
+            token: "inline_code".to_string(),
+            value: Some("#ff00aa".to_string()),
+        })
     );
 
-    // Re-open Colors and reset inline_code via 'r'
     app.open_theme_picker_on_tab(SettingsModalTab::Colors);
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Char('r')));
     assert!(!app.ui_prefs.theme_overrides.contains_key("inline_code"));
+    assert!(app.pending_actions.is_empty());
+    app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveThemeColorOverride {
@@ -532,17 +545,18 @@ fn mouse_navigation_tabs_arrows_right_click_list_click_scroll_and_dismiss() {
         })
     );
 
-    // Click row in Colors: first selects, second cycles swatch
+    // Click row in Colors: row 0 is category header, row 1 is user_text, row 2 is inline_code
     app.open_theme_picker_on_tab(SettingsModalTab::Colors);
     let _ = render_screen(&mut app, 90, 26);
     let hit_map = app.interaction.settings_modal_hit_map.unwrap();
-    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 1)));
+    let expected_inline_swatch = color_swatches_for("inline_code", ThemeTone::Dark)[1];
+    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 2)));
     assert_eq!(app.theme_picker().unwrap().color_selected, 1);
     assert!(!app.ui_prefs.theme_overrides.contains_key("inline_code"));
-    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 1)));
+    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 2)));
     assert_eq!(
         app.ui_prefs.theme_overrides.get("inline_code").map(String::as_str),
-        Some("#a6e3a1")
+        Some(expected_inline_swatch)
     );
 
     // Click row 0 in Settings -> toggles Composer autocomplete
@@ -654,12 +668,18 @@ async fn runner_dispatches_save_theme_color_override_to_engine() {
         ev_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     ev_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
-    // Space cycles user_text -> #a6e3a1
+    // Space cycles user_text -> swatch[1], Enter commits & closes modal
     ev_tx.send(Event::Key(key(KeyCode::Char(' ')))).unwrap();
-    // 'r' resets user_text -> None
+    ev_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
+    // Re-open :colors, 'r' resets user_text -> None, Enter commits & closes modal
+    ev_tx.send(Event::Key(key(KeyCode::Char(':')))).unwrap();
+    for ch in "colors".chars() {
+        ev_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    ev_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
     ev_tx.send(Event::Key(key(KeyCode::Char('r')))).unwrap();
-    // Esc closes modal, then /quit exits runner
-    ev_tx.send(Event::Key(key(KeyCode::Esc))).unwrap();
+    ev_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
+    // 'q' exits runner
     ev_tx.send(Event::Key(key(KeyCode::Char('q')))).unwrap();
 
     run_with_engine_events_and_services(
@@ -675,10 +695,11 @@ async fn runner_dispatches_save_theme_color_override_to_engine() {
     // Give spawned tasks a brief moment to complete
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let recorded = saved.lock().unwrap().clone();
+    let expected_swatch = color_swatches_for("user_text", ThemeTone::Dark)[1];
     assert_eq!(
         recorded,
         vec![
-            ("user_text".to_string(), Some("#a6e3a1".to_string())),
+            ("user_text".to_string(), Some(expected_swatch.to_string())),
             ("user_text".to_string(), None),
         ]
     );
@@ -750,10 +771,11 @@ fn mouse_scroll_and_row_click_while_editing_color_input_do_not_apply_draft_to_ot
     let mut app = App::new();
     app.open_theme_picker_on_tab(SettingsModalTab::Colors);
     let _ = render_screen(&mut app, 90, 26);
-    let hit_map = app.interaction.settings_modal_hit_map.unwrap();
 
-    // Open inline color_input on row 0 (user_text) and type a draft
-    app.handle_key_event(key(KeyCode::Enter));
+    // Open inline color_input on token 0 (user_text) via 'e' and type a draft
+    app.handle_key_event(key(KeyCode::Char('e')));
+    let _ = render_screen(&mut app, 90, 26);
+    let hit_map = app.interaction.settings_modal_hit_map.unwrap();
     let existing_len = app
         .theme_picker()
         .unwrap()
@@ -781,8 +803,8 @@ fn mouse_scroll_and_row_click_while_editing_color_input_do_not_apply_draft_to_ot
         assert_eq!(picker.color_input.as_deref(), Some("#112233"));
     }
 
-    // Left-clicking the same row (row 0) while editing must NOT cycle swatch
-    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y)));
+    // Left-clicking the same row (visual row 1 = user_text) while editing must NOT cycle swatch
+    assert!(app.handle_mouse_event(mouse_left(hit_map.list_area.x + 2, hit_map.list_area.y + 1)));
     assert!(app.ui_prefs.theme_overrides.is_empty());
     assert!(app.pending_actions.is_empty());
     assert_eq!(
@@ -790,10 +812,10 @@ fn mouse_scroll_and_row_click_while_editing_color_input_do_not_apply_draft_to_ot
         Some("#112233")
     );
 
-    // Left-clicking row 1 (inline_code) cancels token A's draft before selecting row 1
+    // Left-clicking visual row 2 (inline_code) cancels token A's draft before selecting token 1
     assert!(app.handle_mouse_event(mouse_left(
         hit_map.list_area.x + 2,
-        hit_map.list_area.y + 1
+        hit_map.list_area.y + 2
     )));
     {
         let picker = app.theme_picker().unwrap();
@@ -1038,10 +1060,13 @@ fn settings_colors_tab_persists_heading_table_header_and_table_border_overrides(
     app.open_theme_picker_on_tab(SettingsModalTab::Colors);
 
     let fields = ordered_color_fields();
-    for (token, expected_hex) in [
-        ("heading", "#a6e3a1"),
-        ("table_header", "#a6e3a1"),
-        ("table_border", "#a6e3a1"),
+    let expected_heading = color_swatches_for("heading", ThemeTone::Dark)[1];
+    let expected_table_header = color_swatches_for("table_header", ThemeTone::Dark)[1];
+    let expected_table_border = color_swatches_for("table_border", ThemeTone::Dark)[1];
+    for (token, expected_val) in [
+        ("heading", expected_heading),
+        ("table_header", expected_table_header),
+        ("table_border", expected_table_border),
     ] {
         let target_idx = fields
             .iter()
@@ -1052,19 +1077,37 @@ fn settings_colors_tab_persists_heading_table_header_and_table_border_overrides(
         app.handle_key_event(key(KeyCode::Char(' ')));
         assert_eq!(
             app.ui_prefs.theme_overrides.get(token).map(String::as_str),
-            Some(expected_hex)
+            Some(expected_val)
         );
-        assert_eq!(
-            app.pending_actions.pop_front(),
-            Some(AppAction::SaveThemeColorOverride {
-                token: token.to_string(),
-                value: Some(expected_hex.to_string()),
-            })
-        );
+        assert!(app.pending_actions.is_empty());
     }
-    assert_eq!(app.ui_prefs.theme_palette.heading, Color::Rgb(0xa6, 0xe3, 0xa1));
-    assert_eq!(app.ui_prefs.theme_palette.table_header, Color::Rgb(0xa6, 0xe3, 0xa1));
-    assert_eq!(app.ui_prefs.theme_palette.table_border, Color::Rgb(0xa6, 0xe3, 0xa1));
+    assert_eq!(
+        app.ui_prefs.theme_palette.heading,
+        ThemePalette::parse_color(expected_heading).unwrap()
+    );
+    assert_eq!(
+        app.ui_prefs.theme_palette.table_header,
+        ThemePalette::parse_color(expected_table_header).unwrap()
+    );
+    assert_eq!(
+        app.ui_prefs.theme_palette.table_border,
+        ThemePalette::parse_color(expected_table_border).unwrap()
+    );
+    app.handle_key_event(key(KeyCode::Enter));
+    let committed: Vec<AppAction> = app.pending_actions.drain(..).collect();
+    assert_eq!(committed.len(), 3);
+    assert!(committed.contains(&AppAction::SaveThemeColorOverride {
+        token: "heading".to_string(),
+        value: Some(expected_heading.to_string()),
+    }));
+    assert!(committed.contains(&AppAction::SaveThemeColorOverride {
+        token: "table_header".to_string(),
+        value: Some(expected_table_header.to_string()),
+    }));
+    assert!(committed.contains(&AppAction::SaveThemeColorOverride {
+        token: "table_border".to_string(),
+        value: Some(expected_table_border.to_string()),
+    }));
 }
 
 #[test]
@@ -1085,9 +1128,9 @@ fn settings_keyboard_transitions_invalidate_hit_map_before_redraw() {
     app.handle_key_event(key(KeyCode::Down));
     assert!(app.interaction.settings_modal_hit_map.is_none());
 
-    // Re-render, open color input, re-render, and verify Esc cancel invalidates hit map
+    // Re-render, open color input via 'e', re-render, and verify Esc cancel invalidates hit map
     let _ = render_screen(&mut app, 90, 26);
-    app.handle_key_event(key(KeyCode::Enter));
+    app.handle_key_event(key(KeyCode::Char('e')));
     assert!(app.theme_picker().unwrap().color_input.is_some());
 
     let _ = render_screen(&mut app, 90, 26);

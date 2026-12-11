@@ -6,11 +6,11 @@ use ratatui::Frame;
 
 use crate::app::{settings_modal_rows, AppState};
 use crate::theme::{
-    ordered_color_fields, rgb_to_xterm256, SettingsModalTab, ThemePalette, ThemePickerModal,
-    ThemePreset,
+    color_category_for_index, color_token_visual_row, ordered_color_fields, rgb_to_xterm256,
+    ColorCategory, SettingsModalTab, ThemePalette, ThemePickerModal, ThemePreset,
 };
 
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingsModalHitMap {
@@ -179,7 +179,7 @@ fn build_theme_lines(
                 spans.push(Span::styled(sym, Style::default().fg(color)));
             }
             spans.push(Span::raw(" "));
-            spans.push(Span::styled(name, Style::default().fg(theme.text)));
+            spans.push(Span::styled(name, theme_text_style(theme)));
             if !suffix.is_empty() {
                 spans.push(Span::styled(suffix, Style::default().fg(theme.muted)));
             }
@@ -203,9 +203,21 @@ fn build_color_lines(
 ) -> Vec<Line<'static>> {
     let fields = ordered_color_fields();
     let selected = picker.color_selected.min(fields.len().saturating_sub(1));
-    let mut lines = Vec::with_capacity(fields.len());
+    let mut lines = Vec::with_capacity(fields.len() + 5);
+    let mut prev_cat: Option<ColorCategory> = None;
 
     for (idx, &(token, desc)) in fields.iter().enumerate() {
+        if let Some(cat) = color_category_for_index(idx) {
+            if prev_cat != Some(cat) {
+                lines.push(Line::from(Span::styled(
+                    format!(" ▸ {}", cat.label()),
+                    Style::default()
+                        .fg(theme.accent_secondary)
+                        .add_modifier(Modifier::BOLD),
+                )));
+                prev_cat = Some(cat);
+            }
+        }
         let is_selected = idx == selected;
         let raw_color = theme.color_for_field(token).unwrap_or(Color::Reset);
         let color = if truecolor {
@@ -222,7 +234,8 @@ fn build_color_lines(
             .unwrap_or_else(|| ThemePalette::format_color(color));
         let custom_tag = if is_custom { " *" } else { "" };
 
-        let left_w = 2 + 3 + super::chrome::display_width(desc);
+        // Prefix: "▌ " or "  " (2) + "[██] " (5)
+        let left_w = 2 + 5 + super::chrome::display_width(desc);
         let right_w =
             super::chrome::display_width(&val_label) + super::chrome::display_width(custom_tag) + 1;
         let gap = width.saturating_sub(left_w + right_w).max(1);
@@ -236,10 +249,12 @@ fn build_color_lines(
 
         if is_selected {
             let bg = theme.selection_bg;
+            let frame_style = Style::default().fg(theme.muted).bg(bg);
             let mut spans = vec![
                 Span::styled("▌ ", Style::default().fg(theme.selection_bar).bg(bg)),
+                Span::styled("[", frame_style),
                 Span::styled(swatch_sym, Style::default().fg(swatch_fg).bg(bg)),
-                Span::styled(" ", Style::default().bg(bg)),
+                Span::styled("] ", frame_style),
                 Span::styled(
                     desc.to_string(),
                     Style::default()
@@ -259,7 +274,7 @@ fn build_color_lines(
                 spans.push(Span::styled(
                     custom_tag,
                     Style::default()
-                        .fg(theme.warning)
+                        .fg(theme.accent_secondary)
                         .bg(bg)
                         .add_modifier(Modifier::BOLD),
                 ));
@@ -267,11 +282,13 @@ fn build_color_lines(
             spans.push(Span::styled(" ", Style::default().bg(bg)));
             lines.push(Line::from(spans));
         } else {
+            let frame_style = Style::default().fg(theme.muted);
             let mut spans = vec![
                 Span::raw("  "),
+                Span::styled("[", frame_style),
                 Span::styled(swatch_sym, Style::default().fg(swatch_fg)),
-                Span::raw(" "),
-                Span::styled(desc.to_string(), Style::default().fg(theme.text)),
+                Span::styled("] ", frame_style),
+                Span::styled(desc.to_string(), theme_text_style(theme)),
                 Span::raw(" ".repeat(gap)),
                 Span::styled(
                     val_label,
@@ -282,7 +299,7 @@ fn build_color_lines(
                 spans.push(Span::styled(
                     custom_tag,
                     Style::default()
-                        .fg(theme.warning)
+                        .fg(theme.accent_secondary)
                         .add_modifier(Modifier::BOLD),
                 ));
             }
@@ -359,7 +376,7 @@ fn build_settings_lines(
                             .fg(box_color)
                             .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(label.to_string(), Style::default().fg(theme.text)),
+                    Span::styled(label.to_string(), theme_text_style(theme)),
                     Span::raw(" ".repeat(gap)),
                 ];
                 if !tag.is_empty() {
@@ -407,7 +424,7 @@ fn build_settings_lines(
         } else {
             lines.push(Line::from(vec![
                 Span::raw("  "),
-                Span::styled(label.to_string(), Style::default().fg(theme.text)),
+                Span::styled(label.to_string(), theme_text_style(theme)),
                 Span::raw(" ".repeat(gap)),
                 Span::styled(pill, Style::default().fg(pill_color)),
                 Span::raw(" "),
@@ -448,7 +465,20 @@ pub(super) fn render_settings_modal_with_color_support(
     let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
 
     f.render_widget(Clear, popup_area);
-    let block = rounded_block(theme, true).title(" Appearance & Settings ");
+    let mut block = rounded_block(theme, true).title(" Appearance & Settings ");
+    if picker.active_tab == SettingsModalTab::Colors && popup_width >= 34 {
+        let total = ordered_color_fields().len();
+        let cur = picker.color_selected.min(total.saturating_sub(1)) + 1;
+        block = block.title_top(
+            Line::from(Span::styled(
+                format!(" [{cur}/{total}] "),
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ))
+            .right_aligned(),
+        );
+    }
     let inner = block.inner(popup_area);
     f.render_widget(block, popup_area);
 
@@ -479,7 +509,11 @@ pub(super) fn render_settings_modal_with_color_support(
         SettingsModalTab::Colors => {
             let lines = build_color_lines(picker, state, theme, inner.width as usize, truecolor);
             let len = lines.len();
-            (lines, picker.color_selected.min(len.saturating_sub(1)), len)
+            let sel_token = picker
+                .color_selected
+                .min(ordered_color_fields().len().saturating_sub(1));
+            let visual_sel = color_token_visual_row(sel_token).min(len.saturating_sub(1));
+            (lines, visual_sel, len)
         }
         SettingsModalTab::Settings => {
             let lines = build_settings_lines(picker, state, theme, inner.width as usize);
@@ -516,7 +550,7 @@ pub(super) fn render_settings_modal_with_color_support(
                         .fg(theme.accent)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(input_buf.clone(), Style::default().fg(theme.text)),
+                Span::styled(input_buf.clone(), theme_text_style(theme)),
             ]);
             f.render_widget(Paragraph::new(input_line), input_area);
             let cursor_idx =
@@ -549,7 +583,11 @@ pub(super) fn render_settings_modal_with_color_support(
                     " ←/→ Tab · ↑/↓ Preview · Enter Save · Esc/q Revert"
                 }
                 SettingsModalTab::Colors => {
-                    " ←/→ Tab · Space/c Cycle · Enter Edit · r Reset · Esc Close"
+                    if inner.width >= 64 {
+                        " Tab Switch · ←/→/Space Cycle · e Edit · r Reset · Enter Save · Esc Revert"
+                    } else {
+                        " ←/→ Cycle · e Edit · Enter Save · Esc Revert"
+                    }
                 }
                 SettingsModalTab::Settings => {
                     " ←/→ Tab · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"

@@ -8,7 +8,7 @@ use crate::split::{PinSlotOption, PinSlotPickerModal};
 use crate::theme::ThemePalette;
 
 use super::chrome::{display_width, truncate_single_line};
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 use super::quick_switcher_modal::{centered_modal_rect, PinModalGeometry};
 
 pub(crate) fn pin_slot_picker_layout(
@@ -87,7 +87,11 @@ pub(crate) fn pin_slot_picker_layout(
 }
 
 fn style_ascii_preview_line(line: &str, selected: bool, theme: &ThemePalette) -> Line<'static> {
-    let base_fg = if selected { theme.text } else { theme.muted };
+    let base_style = if selected {
+        theme_text_style(theme)
+    } else {
+        Style::default().fg(theme.muted)
+    };
     let mut spans = Vec::new();
     let mut rest = line;
     while !rest.is_empty() {
@@ -100,13 +104,13 @@ fn style_ascii_preview_line(line: &str, selected: bool, theme: &ThemePalette) ->
             (None, None) => None,
         };
         let Some((pos, is_new)) = next_hit else {
-            spans.push(Span::styled(rest.to_string(), Style::default().fg(base_fg)));
+            spans.push(Span::styled(rest.to_string(), base_style));
             break;
         };
         if pos > 0 {
             spans.push(Span::styled(
                 rest[..pos].to_string(),
-                Style::default().fg(base_fg),
+                base_style,
             ));
         }
         if is_new {
@@ -180,7 +184,7 @@ fn render_option_card(
             .fg(theme.selection_fg)
             .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(theme.text)
+        theme_text_style(theme)
     });
     let pin_style = with_bg(
         Style::default()
@@ -283,7 +287,7 @@ pub(super) fn render_pin_slot_picker_modal(
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 desc,
-                Style::default().fg(theme.text),
+                theme_text_style(theme),
             ))),
             Rect::new(inner.x, inner.y + inner.height - 2, inner.width, 1),
         );

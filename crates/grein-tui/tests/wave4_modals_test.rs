@@ -425,7 +425,7 @@ fn single_line_input_edits_consistently_across_help_settings_worktree_search_and
 
     // 2. Settings color input
     app.open_theme_picker_on_tab(SettingsModalTab::Colors);
-    app.handle_key_event(key(KeyCode::Enter));
+    app.handle_key_event(key(KeyCode::Char('e')));
     app.handle_key_event(ctrl('u'));
     type_str(&mut app, "#112233");
     app.handle_key_event(ctrl('a'));
@@ -733,7 +733,7 @@ fn single_line_paste_inserts_at_cursor_across_inputs() {
 
     // Settings color input mid-buffer paste
     app.open_theme_picker_on_tab(SettingsModalTab::Colors);
-    app.handle_key_event(key(KeyCode::Enter));
+    app.handle_key_event(key(KeyCode::Char('e')));
     app.handle_key_event(ctrl('u'));
     type_str(&mut app, "#13");
     app.handle_key_event(key(KeyCode::Left));

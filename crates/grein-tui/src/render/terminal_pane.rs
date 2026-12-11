@@ -13,20 +13,32 @@ use ratatui::Frame;
 
 use super::layout::{
     right_pane_border_style_for_slot, right_pane_selection_colors, rounded_block_styled,
+    theme_text_fg, theme_text_style,
 };
 
-fn map_pty_color(color: PtyColor) -> Color {
+fn map_pty_color(color: PtyColor, default_color: Color, truecolor: bool) -> Color {
     match color {
-        PtyColor::Default => Color::Reset,
+        PtyColor::Default => default_color,
         PtyColor::Indexed(idx) => Color::Indexed(idx),
-        PtyColor::Rgb(r, g, b) => Color::Rgb(r, g, b),
+        PtyColor::Rgb(r, g, b) => {
+            if truecolor {
+                Color::Rgb(r, g, b)
+            } else {
+                Color::Indexed(crate::theme::rgb_to_xterm256(r, g, b))
+            }
+        }
     }
 }
 
-fn pty_cell_style(cell: &PtyCell) -> Style {
+fn pty_cell_style(cell: &PtyCell, theme: &ThemePalette, truecolor: bool) -> Style {
+    let (default_fg, default_bg) = if theme.panel_bg != Color::Reset {
+        (theme_text_fg(theme).unwrap_or(Color::Reset), theme.panel_bg)
+    } else {
+        (Color::Reset, Color::Reset)
+    };
     let mut style = Style::default()
-        .fg(map_pty_color(cell.fg))
-        .bg(map_pty_color(cell.bg));
+        .fg(map_pty_color(cell.fg, default_fg, truecolor))
+        .bg(map_pty_color(cell.bg, default_bg, truecolor));
     if cell.bold {
         style = style.add_modifier(Modifier::BOLD);
     }
@@ -42,7 +54,7 @@ fn pty_cell_style(cell: &PtyCell) -> Style {
     style
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(super) fn render_terminal_pane(
     f: &mut Frame,
     area: Rect,
@@ -53,12 +65,37 @@ pub(super) fn render_terminal_pane(
     terminal_focused: bool,
     home_dir: Option<&str>,
 ) -> Option<Rect> {
+    render_terminal_pane_with_color_support(
+        f,
+        area,
+        state,
+        theme,
+        display_thread_id,
+        preview_title,
+        terminal_focused,
+        true,
+        home_dir,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_terminal_pane_with_color_support(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &ThemePalette,
+    display_thread_id: &str,
+    preview_title: Option<&str>,
+    terminal_focused: bool,
+    truecolor: bool,
+    home_dir: Option<&str>,
+) -> Option<Rect> {
     let borders = if state.ui_prefs.sidebar_hidden {
         Borders::TOP | Borders::BOTTOM
     } else {
         Borders::ALL
     };
-    render_terminal_pane_opts(
+    render_terminal_pane_opts_with_color_support(
         f,
         area,
         state,
@@ -71,11 +108,12 @@ pub(super) fn render_terminal_pane(
         true,
         None,
         None,
+        truecolor,
         home_dir,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(super) fn render_terminal_pane_opts(
     f: &mut Frame,
     area: Rect,
@@ -89,6 +127,46 @@ pub(super) fn render_terminal_pane_opts(
     selection_active: bool,
     slot_id: Option<SlotId>,
     slot_badge: Option<&str>,
+    home_dir: Option<&str>,
+) -> Option<Rect> {
+    let inferred_truecolor = if state.ui_prefs.theme_palette.has_rgb_colors() {
+        theme.has_rgb_colors()
+    } else {
+        true
+    };
+    render_terminal_pane_opts_with_color_support(
+        f,
+        area,
+        state,
+        theme,
+        display_thread_id,
+        is_preview,
+        terminal_focused,
+        borders,
+        is_pinned,
+        selection_active,
+        slot_id,
+        slot_badge,
+        inferred_truecolor,
+        home_dir,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_terminal_pane_opts_with_color_support(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &ThemePalette,
+    display_thread_id: &str,
+    is_preview: bool,
+    terminal_focused: bool,
+    borders: Borders,
+    is_pinned: bool,
+    selection_active: bool,
+    slot_id: Option<SlotId>,
+    slot_badge: Option<&str>,
+    truecolor: bool,
     home_dir: Option<&str>,
 ) -> Option<Rect> {
     if area.width == 0 || area.height == 0 {
@@ -148,7 +226,13 @@ pub(super) fn render_terminal_pane_opts(
         slot_id,
         terminal_focused,
     );
-    let mut block = rounded_block_styled(theme, borders, term_border_style).title(left_title);
+    let title_style = if terminal_focused {
+        theme_text_style(theme).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme.muted)
+    };
+    let mut block = rounded_block_styled(theme, borders, term_border_style)
+        .title(Line::from(Span::styled(left_title, title_style)));
     if let Some((pill, status_color)) = status_pill {
         block = block.title_top(
             Line::from(Span::styled(
@@ -213,7 +297,7 @@ pub(super) fn render_terminal_pane_opts(
                     continue;
                 }
                 let x = inner.x + c;
-                let style = pty_cell_style(cell);
+                let style = pty_cell_style(cell, theme, truecolor);
                 let raw_sym = if cell.contents.is_empty() {
                     " "
                 } else {

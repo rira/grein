@@ -103,10 +103,14 @@ fn permission_modal_bounded_layout_dedup_pinned_options_and_scrolling_on_80x24()
         "duplicate leading tool prefix must be stripped:\n{screen}"
     );
     assert!(screen.contains("python3 -c 'print('line_01')"), "{screen}");
-    assert!(screen.contains("1. Allow once (allow_once)"), "{screen}");
-    assert!(screen.contains("2. Allow always (allow_always)"), "{screen}");
-    assert!(screen.contains("3. Reject once (reject_once)"), "{screen}");
-    assert!(screen.contains("4. Reject always (reject_always)"), "{screen}");
+    assert!(screen.contains("1. Allow once"), "{screen}");
+    assert!(screen.contains("2. Allow always"), "{screen}");
+    assert!(screen.contains("3. Reject once (Deny once)"), "{screen}");
+    assert!(screen.contains("4. Reject always (Deny always)"), "{screen}");
+    assert!(
+        !screen.contains("(allow_once)") && !screen.contains("(reject_once)"),
+        "raw snake_case option kinds must be humanized:\n{screen}"
+    );
     assert!(
         screen.contains("[y] Allow once · [a] Always · [t] Thread · [n] Deny"),
         "{screen}"
@@ -133,7 +137,7 @@ fn permission_modal_bounded_layout_dedup_pinned_options_and_scrolling_on_80x24()
     let scrolled = render_screen(&mut app, 80, 24);
     assert!(scrolled.contains("print('line_18')"), "{scrolled}");
     assert!(!scrolled.contains("print('line_01')"), "{scrolled}");
-    assert!(scrolled.contains("1. Allow once (allow_once)"), "{scrolled}");
+    assert!(scrolled.contains("1. Allow once"), "{scrolled}");
     assert!(
         scrolled.contains("[y] Allow once · [a] Always · [t] Thread · [n] Deny"),
         "{scrolled}"
@@ -162,7 +166,7 @@ fn permission_modal_bounded_layout_dedup_pinned_options_and_scrolling_on_80x24()
     assert_eq!(app.modals.permission_scroll_offset, app.modals.permission_max_scroll);
     let at_bottom = render_screen(&mut app, 80, 24);
     assert!(at_bottom.contains("print('line_50')"), "{at_bottom}");
-    assert!(at_bottom.contains("4. Reject always (reject_always)"), "{at_bottom}");
+    assert!(at_bottom.contains("4. Reject always (Deny always)"), "{at_bottom}");
     app.handle_key_event(key(KeyCode::Home));
     assert_eq!(app.modals.permission_scroll_offset, 0);
 }
@@ -216,6 +220,7 @@ fn permission_modal_queue_advance_resets_scroll_offset() {
     assert_eq!(app.modals.permission_scroll_offset, 8);
 
     // Approve first permission -> advancing to req-2 resets scroll state immediately
+    app.expire_active_permission_grace_for_test();
     app.handle_key_event(key(KeyCode::Char('y')));
     assert_eq!(
         app.active_permission().map(|p| p.request_id.as_str()),

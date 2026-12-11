@@ -586,6 +586,7 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
 
     // PendingPermission takes priority over PendingWorktreeDelete
     app.push_permission(PendingPermission::simple("perm-1", "Allow tool?"));
+    app.expire_active_permission_grace_for_test();
     app.handle_key_event(key(KeyCode::Char('y')));
     assert_eq!(
         app.pending_actions.pop_front(),

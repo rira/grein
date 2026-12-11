@@ -5,7 +5,7 @@ mod table;
 mod table_meta;
 mod wrap;
 
-pub use ansi::{default_ansi_renderer, render_ansi_text, AnsiLineRenderer};
+pub use ansi::{default_ansi_renderer, render_ansi_text, render_ansi_text_with_theme, AnsiLineRenderer};
 pub use inline::parse_inline_spans;
 pub use table_meta::{InlineCodeRange, TableCellMeta, TableRowMeta};
 pub(crate) use wrap::{char_display_width, next_grapheme_len, str_display_width};
@@ -15,7 +15,7 @@ pub use wrap::{
     LineMeta, WrappableLine,
 };
 
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::syntax::{default_highlighter, CodeSyntaxHighlighter};
@@ -88,11 +88,7 @@ pub(crate) fn render_markdown_tagged_with_width_and_theme(
     max_width: usize,
     theme: &ThemePalette,
 ) -> Vec<WrappableLine> {
-    let text_base = if theme.text == Color::Reset {
-        Style::default()
-    } else {
-        Style::default().fg(theme.text)
-    };
+    let text_base = crate::render::theme_text_style(theme);
     render_markdown_internal(markdown, Some(max_width), theme, text_base, true)
 }
 
@@ -136,7 +132,9 @@ pub(super) fn render_plain_fence_line(line: &str, theme: &ThemePalette) -> Line<
     if !line.is_empty() {
         spans.push(Span::styled(
             line.to_string(),
-            Style::default().fg(theme.inline_code),
+            Style::default()
+                .fg(theme.inline_code)
+                .add_modifier(Modifier::DIM),
         ));
     }
     Line::from(spans)

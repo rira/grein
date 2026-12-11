@@ -360,8 +360,14 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
         label: None,
     });
 
-    // /clear clears transcript, blocks, plans, context usage, attachments and queues ResetThreadSession
+    // /clear opens confirmation when non-empty; 'y' clears transcript, blocks, plans, context usage, attachments and queues ResetThreadSession
     app.submit_composer_prompt("/clear");
+    assert_eq!(
+        app.top_modal(),
+        Some(grein_tui::app::ActiveModal::ActionConfirm)
+    );
+    assert!(app.pending_actions.is_empty());
+    app.handle_key_event(key(KeyCode::Char('y')));
     assert!(app.thread_store.active_transcript_md.is_empty());
     assert!(!app.thread_store.thread_blocks.contains_key("t-1"));
     assert!(!app.thread_store.thread_blocks_synced_md.contains_key("t-1"));
@@ -382,6 +388,11 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
     // /:clear and sidebar :clear also work
     app.thread_store.active_transcript_md = "again".to_string();
     app.submit_composer_prompt("/:clear");
+    assert_eq!(
+        app.top_modal(),
+        Some(grein_tui::app::ActiveModal::ActionConfirm)
+    );
+    app.handle_key_event(key(KeyCode::Char('y')));
     assert!(app.thread_store.active_transcript_md.is_empty());
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -702,11 +713,12 @@ async fn runner_dispatches_clear_cd_and_image_attachments_end_to_end() {
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
 
-    // Clear session via /clear
+    // Clear session via /clear (+ 'y' confirm since prompt turn populated transcript)
     for ch in "/clear".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
+    key_tx.send(Event::Key(key(KeyCode::Char('y')))).unwrap();
 
     tokio::time::sleep(Duration::from_millis(120)).await;
 

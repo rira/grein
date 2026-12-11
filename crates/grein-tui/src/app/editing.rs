@@ -150,6 +150,7 @@ impl App {
                 | ActiveModal::ProfileEnterConfirm
                 | ActiveModal::WorktreeDelete
                 | ActiveModal::ThreadDelete
+                | ActiveModal::ActionConfirm
                 | ActiveModal::QuitConfirm
                 | ActiveModal::AgentPicker
                 | ActiveModal::ProfilePicker

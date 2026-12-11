@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::layout::{centered_popup_rect, rounded_block, rounded_popup_block};
+use super::layout::{centered_popup_rect, rounded_block, rounded_popup_block, theme_text_style};
 
 pub(crate) fn badge_tone_color(tone: Option<&str>, theme: &ThemePalette) -> Color {
     match tone.map(str::trim).unwrap_or("info").to_ascii_lowercase().as_str() {
@@ -68,9 +68,7 @@ pub(super) fn render_profile_enter_confirm_modal(
         Line::from(vec![
             Span::styled(
                 "Enter ",
-                Style::default()
-                    .fg(theme.text)
-                    .add_modifier(Modifier::BOLD),
+                theme_text_style(theme).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!("[{}]", pending.badge),
@@ -80,9 +78,7 @@ pub(super) fn render_profile_enter_confirm_modal(
             ),
             Span::styled(
                 "?",
-                Style::default()
-                    .fg(theme.text)
-                    .add_modifier(Modifier::BOLD),
+                theme_text_style(theme).add_modifier(Modifier::BOLD),
             ),
         ]),
         Line::from(Span::styled(
@@ -149,7 +145,7 @@ pub(super) fn render_profile_picker_modal(
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(" · Default: ", Style::default().fg(theme.muted)),
-        Span::styled(picker.default_profile.clone(), Style::default().fg(theme.text)),
+        Span::styled(picker.default_profile.clone(), theme_text_style(theme)),
     ]);
 
     let lines: Vec<Line<'static>> = if profiles.is_empty() {
@@ -234,7 +230,7 @@ pub(super) fn render_profile_picker_modal(
                                 .fg(badge_color)
                                 .add_modifier(Modifier::BOLD),
                         ),
-                        Span::styled(prof.name.clone(), Style::default().fg(theme.text)),
+                        Span::styled(prof.name.clone(), theme_text_style(theme)),
                     ];
                     if !suffix.is_empty() {
                         spans.push(Span::styled(suffix, Style::default().fg(theme.muted)));

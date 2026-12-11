@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -13,7 +13,7 @@ use crate::split::PinSlotPickerModal;
 use crate::theme::ThemePickerModal;
 use crate::ui::SingleLineInput;
 
-use super::permissions::PendingPermission;
+use super::permissions::{PendingPermission, PermissionUiMeta};
 use super::profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
 use super::quick_switcher::QuickSwitcherModal;
 use super::session_picker::SessionPickerModal;
@@ -26,6 +26,7 @@ pub enum ActiveModal {
     ProfileEnterConfirm,
     WorktreeDelete,
     ThreadDelete,
+    ActionConfirm,
     QuitConfirm,
     Palette,
     Settings,
@@ -42,6 +43,26 @@ pub enum ActiveModal {
 pub struct PendingThreadDelete {
     pub thread_id: String,
     pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingActionKind {
+    ClearSession {
+        thread_id: String,
+        turn_count: usize,
+    },
+    PruneWorktrees {
+        worktree_count: usize,
+        dirty_count: usize,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingActionConfirm {
+    pub kind: PendingActionKind,
+    pub title: String,
+    pub summary: String,
+    pub confirm_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +108,7 @@ pub enum UrgentModal {
     ProfileEnterConfirm(PendingProfileEnterConfirm),
     WorktreeDelete(PendingWorktreeDelete),
     ThreadDelete(PendingThreadDelete),
+    ActionConfirm(PendingActionConfirm),
     QuitConfirm(PendingQuitConfirm),
 }
 
@@ -97,6 +119,7 @@ impl UrgentModal {
             Self::ProfileEnterConfirm(_) => ActiveModal::ProfileEnterConfirm,
             Self::WorktreeDelete(_) => ActiveModal::WorktreeDelete,
             Self::ThreadDelete(_) => ActiveModal::ThreadDelete,
+            Self::ActionConfirm(_) => ActiveModal::ActionConfirm,
             Self::QuitConfirm(_) => ActiveModal::QuitConfirm,
         }
     }
@@ -107,7 +130,8 @@ impl UrgentModal {
             Self::ProfileEnterConfirm(_) => 1,
             Self::WorktreeDelete(_) => 2,
             Self::ThreadDelete(_) => 3,
-            Self::QuitConfirm(_) => 4,
+            Self::ActionConfirm(_) => 4,
+            Self::QuitConfirm(_) => 5,
         }
     }
 }
@@ -144,6 +168,8 @@ impl OverlayModal {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModalHost {
     pub urgent_queue: VecDeque<UrgentModal>,
+    pub deferred_permissions: VecDeque<PendingPermission>,
+    pub permission_meta: HashMap<String, PermissionUiMeta>,
     pub permission_scroll_offset: u16,
     pub permission_max_scroll: u16,
     pub active: Option<OverlayModal>,
@@ -166,16 +192,21 @@ impl ModalHost {
         self.active = None;
     }
 
-    pub fn push_permission(&mut self, mut perm: PendingPermission) {
+    pub fn push_permission(&mut self, perm: PendingPermission) {
+        self.push_permission_with_meta(perm, PermissionUiMeta::default());
+    }
+
+    pub fn push_permission_with_meta(
+        &mut self,
+        mut perm: PendingPermission,
+        mut meta: PermissionUiMeta,
+    ) {
         if perm.options.is_empty() {
             perm.selected_idx = 0;
         } else {
             perm.selected_idx = perm.selected_idx.min(perm.options.len() - 1);
         }
-        let duplicate = self.urgent_queue.iter().any(|u| {
-            matches!(u, UrgentModal::Permission(p) if p.request_id == perm.request_id)
-        });
-        if duplicate {
+        if self.has_permission_id(&perm.request_id) {
             return;
         }
         let insert_idx = self
@@ -183,12 +214,43 @@ impl ModalHost {
             .iter()
             .position(|u| u.priority_rank() > 0)
             .unwrap_or(self.urgent_queue.len());
+        meta.deferred = false;
+        meta.manually_deferred = false;
         if insert_idx == 0 {
             self.permission_scroll_offset = 0;
             self.permission_max_scroll = 0;
+            meta.shown_at.get_or_insert_with(std::time::Instant::now);
         }
+        self.permission_meta.insert(perm.request_id.clone(), meta);
         self.urgent_queue
             .insert(insert_idx, UrgentModal::Permission(perm));
+    }
+
+    pub fn has_permission_id(&self, request_id: &str) -> bool {
+        self.urgent_queue
+            .iter()
+            .any(|u| matches!(u, UrgentModal::Permission(p) if p.request_id == request_id))
+            || self
+                .deferred_permissions
+                .iter()
+                .any(|p| p.request_id == request_id)
+    }
+
+    pub fn permission_meta(&self, request_id: &str) -> Option<&PermissionUiMeta> {
+        self.permission_meta.get(request_id)
+    }
+
+    pub fn deferred_permission_count(&self) -> usize {
+        self.deferred_permissions.len()
+    }
+
+    pub fn stamp_front_permission_shown(&mut self) {
+        let Some(UrgentModal::Permission(front)) = self.urgent_queue.front() else {
+            return;
+        };
+        let meta = self.permission_meta.entry(front.request_id.clone()).or_default();
+        meta.deferred = false;
+        meta.shown_at.get_or_insert_with(std::time::Instant::now);
     }
 
     pub fn active_permission(&self) -> Option<&PendingPermission> {
@@ -210,6 +272,8 @@ impl ModalHost {
             self.permission_scroll_offset = 0;
             self.permission_max_scroll = 0;
             if let Some(UrgentModal::Permission(p)) = self.urgent_queue.pop_front() {
+                self.permission_meta.remove(&p.request_id);
+                self.stamp_front_permission_shown();
                 return Some(p);
             }
         }
@@ -219,7 +283,19 @@ impl ModalHost {
     pub fn has_permission_for_thread(&self, thread_id: &str) -> bool {
         self.urgent_queue.iter().any(|u| {
             matches!(u, UrgentModal::Permission(p) if p.thread_id.as_deref() == Some(thread_id))
-        })
+        }) || self
+            .deferred_permissions
+            .iter()
+            .any(|p| p.thread_id.as_deref() == Some(thread_id))
+    }
+
+    pub fn clear_all_permissions_and_modals(&mut self) {
+        self.urgent_queue.clear();
+        self.deferred_permissions.clear();
+        self.permission_meta.clear();
+        self.permission_scroll_offset = 0;
+        self.permission_max_scroll = 0;
+        self.active = None;
     }
 
     pub fn pending_permission_count(&self) -> usize {
@@ -289,12 +365,27 @@ impl ModalHost {
         })
     }
 
+    pub fn set_action_confirm(&mut self, pending: PendingActionConfirm) {
+        self.set_urgent_singleton(UrgentModal::ActionConfirm(pending));
+    }
+
+    pub fn clear_action_confirm(&mut self) {
+        self.clear_urgent_rank(4);
+    }
+
+    pub fn action_confirm(&self) -> Option<&PendingActionConfirm> {
+        self.urgent_queue.iter().find_map(|u| match u {
+            UrgentModal::ActionConfirm(a) => Some(a),
+            _ => None,
+        })
+    }
+
     pub fn set_quit_confirm(&mut self, pending: PendingQuitConfirm) {
         self.set_urgent_singleton(UrgentModal::QuitConfirm(pending));
     }
 
     pub fn clear_quit_confirm(&mut self) {
-        self.clear_urgent_rank(4);
+        self.clear_urgent_rank(5);
     }
 
     pub fn quit_confirm(&self) -> Option<&PendingQuitConfirm> {
@@ -439,12 +530,32 @@ impl ModalHost {
     }
 
     pub fn clear_for_deleted_thread(&mut self, thread_id: &str) {
+        let mut removed_perm_ids = Vec::new();
         self.urgent_queue.retain(|u| match u {
-            UrgentModal::Permission(p) => p.thread_id.as_deref() != Some(thread_id),
+            UrgentModal::Permission(p) if p.thread_id.as_deref() == Some(thread_id) => {
+                removed_perm_ids.push(p.request_id.clone());
+                false
+            }
             UrgentModal::ProfileEnterConfirm(p) => p.target_thread_id != thread_id,
             UrgentModal::ThreadDelete(p) => p.thread_id != thread_id,
+            UrgentModal::ActionConfirm(a) => !matches!(
+                &a.kind,
+                PendingActionKind::ClearSession { thread_id: tid, .. } if tid == thread_id
+            ),
             _ => true,
         });
+        self.deferred_permissions.retain(|p| {
+            if p.thread_id.as_deref() == Some(thread_id) {
+                removed_perm_ids.push(p.request_id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for id in removed_perm_ids {
+            self.permission_meta.remove(&id);
+        }
+        self.stamp_front_permission_shown();
         if let Some(OverlayModal::QuickSwitcher(qs)) = self.active.as_mut() {
             qs.items.retain(|item| item.thread_id != thread_id);
             qs.clamp_selection();
@@ -541,6 +652,7 @@ impl App {
             ActiveModal::ProfileEnterConfirm
             | ActiveModal::WorktreeDelete
             | ActiveModal::ThreadDelete
+            | ActiveModal::ActionConfirm
             | ActiveModal::QuitConfirm => false,
             ActiveModal::Settings => {
                 if let Some(handled) = self.handle_settings_modal_mouse(mouse) {

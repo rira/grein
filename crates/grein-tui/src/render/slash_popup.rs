@@ -9,7 +9,7 @@ use crate::theme::ThemePalette;
 use crate::ui::tree::compute_tree_scroll_offset;
 
 use super::chrome::truncate_single_line;
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 
 pub(super) fn format_slash_popup_row(
     cand: &SlashPopupCandidate,
@@ -29,9 +29,12 @@ pub(super) fn format_slash_popup_row(
         Span::raw("  ")
     };
     let cmd_style = with_bg(
-        Style::default()
-            .fg(if is_sel { theme.accent } else { theme.text })
-            .add_modifier(Modifier::BOLD),
+        if is_sel {
+            Style::default().fg(theme.accent)
+        } else {
+            theme_text_style(theme)
+        }
+        .add_modifier(Modifier::BOLD),
     );
     let muted_style = with_bg(Style::default().fg(theme.muted));
 
@@ -94,7 +97,9 @@ pub(super) fn render_slash_popup(
         && !trimmed.starts_with("/:")
         && candidates.iter().any(|c| c.command.starts_with("/:"));
     let title = if is_shell {
-        if popup_area.width >= 54 {
+        if popup_area.width >= 62 {
+            " Shell (↑/↓ · Tab/→ complete · Enter apply & run · Esc hide) "
+        } else if popup_area.width >= 54 {
             " Shell (↑/↓ · Tab/→ complete · Enter run · Esc hide) "
         } else {
             " Shell "

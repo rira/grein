@@ -5,7 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph};
 use ratatui::Frame;
 
-use super::layout::{rounded_block_styled, themed_border_style};
+use super::layout::{rounded_block_styled, theme_text_style, themed_border_style};
 
 pub(super) fn push_diff_stat_spans(
     spans: &mut Vec<Span<'static>>,
@@ -135,6 +135,9 @@ pub(super) fn format_agent_pane_title_with_badge(
         }
     }
 
+    let pane_focused = !is_preview
+        && state.interaction.focused_pane != crate::app::PaneFocus::Tree
+        && display_thread_id == state.active_thread_id();
     let badge_prefix = if let Some(badge) = slot_badge {
         format!("{badge} · ")
     } else if is_pinned {
@@ -142,12 +145,29 @@ pub(super) fn format_agent_pane_title_with_badge(
     } else {
         String::new()
     };
-    let head = if is_preview {
-        format!(" {badge_prefix}✦ {label} (Preview)")
+    let badge_style = Style::default()
+        .fg(if pane_focused {
+            theme.accent
+        } else {
+            theme.accent_secondary
+        })
+        .add_modifier(Modifier::BOLD);
+    let title_style = if pane_focused {
+        theme_text_style(theme).add_modifier(Modifier::BOLD)
     } else {
-        format!(" {badge_prefix}✦ {label}")
+        Style::default().fg(theme.muted)
     };
-    let mut spans = vec![Span::raw(head)];
+    let mut spans = vec![Span::raw(" ")];
+    if !badge_prefix.is_empty() {
+        spans.push(Span::styled(badge_prefix, badge_style));
+    }
+    spans.push(Span::styled(format!("✦ {label}"), title_style));
+    if is_preview {
+        spans.push(Span::styled(
+            " (Preview)",
+            Style::default().fg(theme.muted),
+        ));
+    }
     if let Some(m) = meta.filter(|m| m.git_added > 0 || m.git_deleted > 0) {
         push_diff_stat_spans(
             &mut spans,
@@ -245,11 +265,34 @@ pub(super) fn render_group_pane_with_borders(
         .unwrap_or("Group");
     let group_label = state.display_title_for_with_home(group_id, raw_title, home_dir);
     let badge_prefix = slot_badge.map_or_else(String::new, |b| format!("{b} · "));
-    let title = if is_preview {
-        format!(" {badge_prefix}Group Overview: {group_label} (Preview) ")
+    let title_badge_style = Style::default()
+        .fg(if focused {
+            theme.accent
+        } else {
+            theme.accent_secondary
+        })
+        .add_modifier(Modifier::BOLD);
+    let title_text_style = if focused {
+        theme_text_style(theme).add_modifier(Modifier::BOLD)
     } else {
-        format!(" {badge_prefix}Group Overview: {group_label} ")
+        Style::default().fg(theme.muted)
     };
+    let mut title_spans = vec![Span::raw(" ")];
+    if !badge_prefix.is_empty() {
+        title_spans.push(Span::styled(badge_prefix, title_badge_style));
+    }
+    title_spans.push(Span::styled(
+        format!("Group Overview: {group_label}"),
+        title_text_style,
+    ));
+    if is_preview {
+        title_spans.push(Span::styled(
+            " (Preview)",
+            Style::default().fg(theme.muted),
+        ));
+    }
+    title_spans.push(Span::raw(" "));
+    let title = Line::from(title_spans);
 
     let children: Vec<&crate::app::ThreadItem> = state
         .thread_store.threads
@@ -295,7 +338,7 @@ pub(super) fn render_group_pane_with_borders(
         ]),
         Line::from(vec![
             Span::styled(" Contains: ", Style::default().fg(theme.muted)),
-            Span::styled(summary_text, Style::default().fg(theme.text)),
+            Span::styled(summary_text, theme_text_style(theme)),
         ]),
     ];
     if state.is_depth_zero_thread(group_id)
@@ -331,7 +374,7 @@ pub(super) fn render_group_pane_with_borders(
         });
         prof_spans.push(Span::styled(
             details.join(" · "),
-            Style::default().fg(theme.text),
+            theme_text_style(theme),
         ));
         lines.push(Line::from(prof_spans));
     }
@@ -361,7 +404,7 @@ pub(super) fn render_group_pane_with_borders(
                     Span::styled(format!("   {arrow} "), Style::default().fg(theme.accent)),
                     Span::styled(
                         child_label,
-                        Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+                        theme_text_style(theme).add_modifier(Modifier::BOLD),
                     ),
                     Span::styled("  [group · Enter]", Style::default().fg(theme.muted)),
                 ]));
@@ -374,7 +417,7 @@ pub(super) fn render_group_pane_with_borders(
                 };
                 lines.push(Line::from(vec![
                     Span::styled("   >_ ", Style::default().fg(theme.accent)),
-                    Span::styled(child_label, Style::default().fg(theme.text)),
+                    Span::styled(child_label, theme_text_style(theme)),
                     Span::styled(format!("  {status_label}"), Style::default().fg(status_color)),
                 ]));
             } else {
@@ -384,13 +427,13 @@ pub(super) fn render_group_pane_with_borders(
                     .map(String::as_str)
                     .unwrap_or("idle");
                 let (glyph, color) = match raw_status {
-                    "streaming" | "executing" | "thinking" => ("●", theme.warning),
+                    "streaming" | "executing" | "thinking" => ("●", theme.accent),
                     "permission" | "permission_required" | "error" => ("⚠", theme.error),
                     _ => ("ᛉ", theme.success),
                 };
                 let mut spans = vec![
                     Span::styled(format!("   {glyph} "), Style::default().fg(color)),
-                    Span::styled(child_label, Style::default().fg(theme.text)),
+                    Span::styled(child_label, theme_text_style(theme)),
                     Span::styled(format!("  {raw_status}"), Style::default().fg(color)),
                 ];
                 if let Some(provider) = state
@@ -417,7 +460,7 @@ pub(super) fn render_group_pane_with_borders(
     )));
     lines.push(Line::from(Span::styled(
         "   [a] Agent · [s] Shell · [:] Palette",
-        Style::default().fg(theme.text),
+        theme_text_style(theme),
     )));
     lines.push(Line::from(Span::styled(
         "   [r] rename · [d] delete · [Space] fold · [Enter] open/fold · [z] zoom",

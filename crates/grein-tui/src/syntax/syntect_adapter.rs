@@ -1,13 +1,13 @@
 use std::sync::OnceLock;
 
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use syntect::easy::ScopeRegionIterator;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
 use super::{
     attr_style, comment_style, kw_style, number_style, plain_style, push_span, string_style,
-    type_style, CodeSyntaxHighlighter, Lang,
+    type_style, CodeSyntaxHighlighter, Lang, SyntaxPalette,
 };
 
 static EXTRA_SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
@@ -78,11 +78,11 @@ impl SyntectCodeHighlighter {
         parse_state: &mut ParseState,
         scope_stack: &mut ScopeStack,
         line: &str,
-        comment_color: Color,
+        palette: &SyntaxPalette,
     ) -> Line<'static> {
         if line.is_empty() {
             let style = if has_scope_prefix(scope_stack, "comment") {
-                comment_style(comment_color)
+                comment_style(palette.comment)
             } else {
                 plain_style()
             };
@@ -108,14 +108,14 @@ impl SyntectCodeHighlighter {
             let take = slice.len().min(line.len() - emitted);
             let text = &line[emitted..emitted + take];
             emitted += take;
-            let style = map_scope_to_style(scope_stack, text, comment_color);
-            push_mapped_slice(&mut spans, scope_stack, text, style);
+            let style = map_scope_to_style(scope_stack, text, palette);
+            push_mapped_slice(&mut spans, scope_stack, text, style, palette);
         }
 
         if emitted < line.len() {
             let text = &line[emitted..];
-            let style = map_scope_to_style(scope_stack, text, comment_color);
-            push_mapped_slice(&mut spans, scope_stack, text, style);
+            let style = map_scope_to_style(scope_stack, text, palette);
+            push_mapped_slice(&mut spans, scope_stack, text, style, palette);
         }
 
         if spans.is_empty() {
@@ -136,10 +136,31 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
         lang: Lang,
         line: &str,
         in_block_comment: &mut bool,
-        comment_color: Color,
+        comment_color: ratatui::style::Color,
+    ) -> Line<'static> {
+        let palette = SyntaxPalette::default().with_comment_color(comment_color);
+        self.highlight_line_with_palette(lang, line, in_block_comment, &palette)
+    }
+
+    fn highlight_block(
+        &self,
+        lang_tag: &str,
+        code: &str,
+        comment_color: ratatui::style::Color,
+    ) -> Vec<Line<'static>> {
+        let palette = SyntaxPalette::default().with_comment_color(comment_color);
+        self.highlight_block_with_palette(lang_tag, code, &palette)
+    }
+
+    fn highlight_line_with_palette(
+        &self,
+        lang: Lang,
+        line: &str,
+        in_block_comment: &mut bool,
+        palette: &SyntaxPalette,
     ) -> Line<'static> {
         if lang == Lang::Diff {
-            return highlight_diff_line(line);
+            return highlight_diff_line(line, palette);
         }
         let ss = syntax_set();
         let Some(syntax) = Self::resolve_lang_syntax(ss, lang) else {
@@ -151,12 +172,12 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
 
         if *in_block_comment && supports_block_comments(lang) {
             if line.is_empty() {
-                return Line::from(Span::styled(String::new(), comment_style(comment_color)));
+                return Line::from(Span::styled(String::new(), comment_style(palette.comment)));
             }
             if let Some(end_rel) = line.find("*/") {
                 let end = end_rel + 2;
                 let mut spans = Vec::new();
-                push_span(&mut spans, &line[..end], comment_style(comment_color));
+                push_span(&mut spans, &line[..end], comment_style(palette.comment));
                 *in_block_comment = false;
                 let rest = &line[end..];
                 if !rest.is_empty() {
@@ -165,7 +186,7 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
                         &mut parse_state,
                         &mut scope_stack,
                         rest,
-                        comment_color,
+                        palette,
                     );
                     for sp in rest_line.spans {
                         push_span(&mut spans, sp.content.as_ref(), sp.style);
@@ -174,26 +195,29 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
                 }
                 return Line::from(spans);
             }
-            return Line::from(Span::styled(line.to_string(), comment_style(comment_color)));
+            return Line::from(Span::styled(line.to_string(), comment_style(palette.comment)));
         }
 
         let rendered =
-            Self::highlight_with_state(ss, &mut parse_state, &mut scope_stack, line, comment_color);
+            Self::highlight_with_state(ss, &mut parse_state, &mut scope_stack, line, palette);
         if supports_block_comments(lang) {
             *in_block_comment = has_scope_prefix(&scope_stack, "comment.block");
         }
         rendered
     }
 
-    fn highlight_block(
+    fn highlight_block_with_palette(
         &self,
         lang_tag: &str,
         code: &str,
-        comment_color: Color,
+        palette: &SyntaxPalette,
     ) -> Vec<Line<'static>> {
         let lang = Lang::from_fence_tag(lang_tag);
         if lang == Lang::Diff {
-            return code.lines().map(highlight_diff_line).collect();
+            return code
+                .lines()
+                .map(|l| highlight_diff_line(l, palette))
+                .collect();
         }
         let ss = syntax_set();
         let syntax = if lang == Lang::Plain {
@@ -225,7 +249,7 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
                     &mut parse_state,
                     &mut scope_stack,
                     line,
-                    comment_color,
+                    palette,
                 )
             })
             .collect()
@@ -239,23 +263,23 @@ fn supports_block_comments(lang: Lang) -> bool {
     )
 }
 
-fn highlight_diff_line(line: &str) -> Line<'static> {
+fn highlight_diff_line(line: &str, palette: &SyntaxPalette) -> Line<'static> {
     let style = if line.starts_with("+++")
         || line.starts_with("---")
         || line.starts_with("diff --git")
         || line.starts_with("index ")
     {
         Style::default()
-            .fg(Color::Yellow)
+            .fg(palette.diff_meta)
             .add_modifier(Modifier::BOLD)
     } else if line.starts_with("@@") {
         Style::default()
-            .fg(Color::Cyan)
+            .fg(palette.diff_hunk)
             .add_modifier(Modifier::BOLD)
     } else if line.starts_with('+') {
-        Style::default().fg(Color::Green)
+        Style::default().fg(palette.diff_add)
     } else if line.starts_with('-') {
-        Style::default().fg(Color::Red)
+        Style::default().fg(palette.diff_remove)
     } else {
         plain_style()
     };
@@ -267,9 +291,9 @@ fn has_scope_prefix(stack: &ScopeStack, prefix: &str) -> bool {
     target.is_some_and(|t| stack.as_slice().iter().any(|s| t.is_prefix_of(*s)))
 }
 
-fn map_scope_to_style(stack: &ScopeStack, text: &str, comment_color: Color) -> Style {
+fn map_scope_to_style(stack: &ScopeStack, text: &str, palette: &SyntaxPalette) -> Style {
     if has_scope_prefix(stack, "comment") {
-        return comment_style(comment_color);
+        return comment_style(palette.comment);
     }
 
     if has_scope_prefix(stack, "meta.attribute")
@@ -288,15 +312,15 @@ fn map_scope_to_style(stack: &ScopeStack, text: &str, comment_color: Color) -> S
         || has_scope_prefix(stack, "keyword.control.import")
         || has_scope_prefix(stack, "keyword.control.directive")
     {
-        return attr_style();
+        return attr_style(palette.attribute);
     }
 
     if has_scope_prefix(stack, "string") {
-        return string_style();
+        return string_style(palette.string);
     }
 
     if has_scope_prefix(stack, "constant.numeric") {
-        return number_style();
+        return number_style(palette.number);
     }
 
     if has_scope_prefix(stack, "storage.type") {
@@ -320,9 +344,9 @@ fn map_scope_to_style(stack: &ScopeStack, text: &str, comment_color: Color) -> S
                 | "var"
                 | "interface"
         ) {
-            return kw_style();
+            return kw_style(palette.keyword);
         }
-        return type_style();
+        return type_style(palette.type_name);
     }
 
     if has_scope_prefix(stack, "support.type")
@@ -333,7 +357,7 @@ fn map_scope_to_style(stack: &ScopeStack, text: &str, comment_color: Color) -> S
         || has_scope_prefix(stack, "entity.name.interface")
         || has_scope_prefix(stack, "support.class")
     {
-        return type_style();
+        return type_style(palette.type_name);
     }
 
     if has_scope_prefix(stack, "storage.modifier.lifetime")
@@ -351,13 +375,13 @@ fn map_scope_to_style(stack: &ScopeStack, text: &str, comment_color: Color) -> S
         {
             return plain_style();
         }
-        return kw_style();
+        return kw_style(palette.keyword);
     }
 
     if has_scope_prefix(stack, "variable.other.member")
         && (has_scope_prefix(stack, "source.toml") || has_scope_prefix(stack, "source.yaml"))
     {
-        return attr_style();
+        return attr_style(palette.attribute);
     }
 
     plain_style()
@@ -368,6 +392,7 @@ fn push_mapped_slice(
     stack: &ScopeStack,
     text: &str,
     style: Style,
+    palette: &SyntaxPalette,
 ) {
     if style == plain_style()
         && text.contains('\'')
@@ -382,7 +407,7 @@ fn push_mapped_slice(
             if ch == '\'' {
                 if let Some(end) = rust_char_literal_end(text, i) {
                     push_span(spans, &text[plain_start..i], style);
-                    push_span(spans, &text[i..end], string_style());
+                    push_span(spans, &text[i..end], string_style(palette.string));
                     i = end;
                     plain_start = i;
                     continue;

@@ -2,16 +2,37 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
+use crate::app::render_cache::{is_reconnect_timed_out, StatusNoticeKind};
 use crate::app::{App, AppAction};
 use crate::engine_port::{HydratedSession, ThreadMeta, TuiEngineEvent, TuiEnginePort};
 
 use super::dispatch::{poll_metadata_to_local, RunnerLocalEvent};
 use super::engine_events::{apply_engine_event, apply_hydrated_session};
+use super::transcript_sync::prune_split_for_threads;
 use super::tree_order::rebuild_tree_nodes;
 
+fn sanitize_disconnect_reason(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let collapsed: Vec<&str> = cleaned.split_whitespace().collect();
+    if collapsed.is_empty() {
+        "connection lost".to_string()
+    } else {
+        collapsed.join(" ")
+    }
+}
+
 pub fn handle_daemon_disconnected(app: &mut App, reason: String) {
-    app.daemon_disconnected = Some(reason);
-    app.interaction.status_notice = Some("Background server disconnected — reconnecting...".to_string());
+    let sanitized = sanitize_disconnect_reason(&reason);
+    let msg = if is_reconnect_timed_out(&sanitized) {
+        format!("Background server disconnected ({sanitized})")
+    } else {
+        format!("Background server disconnected ({sanitized}) — reconnecting...")
+    };
+    app.daemon_disconnected = Some(sanitized);
+    app.set_typed_notice(StatusNoticeKind::Warning, msg, None);
 }
 
 pub fn handle_daemon_reconnected(app: &mut App) {
@@ -160,13 +181,12 @@ pub(super) fn apply_reconnected_session(
     let prev_input = app.composer.input_buffer.clone();
     let prev_cursor = app.composer.cursor_position;
     let prev_focused_pane = app.interaction.focused_pane;
-    let prev_focus = app.interaction.focused_pane;
-    let prev_active_focus = app.interaction.focused_pane;
     let prev_sidebar_view = app.worktree_panel.sidebar_view;
     let prev_collapsed_threads = app.thread_store.collapsed_threads.clone();
     let prev_last_visited_child = app.thread_store.last_visited_child.clone();
     let prev_pending_attachments = app.composer.pending_attachments.clone();
     let prev_thread_pending_attachments = app.thread_store.thread_pending_attachments.clone();
+    let prev_split = app.split.clone();
 
     apply_hydrated_session(app, session);
     if !meta.is_empty() {
@@ -216,8 +236,6 @@ pub(super) fn apply_reconnected_session(
             app.composer.cursor_position = prev_cursor.min(app.composer.input_buffer.len());
         }
         app.interaction.focused_pane = prev_focused_pane;
-        app.interaction.focused_pane = prev_focus;
-        app.interaction.focused_pane = prev_active_focus;
         app.sync_focus_for_active_thread();
         rebuild_tree_nodes(app);
         app.select_active_thread_in_tree();
@@ -236,6 +254,12 @@ pub(super) fn apply_reconnected_session(
         rebuild_tree_nodes(app);
         app.select_active_thread_in_tree();
     }
+
+    app.split = prune_split_for_threads(
+        prev_split,
+        &app.thread_store.threads,
+        &app.thread_store.active_thread_id,
+    );
 
     if app.daemon_disconnected.is_none() {
         app.interaction.status_notice = Some("Reconnected to background server".to_string());
@@ -350,11 +374,13 @@ mod tests {
         assert_eq!(app.daemon_disconnected.as_deref(), Some("broken pipe"));
         assert_eq!(
             app.interaction.status_notice.as_deref(),
-            Some("Background server disconnected — reconnecting...")
+            Some("Background server disconnected (broken pipe) — reconnecting...")
         );
+        assert!(app.has_active_animation());
 
         handle_daemon_reconnected(&mut app);
         assert_eq!(app.daemon_disconnected, None);
+        assert!(!app.has_active_animation());
         assert_eq!(
             app.interaction.status_notice.as_deref(),
             Some("Reconnected to background server")
@@ -504,6 +530,69 @@ mod tests {
             a,
             AppAction::FetchAutocompleteContext { cwd: Some(c), .. } if c == "/repo-b"
         )));
+    }
+
+    #[test]
+    fn reconnect_preserves_split_layout_pins_stage_and_prunes_deleted_threads() {
+        use crate::split::{SlotAssignment, SlotId, SplitLayout};
+
+        let mut app = App {
+            thread_store: crate::app::ThreadStore {
+                active_thread_id: "thread-b".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        app.split
+            .pin_with_assignment(
+                "thread-a",
+                SlotAssignment {
+                    layout: SplitLayout::TwoEqual,
+                    pin_slot: 0,
+                    stage_slot: 1,
+                },
+            )
+            .unwrap();
+        app.split
+            .pin_with_assignment(
+                "thread-deleted",
+                SlotAssignment {
+                    layout: SplitLayout::ThreeLeftOneRightTwo,
+                    pin_slot: 2,
+                    stage_slot: 1,
+                },
+            )
+            .unwrap();
+        app.split.active_stage = Some("thread-b".to_string());
+        app.split.focus_slot(SlotId::Slot1);
+
+        let session = HydratedSession {
+            active_thread_id: "thread-a".to_string(),
+            threads: vec![
+                HydratedThread {
+                    id: "thread-a".to_string(),
+                    title: "Thread A".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "thread-b".to_string(),
+                    title: "Thread B".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+            ],
+        };
+
+        apply_reconnected_session(&mut app, &session, Vec::new());
+
+        assert_eq!(app.thread_store.active_thread_id, "thread-b");
+        assert_eq!(app.split.pinned, vec!["thread-a".to_string()]);
+        assert_eq!(app.split.layout, SplitLayout::TwoEqual);
+        assert_eq!(app.split.stage_slot, 1);
+        assert_eq!(app.split.focused_pane, SlotId::Slot1);
     }
 
     #[test]

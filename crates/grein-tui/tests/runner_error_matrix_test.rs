@@ -939,7 +939,7 @@ async fn test_cancel_turn_permission_delete_and_rename_failures() {
             options: Vec::new(),
         })
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    tokio::time::sleep(Duration::from_millis(450)).await;
     send_key(&key_tx, key(KeyCode::Char('y')));
     wait_for("resolve_permission called", || {
         engine.has_call("resolve_permission:perm-fail-1:true")
@@ -974,6 +974,7 @@ async fn test_cancel_turn_permission_delete_and_rename_failures() {
     let (key_tx, handle) = spawn_runner(&engine, 160, 30);
     wait_subscribed(&engine).await;
     submit_line(&key_tx, "/:delete t-2");
+    send_key(&key_tx, key(KeyCode::Char('y')));
     wait_for("delete_thread called", || engine.has_call("delete_thread:t-2")).await;
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(screen.contains("Error: delete boom"), "{screen}");

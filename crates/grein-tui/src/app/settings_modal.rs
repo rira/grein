@@ -1,7 +1,9 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::theme::{
-    color_swatches, ordered_color_fields, SettingsModalTab, ThemePalette, ThemePickerModal,
+    color_swatches_for, ordered_color_fields, SettingsModalTab, ThemePalette, ThemePickerModal,
     ThemePreset,
 };
 
@@ -26,37 +28,53 @@ impl App {
 
     pub(crate) fn switch_settings_modal_tab(&mut self, tab: SettingsModalTab) {
         let mut reverted = false;
-        let preset_orig;
-        let overrides_orig;
+        let mut preset_orig = None;
         if let Some(picker) = self.modals.settings_mut() {
             let old_tab = picker.active_tab;
             if old_tab == SettingsModalTab::Themes && tab != SettingsModalTab::Themes {
                 preset_orig = Some(picker.original_preset);
-                overrides_orig = Some(picker.original_overrides.clone());
                 picker.selected_idx = ThemePreset::all()
                     .iter()
                     .position(|&p| p == picker.original_preset)
                     .unwrap_or(0);
                 reverted = true;
-            } else {
-                preset_orig = None;
-                overrides_orig = None;
             }
             picker.active_tab = tab;
             picker.color_input = None;
             picker.color_error = None;
             self.interaction.settings_color_cursor = 0;
-        } else {
-            preset_orig = None;
-            overrides_orig = None;
         }
         if reverted {
-            if let (Some(p), Some(ov)) = (preset_orig, overrides_orig) {
+            if let Some(p) = preset_orig {
                 self.ui_prefs.theme_preset = p;
-                self.ui_prefs.theme_overrides = ov;
             }
             self.recompute_theme_palette();
         }
+    }
+
+    fn push_color_override_diff_actions(&mut self, original: &BTreeMap<String, String>) -> usize {
+        let mut count = 0usize;
+        for (token, val) in &self.ui_prefs.theme_overrides {
+            if original.get(token) != Some(val) {
+                self.pending_actions
+                    .push_back(AppAction::SaveThemeColorOverride {
+                        token: token.clone(),
+                        value: Some(val.clone()),
+                    });
+                count += 1;
+            }
+        }
+        for token in original.keys() {
+            if !self.ui_prefs.theme_overrides.contains_key(token) {
+                self.pending_actions
+                    .push_back(AppAction::SaveThemeColorOverride {
+                        token: token.clone(),
+                        value: None,
+                    });
+                count += 1;
+            }
+        }
+        count
     }
 
     pub(crate) fn confirm_selected_theme(&mut self) {
@@ -70,8 +88,11 @@ impl App {
             self.ui_prefs.theme_preset = preset;
             if preset == picker.original_preset {
                 self.recompute_theme_palette();
+                self.push_color_override_diff_actions(&picker.original_overrides);
             } else {
-                let cleared_tokens: Vec<String> = self.ui_prefs.theme_overrides.keys().cloned().collect();
+                let mut cleared_tokens: BTreeSet<String> =
+                    self.ui_prefs.theme_overrides.keys().cloned().collect();
+                cleared_tokens.extend(picker.original_overrides.keys().cloned());
                 self.ui_prefs.theme_overrides.clear();
                 self.ui_prefs.theme_palette = ThemePalette::from_preset(preset);
                 self.pending_actions
@@ -87,6 +108,17 @@ impl App {
         }
     }
 
+    pub(crate) fn confirm_color_overrides(&mut self) {
+        if let Some(OverlayModal::Settings(picker)) = self.modals.active.take() {
+            self.interaction.settings_modal_hit_map = None;
+            self.interaction.settings_color_cursor = 0;
+            let changed = self.push_color_override_diff_actions(&picker.original_overrides);
+            if changed > 0 {
+                self.interaction.status_notice = Some("Colors saved".to_string());
+            }
+        }
+    }
+
     pub(crate) fn close_settings_modal_reverting(&mut self) {
         if matches!(self.modals.active, Some(OverlayModal::Settings(_))) {
             let Some(OverlayModal::Settings(picker)) = self.modals.active.take() else {
@@ -94,7 +126,8 @@ impl App {
             };
             self.interaction.settings_modal_hit_map = None;
             self.interaction.settings_color_cursor = 0;
-            let had_uncommitted_preview = self.ui_prefs.theme_preset != picker.original_preset;
+            let had_uncommitted_preview = self.ui_prefs.theme_preset != picker.original_preset
+                || self.ui_prefs.theme_overrides != picker.original_overrides;
             self.ui_prefs.theme_preset = picker.original_preset;
             self.ui_prefs.theme_overrides = picker.original_overrides;
             self.recompute_theme_palette();
@@ -156,36 +189,29 @@ impl App {
         }
     }
 
-    fn apply_color_override_value(&mut self, token: &str, value: Option<String>) {
+    fn apply_color_override_draft(&mut self, token: &str, value: Option<String>) {
         match value.as_deref() {
             Some(val) => {
-                self.ui_prefs.theme_overrides
+                self.ui_prefs
+                    .theme_overrides
                     .insert(token.to_string(), val.to_string());
-                if let Some(picker) = self.modals.settings_mut() {
-                    picker
-                        .original_overrides
-                        .insert(token.to_string(), val.to_string());
-                }
                 self.recompute_theme_palette();
-                self.interaction.status_notice = Some(format!("Color '{token}' = {val}"));
+                self.interaction.status_notice = Some(format!("Color '{token}' preview: {val}"));
             }
             None => {
                 self.ui_prefs.theme_overrides.remove(token);
-                if let Some(picker) = self.modals.settings_mut() {
-                    picker.original_overrides.remove(token);
-                }
                 self.recompute_theme_palette();
-                self.interaction.status_notice = Some(format!("Color '{token}' reset to preset default"));
+                self.interaction.status_notice =
+                    Some(format!("Color '{token}' reset preview"));
             }
         }
-        self.pending_actions
-            .push_back(AppAction::SaveThemeColorOverride {
-                token: token.to_string(),
-                value,
-            });
     }
 
     pub(crate) fn cycle_selected_color_swatch(&mut self) {
+        self.cycle_selected_color_swatch_dir(true);
+    }
+
+    pub(crate) fn cycle_selected_color_swatch_dir(&mut self, forward: bool) {
         if self
             .modals
             .settings()
@@ -200,7 +226,7 @@ impl App {
         let Some(&(token, _)) = fields.get(idx) else {
             return;
         };
-        let swatches = color_swatches();
+        let swatches = color_swatches_for(token, self.ui_prefs.theme_preset.tone());
         if swatches.is_empty() {
             return;
         }
@@ -210,7 +236,13 @@ impl App {
                 .iter()
                 .position(|&s| s.eq_ignore_ascii_case(existing.trim())),
         };
-        let next_idx = current_idx.map(|i| (i + 1) % swatches.len()).unwrap_or(1);
+        let next_idx = if forward {
+            current_idx.map(|i| (i + 1) % swatches.len()).unwrap_or(1 % swatches.len())
+        } else {
+            current_idx
+                .map(|i| if i == 0 { swatches.len() - 1 } else { i - 1 })
+                .unwrap_or(swatches.len() - 1)
+        };
         let next_swatch = swatches[next_idx];
         let next_value = if next_swatch.eq_ignore_ascii_case("default") {
             None
@@ -220,7 +252,7 @@ impl App {
         if let Some(picker) = self.modals.settings_mut() {
             picker.color_error = None;
         }
-        self.apply_color_override_value(token, next_value);
+        self.apply_color_override_draft(token, next_value);
     }
 
     pub(crate) fn reset_selected_color_override(&mut self) {
@@ -234,7 +266,7 @@ impl App {
         if let Some(picker) = self.modals.settings_mut() {
             picker.color_error = None;
         }
-        self.apply_color_override_value(token, None);
+        self.apply_color_override_draft(token, None);
     }
 
     pub(crate) fn open_selected_color_input(&mut self) {
@@ -283,7 +315,7 @@ impl App {
                 picker.color_error = None;
             }
             self.interaction.settings_color_cursor = 0;
-            self.apply_color_override_value(token, None);
+            self.apply_color_override_draft(token, None);
             return;
         }
         if ThemePalette::parse_color(trimmed).is_some() {
@@ -292,7 +324,7 @@ impl App {
                 picker.color_error = None;
             }
             self.interaction.settings_color_cursor = 0;
-            self.apply_color_override_value(token, Some(trimmed.to_string()));
+            self.apply_color_override_draft(token, Some(trimmed.to_string()));
         } else if let Some(picker) = self.modals.settings_mut() {
             picker.color_error = Some(format!(
                 "Invalid color '{trimmed}' (use #rrggbb, #rgb, named, or default)"
@@ -350,6 +382,14 @@ impl App {
         };
 
         match (key.code, shift) {
+            (KeyCode::Left, false) if no_ctrl_alt && active_tab == SettingsModalTab::Colors => {
+                self.interaction.settings_modal_hit_map = None;
+                self.cycle_selected_color_swatch_dir(false);
+            }
+            (KeyCode::Right, false) if no_ctrl_alt && active_tab == SettingsModalTab::Colors => {
+                self.interaction.settings_modal_hit_map = None;
+                self.cycle_selected_color_swatch_dir(true);
+            }
             (KeyCode::Left, false)
             | (KeyCode::Char('h' | 'H'), _)
             | (KeyCode::BackTab, _)
@@ -434,7 +474,7 @@ impl App {
             }
             (KeyCode::Enter, _) if no_ctrl_alt => match active_tab {
                 SettingsModalTab::Themes => self.confirm_selected_theme(),
-                SettingsModalTab::Colors => self.open_selected_color_input(),
+                SettingsModalTab::Colors => self.confirm_color_overrides(),
                 SettingsModalTab::Settings => {
                     self.interaction.settings_modal_hit_map = None;
                     let idx = self
@@ -445,6 +485,12 @@ impl App {
                     self.toggle_setting_at(idx);
                 }
             },
+            (KeyCode::Char('e' | 'E'), _) if no_ctrl_alt => {
+                if active_tab == SettingsModalTab::Colors {
+                    self.interaction.settings_modal_hit_map = None;
+                    self.open_selected_color_input();
+                }
+            }
             (KeyCode::Char(' '), _) if no_ctrl_alt => {
                 self.interaction.settings_modal_hit_map = None;
                 match active_tab {

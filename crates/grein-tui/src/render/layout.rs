@@ -12,6 +12,123 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders};
 
+pub fn theme_text_fg(theme: &ThemePalette) -> Option<Color> {
+    (theme.text != Color::Reset && theme.panel_bg != Color::Reset).then_some(theme.text)
+}
+
+pub fn theme_text_style(theme: &ThemePalette) -> Style {
+    match theme_text_fg(theme) {
+        Some(fg) => Style::default().fg(fg),
+        None => Style::default(),
+    }
+}
+
+fn approx_color_rgb(color: Color) -> Option<(u8, u8, u8)> {
+    match color {
+        Color::Rgb(r, g, b) => Some((r, g, b)),
+        Color::Black => Some((0, 0, 0)),
+        Color::Red => Some((170, 0, 0)),
+        Color::Green => Some((0, 170, 0)),
+        Color::Yellow => Some((170, 85, 0)),
+        Color::Blue => Some((0, 0, 170)),
+        Color::Magenta => Some((170, 0, 170)),
+        Color::Cyan => Some((0, 170, 170)),
+        Color::Gray => Some((170, 170, 170)),
+        Color::DarkGray => Some((85, 85, 85)),
+        Color::LightRed => Some((255, 85, 85)),
+        Color::LightGreen => Some((85, 255, 85)),
+        Color::LightYellow => Some((255, 255, 85)),
+        Color::LightBlue => Some((85, 85, 255)),
+        Color::LightMagenta => Some((255, 85, 255)),
+        Color::LightCyan => Some((85, 255, 255)),
+        Color::White => Some((255, 255, 255)),
+        Color::Indexed(idx) => Some(xterm256_to_rgb(idx)),
+        Color::Reset => None,
+    }
+}
+
+fn xterm256_to_rgb(idx: u8) -> (u8, u8, u8) {
+    const ANSI16: [(u8, u8, u8); 16] = [
+        (0, 0, 0),
+        (170, 0, 0),
+        (0, 170, 0),
+        (170, 85, 0),
+        (0, 0, 170),
+        (170, 0, 170),
+        (0, 170, 170),
+        (170, 170, 170),
+        (85, 85, 85),
+        (255, 85, 85),
+        (85, 255, 85),
+        (255, 255, 85),
+        (85, 85, 255),
+        (255, 85, 255),
+        (85, 255, 255),
+        (255, 255, 255),
+    ];
+    const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    if idx < 16 {
+        ANSI16[idx as usize]
+    } else if idx < 232 {
+        let c = idx - 16;
+        (CUBE[(c / 36) as usize], CUBE[((c % 36) / 6) as usize], CUBE[(c % 6) as usize])
+    } else {
+        let v = 8 + (idx - 232) * 10;
+        (v, v, v)
+    }
+}
+
+fn relative_luminance_rgb(r: u8, g: u8, b: u8) -> f64 {
+    let channel = |c: u8| {
+        let v = f64::from(c) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+fn color_contrast_ratio(a: Color, b: Color) -> Option<f64> {
+    let (ar, ag, ab) = approx_color_rgb(a)?;
+    let (br, bg, bb) = approx_color_rgb(b)?;
+    let la = relative_luminance_rgb(ar, ag, ab);
+    let lb = relative_luminance_rgb(br, bg, bb);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    Some((hi + 0.05) / (lo + 0.05))
+}
+
+pub(crate) fn contrast_fg_for_bg(bg: Color, theme: &ThemePalette) -> Color {
+    let candidates = [
+        theme.bg,
+        theme.pill_write_fg,
+        theme.panel_bg,
+        theme.text,
+        theme.selection_fg,
+    ];
+    for candidate in candidates {
+        if candidate != Color::Reset
+            && candidate != bg
+            && color_contrast_ratio(bg, candidate).is_some_and(|cr| cr >= 4.0)
+        {
+            return candidate;
+        }
+    }
+    let (dark_fallback, light_fallback) = if theme.has_rgb_colors() {
+        (Color::Rgb(0x00, 0x00, 0x00), Color::Rgb(0xff, 0xff, 0xff))
+    } else {
+        (Color::Black, Color::White)
+    };
+    let dark_cr = color_contrast_ratio(bg, dark_fallback).unwrap_or(0.0);
+    let light_cr = color_contrast_ratio(bg, light_fallback).unwrap_or(0.0);
+    if dark_cr >= light_cr {
+        dark_fallback
+    } else {
+        light_fallback
+    }
+}
+
 pub fn border_style(is_focused: bool) -> Style {
     let palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
     themed_border_style(&palette, is_focused)
@@ -23,7 +140,9 @@ pub(super) fn themed_border_style(theme: &ThemePalette, is_focused: bool) -> Sty
             .fg(theme.border_focused)
             .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(theme.border_unfocused)
+        Style::default()
+            .fg(theme.border_unfocused)
+            .add_modifier(Modifier::DIM)
     }
 }
 
@@ -72,9 +191,25 @@ pub(super) fn right_pane_selection_colors(
         .as_ref()
         .is_some_and(|f| f.pane == pane && !f.border_only)
     {
-        (theme.success, theme.bg)
+        let flash_bg = if theme.success != Color::Reset {
+            theme.success
+        } else if theme.selection_bg != Color::Reset {
+            theme.selection_bg
+        } else {
+            Color::Green
+        };
+        let flash_fg = contrast_fg_for_bg(flash_bg, theme);
+        (flash_bg, flash_fg)
     } else {
-        (theme.selection_bg, theme.selection_fg)
+        let sel_bg = theme.selection_bg;
+        let sel_fg = if theme.selection_fg != Color::Reset && theme.selection_fg != sel_bg {
+            theme.selection_fg
+        } else if sel_bg == Color::Reset && theme.selection_fg == Color::Reset {
+            Color::Reset
+        } else {
+            contrast_fg_for_bg(sel_bg, theme)
+        };
+        (sel_bg, sel_fg)
     }
 }
 
@@ -93,8 +228,8 @@ pub(crate) fn rounded_block_styled(
         style = style.bg(theme.panel_bg);
         has_style = true;
     }
-    if theme.text != Color::Reset {
-        style = style.fg(theme.text);
+    if let Some(text_fg) = theme_text_fg(theme) {
+        style = style.fg(text_fg);
         has_style = true;
     }
     if has_style {
@@ -471,10 +606,11 @@ mod tests {
     use ratatui::Terminal;
 
     #[test]
-    fn rounded_block_applies_text_fg_even_when_panel_bg_is_reset() {
+    fn rounded_block_decouples_text_fg_when_panel_bg_is_reset() {
         let mut theme = ThemePalette::from_preset(ThemePreset::Ansi);
         theme.text = Color::White;
         assert_eq!(theme.panel_bg, Color::Reset);
+        assert_eq!(theme_text_fg(&theme), None);
 
         let mut terminal = Terminal::new(TestBackend::new(10, 4)).unwrap();
         terminal
@@ -485,7 +621,32 @@ mod tests {
             .unwrap();
         let cell = &terminal.backend().buffer()[(1, 1)];
         assert_eq!(cell.symbol(), "h");
-        assert_eq!(cell.fg, Color::White);
+        assert_eq!(cell.fg, Color::Reset);
         assert_eq!(cell.bg, Color::Reset);
+
+        let dark = ThemePalette::from_preset(ThemePreset::TokyoNight);
+        assert_eq!(theme_text_fg(&dark), Some(dark.text));
+        terminal
+            .draw(|f| {
+                let widget = Paragraph::new("hi").block(rounded_block(&dark, false));
+                f.render_widget(widget, Rect::new(0, 0, 10, 4));
+            })
+            .unwrap();
+        let dark_cell = &terminal.backend().buffer()[(1, 1)];
+        assert_eq!(dark_cell.symbol(), "h");
+        assert_eq!(dark_cell.fg, dark.text);
+        assert_eq!(dark_cell.bg, dark.panel_bg);
+    }
+
+    #[test]
+    fn right_pane_selection_colors_returns_reset_when_sel_bg_and_fg_are_reset() {
+        let app = AppState::default();
+        let mut theme = ThemePalette::from_preset(ThemePreset::Ansi);
+        theme.selection_bg = Color::Reset;
+        theme.selection_fg = Color::Reset;
+        assert_eq!(
+            right_pane_selection_colors(&app, &theme, FocusedPane::Transcript),
+            (Color::Reset, Color::Reset)
+        );
     }
 }

@@ -140,11 +140,18 @@ fn test_style_composer_markdown_and_stops_invariance() {
     let unlab_start = sample.find("unlabeled").unwrap();
     assert_eq!(styles[unlab_start].fg, Some(theme.inline_code));
     assert_eq!(styles[unlab_start].bg, None);
+    assert!(styles[unlab_start].add_modifier.contains(Modifier::DIM));
+
+    let mut transparent = ThemePalette::from_preset(ThemePreset::Ansi);
+    transparent.text = Color::White;
+    let trans_styles = style_composer_markdown("```rust\nlet x = 1;\n```", &transparent);
+    let x_idx = "```rust\nlet x = 1;\n```".find('x').unwrap();
+    assert_eq!(trans_styles[x_idx].fg, Some(Color::Reset));
 
     let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
     let ansi_styles = style_composer_markdown("hi `code`", &ansi);
     let ansi_code_idx = "hi `code`".find("code").unwrap();
-    assert_eq!(ansi_styles[ansi_code_idx].fg, Some(Color::White));
+    assert_eq!(ansi_styles[ansi_code_idx].fg, Some(Color::Magenta));
     assert_eq!(ansi_styles[ansi_code_idx].bg, None);
 
     for width in [None, Some(12), Some(20), Some(40)] {

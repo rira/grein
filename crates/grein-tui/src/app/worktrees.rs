@@ -4,6 +4,7 @@ use crate::engine_port::WorktreeEntry;
 use crate::ui::apply_edit_key_to;
 
 use super::editing::is_paste_key;
+use super::modal_host::{PendingActionConfirm, PendingActionKind};
 use super::types::{
     App, AppAction, FocusedPane, PendingWorktreeDelete, SidebarView, WorktreeAutocompleteItem,
     WorktreeRow,
@@ -136,6 +137,41 @@ impl App {
     }
 
     pub fn request_prune_worktrees(&mut self) {
+        if self.worktree_panel.worktrees.is_empty() {
+            self.perform_prune_worktrees();
+            return;
+        }
+        let worktree_count = self.worktree_panel.worktrees.len();
+        let non_primary: Vec<_> = self
+            .worktree_panel
+            .worktrees
+            .iter()
+            .filter(|w| !w.is_primary)
+            .collect();
+        let dirty_count: usize = non_primary.iter().map(|w| w.dirty_count).sum();
+        let summary = if dirty_count > 0 {
+            format!(
+                "Prune stale git worktrees across {worktree_count} tracked worktree(s) ({} non-primary, {dirty_count} dirty file(s))?",
+                non_primary.len()
+            )
+        } else {
+            format!(
+                "Prune stale git worktrees across {worktree_count} tracked worktree(s) ({} non-primary)?",
+                non_primary.len()
+            )
+        };
+        self.modals.set_action_confirm(PendingActionConfirm {
+            kind: PendingActionKind::PruneWorktrees {
+                worktree_count,
+                dirty_count,
+            },
+            title: " Prune Worktrees ".to_string(),
+            summary,
+            confirm_label: "Prune".to_string(),
+        });
+    }
+
+    pub(crate) fn perform_prune_worktrees(&mut self) {
         self.interaction.status_notice = Some("Pruning stale worktrees...".to_string());
         self.pending_actions.push_back(AppAction::PruneWorktrees);
     }
@@ -285,6 +321,7 @@ impl App {
     }
 
     pub fn sync_worktree_autocomplete(&mut self, buffer_changed: bool) {
+        self.promote_eligible_deferred_permissions();
         let eligible = self.interaction.focused_pane == FocusedPane::Composer
             && !self.has_active_modal()
             && parse_worktree_autocomplete_query(&self.composer.input_buffer).is_some();

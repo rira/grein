@@ -14,7 +14,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::chrome::{display_width, truncate_line_spans_to_width, truncate_spans_to_width};
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 
 fn thread_status_glyph(
     theme: &ThemePalette,
@@ -22,7 +22,7 @@ fn thread_status_glyph(
     depth: usize,
 ) -> Option<(&'static str, Color)> {
     match status.unwrap_or("idle") {
-        "streaming" | "executing" | "thinking" => Some(("●", theme.warning)),
+        "streaming" | "executing" | "thinking" => Some(("●", theme.accent)),
         "permission" | "permission_required" | "error" => Some(("⚠", theme.error)),
         _ if depth == 0 => Some(("ᛉ", theme.success)),
         _ => None,
@@ -282,9 +282,7 @@ fn render_thread_row(
                 .fg(theme.user_accent)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default()
-                .fg(theme.text)
-                .add_modifier(Modifier::BOLD)
+            theme_text_style(theme).add_modifier(Modifier::BOLD)
         };
         let muted_style = Style::default().fg(theme.muted);
         let mut spans = vec![

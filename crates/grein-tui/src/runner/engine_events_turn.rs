@@ -122,14 +122,18 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             } else {
                 None
             };
-            app.push_permission(PendingPermission {
-                request_id,
-                description,
-                thread_id,
-                tool_name,
-                options,
-                selected_idx: 0,
-            });
+            let perm_meta = app.resolve_permission_context_meta(thread_id.as_deref());
+            app.push_permission_with_meta(
+                PendingPermission {
+                    request_id,
+                    description,
+                    thread_id,
+                    tool_name,
+                    options,
+                    selected_idx: 0,
+                },
+                perm_meta,
+            );
             if is_background {
                 crate::app::render_cache::ring_terminal_bell_if_tty();
             }

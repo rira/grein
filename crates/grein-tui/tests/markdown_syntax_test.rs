@@ -355,7 +355,7 @@ Inline ```ticks``` not fence.";
     assert_eq!(lines[0].spans[0].style.fg, Some(Color::DarkGray));
     assert_eq!(texts[1], "│ ```rust");
     assert_eq!(lines[1].spans[0].style.fg, Some(Color::DarkGray));
-    assert_eq!(lines[1].spans[1].style.fg, Some(Color::White));
+    assert_eq!(lines[1].spans[1].style.fg, Some(Color::Magenta));
     assert_eq!(lines[1].spans[1].style.bg, None);
     assert_eq!(texts[2], "│ let inside = 1;");
     assert_eq!(texts[3], "│ ```");
@@ -375,7 +375,7 @@ Inline ```ticks``` not fence.";
     assert_eq!(lines[13].spans[0].content, "│ ");
     assert_eq!(lines[13].spans[0].style.fg, Some(Color::DarkGray));
     assert_eq!(lines[13].spans[1].content, "plain block");
-    assert_eq!(lines[13].spans[1].style.fg, Some(Color::White));
+    assert_eq!(lines[13].spans[1].style.fg, Some(Color::Magenta));
     assert_eq!(lines[13].spans[1].style.bg, None);
     assert_eq!(texts[14], "╰───");
 
@@ -384,7 +384,7 @@ Inline ```ticks``` not fence.";
     assert!(last
         .spans
         .iter()
-        .any(|s| s.content == "ticks" && s.style.fg == Some(Color::White) && s.style.bg.is_none()));
+        .any(|s| s.content == "ticks" && s.style.fg == Some(Color::Magenta) && s.style.bg.is_none()));
 }
 
 #[test]

@@ -74,7 +74,7 @@ pub(super) fn render_tool_call_group(
         Span::raw(" "),
         Span::styled(
             count_label.clone(),
-            Style::default().add_modifier(Modifier::BOLD),
+            crate::render::theme_text_style(theme).add_modifier(Modifier::BOLD),
         ),
     ];
 
@@ -129,7 +129,7 @@ pub(super) fn render_tool_call(
             suffix.push_str(&format!(" · {elapsed}"));
         }
         let head = format!("⚙ {tool_name}");
-        let mut spans = vec![Span::styled(head.clone(), Style::default().fg(theme.warning))];
+        let mut spans = vec![Span::styled(head.clone(), Style::default().fg(theme.accent))];
         if let Some(sum) = summary {
             if width == 0 {
                 spans.push(Span::styled(
@@ -188,7 +188,7 @@ pub(super) fn render_tool_call(
             Span::raw(" "),
             Span::styled(
                 tool_name.to_string(),
-                Style::default().add_modifier(Modifier::BOLD),
+                crate::render::theme_text_style(theme).add_modifier(Modifier::BOLD),
             ),
         ];
         if let Some(sum) = summary {
@@ -226,7 +226,7 @@ pub(super) fn render_tool_call(
         Span::raw(" "),
         Span::styled(
             tool_name.to_string(),
-            Style::default().add_modifier(Modifier::BOLD),
+            crate::render::theme_text_style(theme).add_modifier(Modifier::BOLD),
         ),
     ];
     if let Some(sum) = summary {
@@ -257,7 +257,7 @@ pub(super) fn render_tool_call(
             ]));
         }
     } else {
-        for ansi_line in crate::markdown::render_ansi_text(clean_output) {
+        for ansi_line in crate::markdown::render_ansi_text_with_theme(clean_output, theme) {
             let mut spans = Vec::with_capacity(ansi_line.spans.len() + 1);
             spans.push(Span::styled("│ ", gutter_style));
             spans.extend(ansi_line.spans);
@@ -307,7 +307,7 @@ fn style_diff_line(line: &str, theme: &ThemePalette) -> Span<'static> {
     } else if line.starts_with('-') {
         Span::styled(line.to_string(), Style::default().fg(theme.diff_del))
     } else {
-        Span::raw(line.to_string())
+        Span::styled(line.to_string(), crate::render::theme_text_style(theme))
     }
 }
 
@@ -323,7 +323,7 @@ pub(super) fn render_shell_execution(
     let Some(code) = exit_code else {
         out.push(Line::from(Span::styled(
             format!("$ {command}"),
-            Style::default().add_modifier(Modifier::BOLD),
+            crate::render::theme_text_style(theme).add_modifier(Modifier::BOLD),
         )));
         return;
     };
@@ -332,7 +332,7 @@ pub(super) fn render_shell_execution(
     out.push(Line::from(vec![
         Span::styled(
             format!("$ {command} "),
-            Style::default().add_modifier(Modifier::BOLD),
+            crate::render::theme_text_style(theme).add_modifier(Modifier::BOLD),
         ),
         Span::styled(format!("(exit {code})"), Style::default().fg(exit_color)),
     ]));
@@ -367,5 +367,5 @@ pub(super) fn render_shell_execution(
         combined.push_str(clean_stderr);
     }
 
-    out.extend(crate::markdown::render_ansi_text(&combined));
+    out.extend(crate::markdown::render_ansi_text_with_theme(&combined, theme));
 }

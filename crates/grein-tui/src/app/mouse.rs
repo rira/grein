@@ -560,19 +560,23 @@ impl App {
                                 }
                             }
                             SettingsModalTab::Colors => {
-                                let (already_selected, editing) = self
-                                    .modals
-                                    .settings()
-                                    .map(|p| (p.color_selected == row, p.color_input.is_some()))
-                                    .unwrap_or((false, false));
-                                if already_selected {
-                                    if !editing {
-                                        self.cycle_selected_color_swatch();
+                                if let Some(token_idx) = crate::theme::color_row_token_index(row) {
+                                    let (already_selected, editing) = self
+                                        .modals
+                                        .settings()
+                                        .map(|p| {
+                                            (p.color_selected == token_idx, p.color_input.is_some())
+                                        })
+                                        .unwrap_or((false, false));
+                                    if already_selected {
+                                        if !editing {
+                                            self.cycle_selected_color_swatch();
+                                        }
+                                    } else if let Some(picker) = self.modals.settings_mut() {
+                                        picker.color_input = None;
+                                        picker.color_error = None;
+                                        picker.color_selected = token_idx;
                                     }
-                                } else if let Some(picker) = self.modals.settings_mut() {
-                                    picker.color_input = None;
-                                    picker.color_error = None;
-                                    picker.color_selected = row;
                                 }
                             }
                             SettingsModalTab::Settings => {
@@ -580,6 +584,7 @@ impl App {
                                     picker.settings_selected = row;
                                 }
                                 self.toggle_setting_at(row);
+                                self.interaction.settings_modal_hit_map = None;
                             }
                         }
                     }
@@ -601,6 +606,9 @@ impl App {
                 if hit_map.popup_area.contains(pos) =>
             {
                 let is_up = matches!(mouse.kind, MouseEventKind::ScrollUp);
+                if !self.modals.settings().is_some_and(|p| p.color_input.is_some()) {
+                    self.interaction.settings_modal_hit_map = None;
+                }
                 self.step_settings_modal_selection(is_up);
                 true
             }

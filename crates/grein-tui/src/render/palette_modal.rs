@@ -11,7 +11,7 @@ use crate::theme::ThemePalette;
 use super::agent_picker::palette_window_bounds;
 use super::chrome::{truncate_single_line, TextDisplayMetrics, UnicodeTextDisplayMetrics};
 use super::help_modal::highlight_spans;
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 
 fn truncate_chars_with_positions(
     text: &str,
@@ -76,13 +76,12 @@ fn render_palette_command_row(
         Span::raw("  ")
     };
     let cmd_base = with_bg(
-        Style::default()
-            .fg(if is_sel {
-                theme.accent
-            } else {
-                theme.text
-            })
-            .add_modifier(Modifier::BOLD),
+        if is_sel {
+            Style::default().fg(theme.accent)
+        } else {
+            theme_text_style(theme)
+        }
+        .add_modifier(Modifier::BOLD),
     );
     let cmd_hl = with_bg(
         Style::default()
@@ -136,7 +135,7 @@ fn render_palette_command_row(
         if let Some(kb) = key_str {
             let kb_style = with_bg(
                 Style::default()
-                    .fg(theme.warning)
+                    .fg(theme.accent_secondary)
                     .add_modifier(Modifier::BOLD),
             );
             spans.push(Span::styled(kb, kb_style));
@@ -166,11 +165,11 @@ fn render_palette_arg_row(
     } else {
         Span::raw("  ")
     };
-    let base = with_bg(Style::default().fg(if is_sel {
-        theme.selection_fg
+    let base = with_bg(if is_sel {
+        Style::default().fg(theme.selection_fg)
     } else {
-        theme.text
-    }));
+        theme_text_style(theme)
+    });
     let hl = with_bg(
         Style::default()
             .fg(theme.accent)
@@ -287,7 +286,7 @@ pub(super) fn render_palette_modal(
             ),
             Span::styled(
                 visible_input.to_string(),
-                Style::default().fg(theme.text).bg(input_bg),
+                theme_text_style(theme).bg(input_bg),
             ),
         ])
     };

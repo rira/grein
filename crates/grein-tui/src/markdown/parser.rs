@@ -5,7 +5,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::syntax::{CodeSyntaxHighlighter, Lang};
+use crate::syntax::{CodeSyntaxHighlighter, Lang, SyntaxPalette};
 use crate::theme::ThemePalette;
 
 use super::ansi::AnsiLineRenderer;
@@ -409,7 +409,11 @@ fn render_fenced_block(info: &str, block_slice: &str, ctx: &mut RenderCtx<'_>) {
             let line = line.strip_suffix('\r').unwrap_or(line);
             push_plain(
                 &mut ctx.out,
-                ctx.ansi_renderer.render_ansi_line(line, &mut ansi_style),
+                ctx.ansi_renderer.render_ansi_line_with_stderr_color(
+                    line,
+                    &mut ansi_style,
+                    ctx.theme.error,
+                ),
             );
         }
     } else if Lang::from_fence_tag(&lang) == Lang::Plain {
@@ -423,9 +427,10 @@ fn render_fenced_block(info: &str, block_slice: &str, ctx: &mut RenderCtx<'_>) {
             .map(|l| l.strip_suffix('\r').unwrap_or(l))
             .collect::<Vec<_>>()
             .join("\n");
-        let highlighted =
-            ctx.highlighter
-                .highlight_block(&lang, &body_joined, ctx.theme.code_comment);
+        let syntax_palette = SyntaxPalette::from_theme(ctx.theme);
+        let highlighted = ctx
+            .highlighter
+            .highlight_block_with_palette(&lang, &body_joined, &syntax_palette);
         for mut code_line in highlighted {
             if let Some(base_fg) = ctx.base_style.fg {
                 for span in &mut code_line.spans {

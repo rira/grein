@@ -4,7 +4,7 @@ use crate::app::{normalize_custom_name, App, FocusedPane, SidebarView, ThreadIte
 use crate::engine_port::{HydratedSession, HydratedThread, HydratedTurn, ThreadMeta};
 
 use crate::runner::transcript_sync::{
-    build_blocks_from_turns, parse_anchors_for_transcript, render_node,
+    build_blocks_from_turns, parse_anchors_for_transcript, prune_split_for_threads, render_node,
 };
 
 pub(super) fn render_turns_md(turns: &[HydratedTurn]) -> String {
@@ -22,6 +22,7 @@ pub(super) fn render_turns_md(turns: &[HydratedTurn]) -> String {
 
 /// Seeds the app (threads, transcript nodes) from a hydrated session.
 pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
+    let prev_split = app.split.clone();
     app.thread_store.threads.clear();
     app.thread_store.thread_transcripts.clear();
     app.thread_store.thread_blocks.clear();
@@ -44,8 +45,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_store.pty_exit_codes.clear();
     app.thread_store.last_pty_sizes.clear();
     app.close_settings_modal_reverting();
-    app.modals.urgent_queue.clear();
-    app.modals.active = None;
+    app.modals.clear_all_permissions_and_modals();
     app.interaction.settings_modal_hit_map = None;
     app.clear_pane_selection();
     app.interaction.frozen_pty_snapshot = None;
@@ -126,11 +126,11 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     if !active_id.is_empty() {
         app.thread_store.active_thread_id = active_id;
     }
-    app.split = if app.thread_store.active_thread_id.is_empty() {
-        crate::split::SplitState::default()
-    } else {
-        crate::split::SplitState::with_active_stage(app.thread_store.active_thread_id.clone())
-    };
+    app.split = prune_split_for_threads(
+        prev_split,
+        &app.thread_store.threads,
+        &app.thread_store.active_thread_id,
+    );
     app.thread_store.active_transcript_md = app
         .thread_store.thread_transcripts
         .get(&app.thread_store.active_thread_id)

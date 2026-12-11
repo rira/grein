@@ -10,7 +10,7 @@ use crate::theme::ThemePalette;
 
 use super::agent_picker::palette_window_bounds;
 use super::chrome::{truncate_single_line, SPINNER_FRAMES};
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 use super::palette_modal::visible_input_window;
 
 fn session_title(session: &AgentSessionSummary) -> &str {
@@ -70,13 +70,12 @@ pub(super) fn format_session_row(
     };
 
     let title_style = with_bg(
-        Style::default()
-            .fg(if is_sel {
-                theme.selection_fg
-            } else {
-                theme.text
-            })
-            .add_modifier(Modifier::BOLD),
+        if is_sel {
+            Style::default().fg(theme.selection_fg)
+        } else {
+            theme_text_style(theme)
+        }
+        .add_modifier(Modifier::BOLD),
     );
     let muted_style = with_bg(Style::default().fg(theme.muted));
 
@@ -193,7 +192,7 @@ pub(super) fn render_session_picker_modal(
             ),
             Span::styled(
                 visible_query.to_string(),
-                Style::default().fg(theme.text).bg(input_bg),
+                theme_text_style(theme).bg(input_bg),
             ),
         ])
     };
@@ -213,7 +212,7 @@ pub(super) fn render_session_picker_modal(
                 .add_modifier(Modifier::BOLD)
         } else {
             Style::default()
-                .fg(theme.warning)
+                .fg(theme.accent_secondary)
                 .add_modifier(Modifier::BOLD)
         };
         let scope_pill = if modal.only_this_dir {
@@ -293,7 +292,7 @@ pub(super) fn render_session_picker_modal(
                 f.render_widget(
                     Paragraph::new(Line::from(Span::styled(
                         row1,
-                        Style::default().fg(theme.warning),
+                        Style::default().fg(theme.muted),
                     ))),
                     Rect::new(inner.x, list_y + 1, inner.width, 1),
                 );

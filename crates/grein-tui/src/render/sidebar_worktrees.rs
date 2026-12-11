@@ -11,7 +11,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::chrome::{display_width, truncate_line_spans_to_width, truncate_single_line};
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 use super::sidebar::TreeRenderResult;
 
 pub(super) fn render_sidebar_title(state: &AppState, theme: &ThemePalette) -> Line<'static> {
@@ -32,7 +32,7 @@ pub(super) fn render_sidebar_title(state: &AppState, theme: &ThemePalette) -> Li
     if state.worktree_panel.sidebar_view == SidebarView::Worktrees && !state.worktree_panel.worktree_filter_query.is_empty() {
         spans.push(Span::styled(
             format!(" /{}", state.worktree_panel.worktree_filter_query),
-            Style::default().fg(theme.warning),
+            Style::default().fg(theme.accent_secondary),
         ));
     }
     spans.push(Span::raw(" "));
@@ -75,9 +75,7 @@ fn render_worktree_row(
                     Span::raw(" "),
                     Span::styled(
                         text,
-                        Style::default()
-                            .fg(theme.text)
-                            .add_modifier(Modifier::BOLD),
+                        theme_text_style(theme).add_modifier(Modifier::BOLD),
                     ),
                 ])
             }
@@ -141,7 +139,7 @@ fn render_worktree_row(
                         .fg(theme.user_accent)
                         .add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(theme.text)
+                    theme_text_style(theme)
                 };
                 let mut spans = vec![Span::raw("  ")];
                 if is_active {
@@ -206,7 +204,7 @@ pub(super) fn render_sidebar_bottom_panel(
                     .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(rename.buffer.clone(), Style::default().fg(theme.text)),
+            Span::styled(rename.buffer.clone(), theme_text_style(theme)),
         ]);
         let prompt_bg = if theme.status_bar_bg != Color::Reset {
             theme.status_bar_bg
@@ -328,7 +326,7 @@ pub(super) fn render_worktrees_view(
             ),
             Span::styled(
                 state.worktree_panel.worktree_filter_query.clone(),
-                Style::default().fg(theme.text),
+                theme_text_style(theme),
             ),
             Span::styled(hint, Style::default().fg(theme.muted)),
         ]);

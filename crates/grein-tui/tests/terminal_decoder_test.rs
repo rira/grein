@@ -1,6 +1,10 @@
 use std::io::Write;
 use std::os::unix::io::FromRawFd;
+use std::sync::Mutex;
 use std::time::Duration;
+
+#[cfg(unix)]
+static FD_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MediaKeyCode,
@@ -416,6 +420,7 @@ fn extracts_kitty_probe_replies_and_preserves_early_keystrokes() {
 #[cfg(unix)]
 #[test]
 fn unix_reader_reads_pipe_flushes_lone_esc_and_probes_kitty_without_losing_keys() {
+    let _fd_guard = FD_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut fds: [libc::c_int; 2] = [0; 2];
     assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
     let (read_fd, write_fd) = (fds[0], fds[1]);
@@ -613,6 +618,7 @@ fn oversized_bracketed_paste_stays_in_paste_state_until_end_marker_and_preserves
 #[cfg(unix)]
 #[test]
 fn unix_reader_eof_and_bad_fd_do_not_spin_ok_none() {
+    let _fd_guard = FD_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut fds: [libc::c_int; 2] = [0; 2];
     assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
     let (read_fd, write_fd) = (fds[0], fds[1]);

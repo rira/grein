@@ -1,6 +1,8 @@
+use std::collections::{HashSet, VecDeque};
+
 use crate::app::{
-    worktree_display_label, AppState, ConfigPickerModal, PendingQuitConfirm, PendingThreadDelete,
-    PendingWorktreeDelete, WorktreeAutocompleteItem,
+    worktree_display_label, AppState, ConfigPickerModal, PendingActionConfirm, PendingQuitConfirm,
+    PendingThreadDelete, PendingWorktreeDelete, WorktreeAutocompleteItem,
 };
 use crate::theme::{ThemePalette, ThemePickerModal};
 use crate::ui::tree::compute_tree_scroll_offset;
@@ -10,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::layout::{centered_popup_rect, rounded_block, rounded_popup_block};
+use super::layout::{centered_popup_rect, rounded_block, rounded_popup_block, theme_text_style};
 use super::settings_modal::{render_settings_modal_with_color_support, SettingsModalHitMap};
 
 pub(super) fn render_config_picker_modal(
@@ -139,7 +141,7 @@ pub(super) fn render_config_picker_modal(
             let mut spans = vec![
                 Span::raw(marker),
                 Span::raw("  "),
-                Span::styled(label, Style::default().fg(theme.text)),
+                Span::styled(label, theme_text_style(theme)),
             ];
             if let Some(d) = desc {
                 spans.push(Span::styled(
@@ -216,9 +218,7 @@ pub(super) fn render_worktree_delete_modal(
     } else {
         lines.push(Line::from(Span::styled(
             format!("Delete worktree {}? [y/N]", pending.label),
-            Style::default()
-                .fg(theme.text)
-                .add_modifier(Modifier::BOLD),
+            theme_text_style(theme).add_modifier(Modifier::BOLD),
         )));
     }
     lines.push(Line::from(Span::styled(
@@ -232,6 +232,16 @@ pub(super) fn render_worktree_delete_modal(
                 pending.attached_count
             ),
             Style::default().fg(theme.warning),
+        )));
+    } else if pending.dirty_count == 0 {
+        lines.push(Line::from(Span::styled(
+            "Clean working tree · 0 attached thread(s)",
+            Style::default().fg(theme.muted),
+        )));
+    } else {
+        lines.push(Line::from(Span::styled(
+            "0 attached thread(s)",
+            Style::default().fg(theme.muted),
         )));
     }
     lines.push(Line::raw(""));
@@ -258,10 +268,28 @@ pub(super) fn render_worktree_delete_modal(
     f.render_widget(widget, popup_area);
 }
 
+fn count_thread_descendants(state: &AppState, root_id: &str) -> usize {
+    let mut visited: HashSet<&str> = HashSet::new();
+    let mut queue: VecDeque<&str> = VecDeque::new();
+    visited.insert(root_id);
+    queue.push_back(root_id);
+    let mut count = 0usize;
+    while let Some(curr) = queue.pop_front() {
+        for (tid, meta) in &state.thread_store.thread_meta {
+            if meta.parent_thread_id.as_deref() == Some(curr) && visited.insert(tid.as_str()) {
+                count += 1;
+                queue.push_back(tid.as_str());
+            }
+        }
+    }
+    count
+}
+
 pub(super) fn render_thread_delete_modal(
     f: &mut Frame,
     area: Rect,
     pending: &PendingThreadDelete,
+    state: &AppState,
     theme: &ThemePalette,
 ) {
     if area.width == 0 || area.height == 0 {
@@ -273,17 +301,34 @@ pub(super) fn render_thread_delete_modal(
     } else {
         pending.title.clone()
     };
+    let descendant_count = count_thread_descendants(state, &pending.thread_id);
+    let is_profile_root = state
+        .thread_store
+        .thread_meta
+        .get(&pending.thread_id)
+        .is_some_and(|m| {
+            m.kind == grein_core::ThreadKind::Group && m.parent_thread_id.is_none()
+        });
+    let impact_msg = if descendant_count == 0 {
+        "No child contexts under this thread.".to_string()
+    } else if is_profile_root {
+        format!("{descendant_count} descendant context(s) under this root will also be deleted.")
+    } else {
+        format!("{descendant_count} child context(s) under it will be reparented.")
+    };
     let lines = vec![
         Line::raw(""),
         Line::from(Span::styled(
             format!("Delete context \"{display}\"?"),
-            Style::default()
-                .fg(theme.text)
-                .add_modifier(Modifier::BOLD),
+            theme_text_style(theme).add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
-            "Child branches/terminals under it may also be removed.",
-            Style::default().fg(theme.muted),
+            impact_msg,
+            Style::default().fg(if descendant_count > 0 && is_profile_root {
+                theme.warning
+            } else {
+                theme.muted
+            }),
         )),
         Line::raw(""),
         Line::from(Span::styled(
@@ -298,6 +343,41 @@ pub(super) fn render_thread_delete_modal(
 
     f.render_widget(Clear, popup_area);
     let block = rounded_popup_block(theme, " Delete Context ", theme.warning);
+    f.render_widget(
+        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+        popup_area,
+    );
+}
+
+pub(super) fn render_action_confirm_modal(
+    f: &mut Frame,
+    area: Rect,
+    pending: &PendingActionConfirm,
+    theme: &ThemePalette,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let popup_width = area.width.saturating_sub(8).clamp(30, 68).min(area.width);
+    let lines = vec![
+        Line::raw(""),
+        Line::from(Span::styled(
+            pending.summary.clone(),
+            theme_text_style(theme).add_modifier(Modifier::BOLD),
+        )),
+        Line::raw(""),
+        Line::from(Span::styled(
+            format!("[y] {}  [n/Esc] Cancel", pending.confirm_label),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )),
+    ];
+    let popup_height = (lines.len() as u16 + 3).max(7).min(area.height.max(1));
+    let popup_area = centered_popup_rect(area, popup_width, popup_height);
+
+    f.render_widget(Clear, popup_area);
+    let block = rounded_popup_block(theme, pending.title.clone(), theme.warning);
     f.render_widget(
         Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
         popup_area,
@@ -461,7 +541,7 @@ pub(super) fn render_worktree_autocomplete_popup(
                             Span::styled(" │ ", Style::default().fg(theme.muted)),
                             Span::styled(
                                 format!("{branch}{primary_tag}"),
-                                Style::default().fg(theme.text),
+                                theme_text_style(theme),
                             ),
                         ];
                         if entry.dirty_count > 0 {

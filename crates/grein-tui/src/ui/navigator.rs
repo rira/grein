@@ -1,3 +1,5 @@
+use crate::render::{contrast_fg_for_bg, theme_text_style};
+use crate::theme::ThemePalette;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -202,6 +204,7 @@ impl TreeNavigatorState {
 pub struct TreeNavigator<'a> {
     title: &'a str,
     focused: bool,
+    theme: Option<&'a ThemePalette>,
 }
 
 impl<'a> Default for TreeNavigator<'a> {
@@ -209,6 +212,7 @@ impl<'a> Default for TreeNavigator<'a> {
         Self {
             title: "Navigator",
             focused: false,
+            theme: None,
         }
     }
 }
@@ -227,6 +231,11 @@ impl<'a> TreeNavigator<'a> {
         self.focused = focused;
         self
     }
+
+    pub fn theme(mut self, theme: &'a ThemePalette) -> Self {
+        self.theme = Some(theme);
+        self
+    }
 }
 
 impl StatefulWidget for TreeNavigator<'_> {
@@ -237,22 +246,40 @@ impl StatefulWidget for TreeNavigator<'_> {
             return;
         }
 
-        let (border_style, border_type) = if self.focused {
-            (
+        let (border_style, border_type) = match (self.theme, self.focused) {
+            (Some(theme), true) => (
+                Style::default()
+                    .fg(theme.border_focused)
+                    .add_modifier(Modifier::BOLD),
+                BorderType::Rounded,
+            ),
+            (Some(theme), false) => (
+                Style::default()
+                    .fg(theme.border_unfocused)
+                    .add_modifier(Modifier::DIM),
+                BorderType::Plain,
+            ),
+            (None, true) => (
                 Style::default()
                     .fg(Color::Yellow)
                     .add_modifier(Modifier::BOLD),
                 BorderType::Rounded,
-            )
-        } else {
-            (Style::default().fg(Color::DarkGray), BorderType::Plain)
+            ),
+            (None, false) => (Style::default().fg(Color::DarkGray), BorderType::Plain),
         };
 
-        let block = Block::default()
+        let mut block = Block::default()
             .borders(Borders::ALL)
             .border_type(border_type)
             .border_style(border_style)
             .title(self.title);
+        if let Some(theme) = self.theme {
+            let mut block_style = theme_text_style(theme);
+            if theme.panel_bg != Color::Reset {
+                block_style = block_style.bg(theme.panel_bg);
+            }
+            block = block.style(block_style);
+        }
 
         let inner_area = block.inner(area);
         block.render(area, buf);
@@ -282,7 +309,28 @@ impl StatefulWidget for TreeNavigator<'_> {
             let indent = "  ".repeat(depth);
             let display_text = format!("{}{}{}", indent, icon, node.label);
 
-            let style = if is_selected {
+            let style = if let Some(theme) = self.theme {
+                if is_selected {
+                    if self.focused {
+                        let sel = Style::default()
+                            .fg(theme.selection_fg)
+                            .bg(theme.selection_bg)
+                            .add_modifier(Modifier::BOLD);
+                        if theme.selection_bg == Color::Reset {
+                            sel.add_modifier(Modifier::REVERSED)
+                        } else {
+                            sel
+                        }
+                    } else if theme.border_unfocused != Color::Reset {
+                        let fg = contrast_fg_for_bg(theme.border_unfocused, theme);
+                        Style::default().fg(fg).bg(theme.border_unfocused)
+                    } else {
+                        theme_text_style(theme).add_modifier(Modifier::REVERSED)
+                    }
+                } else {
+                    theme_text_style(theme)
+                }
+            } else if is_selected {
                 if self.focused {
                     Style::default().fg(Color::Black).bg(Color::Cyan)
                 } else {

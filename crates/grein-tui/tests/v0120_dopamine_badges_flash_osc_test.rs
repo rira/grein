@@ -21,10 +21,10 @@ use grein_tui::terminal::{
     TerminalCapabilities, TerminalEnv, TerminalHint, TerminalKind, TerminalProtocolPlan,
     TerminalSessionOptions,
 };
-use grein_tui::theme::SettingsModalTab;
+use grein_tui::theme::{SettingsModalTab, ThemePalette, ThemePreset};
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
-use ratatui::style::Modifier;
+use ratatui::style::{Color, Modifier};
 use ratatui::Terminal;
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -269,11 +269,17 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
         .modifier
         .contains(Modifier::BOLD));
 
-    // Resolving active permission for t-bg clears unread badge for t-bg
+    // Background permission does not steal modal; reviewing via :permissions and resolving clears unread badge for t-bg
+    assert!(app.active_permission().is_none());
+    app.open_deferred_permissions();
+    assert_eq!(
+        app.active_permission().map(|p| p.request_id.as_str()),
+        Some("perm-bg-1")
+    );
     app.resolve_active_permission(true);
     assert_eq!(app.effective_unread_badge("t-bg"), None);
 
-    // Pending permission queued in pending_permissions also triggers Attention even if unread_badges is empty
+    // Pending permission queued in deferred_permissions also triggers Attention even if unread_badges is empty
     app.push_permission(PendingPermission {
         request_id: "perm-active".to_string(),
         description: "First".to_string(),
@@ -295,6 +301,7 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
         Some(UnreadBadge::Attention)
     );
     app.resolve_active_permission(true);
+    app.open_deferred_permissions();
     app.resolve_active_permission(true);
     assert_eq!(app.effective_unread_badge("t-bg"), None);
 
@@ -471,6 +478,62 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     std::thread::sleep(Duration::from_millis(160));
     assert!(app.expire_copy_flash_if_needed(Instant::now()));
     assert!(app.dopamine.copy_flash.is_none());
+}
+
+#[test]
+fn copy_flash_interior_maintains_high_contrast_across_dark_light_and_ansi_themes() {
+    for preset in [
+        ThemePreset::TokyoNight,
+        ThemePreset::CatppuccinLatte,
+        ThemePreset::Ansi,
+    ] {
+        let mut app = setup_two_thread_app();
+        app.ui_prefs.theme_preset = preset;
+        app.ui_prefs.theme_palette = ThemePalette::from_preset(preset);
+        app.thread_store.active_transcript_md = "Hello contrast world\n".to_string();
+        app.thread_store
+            .thread_transcripts
+            .insert("t-active".to_string(), app.thread_store.active_transcript_md.clone());
+
+        let _ = render_buffer(&mut app, 100, 24);
+        let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner rect");
+        let y = right_inner.y;
+        app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: right_inner.x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        });
+        app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: right_inner.x + 5,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        });
+        app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: right_inner.x + 5,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        });
+
+        app.trigger_copy_flash(FocusedPane::Transcript, false);
+        let buf = render_buffer(&mut app, 100, 24);
+        let cell = &buf[(right_inner.x + 2, y)];
+        assert_eq!(
+            cell.bg, app.ui_prefs.theme_palette.success,
+            "interior flash bg mismatch for {preset:?}"
+        );
+        assert_ne!(
+            cell.fg,
+            Color::Reset,
+            "interior flash fg must never be Color::Reset for {preset:?}"
+        );
+        assert_ne!(
+            cell.fg, cell.bg,
+            "interior flash fg must differ from bg for {preset:?}"
+        );
+    }
 }
 
 #[test]

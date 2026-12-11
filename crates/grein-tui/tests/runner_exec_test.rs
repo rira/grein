@@ -438,7 +438,7 @@ async fn test_engine_port_default_methods_and_nonblocking_event_loop() {
             options: Vec::new(),
         });
     }
-    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(450)).await;
     key_tx
         .send(Event::Key(KeyEvent::new(
             KeyCode::Char('y'),

@@ -10,6 +10,7 @@ use crate::status::now_epoch_ms;
 use crate::theme::ThemePalette;
 
 use super::chrome::{format_elapsed_ms, truncate_single_line, SPINNER_FRAMES};
+use super::layout::theme_text_style;
 
 const MAX_VISIBLE_PLAN_STEPS: usize = 6;
 const SHIMMER_WINDOW_CHARS: usize = 5;
@@ -24,7 +25,7 @@ fn active_thought_line<'a>(state: &'a AppState, active_id: &str) -> Option<&'a s
 fn shimmer_text_spans(
     text: &str,
     tick_count: u64,
-    base_color: Color,
+    base_style: Style,
     highlight_color: Color,
 ) -> Vec<Span<'static>> {
     let char_len = text.chars().count();
@@ -37,7 +38,7 @@ fn shimmer_text_spans(
     if start_char >= char_len {
         return vec![Span::styled(
             text.to_string(),
-            Style::default().fg(base_color),
+            base_style,
         )];
     }
 
@@ -57,7 +58,7 @@ fn shimmer_text_spans(
     if byte_start > 0 {
         spans.push(Span::styled(
             text[..byte_start].to_string(),
-            Style::default().fg(base_color),
+            base_style,
         ));
     }
     if byte_start < byte_end {
@@ -71,7 +72,7 @@ fn shimmer_text_spans(
     if byte_end < text.len() {
         spans.push(Span::styled(
             text[byte_end..].to_string(),
-            Style::default().fg(base_color),
+            base_style,
         ));
     }
     spans
@@ -150,10 +151,10 @@ fn build_active_tool_line(
         Span::styled(
             format!("{prefix_glyph}{glyph_spacer}"),
             Style::default()
-                .fg(theme.warning)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(format!("Running ({label})"), Style::default().fg(theme.text)),
+        Span::styled(format!("Running ({label})"), theme_text_style(theme)),
         Span::styled(suffix, Style::default().fg(theme.muted)),
     ]))
 }
@@ -177,13 +178,13 @@ fn build_thinking_header_line(
     let mut spans = vec![Span::styled(
         format!("{spin} "),
         Style::default()
-            .fg(theme.warning)
+            .fg(theme.accent)
             .add_modifier(Modifier::BOLD),
     )];
     spans.extend(shimmer_text_spans(
         &thought_label,
         tick_count,
-        theme.muted,
+        theme_text_style(theme),
         theme.accent,
     ));
     if !elapsed_str.is_empty() {
@@ -219,7 +220,7 @@ fn build_plan_summary_line(
     let has_failed = plan.iter().any(|e| e.status == PlanEntryStatus::Failed);
     let is_live = has_active || !tools.is_empty() || active_thought.is_some();
     let (icon, icon_color) = if is_live {
-        (spin, theme.warning)
+        (spin, theme.accent)
     } else if has_failed {
         ("✖", theme.error)
     } else {
@@ -260,14 +261,14 @@ fn build_plan_summary_line(
         ),
         Span::styled(
             count_part,
-            Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+            theme_text_style(theme).add_modifier(Modifier::BOLD),
         ),
     ];
     if is_live {
         spans.extend(shimmer_text_spans(
             &step_label,
             tick_count,
-            theme.muted,
+            theme_text_style(theme),
             theme.accent,
         ));
     } else {
@@ -311,10 +312,10 @@ fn build_plan_step_line(
         PlanEntryStatus::InProgress => (
             "● ",
             Style::default()
-                .fg(theme.warning)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
             Style::default()
-                .fg(theme.warning)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
         PlanEntryStatus::Completed => (
@@ -325,7 +326,7 @@ fn build_plan_step_line(
         PlanEntryStatus::Pending => (
             "○ ",
             Style::default().fg(theme.muted),
-            Style::default().fg(theme.text),
+            theme_text_style(theme),
         ),
         PlanEntryStatus::Failed => (
             "✖ ",
@@ -463,7 +464,7 @@ mod tests {
 
     #[test]
     fn shimmer_text_spans_handles_empty_utf8_and_tick_shifts() {
-        let base = Color::DarkGray;
+        let base = Style::default().fg(Color::DarkGray);
         let hi = Color::Cyan;
 
         assert!(shimmer_text_spans("", 0, base, hi).is_empty());

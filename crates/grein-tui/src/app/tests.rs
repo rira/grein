@@ -502,6 +502,16 @@ fn test_permission_modal_intercepts_keys_and_queues_multiple() {
     assert_eq!(app.composer_input(), "");
     assert!(app.pending_actions.is_empty());
 
+    // Within 400ms grace window, rapid 'y'/'n' keys must be ignored without resolving.
+    app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    assert!(app.pending_actions.is_empty());
+    assert_eq!(
+        app.active_permission().map(|p| p.request_id.as_str()),
+        Some("req-1")
+    );
+
+    // After grace window expires, 'y' approves req-1 and advances to req-2.
+    app.expire_active_permission_grace_for_test();
     app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -519,7 +529,29 @@ fn test_permission_modal_intercepts_keys_and_queues_multiple() {
         Some("req-2")
     );
 
+    // Esc defers req-2 without denying; :permissions re-opens it; explicit 'n' after grace denies.
     app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(app.pending_actions.is_empty());
+    assert!(app.active_permission().is_none());
+    assert_eq!(app.modals.deferred_permission_count(), 1);
+    assert!(app
+        .interaction
+        .status_notice
+        .as_deref()
+        .is_some_and(|n| n.to_ascii_lowercase().contains("deferred")));
+
+    assert!(app.execute_slash_command("/permissions", false));
+    assert_eq!(
+        app.active_permission().map(|p| p.request_id.as_str()),
+        Some("req-2")
+    );
+    // Within new grace window, 'n' is ignored; after expiring grace, 'n' denies req-2.
+    app.handle_key_event(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+    assert!(app.pending_actions.is_empty());
+    assert!(app.active_permission().is_some());
+
+    app.expire_active_permission_grace_for_test();
+    app.handle_key_event(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::ResolvePermissionDecision(
@@ -663,6 +695,10 @@ fn test_detach_friendly_quit_and_version_mismatch_notice() {
     attached.request_quit_with_confirm();
     assert!(attached.should_quit());
     assert!(attached.modals.quit_confirm().is_none());
+    assert_eq!(
+        attached.interaction.status_notice.as_deref(),
+        Some("Detached from background server — sessions continue running")
+    );
 }
 
 #[test]

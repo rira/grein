@@ -113,10 +113,16 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
     assert!(screen.contains("Permission Required (1/4)"), "{screen}");
     assert!(screen.contains("Tool: run_command"), "{screen}");
     assert!(screen.contains("Run cargo test --locked"), "{screen}");
-    assert!(screen.contains("1. Allow once (allow_once)"), "{screen}");
-    assert!(screen.contains("2. Allow always (allow_always)"), "{screen}");
+    assert!(screen.contains("1. Allow once"), "{screen}");
+    assert!(screen.contains("2. Allow always"), "{screen}");
+    assert!(screen.contains("3. Reject once (Deny once)"), "{screen}");
+    assert!(screen.contains("4. Reject always (Deny always)"), "{screen}");
     assert!(
-        screen.contains("[y] Allow once · [a] Always · [t] Thread · [n] Deny"),
+        !screen.contains("(allow_once)") && !screen.contains("(allow_always)"),
+        "raw snake_case option kinds must be humanized:\n{screen}"
+    );
+    assert!(
+        screen.contains("[y] Allow once · [a] Always · [t] Thread · [n] Deny · [Esc] Defer"),
         "{screen}"
     );
 
@@ -136,7 +142,8 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
         "req-1"
     );
 
-    // Enter submits highlighted option (index 1 -> allow_always)
+    // Enter submits highlighted option (index 1 -> allow_always) after 400ms grace
+    app.expire_active_permission_grace_for_test();
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -153,6 +160,7 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
     // Active is now req-2 (only allow_once option): [t] picks allow_once fallback with Thread scope
     let screen_2 = render_screen(&mut app, 100, 30);
     assert!(screen_2.contains("Permission Required (1/3)"), "{screen_2}");
+    app.expire_active_permission_grace_for_test();
     app.handle_key_event(key(KeyCode::Char('t')));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -167,6 +175,7 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
     );
 
     // Active is now req-3: digit '4' submits 4th option (reject_always -> allow=false, Deny)
+    app.expire_active_permission_grace_for_test();
     app.handle_key_event(key(KeyCode::Char('4')));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -184,6 +193,7 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
     let screen_4 = render_screen(&mut app, 100, 30);
     assert!(screen_4.contains("Permission Required "), "{screen_4}");
     assert!(!screen_4.contains("(1/"), "{screen_4}");
+    app.expire_active_permission_grace_for_test();
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -198,7 +208,7 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
     );
     assert!(app.active_permission().is_none());
 
-    // Direct shortcut coverage: y / a / t / n / Esc on full options
+    // Direct shortcut coverage: y / a / t / n on full options (after 400ms grace), plus Esc defer
     for (k, expected) in [
         (
             key(KeyCode::Char('y')),
@@ -236,15 +246,6 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
                 Some(PermissionDecisionScope::Once),
             ),
         ),
-        (
-            key(KeyCode::Esc),
-            PermissionDecisionPayload::with_option(
-                "s-esc",
-                false,
-                Some("opt-reject-once".to_string()),
-                Some(PermissionDecisionScope::Once),
-            ),
-        ),
     ] {
         app.push_permission(PendingPermission {
             request_id: expected.request_id.clone(),
@@ -254,12 +255,45 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
             options: sample_options(),
             selected_idx: 0,
         });
+        app.expire_active_permission_grace_for_test();
         app.handle_key_event(k);
         assert_eq!(
             app.pending_actions.pop_front(),
             Some(AppAction::ResolvePermissionDecision(expected))
         );
     }
+
+    // Esc defers rather than denying, and :permissions brings it back
+    app.push_permission(PendingPermission {
+        request_id: "s-esc".to_string(),
+        description: "Check Esc defer".to_string(),
+        thread_id: None,
+        tool_name: None,
+        options: sample_options(),
+        selected_idx: 0,
+    });
+    app.handle_key_event(key(KeyCode::Esc));
+    assert!(app.active_permission().is_none());
+    assert!(app.pending_actions.is_empty());
+    assert_eq!(app.modals.deferred_permission_count(), 1);
+    app.open_deferred_permissions();
+    assert_eq!(
+        app.active_permission().map(|p| p.request_id.as_str()),
+        Some("s-esc")
+    );
+    app.expire_active_permission_grace_for_test();
+    app.handle_key_event(key(KeyCode::Char('n')));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::ResolvePermissionDecision(
+            PermissionDecisionPayload::with_option(
+                "s-esc",
+                false,
+                Some("opt-reject-once".to_string()),
+                Some(PermissionDecisionScope::Once),
+            )
+        ))
+    );
 }
 
 #[tokio::test]
@@ -341,7 +375,7 @@ async fn runner_dispatches_resolve_permission_decision_payload() {
         options: sample_options(),
     })
     .unwrap();
-    tokio::time::sleep(Duration::from_millis(15)).await;
+    tokio::time::sleep(Duration::from_millis(450)).await;
 
     key_tx
         .send(Event::Key(KeyEvent::new(

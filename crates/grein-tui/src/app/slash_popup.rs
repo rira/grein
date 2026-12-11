@@ -418,7 +418,24 @@ impl App {
                 }
                 KeyCode::Enter => {
                     if is_shell {
-                        return false;
+                        let chosen = candidates[idx].command.clone();
+                        let already_matches = extract_active_token(
+                            &self.composer.input_buffer,
+                            self.composer.cursor_position,
+                        )
+                        .is_some_and(|tok| tok.prefix.eq_ignore_ascii_case(&chosen))
+                            || self.composer.input_buffer.trim().eq_ignore_ascii_case(&chosen);
+                        if already_matches {
+                            return false;
+                        }
+                        self.apply_slash_popup_completion(&chosen, false);
+                        let cmd = std::mem::take(&mut self.composer.input_buffer);
+                        self.composer.cursor_position = 0;
+                        self.composer.composer_desired_col = None;
+                        self.composer.slash_popup_idx = 0;
+                        self.composer.slash_popup_dismissed = false;
+                        self.submit_composer_prompt(cmd);
+                        return true;
                     }
                     let selected = &candidates[idx];
                     if !self.composer.input_buffer.trim_start().starts_with("/:")

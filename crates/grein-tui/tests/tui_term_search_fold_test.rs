@@ -23,7 +23,6 @@ use grein_tui::search::SearchDirection;
 use grein_tui::ui::tree::TreeNode;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
 use ratatui::Terminal;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -674,9 +673,10 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
     );
     assert!(searching_screen.contains("needle_one"));
 
-    // Verify active match has Yellow bg highlight
+    // Verify active match has theme.accent bg highlight
+    let active_bg = app.ui_prefs.theme_palette.accent;
     let buf = terminal.backend().buffer();
-    let mut found_yellow_active = false;
+    let mut found_accent_active = false;
     for y in 0..buf.area.height {
         let mut row = String::new();
         for x in 0..buf.area.width {
@@ -684,12 +684,12 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
         }
         if let Some(byte_idx) = row.find("needle_one") {
             let col = row[..byte_idx].chars().count() as u16;
-            if buf[(col, y)].bg == Color::Yellow {
-                found_yellow_active = true;
+            if buf[(col, y)].bg == active_bg {
+                found_accent_active = true;
             }
         }
     }
-    assert!(found_yellow_active, "Active search match must have Yellow bg");
+    assert!(found_accent_active, "Active search match must have theme.accent bg");
 
     // Confirm with Enter, then 'n' jumps to match 2 (line 20) & match 3 (line 42) and scrolls viewport
     app.handle_key_event(key(KeyCode::Enter));

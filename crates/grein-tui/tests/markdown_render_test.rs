@@ -149,11 +149,11 @@ fn test_gfm_table_narrow_width_wrapping_50_and_72() {
         let code_present = lines.iter().any(|l| {
             l.spans
                 .iter()
-                .any(|s| s.content.contains("shared_context") && s.style.fg == Some(Color::White))
+                .any(|s| s.content.contains("shared_context") && s.style.fg == Some(Color::Magenta))
         });
         assert!(
             code_present,
-            "inline code inside wrapped cell must remain crisp white"
+            "inline code inside wrapped cell must use Ansi inline_code Magenta"
         );
     }
 }
@@ -254,7 +254,7 @@ fn test_headings_strip_prefix_and_parse_inline_bold_without_literal_stars() {
     assert!(lines[1]
         .spans
         .iter()
-        .any(|s| s.content == "invoke_subagent" && s.style.fg == Some(Color::White)));
+        .any(|s| s.content == "invoke_subagent" && s.style.fg == Some(Color::Magenta)));
     assert!(lines[1].spans.iter().any(|s| {
         s.content == "caution"
             && s.style.add_modifier.contains(Modifier::BOLD)
@@ -378,7 +378,7 @@ fn test_nested_lists_blockquotes_and_fenced_code_blocks_with_pipes() {
     assert!(lines[3]
         .spans
         .iter()
-        .any(|s| s.content == "inline_fn" && s.style.fg == Some(Color::White)));
+        .any(|s| s.content == "inline_fn" && s.style.fg == Some(Color::Magenta)));
 
     assert_eq!(texts[4], "╭─ markdown ─");
     assert_eq!(texts[5], "│ | a | b |");
@@ -395,7 +395,7 @@ fn test_nested_lists_blockquotes_and_fenced_code_blocks_with_pipes() {
     for line in &lines[5..=9] {
         assert_eq!(line.spans[0].content, "│ ");
         assert_eq!(line.spans[0].style.fg, Some(Color::DarkGray));
-        assert_eq!(line.spans[1].style.fg, Some(Color::White));
+        assert_eq!(line.spans[1].style.fg, Some(Color::Magenta));
     }
     assert!(lines[10]
         .spans
@@ -965,5 +965,5 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     let (plain_fg, _) = find_cell("plain");
     assert_eq!(plain_fg, app.ui_prefs.theme_palette.text);
     let (stderr_fg, _) = find_cell("[stderr]");
-    assert_eq!(stderr_fg, Color::Red);
+    assert_eq!(stderr_fg, app.ui_prefs.theme_palette.error);
 }

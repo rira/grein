@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use ratatui::layout::{Alignment, Rect};
-use ratatui::style::Style;
-use ratatui::text::Line;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
@@ -17,9 +17,10 @@ use super::composer::{
     composer_text_width, layout_composer_visual_rows_styled, render_composer_pane,
 };
 use super::group_pane::{render_group_pane_with_borders, GroupPaneOptions};
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 use super::panes::{
-    render_agent_transcript_pane_for_slot, render_terminal_pane_opts, render_worktree_diff_pane_opts,
+    render_agent_transcript_pane_for_slot, render_terminal_pane_opts_with_color_support,
+    render_worktree_diff_pane_opts,
 };
 
 pub(super) struct SplitRenderOutput {
@@ -50,7 +51,15 @@ fn render_empty_stage_pane(
     if area.width == 0 || area.height == 0 {
         return None;
     }
-    let block = rounded_block(theme, pane_focused).title(" Stage ");
+    let title_style = if pane_focused {
+        theme_text_style(theme).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme.muted)
+    };
+    let block = rounded_block(theme, pane_focused).title(Line::from(Span::styled(
+        " Stage ",
+        title_style,
+    )));
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {
@@ -246,7 +255,7 @@ pub(super) fn render_split_workspace(
 
         if state.is_terminal_thread(tid) {
             let terminal_focused = pane_focused && !tree_focused;
-            let inner = render_terminal_pane_opts(
+            let inner = render_terminal_pane_opts_with_color_support(
                 f,
                 slot.rect,
                 state,
@@ -259,6 +268,7 @@ pub(super) fn render_split_workspace(
                 selection_active,
                 Some(slot.slot_id),
                 Some(slot.label.as_str()),
+                truecolor,
                 home_dir,
             );
             if !is_preview {

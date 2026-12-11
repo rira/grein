@@ -4,7 +4,7 @@ use crate::keymap::UNSUPPORTED_KEY_MODIFIERS;
 use crate::ui::apply_edit_key_to;
 
 use super::editing::is_paste_key;
-use super::types::{App, AppAction, FocusedPane, PendingThreadDelete, TreeAction};
+use super::types::{App, AppAction, FocusedPane, TreeAction};
 
 impl App {
     pub(super) fn handle_key_transcript_search(&mut self, key: KeyEvent) {
@@ -221,13 +221,8 @@ impl App {
                 None
             }
             (KeyCode::Char('d'), _) if no_ctrl_alt => {
-                if self.thread_store.threads.len() <= 1 {
-                    self.interaction.status_notice = Some("Cannot delete the only context".to_string());
-                } else {
-                    let (thread_id, title) = self.selected_tree_thread_info();
-                    self.modals
-                        .set_thread_delete(PendingThreadDelete { thread_id, title });
-                }
+                let (thread_id, _) = self.selected_tree_thread_info();
+                self.confirm_delete_thread(thread_id);
                 None
             }
             (KeyCode::Char('H'), _) if no_ctrl_alt => {

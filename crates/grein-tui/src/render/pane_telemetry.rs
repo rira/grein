@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use super::chrome::{
     display_width, format_status_git_branch, tail_single_line, truncate_single_line, SPINNER_FRAMES,
 };
+use super::layout::theme_text_style;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DropTier {
@@ -172,7 +173,7 @@ pub fn format_agent_footer_line(
         {
             segments.push(TelemetrySegment {
                 text: mode.to_string(),
-                style: Style::default().fg(theme.warning),
+                style: Style::default().fg(theme.accent_secondary),
                 tier: DropTier::High,
                 compact_fallback: None,
             });
@@ -186,7 +187,7 @@ pub fn format_agent_footer_line(
         {
             segments.push(TelemetrySegment {
                 text: model.to_string(),
-                style: Style::default().fg(theme.text),
+                style: theme_text_style(theme),
                 tier: DropTier::High,
                 compact_fallback: None,
             });
@@ -224,21 +225,21 @@ pub fn format_agent_footer_line(
     let (live_status, status_color, compact_status) = if let Some(tool) = active_tool {
         (
             format!("{spin} tool: {tool}"),
-            theme.warning,
+            theme.accent,
             Some(format!("{spin} tool")),
         )
     } else if let Some(th) = thought {
         let preview = tail_single_line(th, 24);
         (
             format!("{spin} thinking: {preview}"),
-            theme.warning,
+            theme.accent,
             Some(format!("{spin} thinking")),
         )
     } else {
         match status {
-            "thinking" => (format!("{spin} thinking"), theme.warning, None),
-            "executing" => (format!("{spin} executing"), theme.warning, None),
-            "streaming" => (format!("{spin} streaming"), theme.warning, None),
+            "thinking" => (format!("{spin} thinking"), theme.accent, None),
+            "executing" => (format!("{spin} executing"), theme.accent, None),
+            "streaming" => (format!("{spin} streaming"), theme.accent, None),
             "error" => ("⚠ error".to_string(), theme.error, None),
             "permission" | "permission_required" => {
                 ("⚠ permission".to_string(), theme.error, None)
@@ -313,7 +314,7 @@ pub fn format_shell_footer_line(
             (
                 format!("[scroll -{}]", s.scrollback_offset),
                 Style::default()
-                    .fg(theme.warning)
+                    .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
             )
         });

@@ -11,7 +11,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::engine_port::ProfileSummary;
-use crate::render::{badge_tone_color, rounded_block};
+use crate::render::{badge_tone_color, rounded_block, theme_text_style};
 use crate::terminal::providers::default_adapter;
 use crate::terminal::{TerminalEnv, TerminalSessionHost, TerminalSessionOptions};
 use crate::terminal_decoder::{ReadNextOutcome, UnixRawInputReader};
@@ -451,7 +451,7 @@ fn render_toggle_row(
     let right_marker = if right_selected { "(●)" } else { "( )" };
     let bg = if focused { theme.selection_bg } else { Color::Reset };
 
-    let mut row_style = Style::default().fg(theme.text);
+    let mut row_style = theme_text_style(theme);
     if focused {
         row_style = row_style.bg(bg);
     }
@@ -599,18 +599,17 @@ fn render_profile_row(
     }
     spans.push(Span::styled(
         prof.name.clone(),
-        Style::default()
-            .fg(if is_focused {
-                theme.selection_fg
-            } else {
-                theme.text
-            })
-            .bg(bg)
-            .add_modifier(if is_focused || is_selected {
-                Modifier::BOLD
-            } else {
-                Modifier::empty()
-            }),
+        if is_focused {
+            Style::default().fg(theme.selection_fg)
+        } else {
+            theme_text_style(theme)
+        }
+        .bg(bg)
+        .add_modifier(if is_focused || is_selected {
+            Modifier::BOLD
+        } else {
+            Modifier::empty()
+        }),
     ));
     if !suffix.is_empty() {
         spans.push(Span::styled(suffix, Style::default().fg(theme.muted).bg(bg)));

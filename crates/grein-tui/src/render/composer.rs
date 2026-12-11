@@ -4,7 +4,7 @@ use crate::markdown::{
     str_display_width,
 };
 use crate::search::clamp_char_boundary;
-use crate::syntax::{highlight_code_line_with_comment_color, Lang};
+use crate::syntax::{highlight_code_line_with_palette, Lang, SyntaxPalette};
 use crate::theme::ThemePalette;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -221,6 +221,7 @@ fn style_inline_markdown(
 
 pub(crate) fn style_composer_markdown(input: &str, theme: &ThemePalette) -> Vec<Style> {
     let base = Style::default().fg(theme.user_text);
+    let syntax_palette = SyntaxPalette::from_theme(theme);
     let mut styles = vec![base; input.len()];
     let mut active_fence: Option<(char, usize, Lang, bool)> = None;
     let mut line_start = 0usize;
@@ -234,20 +235,27 @@ pub(crate) fn style_composer_markdown(input: &str, theme: &ThemePalette) -> Vec<
                 styles[line_start..line_end].fill(Style::default().fg(theme.muted));
                 active_fence = None;
             } else if lang == Lang::Plain {
-                styles[line_start..line_end].fill(Style::default().fg(theme.inline_code));
+                styles[line_start..line_end].fill(
+                    Style::default()
+                        .fg(theme.inline_code)
+                        .add_modifier(Modifier::DIM),
+                );
             } else {
-                let hl = highlight_code_line_with_comment_color(
+                let hl = highlight_code_line_with_palette(
                     lang,
                     line,
                     in_block_comment,
-                    theme.code_comment,
+                    &syntax_palette,
                 );
                 let mut offset = 0usize;
+                let text_fg = super::layout::theme_text_fg(theme);
                 for span in hl.spans {
                     let span_len = span.content.len();
                     let mut st = span.style;
-                    if st.fg == Some(Color::Reset) && theme.text != Color::Reset {
-                        st.fg = Some(theme.text);
+                    if st.fg == Some(Color::Reset) {
+                        if let Some(fg) = text_fg {
+                            st.fg = Some(fg);
+                        }
                     }
                     let end = (offset + span_len).min(line.len());
                     styles[line_start + offset..line_start + end].fill(st);

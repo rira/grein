@@ -13,7 +13,7 @@ fn engine_events_handle_daemon_disconnected_and_reconnected() {
     assert_eq!(app.daemon_disconnected.as_deref(), Some("socket closed"));
     assert_eq!(
         app.interaction.status_notice.as_deref(),
-        Some("Background server disconnected — reconnecting...")
+        Some("Background server disconnected (socket closed) — reconnecting...")
     );
 
     apply_engine_event(&mut app, TuiEngineEvent::DaemonReconnected);
@@ -342,7 +342,7 @@ fn thread_deleted_clears_permissions_rename_prompt_quick_switcher_render_cache_a
 
 #[test]
 fn execute_clear_command_removes_render_cache_and_unread_badge() {
-    use crate::app::{ThreadItem, ThreadStore};
+    use crate::app::{ActiveModal, ThreadItem, ThreadStore};
 
     let mut app = App {
         thread_store: ThreadStore {
@@ -363,7 +363,35 @@ fn execute_clear_command_removes_render_cache_and_unread_badge() {
         .unread_badges
         .insert("a1".to_string(), crate::app::UnreadBadge::Completed);
 
+    // Empty transcript clears immediately without confirmation
     app.execute_sidebar_command(":clear");
     assert!(app.render_cache.get_base(&sample_cache_key("a1")).is_none());
     assert!(!app.dopamine.unread_badges.contains_key("a1"));
+
+    // Non-empty transcript routes through PendingActionConfirm before clearing
+    app.pending_actions.clear();
+    app.thread_store.active_transcript_md = "# User: hello\n\n## Agent (agy)\nhi\n\n".to_string();
+    app.render_cache
+        .insert_base(sample_cache_key("a1"), Vec::new(), Vec::new());
+    app.dopamine
+        .unread_badges
+        .insert("a1".to_string(), crate::app::UnreadBadge::Completed);
+    app.execute_sidebar_command(":clear");
+    assert_eq!(app.top_modal(), Some(ActiveModal::ActionConfirm));
+    assert!(app.pending_actions.is_empty());
+    assert!(app.render_cache.get_base(&sample_cache_key("a1")).is_some());
+
+    app.handle_key_event(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char('y'),
+        crossterm::event::KeyModifiers::NONE,
+    ));
+    assert_eq!(app.top_modal(), None);
+    assert!(app.render_cache.get_base(&sample_cache_key("a1")).is_none());
+    assert!(!app.dopamine.unread_badges.contains_key("a1"));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::ResetThreadSession {
+            thread_id: "a1".to_string(),
+        })
+    );
 }
