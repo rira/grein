@@ -150,7 +150,7 @@ fn build_active_tool_line(
         Span::styled(
             format!("{prefix_glyph}{glyph_spacer}"),
             Style::default()
-                .fg(theme.warning)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(format!("Running ({label})"), Style::default().fg(theme.text)),
@@ -177,13 +177,13 @@ fn build_thinking_header_line(
     let mut spans = vec![Span::styled(
         format!("{spin} "),
         Style::default()
-            .fg(theme.warning)
+            .fg(theme.accent)
             .add_modifier(Modifier::BOLD),
     )];
     spans.extend(shimmer_text_spans(
         &thought_label,
         tick_count,
-        theme.muted,
+        theme.text,
         theme.accent,
     ));
     if !elapsed_str.is_empty() {
@@ -219,7 +219,7 @@ fn build_plan_summary_line(
     let has_failed = plan.iter().any(|e| e.status == PlanEntryStatus::Failed);
     let is_live = has_active || !tools.is_empty() || active_thought.is_some();
     let (icon, icon_color) = if is_live {
-        (spin, theme.warning)
+        (spin, theme.accent)
     } else if has_failed {
         ("✖", theme.error)
     } else {
@@ -267,7 +267,7 @@ fn build_plan_summary_line(
         spans.extend(shimmer_text_spans(
             &step_label,
             tick_count,
-            theme.muted,
+            theme.text,
             theme.accent,
         ));
     } else {
@@ -311,10 +311,10 @@ fn build_plan_step_line(
         PlanEntryStatus::InProgress => (
             "● ",
             Style::default()
-                .fg(theme.warning)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
             Style::default()
-                .fg(theme.warning)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ),
         PlanEntryStatus::Completed => (

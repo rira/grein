@@ -474,7 +474,7 @@ pub(super) fn compute_help_modal_layout(
         return None;
     }
     let section_style = Style::default()
-        .fg(theme.warning)
+        .fg(theme.accent_secondary)
         .add_modifier(Modifier::BOLD);
     let key_unfiltered_style = Style::default()
         .fg(theme.accent)

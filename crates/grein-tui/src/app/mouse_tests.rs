@@ -200,3 +200,46 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
     assert!(!app.interaction.pane_selection.as_ref().unwrap().dragging);
     assert_eq!(app.top_modal(), Some(crate::app::ActiveModal::Palette));
 }
+
+#[test]
+fn settings_colors_mouse_click_ignores_category_headers_and_selects_scrolled_tokens() {
+    use crate::theme::{color_row_token_index, SettingsModalTab};
+
+    let mut app = App::new();
+    app.open_theme_picker_on_tab(SettingsModalTab::Colors);
+    let mut terminal = Terminal::new(TestBackend::new(90, 22)).unwrap();
+    terminal
+        .draw(|f| crate::render::render_app_mut(f, &mut app))
+        .unwrap();
+    let hit_map = app.interaction.settings_modal_hit_map.unwrap();
+    assert_eq!(hit_map.scroll_offset, 0);
+
+    // Visual row 0 is a category header ("Syntax & Markdown"); clicking it leaves selection at 0
+    assert_eq!(color_row_token_index(0), None);
+    assert!(app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hit_map.list_area.x + 2,
+        row: hit_map.list_area.y,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(app.theme_picker().unwrap().color_selected, 0);
+
+    // Scroll to the second category header ("Surface & Text" at visual row 8) and click next row (token 7 = bg)
+    app.modals.settings_mut().unwrap().color_selected = 10;
+    terminal
+        .draw(|f| crate::render::render_app_mut(f, &mut app))
+        .unwrap();
+    let hit_map2 = app.interaction.settings_modal_hit_map.unwrap();
+    let target_visual = 9usize; // token 7 = bg
+    assert_eq!(color_row_token_index(target_visual), Some(7));
+    assert!(target_visual >= hit_map2.scroll_offset);
+    let rel_y = (target_visual - hit_map2.scroll_offset) as u16;
+    assert!(rel_y < hit_map2.list_area.height);
+    assert!(app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hit_map2.list_area.x + 2,
+        row: hit_map2.list_area.y + rel_y,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(app.theme_picker().unwrap().color_selected, 7);
+}

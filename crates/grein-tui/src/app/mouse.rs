@@ -560,19 +560,23 @@ impl App {
                                 }
                             }
                             SettingsModalTab::Colors => {
-                                let (already_selected, editing) = self
-                                    .modals
-                                    .settings()
-                                    .map(|p| (p.color_selected == row, p.color_input.is_some()))
-                                    .unwrap_or((false, false));
-                                if already_selected {
-                                    if !editing {
-                                        self.cycle_selected_color_swatch();
+                                if let Some(token_idx) = crate::theme::color_row_token_index(row) {
+                                    let (already_selected, editing) = self
+                                        .modals
+                                        .settings()
+                                        .map(|p| {
+                                            (p.color_selected == token_idx, p.color_input.is_some())
+                                        })
+                                        .unwrap_or((false, false));
+                                    if already_selected {
+                                        if !editing {
+                                            self.cycle_selected_color_swatch();
+                                        }
+                                    } else if let Some(picker) = self.modals.settings_mut() {
+                                        picker.color_input = None;
+                                        picker.color_error = None;
+                                        picker.color_selected = token_idx;
                                     }
-                                } else if let Some(picker) = self.modals.settings_mut() {
-                                    picker.color_input = None;
-                                    picker.color_error = None;
-                                    picker.color_selected = row;
                                 }
                             }
                             SettingsModalTab::Settings => {

@@ -213,7 +213,7 @@ pub(super) fn render_agent_picker_modal(
                 Span::styled(
                     " Install: ",
                     Style::default()
-                        .fg(theme.warning)
+                        .fg(theme.accent)
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(hint.to_string(), Style::default().fg(theme.muted)),

@@ -136,7 +136,7 @@ fn render_palette_command_row(
         if let Some(kb) = key_str {
             let kb_style = with_bg(
                 Style::default()
-                    .fg(theme.warning)
+                    .fg(theme.accent_secondary)
                     .add_modifier(Modifier::BOLD),
             );
             spans.push(Span::styled(kb, kb_style));
