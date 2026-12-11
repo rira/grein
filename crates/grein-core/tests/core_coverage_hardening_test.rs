@@ -711,3 +711,96 @@ fn blackboard_and_anchor_edge_cases() {
     assert_eq!(anchors[1].kind, AnchorKind::NumberedList);
     assert_eq!(anchors[1].title, "Real Section");
 }
+
+#[test]
+fn enum_parsing_core_error_variants_and_thread_sync_mutators() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(AuthorRole::from_str("user")?, AuthorRole::User);
+    assert_eq!(AuthorRole::from_str("assistant")?, AuthorRole::Assistant);
+    assert_eq!(AuthorRole::from_str("system")?, AuthorRole::System);
+    assert_eq!(AuthorRole::from_str("tool_result")?, AuthorRole::ToolResult);
+    assert!(matches!(
+        AuthorRole::from_str("unknown"),
+        Err(CoreError::Serialization(_))
+    ));
+
+    for (status, expected) in [
+        (ThreadStatus::Streaming, "streaming"),
+        (ThreadStatus::Executing, "executing"),
+        (ThreadStatus::PermissionRequired, "permission_required"),
+        (ThreadStatus::AwaitingInput, "awaiting_input"),
+        (ThreadStatus::Idle, "idle"),
+        (ThreadStatus::Error, "error"),
+    ] {
+        assert_eq!(status.as_str(), expected);
+        assert_eq!(status.to_string(), expected);
+        assert_eq!(ThreadStatus::from_str(expected)?, status);
+    }
+    assert!(matches!(
+        ThreadStatus::from_str("bogus_status"),
+        Err(CoreError::Serialization(_))
+    ));
+
+    assert!(CoreError::Validation("bad input".into())
+        .to_string()
+        .contains("bad input"));
+    assert!(CoreError::Io("disk full".into())
+        .to_string()
+        .contains("disk full"));
+    assert!(CoreError::Internal("bug".into())
+        .to_string()
+        .contains("bug"));
+
+    let root = NodeId::new_v7();
+    let new_root = NodeId::new_v7();
+    let new_leaf = NodeId::new_v7();
+    let mut thread = grein_core::model::Thread::new(
+        ThreadId::new_v7(),
+        root,
+        AnchorId::new_v7(),
+        root,
+        ThreadStatus::Idle,
+    );
+    thread.set_root_node(new_root);
+    thread.set_active_leaf(new_leaf);
+    thread.set_status(ThreadStatus::Streaming);
+    assert_eq!(thread.parent_node_id, new_root);
+    assert_eq!(thread.head_node_id, new_root);
+    assert_eq!(thread.active_leaf_id, new_leaf);
+    assert_eq!(thread.leaf_node_id, new_leaf);
+    assert_eq!(thread.status, ThreadStatus::Streaming);
+    assert_eq!(thread.state, ThreadStatus::Streaming);
+
+    let temp = TempDirGuard::new("grein-core-enum-corrupt");
+    let db_path = temp.path().join("corrupt_enums.db");
+    let storage = SqliteStorage::open(&db_path)?;
+    let valid_root = ConversationNode::new_root(AuthorRole::System, "ok");
+    storage.insert_node(&valid_root)?;
+    let anchor_id = AnchorId::new_v7();
+    let raw = Connection::open(&db_path)?;
+    raw.execute(
+        "INSERT INTO nodes (id, parent_id, role, content, created_at)
+         VALUES (?1, NULL, 'bogus_role', 'x', 1)",
+        params![NodeId::new_v7().to_string()],
+    )?;
+    assert!(matches!(
+        storage.list_nodes(),
+        Err(CoreError::Serialization(_))
+    ));
+    raw.execute("DELETE FROM nodes WHERE role = 'bogus_role'", [])?;
+
+    raw.execute(
+        "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, kind)
+         VALUES (?1, ?2, ?3, ?2, 'bogus_status', 1, 'agent')",
+        params![
+            ThreadId::new_v7().to_string(),
+            valid_root.id.to_string(),
+            anchor_id.to_string()
+        ],
+    )?;
+    assert!(matches!(
+        storage.list_threads(),
+        Err(CoreError::Serialization(_))
+    ));
+
+    Ok(())
+}

@@ -30,4 +30,13 @@ pub enum CoreError {
 
     #[error("Sync error: {0}")]
     SyncError(String),
+
+    #[error("Validation error: {0}")]
+    Validation(String),
+
+    #[error("I/O error: {0}")]
+    Io(String),
+
+    #[error("Internal error: {0}")]
+    Internal(String),
 }

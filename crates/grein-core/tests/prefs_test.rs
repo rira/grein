@@ -1876,3 +1876,58 @@ fn test_mouse_capture_defaults_validation_codecs_and_persistence() {
         .expect("reset via json null");
     assert!(reopened.mouse_capture().expect("reset returns default true"));
 }
+
+#[test]
+fn test_preference_policy_registry_enforces_uniform_validation_across_write_paths() {
+    let store = UserPrefsStore::in_memory().expect("in_memory store");
+
+    assert!(matches!(
+        store.set("", "key", "val"),
+        Err(CoreError::SyncError(_))
+    ));
+    assert!(matches!(
+        store.set("ui", "   ", "val"),
+        Err(CoreError::SyncError(_))
+    ));
+    assert!(matches!(
+        store.set("ui", "tool_approval_policy", "bogus"),
+        Err(CoreError::SyncError(_))
+    ));
+    assert!(matches!(
+        store.set("ui", "mouse_capture", "not_a_bool"),
+        Err(CoreError::SyncError(_))
+    ));
+    assert!(matches!(
+        store.set("ui", "keymap_profile", "windows"),
+        Err(CoreError::SyncError(_))
+    ));
+    assert!(matches!(
+        store.set("ui", "default_profile", "missing_profile"),
+        Err(CoreError::SyncError(_))
+    ));
+
+    store
+        .set("ui", "tool_approval_policy", " ASK ")
+        .expect("set normalizes tool_approval_policy");
+    assert_eq!(
+        store.get("ui", "tool_approval_policy").expect("get"),
+        Some("ask".to_string())
+    );
+
+    store
+        .set("ui", "keymap_profile", " MacOS ")
+        .expect("set normalizes keymap_profile");
+    assert_eq!(store.keymap_profile().expect("keymap"), Some("macos".to_string()));
+    store
+        .set("ui", "keymap_profile", "auto")
+        .expect("set auto clears keymap_profile");
+    assert_eq!(store.keymap_profile().expect("cleared keymap"), None);
+
+    store
+        .set_theme_pref("  accent  ", "#88c0d0")
+        .expect("set_theme_pref trims key");
+    assert_eq!(
+        store.get("theme", "accent").expect("get accent"),
+        Some("#88c0d0".to_string())
+    );
+}

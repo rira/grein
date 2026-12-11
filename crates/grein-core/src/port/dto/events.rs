@@ -1,0 +1,173 @@
+use serde::{Deserialize, Serialize};
+
+use super::agent::{
+    AgentConfigOption, AgentSlashCommand, ContextUsage, PermissionOption, PlanEntry,
+    SubagentSnapshot,
+};
+use super::pty::PtyScreenSnapshot;
+use super::session::{HydratedThread, ThreadMeta};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EngineControlEvent {
+    TurnRecorded { node_id: String },
+    ThreadForked { thread_id: String },
+    ThreadMerged { thread_id: String },
+    PermissionResolved { request_id: String, allow: bool },
+}
+
+/// Events streamed from the engine to the TUI using externally-tagged JSON wire encoding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EngineStreamEvent {
+    StreamChunk {
+        thread_id: String,
+        content: String,
+    },
+    TurnCompleted {
+        thread_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        billed_tokens: Option<u64>,
+    },
+    ToolInvoked {
+        thread_id: String,
+        tool_name: String,
+        #[serde(default)]
+        tool_call_id: Option<String>,
+        #[serde(default)]
+        summary: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at_ms: Option<u64>,
+    },
+    ToolProgress {
+        thread_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<String>,
+        tool_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        updated_at_ms: Option<u64>,
+    },
+    ToolResult {
+        thread_id: String,
+        tool_name: String,
+        output: String,
+        #[serde(default)]
+        tool_call_id: Option<String>,
+        #[serde(default)]
+        is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        completed_at_ms: Option<u64>,
+    },
+    PlanUpdated {
+        thread_id: String,
+        entries: Vec<PlanEntry>,
+    },
+    PermissionRequested {
+        request_id: String,
+        description: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_name: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<PermissionOption>,
+    },
+    ThreadStatusChanged {
+        thread_id: String,
+        status: String,
+    },
+    ThoughtChunk {
+        thread_id: String,
+        content: String,
+    },
+    ThreadCreated {
+        thread: HydratedThread,
+    },
+    ThreadTitleUpdated {
+        thread_id: String,
+        title: String,
+    },
+    ThreadCustomNameUpdated {
+        thread_id: String,
+        #[serde(default)]
+        custom_name: Option<String>,
+    },
+    ThreadMerged {
+        thread_id: String,
+        target_thread_id: String,
+        summary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git_branch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff_stats: Option<(usize, usize)>,
+    },
+    ThreadMetadataUpdated {
+        meta: Vec<ThreadMeta>,
+    },
+    ThreadDeleted {
+        thread_id: String,
+        next_active_thread_id: String,
+    },
+    AgentMetaUpdated {
+        thread_id: String,
+        model: Option<String>,
+        mode: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+    },
+    AgentConfigUpdated {
+        thread_id: String,
+        config_options: Vec<AgentConfigOption>,
+    },
+    AgentCommandsUpdated {
+        thread_id: String,
+        commands: Vec<AgentSlashCommand>,
+    },
+    ContextUsageUpdated {
+        thread_id: String,
+        usage: ContextUsage,
+    },
+    SubagentUpdated {
+        thread_id: String,
+        subagent: SubagentSnapshot,
+    },
+    SubagentRemoved {
+        thread_id: String,
+        subagent_id: String,
+    },
+    ToolActivityUpdated {
+        thread_id: String,
+        tool_name: Option<String>,
+    },
+    ShellOutput {
+        thread_id: String,
+        command: String,
+        stdout: String,
+        stderr: String,
+        exit_code: i32,
+    },
+    PtyScreenUpdated {
+        thread_id: String,
+        snapshot: PtyScreenSnapshot,
+    },
+    PtyExited {
+        thread_id: String,
+        exit_code: Option<i32>,
+    },
+    DaemonDisconnected {
+        reason: String,
+    },
+    DaemonReconnected,
+    Error {
+        message: String,
+    },
+}
+
+pub type TuiEngineEvent = EngineStreamEvent;

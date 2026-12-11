@@ -1,0 +1,24 @@
+mod agent;
+mod events;
+mod pty;
+mod session;
+
+#[cfg(test)]
+mod tests;
+
+pub use crate::model::{ThreadKind, ThreadStatus};
+pub use crate::profiles::ProfileSummary;
+
+pub use agent::{
+    AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo,
+    AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, ContextUsage, ImageAttachment,
+    PermissionDecisionPayload, PermissionDecisionScope, PermissionOption, PlanEntry,
+    PlanEntryStatus, SubagentSnapshot, SubagentStatus,
+};
+pub use events::{EngineControlEvent, EngineStreamEvent, TuiEngineEvent};
+pub use pty::{PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot};
+pub use session::{
+    HydratedSession, HydratedThread, HydratedTurn, ServerInfo, SessionSnapshot, ShellCommandResult,
+    ThreadMeta, ThreadSummary, TranscriptEntry, TurnDispatchResult, UserPreferencesSnapshot,
+    WorktreeEntry,
+};

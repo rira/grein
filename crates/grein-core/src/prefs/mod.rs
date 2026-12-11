@@ -1,5 +1,6 @@
 mod helpers;
 mod json;
+mod policy;
 mod profiles;
 mod store;
 mod toml;
@@ -12,10 +13,8 @@ use crate::port::outbound::SettingsCodec;
 
 pub use helpers::{normalize_tool_approval_policy_lossy, validate_tool_approval_policy};
 pub use json::JsonSettingsCodec;
-pub use store::{
-    default_prefs_db_path, resolve_prefs_db_path_from_env, validate_theme_color_override,
-    UserPrefsStore,
-};
+pub use policy::validate_theme_color_override;
+pub use store::{default_prefs_db_path, resolve_prefs_db_path_from_env, UserPrefsStore};
 pub use toml::TomlSettingsCodec;
 
 pub(super) const THEME_NAMESPACE: &str = "theme";

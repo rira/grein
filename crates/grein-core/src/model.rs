@@ -109,6 +109,22 @@ impl std::fmt::Display for AuthorRole {
     }
 }
 
+impl std::str::FromStr for AuthorRole {
+    type Err = crate::error::CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "user" => Ok(Self::User),
+            "assistant" => Ok(Self::Assistant),
+            "system" => Ok(Self::System),
+            "tool_result" => Ok(Self::ToolResult),
+            other => Err(crate::error::CoreError::Serialization(
+                serde::de::Error::custom(format!("Unknown author role: {other}")),
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Anchor {
     pub level: u8,
@@ -163,6 +179,43 @@ pub enum ThreadStatus {
 
 pub type ThreadLifecycleState = ThreadStatus;
 pub type ThreadState = ThreadStatus;
+
+impl ThreadStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Streaming => "streaming",
+            Self::Executing => "executing",
+            Self::PermissionRequired => "permission_required",
+            Self::AwaitingInput => "awaiting_input",
+            Self::Idle => "idle",
+            Self::Error => "error",
+        }
+    }
+}
+
+impl std::fmt::Display for ThreadStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for ThreadStatus {
+    type Err = crate::error::CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "streaming" => Ok(Self::Streaming),
+            "executing" => Ok(Self::Executing),
+            "permission_required" => Ok(Self::PermissionRequired),
+            "awaiting_input" => Ok(Self::AwaitingInput),
+            "idle" => Ok(Self::Idle),
+            "error" => Ok(Self::Error),
+            other => Err(crate::error::CoreError::Serialization(
+                serde::de::Error::custom(format!("Unknown thread status: {other}")),
+            )),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -305,6 +358,23 @@ impl Thread {
     pub fn with_profile_id(mut self, profile_id: impl Into<String>) -> Self {
         self.profile_id = Some(profile_id.into());
         self
+    }
+
+    pub fn set_root_node(&mut self, root_id: impl Into<NodeId>) {
+        let id = root_id.into();
+        self.parent_node_id = id;
+        self.head_node_id = id;
+    }
+
+    pub fn set_active_leaf(&mut self, leaf_id: impl Into<NodeId>) {
+        let id = leaf_id.into();
+        self.active_leaf_id = id;
+        self.leaf_node_id = id;
+    }
+
+    pub fn set_status(&mut self, status: ThreadStatus) {
+        self.status = status;
+        self.state = status;
     }
 
     pub fn id(&self) -> ThreadId {
