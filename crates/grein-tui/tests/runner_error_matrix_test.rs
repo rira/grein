@@ -1450,16 +1450,16 @@ async fn test_fetch_autocomplete_context_failures_degrade_gracefully() {
     send_key(&key_tx, key(KeyCode::Tab));
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
-        screen.contains("@dispatch.rs"),
+        screen.contains("@crates/grein-tui/src/runner/dispatch.rs"),
         "expected workspace file autocomplete despite prompt fetch failure:\n{screen}"
     );
 
-    // Partial failure: files fail, prompts succeed -> prompt completion still works
+    // Partial failure: files fail, prompts succeed -> inline ! shell prompt completion still works
     let engine = FailingMockEngine::with_session(single_thread_session("t-1", "Main"));
     {
         let mut g = engine.state.lock().unwrap();
         g.fail_list_workspace_files = true;
-        g.recent_prompts = vec!["audit dispatch recovery".to_string()];
+        g.recent_prompts = vec!["!audit dispatch recovery".to_string()];
     }
     let (key_tx, handle) = spawn_runner(&engine, 140, 28);
     wait_subscribed(&engine).await;
@@ -1468,13 +1468,13 @@ async fn test_fetch_autocomplete_context_failures_degrade_gracefully() {
     })
     .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
-    send_text(&key_tx, "aud");
+    send_text(&key_tx, "!aud");
     tokio::time::sleep(Duration::from_millis(30)).await;
     send_key(&key_tx, key(KeyCode::Tab));
     let screen = settle_and_finish(key_tx, handle).await;
     assert!(
-        screen.contains("audit dispatch recovery"),
-        "expected prompt history autocomplete despite file fetch failure:\n{screen}"
+        screen.contains("!audit dispatch recovery"),
+        "expected shell prompt history autocomplete despite file fetch failure:\n{screen}"
     );
 }
 

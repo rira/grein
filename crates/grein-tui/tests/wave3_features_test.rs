@@ -181,13 +181,10 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
         km.match_composer_completion_key(key(KeyCode::Tab)),
         Some(BindableAction::AcceptCompletion)
     );
-    assert_eq!(
-        km.match_composer_completion_key(ctrl('y')),
-        Some(BindableAction::AcceptCompletion)
-    );
+    assert_eq!(km.match_composer_completion_key(ctrl('y')), None);
     assert_eq!(
         km.match_composer_completion_key(shift(KeyCode::BackTab)),
-        Some(BindableAction::NextCompletion)
+        None
     );
     assert_eq!(
         km.match_composer_completion_key(ctrl('n')),
@@ -197,8 +194,9 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
         km.match_composer_completion_key(ctrl('p')),
         Some(BindableAction::PrevCompletion)
     );
+    assert_eq!(km.match_composer_completion_key(ctrl('e')), None);
     assert_eq!(
-        km.match_composer_completion_key(ctrl('e')),
+        km.match_composer_completion_key(key(KeyCode::Esc)),
         Some(BindableAction::DismissCompletion)
     );
 
@@ -209,7 +207,7 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.composer_input(), "/compact");
 
-    // Tier 1 @file completion
+    // Tier 1 @file completion (inserts full repo-relative path)
     app.composer.input_buffer.clear();
     app.composer.cursor_position = 0;
     type_str(&mut app, "inspect @key");
@@ -218,10 +216,10 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
-        Some("@keymap.rs")
+        Some("@crates/grein-tui/src/keymap.rs")
     );
-    app.handle_key_event(ctrl('y'));
-    assert_eq!(app.composer_input(), "inspect @keymap.rs");
+    app.handle_key_event(key(KeyCode::Tab));
+    assert_eq!(app.composer_input(), "inspect @crates/grein-tui/src/keymap.rs");
 
     // Tier 2 transcript identifier + recent prompt + Tier 3 dictionary word with cycling & ghost rendering
     app.composer.input_buffer.clear();
@@ -253,7 +251,7 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     let screen = render_screen(&terminal);
     assert!(screen.contains("Implement"), "ghost text missing:\n{screen}");
     assert!(
-        screen.contains(&format!("Tab/C-y accept · 1/{total}")),
+        screen.contains(&format!("Tab accept · 1/{total}")),
         "title counter hint missing:\n{screen}"
     );
     let palette = app.ui_prefs.theme_palette.clone();
@@ -284,8 +282,8 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
         "Written cell must render in theme.user_text without ITALIC, and ghost suffix in theme.ghost_text with ITALIC"
     );
 
-    // Shift+Tab -> next, Ctrl+N -> next, Ctrl+P -> prev
-    app.handle_key_event(shift(KeyCode::BackTab));
+    // Ctrl+N -> next, Ctrl+P -> prev
+    app.handle_key_event(ctrl('n'));
     assert_eq!(app.composer.composer_completion.as_ref().unwrap().selected_idx, 1);
     app.handle_key_event(ctrl('p'));
     assert_eq!(app.composer.composer_completion.as_ref().unwrap().selected_idx, 0);
@@ -302,25 +300,24 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.composer_input(), format!("Imple{second_suffix}"));
 
-    // 3. Ctrl+E dismisses ghost text, second Ctrl+E acts as readline EOL, typing resets dismissed
+    // 3. Esc dismisses ghost text, while Ctrl+E / Ctrl+Y act as emacs EOL / yank directly
     app.composer.input_buffer = "Imple tail".to_string();
     app.composer.cursor_position = 5;
     app.composer.composer_completion_dismissed = false;
     app.sync_composer_completion();
     assert!(app.composer.composer_completion.is_some());
-    app.handle_key_event(ctrl('e'));
+    app.handle_key_event(key(KeyCode::Esc));
     assert!(app.composer.composer_completion.is_none());
     assert!(app.composer.composer_completion_dismissed);
-    assert_eq!(app.composer.cursor_position, 5, "first Ctrl+E only dismisses ghost");
+    assert_eq!(app.composer.cursor_position, 5, "Esc only dismisses ghost");
     app.handle_key_event(ctrl('e'));
     assert_eq!(
         app.composer.cursor_position,
         "Imple tail".len(),
-        "second Ctrl+E falls through to EOL"
+        "Ctrl+E acts as EOL"
     );
-    assert!(app.composer.composer_completion.is_none());
 
-    // Ctrl+Y yanks kill_ring when NO completion is active
+    // Ctrl+Y yanks kill_ring directly
     app.composer.kill_ring = "!".to_string();
     app.handle_key_event(ctrl('y'));
     assert_eq!(app.composer_input(), "Imple tail!");

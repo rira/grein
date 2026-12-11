@@ -512,14 +512,23 @@ fn explicit_copy_shortcuts_and_unselected_fallbacks_work_across_all_modes() {
     assert!(app.has_copyable_selection());
     assert!(app.pending_actions.is_empty());
 
+    // Live shell Ctrl+C ALWAYS sends SIGINT (0x03) without stealing or clearing selection;
+    // Ctrl+Shift+C copies active selection.
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
-    assert_eq!(clip.copies().last().map(String::as_str), Some("shell_ok"));
-    assert!(app.pending_actions.is_empty());
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::PtyWrite {
+            thread_id: "s1".to_string(),
+            bytes: vec![0x03],
+        })
+    );
+    assert!(app.has_copyable_selection());
 
     assert!(app.handle_key_event(key(
         KeyCode::Char('C'),
         KeyModifiers::CONTROL | KeyModifiers::SHIFT
     )));
+    assert_eq!(clip.copies().last().map(String::as_str), Some("shell_ok"));
     assert!(app.pending_actions.is_empty());
 
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
