@@ -360,6 +360,7 @@ pub enum AppAction {
     SetMouseCapture(bool),
     FetchAutocompleteContext {
         cwd: Option<String>,
+        generation: u64,
     },
     SendPromptWithAttachments {
         thread_id: String,

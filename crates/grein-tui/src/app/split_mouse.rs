@@ -348,7 +348,7 @@ impl App {
                     }
                     return true;
                 }
-                SplitPaneKind::Agent => {
+                SplitPaneKind::Agent | SplitPaneKind::Group => {
                     if let Some(ref tid) = hit.thread_id {
                         let vp = self.transcript_viewport_mut(tid);
                         if is_up {
@@ -370,7 +370,7 @@ impl App {
                     }
                     return true;
                 }
-                SplitPaneKind::Group | SplitPaneKind::EmptyStage => return true,
+                SplitPaneKind::EmptyStage => return true,
             }
         }
         if tree_inner.is_some_and(|r| r.contains(pos))

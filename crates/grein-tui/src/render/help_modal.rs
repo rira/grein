@@ -454,14 +454,24 @@ fn entry_matches<'a>(entry: &'a HelpEntry, query: &str) -> Option<MatchedHelpEnt
     })
 }
 
-pub(super) fn render_help_modal(
-    f: &mut Frame,
+pub(super) struct HelpModalLayout {
+    #[allow(dead_code)]
+    pub(super) key_col_w: usize,
+    pub(super) wrapped_body: Vec<Line<'static>>,
+    pub(super) popup_area: Rect,
+    pub(super) matched_count: usize,
+    pub(super) total_count: usize,
+    pub(super) is_filtered: bool,
+    pub(super) filter_bar_h: u16,
+}
+
+pub(super) fn compute_help_modal_layout(
     area: Rect,
     state: &AppState,
     theme: &ThemePalette,
-) -> (u16, u16) {
+) -> Option<HelpModalLayout> {
     if area.width == 0 || area.height == 0 {
-        return (0, 0);
+        return None;
     }
     let section_style = Style::default()
         .fg(theme.warning)
@@ -483,7 +493,6 @@ pub(super) fn render_help_modal(
     let total_count = entries.len();
     let query = help_state.map_or("", |h| h.filter_input.buffer.as_str());
     let help_filter_active = help_state.is_some_and(|h| h.filter_active);
-    let help_scroll_offset = help_state.map_or(0, |h| h.scroll_offset);
     let is_filtered = !query.trim().is_empty();
 
     let matched: Vec<MatchedHelpEntry<'_>> = entries
@@ -541,9 +550,7 @@ pub(super) fn render_help_modal(
         )));
     }
 
-    let show_filter_bar = help_filter_active || !query.is_empty();
-    let filter_bar_h = u16::from(show_filter_bar);
-
+    let filter_bar_h = u16::from(help_filter_active || !query.is_empty());
     let wrapped_body = crate::markdown::wrap_styled_lines(raw_body, inner_width);
 
     let popup_height = (wrapped_body.len() as u16 + 3 + filter_bar_h).min(area.height.max(1));
@@ -551,8 +558,40 @@ pub(super) fn render_help_modal(
     let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
     let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
 
-    let title = if is_filtered {
-        format!(" Keybindings & Commands ({matched_count}/{total_count}) ")
+    Some(HelpModalLayout {
+        key_col_w,
+        wrapped_body,
+        popup_area,
+        matched_count,
+        total_count,
+        is_filtered,
+        filter_bar_h,
+    })
+}
+
+pub(super) fn render_help_modal(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &ThemePalette,
+) -> (u16, u16) {
+    let Some(layout) = compute_help_modal_layout(area, state, theme) else {
+        return (0, 0);
+    };
+
+    let help_state = state.modals.help();
+    let query = help_state.map_or("", |h| h.filter_input.buffer.as_str());
+    let help_filter_active = help_state.is_some_and(|h| h.filter_active);
+    let help_scroll_offset = help_state.map_or(0, |h| h.scroll_offset);
+    let show_filter_bar = layout.filter_bar_h == 1;
+    let popup_area = layout.popup_area;
+    let wrapped_body = layout.wrapped_body;
+
+    let title = if layout.is_filtered {
+        format!(
+            " Keybindings & Commands ({}/{}) ",
+            layout.matched_count, layout.total_count
+        )
     } else {
         " Keybindings & Commands ".to_string()
     };

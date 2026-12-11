@@ -11,9 +11,7 @@ use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
 use super::layout::{centered_popup_rect, rounded_block, rounded_popup_block};
-use super::settings_modal::{
-    infer_settings_truecolor, render_settings_modal_with_color_support, SettingsModalHitMap,
-};
+use super::settings_modal::{render_settings_modal_with_color_support, SettingsModalHitMap};
 
 pub(super) fn render_config_picker_modal(
     f: &mut Frame,
@@ -188,8 +186,8 @@ pub(super) fn render_theme_picker_modal(
     picker: &ThemePickerModal,
     state: &AppState,
     theme: &ThemePalette,
+    truecolor: bool,
 ) -> Option<SettingsModalHitMap> {
-    let truecolor = infer_settings_truecolor(state, theme);
     render_settings_modal_with_color_support(f, area, picker, state, theme, truecolor)
 }
 

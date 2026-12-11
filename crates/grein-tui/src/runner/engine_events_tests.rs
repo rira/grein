@@ -57,6 +57,7 @@ fn thread_metadata_updated_refreshes_autocomplete_when_active_agent_cwd_changes(
         app.pending_actions.pop_back(),
         Some(AppAction::FetchAutocompleteContext {
             cwd: Some("/tmp/new".to_string()),
+            generation: 1,
         })
     );
 

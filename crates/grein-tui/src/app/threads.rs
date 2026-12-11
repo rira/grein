@@ -402,6 +402,16 @@ impl App {
         (rows.saturating_sub(1) / 2).max(5) as isize
     }
 
+    pub(crate) fn queue_autocomplete_context_fetch(&mut self, cwd: Option<String>) {
+        self.composer.autocomplete_context_generation =
+            self.composer.autocomplete_context_generation.wrapping_add(1);
+        let generation = self.composer.autocomplete_context_generation;
+        self.pending_actions
+            .retain(|a| !matches!(a, AppAction::FetchAutocompleteContext { .. }));
+        self.pending_actions
+            .push_back(AppAction::FetchAutocompleteContext { cwd, generation });
+    }
+
     pub(crate) fn refresh_autocomplete_context_for_active(&mut self, prev_cwd: Option<String>) {
         let active_id = self.thread_store.active_thread_id.clone();
         let active_is_agent =
@@ -414,13 +424,7 @@ impl App {
             self.composer.autocomplete_workspace_files.clear();
             self.composer.composer_completion = None;
             self.composer.last_autocomplete_cwd = new_cwd.clone();
-            let already_queued = self.pending_actions.iter().any(|a| {
-                matches!(a, AppAction::FetchAutocompleteContext { cwd } if cwd == &new_cwd)
-            });
-            if !already_queued {
-                self.pending_actions
-                    .push_back(AppAction::FetchAutocompleteContext { cwd: new_cwd });
-            }
+            self.queue_autocomplete_context_fetch(new_cwd);
         }
     }
 
@@ -493,21 +497,8 @@ impl App {
             .get(&self.thread_store.active_thread_id)
             .cloned()
             .unwrap_or_default();
-        let active_is_group = self.is_group_thread(&self.thread_store.active_thread_id);
-        self.thread_store.thread_viewports
-            .entry(self.thread_store.active_thread_id.clone())
-            .or_insert_with(|| {
-                if active_is_group {
-                    crate::transcript::TranscriptViewport {
-                        scroll_offset: 0,
-                        max_scroll: 0,
-                        auto_scroll: false,
-                    }
-                } else {
-                    crate::transcript::TranscriptViewport::default()
-                }
-            });
         let active_id = self.thread_store.active_thread_id.clone();
+        self.transcript_viewport_mut(&active_id);
         self.split.sync_active_selection(active_id.clone());
         self.clear_unread_badge(&active_id);
         self.clear_copy_flash();

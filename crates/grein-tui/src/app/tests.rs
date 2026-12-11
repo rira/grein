@@ -685,6 +685,7 @@ fn test_switch_thread_triggers_autocomplete_fetch_when_cwd_differs() {
         app.pending_actions.pop_back(),
         Some(AppAction::FetchAutocompleteContext {
             cwd: Some("/tmp/repo-b".to_string()),
+            generation: 1,
         })
     );
 }

@@ -472,3 +472,41 @@ async fn list_workspace_files_discovers_agent_repo_or_worktree_root_never_launch
         "nonexistent explicit root falls back to engine launch cwd: {fallback_files:?}"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn list_workspace_files_discovers_repo_through_symlinked_subdir() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let _xdg = crate::test_env::isolate_xdg(temp.path()).await;
+
+    let launch_repo = init_git_repo(&temp.path().join("launch-repo"));
+    std::fs::write(launch_repo.join("launch_only.rs"), "pub fn launch() {}\n").unwrap();
+
+    let agent_repo = init_git_repo(&temp.path().join("agent-repo"));
+    std::fs::create_dir_all(agent_repo.join("src")).unwrap();
+    std::fs::write(agent_repo.join("src/server.rs"), "pub fn serve() {}\n").unwrap();
+    std::fs::write(agent_repo.join("Cargo.toml"), "[package]\nname = \"agent\"\n").unwrap();
+
+    let linked_sub = temp.path().join("linked-agent-src");
+    std::os::unix::fs::symlink(agent_repo.join("src"), &linked_sub).expect("create symlink");
+
+    let db_path = temp.path().join("ws_symlink.db");
+    let engine = hybrid_engine(&db_path, launch_repo);
+
+    let files = engine
+        .list_workspace_files(Some(linked_sub.to_str().unwrap()))
+        .await
+        .expect("list files through symlinked subdir");
+    assert!(
+        files.contains(&"src/server.rs".to_string()),
+        "must discover real repo root through symlinked subdir: {files:?}"
+    );
+    assert!(
+        files.contains(&"Cargo.toml".to_string()),
+        "must include repo root Cargo.toml through symlinked subdir: {files:?}"
+    );
+    assert!(
+        !files.contains(&"launch_only.rs".to_string()),
+        "must not leak launch_repo files: {files:?}"
+    );
+}

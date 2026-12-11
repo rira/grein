@@ -416,6 +416,7 @@ impl ThreadService {
         let inspector = Arc::clone(&self.runtime.git_inspector);
         tokio::task::spawn_blocking(move || {
             let target = explicit.filter(|p| p.is_dir()).unwrap_or(fallback);
+            let target = std::fs::canonicalize(&target).unwrap_or(target);
             let scan_root = grein_workspace::git::GitRepository::discover(&target)
                 .map(|repo| repo.root().to_path_buf())
                 .unwrap_or(target);

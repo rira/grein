@@ -363,3 +363,91 @@ fn mid_buffer_cursors_render_at_cursor_offsets_for_help_settings_search_and_work
         .unwrap();
     assert_eq!(ch_pos.x, query_slash_x + 3);
 }
+
+#[test]
+fn help_modal_popup_area_matches_rendered_narrow_popup_and_click_outside_dismisses() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    let find_rendered_popup_rect = |buf: &ratatui::buffer::Buffer| -> Rect {
+        for y in 0..buf.area.height {
+            let row_str: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+            if let Some(title_byte) = row_str.find("Keybindings & Commands") {
+                let title_col = row_str[..title_byte].chars().count() as u16;
+                let x0 = (0..=title_col)
+                    .rfind(|&x| buf[(x, y)].symbol() == "╭")
+                    .expect("expected ╭ on help modal title row");
+                let x1 = ((title_col + 1)..buf.area.width)
+                    .find(|&x| buf[(x, y)].symbol() == "╮")
+                    .expect("expected ╮ on help modal title row");
+                let y1 = ((y + 1)..buf.area.height)
+                    .find(|&yy| buf[(x0, yy)].symbol() == "╰")
+                    .expect("expected ╰ at help modal bottom-left");
+                return Rect::new(x0, y, x1 - x0 + 1, y1 - y + 1);
+            }
+        }
+        panic!("expected 'Keybindings & Commands' header in rendered buffer");
+    };
+
+    // Narrow width (< 68) triggers compact key_col_w and wrapping; filtered query gives < full height
+    for (width, height, query) in [(48u16, 36u16, "split"), (54u16, 30u16, "")] {
+        let mut app = AppState::default();
+        let mut help = crate::app::HelpModalState::default();
+        help.filter_input.buffer = query.to_string();
+        help.filter_input.cursor = query.len();
+        app.modals.active = Some(OverlayModal::Help(help));
+
+        let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+        term.draw(|f| super::render_app_mut(f, &mut app)).unwrap();
+        let rendered_rect = find_rendered_popup_rect(term.backend().buffer());
+        let expected_rect =
+            super::quick_switcher_modal::help_modal_popup_area(Rect::new(0, 0, width, height), &app)
+                .expect("help_modal_popup_area");
+        assert_eq!(
+            expected_rect, rendered_rect,
+            "narrow width ({width}x{height}, query={query:?}) help_modal_popup_area mismatch"
+        );
+
+        if rendered_rect.y > 0 {
+            // Click just inside top border keeps modal open
+            app.handle_mouse_event(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: rendered_rect.x + 1,
+                row: rendered_rect.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+            assert!(app.is_help_active());
+
+            // Click just above top border dismisses modal
+            app.handle_mouse_event(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: rendered_rect.x + 1,
+                row: rendered_rect.y - 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+            assert!(
+                !app.is_help_active(),
+                "click outside narrow help modal above top border must dismiss"
+            );
+        } else if rendered_rect.x > 0 {
+            app.handle_mouse_event(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: rendered_rect.x,
+                row: rendered_rect.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+            assert!(app.is_help_active());
+            app.handle_mouse_event(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: rendered_rect.x - 1,
+                row: rendered_rect.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            });
+            assert!(
+                !app.is_help_active(),
+                "click outside narrow help modal left of border must dismiss"
+            );
+        }
+    }
+}

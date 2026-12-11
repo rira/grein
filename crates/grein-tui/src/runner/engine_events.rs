@@ -482,6 +482,13 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                         t.custom_name = Some(custom);
                     }
                 }
+                if m.kind == grein_core::ThreadKind::Group {
+                    if let Some(vp) = app.thread_store.thread_viewports.get_mut(&m.thread_id) {
+                        if vp.scroll_offset == 0 && vp.max_scroll == 0 {
+                            vp.auto_scroll = false;
+                        }
+                    }
+                }
                 app.thread_store.thread_meta.insert(m.thread_id.clone(), m);
             }
             let active = app.thread_store.active_thread_id.clone();

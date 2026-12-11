@@ -3,6 +3,7 @@ use grein_core::model::{AuthorRole, ThreadId};
 pub use crate::status::now_epoch_ms;
 
 use crate::state::COMMAND_SPECS;
+use crate::app::render_cache::StatusNoticeKind;
 use crate::app::{AnchorItem, App, AppAction, ThreadItem};
 use crate::engine_port::{AgentSlashCommand, HydratedTurn};
 use crate::transcript::{ThreadTranscript, TranscriptBlock};
@@ -418,7 +419,11 @@ impl App {
                     spec.name, spec.name
                 )
             });
-        self.interaction.status_notice = slash_tip;
+        if let Some(tip) = slash_tip {
+            self.set_typed_notice(StatusNoticeKind::Info, tip, None);
+        } else {
+            self.clear_status_notice();
+        }
         self.thread_store.thread_active_tool.remove(&active_id);
         self.thread_store.thread_active_tools.remove(&active_id);
         self.dopamine.turn_metrics.clear_thread(&active_id);

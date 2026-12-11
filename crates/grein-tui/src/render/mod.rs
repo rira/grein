@@ -350,6 +350,7 @@ fn render_app_inner(
             f,
             state,
             theme,
+            truecolor,
             home_dir,
             &mut rendered_help_scroll,
             &mut help_max_scroll,
@@ -571,6 +572,7 @@ fn render_app_inner(
         f,
         state,
         theme,
+        truecolor,
         home_dir,
         &mut rendered_help_scroll,
         &mut help_max_scroll,
@@ -617,6 +619,7 @@ fn render_active_modal_overlay(
     f: &mut Frame,
     state: &AppState,
     theme: &ThemePalette,
+    truecolor: bool,
     home_dir: Option<&str>,
     rendered_help_scroll: &mut u16,
     help_max_scroll: &mut u16,
@@ -659,7 +662,7 @@ fn render_active_modal_overlay(
             }
             OverlayModal::Settings(picker) => {
                 settings_modal_hit_map =
-                    render_theme_picker_modal(f, f.area(), picker, state, theme);
+                    render_theme_picker_modal(f, f.area(), picker, state, theme, truecolor);
             }
             OverlayModal::AgentPicker(picker) => {
                 render_agent_picker_modal(f, f.area(), picker, state, theme);

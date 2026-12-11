@@ -549,6 +549,7 @@ impl App {
             self.interaction.status_notice = None;
             true
         } else {
+            self.toast.notice = None;
             false
         }
     }

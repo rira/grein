@@ -8,7 +8,6 @@ use crate::app::{
     AgentPickerModal, AppState, ConfigPickerModal, ProfilePickerModal, QuickSwitcherKind,
     QuickSwitcherMatch, QuickSwitcherModal, SessionPickerModal, UnreadBadge,
 };
-use crate::fuzzy::{FuzzyMatcher, UnicodeDpFuzzyMatcher};
 use crate::split::PinSlotPickerModal;
 use crate::theme::ThemePalette;
 
@@ -353,52 +352,8 @@ pub(crate) fn quick_switcher_geometry(
 }
 
 pub(crate) fn help_modal_popup_area(area: Rect, state: &AppState) -> Option<Rect> {
-    if area.width == 0 || area.height == 0 {
-        return None;
-    }
-    let help_state = state.modals.help();
-    let query = help_state.map_or("", |h| h.filter_input.buffer.as_str());
-    let help_filter_active = help_state.is_some_and(|h| h.filter_active);
-    let entries = super::help_modal::build_help_entries(state);
-    let tokens: Vec<&str> = query.split_whitespace().collect();
-    let matcher = UnicodeDpFuzzyMatcher;
-
-    let mut raw_body: Vec<Line<'static>> = Vec::new();
-    let mut current_section: Option<&'static str> = None;
-    for entry in &entries {
-        let matches = tokens.is_empty()
-            || tokens.iter().all(|tok| {
-                matcher.match_text(&entry.keys, tok).is_some()
-                    || matcher.match_text(&entry.description, tok).is_some()
-                    || matcher.match_text(entry.section, tok).is_some()
-                    || matcher.match_text(entry.keywords, tok).is_some()
-            });
-        if !matches {
-            continue;
-        }
-        if current_section != Some(entry.section) {
-            current_section = Some(entry.section);
-            raw_body.push(Line::raw(format!(" {}", entry.section)));
-        }
-        let key_chars = entry.keys.chars().count();
-        let pad = 28usize.saturating_sub(key_chars) + 1;
-        raw_body.push(Line::raw(format!(
-            " {}{}{}",
-            entry.keys,
-            " ".repeat(pad),
-            entry.description
-        )));
-    }
-    if raw_body.is_empty() {
-        raw_body.push(Line::raw(format!(" No bindings matching '{}'", query.trim())));
-    }
-
-    let filter_bar_h = u16::from(help_filter_active || !query.is_empty());
-    let popup_width = area.width.saturating_sub(6).clamp(30, 84).min(area.width);
-    let inner_width = popup_width.saturating_sub(2) as usize;
-    let wrapped_body = crate::markdown::wrap_styled_lines(raw_body, inner_width);
-    let popup_height = (wrapped_body.len() as u16 + 3 + filter_bar_h).min(area.height.max(1));
-    Some(centered_modal_rect(area, popup_width, popup_height))
+    super::help_modal::compute_help_modal_layout(area, state, &state.ui_prefs.theme_palette)
+        .map(|layout| layout.popup_area)
 }
 
 pub(crate) fn pin_slot_picker_geometry(

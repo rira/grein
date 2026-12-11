@@ -256,7 +256,7 @@ fn at_fuzzy_file_picker_refreshes_clears_stale_and_inserts_repo_relative_path() 
     );
     assert!(app.pending_actions.iter().any(|a| matches!(
         a,
-        AppAction::FetchAutocompleteContext { cwd: Some(c) } if c == "/repo-b"
+        AppAction::FetchAutocompleteContext { cwd: Some(c), .. } if c == "/repo-b"
     )));
 
     // ThreadMetadataUpdated changing active cwd also clears stale files and fetches new cwd
@@ -277,7 +277,7 @@ fn at_fuzzy_file_picker_refreshes_clears_stale_and_inserts_repo_relative_path() 
     assert!(app.composer.autocomplete_workspace_files.is_empty());
     assert!(app.pending_actions.iter().any(|a| matches!(
         a,
-        AppAction::FetchAutocompleteContext { cwd: Some(c) } if c == "/repo-c"
+        AppAction::FetchAutocompleteContext { cwd: Some(c), .. } if c == "/repo-c"
     )));
 }
 
@@ -612,4 +612,174 @@ fn live_shell_ctrl_c_always_sigint_and_exited_shell_scroll_and_footer() {
         exited_screen.contains("[Enter] restart") && exited_screen.contains("scroll"),
         "expected exited shell footer guidance:\n{exited_screen}"
     );
+}
+
+#[test]
+fn unvisited_group_preview_and_split_start_at_top_and_support_mouse_wheel() {
+    let (mut app, _) = build_multi_app();
+    for i in 0..20 {
+        let id = format!("extra-{i:02}");
+        app.thread_store.threads.push(grein_tui::app::ThreadItem {
+            id: id.clone(),
+            title: format!("Worker {i:02}"),
+            custom_name: None,
+            anchors: Vec::new(),
+        });
+        app.thread_store.thread_meta.insert(
+            id.clone(),
+            ThreadMeta {
+                thread_id: id,
+                parent_thread_id: Some("g1".to_string()),
+                kind: ThreadKind::Agent,
+                ..ThreadMeta::default()
+            },
+        );
+    }
+
+    // 1. Highlighting unvisited Group g1 in MANAGE (a1 remains active) must open at top (scroll_offset == 0)
+    app.set_focus(FocusedPane::Tree);
+    let g1_idx = app
+        .thread_store
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "g1"))
+        .expect("g1 in tree");
+    app.thread_store.tree.select_index(g1_idx);
+
+    let mut term = Terminal::new(TestBackend::new(110, 18)).unwrap();
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    let preview_screen = render_full(&term);
+    assert!(
+        preview_screen.contains("Group Overview: Backend (Preview)"),
+        "{preview_screen}"
+    );
+    assert_eq!(
+        app.transcript_viewport("g1").scroll_offset(),
+        0,
+        "unvisited Group preview must stay at top on first render:\n{preview_screen}"
+    );
+    assert!(
+        !app.transcript_viewport("g1").auto_scroll(),
+        "unvisited Group viewport must initialize with auto_scroll: false"
+    );
+
+    // Mouse wheel over Group Overview preview pane scrolls g1 down and back up
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
+    assert!(app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: right_inner.x + 2,
+        row: right_inner.y + 2,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(app.transcript_viewport("g1").scroll_offset(), 3);
+    assert!(app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: right_inner.x + 2,
+        row: right_inner.y + 2,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(app.transcript_viewport("g1").scroll_offset(), 0);
+
+    // 2. Previewing an unvisited overflowing Group g2 in Split view stage must also start at top and wheel-scroll
+    app.thread_store.threads.push(grein_tui::app::ThreadItem {
+        id: "g2".to_string(),
+        title: "Frontend Group".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    });
+    let mut fe_meta = vec![
+        ThreadMeta {
+            thread_id: "g1".to_string(),
+            kind: ThreadKind::Group,
+            ..ThreadMeta::default()
+        },
+        ThreadMeta {
+            thread_id: "a1".to_string(),
+            parent_thread_id: Some("g1".to_string()),
+            kind: ThreadKind::Agent,
+            cwd: Some("/repo-a/sub".to_string()),
+            workspace_root: Some("/repo-a".to_string()),
+            ..ThreadMeta::default()
+        },
+        ThreadMeta {
+            thread_id: "a2".to_string(),
+            parent_thread_id: Some("g1".to_string()),
+            kind: ThreadKind::Agent,
+            cwd: Some("/repo-b".to_string()),
+            workspace_root: Some("/repo-b".to_string()),
+            ..ThreadMeta::default()
+        },
+        ThreadMeta {
+            thread_id: "s1".to_string(),
+            parent_thread_id: Some("g1".to_string()),
+            kind: ThreadKind::Terminal,
+            cwd: Some("/repo-a".to_string()),
+            ..ThreadMeta::default()
+        },
+        ThreadMeta {
+            thread_id: "g2".to_string(),
+            kind: ThreadKind::Group,
+            ..ThreadMeta::default()
+        },
+    ];
+    for i in 0..20 {
+        let id = format!("fe-{i:02}");
+        app.thread_store.threads.push(grein_tui::app::ThreadItem {
+            id: id.clone(),
+            title: format!("FE Worker {i:02}"),
+            custom_name: None,
+            anchors: Vec::new(),
+        });
+        fe_meta.push(ThreadMeta {
+            thread_id: id,
+            parent_thread_id: Some("g2".to_string()),
+            kind: ThreadKind::Agent,
+            ..ThreadMeta::default()
+        });
+    }
+    apply_engine_event(&mut app, TuiEngineEvent::ThreadMetadataUpdated { meta: fe_meta });
+
+    app.request_activate_thread("a1", false);
+    app.execute_sidebar_command(":pin a2 1");
+    app.set_focus(FocusedPane::Tree);
+    let g2_idx = app
+        .thread_store
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "g2"))
+        .expect("g2 in tree");
+    app.thread_store.tree.select_index(g2_idx);
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_eq!(
+        app.transcript_viewport("g2").scroll_offset(),
+        0,
+        "unvisited Group in Split view must stay at top"
+    );
+    assert!(!app.transcript_viewport("g2").auto_scroll());
+
+    let g2_hit = app
+        .split
+        .rendered_panes
+        .iter()
+        .find(|h| h.thread_id.as_deref() == Some("g2"))
+        .expect("g2 split pane hit")
+        .clone();
+    assert!(app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: g2_hit.outer_rect.x + 2,
+        row: g2_hit.outer_rect.y + 2,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(app.transcript_viewport("g2").scroll_offset(), 3);
+    assert!(app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: g2_hit.outer_rect.x + 2,
+        row: g2_hit.outer_rect.y + 2,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(app.transcript_viewport("g2").scroll_offset(), 0);
 }

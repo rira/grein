@@ -6,7 +6,8 @@ use grein_tui::app::{App, FocusedPane, SidebarMode, SidebarView, ThreadItem};
 use grein_tui::engine_port::{ThreadMeta, WorktreeEntry};
 use grein_tui::keymap::{BindableAction, KeymapPreset};
 use grein_tui::render::{
-    compute_sidebar_width, render_app_mut, render_with_color_support,
+    compute_sidebar_width, render_app_mut, render_app_mut_with_color_support,
+    render_with_color_support,
 };
 use grein_tui::selection::{PaneSelection, SelectionPane};
 use grein_tui::split::{SlotAssignment, SplitLayout};
@@ -388,4 +389,60 @@ fn active_view_only_dynamic_sidebar_width_and_worktree_footer_alignment() {
         wt_screen.contains("│ Target:") && wt_screen.contains("· 1 repos · 1 wt"),
         "Worktrees footer must align with 1-space padding and preserve counts:\n{wt_screen}"
     );
+}
+
+#[test]
+fn ansi_preset_settings_modal_with_256color_fallback_emits_zero_rgb_cells() {
+    let mut app = App::new();
+    app.ui_prefs.theme_preset = ThemePreset::Ansi;
+    app.ui_prefs.theme_palette = ThemePalette::from_preset(ThemePreset::Ansi);
+    app.open_theme_picker_on_tab(SettingsModalTab::Themes);
+
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+    terminal
+        .draw(|f| render_app_mut_with_color_support(f, &mut app, false))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    let mut screen = String::new();
+    let mut rgb_cells = Vec::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            let cell = &buf[(x, y)];
+            screen.push_str(cell.symbol());
+            if matches!(cell.fg, Color::Rgb(..)) {
+                rgb_cells.push(cell.fg);
+            }
+            if matches!(cell.bg, Color::Rgb(..)) {
+                rgb_cells.push(cell.bg);
+            }
+        }
+        screen.push('\n');
+    }
+    assert!(screen.contains("Appearance & Settings"), "{screen}");
+    assert!(
+        rgb_cells.is_empty(),
+        "ThemePreset::Ansi with truecolor=false must emit zero Color::Rgb cells in Settings Themes swatches: {rgb_cells:?}"
+    );
+}
+
+#[test]
+fn expire_toast_clears_notice_on_else_branch_and_slash_tip_uses_info_kind() {
+    let mut app = App::new();
+    app.set_positive_toast("Copied line");
+    assert!(app.toast.notice.is_some());
+    // Overwrite status_notice out-of-band so expire_toast_if_needed hits the else branch
+    app.interaction.status_notice = Some("Different notice".to_string());
+    assert!(!app.expire_toast_if_needed(Instant::now() + DEFAULT_TOAST_TTL + Duration::from_secs(1)));
+    assert!(
+        app.toast.notice.is_none(),
+        "expire_toast_if_needed else branch must clear stale toast.notice"
+    );
+
+    app.submit_composer_prompt("/help");
+    let notice = app.status_notice().expect("slash tip notice");
+    assert_eq!(notice.kind, StatusNoticeKind::Info);
+    assert!(notice.text.contains("/:help"));
+
+    app.submit_composer_prompt("normal prompt");
+    assert_eq!(app.status_notice(), None);
 }

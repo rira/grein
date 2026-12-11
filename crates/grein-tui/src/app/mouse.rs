@@ -452,6 +452,12 @@ impl App {
 
         let (pane, display_thread_id) = self.visible_right_pane_target();
         if self.is_group_thread(&display_thread_id) {
+            let vp = self.transcript_viewport_mut(&display_thread_id);
+            if is_up {
+                vp.scroll_up(3);
+            } else {
+                vp.scroll_down(3);
+            }
             return true;
         }
         if pane == SelectionPane::Terminal {

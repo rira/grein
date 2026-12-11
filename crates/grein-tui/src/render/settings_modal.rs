@@ -1,5 +1,3 @@
-use std::io::IsTerminal;
-
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -419,23 +417,6 @@ fn build_settings_lines(
     lines
 }
 
-pub(super) fn infer_settings_truecolor(state: &AppState, theme: &ThemePalette) -> bool {
-    if theme.has_rgb_colors() {
-        return true;
-    }
-    if state.ui_prefs.theme_palette.has_rgb_colors() {
-        return false;
-    }
-    let is_interactive_tty = std::io::stdout().is_terminal()
-        && !matches!(std::env::var("TERM").ok().as_deref(), Some("dumb"))
-        && crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
-    if is_interactive_tty {
-        crate::theme::detect_terminal_truecolor()
-    } else {
-        true
-    }
-}
-
 #[cfg(test)]
 pub(super) fn render_settings_modal(
     f: &mut Frame,
@@ -444,8 +425,7 @@ pub(super) fn render_settings_modal(
     state: &AppState,
     theme: &ThemePalette,
 ) -> Option<SettingsModalHitMap> {
-    let truecolor = infer_settings_truecolor(state, theme);
-    render_settings_modal_with_color_support(f, area, picker, state, theme, truecolor)
+    render_settings_modal_with_color_support(f, area, picker, state, theme, true)
 }
 
 pub(super) fn render_settings_modal_with_color_support(

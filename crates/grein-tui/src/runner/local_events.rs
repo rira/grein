@@ -158,8 +158,7 @@ pub(super) fn process_runner_local_event(
                     app.composer.composer_completion = None;
                     app.composer.last_autocomplete_cwd = Some(path.clone());
                 }
-                app.pending_actions
-                    .push_back(AppAction::FetchAutocompleteContext { cwd: Some(path) });
+                app.queue_autocomplete_context_fetch(Some(path));
             }
         }
         RunnerLocalEvent::WorktreesListed(entries) => {
@@ -186,8 +185,7 @@ pub(super) fn process_runner_local_event(
                     app.composer.composer_completion = None;
                     app.composer.last_autocomplete_cwd = Some(path.clone());
                 }
-                app.pending_actions
-                    .push_back(AppAction::FetchAutocompleteContext { cwd: Some(path.clone()) });
+                app.queue_autocomplete_context_fetch(Some(path.clone()));
             }
             app.set_positive_toast(format!("Switched worktree: {path}"));
         }
@@ -231,10 +229,11 @@ pub(super) fn process_runner_local_event(
         }
         RunnerLocalEvent::AutocompleteContextLoaded {
             cwd,
+            generation,
             prompts,
             files,
         } => {
-            reconnect::apply_autocomplete_context_loaded(app, cwd, prompts, files);
+            reconnect::apply_autocomplete_context_loaded(app, cwd, generation, prompts, files);
         }
         RunnerLocalEvent::SessionHydrated { session, meta } => {
             dispatch_state.requested_agent_options.clear();
