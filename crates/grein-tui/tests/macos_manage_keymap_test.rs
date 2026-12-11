@@ -133,7 +133,7 @@ fn build_multi_root_app() -> App {
             ],
         },
     );
-    app.worktrees = vec![WorktreeEntry {
+    app.worktree_panel.worktrees = vec![WorktreeEntry {
         path: "/repo/wt-a".to_string(),
         repo_root: "/repo".to_string(),
         repo_name: "repo".to_string(),
@@ -162,7 +162,7 @@ fn test_manage_plain_digits_jump_to_root_and_enter_write_with_out_of_range_noop(
     assert!(app.handle_key_event(key(KeyCode::Char('2'))));
     assert_eq!(app.active_thread_id(), "r2");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
 
     // Ctrl+G then '3' jumps to root 3 (Terminal) and enters WRITE Terminal
     assert!(app.handle_key_event(ctrl('g')));
@@ -170,15 +170,15 @@ fn test_manage_plain_digits_jump_to_root_and_enter_write_with_out_of_range_noop(
     assert!(app.handle_key_event(key(KeyCode::Char('3'))));
     assert_eq!(app.active_thread_id(), "r3");
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
 
     // In Worktrees view, plain '1' jumps back to root 1, switches to Grein, and enters WRITE Composer
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert!(app.handle_key_event(key(KeyCode::Char('1'))));
     assert_eq!(app.active_thread_id(), "r1");
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Out-of-range digit '9' stays in MANAGE without changing thread
@@ -189,84 +189,84 @@ fn test_manage_plain_digits_jump_to_root_and_enter_write_with_out_of_range_noop(
 
     // Active rename prompt / palette / worktree filter / search editing receive '2' as text instead of jumping
     assert!(app.handle_key_event(key(KeyCode::Char('r'))));
-    assert!(app.rename_prompt.is_some());
+    assert!(app.interaction.rename_prompt.is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('2'))));
     assert_eq!(app.active_thread_id(), "r1");
-    assert_eq!(app.rename_prompt.as_ref().unwrap().buffer, "2");
+    assert_eq!(app.interaction.rename_prompt.as_ref().unwrap().buffer, "2");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     assert!(app.handle_key_event(key(KeyCode::Char('/'))));
-    assert!(app.transcript_search.editing);
+    assert!(app.interaction.transcript_search.editing);
     assert!(app.handle_key_event(key(KeyCode::Char('2'))));
     assert_eq!(app.active_thread_id(), "r1");
-    assert_eq!(app.transcript_search.query, "2");
+    assert_eq!(app.interaction.transcript_search.query, "2");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     assert!(app.handle_key_event(key(KeyCode::Tab)));
     assert!(app.handle_key_event(key(KeyCode::Char('/'))));
-    assert!(app.worktree_filter_active);
+    assert!(app.worktree_panel.worktree_filter_active);
     assert!(app.handle_key_event(key(KeyCode::Char('2'))));
     assert_eq!(app.active_thread_id(), "r1");
-    assert_eq!(app.worktree_filter_query, "2");
+    assert_eq!(app.worktree_panel.worktree_filter_query, "2");
 }
 
 #[test]
 fn test_ctrl_g_z_symmetric_zoom_toggle_and_non_z_action_resets_flag() {
     let mut app = build_multi_root_app();
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
 
     // 1. Ctrl+G then z hides sidebar and returns to WRITE
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // 2. While hidden, Ctrl+G unhides sidebar, then z returns to WRITE keeping sidebar visible
     assert!(app.handle_key_event(ctrl('g')));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // 3. After another Ctrl+G z hides it, navigating in tree (non-z action) clears the flag so z hides again
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
 
     assert!(app.handle_key_event(ctrl('g')));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert!(app.handle_key_event(key(KeyCode::Char('j'))));
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // 4. Preserved Worktrees view: hidden -> Ctrl+G (Worktrees) -> immediate z stays visible & returns to WRITE
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(app.sidebar_hidden);
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert!(app.ui_prefs.sidebar_hidden);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
 
     assert!(app.handle_key_event(ctrl('g')));
-    assert!(!app.sidebar_hidden);
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert!(!app.ui_prefs.sidebar_hidden);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // 5. Leaving via Esc clears flag so subsequent Ctrl+G z hides again
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     assert!(app.handle_key_event(ctrl('g')));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert!(app.handle_key_event(key(KeyCode::Esc)));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
 }
 
 #[test]
@@ -279,16 +279,16 @@ fn test_pageup_pagedown_scroll_in_manage_write_agent_and_pty_passthrough() {
 
     // 1. WRITE · AGENT (Composer): PageUp / PageDown scroll active agent transcript by 10; Shift+PageUp ignored
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer = "keep text".to_string();
-    app.cursor_position = 4;
+    app.composer.input_buffer = "keep text".to_string();
+    app.composer.cursor_position = 4;
     assert!(!app.handle_key_event(shift(KeyCode::PageUp)));
     assert_eq!(app.transcript_viewport("r1").scroll_offset(), 100);
     assert!(app.handle_key_event(key(KeyCode::PageUp)));
     assert_eq!(app.transcript_viewport("r1").scroll_offset(), 90);
     assert!(app.handle_key_event(key(KeyCode::PageDown)));
     assert_eq!(app.transcript_viewport("r1").scroll_offset(), 100);
-    assert_eq!(app.input_buffer, "keep text");
-    assert_eq!(app.cursor_position, 4);
+    assert_eq!(app.composer.input_buffer, "keep text");
+    assert_eq!(app.composer.cursor_position, 4);
 
     // 2. MANAGE · GREIN preview scrolling with PageUp / PageDown
     app.set_focus(FocusedPane::Tree);
@@ -300,18 +300,18 @@ fn test_pageup_pagedown_scroll_in_manage_write_agent_and_pty_passthrough() {
 
     // 3. MANAGE · WORKTREES diff preview scrolling with PageUp / PageDown
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
-    app.worktree_diff_max_scroll = 50;
-    app.worktree_diff_scroll = 25;
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
+    app.worktree_panel.worktree_diff_max_scroll = 50;
+    app.worktree_panel.worktree_diff_scroll = 25;
     assert!(app.handle_key_event(key(KeyCode::PageUp)));
-    assert_eq!(app.worktree_diff_scroll, 15);
+    assert_eq!(app.worktree_panel.worktree_diff_scroll, 15);
     assert!(app.handle_key_event(key(KeyCode::PageDown)));
-    assert_eq!(app.worktree_diff_scroll, 25);
+    assert_eq!(app.worktree_panel.worktree_diff_scroll, 25);
 
     // 4. WRITE · SHELL PTY passthrough (\x1b[5~ / \x1b[6~)
     app.handle_key_event(key(KeyCode::Char('3'))); // jump to Terminal root r3
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
-    app.pty_screens.insert(
+    app.thread_store.pty_screens.insert(
         "r3".to_string(),
         PtyScreenSnapshot {
             alternate_screen: false,
@@ -367,16 +367,16 @@ fn test_manage_grein_ctrl_pn_and_bracket_sibling_stepping() {
     // Active search / rename must receive '[' / ']' instead of stepping siblings
     assert!(app.handle_key_event(key(KeyCode::Char('r'))));
     assert!(app.handle_key_event(key(KeyCode::Char('['))));
-    assert_eq!(app.rename_prompt.as_ref().unwrap().buffer, "[");
+    assert_eq!(app.interaction.rename_prompt.as_ref().unwrap().buffer, "[");
     assert_eq!(app.active_thread_id(), "c1");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     // Worktrees view ignores '[' / ']' for Grein sibling stepping
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert!(app.handle_key_event(key(KeyCode::Char(']'))));
     assert_eq!(app.active_thread_id(), "c1");
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
 }
 
 #[test]
@@ -399,21 +399,21 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     assert_eq!(
-        app.composer_completion
+        app.composer.composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
         Some("/:keymap")
     );
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
 
     // Palette :keymap macos -> updates preset & keymap_profile, emits SaveKeymapProfile
     app.set_focus(FocusedPane::Tree);
     app.open_command_palette("keymap macos");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert_eq!(app.keymap.preset, KeymapPreset::MacOs);
-    assert_eq!(app.keymap_profile.as_deref(), Some("macos"));
+    assert_eq!(app.ui_prefs.keymap.preset, KeymapPreset::MacOs);
+    assert_eq!(app.ui_prefs.keymap_profile.as_deref(), Some("macos"));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveKeymapProfile {
@@ -452,12 +452,12 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
         keybindings: prefs_map,
         ..UserPreferencesSnapshot::default()
     });
-    assert_eq!(app.keymap.preset, KeymapPreset::MacOs);
+    assert_eq!(app.ui_prefs.keymap.preset, KeymapPreset::MacOs);
 
     // Chrome status bar in MacOs preset (detailed hints): WRITE · AGENT idle, WRITE · AGENT busy, WRITE · SHELL live
-    app.chrome_visibility.compact_hints = false;
+    app.ui_prefs.chrome_visibility.compact_hints = false;
     app.set_focus(FocusedPane::Composer);
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     let mut terminal = Terminal::new(TestBackend::new(140, 26)).unwrap();
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let agent_idle = render_status_row(&terminal, 26, 140);
@@ -467,7 +467,7 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     );
     assert!(!agent_idle.contains("Alt+"), "{agent_idle}");
 
-    app.thread_statuses.insert("r1".to_string(), "streaming".to_string());
+    app.thread_store.thread_statuses.insert("r1".to_string(), "streaming".to_string());
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let agent_busy = render_status_row(&terminal, 26, 140);
     assert!(
@@ -475,7 +475,7 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
         "Unexpected MacOs WRITE·AGENT busy hints:\n{agent_busy}"
     );
     assert!(!agent_busy.contains("Alt+"), "{agent_busy}");
-    app.thread_statuses.insert("r1".to_string(), "idle".to_string());
+    app.thread_store.thread_statuses.insert("r1".to_string(), "idle".to_string());
 
     app.switch_thread("r3"); // Terminal
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
@@ -487,33 +487,33 @@ fn test_keymap_preset_commands_persistence_prefs_roundtrip_and_chrome_hints() {
     assert!(!shell_live.contains("Alt+"), "{shell_live}");
 
     // Custom EnterManageMode (F6) and ToggleZoom (F9) update MacOs chrome hints dynamically
-    app.keymap.bind(BindableAction::EnterManageMode, "f6").unwrap();
-    app.keymap.bind(BindableAction::ToggleZoom, "f9").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::EnterManageMode, "f6").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::ToggleZoom, "f9").unwrap();
     app.switch_thread("r1");
     app.set_focus(FocusedPane::Composer);
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let custom_macos = render_status_row(&terminal, 26, 140);
     assert!(
         custom_macos.contains("F6 manage · Ctrl+Shift+P palette · F9 sidebar · PgUp/PgDn scroll"),
         "Custom EnterManageMode/ToggleZoom must adjust MacOs chrome hints:\n{custom_macos}"
     );
-    app.keymap.unbind(BindableAction::EnterManageMode);
-    app.keymap.unbind(BindableAction::ToggleZoom);
+    app.ui_prefs.keymap.unbind(BindableAction::EnterManageMode);
+    app.ui_prefs.keymap.unbind(BindableAction::ToggleZoom);
 
     // Slash command /keymap standard also uses zero-Alt+ hints and saves unified keymap profile
     app.switch_thread("r1");
     app.pending_actions.clear();
     app.submit_composer_prompt("/:keymap standard");
-    assert_eq!(app.keymap.preset, KeymapPreset::Standard);
-    assert_eq!(app.keymap_profile.as_deref(), Some("linux"));
+    assert_eq!(app.ui_prefs.keymap.preset, KeymapPreset::Standard);
+    assert_eq!(app.ui_prefs.keymap_profile.as_deref(), Some("linux"));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveKeymapProfile {
             profile: Some("linux".to_string()),
         })
     );
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let std_idle = render_status_row(&terminal, 26, 140);
     assert!(
@@ -530,10 +530,10 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
 
     // 1. Help modal in Standard and MacOs presets fits 110x30 with help_max_scroll == 0 and no Alt+ defaults
     for preset in [KeymapPreset::Standard, KeymapPreset::MacOs] {
-        app.keymap.preset = preset;
-        app.show_help_modal = true;
+        app.ui_prefs.keymap.preset = preset;
+        app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
         terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
-        assert_eq!(app.help_max_scroll, 0, "Help modal overflowed for {preset:?}");
+        assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0, "Help modal overflowed for {preset:?}");
         let screen = render_screen(&terminal);
         assert!(screen.contains("gg / G, 1..9"), "{screen}");
         assert!(!screen.contains("Alt+1..9"), "{screen}");
@@ -545,9 +545,9 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
     }
 
     // 2. Unbinding ToggleZoom/ScrollUp/ScrollDown/PrevSibling/NextSibling omits dead segments cleanly
-    app.show_help_modal = false;
-    app.chrome_visibility.compact_hints = false;
-    app.keymap.preset = KeymapPreset::Standard;
+    if app.is_help_active() { app.modals.active = None; }
+    app.ui_prefs.chrome_visibility.compact_hints = false;
+    app.ui_prefs.keymap.preset = KeymapPreset::Standard;
     for action in [
         BindableAction::ToggleZoom,
         BindableAction::ScrollUp,
@@ -555,9 +555,9 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
         BindableAction::PrevSibling,
         BindableAction::NextSibling,
     ] {
-        app.keymap.bind(action, "none").unwrap();
+        app.ui_prefs.keymap.bind(action, "none").unwrap();
     }
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     app.set_focus(FocusedPane::Composer);
     let mut wide_term = Terminal::new(TestBackend::new(140, 30)).unwrap();
     wide_term.draw(|f| render_app_mut(f, &mut app)).unwrap();
@@ -579,11 +579,11 @@ fn test_chrome_and_help_modal_omit_unbound_keys_cleanly_and_fit_110x30() {
         BindableAction::PrevCompletion,
         BindableAction::DismissCompletion,
     ] {
-        app.keymap.bind(action, "none").unwrap();
+        app.ui_prefs.keymap.bind(action, "none").unwrap();
     }
-    app.show_help_modal = true;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    assert_eq!(app.help_max_scroll, 0);
+    assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0);
     let help_unbound = render_screen(&terminal);
     assert!(!help_unbound.contains("unbound/unbound"), "{help_unbound}");
 

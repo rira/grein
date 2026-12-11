@@ -1,0 +1,140 @@
+use std::sync::Arc;
+
+use ratatui::text::Line;
+
+use crate::engine_port::PtyScreenSnapshot;
+use crate::markdown::LineMeta;
+use crate::render::SettingsModalHitMap;
+use crate::selection::{PaneRects, PaneSelection};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum FocusedPane {
+    Tree,
+    Transcript,
+    #[default]
+    Composer,
+    Terminal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FocusDirection {
+    Forward,
+    Backward,
+}
+
+#[allow(non_upper_case_globals)]
+impl FocusedPane {
+    pub const Sidebar: Self = Self::Tree;
+    pub const Stream: Self = Self::Transcript;
+    pub const Chat: Self = Self::Transcript;
+    pub const Sessions: Self = Self::Tree;
+    pub const Workspace: Self = Self::Tree;
+    pub const Output: Self = Self::Transcript;
+
+    pub fn next(&self, direction: FocusDirection) -> Self {
+        match direction {
+            FocusDirection::Forward => match self {
+                Self::Tree => Self::Transcript,
+                Self::Transcript => Self::Composer,
+                Self::Composer => Self::Tree,
+                Self::Terminal => Self::Tree,
+            },
+            FocusDirection::Backward => match self {
+                Self::Tree => Self::Composer,
+                Self::Composer => Self::Transcript,
+                Self::Transcript => Self::Tree,
+                Self::Terminal => Self::Tree,
+            },
+        }
+    }
+
+    pub fn prev(&self) -> Self {
+        match self {
+            Self::Tree => Self::Composer,
+            Self::Composer => Self::Transcript,
+            Self::Transcript => Self::Tree,
+            Self::Terminal => Self::Tree,
+        }
+    }
+}
+
+impl From<crate::focus::PaneFocus> for FocusedPane {
+    fn from(p: crate::focus::PaneFocus) -> Self {
+        match p {
+            crate::focus::PaneFocus::Composer => Self::Composer,
+            crate::focus::PaneFocus::Sidebar | crate::focus::PaneFocus::Sessions => Self::Tree,
+            crate::focus::PaneFocus::Transcript | crate::focus::PaneFocus::Chat => Self::Transcript,
+        }
+    }
+}
+
+impl PartialEq<crate::focus::PaneFocus> for FocusedPane {
+    fn eq(&self, other: &crate::focus::PaneFocus) -> bool {
+        let other_fp: FocusedPane = (*other).into();
+        *self == other_fp
+    }
+}
+
+impl PartialEq<FocusedPane> for crate::focus::PaneFocus {
+    fn eq(&self, other: &FocusedPane) -> bool {
+        let self_fp: FocusedPane = (*self).into();
+        self_fp == *other
+    }
+}
+
+pub type FocusPane = FocusedPane;
+pub type PaneFocus = FocusedPane;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenamePromptState {
+    pub thread_id: String,
+    pub buffer: String,
+    pub cursor: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InteractionState {
+    pub focused_pane: FocusedPane,
+    pub pending_g_prefix: bool,
+    pub transcript_viewport_height: u16,
+    pub terminal_pane_size: (u16, u16),
+    pub last_frame_area: Option<ratatui::layout::Rect>,
+    pub transcript_search: crate::search::TranscriptSearchState,
+    pub pane_rects: PaneRects,
+    pub last_transcript_scroll_y: usize,
+    pub last_rendered_lines: Arc<Vec<Line<'static>>>,
+    pub last_rendered_meta: Arc<Vec<LineMeta>>,
+    pub pane_selection: Option<PaneSelection>,
+    pub last_click_info: Option<(u64, u16, u16, u8)>,
+    pub frozen_pty_snapshot: Option<(String, PtyScreenSnapshot)>,
+    pub terminal_focused: bool,
+    pub status_notice: Option<String>,
+    pub last_copied_text: Option<String>,
+    pub rename_prompt: Option<RenamePromptState>,
+    pub settings_modal_hit_map: Option<SettingsModalHitMap>,
+}
+
+impl Default for InteractionState {
+    fn default() -> Self {
+        Self {
+            focused_pane: FocusedPane::Composer,
+            pending_g_prefix: false,
+            transcript_viewport_height: 0,
+            terminal_pane_size: (0, 0),
+            last_frame_area: None,
+            transcript_search: crate::search::TranscriptSearchState::default(),
+            pane_rects: PaneRects::default(),
+            last_transcript_scroll_y: 0,
+            last_rendered_lines: Arc::new(Vec::new()),
+            last_rendered_meta: Arc::new(Vec::new()),
+            pane_selection: None,
+            last_click_info: None,
+            frozen_pty_snapshot: None,
+            terminal_focused: true,
+            status_notice: None,
+            last_copied_text: None,
+            rename_prompt: None,
+            settings_modal_hit_map: None,
+        }
+    }
+}

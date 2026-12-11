@@ -173,14 +173,14 @@ fn test_composer_agent_autocomplete_and_direct_sibling_spawn() {
     // /:a ranks /:agent high, /:ag uniquely completes /:agent
     type_str(&mut app, "/:a");
     let first_match = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .and_then(|ac| ac.active())
         .map(|s| s.full_text.as_str());
     assert_eq!(first_match, Some("/:agent"));
 
     type_str(&mut app, "g");
-    let ac = app.composer_completion.as_ref().expect("/:ag completion");
+    let ac = app.composer.composer_completion.as_ref().expect("/:ag completion");
     assert_eq!(ac.matches.len(), 1);
     assert_eq!(ac.active().unwrap().full_text, "/:agent");
     app.handle_key_event(key(KeyCode::Tab));
@@ -188,9 +188,9 @@ fn test_composer_agent_autocomplete_and_direct_sibling_spawn() {
 
     // Bare /:agent opens AgentPickerModal
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.agent_picker.is_some());
+    assert!(app.agent_picker().is_some());
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(app.agent_picker.is_none());
+    assert!(app.agent_picker().is_none());
 
     // /:agent <provider> [title] at depth >= 1 spawns sibling under same parent & inherited cwd
     app.pending_actions.clear();
@@ -222,7 +222,7 @@ fn test_composer_agent_autocomplete_and_direct_sibling_spawn() {
     // /agent on unavailable provider blocks spawn and shows install_hint
     app.submit_composer_prompt("/:agent gamma Should fail");
     assert!(app.pending_actions.is_empty());
-    let notice = app.status_notice.as_deref().unwrap_or("");
+    let notice = app.interaction.status_notice.as_deref().unwrap_or("");
     assert!(
         notice.contains("nix shell --impure nixpkgs#gamma-acp"),
         "expected install_hint in notice: {notice}"
@@ -237,27 +237,27 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
 
     // Select t-child in tree: retired 'A' is a no-op; :agent opens AgentPickerModal targeting t-child
     let child_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "t-child"))
         .unwrap();
-    app.tree.select_index(child_idx);
+    app.thread_store.tree.select_index(child_idx);
     app.handle_key_event(shift('A'));
-    assert!(app.agent_picker.is_none(), "retired A must not open AgentPickerModal");
+    assert!(app.agent_picker().is_none(), "retired A must not open AgentPickerModal");
     app.open_command_palette("agent");
     app.handle_key_event(key(KeyCode::Enter));
-    let picker = app.agent_picker.as_ref().expect(":agent opens AgentPickerModal");
+    let picker = app.agent_picker().expect(":agent opens AgentPickerModal");
     assert_eq!(picker.target_thread_id, "t-child");
     app.handle_key_event(key(KeyCode::Char('q')));
-    assert!(app.agent_picker.is_none());
+    assert!(app.agent_picker().is_none());
 
     // :agent opens AgentPickerModal
     app.open_command_palette("agent");
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.agent_picker.is_some());
+    assert!(app.agent_picker().is_some());
     app.handle_key_event(ctrl('c'));
-    assert!(app.agent_picker.is_none());
+    assert!(app.agent_picker().is_none());
 
     // Dynamic palette suggestions include :<provider> and [not found]
     app.open_command_palette("");
@@ -275,10 +275,10 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
     for _ in 0..8 {
         app.handle_key_event(key(KeyCode::Down));
     }
-    assert!(app.palette_match_idx >= 5);
+    assert!(app.modals.palette().unwrap().match_idx >= 5);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let scrolled_palette = render_screen(&terminal);
-    let expected_cmd = format!(":{}", all_suggs[app.palette_match_idx].0);
+    let expected_cmd = format!(":{}", all_suggs[app.modals.palette().unwrap().match_idx].0);
     assert!(
         scrolled_palette.contains(&expected_cmd),
         "Selected palette row {expected_cmd} must scroll into view:\n{scrolled_palette}"
@@ -288,11 +288,10 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
     app.handle_key_event(key(KeyCode::Esc));
     app.open_command_palette("be");
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.palette_input, "beta");
+    assert_eq!(app.modals.palette().unwrap().input.buffer, "beta");
 
     // :<provider> [title] at depth >= 1 spawns sibling under t-root with child cwd
-    app.palette_input = "beta Fix parser".to_string();
-    app.palette_cursor = app.palette_input.len();
+    app.modals.palette_mut().unwrap().input.set_text("beta Fix parser");
     app.pending_actions.clear();
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
@@ -306,7 +305,7 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
     );
 
     // :<provider> on depth-0 root spawns sibling root (parent_thread_id: None)
-    app.tree.select_index(0);
+    app.thread_store.tree.select_index(0);
     app.pending_actions.clear();
     app.execute_sidebar_command("beta");
     assert_eq!(
@@ -323,7 +322,7 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
     app.execute_sidebar_command("gamma broken");
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.contains("nix shell --impure nixpkgs#gamma-acp")));
 }
@@ -332,17 +331,17 @@ fn test_manage_a_key_palette_agent_and_dynamic_provider_commands() {
 fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
     let mut app = setup_tree_app();
     app.open_agent_picker();
-    assert_eq!(app.agent_picker.as_ref().unwrap().selected_idx, 0);
+    assert_eq!(app.agent_picker().unwrap().selected_idx, 0);
 
     // Navigation clamped at bounds
     app.handle_key_event(key(KeyCode::Up));
-    assert_eq!(app.agent_picker.as_ref().unwrap().selected_idx, 0);
+    assert_eq!(app.agent_picker().unwrap().selected_idx, 0);
     app.handle_key_event(key(KeyCode::Char('j')));
-    assert_eq!(app.agent_picker.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(app.agent_picker().unwrap().selected_idx, 1);
     app.handle_key_event(key(KeyCode::Down));
-    assert_eq!(app.agent_picker.as_ref().unwrap().selected_idx, 2);
+    assert_eq!(app.agent_picker().unwrap().selected_idx, 2);
     app.handle_key_event(key(KeyCode::Char('j')));
-    assert_eq!(app.agent_picker.as_ref().unwrap().selected_idx, 2);
+    assert_eq!(app.agent_picker().unwrap().selected_idx, 2);
 
     // Render unavailable row selected: shows install hint + selection bg across row + footer
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
@@ -372,26 +371,26 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
     // Enter / s on unavailable row keep modal open and show install_hint; 'd' in AgentPickerModal is retired
     for k in [key(KeyCode::Enter), key(KeyCode::Char('s'))] {
         app.handle_key_event(k);
-        assert!(app.agent_picker.is_some());
+        assert!(app.agent_picker().is_some());
         assert!(app.pending_actions.is_empty());
         assert!(app
-            .status_notice
+            .interaction.status_notice
             .as_deref()
             .is_some_and(|n| n.contains("nix shell --impure nixpkgs#gamma-acp")));
     }
 
     // Move to Beta (idx 1): 'd' in AgentPickerModal does NOT change default (defaults live in Settings)
     app.handle_key_event(key(KeyCode::Char('k')));
-    assert_eq!(app.agent_picker.as_ref().unwrap().selected_idx, 1);
-    app.status_notice = None;
+    assert_eq!(app.agent_picker().unwrap().selected_idx, 1);
+    app.interaction.status_notice = None;
     app.handle_key_event(key(KeyCode::Char('d')));
-    assert!(app.agent_providers[0].is_default);
-    assert!(!app.agent_providers[1].is_default);
+    assert!(app.ui_prefs.agent_providers[0].is_default);
+    assert!(!app.ui_prefs.agent_providers[1].is_default);
     assert!(app.pending_actions.is_empty());
 
     // Check full selection_bg span coverage on selected row
     draw_frame_mut(&mut terminal, &mut app).unwrap();
-    let palette = app.theme_palette.clone();
+    let palette = app.ui_prefs.theme_palette.clone();
     let buf = terminal.backend().buffer();
     let mut found_full_bg = false;
     for y in 0..buf.area.height {
@@ -412,7 +411,7 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
 
     // Press 's' -> closes modal and emits SwitchThreadProvider
     app.handle_key_event(key(KeyCode::Char('s')));
-    assert!(app.agent_picker.is_none());
+    assert!(app.agent_picker().is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SwitchThreadProvider {
@@ -429,7 +428,7 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
     app.handle_key_event(key(KeyCode::Char('s')));
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.contains("shell")));
 
@@ -438,9 +437,9 @@ fn test_agent_picker_modal_navigation_enter_switch_default_and_render() {
     app.open_agent_picker();
     app.handle_key_event(key(KeyCode::End));
     app.handle_key_event(key(KeyCode::Up));
-    assert_eq!(app.agent_picker.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(app.agent_picker().unwrap().selected_idx, 1);
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.agent_picker.is_none());
+    assert!(app.agent_picker().is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateAgentThread {
@@ -464,7 +463,7 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
             effort: None,
         },
     );
-    app.collapsed_threads.insert("t-root".to_string());
+    app.thread_store.collapsed_threads.insert("t-root".to_string());
     grein_tui::runner::rebuild_tree_nodes(&mut app);
 
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
@@ -477,7 +476,7 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
     );
 
     // Unfold to verify child badge + status bar badge while keeping WRITE · AGENT and code · claude-sonnet
-    app.collapsed_threads.clear();
+    app.thread_store.collapsed_threads.clear();
     grein_tui::runner::rebuild_tree_nodes(&mut app);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
@@ -505,10 +504,10 @@ fn test_sidebar_chrome_provider_badges_and_help_modal_budget() {
     assert!(!grand_screen.contains("alpha · code · claude-sonnet"), "{grand_screen}");
 
     // Help modal at 110x30 fits without scroll and preserves tested labels
-    app.show_help_modal = true;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut help_term = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut help_term, &mut app).unwrap();
-    assert_eq!(app.help_max_scroll, 0, "help modal must fit 110x30 without scroll");
+    assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0, "help modal must fit 110x30 without scroll");
     let help_screen = render_screen(&help_term);
     for expected in [
         "Shift+↑/↓/←/→",

@@ -245,7 +245,7 @@ async fn test_engine_port_streaming_events_ingested_into_app_transcript() {
 
     assert!(completed, "TurnCompleted must terminate the stream");
     assert_eq!(buffer, "stream_ok");
-    assert!(app.active_transcript_md.contains("stream_ok"));
+    assert!(app.thread_store.active_transcript_md.contains("stream_ok"));
     assert_eq!(app.last_submitted_prompt(), Some("go".to_string()));
 }
 
@@ -294,9 +294,9 @@ async fn test_engine_port_hydrates_from_real_sqlite_storage() {
 
     let mut loaded = App::new();
     loaded.load_state_from_sqlite(&db_path);
-    assert_eq!(loaded.threads.len(), 1);
-    assert_ne!(loaded.threads[0].id, "thread-1");
-    assert!(loaded.active_transcript_md.contains("first_output"));
+    assert_eq!(loaded.thread_store.threads.len(), 1);
+    assert_ne!(loaded.thread_store.threads[0].id, "thread-1");
+    assert!(loaded.thread_store.active_transcript_md.contains("first_output"));
 
     let _ = std::fs::remove_file(&db_path);
 }
@@ -522,7 +522,7 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
             content: "lo!".to_string(),
         },
     );
-    assert!(!app.active_transcript_md.contains("Hello!"));
+    assert!(!app.thread_store.active_transcript_md.contains("Hello!"));
 
     apply_engine_event(
         &mut app,
@@ -552,17 +552,17 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
             billed_tokens: None,
         },
     );
-    assert!(!app.streaming_assistant_threads.contains("t-1"));
+    assert!(!app.thread_store.streaming_assistant_threads.contains("t-1"));
     assert_eq!(
-        app.thread_statuses.get("t-1").map(String::as_str),
+        app.thread_store.thread_statuses.get("t-1").map(String::as_str),
         Some("idle")
     );
 
     app.switch_thread("t-1");
-    assert!(app.active_transcript_md.contains("\n\n## Assistant\nHello!"));
-    assert_eq!(app.active_transcript_md.matches("## Assistant").count(), 1);
-    assert!(!app.active_transcript_md.contains("42 lines"));
-    let blocks_plain = app.thread_blocks["t-1"].full_plain_text();
+    assert!(app.thread_store.active_transcript_md.contains("\n\n## Assistant\nHello!"));
+    assert_eq!(app.thread_store.active_transcript_md.matches("## Assistant").count(), 1);
+    assert!(!app.thread_store.active_transcript_md.contains("42 lines"));
+    let blocks_plain = app.thread_store.thread_blocks["t-1"].full_plain_text();
     assert!(blocks_plain.contains("read"));
     assert!(blocks_plain.contains("42 lines"));
 
@@ -577,7 +577,7 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
         },
     );
     assert!(app
-        .active_transcript_md
+        .thread_store.active_transcript_md
         .contains("$ echo hi (exit 0)\n```ansi\nhi\n```"));
 
     apply_engine_event(
@@ -587,7 +587,7 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
             title: "Renamed Branch".to_string(),
         },
     );
-    assert_eq!(app.threads[1].title, "Renamed Branch");
+    assert_eq!(app.thread_store.threads[1].title, "Renamed Branch");
 
     apply_engine_event(
         &mut app,
@@ -596,5 +596,5 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
             content: "thinking".to_string(),
         },
     );
-    assert!(!app.active_transcript_md.contains("thinking"));
+    assert!(!app.thread_store.active_transcript_md.contains("thinking"));
 }

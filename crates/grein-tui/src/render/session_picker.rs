@@ -4,7 +4,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
-use crate::app::{shorten_terminal_cwd, AppState, SessionPickerModal};
+use crate::app::{shorten_terminal_cwd_with_home, AppState, SessionPickerModal};
 use crate::engine_port::AgentSessionSummary;
 use crate::theme::ThemePalette;
 
@@ -27,6 +27,7 @@ fn format_session_row(
     is_sel: bool,
     width: usize,
     theme: &ThemePalette,
+    home_dir: Option<&str>,
 ) -> Line<'static> {
     let bg = if is_sel {
         theme.selection_bg
@@ -46,7 +47,7 @@ fn format_session_row(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(shorten_terminal_cwd);
+        .map(|cwd| shorten_terminal_cwd_with_home(cwd, home_dir));
     let short_id: String = session.session_id.chars().take(8).collect();
     let right_meta = match (
         session
@@ -122,11 +123,12 @@ pub(super) fn render_session_picker_modal(
     area: Rect,
     modal: &SessionPickerModal,
     state: &AppState,
+    theme: &ThemePalette,
+    home_dir: Option<&str>,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let theme = &state.theme_palette;
     let filtered = modal.filtered_sessions();
 
     let desired_rows = if modal.loading || modal.error.is_some() || !modal.supported {
@@ -242,7 +244,7 @@ pub(super) fn render_session_picker_modal(
         ];
         if modal.only_this_dir {
             if let Some(ref cwd) = modal.active_cwd {
-                let short_cwd = shorten_terminal_cwd(cwd);
+                let short_cwd = shorten_terminal_cwd_with_home(cwd, home_dir);
                 scope_spans.push(Span::styled(
                     format!(" {}", truncate_single_line(&short_cwd, 24)),
                     Style::default().fg(theme.muted),
@@ -364,7 +366,7 @@ pub(super) fn render_session_picker_modal(
             {
                 let is_sel = abs_i == sel_idx;
                 let row_rect = Rect::new(inner.x, list_y + row_i as u16, inner.width, 1);
-                let line = format_session_row(session, is_sel, inner.width as usize, theme);
+                let line = format_session_row(session, is_sel, inner.width as usize, theme, home_dir);
                 let mut p = Paragraph::new(line);
                 if is_sel {
                     p = p.style(Style::default().bg(theme.selection_bg));

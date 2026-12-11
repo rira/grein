@@ -5,16 +5,16 @@ use crate::split::{
     PinSlotOption, PinSlotPickerModal, SlotId, SplitDirection, MAX_PINNED_PANES,
 };
 
-use super::types::{App, AppAction, FocusedPane, SidebarView};
+use super::types::{App, AppAction, FocusedPane, OverlayModal, SidebarView};
 
 impl App {
     fn sync_stage_before_pin(&mut self) {
         if !self.split.is_split()
             && self.split.active_stage.is_none()
-            && !self.active_thread_id.is_empty()
-            && self.threads.iter().any(|t| t.id == self.active_thread_id)
+            && !self.thread_store.active_thread_id.is_empty()
+            && self.thread_store.threads.iter().any(|t| t.id == self.thread_store.active_thread_id)
         {
-            self.split.active_stage = Some(self.active_thread_id.clone());
+            self.split.active_stage = Some(self.thread_store.active_thread_id.clone());
         }
     }
 
@@ -23,11 +23,11 @@ impl App {
         if trimmed.is_empty() {
             return None;
         }
-        if let Some(t) = self.threads.iter().find(|t| t.id == trimmed) {
+        if let Some(t) = self.thread_store.threads.iter().find(|t| t.id == trimmed) {
             return Some(t.id.clone());
         }
         let lower = trimmed.to_ascii_lowercase();
-        self.threads
+        self.thread_store.threads
             .iter()
             .find(|t| {
                 t.title.eq_ignore_ascii_case(trimmed)
@@ -49,6 +49,7 @@ impl App {
 
     pub fn toggle_pin_for_thread(&mut self, target_id: &str) {
         let fallback_title = self
+            .thread_store
             .threads
             .iter()
             .find(|t| t.id == target_id)
@@ -58,7 +59,7 @@ impl App {
     }
 
     pub(super) fn toggle_pin_or_open_picker(&mut self, target_id: &str, fallback_title: &str) {
-        if target_id.is_empty() || !self.threads.iter().any(|t| t.id == target_id) {
+        if target_id.is_empty() || !self.thread_store.threads.iter().any(|t| t.id == target_id) {
             self.set_persistent_notice("Cannot pin: no thread selected");
             return;
         }
@@ -74,7 +75,7 @@ impl App {
         target_id: &str,
         fallback_title: &str,
     ) {
-        if target_id.is_empty() || !self.threads.iter().any(|t| t.id == target_id) {
+        if target_id.is_empty() || !self.thread_store.threads.iter().any(|t| t.id == target_id) {
             self.set_persistent_notice("Cannot pin: thread not found");
             return;
         }
@@ -96,11 +97,11 @@ impl App {
         self.sync_stage_before_pin();
         self.prepare_for_modal();
         let display_title = self.display_title_for(target_id, fallback_title);
-        self.pin_slot_picker = Some(PinSlotPickerModal::for_split(
+        self.modals.active = Some(OverlayModal::PinSlotPicker(PinSlotPickerModal::for_split(
             &self.split,
             target_id.to_string(),
             display_title,
-        ));
+        )));
     }
 
     pub(super) fn apply_pin_slot_option(
@@ -125,6 +126,7 @@ impl App {
 
     pub(super) fn unpin_thread(&mut self, target_id: &str) -> bool {
         let fallback_title = self
+            .thread_store
             .threads
             .iter()
             .find(|t| t.id == target_id)
@@ -150,22 +152,22 @@ impl App {
 
         match key.code {
             KeyCode::Esc | KeyCode::Char('q' | 'Q') if no_ctrl_alt => {
-                self.pin_slot_picker = None;
-                self.status_notice = Some("Pin cancelled".to_string());
+                self.modals.active = None;
+                self.interaction.status_notice = Some("Pin cancelled".to_string());
             }
             KeyCode::Char('c' | 'C') if ctrl && !alt => {
-                self.pin_slot_picker = None;
-                self.status_notice = Some("Pin cancelled".to_string());
+                self.modals.active = None;
+                self.interaction.status_notice = Some("Pin cancelled".to_string());
             }
             KeyCode::Char(c @ '1'..='4') if no_ctrl_alt && !shift => {
                 let digit = (c as u8) - b'0';
                 let selected = self
-                    .pin_slot_picker
-                    .as_ref()
+                    .modals
+                    .pin_slot_picker()
                     .and_then(|modal| modal.option_for_digit(digit))
                     .cloned();
                 if let Some(opt) = selected {
-                    if let Some(modal) = self.pin_slot_picker.take() {
+                    if let Some(OverlayModal::PinSlotPicker(modal)) = self.modals.active.take() {
                         self.apply_pin_slot_option(
                             &modal.target_thread_id,
                             &modal.target_title,
@@ -175,7 +177,7 @@ impl App {
                 }
             }
             KeyCode::Enter if no_ctrl_alt => {
-                if let Some(modal) = self.pin_slot_picker.take() {
+                if let Some(OverlayModal::PinSlotPicker(modal)) = self.modals.active.take() {
                     if let Some(opt) = modal.selected_option() {
                         self.apply_pin_slot_option(
                             &modal.target_thread_id,
@@ -186,32 +188,32 @@ impl App {
                 }
             }
             KeyCode::Left | KeyCode::Char('h' | 'H') if no_ctrl_alt => {
-                if let Some(ref mut modal) = self.pin_slot_picker {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
                     modal.move_left();
                 }
             }
             KeyCode::Right | KeyCode::Char('l' | 'L') if no_ctrl_alt => {
-                if let Some(ref mut modal) = self.pin_slot_picker {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
                     modal.move_right();
                 }
             }
             KeyCode::Up | KeyCode::Char('k' | 'K') if no_ctrl_alt => {
-                if let Some(ref mut modal) = self.pin_slot_picker {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
                     modal.move_up();
                 }
             }
             KeyCode::Down | KeyCode::Char('j' | 'J') if no_ctrl_alt => {
-                if let Some(ref mut modal) = self.pin_slot_picker {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
                     modal.move_down();
                 }
             }
             KeyCode::Tab if no_ctrl_alt && !shift => {
-                if let Some(ref mut modal) = self.pin_slot_picker {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
                     modal.cycle_next();
                 }
             }
             KeyCode::BackTab | KeyCode::Tab if no_ctrl_alt && shift => {
-                if let Some(ref mut modal) = self.pin_slot_picker {
+                if let Some(modal) = self.modals.pin_slot_picker_mut() {
                     modal.cycle_prev();
                 }
             }
@@ -223,7 +225,7 @@ impl App {
         if self.split.is_split() {
             self.cycle_split_focus(true);
         } else if !self.active_is_group() {
-            self.focused_pane = if self.active_is_terminal() {
+            self.interaction.focused_pane = if self.active_is_terminal() {
                 FocusedPane::Terminal
             } else {
                 FocusedPane::Composer
@@ -236,14 +238,14 @@ impl App {
             return false;
         }
         if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
-            self.sidebar_view = SidebarView::Grein;
-            self.sidebar_unhidden_by_manage = false;
-            if self.threads.iter().any(|t| t.id == tid) {
+            self.worktree_panel.sidebar_view = SidebarView::Grein;
+            self.ui_prefs.sidebar_unhidden_by_manage = false;
+            if self.thread_store.threads.iter().any(|t| t.id == tid) {
                 let _ = self.request_activate_thread(&tid, true);
             }
         } else {
             self.focus_tree();
-            self.status_notice =
+            self.interaction.status_notice =
                 Some("Active Stage is empty — select a thread in ᛇ Grein".to_string());
         }
         true
@@ -268,19 +270,19 @@ impl App {
             let _ = self.focus_split_direction(dir);
             return;
         }
-        if self.focused_pane == FocusedPane::Terminal
-            && !self.is_terminal_exited(&self.active_thread_id)
+        if self.interaction.focused_pane == FocusedPane::Terminal
+            && !self.is_terminal_exited(&self.thread_store.active_thread_id)
         {
-            if let Some(chord) = self.keymap.chords_for(action).first().copied() {
+            if let Some(chord) = self.ui_prefs.keymap.chords_for(action).first().copied() {
                 let app_cursor = self
-                    .pty_screens
-                    .get(&self.active_thread_id)
+                    .thread_store.pty_screens
+                    .get(&self.thread_store.active_thread_id)
                     .is_some_and(|s| s.application_cursor);
                 let key = KeyEvent::new(chord.code, chord.modifiers);
                 if let Some(bytes) = crate::vt_input::encode_key_event(key, app_cursor) {
                     if !bytes.is_empty() {
                         self.pending_actions.push_back(AppAction::PtyWrite {
-                            thread_id: self.active_thread_id.clone(),
+                            thread_id: self.thread_store.active_thread_id.clone(),
                             bytes,
                         });
                     }
@@ -291,8 +293,8 @@ impl App {
 
     pub fn cycle_split_focus(&mut self, forward: bool) {
         if !self.split.is_split() {
-            if self.focused_pane == FocusedPane::Tree && !self.active_is_group() {
-                self.focused_pane = if self.active_is_terminal() {
+            if self.interaction.focused_pane == FocusedPane::Tree && !self.active_is_group() {
+                self.interaction.focused_pane = if self.active_is_terminal() {
                     FocusedPane::Terminal
                 } else {
                     FocusedPane::Composer
@@ -314,7 +316,7 @@ impl App {
         let default_target = if from_palette {
             self.selected_or_active_thread_id()
         } else {
-            self.active_thread_id.clone()
+            self.thread_store.active_thread_id.clone()
         };
 
         let (target_id, slot_digit): (String, Option<u8>) = match tokens.as_slice() {
@@ -359,6 +361,7 @@ impl App {
         };
 
         let fallback_title = self
+            .thread_store
             .threads
             .iter()
             .find(|t| t.id == target_id)
@@ -400,7 +403,7 @@ impl App {
             if from_palette {
                 self.selected_or_active_thread_id()
             } else {
-                self.active_thread_id.clone()
+                self.thread_store.active_thread_id.clone()
             }
         } else if let Ok(slot_num) = trimmed.parse::<usize>() {
             if slot_num == 0 || slot_num > 4 {
@@ -423,10 +426,10 @@ impl App {
     }
 
     pub(super) fn execute_unpin_all_command(&mut self) {
-        let fallback = (!self.active_thread_id.is_empty()).then_some(self.active_thread_id.as_str());
+        let fallback = (!self.thread_store.active_thread_id.is_empty()).then_some(self.thread_store.active_thread_id.as_str());
         let removed = self.split.unpin_all(fallback);
         if removed == 0 {
-            self.status_notice = Some("No panes are pinned".to_string());
+            self.interaction.status_notice = Some("No panes are pinned".to_string());
         } else {
             self.split.rendered_panes.clear();
             self.maybe_queue_terminal_resize();

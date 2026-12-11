@@ -34,9 +34,9 @@ fn sample_tree_state() -> TreeState {
 #[test]
 fn test_tree_navigation_down_traversal_when_focused() {
     let mut state = AppState::new();
-    state.focus = PaneFocus::Tree;
-    state.tree = sample_tree_state();
-    state.tree.select_index(0);
+    state.interaction.focused_pane = PaneFocus::Tree;
+    state.thread_store.tree = sample_tree_state();
+    state.thread_store.tree.select_index(0);
 
     let key_down = make_key_event(KeyCode::Down);
     let result = handle_key_event(&mut state, key_down);
@@ -46,7 +46,7 @@ fn test_tree_navigation_down_traversal_when_focused() {
         "Input handling should succeed without error"
     );
     assert_eq!(
-        state.tree.selected_index(),
+        state.thread_store.tree.selected_index(),
         Some(1),
         "Down key should advance selection to the next item when Tree is focused"
     );
@@ -55,7 +55,7 @@ fn test_tree_navigation_down_traversal_when_focused() {
     let result_j = handle_key_event(&mut state, key_j);
     assert!(result_j.is_ok());
     assert_eq!(
-        state.tree.selected_index(),
+        state.thread_store.tree.selected_index(),
         Some(2),
         "'j' key should advance selection when Tree is focused"
     );
@@ -64,16 +64,16 @@ fn test_tree_navigation_down_traversal_when_focused() {
 #[test]
 fn test_tree_navigation_up_traversal_when_focused() {
     let mut state = AppState::new();
-    state.focus = PaneFocus::Tree;
-    state.tree = sample_tree_state();
-    state.tree.select_index(2);
+    state.interaction.focused_pane = PaneFocus::Tree;
+    state.thread_store.tree = sample_tree_state();
+    state.thread_store.tree.select_index(2);
 
     let key_up = make_key_event(KeyCode::Up);
     let result = handle_key_event(&mut state, key_up);
 
     assert!(result.is_ok());
     assert_eq!(
-        state.tree.selected_index(),
+        state.thread_store.tree.selected_index(),
         Some(1),
         "Up key should move selection to the previous item when Tree is focused"
     );
@@ -82,7 +82,7 @@ fn test_tree_navigation_up_traversal_when_focused() {
     let result_k = handle_key_event(&mut state, key_k);
     assert!(result_k.is_ok());
     assert_eq!(
-        state.tree.selected_index(),
+        state.thread_store.tree.selected_index(),
         Some(0),
         "'k' key should move selection to the previous item when Tree is focused"
     );
@@ -91,25 +91,25 @@ fn test_tree_navigation_up_traversal_when_focused() {
 #[test]
 fn test_tree_navigation_boundary_clamping() {
     let mut state = AppState::new();
-    state.focus = PaneFocus::Tree;
-    state.tree = sample_tree_state();
-    state.tree.select_index(0);
+    state.interaction.focused_pane = PaneFocus::Tree;
+    state.thread_store.tree = sample_tree_state();
+    state.thread_store.tree.select_index(0);
 
     let key_up = make_key_event(KeyCode::Up);
     let result = handle_key_event(&mut state, key_up);
     assert!(result.is_ok());
     assert_eq!(
-        state.tree.selected_index(),
+        state.thread_store.tree.selected_index(),
         Some(0),
         "Up key at root/first element should remain clamped at 0"
     );
 
-    state.tree.select_index(2);
+    state.thread_store.tree.select_index(2);
     let key_down = make_key_event(KeyCode::Down);
     let result_down = handle_key_event(&mut state, key_down);
     assert!(result_down.is_ok());
     assert_eq!(
-        state.tree.selected_index(),
+        state.thread_store.tree.selected_index(),
         Some(2),
         "Down key at terminal element should remain clamped at max index"
     );
@@ -118,9 +118,9 @@ fn test_tree_navigation_boundary_clamping() {
 #[test]
 fn test_anchor_activation_on_enter() {
     let mut state = AppState::new();
-    state.focus = PaneFocus::Tree;
-    state.tree = sample_tree_state();
-    state.tree.select_index(1); // Anchor 1
+    state.interaction.focused_pane = PaneFocus::Tree;
+    state.thread_store.tree = sample_tree_state();
+    state.thread_store.tree.select_index(1); // Anchor 1
 
     let key_enter = make_key_event(KeyCode::Enter);
     let action = handle_key_event(&mut state, key_enter).expect("Enter should route cleanly");
@@ -131,7 +131,7 @@ fn test_anchor_activation_on_enter() {
         "Enter key on an anchor node must emit ActivateAnchor action"
     );
     assert_eq!(
-        state.tree.active_anchor_id(),
+        state.thread_store.tree.active_anchor_id(),
         Some("anchor-1"),
         "Tree state should record active anchor on activation"
     );
@@ -140,15 +140,15 @@ fn test_anchor_activation_on_enter() {
 #[test]
 fn test_tree_ignores_traversal_when_not_focused() {
     let mut state = AppState::new();
-    state.focus = PaneFocus::Composer;
-    state.tree = sample_tree_state();
-    state.tree.select_index(0);
+    state.interaction.focused_pane = PaneFocus::Composer;
+    state.thread_store.tree = sample_tree_state();
+    state.thread_store.tree.select_index(0);
 
     let key_down = make_key_event(KeyCode::Down);
     let _ = handle_key_event(&mut state, key_down);
 
     assert_eq!(
-        state.tree.selected_index(),
+        state.thread_store.tree.selected_index(),
         Some(0),
         "Tree traversal must NOT occur when PaneFocus is not Tree"
     );

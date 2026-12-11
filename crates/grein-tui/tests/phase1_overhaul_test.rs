@@ -80,8 +80,8 @@ fn make_meta(id: &str, parent: Option<&str>, kind: ThreadKind, cwd: Option<&str>
 fn test_composer_multiline_up_down_preserves_desired_column_and_respects_autocomplete() {
     // 1. Headless logical \n lines with empty middle line preserve desired column
     let mut app = App::new();
-    app.input_buffer = "abcdefg\n\nhijklmnop".to_string();
-    app.cursor_position = app.input_buffer.len() - 4; // 'm' at col 5 on line 2
+    app.composer.input_buffer = "abcdefg\n\nhijklmnop".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len() - 4; // 'm' at col 5 on line 2
     assert_eq!(app.composer_cursor_2d(), (5, 2));
 
     assert!(app.handle_key_event(key(KeyCode::Up)));
@@ -109,22 +109,22 @@ fn test_composer_multiline_up_down_preserves_desired_column_and_respects_autocom
 
     // 2. Rendered soft-wrapped visual lines move visually on Up/Down
     let mut wrapped_app = App::new();
-    wrapped_app.input_buffer =
+    wrapped_app.composer.input_buffer =
         "alpha bravo charlie delta echo foxtrot golf hotel india juliet".to_string();
-    wrapped_app.cursor_position = wrapped_app.input_buffer.len();
+    wrapped_app.composer.cursor_position = wrapped_app.composer.input_buffer.len();
     let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
     terminal.draw(|f| render_app_mut(f, &mut wrapped_app)).unwrap();
-    assert!(wrapped_app.last_composer_inner_width > 0);
-    let before_pos = wrapped_app.cursor_position;
+    assert!(wrapped_app.composer.last_composer_inner_width > 0);
+    let before_pos = wrapped_app.composer.cursor_position;
     assert!(wrapped_app.handle_key_event(key(KeyCode::Up)));
-    assert!(wrapped_app.cursor_position < before_pos);
+    assert!(wrapped_app.composer.cursor_position < before_pos);
     assert!(wrapped_app.handle_key_event(key(KeyCode::Down)));
-    assert!(wrapped_app.cursor_position >= before_pos.saturating_sub(5));
+    assert!(wrapped_app.composer.cursor_position >= before_pos.saturating_sub(5));
 
     // 3. Shift+Tab (BackTab) cycles mode in Composer when autocomplete is closed,
     //    and cycles backwards when /worktree autocomplete is open.
     let mut ac_app = App::new();
-    ac_app.worktrees = vec![WorktreeEntry {
+    ac_app.worktree_panel.worktrees = vec![WorktreeEntry {
         repo_root: "/repo".to_string(),
         repo_name: "repo".to_string(),
         path: "/home/alice/.local/share/grein/worktrees/repo-0123456789abcdef/wt-1".to_string(),
@@ -138,16 +138,16 @@ fn test_composer_multiline_up_down_preserves_desired_column_and_respects_autocom
     }];
     assert!(ac_app.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
     assert!(ac_app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.contains("mode")));
     for ch in "/:worktree ".chars() {
         ac_app.handle_key_event(key(KeyCode::Char(ch)));
     }
-    assert!(ac_app.worktree_autocomplete_open);
-    assert_eq!(ac_app.worktree_autocomplete_idx, 0);
+    assert!(ac_app.worktree_panel.worktree_autocomplete_open);
+    assert_eq!(ac_app.worktree_panel.worktree_autocomplete_idx, 0);
     assert!(ac_app.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
-    assert_eq!(ac_app.worktree_autocomplete_idx, 1);
+    assert_eq!(ac_app.worktree_panel.worktree_autocomplete_idx, 1);
 }
 
 #[test]
@@ -166,14 +166,14 @@ fn test_full_height_sidebar_singular_plural_footer_and_worktree_git_badges() {
             }],
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "r1".to_string(),
         ThreadMeta {
             git_branch: Some("worktree-01a20285-dead-beef-cafe-1234567890ab".to_string()),
             ..make_meta("r1", None, ThreadKind::Agent, None)
         },
     );
-    app.input_buffer = "l1\nl2\nl3\nl4\nl5".to_string();
+    app.composer.input_buffer = "l1\nl2\nl3\nl4\nl5".to_string();
 
     let mut terminal = Terminal::new(TestBackend::new(110, 24)).unwrap();
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
@@ -191,7 +191,7 @@ fn test_full_height_sidebar_singular_plural_footer_and_worktree_git_badges() {
     assert!(screen.contains("⎇ worktree: 01a20285"), "{screen}");
 
     // Worktree branch suffix -wt formatting and Terminal/Worktrees full height
-    app.thread_meta.get_mut("r1").unwrap().git_branch = Some("feat-auth-wt".to_string());
+    app.thread_store.thread_meta.get_mut("r1").unwrap().git_branch = Some("feat-auth-wt".to_string());
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ThreadCreated {
@@ -204,7 +204,7 @@ fn test_full_height_sidebar_singular_plural_footer_and_worktree_git_badges() {
             },
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "t-term".to_string(),
         make_meta("t-term", Some("r1"), ThreadKind::Terminal, Some("/tmp")),
     );
@@ -224,7 +224,7 @@ fn test_full_height_sidebar_singular_plural_footer_and_worktree_git_badges() {
 
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let wt_buf = terminal.backend().buffer();
     assert_eq!(wt_buf[(0, term_layout.status_bar_area.y - 1)].symbol(), "╰");
@@ -304,16 +304,16 @@ fn test_unified_naming_uuid_redaction_and_inline_rename_clearing() {
     );
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('r')));
-    assert_eq!(app.rename_prompt.as_ref().unwrap().buffer, "");
+    assert_eq!(app.interaction.rename_prompt.as_ref().unwrap().buffer, "");
 
     // Leaving Tree clears rename_prompt
     app.set_focus(FocusedPane::Composer);
-    assert!(app.rename_prompt.is_none());
+    assert!(app.interaction.rename_prompt.is_none());
 
     // ThreadCreated clears rename_prompt
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('r')));
-    assert!(app.rename_prompt.is_some());
+    assert!(app.interaction.rename_prompt.is_some());
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ThreadCreated {
@@ -326,7 +326,7 @@ fn test_unified_naming_uuid_redaction_and_inline_rename_clearing() {
             },
         },
     );
-    assert!(app.rename_prompt.is_none());
+    assert!(app.interaction.rename_prompt.is_none());
 
     // Empty Enter clears custom_name back to None via ThreadCustomNameUpdated
     apply_engine_event(
@@ -339,7 +339,7 @@ fn test_unified_naming_uuid_redaction_and_inline_rename_clearing() {
     app.switch_thread("t1");
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('r')));
-    assert_eq!(app.rename_prompt.as_ref().unwrap().buffer, "Auth");
+    assert_eq!(app.interaction.rename_prompt.as_ref().unwrap().buffer, "Auth");
     app.handle_key_event(ctrl('u'));
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
@@ -356,7 +356,7 @@ fn test_unified_naming_uuid_redaction_and_inline_rename_clearing() {
             custom_name: None,
         },
     );
-    assert_eq!(app.threads[0].custom_name, None);
+    assert_eq!(app.thread_store.threads[0].custom_name, None);
     assert_eq!(app.display_title_for("t1", ""), "Test Conversation");
 }
 
@@ -375,10 +375,10 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
         .is_none());
 
     let mut app = App::new();
-    app.keymap.bind(BindableAction::ScrollUp, "alt+k").unwrap();
-    app.keymap.bind(BindableAction::ScrollDown, "alt+j").unwrap();
-    app.keymap.bind(BindableAction::PrevSibling, "alt+h").unwrap();
-    app.keymap.bind(BindableAction::NextSibling, "alt+l").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::ScrollUp, "alt+k").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::ScrollDown, "alt+j").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::PrevSibling, "alt+h").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::NextSibling, "alt+l").unwrap();
     apply_hydrated_session(
         &mut app,
         &HydratedSession {
@@ -457,7 +457,7 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
 
     // Alt+H/J/K/L bypass interception when PTY alternate_screen == true
-    app.pty_screens.insert(
+    app.thread_store.pty_screens.insert(
         "t1".to_string(),
         PtyScreenSnapshot {
             alternate_screen: true,
@@ -483,7 +483,7 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
     );
 
     // Normal screen (alternate_screen == false): Alt+H returns to c2
-    app.pty_screens.get_mut("t1").unwrap().alternate_screen = false;
+    app.thread_store.pty_screens.get_mut("t1").unwrap().alternate_screen = false;
     assert!(app.handle_key_event(alt('h')));
     assert_eq!(app.active_thread_id(), "c2");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
@@ -493,7 +493,7 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
     app.transcript_viewport_mut("c1").set_max_scroll(50);
     app.transcript_viewport_mut("c1").scroll_to_bottom();
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(1); // c1
+    app.thread_store.tree.select_index(1); // c1
     app.pending_actions.clear();
     assert!(app.handle_key_event(alt('k')));
     assert_eq!(app.transcript_viewport("c1").scroll_offset(), 40);
@@ -502,7 +502,7 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
     // Reverse: active is Agent c1, highlighted is Terminal t1 -> Alt+K emits PtyScroll for t1
     app.switch_thread("c1");
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(3); // t1
+    app.thread_store.tree.select_index(3); // t1
     assert!(app.handle_key_event(alt('k')));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -514,14 +514,14 @@ fn test_dim_root_numbers_alt_siblings_alt_screen_passthrough_and_preview_target(
 
     // H collapse-all moves child selection safely to visible root, L expand-all restores
     app.handle_key_event(key(KeyCode::Char('H')));
-    let sel_id = match app.tree.nodes.get(app.tree.selected_index().unwrap()) {
+    let sel_id = match app.thread_store.tree.nodes.get(app.thread_store.tree.selected_index().unwrap()) {
         Some(grein_tui::ui::tree::TreeNode::Thread(t)) => t.id.as_str(),
         _ => "",
     };
     assert_eq!(sel_id, "r1");
-    assert_eq!(app.tree.nodes.len(), 2);
+    assert_eq!(app.thread_store.tree.nodes.len(), 2);
     app.handle_key_event(key(KeyCode::Char('L')));
-    assert_eq!(app.tree.nodes.len(), 5);
+    assert_eq!(app.thread_store.tree.nodes.len(), 5);
 }
 
 #[tokio::test]

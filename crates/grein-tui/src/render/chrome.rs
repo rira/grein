@@ -1,8 +1,8 @@
 use crate::app::{AppState, SidebarView};
 use crate::engine_port::{SubagentSnapshot, SubagentStatus};
 use crate::keymap::{BindableAction, KeyChord};
-use crate::runner::now_epoch_ms;
 use crate::search::{SearchDirection, TranscriptSearchState};
+use crate::status::now_epoch_ms;
 use crate::theme::ThemePalette;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -224,13 +224,13 @@ fn format_write_status_hints(
     terminal_exited: bool,
     is_busy: bool,
 ) -> String {
-    let km = &state.keymap;
+    let km = &state.ui_prefs.keymap;
     let manage_key = km
         .chords_for(BindableAction::EnterManageMode)
         .first()
         .map(KeyChord::display_label)
         .unwrap_or_else(|| "Ctrl+G".to_string());
-    if state.chrome_visibility.compact_hints {
+    if state.ui_prefs.chrome_visibility.compact_hints {
         if active_is_terminal {
             if terminal_exited {
                 return format!("exited · Enter restart · {manage_key} manage");
@@ -332,41 +332,41 @@ fn active_selection_hint(preset: crate::keymap::KeymapPreset) -> &'static str {
     }
 }
 
-pub(super) fn render_status_bar(
+pub(super) fn render_status_bar_with_theme(
     f: &mut Frame,
     area: Rect,
     state: &AppState,
     subagent_count: usize,
     search: &TranscriptSearchState,
+    theme: &ThemePalette,
 ) {
     if area.height == 0 || area.width == 0 {
         return;
     }
 
-    let theme = &state.theme_palette;
     let bar_bg = theme.status_bar_bg;
     let active_id = state.active_thread_id();
     let active_is_terminal = state.is_terminal_thread(active_id);
     let active_is_group = state
-        .thread_meta
+        .thread_store.thread_meta
         .get(active_id)
         .is_some_and(|m| m.kind == grein_core::ThreadKind::Group);
-    let tree_focused = state.active_focus == crate::app::PaneFocus::Tree
-        || state.focused_pane == crate::app::PaneFocus::Tree
-        || state.focus == crate::app::PaneFocus::Tree;
+    let tree_focused = state.interaction.focused_pane == crate::app::PaneFocus::Tree
+        || state.interaction.focused_pane == crate::app::PaneFocus::Tree
+        || state.interaction.focused_pane == crate::app::PaneFocus::Tree;
 
     let status = state
-        .thread_statuses
+        .thread_store.thread_statuses
         .get(active_id)
         .map(String::as_str)
         .unwrap_or("idle");
     let active_tool = state
-        .thread_active_tool
+        .thread_store.thread_active_tool
         .get(active_id)
         .and_then(|t| t.as_deref())
         .filter(|t| !t.trim().is_empty());
     let thought = state
-        .thread_thoughts
+        .thread_store.thread_thoughts
         .get(active_id)
         .map(String::as_str)
         .filter(|t| !t.trim().is_empty());
@@ -378,7 +378,7 @@ pub(super) fn render_status_bar(
             || thought.is_some());
 
     let (pill_text, pill_bg, pill_fg) = if tree_focused {
-        match state.sidebar_view {
+        match state.worktree_panel.sidebar_view {
             SidebarView::Grein => {
                 if active_is_group {
                     (
@@ -414,10 +414,10 @@ pub(super) fn render_status_bar(
         format!("{subagent_count} subagents")
     };
 
-    let vis = &state.chrome_visibility;
+    let vis = &state.ui_prefs.chrome_visibility;
     let muted_style = Style::default().fg(theme.muted).bg(bar_bg);
     let mut right_segments: Vec<(String, Style)> = Vec::new();
-    if !state.mouse_capture {
+    if !state.ui_prefs.mouse_capture {
         right_segments.push((
             "mouse:off".to_string(),
             Style::default().fg(theme.warning).bg(bar_bg),
@@ -463,7 +463,7 @@ pub(super) fn render_status_bar(
         Span::styled(" ", Style::default().bg(bar_bg)),
     ];
     let mut left_len = display_width(pill_text) + 1;
-    if state.sandbox_mode || state.services.sandbox_mode {
+    if state.ui_prefs.sandbox_mode || state.services.sandbox_mode {
         spans.push(Span::styled(
             " SANDBOX ",
             Style::default()
@@ -510,7 +510,7 @@ pub(super) fn render_status_bar(
     } else {
         0
     };
-    if !state.mouse_capture {
+    if !state.ui_prefs.mouse_capture {
         min_right_reserve = min_right_reserve.max(display_width("mouse:off") + 2);
     }
 
@@ -552,7 +552,7 @@ pub(super) fn render_status_bar(
         }
     } else {
         let left_hint = if tree_focused {
-            match state.sidebar_view {
+            match state.worktree_panel.sidebar_view {
                 SidebarView::Grein => {
                     "[↵]write [a]gent [f]ork [s]hell [p]in [w]pane [r]ename [d]el [z]oom  : cmd  ? help"
                         .to_string()
@@ -573,11 +573,11 @@ pub(super) fn render_status_bar(
 
         let avail_for_left_extra = width.saturating_sub(left_len + min_right_reserve);
         let is_error_notice = state
-            .status_notice
+            .interaction.status_notice
             .as_deref()
             .is_some_and(is_error_status_notice);
         if state.has_copyable_selection() && !is_error_notice {
-            let sel_hint = active_selection_hint(state.keymap.preset);
+            let sel_hint = active_selection_hint(state.ui_prefs.keymap.preset);
             let ideal_hint = width.saturating_sub(left_len + total_right_chars + 1);
             let max_hint = ideal_hint.max(12).min(avail_for_left_extra);
             if max_hint > 0 {
@@ -591,7 +591,7 @@ pub(super) fn render_status_bar(
                         .add_modifier(Modifier::BOLD),
                 ));
             }
-        } else if let Some(notice) = state.status_notice.as_deref() {
+        } else if let Some(notice) = state.interaction.status_notice.as_deref() {
             let max_notice_inner = avail_for_left_extra.saturating_sub(2);
             if max_notice_inner > 0 {
                 let clamped_notice = truncate_single_line(notice, max_notice_inner);
@@ -711,143 +711,4 @@ pub(super) fn render_status_bar(
 
     let widget = Paragraph::new(Line::from(spans)).style(Style::default().bg(bar_bg));
     f.render_widget(widget, area);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_format_elapsed_ms_and_truncation_and_git_branch() {
-        assert_eq!(format_elapsed_ms(0, 10_000), "0s");
-        assert_eq!(format_elapsed_ms(5_000, 3_000), "0s");
-        assert_eq!(format_elapsed_ms(1_000, 45_999), "44s");
-        assert_eq!(format_elapsed_ms(1_000, 65_000), "1m 04s");
-        assert_eq!(format_elapsed_ms(1_000, 3_665_000), "1h 01m");
-
-        assert_eq!(truncate_single_line("  hello   world  ", 20), "hello world");
-        assert_eq!(truncate_single_line("abcdefghij", 5), "abcd…");
-        assert_eq!(truncate_single_line("abcdef", 1), "a");
-        assert_eq!(truncate_single_line("abcdef", 0), "");
-
-        assert_eq!(
-            format_status_git_branch("worktree-abcdef123456"),
-            "worktree: abcdef12"
-        );
-        assert_eq!(format_status_git_branch("feat-wt"), "worktree: feat");
-        assert_eq!(format_status_git_branch("main"), "main");
-    }
-
-    #[test]
-    fn test_tail_single_line_short_long_and_utf8_boundaries() {
-        assert_eq!(tail_single_line("", 24), "");
-        assert_eq!(tail_single_line("   \n\t  ", 24), "");
-        assert_eq!(tail_single_line("  hello\n\tworld  ", 24), "hello world");
-
-        let multi = "First opening words\nsecond line of reasoning\nchecking final tail";
-        let preview = tail_single_line(multi, 24);
-        assert!(preview.starts_with('…'));
-        assert!(preview.chars().count() <= 24);
-        assert!(preview.ends_with("checking final tail"));
-        assert_eq!(preview, "…ing checking final tail");
-
-        let huge_prefix = format!("a{}", "🦀".repeat(300));
-        let emoji_tail = tail_single_line(&huge_prefix, 24);
-        assert_eq!(emoji_tail.chars().count(), 24);
-        assert_eq!(emoji_tail, format!("…{}", "🦀".repeat(23)));
-
-        let mixed_utf8 = "prefix text before emojis 🦀🔥✨🎉🚀";
-        let mixed_tail = tail_single_line(mixed_utf8, 8);
-        assert_eq!(mixed_tail, "…s 🦀🔥✨🎉🚀");
-        assert_eq!(mixed_tail.chars().count(), 8);
-
-        assert_eq!(tail_single_line("abcdef", 1), "f");
-        assert_eq!(tail_single_line("abcdef", 0), "");
-    }
-
-    #[test]
-    fn test_text_display_metrics_unicode_width_and_truncation() {
-        let metrics: &dyn TextDisplayMetrics = &UnicodeTextDisplayMetrics;
-        assert_eq!(metrics.display_width("abc"), 3);
-        assert_eq!(metrics.display_width("日本語"), 6);
-        assert_eq!(metrics.display_width("a🦀b"), 4);
-
-        let (prefix, used_w) = metrics.truncate_to_width("日本語abc", 5);
-        assert_eq!(prefix, "日本");
-        assert_eq!(used_w, 4);
-
-        assert_eq!(metrics.truncate_with_ellipsis("日本語", 6), "日本語");
-        assert_eq!(metrics.truncate_with_ellipsis("日本語", 5), "日本…");
-        assert_eq!(metrics.truncate_with_ellipsis("🦀🦀", 2), "…");
-        assert_eq!(metrics.truncate_with_ellipsis("🦀ab", 3), "🦀…");
-        assert_eq!(metrics.truncate_with_ellipsis("🦀", 1), "");
-        assert_eq!(metrics.truncate_with_ellipsis("abc", 0), "");
-    }
-
-    #[test]
-    fn test_active_selection_status_hint_presets_clearing_and_error_precedence() {
-        use crate::keymap::KeymapPreset;
-        use crate::selection::{PaneSelection, SelectionPane};
-        use ratatui::backend::TestBackend;
-        use ratatui::Terminal;
-
-        let render_bar = |app: &AppState| -> String {
-            let mut terminal = Terminal::new(TestBackend::new(120, 1)).unwrap();
-            terminal
-                .draw(|f| {
-                    render_status_bar(f, Rect::new(0, 0, 120, 1), app, 0, &app.transcript_search);
-                })
-                .unwrap();
-            let buf = terminal.backend().buffer();
-            (0..120u16)
-                .map(|x| buf[(x, 0)].symbol())
-                .collect::<String>()
-        };
-
-        let make_sel = || {
-            Some(PaneSelection {
-                pane: SelectionPane::Transcript,
-                thread_id: Some("trunk".to_string()),
-                anchor: (0, 0),
-                focus: (0, 4),
-                dragging: false,
-                drag_moved: true,
-                press_pos: None,
-                cell_cols: None,
-                selected_text: Some("hello".to_string()),
-            })
-        };
-
-        let mut app = AppState::default();
-        app.keymap.preset = KeymapPreset::Standard;
-        app.pane_selection = make_sel();
-        let std_line = render_bar(&app);
-        assert!(
-            std_line.contains("Selection active · Ctrl+Shift+C / Ctrl+C copy · Esc clear"),
-            "{std_line}"
-        );
-
-        app.keymap.preset = KeymapPreset::MacOs;
-        let mac_line = render_bar(&app);
-        assert!(
-            mac_line.contains("Selection active · Ctrl+C copy · Esc clear"),
-            "{mac_line}"
-        );
-        assert!(!mac_line.contains("Ctrl+Shift+C"), "{mac_line}");
-
-        app.status_notice = Some("Error: copy failed".to_string());
-        let err_line = render_bar(&app);
-        assert!(err_line.contains("Error: copy failed"), "{err_line}");
-        assert!(!err_line.contains("Selection active"), "{err_line}");
-
-        app.status_notice = None;
-        app.transcript_search.open(SearchDirection::Forward);
-        let search_line = render_bar(&app);
-        assert!(!search_line.contains("Selection active"), "{search_line}");
-
-        app.transcript_search.clear();
-        app.clear_pane_selection();
-        let cleared_line = render_bar(&app);
-        assert!(!cleared_line.contains("Selection active"), "{cleared_line}");
-    }
 }

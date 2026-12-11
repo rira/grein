@@ -157,13 +157,13 @@ fn test_tree_is_context_only_nested_and_scrollable() {
     );
 
     // Tree nodes must contain ONLY Thread context entries (zero Anchor nodes)
-    assert_eq!(app.tree.nodes.len(), 4);
+    assert_eq!(app.thread_store.tree.nodes.len(), 4);
     assert!(app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .all(|n| matches!(n, TreeNode::Thread(_))));
-    assert!(app.threads[0].anchors.iter().all(|a| {
+    assert!(app.thread_store.threads[0].anchors.iter().all(|a| {
         !a.label.contains("User:")
             && !a.label.contains("Agent (agy)")
             && !a.label.contains("Assistant")
@@ -229,11 +229,11 @@ fn test_tree_vertical_scrolling_keeps_selected_context_visible() {
     for _ in 0..13 {
         app.handle_key_event(key(KeyCode::Down));
     }
-    assert_eq!(app.tree.selected_index(), Some(13));
+    assert_eq!(app.thread_store.tree.selected_index(), Some(13));
 
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(
-        app.tree.scroll_offset > 0,
+        app.thread_store.tree.scroll_offset > 0,
         "scroll_offset must advance when selection moves below viewport"
     );
     let screen = render_screen(&terminal);
@@ -251,7 +251,7 @@ fn test_tree_vertical_scrolling_keeps_selected_context_visible() {
         app.handle_key_event(key(KeyCode::Up));
     }
     draw_frame_mut(&mut terminal, &mut app).unwrap();
-    assert_eq!(app.tree.scroll_offset, 0);
+    assert_eq!(app.thread_store.tree.scroll_offset, 0);
     let screen_top = render_screen(&terminal);
     assert!(screen_top.contains("Branch-00"));
 }
@@ -280,18 +280,18 @@ fn test_branch_deletion_key_command_and_sole_thread_guard() {
         app.pending_actions.is_empty(),
         "Sole thread must not emit DeleteThread"
     );
-    assert!(app.status_notice.is_some());
+    assert!(app.interaction.status_notice.is_some());
     let mut guard_terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
     draw_frame_mut(&mut guard_terminal, &mut app).unwrap();
     let guard_screen = render_screen(&guard_terminal);
     assert!(guard_screen.contains("Cannot delete the only context"));
 
     // Sole-thread guard via /delete in Composer
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     app.set_focus(FocusedPane::Composer);
     app.submit_composer_prompt("/:delete");
     assert!(app.pending_actions.is_empty());
-    assert!(app.status_notice.is_some());
+    assert!(app.interaction.status_notice.is_some());
 
     // Add second branch -> 'd'/'x' in Tree opens confirmation modal, 'y' emits DeleteThread, /delete and /close in Composer emit DeleteThread
     apply_engine_event(
@@ -310,21 +310,21 @@ fn test_branch_deletion_key_command_and_sole_thread_guard() {
 
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('d')));
-    assert!(app.pending_thread_delete.is_some());
+    assert!(app.modals.thread_delete().is_some());
     assert!(app.pending_actions.is_empty());
     app.handle_key_event(key(KeyCode::Char('y')));
-    assert!(app.pending_thread_delete.is_none());
+    assert!(app.modals.thread_delete().is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::DeleteThread("t-2".to_string()))
     );
 
     app.handle_key_event(key(KeyCode::Char('x')));
-    assert!(app.pending_thread_delete.is_none());
+    assert!(app.modals.thread_delete().is_none());
     app.handle_key_event(key(KeyCode::Char('d')));
-    assert!(app.pending_thread_delete.is_some());
+    assert!(app.modals.thread_delete().is_some());
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(app.pending_thread_delete.is_none());
+    assert!(app.modals.thread_delete().is_none());
     assert!(app.pending_actions.is_empty());
 
     app.handle_key_event(key(KeyCode::Char('d')));
@@ -364,9 +364,9 @@ fn test_branch_deletion_key_command_and_sole_thread_guard() {
             next_active_thread_id: "t-1".to_string(),
         },
     );
-    assert_eq!(app.threads.len(), 1);
+    assert_eq!(app.thread_store.threads.len(), 1);
     assert_eq!(app.active_thread_id(), "t-1");
-    assert_eq!(app.tree.nodes.len(), 1);
+    assert_eq!(app.thread_store.tree.nodes.len(), 1);
 }
 
 #[tokio::test]
@@ -812,14 +812,14 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     // '?' in Composer types '?' normally instead of hijacking Composer; '?' opens Help in MANAGE
     app.set_focus(FocusedPane::Composer);
     app.handle_key_event(key(KeyCode::Char('?')));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
     assert_eq!(app.composer_input(), "?");
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
 
     // Submit /? in Composer -> opens modal
     app.submit_composer_prompt("/:? ");
-    assert!(app.show_help_modal);
+    assert!(app.is_help_active());
 
     // Render modal and check 2-mode keybind contents
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
@@ -837,7 +837,7 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
 
     // Dismiss with Esc without quitting or changing focus
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
     assert!(!app.should_quit());
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
@@ -846,44 +846,44 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     app.handle_key_event(key(KeyCode::Char('h')));
     app.handle_key_event(key(KeyCode::Char('y')));
     app.handle_key_event(key(KeyCode::Char('?')));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
     assert_eq!(app.composer_input(), "why?");
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
 
     // Submit /? and /help in Composer -> opens modal; dismiss with q, ?, Enter
     app.submit_composer_prompt("/:? ");
-    assert!(app.show_help_modal);
+    assert!(app.is_help_active());
     app.handle_key_event(key(KeyCode::Char('q')));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
     assert!(!app.should_quit());
 
     app.submit_composer_prompt("/:help");
-    assert!(app.show_help_modal);
+    assert!(app.is_help_active());
     app.handle_key_event(key(KeyCode::Char('?')));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
     assert_eq!(app.composer_input(), "");
 
     // In MANAGE (Tree): '?' opens Help modal and Enter closes, '/' opens Forward Search
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('/')));
-    assert!(!app.show_help_modal);
-    assert!(app.transcript_search.editing);
+    assert!(!app.is_help_active());
+    assert!(app.interaction.transcript_search.editing);
     assert_eq!(
-        app.transcript_search.direction,
+        app.interaction.transcript_search.direction,
         grein_tui::search::SearchDirection::Forward
     );
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(!app.transcript_search.is_visible());
+    assert!(!app.interaction.transcript_search.is_visible());
 
     app.handle_key_event(key(KeyCode::Char('?')));
-    assert!(app.show_help_modal);
+    assert!(app.is_help_active());
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 
     app.handle_key_event(key(KeyCode::F(1)));
-    assert!(!app.show_help_modal, "F1 is unbound; '?' is single Help key");
+    assert!(!app.is_help_active(), "F1 is unbound; '?' is single Help key");
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 }
 
@@ -920,8 +920,8 @@ fn test_live_branch_preview_and_rune_lore() {
             ],
         },
     );
-    app.input_buffer = "keep-my-draft".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "keep-my-draft".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
 
     let mut terminal = Terminal::new(TestBackend::new(120, 26)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -1136,13 +1136,13 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
         },
     );
 
-    assert_eq!(app.tree.prefix_for("r1"), "");
-    assert_eq!(app.tree.prefix_for("b1"), "├─ ");
-    assert_eq!(app.tree.prefix_for("b2"), "└─ ");
-    assert_eq!(app.tree.prefix_for("g1"), "   └─ ");
-    assert_eq!(app.tree.prefix_for("gg1"), "      └─ ");
-    assert_eq!(app.tree.prefix_for("r2"), "");
-    assert_eq!(app.tree.prefix_for("r2c"), "└─ ");
+    assert_eq!(app.thread_store.tree.prefix_for("r1"), "");
+    assert_eq!(app.thread_store.tree.prefix_for("b1"), "├─ ");
+    assert_eq!(app.thread_store.tree.prefix_for("b2"), "└─ ");
+    assert_eq!(app.thread_store.tree.prefix_for("g1"), "   └─ ");
+    assert_eq!(app.thread_store.tree.prefix_for("gg1"), "      └─ ");
+    assert_eq!(app.thread_store.tree.prefix_for("r2"), "");
+    assert_eq!(app.thread_store.tree.prefix_for("r2c"), "└─ ");
 
     let mut terminal = Terminal::new(TestBackend::new(130, 28)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -1184,8 +1184,8 @@ fn test_multi_root_three_level_connectors_and_joined_badge_rendering() {
     assert!(found_muted_joined, "Expected [joined] styled with theme.muted");
 
     // Fallback when tree.nodes is empty still computes box connectors on the fly
-    app.tree.nodes.clear();
-    app.tree.prefixes.clear();
+    app.thread_store.tree.nodes.clear();
+    app.thread_store.tree.prefixes.clear();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let fallback_screen = render_screen(&terminal);
     assert!(fallback_screen.contains("├─ Branch A [joined]"), "{fallback_screen}");
@@ -1269,16 +1269,16 @@ fn test_root_create_rename_and_global_alt_n_alt_r_f2_shortcuts() {
     app.submit_composer_prompt("/:rename   ");
     assert!(app.pending_actions.is_empty());
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Usage: /rename <new title>")
     );
 
     // 'r' in Tree on unselected child opens inline rename_prompt targeting t-child (starts empty when custom_name is None)
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(1);
+    app.thread_store.tree.select_index(1);
     app.handle_key_event(key(KeyCode::Char('r')));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    let rename = app.rename_prompt.as_ref().expect("inline rename prompt");
+    let rename = app.interaction.rename_prompt.as_ref().expect("inline rename prompt");
     assert_eq!(rename.thread_id, "t-child");
     assert_eq!(rename.buffer, "");
 
@@ -1287,7 +1287,7 @@ fn test_root_create_rename_and_global_alt_n_alt_r_f2_shortcuts() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.rename_prompt.is_none());
+    assert!(app.interaction.rename_prompt.is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::RenameThread {
@@ -1394,7 +1394,7 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
 
     // Retired 'c' in Tree is a no-op; :join in palette on child -> target t-root; on root -> notice
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(1);
+    app.thread_store.tree.select_index(1);
     app.handle_key_event(key(KeyCode::Char('c')));
     assert!(app.pending_actions.is_empty());
     app.open_command_palette("join");
@@ -1407,12 +1407,12 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
             summary: None,
         })
     );
-    app.tree.select_index(0);
+    app.thread_store.tree.select_index(0);
     app.open_command_palette("join");
     app.handle_key_event(key(KeyCode::Enter));
     assert!(app.pending_actions.is_empty());
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Cannot join a root context (no parent branch)")
     );
 
@@ -1428,13 +1428,13 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
             diff_stats: None,
         },
     );
-    assert!(app.thread_meta.get("t-child").is_some_and(|m| m.merged));
+    assert!(app.thread_store.thread_meta.get("t-child").is_some_and(|m| m.merged));
     assert!(app
-        .thread_transcripts
+        .thread_store.thread_transcripts
         .get("t-root")
         .is_some_and(|md| md.contains("> ↳ Joined from Auth Fix: JWT check works")));
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Joined") && n.contains("Auth Fix")));
 
@@ -1450,14 +1450,14 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
             diff_stats: None,
         },
     );
-    assert!(app.thread_meta.get("t-root").is_some_and(|m| m.merged));
+    assert!(app.thread_store.thread_meta.get("t-root").is_some_and(|m| m.merged));
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Shared Context")));
 
     // Help modal renders new 2-mode structure and commands cleanly without clipping
-    app.show_help_modal = true;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let help_screen = render_screen(&terminal);
@@ -1481,7 +1481,7 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
     );
 
     // Non-idle error sub-branch retains ⚠ glyph with tree connector
-    app.show_help_modal = false;
+    if app.is_help_active() { app.modals.active = None; }
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ThreadStatusChanged {

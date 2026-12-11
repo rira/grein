@@ -118,7 +118,7 @@ pub(crate) fn write_terminal_escape_if_tty(seq: &str) {
 
 impl App {
     pub fn mark_unread_badge(&mut self, thread_id: &str, badge: UnreadBadge) {
-        if thread_id.is_empty() || thread_id == self.active_thread_id {
+        if thread_id.is_empty() || thread_id == self.thread_store.active_thread_id {
             return;
         }
         match self.dopamine.unread_badges.get(thread_id).copied() {
@@ -136,13 +136,7 @@ impl App {
     }
 
     pub fn thread_has_pending_permission(&self, thread_id: &str) -> bool {
-        self.pending_permission
-            .as_ref()
-            .is_some_and(|p| p.thread_id.as_deref() == Some(thread_id))
-            || self
-                .pending_permissions
-                .iter()
-                .any(|p| p.thread_id.as_deref() == Some(thread_id))
+        self.modals.has_permission_for_thread(thread_id)
     }
 
     pub fn effective_unread_badge(&self, thread_id: &str) -> Option<UnreadBadge> {
@@ -158,7 +152,7 @@ impl App {
     }
 
     pub(crate) fn unread_badge_display(&self, thread_id: &str) -> Option<(&'static str, Color, bool)> {
-        let theme = &self.theme_palette;
+        let theme = &self.ui_prefs.theme_palette;
         match self.effective_unread_badge(thread_id)? {
             UnreadBadge::Attention => Some((" !", theme.error, true)),
             UnreadBadge::Completed => Some((" ✓", theme.success, false)),

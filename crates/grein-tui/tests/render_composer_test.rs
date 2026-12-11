@@ -10,7 +10,7 @@ fn test_render_app_auto_grows_composer_for_multiline_input() {
     let backend = TestBackend::new(80, 24);
     let mut terminal = Terminal::new(backend).unwrap();
     let mut app = App::new();
-    app.input_buffer = "first_line\nsecond_line\nthird_line\nfourth_line".to_string();
+    app.composer.input_buffer = "first_line\nsecond_line\nthird_line\nfourth_line".to_string();
 
     terminal.draw(|f| render_app(f, &app)).unwrap();
 
@@ -38,9 +38,9 @@ fn test_render_app_styles_composer_markdown_preserving_raw_delimiters() {
     let mut terminal = Terminal::new(backend).unwrap();
     let mut app = App::new();
     app.set_focus(FocusedPane::Composer);
-    app.theme_palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
-    app.input_buffer = "hi `code` **bold**".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.ui_prefs.theme_palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    app.composer.input_buffer = "hi `code` **bold**".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
 
     terminal.draw(|f| render_app(f, &app)).unwrap();
 
@@ -52,12 +52,12 @@ fn test_render_app_styles_composer_markdown_preserving_raw_delimiters() {
         let row_str: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
         if let Some(pos) = row_str.find("hi `code` **bold**") {
             let start_x = row_str[..pos].chars().count() as u16;
-            assert_eq!(buf[(start_x, y)].fg, app.theme_palette.user_text);
-            assert_eq!(buf[(start_x + 3, y)].fg, app.theme_palette.muted);
+            assert_eq!(buf[(start_x, y)].fg, app.ui_prefs.theme_palette.user_text);
+            assert_eq!(buf[(start_x + 3, y)].fg, app.ui_prefs.theme_palette.muted);
             found_backtick_muted = true;
-            assert_eq!(buf[(start_x + 4, y)].fg, app.theme_palette.inline_code);
-            assert_eq!(buf[(start_x + 4, y)].bg, app.theme_palette.inline_code_bg);
-            assert_eq!(buf[(start_x + 3, y)].bg, app.theme_palette.panel_bg);
+            assert_eq!(buf[(start_x + 4, y)].fg, app.ui_prefs.theme_palette.inline_code);
+            assert_eq!(buf[(start_x + 4, y)].bg, app.ui_prefs.theme_palette.inline_code_bg);
+            assert_eq!(buf[(start_x + 3, y)].bg, app.ui_prefs.theme_palette.panel_bg);
             found_code_fg = true;
             assert!(buf[(start_x + 12, y)].modifier.contains(Modifier::BOLD));
             found_bold = true;

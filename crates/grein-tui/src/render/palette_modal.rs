@@ -49,8 +49,8 @@ fn render_palette_command_row(
 ) -> Line<'static> {
     let key_str = entry
         .bindable_action
-        .filter(|&a| !state.keymap.chords_for(a).is_empty())
-        .map(|a| state.keymap.display_for(a));
+        .filter(|&a| !state.ui_prefs.keymap.chords_for(a).is_empty())
+        .map(|a| state.ui_prefs.keymap.display_for(a));
     let metrics = UnicodeTextDisplayMetrics;
     let right_cat = format!("[{}]", entry.category);
     let right_w = metrics.display_width(&right_cat)
@@ -220,11 +220,15 @@ pub(super) fn visible_input_window(input: &str, cursor_bytes: usize, max_w: usiz
     (slice, cw)
 }
 
-pub(super) fn render_palette_modal(f: &mut Frame, area: Rect, state: &AppState) {
+pub(super) fn render_palette_modal(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &ThemePalette,
+) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let theme = &state.theme_palette;
     let entries = state.palette_entries();
     let arg_cands = state.palette_arg_candidates();
 
@@ -259,13 +263,17 @@ pub(super) fn render_palette_modal(f: &mut Frame, area: Rect, state: &AppState) 
     } else {
         theme.selection_bg
     };
+    let palette_state = state.modals.palette();
+    let palette_input = palette_state.map_or("", |p| p.input.buffer.as_str());
+    let palette_cursor = palette_state.map_or(0, |p| p.input.cursor);
+    let palette_match_idx = palette_state.map_or(0, |p| p.match_idx);
     let max_input_w = inner.width.saturating_sub(2) as usize;
-    let (visible_input, cursor_col) = if state.palette_input.is_empty() {
+    let (visible_input, cursor_col) = if palette_input.is_empty() {
         ("", 0)
     } else {
-        visible_input_window(&state.palette_input, state.palette_cursor, max_input_w.max(1))
+        visible_input_window(palette_input, palette_cursor, max_input_w.max(1))
     };
-    let input_line = if state.palette_input.is_empty() {
+    let input_line = if palette_input.is_empty() {
         let placeholder = truncate_single_line(
             "Type command or fuzzy filter...",
             inner.width.saturating_sub(3) as usize,
@@ -336,7 +344,7 @@ pub(super) fn render_palette_modal(f: &mut Frame, area: Rect, state: &AppState) 
             }
             let cand_h = list_area_h.saturating_sub(offset_y as usize);
             let (win_start, sel_idx) =
-                palette_window_bounds(cands.len(), state.palette_match_idx, cand_h);
+                palette_window_bounds(cands.len(), palette_match_idx, cand_h);
             let prefix_chars = arg_prefix.chars().count();
             for (row_i, (abs_i, cand)) in cands
                 .iter()
@@ -371,7 +379,7 @@ pub(super) fn render_palette_modal(f: &mut Frame, area: Rect, state: &AppState) 
             );
         } else {
             let (win_start, sel_idx) =
-                palette_window_bounds(entries.len(), state.palette_match_idx, list_area_h);
+                palette_window_bounds(entries.len(), palette_match_idx, list_area_h);
             for (row_i, (abs_i, entry)) in entries
                 .iter()
                 .enumerate()

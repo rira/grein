@@ -194,7 +194,7 @@ fn build_app_with_profiles_and_options() -> App {
             ],
         },
     );
-    app.thread_config_options.insert(
+    app.thread_store.thread_config_options.insert(
         "a1".to_string(),
         vec![
             AgentConfigOption {
@@ -320,13 +320,13 @@ fn unified_command_registry_covers_all_commands_and_aliases() {
 #[test]
 fn centered_palette_opens_from_write_and_preserves_zoom_and_focus_on_esc() {
     let mut app = build_app_with_profiles_and_options();
-    app.keymap.bind(BindableAction::CommandPalette, "ctrl+p").unwrap();
-    app.sidebar_hidden = true;
+    app.ui_prefs.keymap.bind(BindableAction::CommandPalette, "ctrl+p").unwrap();
+    app.ui_prefs.sidebar_hidden = true;
     app.set_focus(FocusedPane::Composer);
 
     assert!(app.handle_key_event(ctrl('p')));
-    assert!(app.palette_active);
-    assert!(app.sidebar_hidden, "palette must not unhide zoomed sidebar");
+    assert!(app.is_palette_active());
+    assert!(app.ui_prefs.sidebar_hidden, "palette must not unhide zoomed sidebar");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     let (screen, cursor) = render_screen(&mut app, 110, 28);
@@ -339,15 +339,15 @@ fn centered_palette_opens_from_write_and_preserves_zoom_and_focus_on_esc() {
     assert!(agy_screen.contains(":agy"), "{agy_screen}");
 
     assert!(app.handle_key_event(key(KeyCode::Esc)));
-    assert!(!app.palette_active);
-    assert!(app.sidebar_hidden, "Esc must preserve sidebar zoom");
+    assert!(!app.is_palette_active());
+    assert!(app.ui_prefs.sidebar_hidden, "Esc must preserve sidebar zoom");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 }
 
 #[test]
 fn palette_fuzzy_matching_live_keybindings_and_enter_execution() {
     let mut app = build_app_with_profiles_and_options();
-    app.keymap.bind(BindableAction::Help, "f5").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::Help, "f5").unwrap();
     app.set_focus(FocusedPane::Composer);
     app.open_command_palette("zo");
     let (zoom_screen, _) = render_screen(&mut app, 110, 28);
@@ -355,7 +355,7 @@ fn palette_fuzzy_matching_live_keybindings_and_enter_execution() {
     assert!(!zoom_screen.contains("Alt+Z"), "ToggleZoom Alt+Z default should be removed:\n{zoom_screen}");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
-    app.keymap.bind(BindableAction::ToggleZoom, "f6").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::ToggleZoom, "f6").unwrap();
     app.open_command_palette("zo");
     let (zoom_bound_screen, _) = render_screen(&mut app, 110, 28);
     assert!(zoom_bound_screen.contains("F6"), "expected live ToggleZoom keybind in palette:\n{zoom_bound_screen}");
@@ -374,26 +374,26 @@ fn palette_fuzzy_matching_live_keybindings_and_enter_execution() {
     let suggs = app.palette_suggestions();
     assert_eq!(suggs.first().map(|(c, _)| c.as_str()), Some("profile"));
     assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert!(!app.palette_active);
-    assert!(app.profile_picker.is_some());
+    assert!(!app.is_palette_active());
+    assert!(app.profile_picker().is_some());
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     // Args typed: Enter executes typed command directly
     app.open_command_palette("keymap macos");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert_eq!(app.keymap.preset, KeymapPreset::MacOs);
+    assert_eq!(app.ui_prefs.keymap.preset, KeymapPreset::MacOs);
 }
 
 #[test]
 fn palette_enter_passes_from_palette_based_on_focused_pane() {
     let mut app = build_app_with_profiles_and_options();
     let ro_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "a-ro-a"))
         .unwrap();
-    app.tree.select_index(ro_idx);
+    app.thread_store.tree.select_index(ro_idx);
 
     // From WRITE (Composer): renames active_thread_id ("a1"), NOT selected tree node ("a-ro-a")
     app.pending_actions.clear();
@@ -430,9 +430,9 @@ fn palette_tab_completes_commands_and_multi_level_arguments() {
         app.open_command_palette(initial);
         assert!(app.handle_key_event(key(KeyCode::Tab)));
         assert_eq!(
-            app.palette_input, expected,
+            app.modals.palette().unwrap().input.buffer, expected,
             "Tab on '{initial}' should produce '{expected}', got '{}'",
-            app.palette_input
+            app.modals.palette().unwrap().input.buffer
         );
         app.handle_key_event(key(KeyCode::Esc));
     };
@@ -465,7 +465,7 @@ fn palette_tab_completes_commands_and_multi_level_arguments() {
 #[test]
 fn composer_colon_command_argument_autocomplete() {
     let mut app = build_app_with_profiles_and_options();
-    app.autocomplete_workspace_files = vec!["default_config.rs".to_string(), "nordic.txt".to_string()];
+    app.composer.autocomplete_workspace_files = vec!["default_config.rs".to_string(), "nordic.txt".to_string()];
     app.set_focus(FocusedPane::Composer);
 
     // /:profile d + Tab -> /:profile default, then " d" + Tab -> /:profile default default
@@ -473,49 +473,49 @@ fn composer_colon_command_argument_autocomplete() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
     assert_eq!(
-        app.composer_completion
+        app.composer.composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
         Some("default")
     );
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.input_buffer, "/:profile default");
+    assert_eq!(app.composer.input_buffer, "/:profile default");
 
     for ch in " d".chars() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
     assert_eq!(
-        app.composer_completion
+        app.composer.composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
         Some("default")
     );
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.input_buffer, "/:profile default default");
+    assert_eq!(app.composer.input_buffer, "/:profile default default");
 
     // /:theme n matches only "nord", never workspace "nordic.txt"
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     for ch in "/:theme n".chars() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
     let theme_matches: Vec<&str> = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.as_str()).collect())
         .unwrap_or_default();
     assert_eq!(theme_matches, vec!["nord"]);
 
     // /:new --profile p -> prod-ro
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     for ch in "/:new --profile p".chars() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
     assert_eq!(
-        app.composer_completion
+        app.composer.composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
@@ -523,12 +523,12 @@ fn composer_colon_command_argument_autocomplete() {
     );
 
     // /:wt stays suppressed
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     for ch in "/:wt f".chars() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
-    assert!(app.composer_completion.is_none());
+    assert!(app.composer.composer_completion.is_none());
 }
 
 #[test]
@@ -550,9 +550,9 @@ fn profile_command_and_picker_switch_vs_new_and_no_d_hotkey() {
 
     // :profile switch prod-rw triggers prompt_on_enter confirmation modal, confirming y switches to a-rw-a
     app.execute_sidebar_command("profile switch prod-rw");
-    assert!(app.pending_profile_enter.is_some());
+    assert!(app.modals.profile_enter().is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('y'))));
-    assert!(app.pending_profile_enter.is_none());
+    assert!(app.modals.profile_enter().is_none());
     assert_eq!(app.active_thread_id(), "a-rw-a");
 
     // :profile new prod-ro explicitly creates a new root even though root-ro-a exists
@@ -570,7 +570,7 @@ fn profile_command_and_picker_switch_vs_new_and_no_d_hotkey() {
     // ProfilePickerModal: shows "· open" and updated footer; 'd' is removed; Enter switches; 'n' creates new
     app.set_focus(FocusedPane::Tree);
     app.execute_sidebar_command("profile");
-    assert!(app.profile_picker.is_some());
+    assert!(app.profile_picker().is_some());
     let (modal_screen, _) = render_screen(&mut app, 110, 28);
     assert!(modal_screen.contains("· open"), "{modal_screen}");
     assert!(
@@ -580,13 +580,13 @@ fn profile_command_and_picker_switch_vs_new_and_no_d_hotkey() {
 
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('d'))));
-    assert_eq!(app.default_profile, "default");
+    assert_eq!(app.ui_prefs.default_profile, "default");
     assert!(app.pending_actions.is_empty());
 
     // Select prod-ro (Up from prod-rw) and press 'n' -> CreateRootWithProfile
     assert!(app.handle_key_event(key(KeyCode::Up)));
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
-    assert!(app.profile_picker.is_none());
+    assert!(app.profile_picker().is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateRootWithProfile {
@@ -603,5 +603,5 @@ fn palette_paste_works_from_write_and_manage() {
     app.set_focus(FocusedPane::Composer);
     app.open_command_palette("th");
     assert!(app.handle_paste_event("em\ne\r\n"));
-    assert_eq!(app.palette_input, "theme");
+    assert_eq!(app.modals.palette().unwrap().input.buffer, "theme");
 }

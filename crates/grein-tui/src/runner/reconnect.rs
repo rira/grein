@@ -11,13 +11,13 @@ use super::tree_order::rebuild_tree_nodes;
 
 pub fn handle_daemon_disconnected(app: &mut App, reason: String) {
     app.daemon_disconnected = Some(reason);
-    app.status_notice = Some("Background server disconnected — reconnecting...".to_string());
+    app.interaction.status_notice = Some("Background server disconnected — reconnecting...".to_string());
 }
 
 pub fn handle_daemon_reconnected(app: &mut App) {
     app.daemon_disconnected = None;
     app.pending_actions.push_back(AppAction::HydrateSession);
-    app.status_notice = Some("Reconnected to background server".to_string());
+    app.interaction.status_notice = Some("Reconnected to background server".to_string());
 }
 
 pub(super) fn dispatch_hydrate_session(
@@ -135,13 +135,13 @@ pub(super) fn apply_autocomplete_context_loaded(
     prompts: Vec<String>,
     files: Vec<String>,
 ) {
-    if cwd != app.effective_thread_cwd(&app.active_thread_id) {
+    if cwd != app.effective_thread_cwd(&app.thread_store.active_thread_id) {
         return;
     }
-    app.last_autocomplete_cwd = cwd;
-    app.composer_history.seed_from_recent(&prompts);
-    app.autocomplete_recent_prompts = prompts;
-    app.autocomplete_workspace_files = files;
+    app.composer.last_autocomplete_cwd = cwd;
+    app.composer.composer_history.seed_from_recent(&prompts);
+    app.composer.autocomplete_recent_prompts = prompts;
+    app.composer.autocomplete_workspace_files = files;
     app.sync_composer_completion();
 }
 
@@ -150,81 +150,81 @@ pub(super) fn apply_reconnected_session(
     session: &HydratedSession,
     meta: Vec<ThreadMeta>,
 ) {
-    let prev_active_id = app.active_thread_id.clone();
-    let prev_input = app.input_buffer.clone();
-    let prev_cursor = app.cursor_position;
-    let prev_focused_pane = app.focused_pane;
-    let prev_focus = app.focus;
-    let prev_active_focus = app.active_focus;
-    let prev_sidebar_view = app.sidebar_view;
-    let prev_collapsed_threads = app.collapsed_threads.clone();
-    let prev_last_visited_child = app.last_visited_child.clone();
-    let prev_pending_attachments = app.pending_attachments.clone();
-    let prev_thread_pending_attachments = app.thread_pending_attachments.clone();
+    let prev_active_id = app.thread_store.active_thread_id.clone();
+    let prev_input = app.composer.input_buffer.clone();
+    let prev_cursor = app.composer.cursor_position;
+    let prev_focused_pane = app.interaction.focused_pane;
+    let prev_focus = app.interaction.focused_pane;
+    let prev_active_focus = app.interaction.focused_pane;
+    let prev_sidebar_view = app.worktree_panel.sidebar_view;
+    let prev_collapsed_threads = app.thread_store.collapsed_threads.clone();
+    let prev_last_visited_child = app.thread_store.last_visited_child.clone();
+    let prev_pending_attachments = app.composer.pending_attachments.clone();
+    let prev_thread_pending_attachments = app.thread_store.thread_pending_attachments.clone();
 
     apply_hydrated_session(app, session);
     if !meta.is_empty() {
         apply_engine_event(app, TuiEngineEvent::ThreadMetadataUpdated { meta });
     }
 
-    app.sidebar_view = prev_sidebar_view;
-    app.collapsed_threads = prev_collapsed_threads
+    app.worktree_panel.sidebar_view = prev_sidebar_view;
+    app.thread_store.collapsed_threads = prev_collapsed_threads
         .into_iter()
-        .filter(|id| app.threads.iter().any(|t| &t.id == id))
+        .filter(|id| app.thread_store.threads.iter().any(|t| &t.id == id))
         .collect();
-    app.last_visited_child = prev_last_visited_child
+    app.thread_store.last_visited_child = prev_last_visited_child
         .into_iter()
         .filter(|(k, v)| {
-            app.threads.iter().any(|t| &t.id == k) && app.threads.iter().any(|t| &t.id == v)
+            app.thread_store.threads.iter().any(|t| &t.id == k) && app.thread_store.threads.iter().any(|t| &t.id == v)
         })
         .collect();
-    app.thread_pending_attachments = prev_thread_pending_attachments
+    app.thread_store.thread_pending_attachments = prev_thread_pending_attachments
         .into_iter()
-        .filter(|(id, _)| app.threads.iter().any(|t| &t.id == id))
+        .filter(|(id, _)| app.thread_store.threads.iter().any(|t| &t.id == id))
         .collect();
 
-    if !prev_active_id.is_empty() && app.threads.iter().any(|t| t.id == prev_active_id) {
-        if prev_active_id == app.active_thread_id {
-            app.input_buffer = prev_input;
-            app.cursor_position = prev_cursor.min(app.input_buffer.len());
-            app.pending_attachments = prev_pending_attachments;
+    if !prev_active_id.is_empty() && app.thread_store.threads.iter().any(|t| t.id == prev_active_id) {
+        if prev_active_id == app.thread_store.active_thread_id {
+            app.composer.input_buffer = prev_input;
+            app.composer.cursor_position = prev_cursor.min(app.composer.input_buffer.len());
+            app.composer.pending_attachments = prev_pending_attachments;
         } else {
-            let hydrated_active = app.active_thread_id.clone();
-            app.input_buffer = app
-                .thread_drafts
+            let hydrated_active = app.thread_store.active_thread_id.clone();
+            app.composer.input_buffer = app
+                .thread_store.thread_drafts
                 .get(&hydrated_active)
                 .cloned()
                 .unwrap_or_default();
-            app.pending_attachments = app
-                .thread_pending_attachments
+            app.composer.pending_attachments = app
+                .thread_store.thread_pending_attachments
                 .remove(&hydrated_active)
                 .unwrap_or_default();
-            app.thread_drafts.insert(prev_active_id.clone(), prev_input);
+            app.thread_store.thread_drafts.insert(prev_active_id.clone(), prev_input);
             if prev_pending_attachments.is_empty() {
-                app.thread_pending_attachments.remove(&prev_active_id);
+                app.thread_store.thread_pending_attachments.remove(&prev_active_id);
             } else {
-                app.thread_pending_attachments
+                app.thread_store.thread_pending_attachments
                     .insert(prev_active_id.clone(), prev_pending_attachments);
             }
             app.switch_thread(&prev_active_id);
-            app.cursor_position = prev_cursor.min(app.input_buffer.len());
+            app.composer.cursor_position = prev_cursor.min(app.composer.input_buffer.len());
         }
-        app.focused_pane = prev_focused_pane;
-        app.focus = prev_focus;
-        app.active_focus = prev_active_focus;
+        app.interaction.focused_pane = prev_focused_pane;
+        app.interaction.focused_pane = prev_focus;
+        app.interaction.focused_pane = prev_active_focus;
         app.sync_focus_for_active_thread();
         rebuild_tree_nodes(app);
         app.select_active_thread_in_tree();
     } else {
-        let hydrated_active = app.active_thread_id.clone();
-        app.input_buffer = app
-            .thread_drafts
+        let hydrated_active = app.thread_store.active_thread_id.clone();
+        app.composer.input_buffer = app
+            .thread_store.thread_drafts
             .get(&hydrated_active)
             .cloned()
             .unwrap_or_default();
-        app.cursor_position = app.input_buffer.len();
-        app.pending_attachments = app
-            .thread_pending_attachments
+        app.composer.cursor_position = app.composer.input_buffer.len();
+        app.composer.pending_attachments = app
+            .thread_store.thread_pending_attachments
             .remove(&hydrated_active)
             .unwrap_or_default();
         rebuild_tree_nodes(app);
@@ -232,12 +232,12 @@ pub(super) fn apply_reconnected_session(
     }
 
     if app.daemon_disconnected.is_none() {
-        app.status_notice = Some("Reconnected to background server".to_string());
+        app.interaction.status_notice = Some("Reconnected to background server".to_string());
     }
-    let active = app.active_thread_id.clone();
+    let active = app.thread_store.active_thread_id.clone();
     app.maybe_request_pty_snapshot(&active);
     let terminal_ids: Vec<String> = app
-        .threads
+        .thread_store.threads
         .iter()
         .filter(|t| app.is_terminal_thread(&t.id))
         .map(|t| t.id.clone())
@@ -246,7 +246,7 @@ pub(super) fn apply_reconnected_session(
         app.maybe_request_pty_snapshot(&tid);
     }
     let cwd = app.effective_thread_cwd(&active);
-    app.last_autocomplete_cwd = cwd.clone();
+    app.composer.last_autocomplete_cwd = cwd.clone();
     let already_queued = app.pending_actions.iter().any(|a| {
         matches!(a, AppAction::FetchAutocompleteContext { cwd: q } if q == &cwd)
     });
@@ -336,14 +336,14 @@ mod tests {
         handle_daemon_disconnected(&mut app, "broken pipe".to_string());
         assert_eq!(app.daemon_disconnected.as_deref(), Some("broken pipe"));
         assert_eq!(
-            app.status_notice.as_deref(),
+            app.interaction.status_notice.as_deref(),
             Some("Background server disconnected — reconnecting...")
         );
 
         handle_daemon_reconnected(&mut app);
         assert_eq!(app.daemon_disconnected, None);
         assert_eq!(
-            app.status_notice.as_deref(),
+            app.interaction.status_notice.as_deref(),
             Some("Reconnected to background server")
         );
         assert_eq!(app.pending_actions.pop_front(), Some(AppAction::HydrateSession));
@@ -352,22 +352,32 @@ mod tests {
     #[test]
     fn reconnect_preserves_active_thread_draft_attachments_focus_and_sidebar_view() {
         let mut app = App {
-            active_thread_id: "thread-b".to_string(),
-            input_buffer: "draft on B".to_string(),
-            cursor_position: 5,
-            focused_pane: FocusedPane::Transcript,
-            focus: FocusedPane::Transcript,
-            active_focus: FocusedPane::Transcript,
-            sidebar_view: SidebarView::Worktrees,
-            pending_attachments: vec![img("b.png")],
+            thread_store: crate::app::ThreadStore {
+                active_thread_id: "thread-b".to_string(),
+                ..Default::default()
+            },
+            composer: crate::app::ComposerState {
+                input_buffer: "draft on B".to_string(),
+                cursor_position: 5,
+                pending_attachments: vec![img("b.png")],
+                ..Default::default()
+            },
+            interaction: crate::app::InteractionState {
+                focused_pane: FocusedPane::Transcript,
+                ..Default::default()
+            },
+            worktree_panel: crate::app::WorktreePanelState {
+                sidebar_view: SidebarView::Worktrees,
+                ..Default::default()
+            },
             ..Default::default()
         };
-        app.collapsed_threads.insert("thread-c".to_string());
-        app.last_visited_child
+        app.thread_store.collapsed_threads.insert("thread-c".to_string());
+        app.thread_store.last_visited_child
             .insert("thread-a".to_string(), "thread-b".to_string());
-        app.thread_pending_attachments
+        app.thread_store.thread_pending_attachments
             .insert("thread-a".to_string(), vec![img("a.png")]);
-        app.thread_drafts
+        app.thread_store.thread_drafts
             .insert("thread-a".to_string(), "draft on A".to_string());
 
         let session = HydratedSession {
@@ -448,25 +458,25 @@ mod tests {
 
         apply_reconnected_session(&mut app, &session, meta);
 
-        assert_eq!(app.active_thread_id, "thread-b");
-        assert!(app.active_transcript_md.contains("msg on B"));
-        assert!(!app.active_transcript_md.contains("msg on A"));
-        assert_eq!(app.input_buffer, "draft on B");
-        assert_eq!(app.cursor_position, 5);
-        assert_eq!(app.pending_attachments, vec![img("b.png")]);
+        assert_eq!(app.thread_store.active_thread_id, "thread-b");
+        assert!(app.thread_store.active_transcript_md.contains("msg on B"));
+        assert!(!app.thread_store.active_transcript_md.contains("msg on A"));
+        assert_eq!(app.composer.input_buffer, "draft on B");
+        assert_eq!(app.composer.cursor_position, 5);
+        assert_eq!(app.composer.pending_attachments, vec![img("b.png")]);
         assert_eq!(
-            app.thread_pending_attachments.get("thread-a"),
+            app.thread_store.thread_pending_attachments.get("thread-a"),
             Some(&vec![img("a.png")])
         );
         assert_eq!(
-            app.thread_drafts.get("thread-a").map(String::as_str),
+            app.thread_store.thread_drafts.get("thread-a").map(String::as_str),
             Some("draft on A")
         );
-        assert_eq!(app.focused_pane, FocusedPane::Transcript);
-        assert_eq!(app.sidebar_view, SidebarView::Worktrees);
-        assert!(app.collapsed_threads.contains("thread-c"));
+        assert_eq!(app.interaction.focused_pane, FocusedPane::Transcript);
+        assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
+        assert!(app.thread_store.collapsed_threads.contains("thread-c"));
         assert_eq!(
-            app.last_visited_child.get("thread-a").map(String::as_str),
+            app.thread_store.last_visited_child.get("thread-a").map(String::as_str),
             Some("thread-b")
         );
         assert!(app
@@ -486,12 +496,18 @@ mod tests {
     #[test]
     fn reconnect_clears_stale_draft_when_prev_active_thread_no_longer_exists() {
         let mut app = App {
-            active_thread_id: "deleted-thread".to_string(),
-            input_buffer: "stale draft".to_string(),
-            pending_attachments: vec![img("stale.png")],
+            thread_store: crate::app::ThreadStore {
+                active_thread_id: "deleted-thread".to_string(),
+                ..Default::default()
+            },
+            composer: crate::app::ComposerState {
+                input_buffer: "stale draft".to_string(),
+                pending_attachments: vec![img("stale.png")],
+                ..Default::default()
+            },
             ..Default::default()
         };
-        app.thread_drafts
+        app.thread_store.thread_drafts
             .insert("thread-a".to_string(), "draft on A".to_string());
 
         let session = HydratedSession {
@@ -507,19 +523,25 @@ mod tests {
 
         apply_reconnected_session(&mut app, &session, Vec::new());
 
-        assert_eq!(app.active_thread_id, "thread-a");
-        assert_eq!(app.input_buffer, "draft on A");
-        assert!(app.pending_attachments.is_empty());
+        assert_eq!(app.thread_store.active_thread_id, "thread-a");
+        assert_eq!(app.composer.input_buffer, "draft on A");
+        assert!(app.composer.pending_attachments.is_empty());
     }
 
     #[test]
     fn autocomplete_context_loaded_discards_stale_cwd_responses() {
         let mut app = App {
-            active_thread_id: "thread-b".to_string(),
-            autocomplete_workspace_files: vec!["b.rs".to_string()],
+            thread_store: crate::app::ThreadStore {
+                active_thread_id: "thread-b".to_string(),
+                ..Default::default()
+            },
+            composer: crate::app::ComposerState {
+                autocomplete_workspace_files: vec!["b.rs".to_string()],
+                ..Default::default()
+            },
             ..Default::default()
         };
-        app.thread_meta.insert(
+        app.thread_store.thread_meta.insert(
             "thread-b".to_string(),
             ThreadMeta {
                 thread_id: "thread-b".to_string(),
@@ -535,7 +557,7 @@ mod tests {
             vec!["old prompt".to_string()],
             vec!["a.rs".to_string()],
         );
-        assert_eq!(app.autocomplete_workspace_files, vec!["b.rs"]);
+        assert_eq!(app.composer.autocomplete_workspace_files, vec!["b.rs"]);
 
         apply_autocomplete_context_loaded(
             &mut app,
@@ -543,9 +565,9 @@ mod tests {
             vec!["new prompt".to_string()],
             vec!["b2.rs".to_string()],
         );
-        assert_eq!(app.autocomplete_workspace_files, vec!["b2.rs"]);
-        assert_eq!(app.autocomplete_recent_prompts, vec!["new prompt"]);
-        assert_eq!(app.last_autocomplete_cwd.as_deref(), Some("/repo-b"));
+        assert_eq!(app.composer.autocomplete_workspace_files, vec!["b2.rs"]);
+        assert_eq!(app.composer.autocomplete_recent_prompts, vec!["new prompt"]);
+        assert_eq!(app.composer.last_autocomplete_cwd.as_deref(), Some("/repo-b"));
     }
 
     struct ForkMockEngine;

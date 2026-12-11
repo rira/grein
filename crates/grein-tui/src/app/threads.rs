@@ -66,7 +66,7 @@ fn format_worktree_id(slug: &str) -> String {
     }
 }
 
-fn extract_worktree_cwd_parts(trimmed: &str) -> Option<(String, &str)> {
+pub(super) fn extract_worktree_cwd_parts(trimmed: &str) -> Option<(String, &str)> {
     if let Some((slug, sub)) = grein_core::paths::extract_worktree_slug_and_subpath(trimmed) {
         return Some((format_worktree_id(&slug), sub));
     }
@@ -249,34 +249,34 @@ pub fn shorten_terminal_cwd(cwd: &str) -> String {
 
 impl App {
     pub fn active_thread_id(&self) -> &str {
-        &self.active_thread_id
+        &self.thread_store.active_thread_id
     }
 
     pub fn is_terminal_thread(&self, thread_id: &str) -> bool {
-        self.thread_meta
+        self.thread_store.thread_meta
             .get(thread_id)
             .is_some_and(|m| m.kind == grein_core::ThreadKind::Terminal)
     }
 
     pub fn active_is_terminal(&self) -> bool {
-        self.is_terminal_thread(&self.active_thread_id)
+        self.is_terminal_thread(&self.thread_store.active_thread_id)
     }
 
     pub fn is_group_thread(&self, thread_id: &str) -> bool {
-        self.thread_meta
+        self.thread_store.thread_meta
             .get(thread_id)
             .is_some_and(|m| m.kind == grein_core::ThreadKind::Group)
     }
 
     pub fn active_is_group(&self) -> bool {
-        self.is_group_thread(&self.active_thread_id)
+        self.is_group_thread(&self.thread_store.active_thread_id)
     }
 
     pub fn terminal_exit_code(&self, thread_id: &str) -> Option<Option<i32>> {
-        if let Some(&code) = self.pty_exit_codes.get(thread_id) {
+        if let Some(&code) = self.thread_store.pty_exit_codes.get(thread_id) {
             Some(code)
         } else {
-            self.pty_screens
+            self.thread_store.pty_screens
                 .get(thread_id)
                 .filter(|s| s.exited)
                 .map(|s| s.exit_code)
@@ -292,10 +292,10 @@ impl App {
             return Some(target_id.to_string());
         }
         let mut candidates: Vec<&str> = self
-            .threads
+            .thread_store.threads
             .iter()
             .filter_map(|t| {
-                let meta = self.thread_meta.get(&t.id)?;
+                let meta = self.thread_store.thread_meta.get(&t.id)?;
                 (meta.kind == grein_core::ThreadKind::Terminal
                     && meta.parent_thread_id.as_deref() == Some(target_id))
                 .then_some(t.id.as_str())
@@ -303,7 +303,7 @@ impl App {
             .collect();
         if candidates.is_empty() {
             let mut meta_ids: Vec<&str> = self
-                .thread_meta
+                .thread_store.thread_meta
                 .values()
                 .filter(|m| {
                     m.kind == grein_core::ThreadKind::Terminal
@@ -324,18 +324,18 @@ impl App {
     }
 
     pub fn current_terminal_dims_or_default(&self) -> (u16, u16) {
-        if self.terminal_pane_size.0 >= 1 && self.terminal_pane_size.1 >= 1 {
-            return self.terminal_pane_size;
+        if self.interaction.terminal_pane_size.0 >= 1 && self.interaction.terminal_pane_size.1 >= 1 {
+            return self.interaction.terminal_pane_size;
         }
-        if let Some(area) = self.last_frame_area {
+        if let Some(area) = self.interaction.last_frame_area {
             let sub_count = self
-                .thread_subagents
-                .get(&self.active_thread_id)
+                .thread_store.thread_subagents
+                .get(&self.thread_store.active_thread_id)
                 .map_or(0, Vec::len);
             let strip_h = crate::layout::subagent_strip_height(sub_count);
             let layout = crate::render::compute_app_layout(self, area, strip_h, true);
             let term = layout.transcript_area;
-            let cols = if self.sidebar_hidden {
+            let cols = if self.ui_prefs.sidebar_hidden {
                 term.width
             } else {
                 term.width.saturating_sub(2)
@@ -349,7 +349,7 @@ impl App {
     }
 
     pub(crate) fn maybe_request_pty_snapshot(&mut self, thread_id: &str) {
-        if !self.is_terminal_thread(thread_id) || self.pty_screens.contains_key(thread_id) {
+        if !self.is_terminal_thread(thread_id) || self.thread_store.pty_screens.contains_key(thread_id) {
             return;
         }
         let already_queued = self.pending_actions.iter().any(|a| {
@@ -358,7 +358,7 @@ impl App {
         if already_queued {
             return;
         }
-        let (rows, cols) = crate::runner::split_pty::pty_dims_for_thread(self, thread_id);
+        let (rows, cols) = super::pty_resize::pty_dims_for_thread(self, thread_id);
         self.pending_actions.push_back(AppAction::PtySnapshot {
             thread_id: thread_id.to_string(),
             rows,
@@ -368,32 +368,32 @@ impl App {
 
     pub(crate) fn maybe_queue_terminal_resize(&mut self) {
         if self.split.is_split() {
-            crate::runner::split_pty::queue_split_terminal_resizes(self);
+            super::pty_resize::queue_split_terminal_resizes(self);
             return;
         }
         if !self.active_is_terminal() {
             return;
         }
-        let Some(area) = self.last_frame_area else {
+        let Some(area) = self.interaction.last_frame_area else {
             return;
         };
         let sub_count = self
-            .thread_subagents
-            .get(&self.active_thread_id)
+            .thread_store.thread_subagents
+            .get(&self.thread_store.active_thread_id)
             .map_or(0, Vec::len);
         let strip_h = crate::layout::subagent_strip_height(sub_count);
         let layout = crate::render::compute_app_layout(self, area, strip_h, true);
         let term = layout.transcript_area;
-        let cols = if self.sidebar_hidden {
+        let cols = if self.ui_prefs.sidebar_hidden {
             term.width
         } else {
             term.width.saturating_sub(2)
         };
         let rows = term.height.saturating_sub(2);
         if rows >= 1 && cols >= 1 {
-            self.terminal_pane_size = (rows, cols);
-            let active_id = self.active_thread_id.clone();
-            crate::runner::split_pty::queue_pty_resize_if_changed(self, &active_id, rows, cols);
+            self.interaction.terminal_pane_size = (rows, cols);
+            let active_id = self.thread_store.active_thread_id.clone();
+            super::pty_resize::queue_pty_resize_if_changed(self, &active_id, rows, cols);
         }
     }
 
@@ -403,7 +403,7 @@ impl App {
         cwd: Option<String>,
     ) {
         let (rows, cols) = self.current_terminal_dims_or_default();
-        self.status_notice = None;
+        self.interaction.status_notice = None;
         self.pending_actions.push_back(AppAction::CreateTerminal {
             parent_thread_id,
             title: None,
@@ -414,62 +414,62 @@ impl App {
     }
 
     pub fn switch_thread(&mut self, thread_id: impl Into<String>) {
-        let prev_thread_id = self.active_thread_id.clone();
+        let prev_thread_id = self.thread_store.active_thread_id.clone();
         let target_thread = thread_id.into();
-        let prev_is_agent = !self.is_terminal_thread(&self.active_thread_id)
-            && !self.is_group_thread(&self.active_thread_id);
+        let prev_is_agent = !self.is_terminal_thread(&self.thread_store.active_thread_id)
+            && !self.is_group_thread(&self.thread_store.active_thread_id);
         let prev_cwd = if prev_is_agent {
-            let c = self.effective_thread_cwd(&self.active_thread_id);
-            self.last_autocomplete_cwd = c.clone();
+            let c = self.effective_thread_cwd(&self.thread_store.active_thread_id);
+            self.composer.last_autocomplete_cwd = c.clone();
             c
         } else {
-            self.last_autocomplete_cwd.clone()
+            self.composer.last_autocomplete_cwd.clone()
         };
-        self.rename_prompt = None;
-        self.composer_history.reset_navigation();
-        self.composer_desired_col = None;
-        self.pending_g_prefix = false;
+        self.interaction.rename_prompt = None;
+        self.composer.composer_history.reset_navigation();
+        self.composer.composer_desired_col = None;
+        self.interaction.pending_g_prefix = false;
         self.clear_pane_selection();
-        if target_thread != self.active_thread_id {
-            self.transcript_search.clear();
+        if target_thread != self.thread_store.active_thread_id {
+            self.interaction.transcript_search.clear();
         }
-        self.thread_drafts
-            .insert(self.active_thread_id.clone(), self.input_buffer.clone());
-        let current_attachments = std::mem::take(&mut self.pending_attachments);
+        self.thread_store.thread_drafts
+            .insert(self.thread_store.active_thread_id.clone(), self.composer.input_buffer.clone());
+        let current_attachments = std::mem::take(&mut self.composer.pending_attachments);
         if current_attachments.is_empty() {
-            self.thread_pending_attachments
-                .remove(&self.active_thread_id);
+            self.thread_store.thread_pending_attachments
+                .remove(&self.thread_store.active_thread_id);
         } else {
-            self.thread_pending_attachments
-                .insert(self.active_thread_id.clone(), current_attachments);
+            self.thread_store.thread_pending_attachments
+                .insert(self.thread_store.active_thread_id.clone(), current_attachments);
         }
-        self.thread_transcripts.insert(
-            self.active_thread_id.clone(),
-            self.active_transcript_md.clone(),
+        self.thread_store.thread_transcripts.insert(
+            self.thread_store.active_thread_id.clone(),
+            self.thread_store.active_transcript_md.clone(),
         );
-        self.active_thread_id = target_thread;
-        let next_thread_id = self.active_thread_id.clone();
+        self.thread_store.active_thread_id = target_thread;
+        let next_thread_id = self.thread_store.active_thread_id.clone();
         self.record_last_visited_child_for_switch(&prev_thread_id, &next_thread_id);
         let restored = self
-            .thread_drafts
-            .get(&self.active_thread_id)
+            .thread_store.thread_drafts
+            .get(&self.thread_store.active_thread_id)
             .cloned()
             .unwrap_or_default();
-        self.input_buffer = restored;
-        self.cursor_position = self.input_buffer.len();
-        self.pending_attachments = self
-            .thread_pending_attachments
-            .remove(&self.active_thread_id)
+        self.composer.input_buffer = restored;
+        self.composer.cursor_position = self.composer.input_buffer.len();
+        self.composer.pending_attachments = self
+            .thread_store.thread_pending_attachments
+            .remove(&self.thread_store.active_thread_id)
             .unwrap_or_default();
-        self.active_transcript_md = self
-            .thread_transcripts
-            .get(&self.active_thread_id)
+        self.thread_store.active_transcript_md = self
+            .thread_store.thread_transcripts
+            .get(&self.thread_store.active_thread_id)
             .cloned()
             .unwrap_or_default();
-        self.thread_viewports
-            .entry(self.active_thread_id.clone())
+        self.thread_store.thread_viewports
+            .entry(self.thread_store.active_thread_id.clone())
             .or_default();
-        let active_id = self.active_thread_id.clone();
+        let active_id = self.thread_store.active_thread_id.clone();
         self.split.sync_active_selection(active_id.clone());
         self.clear_unread_badge(&active_id);
         self.clear_copy_flash();
@@ -478,7 +478,7 @@ impl App {
         if active_is_agent {
             let new_cwd = self.effective_thread_cwd(&active_id);
             if new_cwd != prev_cwd {
-                self.last_autocomplete_cwd = new_cwd.clone();
+                self.composer.last_autocomplete_cwd = new_cwd.clone();
                 self.pending_actions
                     .push_back(AppAction::FetchAutocompleteContext { cwd: new_cwd });
             }
@@ -487,9 +487,9 @@ impl App {
         self.sync_anchors();
         self.select_active_thread_in_tree();
         self.sync_focus_for_active_thread();
-        self.composer_completion_dismissed = false;
-        self.slash_popup_dismissed = false;
-        self.slash_popup_idx = 0;
+        self.composer.composer_completion_dismissed = false;
+        self.composer.slash_popup_dismissed = false;
+        self.composer.slash_popup_idx = 0;
         self.sync_worktree_autocomplete(true);
         self.sync_composer_completion();
         self.maybe_request_pty_snapshot(&active_id);
@@ -497,20 +497,20 @@ impl App {
     }
 
     pub fn select_active_thread_in_tree(&mut self) {
-        if let Some(idx) = self.tree.nodes.iter().position(|n| {
-            matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == self.active_thread_id)
+        if let Some(idx) = self.thread_store.tree.nodes.iter().position(|n| {
+            matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == self.thread_store.active_thread_id)
         }) {
-            self.tree.select_index(idx);
+            self.thread_store.tree.select_index(idx);
         }
     }
 
     /// Queues thread deletion or records a status notice when only a single context remains.
     pub fn request_delete_thread(&mut self, thread_id: impl Into<String>) {
-        if self.threads.len() <= 1 {
-            self.status_notice = Some("Cannot delete the only context".to_string());
+        if self.thread_store.threads.len() <= 1 {
+            self.interaction.status_notice = Some("Cannot delete the only context".to_string());
             return;
         }
-        self.status_notice = None;
+        self.interaction.status_notice = None;
         self.pending_actions
             .push_back(AppAction::DeleteThread(thread_id.into()));
     }
@@ -521,20 +521,20 @@ impl App {
         summary: Option<String>,
     ) {
         if self.is_group_thread(&source_thread_id) {
-            self.status_notice = Some("Cannot join a group folder".to_string());
+            self.interaction.status_notice = Some("Cannot join a group folder".to_string());
             return;
         }
         let target_thread_id = self.resolve_merge_target(&source_thread_id);
         if target_thread_id.is_empty() {
-            self.status_notice = Some("Cannot join a root context (no parent branch)".to_string());
+            self.interaction.status_notice = Some("Cannot join a root context (no parent branch)".to_string());
             return;
         }
         if self.is_group_thread(&target_thread_id) {
-            self.status_notice =
+            self.interaction.status_notice =
                 Some("Cannot join into a group folder (parent is a group)".to_string());
             return;
         }
-        self.status_notice = None;
+        self.interaction.status_notice = None;
         self.pending_actions.push_back(AppAction::MergeBranch {
             source_thread_id,
             target_thread_id,
@@ -543,7 +543,7 @@ impl App {
     }
 
     fn thread_title_or_empty(&self, thread_id: &str) -> String {
-        self.threads
+        self.thread_store.threads
             .iter()
             .find(|t| t.id == thread_id)
             .map(|t| t.title.clone())
@@ -552,18 +552,18 @@ impl App {
 
     pub(super) fn selected_tree_thread_info(&self) -> (String, String) {
         let selected_id = self
-            .tree
+            .thread_store.tree
             .selected_index()
-            .and_then(|idx| self.tree.nodes.get(idx))
+            .and_then(|idx| self.thread_store.tree.nodes.get(idx))
             .map(|node| match node {
                 crate::ui::tree::TreeNode::Thread(t) => t.id.clone(),
                 crate::ui::tree::TreeNode::Anchor(a) => a.thread_id.clone(),
             })
-            .unwrap_or_else(|| self.active_thread_id.clone());
+            .unwrap_or_else(|| self.thread_store.active_thread_id.clone());
         let title = self
-            .tree
+            .thread_store.tree
             .selected_index()
-            .and_then(|idx| self.tree.nodes.get(idx))
+            .and_then(|idx| self.thread_store.tree.nodes.get(idx))
             .and_then(|node| match node {
                 crate::ui::tree::TreeNode::Thread(t) => Some(t.title.clone()),
                 crate::ui::tree::TreeNode::Anchor(_) => None,
@@ -573,7 +573,7 @@ impl App {
     }
 
     pub(crate) fn resolve_merge_target(&self, source_thread_id: &str) -> String {
-        self.thread_meta
+        self.thread_store.thread_meta
             .get(source_thread_id)
             .and_then(|m| m.parent_thread_id.as_deref())
             .unwrap_or("")
@@ -582,23 +582,23 @@ impl App {
 
     pub fn active_thread_is_busy(&self) -> bool {
         matches!(
-            self.thread_statuses
-                .get(&self.active_thread_id)
+            self.thread_store.thread_statuses
+                .get(&self.thread_store.active_thread_id)
                 .map(String::as_str),
             Some("streaming" | "executing" | "thinking")
         )
     }
 
     pub fn selected_or_active_thread_id(&self) -> String {
-        if self.focused_pane == super::types::FocusedPane::Tree
-            && self.sidebar_view == super::types::SidebarView::Grein
+        if self.interaction.focused_pane == super::types::FocusedPane::Tree
+            && self.worktree_panel.sidebar_view == super::types::SidebarView::Grein
         {
             let sel = self.selected_tree_thread_info().0;
             if !sel.is_empty() {
                 return sel;
             }
         }
-        self.active_thread_id.clone()
+        self.thread_store.active_thread_id.clone()
     }
 
     pub fn display_parts_for_elided(
@@ -620,10 +620,10 @@ impl App {
     ) -> ThreadDisplayParts {
         let thread_id = item.id.as_str();
         let pty_cwd = self
-            .pty_screens
+            .thread_store.pty_screens
             .get(thread_id)
             .and_then(|s| s.cwd.as_deref());
-        let meta = self.thread_meta.get(thread_id);
+        let meta = self.thread_store.thread_meta.get(thread_id);
         match (meta, pty_cwd) {
             (Some(m), Some(cwd)) if m.cwd.as_deref().is_none_or(|c| c.trim().is_empty()) => {
                 let mut patched = m.clone();
@@ -664,7 +664,7 @@ impl App {
         home_dir: Option<&str>,
         elide_sidebar: bool,
     ) -> ThreadDisplayParts {
-        if let Some(item) = self.threads.iter().find(|t| t.id == thread_id) {
+        if let Some(item) = self.thread_store.threads.iter().find(|t| t.id == thread_id) {
             self.display_parts_for_item_with_home(item, home_dir, elide_sidebar)
         } else {
             let synth_item = ThreadItem {
@@ -710,7 +710,7 @@ impl App {
             let parts = self.display_parts_for_item_with_home(item, home_dir, true);
             let labels = super::workspace_label::compute_root_agent_sidebar_labels(
                 &parts,
-                self.thread_meta.get(&item.id),
+                self.thread_store.thread_meta.get(&item.id),
                 depth,
                 home_dir,
             );
@@ -734,57 +734,5 @@ impl App {
         let home = std::env::var_os("HOME");
         let home_str = home.as_deref().and_then(|h| h.to_str());
         self.display_title_for_with_home(thread_id, fallback_title, home_str)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn xdg_worktree_root_renders_sidebar_and_border_labels() {
-        let cwd = "/home/user/.local/share/grein/worktrees/grein-0123456789abcdef/feat-auth";
-        assert_eq!(
-            format_terminal_sidebar_cwd_with_home(cwd, Some("/home/user"), true),
-            "worktree: feat-auth"
-        );
-        assert_eq!(
-            shorten_terminal_cwd_with_home(cwd, Some("/home/user")),
-            "⎇ feat-auth"
-        );
-    }
-
-    #[test]
-    fn xdg_worktree_subdir_extracts_slug_and_subpath() {
-        let cwd =
-            "/home/user/.local/share/grein/worktrees/grein-0123456789abcdef/feat-auth/crates/grein-tui";
-        assert_eq!(
-            extract_worktree_cwd_parts(cwd),
-            Some(("feat-auth".to_string(), "crates/grein-tui"))
-        );
-        assert_eq!(
-            shorten_terminal_cwd_with_home(cwd, Some("/home/user")),
-            "⎇ feat-auth/crates/grein-tui"
-        );
-    }
-
-    #[test]
-    fn leaf_fallback_handles_worktree_prefix_and_uuid_directories() {
-        assert_eq!(
-            extract_worktree_cwd_parts("/tmp/some/path/worktree-123"),
-            Some(("123".to_string(), ""))
-        );
-        assert_eq!(
-            format_terminal_sidebar_cwd_with_home("/tmp/some/path/worktree-123", None, true),
-            "worktree: 123"
-        );
-        assert_eq!(
-            extract_worktree_cwd_parts("/tmp/01a20285-dead-beef-cafe-1234567890ab"),
-            Some(("01a20285".to_string(), ""))
-        );
-        assert_eq!(
-            shorten_terminal_cwd_with_home("/tmp/01a20285-dead-beef-cafe-1234567890ab", None),
-            "⎇ 01a20285"
-        );
     }
 }

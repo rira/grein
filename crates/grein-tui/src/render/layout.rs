@@ -3,9 +3,9 @@ use std::path::Path;
 
 use crate::app::{AppState, FocusedPane, SidebarMode, ThreadItem};
 use crate::layout::{compute_layout_with_plan_and_composer_options, ChromeLayout};
-use crate::runner::compute_ordered_thread_entries_with_folds;
 use crate::theme::{ThemePalette, ThemePreset};
 use crate::ui::tree::TreeNode;
+use crate::ui::compute_ordered_thread_entries_with_folds;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
@@ -32,11 +32,12 @@ pub(super) fn right_pane_border_style(
     pane: FocusedPane,
     is_focused: bool,
 ) -> Style {
-    right_pane_border_style_for_slot(state, pane, None, is_focused)
+    right_pane_border_style_for_slot(state, &state.ui_prefs.theme_palette, pane, None, is_focused)
 }
 
 pub(super) fn right_pane_border_style_for_slot(
     state: &AppState,
+    theme: &ThemePalette,
     pane: FocusedPane,
     slot_id: Option<crate::split::SlotId>,
     is_focused: bool,
@@ -52,15 +53,18 @@ pub(super) fn right_pane_border_style_for_slot(
     });
     if flash_matches {
         Style::default()
-            .fg(state.theme_palette.success)
+            .fg(theme.success)
             .add_modifier(Modifier::BOLD)
     } else {
-        themed_border_style(&state.theme_palette, is_focused)
+        themed_border_style(theme, is_focused)
     }
 }
 
-pub(super) fn right_pane_selection_colors(state: &AppState, pane: FocusedPane) -> (Color, Color) {
-    let theme = &state.theme_palette;
+pub(super) fn right_pane_selection_colors(
+    state: &AppState,
+    theme: &ThemePalette,
+    pane: FocusedPane,
+) -> (Color, Color) {
     if state
         .dopamine
         .copy_flash
@@ -73,11 +77,15 @@ pub(super) fn right_pane_selection_colors(state: &AppState, pane: FocusedPane) -
     }
 }
 
-pub(crate) fn rounded_block(theme: &ThemePalette, is_focused: bool) -> Block<'static> {
+pub(crate) fn rounded_block_styled(
+    theme: &ThemePalette,
+    borders: Borders,
+    border_style: Style,
+) -> Block<'static> {
     let mut block = Block::default()
-        .borders(Borders::ALL)
+        .borders(borders)
         .border_type(BorderType::Rounded)
-        .border_style(themed_border_style(theme, is_focused));
+        .border_style(border_style);
     let mut style = Style::default();
     let mut has_style = false;
     if theme.panel_bg != Color::Reset {
@@ -94,6 +102,31 @@ pub(crate) fn rounded_block(theme: &ThemePalette, is_focused: bool) -> Block<'st
     block
 }
 
+pub(crate) fn rounded_block(theme: &ThemePalette, is_focused: bool) -> Block<'static> {
+    rounded_block_styled(theme, Borders::ALL, themed_border_style(theme, is_focused))
+}
+
+pub(crate) fn rounded_popup_block(
+    theme: &ThemePalette,
+    title: impl Into<Line<'static>>,
+    border_color: Color,
+) -> Block<'static> {
+    rounded_block_styled(
+        theme,
+        Borders::ALL,
+        Style::default()
+            .fg(border_color)
+            .add_modifier(Modifier::BOLD),
+    )
+    .title(title)
+}
+
+pub(crate) fn centered_popup_rect(area: Rect, width: u16, height: u16) -> Rect {
+    let x = area.x + area.width.saturating_sub(width) / 2;
+    let y = area.y + area.height.saturating_sub(height) / 2;
+    Rect::new(x, y, width, height)
+}
+
 fn sidebar_row_badges_width(
     state: &AppState,
     thread_id: &str,
@@ -106,7 +139,7 @@ fn sidebar_row_badges_width(
         0
     };
     let merged_w = if !state.is_group_thread(thread_id)
-        && state.thread_meta.get(thread_id).is_some_and(|m| m.merged)
+        && state.thread_store.thread_meta.get(thread_id).is_some_and(|m| m.merged)
     {
         9
     } else {
@@ -115,7 +148,7 @@ fn sidebar_row_badges_width(
     let provider_w = (!state.is_terminal_thread(thread_id) && !state.is_group_thread(thread_id))
         .then(|| {
             state
-                .thread_meta
+                .thread_store.thread_meta
                 .get(thread_id)
                 .and_then(|m| m.agent_provider.as_deref())
                 .map(str::trim)
@@ -125,7 +158,9 @@ fn sidebar_row_badges_width(
         .flatten()
         .unwrap_or(0);
     let profile_w = thread_item
-        .and_then(|t| super::profile_modal::format_root_profile_badge(state, t))
+        .and_then(|t| {
+            super::profile_modal::format_root_profile_badge(state, t, &state.ui_prefs.theme_palette)
+        })
         .map_or(0, |(b, _)| b.chars().count() + 1);
     let pin_w = if state.split.is_pinned(thread_id) {
         3
@@ -139,22 +174,22 @@ fn sidebar_row_badges_width(
 fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usize {
     let mut max_w = 26usize;
     let thread_by_id: HashMap<&str, &ThreadItem> = state
-        .threads
+        .thread_store.threads
         .iter()
         .map(|t| (t.id.as_str(), t))
         .collect();
-    if !state.tree.nodes.is_empty() {
+    if !state.thread_store.tree.nodes.is_empty() {
         let mut root_count = 0usize;
-        for node in &state.tree.nodes {
+        for node in &state.thread_store.tree.nodes {
             if let TreeNode::Thread(t) = node {
-                let depth = state.tree.depth_for(&t.id);
+                let depth = state.thread_store.tree.depth_for(&t.id);
                 let root_w = if depth == 0 {
                     root_count += 1;
                     if root_count <= 9 { 2 } else { 0 }
                 } else {
                     0
                 };
-                let prefix_w = state.tree.prefix_for(&t.id).chars().count();
+                let prefix_w = state.thread_store.tree.prefix_for(&t.id).chars().count();
                 let item_opt = thread_by_id.get(t.id.as_str()).copied();
                 let title_w = if let Some(item) = item_opt {
                     state.sidebar_row_label_width_with_home(item, depth, home_dir)
@@ -167,20 +202,20 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
                     };
                     state.sidebar_row_label_width_with_home(&synth, depth, home_dir)
                 };
-                let hidden = state.tree_hidden_counts.get(&t.id).copied().unwrap_or(0);
+                let hidden = state.thread_store.tree_hidden_counts.get(&t.id).copied().unwrap_or(0);
                 let badges_w = sidebar_row_badges_width(state, &t.id, item_opt, hidden);
                 max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
             }
         }
     } else {
         let ordered = compute_ordered_thread_entries_with_folds(
-            &state.threads,
-            &state.thread_meta,
-            &state.collapsed_threads,
+            &state.thread_store.threads,
+            &state.thread_store.thread_meta,
+            &state.thread_store.collapsed_threads,
         );
         let mut root_count = 0usize;
         for e in ordered {
-            let t = &state.threads[e.index];
+            let t = &state.thread_store.threads[e.index];
             let root_w = if e.depth == 0 {
                 root_count += 1;
                 if root_count <= 9 { 2 } else { 0 }
@@ -246,10 +281,10 @@ fn entry_matches_sidebar_filter(entry: &crate::engine_port::WorktreeEntry, query
 
 fn max_worktree_sidebar_row_width(state: &AppState) -> usize {
     let mut max_w = 26usize;
-    if state.worktrees.is_empty() {
+    if state.worktree_panel.worktrees.is_empty() {
         return max_w + 2;
     }
-    let trimmed_q = state.worktree_filter_query.trim();
+    let trimmed_q = state.worktree_panel.worktree_filter_query.trim();
     let q_lower = if trimmed_q.is_empty() {
         String::new()
     } else {
@@ -257,16 +292,16 @@ fn max_worktree_sidebar_row_width(state: &AppState) -> usize {
     };
 
     let mut idx = 0usize;
-    while idx < state.worktrees.len() {
-        let repo_root = &state.worktrees[idx].repo_root;
-        let repo_name = &state.worktrees[idx].repo_name;
+    while idx < state.worktree_panel.worktrees.len() {
+        let repo_root = &state.worktree_panel.worktrees[idx].repo_root;
+        let repo_name = &state.worktree_panel.worktrees[idx].repo_name;
         let mut end = idx + 1;
-        while end < state.worktrees.len() && state.worktrees[end].repo_root == *repo_root {
+        while end < state.worktree_panel.worktrees.len() && state.worktree_panel.worktrees[end].repo_root == *repo_root {
             end += 1;
         }
-        let group = &state.worktrees[idx..end];
+        let group = &state.worktree_panel.worktrees[idx..end];
         let repo_matches = !q_lower.is_empty() && repo_name.to_ascii_lowercase().contains(&q_lower);
-        let collapsed = state.collapsed_worktree_repos.contains(repo_root);
+        let collapsed = state.worktree_panel.collapsed_worktree_repos.contains(repo_root);
         let mut count = 0usize;
         for entry in group {
             if !q_lower.is_empty() && !repo_matches && !entry_matches_sidebar_filter(entry, &q_lower) {
@@ -304,9 +339,7 @@ fn max_worktree_sidebar_row_width(state: &AppState) -> usize {
 }
 
 pub fn compute_sidebar_width(state: &AppState, total_w: u16) -> u16 {
-    let home_os = std::env::var_os("HOME");
-    let home_dir = home_os.as_deref().and_then(|s| s.to_str());
-    compute_sidebar_width_with_home(state, total_w, home_dir)
+    compute_sidebar_width_with_home(state, total_w, state.cached_home_dir())
 }
 
 pub(super) fn compute_sidebar_width_with_home(
@@ -314,25 +347,25 @@ pub(super) fn compute_sidebar_width_with_home(
     total_w: u16,
     home_dir: Option<&str>,
 ) -> u16 {
-    if state.sidebar_hidden || total_w < 20 {
+    if state.ui_prefs.sidebar_hidden || total_w < 20 {
         return 0;
     }
     let max_allowed = total_w.saturating_sub(14).max(1);
     let min_floor = 16u16.min(max_allowed);
 
-    match state.sidebar_layout.mode {
+    match state.ui_prefs.sidebar_layout.mode {
         SidebarMode::Fixed => {
-            let desired = if let Some(pct) = state.sidebar_layout.fixed_pct {
+            let desired = if let Some(pct) = state.ui_prefs.sidebar_layout.fixed_pct {
                 ((total_w as u32 * pct as u32) / 100) as u16
             } else {
-                state.sidebar_layout.fixed_cols
+                state.ui_prefs.sidebar_layout.fixed_cols
             };
             desired.clamp(min_floor, max_allowed)
         }
         SidebarMode::Dynamic => {
-            let min_cols = (((total_w as u32 * state.sidebar_layout.min_pct as u32) / 100) as u16)
+            let min_cols = (((total_w as u32 * state.ui_prefs.sidebar_layout.min_pct as u32) / 100) as u16)
                 .clamp(min_floor, max_allowed);
-            let max_cols = (((total_w as u32 * state.sidebar_layout.max_pct as u32) / 100) as u16)
+            let max_cols = (((total_w as u32 * state.ui_prefs.sidebar_layout.max_pct as u32) / 100) as u16)
                 .clamp(min_cols, max_allowed);
             let content_w = max_grein_sidebar_row_width(state, home_dir)
                 .max(max_worktree_sidebar_row_width(state))
@@ -348,9 +381,13 @@ pub fn compute_app_layout(
     subagent_rows: u16,
     composer_hidden: bool,
 ) -> ChromeLayout {
-    let home_os = std::env::var_os("HOME");
-    let home_dir = home_os.as_deref().and_then(|s| s.to_str());
-    compute_app_layout_with_home(state, area, subagent_rows, composer_hidden, home_dir)
+    compute_app_layout_with_home(
+        state,
+        area,
+        subagent_rows,
+        composer_hidden,
+        state.cached_home_dir(),
+    )
 }
 
 pub(super) fn compute_app_layout_with_home(
@@ -361,16 +398,16 @@ pub(super) fn compute_app_layout_with_home(
     home_dir: Option<&str>,
 ) -> ChromeLayout {
     let plan_rows = crate::render::checklist::plan_strip_height(state, composer_hidden);
-    let composer_extra_rows = u16::from(!composer_hidden && !state.pending_attachments.is_empty());
+    let composer_extra_rows = u16::from(!composer_hidden && !state.composer.pending_attachments.is_empty());
     let mut layout = compute_layout_with_plan_and_composer_options(
         area,
         subagent_rows,
         plan_rows,
         composer_extra_rows,
-        state.sidebar_hidden,
+        state.ui_prefs.sidebar_hidden,
         composer_hidden,
     );
-    if !state.sidebar_hidden && area.width >= 20 {
+    if !state.ui_prefs.sidebar_hidden && area.width >= 20 {
         let tree_w =
             compute_sidebar_width_with_home(state, area.width, home_dir).min(area.width.saturating_sub(10));
         let right_w = area.width.saturating_sub(tree_w);

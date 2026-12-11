@@ -294,11 +294,11 @@ fn tui_services_with_terminal_preserves_equality_and_debug() {
 #[test]
 fn runner_handles_focus_gained_and_lost_explicitly() {
     let mut app = grein_tui::App::new();
-    assert!(app.terminal_focused);
+    assert!(app.interaction.terminal_focused);
     handle_event(&mut app, Event::FocusLost).expect("FocusLost handled");
-    assert!(!app.terminal_focused);
+    assert!(!app.interaction.terminal_focused);
     handle_event(&mut app, Event::FocusGained).expect("FocusGained handled");
-    assert!(app.terminal_focused);
+    assert!(app.interaction.terminal_focused);
 }
 
 #[test]

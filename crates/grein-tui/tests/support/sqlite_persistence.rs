@@ -22,13 +22,13 @@ impl AppSqlitePersistenceExt for App {
         let Ok(storage) = SqliteStorage::open(db_path) else {
             return;
         };
-        let turns = collect_turns(&self.active_transcript_md);
+        let turns = collect_turns(&self.thread_store.active_transcript_md);
         if turns.is_empty() {
             return;
         }
 
         let thread_id = self
-            .threads
+            .thread_store.threads
             .first()
             .and_then(|t| t.id.parse().ok().map(ThreadId))
             .or_else(|| {
@@ -94,7 +94,7 @@ impl AppSqlitePersistenceExt for App {
         };
 
         let title = self
-            .threads
+            .thread_store.threads
             .first()
             .map(|t| t.title.clone())
             .filter(|t| !t.trim().is_empty())
@@ -117,7 +117,7 @@ impl AppSqlitePersistenceExt for App {
         }
         let _ = storage.delete_blackboard_entry("active_thread_custom_name");
         if let Some(custom_name) = self
-            .threads
+            .thread_store.threads
             .first()
             .and_then(|t| normalize_custom_name(t.custom_name.as_deref()))
         {
@@ -169,7 +169,7 @@ impl AppSqlitePersistenceExt for App {
             }
             reconstructed.push_str(&render_node(&node.role, &node.content));
         }
-        self.active_transcript_md = reconstructed;
+        self.thread_store.active_transcript_md = reconstructed;
 
         let title = storage
             .get_blackboard_entry("active_thread_title")
@@ -186,18 +186,18 @@ impl AppSqlitePersistenceExt for App {
             .and_then(|e| normalize_custom_name(Some(&e.value)));
 
         let tid_str = thread.id.to_string();
-        self.threads = vec![ThreadItem {
+        self.thread_store.threads = vec![ThreadItem {
             id: tid_str.clone(),
             title,
             custom_name,
             anchors: Vec::new(),
         }];
-        self.active_thread_id = tid_str.clone();
-        self.thread_blocks.clear();
-        self.thread_blocks_synced_md.clear();
+        self.thread_store.active_thread_id = tid_str.clone();
+        self.thread_store.thread_blocks.clear();
+        self.thread_store.thread_blocks_synced_md.clear();
 
         self.sync_anchors();
-        self.thread_blocks.insert(tid_str.clone(), blocks);
+        self.thread_store.thread_blocks.insert(tid_str.clone(), blocks);
         sync_thread_blocks_md(self, &tid_str);
     }
 }

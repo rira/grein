@@ -164,7 +164,7 @@ fn build_terminal_and_agent_app() -> (App, Arc<RecordingClipboard>) {
     let clip = Arc::new(RecordingClipboard::new(true, "pbcopy"));
     let services = TuiServices::default().with_clipboard(clip.clone());
     let mut app = App::with_services(services);
-    app.threads = vec![
+    app.thread_store.threads = vec![
         ThreadItem {
             id: "a1".to_string(),
             title: "Agent One".to_string(),
@@ -178,7 +178,7 @@ fn build_terminal_and_agent_app() -> (App, Arc<RecordingClipboard>) {
             anchors: Vec::new(),
         },
     ];
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "a1".to_string(),
         ThreadMeta {
             thread_id: "a1".to_string(),
@@ -186,7 +186,7 @@ fn build_terminal_and_agent_app() -> (App, Arc<RecordingClipboard>) {
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "s1".to_string(),
         ThreadMeta {
             thread_id: "s1".to_string(),
@@ -194,12 +194,12 @@ fn build_terminal_and_agent_app() -> (App, Arc<RecordingClipboard>) {
             ..ThreadMeta::default()
         },
     );
-    app.thread_transcripts.insert(
+    app.thread_store.thread_transcripts.insert(
         "a1".to_string(),
         "## Assistant\n\nselectable_agent_token\n".to_string(),
     );
-    app.active_thread_id = "a1".to_string();
-    app.active_transcript_md = app.thread_transcripts["a1"].clone();
+    app.thread_store.active_thread_id = "a1".to_string();
+    app.thread_store.active_transcript_md = app.thread_store.thread_transcripts["a1"].clone();
     app.sync_anchors();
     (app, clip)
 }
@@ -207,7 +207,7 @@ fn build_terminal_and_agent_app() -> (App, Arc<RecordingClipboard>) {
 #[test]
 fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
     let mut app = App::new();
-    assert!(app.mouse_capture);
+    assert!(app.ui_prefs.mouse_capture);
     assert!(palette_command_specs().iter().any(|(cmd, _)| *cmd == "mouse"));
     assert_eq!(
         resolve_composer_arg_candidates(&app, "/:mouse "),
@@ -216,9 +216,9 @@ fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
 
     // :mouse toggles on -> off
     app.execute_sidebar_command("mouse");
-    assert!(!app.mouse_capture);
+    assert!(!app.ui_prefs.mouse_capture);
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|s| s.contains("Mouse capture OFF")));
     assert_eq!(
@@ -235,8 +235,8 @@ fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
 
     // :mouse on -> on
     app.submit_composer_prompt("/:mouse on");
-    assert!(app.mouse_capture);
-    assert_eq!(app.status_notice.as_deref(), Some("Mouse capture ON"));
+    assert!(app.ui_prefs.mouse_capture);
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Mouse capture ON"));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SetMouseCapture(true))
@@ -251,13 +251,13 @@ fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
 
     // :mouse off -> off
     app.execute_sidebar_command("mouse off");
-    assert!(!app.mouse_capture);
+    assert!(!app.ui_prefs.mouse_capture);
     app.pending_actions.clear();
 
     // Invalid arg shows usage without changing state
     app.execute_sidebar_command("mouse bogus");
-    assert!(!app.mouse_capture);
-    assert_eq!(app.status_notice.as_deref(), Some("Usage: :mouse [on|off]"));
+    assert!(!app.ui_prefs.mouse_capture);
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Usage: :mouse [on|off]"));
     assert!(app.pending_actions.is_empty());
 
     // Settings modal row 7 ("Mouse capture") toggles and stays synced
@@ -266,7 +266,7 @@ fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
         app.handle_key_event(key(KeyCode::Down, KeyModifiers::NONE));
     }
     app.handle_key_event(key(KeyCode::Char(' '), KeyModifiers::NONE));
-    assert!(app.mouse_capture);
+    assert!(app.ui_prefs.mouse_capture);
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SetMouseCapture(true))
@@ -291,7 +291,7 @@ fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
         ui,
         ..Default::default()
     });
-    assert!(!app.mouse_capture);
+    assert!(!app.ui_prefs.mouse_capture);
 }
 
 #[test]
@@ -302,8 +302,8 @@ fn single_pane_terminal_drag_from_manage_defers_focus_and_click_focuses() {
 
     let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
     term.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    let term_inner = app.pane_rects.right_inner.unwrap();
-    app.pty_screens.insert(
+    let term_inner = app.interaction.pane_rects.right_inner.unwrap();
+    app.thread_store.pty_screens.insert(
         "s1".to_string(),
         make_pty_snapshot(
             &["echo shell_token_abc"],
@@ -345,7 +345,7 @@ fn single_pane_terminal_drag_from_manage_defers_focus_and_click_focuses() {
     assert!(clip.copies().is_empty());
 
     // Active-selection status hint renders for Standard and MacOs presets, then clears on Esc/Ctrl+C
-    app.keymap.preset = KeymapPreset::Standard;
+    app.ui_prefs.keymap.preset = KeymapPreset::Standard;
     term.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let std_bar = status_row_text(&term);
     assert!(
@@ -353,7 +353,7 @@ fn single_pane_terminal_drag_from_manage_defers_focus_and_click_focuses() {
         "{std_bar}"
     );
 
-    app.keymap.preset = KeymapPreset::MacOs;
+    app.ui_prefs.keymap.preset = KeymapPreset::MacOs;
     term.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let mac_bar = status_row_text(&term);
     assert!(
@@ -396,8 +396,8 @@ fn shift_bypasses_pty_mouse_forwarding_in_single_and_split_panes() {
 
     let mut term = Terminal::new(TestBackend::new(110, 24)).unwrap();
     term.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    let term_inner = app.pane_rects.right_inner.unwrap();
-    app.pty_screens.insert(
+    let term_inner = app.interaction.pane_rects.right_inner.unwrap();
+    app.thread_store.pty_screens.insert(
         "s1".to_string(),
         make_pty_snapshot(
             &["echo shift_single_ok"],
@@ -434,7 +434,7 @@ fn shift_bypasses_pty_mouse_forwarding_in_single_and_split_panes() {
         app.pending_actions
     );
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("shift_single_ok")
@@ -447,7 +447,7 @@ fn shift_bypasses_pty_mouse_forwarding_in_single_and_split_panes() {
     term.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let s1_hit = app.split.hit_for_slot(SlotId::Slot1).unwrap().clone();
     let s1_inner = s1_hit.content_inner.unwrap();
-    app.pty_screens.insert(
+    app.thread_store.pty_screens.insert(
         "s1".to_string(),
         make_pty_snapshot(
             &["echo shift_split_ok"],
@@ -483,7 +483,7 @@ fn shift_bypasses_pty_mouse_forwarding_in_single_and_split_panes() {
         app.pending_actions
     );
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("shift_split_ok")
@@ -500,12 +500,12 @@ fn osc52_clipboard_false_gates_osc52_toast_and_uses_native_only() {
             .with_clipboard(apple_clip.clone())
             .with_terminal(Arc::new(AppleTerminalProvider)),
     );
-    apple_app.async_clipboard = true;
-    apple_app.active_transcript_md = "## Assistant\n\napple_payload\n".to_string();
+    apple_app.ui_prefs.async_clipboard = true;
+    apple_app.thread_store.active_transcript_md = "## Assistant\n\napple_payload\n".to_string();
     apple_app.execute_sidebar_command("copy");
     assert!(apple_clip.osc52_calls().is_empty());
     assert_eq!(
-        apple_app.status_notice.as_deref(),
+        apple_app.interaction.status_notice.as_deref(),
         Some("Copying last reply (13 chars)...")
     );
     assert_eq!(
@@ -518,12 +518,12 @@ fn osc52_clipboard_false_gates_osc52_toast_and_uses_native_only() {
     );
 
     // Sync copy on AppleTerminalProvider also uses native only
-    apple_app.async_clipboard = false;
+    apple_app.ui_prefs.async_clipboard = false;
     apple_app.execute_sidebar_command("copy");
     assert!(apple_clip.osc52_calls().is_empty());
     assert_eq!(apple_clip.copies(), vec!["apple_payload".to_string()]);
     assert_eq!(
-        apple_app.status_notice.as_deref(),
+        apple_app.interaction.status_notice.as_deref(),
         Some("Copied last reply (13 chars) via pbcopy")
     );
 
@@ -534,12 +534,12 @@ fn osc52_clipboard_false_gates_osc52_toast_and_uses_native_only() {
             .with_clipboard(ghostty_clip.clone())
             .with_terminal(Arc::new(GhosttyProvider)),
     );
-    ghostty_app.async_clipboard = true;
-    ghostty_app.active_transcript_md = "## Assistant\n\nghostty_payload\n".to_string();
+    ghostty_app.ui_prefs.async_clipboard = true;
+    ghostty_app.thread_store.active_transcript_md = "## Assistant\n\nghostty_payload\n".to_string();
     ghostty_app.execute_sidebar_command("copy");
     assert_eq!(ghostty_clip.osc52_calls(), vec!["ghostty_payload".to_string()]);
     assert_eq!(
-        ghostty_app.status_notice.as_deref(),
+        ghostty_app.interaction.status_notice.as_deref(),
         Some("Copied last reply (15 chars) via osc52")
     );
 }

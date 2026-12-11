@@ -285,12 +285,12 @@ pub(super) fn render_quick_switcher_modal(
     f: &mut Frame,
     area: Rect,
     modal: &QuickSwitcherModal,
-    state: &AppState,
+    _state: &AppState,
+    theme: &ThemePalette,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let theme = &state.theme_palette;
     let matches = modal.filtered_matches();
     let total_count = modal.items.len();
     let matched_count = matches.len();

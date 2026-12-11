@@ -385,7 +385,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
     // In MANAGE (Tree), Ctrl+O expands all collapsible cards and sets concise status notice (plain 'o' is retired)
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_key_event(ctrl('o')));
-    assert!(app.status_notice.is_some());
+    assert!(app.interaction.status_notice.is_some());
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let expanded_screen = render_screen(&terminal);
     assert!(
@@ -439,9 +439,9 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
         "'o' from Tree preview must expand previewed thread cards:\n{preview_expanded}"
     );
 
-    // Fallback rule: directly mutating app.active_transcript_md must render mutated markdown
+    // Fallback rule: directly mutating app.thread_store.active_transcript_md must render mutated markdown
     app.set_focus(FocusedPane::Composer);
-    app.active_transcript_md = "## Direct Test Override\nVisible fallback line".to_string();
+    app.thread_store.active_transcript_md = "## Direct Test Override\nVisible fallback line".to_string();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let fallback_screen = render_screen(&terminal);
     assert!(
@@ -481,7 +481,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
             },
         },
     );
-    assert!(sync_app.thread_blocks.contains_key("b1"));
+    assert!(sync_app.thread_store.thread_blocks.contains_key("b1"));
     apply_engine_event(
         &mut sync_app,
         TuiEngineEvent::ThreadMerged {
@@ -499,8 +499,8 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
             message: "stream dropped".to_string(),
         },
     );
-    assert!(!sync_app.thread_blocks["r1"].is_empty());
-    assert!(!sync_app.thread_blocks["b1"].is_empty());
+    assert!(!sync_app.thread_store.thread_blocks["r1"].is_empty());
+    assert!(!sync_app.thread_store.thread_blocks["b1"].is_empty());
 
     // SQLite roundtrip also populates thread_blocks
     let db_path = std::env::temp_dir().join(format!(
@@ -517,6 +517,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
     let loaded_id = loader.active_thread_id().to_string();
     assert!(
         loader
+            .thread_store
             .thread_blocks
             .get(&loaded_id)
             .is_some_and(|b| b.latest_assistant_text().as_deref() == Some("sqlite reply")),
@@ -609,8 +610,8 @@ fn test_composer_soft_wrap_unicode_auto_grow_and_cursor_tracking() {
     let mut app = App::new();
     // Single long line without '\n' on 60-col terminal (inner_width = 58)
     let long_single = "word ".repeat(28) + "TAIL_END";
-    app.input_buffer = long_single.clone();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = long_single.clone();
+    app.composer.cursor_position = app.composer.input_buffer.len();
 
     let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -627,8 +628,8 @@ fn test_composer_soft_wrap_unicode_auto_grow_and_cursor_tracking() {
     );
 
     // Wide Unicode characters wrap cleanly without crossing right border
-    app.input_buffer = "🦀".repeat(35); // 70 cells > 58 inner width
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "🦀".repeat(35); // 70 cells > 58 inner width
+    app.composer.cursor_position = app.composer.input_buffer.len();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let unicode_cursor = terminal.backend_mut().get_cursor_position().unwrap();
     assert!(
@@ -639,11 +640,11 @@ fn test_composer_soft_wrap_unicode_auto_grow_and_cursor_tracking() {
 
     // Tall wrapped input (> 8 visual lines -> capped at height 10, inner_height = 8):
     // Cursor at start keeps top line visible; cursor at end keeps bottom line visible.
-    app.input_buffer = (0..12)
+    app.composer.input_buffer = (0..12)
         .map(|i| format!("ROW_{i:02}_CONTENT"))
         .collect::<Vec<_>>()
         .join("\n");
-    app.cursor_position = 0; // top row!
+    app.composer.cursor_position = 0; // top row!
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let top_screen = render_screen(&terminal);
     assert!(
@@ -652,7 +653,7 @@ fn test_composer_soft_wrap_unicode_auto_grow_and_cursor_tracking() {
     );
     let top_cursor = terminal.backend_mut().get_cursor_position().unwrap();
 
-    app.cursor_position = app.input_buffer.len(); // bottom row!
+    app.composer.cursor_position = app.composer.input_buffer.len(); // bottom row!
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let bottom_screen = render_screen(&terminal);
     assert!(
@@ -736,7 +737,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
         },
     );
     assert_eq!(
-        app.thread_agent_meta.get("t-1"),
+        app.thread_store.thread_agent_meta.get("t-1"),
         Some(&(
             Some("gemini-2.5-pro".to_string()),
             Some("code".to_string()),
@@ -785,7 +786,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
     );
     app.submit_composer_prompt("/:commands");
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|s| s.contains("/review") && s.contains("/compact")));
 
@@ -893,13 +894,13 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
         },
     );
     modal_app.open_config_picker_from_options("trunk", "model");
-    assert!(modal_app.config_picker.is_some());
+    assert!(modal_app.config_picker().is_some());
 
     // Priority: pending_permission captures keys before config_picker; config_picker captures before help/composer
     modal_app.push_permission(PendingPermission::simple("p1", "Allow tool?"));
     modal_app.handle_key_event(key(KeyCode::Char('n')));
-    assert!(modal_app.pending_permission.is_none());
-    assert!(modal_app.config_picker.is_some());
+    assert!(modal_app.active_permission().is_none());
+    assert!(modal_app.config_picker().is_some());
 
     // Move selection down to Claude Sonnet 4 while Gemini 2.5 Pro stays active
     modal_app.handle_key_event(key(KeyCode::Down));
@@ -948,7 +949,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
 
     // Esc closes modal cleanly
     modal_app.handle_key_event(key(KeyCode::Esc));
-    assert!(modal_app.config_picker.is_none());
+    assert!(modal_app.config_picker().is_none());
     assert!(!modal_app.should_quit());
 }
 
@@ -993,10 +994,10 @@ fn test_borderless_sides_zoom_layout_and_clipboard_copy_modes() {
     );
 
     // Toggle sidebar_hidden via Ctrl+G z, /zoom, and Tree 'z'
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
 
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -1019,47 +1020,47 @@ fn test_borderless_sides_zoom_layout_and_clipboard_copy_modes() {
     assert!(zoomed_transcript.contains("fn demo() {}"));
 
     app.submit_composer_prompt("/:zoom");
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
 
     // Clipboard copy via :copy in palette, Alt+Y when bound, /copy code, /copy all; then Tree 'z' zoom
     app.set_focus(FocusedPane::Tree);
     app.open_command_palette("copy");
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
-        app.last_copied_text.as_deref(),
+        app.interaction.last_copied_text.as_deref(),
         Some("Explanation:\n```rust\nfn demo() {}\n```\nDone.")
     );
-    assert!(app.status_notice.is_some());
+    assert!(app.interaction.status_notice.is_some());
 
     app.handle_key_event(key(KeyCode::Char('z')));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Minimal WRITE mode leaves Alt+Y unbound by default; /copy and user-bound Alt+Y copy cleanly
     app.set_focus(FocusedPane::Composer);
-    app.last_copied_text = None;
+    app.interaction.last_copied_text = None;
     assert!(!app.handle_key_event(alt('y')));
-    assert_eq!(app.last_copied_text, None);
+    assert_eq!(app.interaction.last_copied_text, None);
 
     app.submit_composer_prompt("/:copy");
     assert_eq!(
-        app.last_copied_text.as_deref(),
+        app.interaction.last_copied_text.as_deref(),
         Some("Explanation:\n```rust\nfn demo() {}\n```\nDone.")
     );
 
-    app.last_copied_text = None;
+    app.interaction.last_copied_text = None;
     app.submit_composer_prompt("/:bind copy_reply alt+y");
     assert!(app.handle_key_event(alt('y')));
     assert_eq!(
-        app.last_copied_text.as_deref(),
+        app.interaction.last_copied_text.as_deref(),
         Some("Explanation:\n```rust\nfn demo() {}\n```\nDone.")
     );
 
     app.submit_composer_prompt("/:copy code");
-    assert_eq!(app.last_copied_text.as_deref(), Some("fn demo() {}"));
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("fn demo() {}"));
 
     app.submit_composer_prompt("/:copy all");
-    let copied_all = app.last_copied_text.as_deref().unwrap_or("");
+    let copied_all = app.interaction.last_copied_text.as_deref().unwrap_or("");
     assert!(copied_all.contains("Show snippet"));
     assert!(copied_all.contains("✦ Explanation:"));
     assert!(!copied_all.contains("Assistant"));
@@ -1070,27 +1071,33 @@ fn test_borderless_sides_zoom_layout_and_clipboard_copy_modes() {
 fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
     // 1. Ctrl+B backward-char and uppercase Ctrl+C quit
     let mut app = App::new();
-    app.input_buffer = "héllo".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "héllo".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     assert!(app.handle_key_event(ctrl('b')));
-    assert_eq!(&app.input_buffer[..app.cursor_position], "héll");
+    assert_eq!(
+        &app.composer.input_buffer[..app.composer.cursor_position],
+        "héll"
+    );
     assert!(app.handle_key_event(ctrl('b')));
     assert!(app.handle_key_event(ctrl('b')));
     assert!(app.handle_key_event(ctrl('b')));
-    assert_eq!(&app.input_buffer[..app.cursor_position], "h");
+    assert_eq!(
+        &app.composer.input_buffer[..app.composer.cursor_position],
+        "h"
+    );
 
     // Alt+1..9 no longer hijack Composer buffer
     for d in '1'..='9' {
         assert!(!app.handle_key_event(alt(d)));
     }
-    assert_eq!(app.input_buffer, "héllo");
+    assert_eq!(app.composer.input_buffer, "héllo");
 
     // Ctrl+C in empty Composer guides to Ctrl+G then q instead of quitting; Ctrl+C in MANAGE quits when idle
     let mut safe_ctrl_c = App::new();
     safe_ctrl_c.handle_key_event(ctrl('C'));
     assert!(!safe_ctrl_c.should_quit());
     assert_eq!(
-        safe_ctrl_c.status_notice.as_deref(),
+        safe_ctrl_c.interaction.status_notice.as_deref(),
         Some("Use Ctrl+G then q (or /:quit) to exit")
     );
     safe_ctrl_c.handle_key_event(ctrl('g'));
@@ -1194,10 +1201,10 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
     assert!(tree_app.handle_key_event(ctrl('d')));
     assert_eq!(tree_app.transcript_viewport("r1").scroll_offset(), 80);
     assert!(tree_app.handle_key_event(key(KeyCode::Char('G'))));
-    assert_eq!(tree_app.tree.selected_index(), Some(2));
+    assert_eq!(tree_app.thread_store.tree.selected_index(), Some(2));
     assert!(tree_app.handle_key_event(key(KeyCode::Char('g'))));
     assert!(tree_app.handle_key_event(key(KeyCode::Char('g'))));
-    assert_eq!(tree_app.tree.selected_index(), Some(0));
+    assert_eq!(tree_app.thread_store.tree.selected_index(), Some(0));
 
     // 'f' forks selected thread, 'J'/'K' switch roots
     tree_app.handle_key_event(key(KeyCode::Down)); // select b1
@@ -1215,7 +1222,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
     assert_eq!(tree_app.active_thread_id(), "r1");
 
     // 3. Complete scrollable Help modal on standard and tiny terminals
-    tree_app.show_help_modal = true;
+    tree_app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut full_term = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut full_term, &mut tree_app).unwrap();
     let full_help = render_screen(&full_term);
@@ -1253,7 +1260,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
     for _ in 0..22 {
         tree_app.handle_key_event(key(KeyCode::Char('j')));
     }
-    assert!(tree_app.help_scroll_offset > 0);
+    assert!(tree_app.modals.help().map_or(0, |h| h.scroll_offset) > 0);
     draw_frame_mut(&mut tiny_term, &mut tree_app).unwrap();
     let tiny_scrolled = render_screen(&tiny_term);
     assert!(

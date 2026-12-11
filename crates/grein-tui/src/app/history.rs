@@ -102,21 +102,21 @@ impl App {
     pub fn recall_composer_history(&mut self, older: bool) -> bool {
         if older {
             let Some(recalled) = self
-                .composer_history
-                .step_older(&self.input_buffer)
+                .composer.composer_history
+                .step_older(&self.composer.input_buffer)
                 .map(str::to_string)
             else {
                 return false;
             };
-            self.input_buffer = recalled;
-            self.cursor_position = line_end(&self.input_buffer, 0);
+            self.composer.input_buffer = recalled;
+            self.composer.cursor_position = line_end(&self.composer.input_buffer, 0);
             true
         } else {
-            let Some(recalled) = self.composer_history.step_newer() else {
+            let Some(recalled) = self.composer.composer_history.step_newer() else {
                 return false;
             };
-            self.input_buffer = recalled;
-            self.cursor_position = self.input_buffer.len();
+            self.composer.input_buffer = recalled;
+            self.composer.cursor_position = self.composer.input_buffer.len();
             true
         }
     }
@@ -200,25 +200,25 @@ mod tests {
     #[test]
     fn recall_composer_history_positions_cursor_for_multiline_entries() {
         let mut app = App::new();
-        app.composer_history.record("alpha\nbeta");
-        app.composer_history.record("single");
-        app.input_buffer = "my draft".to_string();
-        app.cursor_position = 3;
+        app.composer.composer_history.record("alpha\nbeta");
+        app.composer.composer_history.record("single");
+        app.composer.input_buffer = "my draft".to_string();
+        app.composer.cursor_position = 3;
 
         assert!(app.recall_composer_history(true));
-        assert_eq!(app.input_buffer, "single");
-        assert_eq!(app.cursor_position, "single".len());
+        assert_eq!(app.composer.input_buffer, "single");
+        assert_eq!(app.composer.cursor_position, "single".len());
 
         assert!(app.recall_composer_history(true));
-        assert_eq!(app.input_buffer, "alpha\nbeta");
-        assert_eq!(app.cursor_position, 5);
+        assert_eq!(app.composer.input_buffer, "alpha\nbeta");
+        assert_eq!(app.composer.cursor_position, 5);
 
         assert!(app.recall_composer_history(false));
-        assert_eq!(app.input_buffer, "single");
-        assert_eq!(app.cursor_position, "single".len());
+        assert_eq!(app.composer.input_buffer, "single");
+        assert_eq!(app.composer.cursor_position, "single".len());
 
         assert!(app.recall_composer_history(false));
-        assert_eq!(app.input_buffer, "my draft");
-        assert_eq!(app.cursor_position, "my draft".len());
+        assert_eq!(app.composer.input_buffer, "my draft");
+        assert_eq!(app.composer.cursor_position, "my draft".len());
     }
 }

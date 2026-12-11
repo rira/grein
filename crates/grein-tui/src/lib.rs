@@ -100,7 +100,7 @@ pub async fn run_with_engine_and_services_exit(
     let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
     let mut terminal = ratatui::Terminal::new(backend)?;
     let mut app = app::App::with_services(services);
-    app.sandbox_mode = app.services.sandbox_mode;
+    app.ui_prefs.sandbox_mode = app.services.sandbox_mode;
     app.attached_to_daemon = app.services.attached_to_daemon;
     let mouse_host = Arc::clone(&host);
     let mouse_cb: runner::MouseCaptureCallback = Arc::new(move |enabled| {

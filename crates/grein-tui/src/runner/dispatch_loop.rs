@@ -1,0 +1,162 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use tokio::sync::mpsc;
+
+use crate::app::{App, AppAction};
+use crate::engine_port::{AgentOptionsSnapshot, PreferencesPort, TuiEngineEvent, TuiEnginePort};
+
+use super::dispatch::{dispatch_action, RunnerLocalEvent};
+use super::engine_events::apply_engine_event;
+
+pub(super) struct RunnerDispatchPorts {
+    pub(super) engine: Arc<dyn TuiEnginePort>,
+    pub(super) preferences: Arc<dyn PreferencesPort>,
+    pub(super) local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+    pub(super) err_tx: mpsc::UnboundedSender<(Option<String>, String)>,
+    pub(super) pty_write_tx: mpsc::UnboundedSender<(String, Vec<u8>)>,
+    pub(super) mouse_capture: Option<super::MouseCaptureCallback>,
+}
+
+#[derive(Default)]
+pub(super) struct RunnerDispatchState {
+    pub(super) pending_local_merges: HashMap<String, usize>,
+    pub(super) clipboard_tasks: Vec<tokio::task::JoinHandle<()>>,
+    pub(super) paste_deadline: Option<tokio::time::Instant>,
+    pub(super) requested_agent_options: HashSet<String>,
+}
+
+pub(super) fn drain_pending_actions(
+    app: &mut App,
+    ports: &RunnerDispatchPorts,
+    state: &mut RunnerDispatchState,
+) {
+    state.clipboard_tasks.retain(|h| !h.is_finished());
+    let preference_repo = app.services.preference_repo.clone();
+    while let Some(action) = app.pending_actions.pop_front() {
+        if let AppAction::SetMouseCapture(enabled) = action {
+            if let Some(ref cb) = ports.mouse_capture {
+                if let Err(err) = cb(enabled) {
+                    let _ = ports.local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                        "Mouse capture failed: {err}"
+                    )));
+                }
+            }
+            continue;
+        }
+        if let AppAction::CopyToClipboard {
+            kind,
+            text,
+            osc52_copied,
+        } = action
+        {
+            state
+                .clipboard_tasks
+                .push(super::dispatch_clipboard::spawn_copy_to_clipboard(
+                    Arc::clone(&app.services.clipboard),
+                    kind,
+                    text,
+                    osc52_copied,
+                    ports.local_ev_tx.clone(),
+                ));
+            continue;
+        }
+        if let AppAction::PasteClipboard {
+            prefer_image,
+            primary,
+        } = action
+        {
+            state
+                .clipboard_tasks
+                .push(super::dispatch_clipboard::spawn_paste_clipboard(
+                    Arc::clone(&app.services.clipboard),
+                    prefer_image,
+                    primary,
+                    ports.local_ev_tx.clone(),
+                ));
+            state.paste_deadline =
+                Some(tokio::time::Instant::now() + std::time::Duration::from_millis(50));
+            continue;
+        }
+        if let AppAction::ForkBranch {
+            source_thread_id,
+            title,
+        } = action
+        {
+            let parent_cwd = app.effective_thread_cwd(&source_thread_id);
+            let parent_workspace_root = app
+                .thread_store.thread_meta
+                .get(&source_thread_id)
+                .and_then(|m| m.workspace_root.clone())
+                .or_else(|| parent_cwd.clone());
+            super::reconnect::dispatch_fork_branch(
+                Arc::clone(&ports.engine),
+                source_thread_id,
+                title,
+                parent_cwd,
+                parent_workspace_root,
+                ports.local_ev_tx.clone(),
+                ports.err_tx.clone(),
+            );
+            continue;
+        }
+        if let AppAction::ResetThreadSession { ref thread_id } = action {
+            state.requested_agent_options.remove(thread_id);
+        }
+        if let AppAction::MergeBranch {
+            ref source_thread_id,
+            ..
+        } = action
+        {
+            *state
+                .pending_local_merges
+                .entry(source_thread_id.clone())
+                .or_default() += 1;
+        }
+        dispatch_action(
+            Arc::clone(&ports.engine),
+            Arc::clone(&ports.preferences),
+            preference_repo.clone(),
+            action,
+            ports.local_ev_tx.clone(),
+            ports.err_tx.clone(),
+            &ports.pty_write_tx,
+        );
+    }
+}
+
+pub(super) fn cache_snapshot_options(app: &mut App, snapshot: &AgentOptionsSnapshot) {
+    if !snapshot.config_options.is_empty() {
+        apply_engine_event(
+            app,
+            TuiEngineEvent::AgentConfigUpdated {
+                thread_id: snapshot.thread_id.clone(),
+                config_options: snapshot.config_options.clone(),
+            },
+        );
+    }
+    if !snapshot.available_commands.is_empty() {
+        apply_engine_event(
+            app,
+            TuiEngineEvent::AgentCommandsUpdated {
+                thread_id: snapshot.thread_id.clone(),
+                commands: snapshot.available_commands.clone(),
+            },
+        );
+    }
+}
+
+pub(super) fn handle_streamed_engine_event(
+    app: &mut App,
+    event: TuiEngineEvent,
+    pending_local_merges: &mut HashMap<String, usize>,
+) {
+    if let TuiEngineEvent::ThreadMerged { ref thread_id, .. } = event {
+        if let Some(cnt) = pending_local_merges.get_mut(thread_id) {
+            if *cnt > 0 {
+                *cnt -= 1;
+            }
+        }
+    }
+    apply_engine_event(app, event);
+}

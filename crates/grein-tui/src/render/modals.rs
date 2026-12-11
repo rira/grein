@@ -5,12 +5,12 @@ use crate::app::{
 use crate::theme::{ThemePalette, ThemePickerModal};
 use crate::ui::tree::compute_tree_scroll_offset;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::layout::rounded_block;
+use super::layout::{centered_popup_rect, rounded_block, rounded_popup_block};
 use super::settings_modal::{render_settings_modal, SettingsModalHitMap};
 
 pub(super) fn render_config_picker_modal(
@@ -185,8 +185,9 @@ pub(super) fn render_theme_picker_modal(
     area: Rect,
     picker: &ThemePickerModal,
     state: &AppState,
+    theme: &ThemePalette,
 ) -> Option<SettingsModalHitMap> {
-    render_settings_modal(f, area, picker, state)
+    render_settings_modal(f, area, picker, state, theme)
 }
 
 pub(super) fn render_worktree_delete_modal(
@@ -241,9 +242,7 @@ pub(super) fn render_worktree_delete_modal(
     )));
 
     let popup_height = (lines.len() as u16 + 3).max(8).min(area.height.max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let popup_area = centered_popup_rect(area, popup_width, popup_height);
 
     f.render_widget(Clear, popup_area);
     let border_color = if pending.dirty_count > 0 {
@@ -251,18 +250,7 @@ pub(super) fn render_worktree_delete_modal(
     } else {
         theme.warning
     };
-    let mut block = Block::default()
-        .title(" Delete Worktree ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(border_color)
-                .add_modifier(Modifier::BOLD),
-        );
-    if theme.panel_bg != Color::Reset {
-        block = block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
-    }
+    let block = rounded_popup_block(theme, " Delete Worktree ", border_color);
     let widget = Paragraph::new(lines)
         .block(block)
         .wrap(Wrap { trim: false });
@@ -305,23 +293,10 @@ pub(super) fn render_thread_delete_modal(
         )),
     ];
     let popup_height = (lines.len() as u16 + 3).max(8).min(area.height.max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let popup_area = centered_popup_rect(area, popup_width, popup_height);
 
     f.render_widget(Clear, popup_area);
-    let mut block = Block::default()
-        .title(" Delete Context ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(theme.warning)
-                .add_modifier(Modifier::BOLD),
-        );
-    if theme.panel_bg != Color::Reset {
-        block = block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
-    }
+    let block = rounded_popup_block(theme, " Delete Context ", theme.warning);
     f.render_widget(
         Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
         popup_area,
@@ -363,23 +338,10 @@ pub(super) fn render_quit_confirm_modal(
         )),
     ];
     let popup_height = (lines.len() as u16 + 3).max(7).min(area.height.max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let popup_area = centered_popup_rect(area, popup_width, popup_height);
 
     f.render_widget(Clear, popup_area);
-    let mut block = Block::default()
-        .title(" Confirm Quit ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(theme.warning)
-                .add_modifier(Modifier::BOLD),
-        );
-    if theme.panel_bg != Color::Reset {
-        block = block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
-    }
+    let block = rounded_popup_block(theme, " Confirm Quit ", theme.warning);
     f.render_widget(
         Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
         popup_area,
@@ -390,6 +352,7 @@ pub(super) fn render_worktree_autocomplete_popup(
     f: &mut Frame,
     composer_area: Rect,
     state: &AppState,
+    theme: &ThemePalette,
 ) {
     if composer_area.y < 3 || composer_area.width < 20 {
         return;
@@ -405,7 +368,6 @@ pub(super) fn render_worktree_autocomplete_popup(
     }
     let popup_y = composer_area.y.saturating_sub(popup_height);
     let popup_area = Rect::new(composer_area.x, popup_y, composer_area.width, popup_height);
-    let theme = &state.theme_palette;
 
     f.render_widget(Clear, popup_area);
     let block = rounded_block(theme, true).title(" Worktrees (Tab complete · Enter attach) ");
@@ -416,7 +378,7 @@ pub(super) fn render_worktree_autocomplete_popup(
         return;
     }
 
-    let selected = state.worktree_autocomplete_idx.min(candidates.len() - 1);
+    let selected = state.worktree_panel.worktree_autocomplete_idx.min(candidates.len() - 1);
     let scroll = compute_tree_scroll_offset(0, Some(selected), candidates.len(), inner.height);
     let lines: Vec<Line<'static>> = candidates
         .iter()

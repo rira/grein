@@ -7,12 +7,12 @@ use wait_timeout::ChildExt;
 
 use grein_core::ImageAttachment;
 
-trait ClipboardPayloadCodec {
+pub(super) trait ClipboardPayloadCodec {
     fn encode(&self, input: &[u8]) -> String;
     fn decode(&self, input: &str) -> Result<Vec<u8>, String>;
 }
 
-struct StandardBase64Codec;
+pub(super) struct StandardBase64Codec;
 
 impl ClipboardPayloadCodec for StandardBase64Codec {
     fn encode(&self, input: &[u8]) -> String {
@@ -32,14 +32,14 @@ pub(super) fn encode_base64_payload(input: &[u8]) -> String {
     StandardBase64Codec.encode(input)
 }
 
-fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+pub(super) fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     StandardBase64Codec.decode(input)
 }
 
 pub const MAX_CLIPBOARD_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(3);
 const POWERSHELL_COMMAND_TIMEOUT: Duration = Duration::from_secs(6);
-const WSL_POWERSHELL_FALLBACK: &str =
+pub(super) const WSL_POWERSHELL_FALLBACK: &str =
     "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 
 const PREFERRED_IMAGE_MIME_TYPES: &[&str] = &[
@@ -271,269 +271,11 @@ pub fn encode_image_attachment(bytes: &[u8]) -> Result<Option<ImageAttachment>, 
     }))
 }
 
-pub struct WaylandImageReaderBackend {
-    runner: Arc<dyn CommandRunner>,
-}
 
-impl WaylandImageReaderBackend {
-    pub fn new() -> Self {
-        Self::with_runner(Arc::new(SystemCommandRunner))
-    }
-
-    pub fn with_runner(runner: Arc<dyn CommandRunner>) -> Self {
-        Self { runner }
-    }
-}
-
-impl Default for WaylandImageReaderBackend {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ClipboardImageReaderBackend for WaylandImageReaderBackend {
-    fn name(&self) -> &str {
-        "wl-paste"
-    }
-
-    fn stops_fallback_on_empty(&self) -> bool {
-        true
-    }
-
-    fn read_image(&self) -> Result<Option<ImageAttachment>, String> {
-        read_mime_typed_clipboard_image(
-            self.runner.as_ref(),
-            "wl-paste",
-            &["--list-types"],
-            |mime| vec!["--no-newline", "--type", mime],
-            &["nothing is copied", "no selection", "no suitable type"],
-        )
-    }
-}
-
-pub struct X11ImageReaderBackend {
-    runner: Arc<dyn CommandRunner>,
-}
-
-impl X11ImageReaderBackend {
-    pub fn new() -> Self {
-        Self::with_runner(Arc::new(SystemCommandRunner))
-    }
-
-    pub fn with_runner(runner: Arc<dyn CommandRunner>) -> Self {
-        Self { runner }
-    }
-}
-
-impl Default for X11ImageReaderBackend {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ClipboardImageReaderBackend for X11ImageReaderBackend {
-    fn name(&self) -> &str {
-        "xclip"
-    }
-
-    fn read_image(&self) -> Result<Option<ImageAttachment>, String> {
-        read_mime_typed_clipboard_image(
-            self.runner.as_ref(),
-            "xclip",
-            &["-selection", "clipboard", "-t", "TARGETS", "-o"],
-            |mime| vec!["-selection", "clipboard", "-t", mime, "-o"],
-            &["not available", "empty", "no owner"],
-        )
-    }
-}
-
-pub struct MacOsPngpasteBackend {
-    runner: Arc<dyn CommandRunner>,
-}
-
-impl MacOsPngpasteBackend {
-    pub fn new() -> Self {
-        Self::with_runner(Arc::new(SystemCommandRunner))
-    }
-
-    pub fn with_runner(runner: Arc<dyn CommandRunner>) -> Self {
-        Self { runner }
-    }
-}
-
-impl Default for MacOsPngpasteBackend {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ClipboardImageReaderBackend for MacOsPngpasteBackend {
-    fn name(&self) -> &str {
-        "pngpaste"
-    }
-
-    fn read_image(&self) -> Result<Option<ImageAttachment>, String> {
-        run_direct_image_command(
-            self.runner.as_ref(),
-            "pngpaste",
-            &["-"],
-            &["no image data"],
-        )
-    }
-}
-
-pub struct MacOsOsascriptBackend {
-    runner: Arc<dyn CommandRunner>,
-}
-
-impl MacOsOsascriptBackend {
-    pub const SCRIPT: &'static str = "\
-ObjC.import('AppKit');\n\
-ObjC.import('Foundation');\n\
-function writeBytes(data) {\n\
-  if (data && !data.isNil()) {\n\
-    $.NSFileHandle.fileHandleWithStandardOutput.writeData(data);\n\
-    return true;\n\
-  }\n\
-  return false;\n\
-}\n\
-function writePngFromImage(img, pngType) {\n\
-  if (!img || img.isNil()) return false;\n\
-  var tiff = img.TIFFRepresentation;\n\
-  if (!tiff || tiff.isNil()) return false;\n\
-  var rep = $.NSBitmapImageRep.imageRepWithData(tiff);\n\
-  if (!rep || rep.isNil()) return false;\n\
-  var converted = rep.representationUsingTypeProperties(pngType, $.NSDictionary.dictionary);\n\
-  return writeBytes(converted);\n\
-}\n\
-function run() {\n\
-  var pb = $.NSPasteboard.generalPasteboard;\n\
-  if (!pb || pb.isNil()) return;\n\
-  const pngType = (typeof $.NSBitmapImageFileTypePNG === \"number\") ? $.NSBitmapImageFileTypePNG : 4;\n\
-  var png = pb.dataForType('public.png');\n\
-  if (writeBytes(png)) return;\n\
-  var fileUrlStr = pb.stringForType('public.file-url');\n\
-  if ((!fileUrlStr || fileUrlStr.isNil()) && $.NSPasteboardTypeFileURL) {\n\
-    fileUrlStr = pb.stringForType($.NSPasteboardTypeFileURL);\n\
-  }\n\
-  if (fileUrlStr && !fileUrlStr.isNil() && String(ObjC.unwrap(fileUrlStr) || '').length > 0) {\n\
-    var url = $.NSURL.URLWithString(fileUrlStr);\n\
-    if (url && !url.isNil()) {\n\
-      var scheme = url.scheme ? String(ObjC.unwrap(url.scheme) || '').toLowerCase() : '';\n\
-      if (scheme === 'file') {\n\
-        var path = url.path;\n\
-        if (path && !path.isNil()) {\n\
-          var ext = String(ObjC.unwrap(path.pathExtension) || '').toLowerCase();\n\
-          if (/^(png|jpe?g|gif|webp|bmp|tiff?)$/.test(ext)) {\n\
-            var fileData = $.NSData.dataWithContentsOfFile(path);\n\
-            writeBytes(fileData);\n\
-            return;\n\
-          } else if (/^(heic|heif)$/.test(ext)) {\n\
-            var fileImg = $.NSImage.alloc.initWithContentsOfFile(path);\n\
-            writePngFromImage(fileImg, pngType);\n\
-            return;\n\
-          }\n\
-        }\n\
-      }\n\
-    }\n\
-    return;\n\
-  }\n\
-  var tiff = pb.dataForType('public.tiff');\n\
-  if (tiff && !tiff.isNil()) {\n\
-    var rep = $.NSBitmapImageRep.imageRepWithData(tiff);\n\
-    if (rep && !rep.isNil()) {\n\
-      var converted = rep.representationUsingTypeProperties(pngType, $.NSDictionary.dictionary);\n\
-      if (writeBytes(converted)) return;\n\
-    }\n\
-  }\n\
-  var img = $.NSImage.alloc.initWithPasteboard(pb);\n\
-  writePngFromImage(img, pngType);\n\
-}";
-
-    pub fn new() -> Self {
-        Self::with_runner(Arc::new(SystemCommandRunner))
-    }
-
-    pub fn with_runner(runner: Arc<dyn CommandRunner>) -> Self {
-        Self { runner }
-    }
-}
-
-impl Default for MacOsOsascriptBackend {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ClipboardImageReaderBackend for MacOsOsascriptBackend {
-    fn name(&self) -> &str {
-        "osascript"
-    }
-
-    fn read_image(&self) -> Result<Option<ImageAttachment>, String> {
-        run_direct_image_command(
-            self.runner.as_ref(),
-            "osascript",
-            &["-l", "JavaScript", "-e", Self::SCRIPT],
-            &[],
-        )
-    }
-}
-
-pub struct WslPowershellImageReaderBackend {
-    runner: Arc<dyn CommandRunner>,
-}
-
-impl WslPowershellImageReaderBackend {
-    pub const SCRIPT: &'static str = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img = [Windows.Forms.Clipboard]::GetImage(); if ($null -eq $img) { $files = [Windows.Forms.Clipboard]::GetFileDropList(); if ($null -ne $files -and $files.Count -ge 1 -and (Test-Path -LiteralPath $files[0] -PathType Leaf)) { try { $img = [System.Drawing.Image]::FromFile($files[0]) } catch { $img = $null } } }; if ($null -ne $img) { $ms = New-Object System.IO.MemoryStream; try { $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); [Console]::Out.Write([Convert]::ToBase64String($ms.ToArray())) } finally { $ms.Dispose(); $img.Dispose() } }";
-
-    pub fn new() -> Self {
-        Self::with_runner(Arc::new(SystemCommandRunner))
-    }
-
-    pub fn with_runner(runner: Arc<dyn CommandRunner>) -> Self {
-        Self { runner }
-    }
-}
-
-impl Default for WslPowershellImageReaderBackend {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ClipboardImageReaderBackend for WslPowershellImageReaderBackend {
-    fn name(&self) -> &str {
-        "powershell.exe"
-    }
-
-    fn read_image(&self) -> Result<Option<ImageAttachment>, String> {
-        let args = [
-            "-NoProfile",
-            "-NonInteractive",
-            "-STA",
-            "-Command",
-            Self::SCRIPT,
-        ];
-        let output = match self.runner.run("powershell.exe", &args) {
-            Ok(out) => out,
-            Err(err) if is_missing_binary_error(&err) => {
-                self.runner.run(WSL_POWERSHELL_FALLBACK, &args)?
-            }
-            Err(err) => return Err(err),
-        };
-        if !output.status_success {
-            return handle_non_zero_exit("powershell.exe", &output, &[]);
-        }
-        let encoded = String::from_utf8_lossy(&output.stdout);
-        let cleaned: String = encoded.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-        if cleaned.is_empty() {
-            return Ok(None);
-        }
-        let bytes = decode_base64(&cleaned)?;
-        encode_image_attachment(&bytes)
-    }
-}
+pub use super::image_backends::{
+    MacOsOsascriptBackend, MacOsPngpasteBackend, WaylandImageReaderBackend,
+    WslPowershellImageReaderBackend, X11ImageReaderBackend,
+};
 
 pub fn is_wsl_from_env(distro: Option<&str>, interop: Option<&str>) -> bool {
     distro.is_some_and(|v| !v.is_empty()) || interop.is_some_and(|v| !v.is_empty())
@@ -645,7 +387,7 @@ pub fn read_image_with_backends(
     }
 }
 
-fn is_missing_binary_error(err: &str) -> bool {
+pub(super) fn is_missing_binary_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
     lower.contains("no such file or directory")
         || lower.contains("not found")
@@ -658,7 +400,7 @@ pub(crate) fn is_image_validation_error(err: &str) -> bool {
         || err.starts_with("invalid clipboard base64")
 }
 
-fn read_mime_typed_clipboard_image<'a, F>(
+pub(super) fn read_mime_typed_clipboard_image<'a, F>(
     runner: &dyn CommandRunner,
     program: &str,
     list_args: &[&str],
@@ -687,7 +429,7 @@ where
     encode_image_attachment(&data_output.stdout)
 }
 
-fn run_direct_image_command(
+pub(super) fn run_direct_image_command(
     runner: &dyn CommandRunner,
     program: &str,
     args: &[&str],
@@ -701,7 +443,7 @@ fn run_direct_image_command(
     encode_image_attachment(&output.stdout)
 }
 
-fn handle_non_zero_exit(
+pub(super) fn handle_non_zero_exit(
     program: &str,
     output: &CommandOutput,
     empty_stderr_markers: &[&str],
@@ -745,104 +487,3 @@ fn select_preferred_image_mime(advertised_types: &str) -> Option<&'static str> {
         .find(|candidate| available.iter().any(|item| item == candidate))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn macos_osascript_accesses_tiff_representation_as_property_not_call() {
-        assert!(MacOsOsascriptBackend::SCRIPT.contains("img.TIFFRepresentation"));
-        assert!(!MacOsOsascriptBackend::SCRIPT.contains("img.TIFFRepresentation()"));
-    }
-
-    #[test]
-    fn run_command_with_timeout_does_not_hang_on_daemonized_grandchild_holding_pipes() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let start = Instant::now();
-            let res = run_command_with_timeout(
-                "/bin/sh",
-                &["-c", "(sleep 60) & exit 0"],
-                None,
-                Duration::from_secs(2),
-            );
-            let _ = tx.send((start.elapsed(), res));
-        });
-        let (elapsed, res) = rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("run_command_with_timeout hung on daemonized grandchild");
-        let output = res.expect("shell command should exit 0");
-        assert!(output.status_success);
-        assert!(
-            elapsed < Duration::from_secs(1),
-            "expected < 1s return, took {elapsed:?}"
-        );
-    }
-
-    #[test]
-    fn run_write_command_with_timeout_does_not_hang_on_daemonized_grandchild() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let start = Instant::now();
-            let res = run_write_command_with_timeout(
-                "/bin/sh",
-                &["-c", "(sleep 60) & exit 0"],
-                Some(b"clipboard payload"),
-                Duration::from_secs(2),
-            );
-            let _ = tx.send((start.elapsed(), res));
-        });
-        let (elapsed, res) = rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("run_write_command_with_timeout hung on daemonized grandchild");
-        let status = res.expect("shell command should exit 0");
-        assert!(status.success());
-        assert!(
-            elapsed < Duration::from_secs(1),
-            "expected < 1s return, took {elapsed:?}"
-        );
-    }
-
-    #[test]
-    fn run_command_with_timeout_times_out_on_large_stalled_stdin() {
-        let payload = vec![b'x'; 256 * 1024];
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let start = Instant::now();
-            let res = run_command_with_timeout(
-                "/bin/sh",
-                &["-c", "sleep 10"],
-                Some(&payload),
-                Duration::from_millis(150),
-            );
-            let _ = tx.send((start.elapsed(), res));
-        });
-        let (elapsed, res) = rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("run_command_with_timeout hung writing >128 KiB stdin");
-        let err = res.expect_err("stalled stdin reader must time out");
-        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-        assert!(
-            elapsed < Duration::from_secs(1),
-            "expected < 1s timeout, took {elapsed:?}"
-        );
-    }
-
-    #[test]
-    fn clipboard_payload_codec_roundtrip_and_error_cases() {
-        let codec = StandardBase64Codec;
-        for payload in [
-            b"".as_slice(),
-            b"\x00\xff\x89PNG\r\n\x1a\n".as_slice(),
-            b"hello clipboard world!".as_slice(),
-        ] {
-            let encoded = codec.encode(payload);
-            assert_eq!(codec.decode(&encoded).as_deref(), Ok(payload));
-        }
-
-        for invalid in ["abc", "Zg=", "Z===", "YWJj!", "YWJ=YQ=="] {
-            let err = codec.decode(invalid).expect_err("invalid base64 must fail");
-            assert!(is_image_validation_error(&err), "unexpected err: {err}");
-        }
-    }
-}

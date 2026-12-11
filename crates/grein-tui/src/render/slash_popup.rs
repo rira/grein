@@ -65,7 +65,12 @@ fn format_slash_popup_row(
     Line::from(spans)
 }
 
-pub(super) fn render_slash_popup(f: &mut Frame, composer_area: Rect, state: &AppState) {
+pub(super) fn render_slash_popup(
+    f: &mut Frame,
+    composer_area: Rect,
+    state: &AppState,
+    theme: &ThemePalette,
+) {
     if composer_area.y < 3 || composer_area.width < 20 {
         return;
     }
@@ -80,9 +85,8 @@ pub(super) fn render_slash_popup(f: &mut Frame, composer_area: Rect, state: &App
     }
     let popup_y = composer_area.y.saturating_sub(popup_height);
     let popup_area = Rect::new(composer_area.x, popup_y, composer_area.width, popup_height);
-    let theme = &state.theme_palette;
 
-    let is_shell = state.input_buffer.trim_start().starts_with('!');
+    let is_shell = state.composer.input_buffer.trim_start().starts_with('!');
     let title = match (is_shell, popup_area.width >= 54) {
         (true, true) => " Shell (↑/↓ · Tab/→ complete · Enter run · Esc hide) ",
         (true, false) => " Shell ",

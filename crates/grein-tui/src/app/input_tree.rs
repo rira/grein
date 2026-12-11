@@ -1,0 +1,232 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::keymap::UNSUPPORTED_KEY_MODIFIERS;
+
+use super::editing::{is_altgr_char, is_paste_key};
+use super::types::{App, AppAction, FocusedPane, PendingThreadDelete, TreeAction};
+
+impl App {
+    pub(super) fn handle_key_transcript_search(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        match (key.code, ctrl, alt) {
+            (KeyCode::Esc, false, false) | (KeyCode::Char('c' | 'C'), true, false) => {
+                self.interaction.transcript_search.clear();
+            }
+            (KeyCode::Enter, false, false) => {
+                self.interaction.transcript_search.confirm();
+                if !self.interaction.transcript_search.query.is_empty() {
+                    self.recompute_transcript_search_and_scroll();
+                }
+            }
+            (KeyCode::Backspace, false, false) => {
+                self.interaction.transcript_search.query.pop();
+                self.recompute_transcript_search_and_scroll();
+            }
+            _ if is_paste_key(key) => {
+                self.paste_from_clipboard();
+            }
+            (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
+                self.interaction.transcript_search.query.push(c);
+                self.recompute_transcript_search_and_scroll();
+            }
+            _ => {}
+        }
+        self.sync_focus_out();
+    }
+
+    pub(super) fn sibling_or_group_child_target(&self, selected_id: &str) -> (Option<String>, Option<String>) {
+        if self.is_group_thread(selected_id) {
+            (Some(selected_id.to_string()), None)
+        } else {
+            (
+                self.effective_parent_id_for(selected_id),
+                self.inherited_cwd_for(selected_id),
+            )
+        }
+    }
+
+    pub fn handle_key_tree(&mut self, key: KeyEvent) -> Option<TreeAction> {
+        self.handle_key_tree_with_prefix(key, false)
+    }
+
+    pub(super) fn handle_key_tree_with_prefix(
+        &mut self,
+        key: KeyEvent,
+        had_g_prefix: bool,
+    ) -> Option<TreeAction> {
+        self.sync_focus_in();
+        if self.active_is_group()
+            && matches!(
+                self.interaction.focused_pane,
+                FocusedPane::Composer | FocusedPane::Terminal
+            )
+        {
+            self.interaction.focused_pane = FocusedPane::Tree;
+            self.ui_prefs.sidebar_hidden = false;
+            self.sync_focus_out();
+        }
+        if self.interaction.focused_pane != FocusedPane::Tree
+            || key.modifiers.intersects(UNSUPPORTED_KEY_MODIFIERS)
+        {
+            return None;
+        }
+
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let no_ctrl_alt = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if !(!alt && matches!(key.code, KeyCode::Char('z' | 'Z'))) {
+            self.ui_prefs.sidebar_unhidden_by_manage = false;
+        }
+
+        match (key.code, shift) {
+            (KeyCode::Down, false) | (KeyCode::Char('j'), _) if no_ctrl_alt => {
+                if !self.thread_store.tree.nodes.is_empty() {
+                    let curr = self.thread_store.tree.selected_index().unwrap_or(0);
+                    if curr + 1 < self.thread_store.tree.nodes.len() {
+                        self.thread_store.tree.select_index(curr + 1);
+                        self.clear_pane_selection();
+                        let (sel_id, _) = self.selected_tree_thread_info();
+                        self.maybe_request_pty_snapshot(&sel_id);
+                    }
+                }
+                None
+            }
+            (KeyCode::Up, false) | (KeyCode::Char('k'), _) if no_ctrl_alt => {
+                if !self.thread_store.tree.nodes.is_empty() {
+                    let curr = self.thread_store.tree.selected_index().unwrap_or(0);
+                    if curr > 0 {
+                        self.thread_store.tree.select_index(curr - 1);
+                        self.clear_pane_selection();
+                        let (sel_id, _) = self.selected_tree_thread_info();
+                        self.maybe_request_pty_snapshot(&sel_id);
+                    }
+                }
+                None
+            }
+            (KeyCode::Char('J'), _) if no_ctrl_alt => {
+                self.switch_root(true);
+                None
+            }
+            (KeyCode::Char('K'), _) if no_ctrl_alt => {
+                self.switch_root(false);
+                None
+            }
+            (KeyCode::Char('g'), _) if no_ctrl_alt => {
+                if had_g_prefix {
+                    if !self.thread_store.tree.nodes.is_empty() {
+                        if self.thread_store.tree.selected_index() != Some(0) {
+                            self.clear_pane_selection();
+                        }
+                        self.thread_store.tree.select_index(0);
+                        let (sel_id, _) = self.selected_tree_thread_info();
+                        self.maybe_request_pty_snapshot(&sel_id);
+                    }
+                    self.interaction.pending_g_prefix = false;
+                } else {
+                    self.interaction.pending_g_prefix = true;
+                }
+                None
+            }
+            (KeyCode::Char('G'), _) if no_ctrl_alt => {
+                if !self.thread_store.tree.nodes.is_empty() {
+                    let last = self.thread_store.tree.nodes.len() - 1;
+                    if self.thread_store.tree.selected_index() != Some(last) {
+                        self.clear_pane_selection();
+                    }
+                    self.thread_store.tree.select_index(last);
+                    let (sel_id, _) = self.selected_tree_thread_info();
+                    self.maybe_request_pty_snapshot(&sel_id);
+                }
+                None
+            }
+            (KeyCode::Char('f'), _) if no_ctrl_alt => {
+                let (source_thread_id, _) = self.selected_tree_thread_info();
+                self.interaction.status_notice = None;
+                if self.is_group_thread(&source_thread_id) {
+                    self.pending_actions.push_back(AppAction::CreateAgentThread {
+                        title: None,
+                        cwd: None,
+                        parent_thread_id: Some(source_thread_id),
+                        agent_provider: None,
+                    });
+                } else {
+                    self.pending_actions.push_back(AppAction::ForkBranch {
+                        source_thread_id,
+                        title: None,
+                    });
+                }
+                None
+            }
+            (KeyCode::Char('z' | 'Z'), _) if !alt => {
+                self.toggle_manage_zoom_from_z();
+                None
+            }
+            (KeyCode::Char('a'), false) if no_ctrl_alt => {
+                let (sel_id, _) = self.selected_tree_thread_info();
+                self.interaction.status_notice = None;
+                let (parent_thread_id, cwd) = self.sibling_or_group_child_target(&sel_id);
+                match parent_thread_id {
+                    Some(pid) => {
+                        self.pending_actions.push_back(AppAction::CreateAgentThread {
+                            title: None,
+                            cwd,
+                            parent_thread_id: Some(pid),
+                            agent_provider: None,
+                        });
+                    }
+                    None => {
+                        self.pending_actions
+                            .push_back(AppAction::CreateRoot { title: None, cwd });
+                    }
+                }
+                None
+            }
+            (KeyCode::Char('s'), _) if no_ctrl_alt => {
+                let (sel_id, _) = self.selected_tree_thread_info();
+                let (parent_thread_id, cwd) = self.sibling_or_group_child_target(&sel_id);
+                self.dispatch_create_terminal(parent_thread_id, cwd);
+                None
+            }
+            (KeyCode::Char('r'), _) if no_ctrl_alt => {
+                self.begin_inline_rename();
+                None
+            }
+            (KeyCode::Char('d'), _) if no_ctrl_alt => {
+                if self.thread_store.threads.len() <= 1 {
+                    self.interaction.status_notice = Some("Cannot delete the only context".to_string());
+                } else {
+                    let (thread_id, title) = self.selected_tree_thread_info();
+                    self.modals
+                        .set_thread_delete(PendingThreadDelete { thread_id, title });
+                }
+                None
+            }
+            (KeyCode::Char('H'), _) if no_ctrl_alt => {
+                self.collapse_all_in_tree();
+                None
+            }
+            (KeyCode::Char('L'), _) if no_ctrl_alt => {
+                self.expand_all_in_tree();
+                None
+            }
+            (KeyCode::Char(' '), _) if no_ctrl_alt => {
+                let (sel_id, _) = self.selected_tree_thread_info();
+                self.toggle_tree_fold(&sel_id);
+                None
+            }
+            (KeyCode::Left, false) | (KeyCode::Char('h'), _) if no_ctrl_alt => {
+                self.fold_or_jump_parent_in_tree();
+                None
+            }
+            (KeyCode::Right, false) | (KeyCode::Char('l'), _) if no_ctrl_alt => {
+                let _ = self.expand_or_step_child_in_tree();
+                None
+            }
+            (KeyCode::Enter, _) => self.activate_selected_tree_node(),
+            _ => None,
+        }
+    }
+}

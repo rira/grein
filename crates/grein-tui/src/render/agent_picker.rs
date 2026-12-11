@@ -1,5 +1,6 @@
 use crate::app::{AgentPickerModal, AppState};
 use crate::engine_port::AgentProviderInfo;
+use crate::theme::ThemePalette;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -36,12 +37,12 @@ pub(super) fn render_agent_picker_modal(
     area: Rect,
     picker: &AgentPickerModal,
     state: &AppState,
+    theme: &ThemePalette,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let theme = &state.theme_palette;
-    let providers = &state.agent_providers;
+    let providers = &state.ui_prefs.agent_providers;
     let selected_idx = picker.selected_idx.min(providers.len().saturating_sub(1));
     let selected_provider = providers.get(selected_idx);
     let show_hint = selected_provider.is_some_and(|p| !p.available);
@@ -66,12 +67,12 @@ pub(super) fn render_agent_picker_modal(
     }
 
     let target_id = if picker.target_thread_id.is_empty() {
-        state.active_thread_id.as_str()
+        state.thread_store.active_thread_id.as_str()
     } else {
         picker.target_thread_id.as_str()
     };
     let active_provider_id = state
-        .thread_meta
+        .thread_store.thread_meta
         .get(target_id)
         .and_then(|m| m.agent_provider.as_deref())
         .map(str::trim)
@@ -85,7 +86,7 @@ pub(super) fn render_agent_picker_modal(
         .map(|p| p.display_name.clone())
         .or_else(|| {
             state
-                .default_agent_provider
+                .ui_prefs.default_agent_provider
                 .as_deref()
                 .map(|id| provider_display_for_id(providers, id))
         })

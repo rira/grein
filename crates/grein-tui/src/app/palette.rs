@@ -4,11 +4,11 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::fuzzy::{FuzzyMatcher, UnicodeDpFuzzyMatcher};
 use crate::keymap::BindableAction;
-use crate::search::clamp_char_boundary;
+use crate::ui::apply_edit_key_to;
 
 use super::command_registry::{resolve_arg_candidates, COMMAND_SPECS};
-use super::editing::{is_altgr_char, is_paste_key, prev_word_boundary};
-use super::types::App;
+use super::editing::is_paste_key;
+use super::types::{App, OverlayModal, PaletteModalState};
 
 pub fn palette_command_specs() -> &'static [(&'static str, &'static str)] {
     super::command_registry::palette_command_specs()
@@ -85,16 +85,18 @@ fn score_command_match(
 impl App {
     pub fn open_command_palette(&mut self, initial: &str) {
         self.prepare_for_modal();
-        self.status_notice = None;
-        self.palette_active = true;
-        self.palette_input = initial.to_string();
-        self.palette_cursor = self.palette_input.len();
-        self.palette_match_idx = 0;
+        self.interaction.status_notice = None;
+        self.modals.active = Some(OverlayModal::Palette(PaletteModalState {
+            input: crate::ui::SingleLineInput::new(initial),
+            match_idx: 0,
+        }));
     }
 
     pub fn palette_entries(&self) -> Vec<PaletteEntry> {
         let trimmed = self
-            .palette_input
+            .modals
+            .palette()
+            .map_or("", |p| p.input.buffer.as_str())
             .trim_start_matches([':', '/'])
             .trim_start();
         let needle = trimmed.split_whitespace().next().unwrap_or("");
@@ -190,8 +192,9 @@ impl App {
     }
 
     pub fn palette_arg_candidates(&self) -> Option<(usize, usize, String, Vec<String>)> {
-        let pos = clamp_char_boundary(&self.palette_input, self.palette_cursor);
-        let before_cursor = &self.palette_input[..pos];
+        let p = self.modals.palette()?;
+        let pos = p.input.clamped_cursor();
+        let before_cursor = &p.input.buffer[..pos];
         let trimmed_start_offset = before_cursor.len()
             - before_cursor
                 .trim_start_matches([':', '/', ' ', '\t'])
@@ -266,7 +269,7 @@ impl App {
             && !self.try_execute_provider_palette_command(trimmed)
         {
             let cmd_name = trimmed.split_whitespace().next().unwrap_or(trimmed);
-            self.status_notice = Some(format!("Unknown sidebar command: :{cmd_name}"));
+            self.interaction.status_notice = Some(format!("Unknown sidebar command: :{cmd_name}"));
         }
     }
 
@@ -274,7 +277,11 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        let pos = clamp_char_boundary(&self.palette_input, self.palette_cursor);
+        let Some(p) = self.modals.palette() else {
+            return;
+        };
+        let pos = p.input.clamped_cursor();
+        let input_empty = p.input.buffer.is_empty();
         let entries = self.palette_entries();
         let arg_completion = self.palette_arg_candidates();
         let nav_len = arg_completion
@@ -283,18 +290,15 @@ impl App {
 
         match (key.code, ctrl, alt) {
             (KeyCode::Esc, false, false) | (KeyCode::Char('c' | 'C'), true, false) => {
-                self.palette_active = false;
-                self.palette_input.clear();
-                self.palette_cursor = 0;
-                self.palette_match_idx = 0;
+                self.modals.active = None;
             }
             (KeyCode::Enter, false, false) => {
-                let raw = std::mem::take(&mut self.palette_input);
+                let Some(OverlayModal::Palette(mut p)) = self.modals.active.take() else {
+                    return;
+                };
+                let raw = std::mem::take(&mut p.input.buffer);
                 let from_palette = true;
-                let match_idx = self.palette_match_idx;
-                self.palette_active = false;
-                self.palette_cursor = 0;
-                self.palette_match_idx = 0;
+                let match_idx = p.match_idx;
                 let trimmed = raw.trim().trim_start_matches([':', '/']).trim();
                 if !trimmed.is_empty() {
                     let has_args = trimmed.contains(char::is_whitespace);
@@ -311,32 +315,37 @@ impl App {
             }
             (KeyCode::Tab, false, false) => {
                 if let Some((arg_start, end_pos, _, cands)) = arg_completion {
-                    let idx = self.palette_match_idx.min(cands.len() - 1);
-                    let chosen = &cands[idx];
-                    self.palette_input.replace_range(arg_start..end_pos, chosen);
-                    self.palette_cursor = arg_start + chosen.len();
-                    self.palette_match_idx = 0;
+                    if let Some(p) = self.modals.palette_mut() {
+                        let idx = p.match_idx.min(cands.len() - 1);
+                        let chosen = &cands[idx];
+                        p.input.buffer.replace_range(arg_start..end_pos, chosen);
+                        p.input.cursor = arg_start + chosen.len();
+                        p.match_idx = 0;
+                    }
                 } else if !entries.is_empty() {
-                    let idx = self.palette_match_idx.min(entries.len() - 1);
-                    let chosen = &entries[idx];
-                    let before_cursor = &self.palette_input[..pos];
-                    let trimmed_start_offset = before_cursor.len()
-                        - before_cursor
-                            .trim_start_matches([':', '/', ' ', '\t'])
-                            .len();
-                    let token_before = &before_cursor[trimmed_start_offset..];
-                    if !token_before.contains(char::is_whitespace) {
-                        if !token_before.eq_ignore_ascii_case(&chosen.name) {
-                            self.palette_input
-                                .replace_range(trimmed_start_offset..pos, &chosen.name);
-                            self.palette_cursor = trimmed_start_offset + chosen.name.len();
-                            self.palette_match_idx = 0;
-                        } else if !self.palette_input[pos..].starts_with(' ')
-                            && !chosen.arg_hint.is_empty()
-                        {
-                            self.palette_input.insert(pos, ' ');
-                            self.palette_cursor = pos + 1;
-                            self.palette_match_idx = 0;
+                    if let Some(p) = self.modals.palette_mut() {
+                        let idx = p.match_idx.min(entries.len() - 1);
+                        let chosen = &entries[idx];
+                        let before_cursor = &p.input.buffer[..pos];
+                        let trimmed_start_offset = before_cursor.len()
+                            - before_cursor
+                                .trim_start_matches([':', '/', ' ', '\t'])
+                                .len();
+                        let token_before = &before_cursor[trimmed_start_offset..];
+                        if !token_before.contains(char::is_whitespace) {
+                            if !token_before.eq_ignore_ascii_case(&chosen.name) {
+                                p.input
+                                    .buffer
+                                    .replace_range(trimmed_start_offset..pos, &chosen.name);
+                                p.input.cursor = trimmed_start_offset + chosen.name.len();
+                                p.match_idx = 0;
+                            } else if !p.input.buffer[pos..].starts_with(' ')
+                                && !chosen.arg_hint.is_empty()
+                            {
+                                p.input.buffer.insert(pos, ' ');
+                                p.input.cursor = pos + 1;
+                                p.match_idx = 0;
+                            }
                         }
                     }
                 }
@@ -345,72 +354,41 @@ impl App {
                 if !shift || key.code != KeyCode::Up =>
             {
                 if nav_len > 0 {
-                    let cur = self.palette_match_idx.min(nav_len - 1);
-                    self.palette_match_idx = (cur + nav_len - 1) % nav_len;
+                    if let Some(p) = self.modals.palette_mut() {
+                        let cur = p.match_idx.min(nav_len - 1);
+                        p.match_idx = (cur + nav_len - 1) % nav_len;
+                    }
                 }
             }
             (KeyCode::Down, false, false) | (KeyCode::Char('n' | 'N'), true, false)
                 if !shift || key.code != KeyCode::Down =>
             {
                 if nav_len > 0 {
-                    let cur = self.palette_match_idx.min(nav_len - 1);
-                    self.palette_match_idx = (cur + 1) % nav_len;
-                }
-            }
-            (KeyCode::Char('a' | 'A'), true, false) | (KeyCode::Home, false, false) => {
-                self.palette_cursor = 0;
-            }
-            (KeyCode::Char('e' | 'E'), true, false) | (KeyCode::End, false, false) => {
-                self.palette_cursor = self.palette_input.len();
-            }
-            (KeyCode::Char('u' | 'U'), true, false) => {
-                self.palette_input.drain(..pos);
-                self.palette_cursor = 0;
-                self.palette_match_idx = 0;
-            }
-            (KeyCode::Char('w' | 'W'), true, false) => {
-                let start = prev_word_boundary(&self.palette_input, pos);
-                self.palette_input.drain(start..pos);
-                self.palette_cursor = start;
-                self.palette_match_idx = 0;
-            }
-            (KeyCode::Left, false, false) if !shift && pos > 0 => {
-                if let Some((idx, _)) = self.palette_input[..pos].char_indices().next_back() {
-                    self.palette_cursor = idx;
-                }
-            }
-            (KeyCode::Right, false, false) if !shift && pos < self.palette_input.len() => {
-                if let Some(ch) = self.palette_input[pos..].chars().next() {
-                    self.palette_cursor = pos + ch.len_utf8();
-                }
-            }
-            (KeyCode::Backspace, false, false) => {
-                if self.palette_input.is_empty() {
-                    self.palette_active = false;
-                    self.palette_cursor = 0;
-                    self.palette_match_idx = 0;
-                } else if pos > 0 {
-                    if let Some((idx, _)) = self.palette_input[..pos].char_indices().next_back() {
-                        self.palette_input.remove(idx);
-                        self.palette_cursor = idx;
-                        self.palette_match_idx = 0;
+                    if let Some(p) = self.modals.palette_mut() {
+                        let cur = p.match_idx.min(nav_len - 1);
+                        p.match_idx = (cur + 1) % nav_len;
                     }
                 }
             }
-            (KeyCode::Delete, false, false) if pos < self.palette_input.len() => {
-                self.palette_input.remove(pos);
-                self.palette_cursor = pos;
-                self.palette_match_idx = 0;
+            (KeyCode::Backspace, false, false) if input_empty => {
+                self.modals.active = None;
             }
             _ if is_paste_key(key) => {
                 self.paste_from_clipboard();
             }
-            (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
-                self.palette_input.insert(pos, c);
-                self.palette_cursor = pos + c.len_utf8();
-                self.palette_match_idx = 0;
+            _ => {
+                if let Some(p) = self.modals.palette_mut() {
+                    let outcome = apply_edit_key_to(
+                        &mut p.input.buffer,
+                        &mut p.input.cursor,
+                        key,
+                        true,
+                    );
+                    if outcome.text_changed() {
+                        p.match_idx = 0;
+                    }
+                }
             }
-            _ => {}
         }
     }
 }

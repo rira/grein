@@ -366,11 +366,11 @@ fn push_unique_ci(out: &mut Vec<String>, val: String) {
 }
 
 fn loaded_profile_names(app: &App) -> Vec<String> {
-    if app.profiles.is_empty() {
+    if app.ui_prefs.profiles.is_empty() {
         vec!["default".to_string()]
     } else {
-        let mut out = Vec::with_capacity(app.profiles.len());
-        for p in &app.profiles {
+        let mut out = Vec::with_capacity(app.ui_prefs.profiles.len());
+        for p in &app.ui_prefs.profiles {
             push_unique_ci(&mut out, p.name.clone());
         }
         out
@@ -428,7 +428,7 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
         }
         "agent" => {
             if prior.is_empty() {
-                for provider in &app.agent_providers {
+                for provider in &app.ui_prefs.agent_providers {
                     push_unique_ci(&mut out, provider.id.clone());
                 }
             }
@@ -450,8 +450,8 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
                 && (prior[0] == "--default" || prior[0].eq_ignore_ascii_case("default"));
             if prior.is_empty() || is_default_prefix {
                 if let Some(opt) = app
-                    .thread_config_options
-                    .get(&app.active_thread_id)
+                    .thread_store.thread_config_options
+                    .get(&app.thread_store.active_thread_id)
                     .and_then(|opts| find_config_option(opts, config_id))
                 {
                     for choice in &opt.options {

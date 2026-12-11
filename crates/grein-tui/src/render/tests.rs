@@ -14,7 +14,7 @@ fn test_composer_multiline_auto_grow_and_scroll() {
     let backend = TestBackend::new(80, 24);
     let mut terminal = Terminal::new(backend).unwrap();
     let mut app = App::new();
-    app.input_buffer = "line1\nline2\nline3\nline4".to_string();
+    app.composer.input_buffer = "line1\nline2\nline3\nline4".to_string();
 
     terminal.draw(|f| render_app(f, &app)).unwrap();
 
@@ -38,8 +38,8 @@ fn test_render_writes_max_scroll_renders_popup_and_tree_status() {
     let backend = TestBackend::new(110, 28);
     let mut terminal = Terminal::new(backend).unwrap();
     let mut app = App::new();
-    app.active_thread_id = "t-1".to_string();
-    app.threads = vec![
+    app.thread_store.active_thread_id = "t-1".to_string();
+    app.thread_store.threads = vec![
         ThreadItem {
             id: "t-1".to_string(),
             title: "Trunk".to_string(),
@@ -53,11 +53,11 @@ fn test_render_writes_max_scroll_renders_popup_and_tree_status() {
             anchors: Vec::new(),
         },
     ];
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("t-1".to_string(), "streaming".to_string());
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("t-2".to_string(), "error".to_string());
-    app.active_transcript_md = (0..40)
+    app.thread_store.active_transcript_md = (0..40)
         .map(|i| format!("Line {i}: long wrapped content for testing transcript scroll"))
         .collect::<Vec<_>>()
         .join("\n");
@@ -102,28 +102,28 @@ fn all_modals_render_without_panic_on_zero_sized_terminal() {
     type ModalCase = (&'static str, fn(&mut App));
     let cases: [ModalCase; 11] = [
         ("pending_permission", |app| {
-            app.pending_permission = Some(PendingPermission::simple(
+            app.push_permission(PendingPermission::simple(
                 "req-1",
                 "Allow tool execution?",
             ));
         }),
         ("show_help_modal", |app| {
-            app.show_help_modal = true;
+            app.modals.active = Some(crate::app::OverlayModal::Help(Default::default()));
         }),
         ("theme_picker", |app| {
-            app.theme_picker = Some(ThemePickerModal::new(
+            app.modals.active = Some(crate::app::OverlayModal::Settings(ThemePickerModal::new(
                 ThemePreset::default(),
                 BTreeMap::new(),
-            ));
+            )));
         }),
         ("agent_picker", |app| {
-            app.agent_picker = Some(AgentPickerModal {
+            app.modals.active = Some(crate::app::OverlayModal::AgentPicker(AgentPickerModal {
                 selected_idx: 0,
                 target_thread_id: "t-1".to_string(),
-            });
+            }));
         }),
         ("config_picker", |app| {
-            app.config_picker = Some(ConfigPickerModal {
+            app.modals.active = Some(crate::app::OverlayModal::ConfigPicker(ConfigPickerModal {
                 thread_id: "t-1".to_string(),
                 config_id: "model".to_string(),
                 title: "Model".to_string(),
@@ -131,10 +131,10 @@ fn all_modals_render_without_panic_on_zero_sized_terminal() {
                 options: Vec::new(),
                 selected_index: 0,
                 set_default: false,
-            });
+            }));
         }),
         ("pending_worktree_delete", |app| {
-            app.pending_worktree_delete = Some(PendingWorktreeDelete {
+            app.modals.set_worktree_delete(PendingWorktreeDelete {
                 path: "/tmp/wt".to_string(),
                 label: "wt-1".to_string(),
                 dirty_count: 1,
@@ -143,13 +143,13 @@ fn all_modals_render_without_panic_on_zero_sized_terminal() {
             });
         }),
         ("pending_thread_delete", |app| {
-            app.pending_thread_delete = Some(PendingThreadDelete {
+            app.modals.set_thread_delete(PendingThreadDelete {
                 thread_id: "t-1".to_string(),
                 title: "Thread".to_string(),
             });
         }),
         ("pending_quit_confirm", |app| {
-            app.pending_quit_confirm = Some(PendingQuitConfirm {
+            app.modals.set_quit_confirm(PendingQuitConfirm {
                 active_terminals: 1,
                 busy_agents: 1,
             });
@@ -161,7 +161,7 @@ fn all_modals_render_without_panic_on_zero_sized_terminal() {
             app.open_profile_picker(None);
         }),
         ("pending_profile_enter", |app| {
-            app.pending_profile_enter = Some(PendingProfileEnterConfirm {
+            app.modals.set_profile_enter(PendingProfileEnterConfirm {
                 target_thread_id: "t-2".to_string(),
                 target_profile: "prod-rw".to_string(),
                 badge: "PROD-RW".to_string(),
@@ -192,16 +192,16 @@ fn composer_cursor_is_not_placed_out_of_bounds_on_tiny_rects() {
     for (w, h) in [(2, 10), (1, 10), (80, 2), (80, 3)] {
         let mut app = App::new();
         app.set_focus(FocusedPane::Composer);
-        app.input_buffer = "hello world".to_string();
-        app.cursor_position = app.input_buffer.len();
+        app.composer.input_buffer = "hello world".to_string();
+        app.composer.cursor_position = app.composer.input_buffer.len();
 
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
 
         assert!(
-            app.pane_rects.composer_inner.is_none(),
+            app.interaction.pane_rects.composer_inner.is_none(),
             "expected no composer_inner on ({w}, {h}), got {:?}",
-            app.pane_rects.composer_inner
+            app.interaction.pane_rects.composer_inner
         );
         let pos = terminal.get_cursor_position().unwrap();
         assert!(
@@ -212,12 +212,12 @@ fn composer_cursor_is_not_placed_out_of_bounds_on_tiny_rects() {
 
     let mut app = App::new();
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer = "hello".to_string();
-    app.cursor_position = 5;
+    app.composer.input_buffer = "hello".to_string();
+    app.composer.cursor_position = 5;
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let inner = app
-        .pane_rects
+        .interaction.pane_rects
         .composer_inner
         .expect("80x24 should have composer_inner");
     let pos = terminal.get_cursor_position().unwrap();
@@ -235,14 +235,14 @@ fn terminal_pane_hides_cursor_in_scrollback() {
 
     let setup_terminal_app = |scrollback_offset: usize| {
         let mut app = App::new();
-        app.active_thread_id = "term-1".to_string();
-        app.threads = vec![ThreadItem {
+        app.thread_store.active_thread_id = "term-1".to_string();
+        app.thread_store.threads = vec![ThreadItem {
             id: "term-1".to_string(),
             title: "Shell".to_string(),
             custom_name: None,
             anchors: Vec::new(),
         }];
-        app.thread_meta.insert(
+        app.thread_store.thread_meta.insert(
             "term-1".to_string(),
             ThreadMeta {
                 thread_id: "term-1".to_string(),
@@ -250,7 +250,7 @@ fn terminal_pane_hides_cursor_in_scrollback() {
                 ..Default::default()
             },
         );
-        app.pty_screens.insert(
+        app.thread_store.pty_screens.insert(
             "term-1".to_string(),
             PtyScreenSnapshot {
                 rows: 20,
@@ -271,6 +271,7 @@ fn terminal_pane_hides_cursor_in_scrollback() {
         .draw(|f| render_app_mut(f, &mut live_app))
         .unwrap();
     let inner = live_app
+        .interaction
         .pane_rects
         .right_inner
         .expect("terminal inner rect should exist");
@@ -293,16 +294,16 @@ fn terminal_pane_hides_cursor_in_scrollback() {
 #[test]
 fn composer_footer_shows_latest_tail_of_thinking_preview() {
     let mut app = App::new();
-    app.active_thread_id = "t-1".to_string();
-    app.threads = vec![ThreadItem {
+    app.thread_store.active_thread_id = "t-1".to_string();
+    app.thread_store.threads = vec![ThreadItem {
         id: "t-1".to_string(),
         title: "Main".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     }];
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("t-1".to_string(), "thinking".to_string());
-    app.thread_thoughts.insert(
+    app.thread_store.thread_thoughts.insert(
         "t-1".to_string(),
         "First opening thought words\nsecond line\nfinal tail update".to_string(),
     );
@@ -311,7 +312,7 @@ fn composer_footer_shows_latest_tail_of_thinking_preview() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
 
     let composer_inner = app
-        .pane_rects
+        .interaction.pane_rects
         .composer_inner
         .expect("composer_inner should exist");
     let footer_row = composer_inner.y + composer_inner.height;
@@ -361,8 +362,8 @@ fn depth0_sidebar_renders_workspace_identity_for_roots() {
     use grein_core::ThreadKind;
 
     let mut app = App::new();
-    app.active_thread_id = "r1".to_string();
-    app.threads = vec![
+    app.thread_store.active_thread_id = "r1".to_string();
+    app.thread_store.threads = vec![
         ThreadItem {
             id: "r1".to_string(),
             title: "Main".to_string(),
@@ -376,7 +377,7 @@ fn depth0_sidebar_renders_workspace_identity_for_roots() {
             anchors: Vec::new(),
         },
     ];
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "r1".to_string(),
         ThreadMeta {
             thread_id: "r1".to_string(),
@@ -387,7 +388,7 @@ fn depth0_sidebar_renders_workspace_identity_for_roots() {
             ..Default::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "r2".to_string(),
         ThreadMeta {
             thread_id: "r2".to_string(),
@@ -424,14 +425,14 @@ fn agent_pane_title_prefers_workspace_root_over_cwd_when_remote_absent() {
     use grein_core::ThreadKind;
 
     let mut app = App::new();
-    app.active_thread_id = "r1".to_string();
-    app.threads = vec![ThreadItem {
+    app.thread_store.active_thread_id = "r1".to_string();
+    app.thread_store.threads = vec![ThreadItem {
         id: "r1".to_string(),
         title: "Main".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     }];
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "r1".to_string(),
         ThreadMeta {
             thread_id: "r1".to_string(),
@@ -469,8 +470,8 @@ fn plan_strip_anchored_connector_and_step_contrast() {
     use ratatui::style::Modifier;
 
     let mut app = App::new();
-    app.active_thread_id = "t-1".to_string();
-    app.thread_plans.insert(
+    app.thread_store.active_thread_id = "t-1".to_string();
+    app.thread_store.thread_plans.insert(
         "t-1".to_string(),
         vec![
             PlanEntry {
@@ -524,7 +525,7 @@ fn plan_strip_anchored_connector_and_step_contrast() {
     assert!(row_text(4).starts_with("    ✖ Step failed"), "got: {:?}", row_text(4));
     assert!(row_text(5).starts_with("    – Step skipped"), "got: {:?}", row_text(5));
 
-    let theme = &app.theme_palette;
+    let theme = &app.ui_prefs.theme_palette;
     // x=0 is 1-col left margin; prefix starts at x=1: " └ " (x=1..4), glyph at x=4, text at x=6
     assert_eq!(buf[(2, 1)].symbol(), "└");
     assert_eq!(buf[(2, 1)].fg, theme.muted);
@@ -551,7 +552,7 @@ fn plan_strip_anchored_connector_and_step_contrast() {
     assert_eq!(buf[(6, 5)].fg, theme.muted);
 
     // Row 0 gets " └ " even when status is Pending
-    app.thread_plans.insert(
+    app.thread_store.thread_plans.insert(
         "t-1".to_string(),
         vec![PlanEntry {
             content: "First pending".to_string(),
@@ -571,17 +572,17 @@ fn plan_strip_anchored_connector_and_step_contrast() {
 #[test]
 fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
     use crate::engine_port::{PlanEntry, PlanEntryStatus};
-    use crate::runner::now_epoch_ms;
+    use crate::status::now_epoch_ms;
     use ratatui::layout::Rect;
     use ratatui::style::Modifier;
 
     let mut app = App::new();
-    app.active_thread_id = "t-1".to_string();
-    app.thread_thoughts.insert(
+    app.thread_store.active_thread_id = "t-1".to_string();
+    app.thread_store.thread_thoughts.insert(
         "t-1".to_string(),
         "Earlier finished paragraph\n\nSubagent parallelization in Wave 2".to_string(),
     );
-    app.thread_turn_started_ms
+    app.thread_store.thread_turn_started_ms
         .insert("t-1".to_string(), now_epoch_ms().saturating_sub(6_000));
 
     // Thought-only strip has height 1
@@ -604,13 +605,13 @@ fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
     );
     assert!(line.contains("6s") || line.contains("7s"), "expected elapsed, got: {line:?}");
 
-    let theme = &app.theme_palette;
+    let theme = &app.ui_prefs.theme_palette;
     let has_accent_bold = (0..80)
         .any(|x| buf[(x, 0)].fg == theme.accent && buf[(x, 0)].modifier.contains(Modifier::BOLD));
     assert!(has_accent_bold, "expected shimmer accent+bold cells in thought header");
 
     // Non-empty plan overrides summary with active thought, hides (ctrl+o) when expanded
-    app.thread_plans.insert(
+    app.thread_store.thread_plans.insert(
         "t-1".to_string(),
         vec![
             PlanEntry {
@@ -641,7 +642,7 @@ fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
     );
 
     // Collapsed summary shows (ctrl+o)
-    app.thread_plan_collapsed.insert("t-1".to_string(), true);
+    app.thread_store.thread_plan_collapsed.insert("t-1".to_string(), true);
     let mut terminal3 = Terminal::new(TestBackend::new(100, 1)).unwrap();
     terminal3
         .draw(|f| render_plan_strip(f, Rect::new(0, 0, 100, 1), &app))
@@ -654,8 +655,8 @@ fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
     );
 
     // Finished/idle plan renders plain muted without shimmer
-    app.thread_thoughts.remove("t-1");
-    app.thread_plans.insert(
+    app.thread_store.thread_thoughts.remove("t-1");
+    app.thread_store.thread_plans.insert(
         "t-1".to_string(),
         vec![PlanEntry {
             content: "Step 1".to_string(),
@@ -678,8 +679,8 @@ fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
 fn worktree_diff_pane_disables_list_hanging_indent_and_spacing() {
     let mut app = App::default();
     app.set_focus(crate::app::FocusedPane::Tree);
-    app.sidebar_view = crate::app::SidebarView::Worktrees;
-    app.worktrees = vec![crate::engine_port::WorktreeEntry {
+    app.worktree_panel.sidebar_view = crate::app::SidebarView::Worktrees;
+    app.worktree_panel.worktrees = vec![crate::engine_port::WorktreeEntry {
         repo_name: "grein".to_string(),
         repo_root: "/tmp/grein".to_string(),
         path: "/tmp/grein-wt".to_string(),
@@ -693,10 +694,10 @@ fn worktree_diff_pane_disables_list_hanging_indent_and_spacing() {
         deleted_lines: 0,
         attached_thread_ids: Vec::new(),
     }];
-    app.worktree_selected_idx = 1;
+    app.worktree_panel.worktree_selected_idx = 1;
     app.clamp_worktree_selection();
-    app.worktree_diff_path = Some("/tmp/grein-wt".to_string());
-    app.worktree_diff_preview =
+    app.worktree_panel.worktree_diff_path = Some("/tmp/grein-wt".to_string());
+    app.worktree_panel.worktree_diff_preview =
         " 1. context numbered line wraps across width\n 2. second numbered line wraps across width"
             .to_string();
 
@@ -704,18 +705,18 @@ fn worktree_diff_pane_disables_list_hanging_indent_and_spacing() {
     terminal.draw(|f| super::render_mut(f, &mut app)).unwrap();
 
     assert!(
-        !app.last_rendered_lines.is_empty(),
+        !app.interaction.last_rendered_lines.is_empty(),
         "expected worktree diff lines to be captured"
     );
     assert!(
-        app.last_rendered_meta
+        app.interaction.last_rendered_meta
             .iter()
             .all(|m| m.hanging_indent_cols == 0),
         "worktree diff lines must never trigger hanging indent: {:?}",
-        app.last_rendered_meta
+        app.interaction.last_rendered_meta
     );
     let plain: Vec<String> = app
-        .last_rendered_lines
+        .interaction.last_rendered_lines
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
         .collect();

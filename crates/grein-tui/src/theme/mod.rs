@@ -164,79 +164,72 @@ impl FromStr for ThemePreset {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThemePalette {
-    pub bg: Color,
-    pub panel_bg: Color,
-    pub status_bar_bg: Color,
-    pub selection_bg: Color,
-    pub selection_fg: Color,
-    pub selection_bar: Color,
-    pub border_focused: Color,
-    pub border_unfocused: Color,
-    pub table_border: Color,
-    pub table_header: Color,
-    pub heading: Color,
-    pub text: Color,
-    pub user_text: Color,
-    pub inline_code: Color,
-    pub inline_code_bg: Color,
-    pub code_comment: Color,
-    pub muted: Color,
-    pub ghost_text: Color,
-    pub accent: Color,
-    pub accent_secondary: Color,
-    pub user_accent: Color,
-    pub dirty: Color,
-    pub success: Color,
-    pub error: Color,
-    pub warning: Color,
-    pub diff_add: Color,
-    pub diff_del: Color,
-    pub diff_hunk: Color,
-    pub pill_write_bg: Color,
-    pub pill_write_fg: Color,
-    pub pill_manage_bg: Color,
-    pub pill_manage_fg: Color,
-}
-
 type ColorGetter = fn(&ThemePalette) -> Color;
 type ColorMutGetter = fn(&mut ThemePalette) -> &mut Color;
 
-const THEME_COLOR_FIELDS: &[(&str, ColorGetter, ColorMutGetter)] = &[
-    ("bg", |p| p.bg, |p| &mut p.bg),
-    ("panel_bg", |p| p.panel_bg, |p| &mut p.panel_bg),
-    ("status_bar_bg", |p| p.status_bar_bg, |p| &mut p.status_bar_bg),
-    ("selection_bg", |p| p.selection_bg, |p| &mut p.selection_bg),
-    ("selection_fg", |p| p.selection_fg, |p| &mut p.selection_fg),
-    ("selection_bar", |p| p.selection_bar, |p| &mut p.selection_bar),
-    ("border_focused", |p| p.border_focused, |p| &mut p.border_focused),
-    ("border_unfocused", |p| p.border_unfocused, |p| &mut p.border_unfocused),
-    ("table_border", |p| p.table_border, |p| &mut p.table_border),
-    ("table_header", |p| p.table_header, |p| &mut p.table_header),
-    ("heading", |p| p.heading, |p| &mut p.heading),
-    ("text", |p| p.text, |p| &mut p.text),
-    ("user_text", |p| p.user_text, |p| &mut p.user_text),
-    ("inline_code", |p| p.inline_code, |p| &mut p.inline_code),
-    ("inline_code_bg", |p| p.inline_code_bg, |p| &mut p.inline_code_bg),
-    ("code_comment", |p| p.code_comment, |p| &mut p.code_comment),
-    ("muted", |p| p.muted, |p| &mut p.muted),
-    ("ghost_text", |p| p.ghost_text, |p| &mut p.ghost_text),
-    ("accent", |p| p.accent, |p| &mut p.accent),
-    ("accent_secondary", |p| p.accent_secondary, |p| &mut p.accent_secondary),
-    ("user_accent", |p| p.user_accent, |p| &mut p.user_accent),
-    ("dirty", |p| p.dirty, |p| &mut p.dirty),
-    ("success", |p| p.success, |p| &mut p.success),
-    ("error", |p| p.error, |p| &mut p.error),
-    ("warning", |p| p.warning, |p| &mut p.warning),
-    ("diff_add", |p| p.diff_add, |p| &mut p.diff_add),
-    ("diff_del", |p| p.diff_del, |p| &mut p.diff_del),
-    ("diff_hunk", |p| p.diff_hunk, |p| &mut p.diff_hunk),
-    ("pill_write_bg", |p| p.pill_write_bg, |p| &mut p.pill_write_bg),
-    ("pill_write_fg", |p| p.pill_write_fg, |p| &mut p.pill_write_fg),
-    ("pill_manage_bg", |p| p.pill_manage_bg, |p| &mut p.pill_manage_bg),
-    ("pill_manage_fg", |p| p.pill_manage_fg, |p| &mut p.pill_manage_fg),
-];
+pub(crate) struct ThemeTokenSpec {
+    pub key: &'static str,
+    pub get: ColorGetter,
+    pub get_mut: ColorMutGetter,
+}
+
+macro_rules! define_theme_tokens {
+    ($(($field:ident, $key:expr, $label:expr)),+ $(,)?) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub struct ThemePalette {
+            $(pub $field: Color,)+
+        }
+
+        pub(crate) const THEME_TOKEN_SPECS: &[ThemeTokenSpec] = &[
+            $(
+                ThemeTokenSpec {
+                    key: $key,
+                    get: |p| p.$field,
+                    get_mut: |p| &mut p.$field,
+                },
+            )+
+        ];
+
+        const ORDERED_COLOR_FIELDS: &[(&str, &str)] = &[
+            $(($key, $label),)+
+        ];
+    };
+}
+
+define_theme_tokens!(
+    (user_text, "user_text", "User text"),
+    (inline_code, "inline_code", "Inline code (`code`)"),
+    (code_comment, "code_comment", "Code comments"),
+    (inline_code_bg, "inline_code_bg", "Inline code (`code`) bg"),
+    (heading, "heading", "Markdown headings"),
+    (table_header, "table_header", "Table header text"),
+    (table_border, "table_border", "Table borders / rules"),
+    (bg, "bg", "Main background"),
+    (panel_bg, "panel_bg", "Panel background"),
+    (status_bar_bg, "status_bar_bg", "Status bar background"),
+    (selection_bg, "selection_bg", "Selection highlight bg"),
+    (selection_fg, "selection_fg", "Selection highlight text"),
+    (selection_bar, "selection_bar", "Selection indicator bar"),
+    (border_focused, "border_focused", "Focused pane border"),
+    (border_unfocused, "border_unfocused", "Unfocused pane border"),
+    (text, "text", "Primary body text"),
+    (muted, "muted", "Muted / secondary text"),
+    (ghost_text, "ghost_text", "Inline ghost completion"),
+    (accent, "accent", "Primary accent"),
+    (accent_secondary, "accent_secondary", "Secondary accent"),
+    (user_accent, "user_accent", "User prompt accent"),
+    (dirty, "dirty", "Dirty git status"),
+    (success, "success", "Success / ready indicator"),
+    (error, "error", "Error / failure indicator"),
+    (warning, "warning", "Warning / caution indicator"),
+    (diff_add, "diff_add", "Diff added line"),
+    (diff_del, "diff_del", "Diff deleted line"),
+    (diff_hunk, "diff_hunk", "Diff hunk header"),
+    (pill_write_bg, "pill_write_bg", "WRITE badge background"),
+    (pill_write_fg, "pill_write_fg", "WRITE badge text"),
+    (pill_manage_bg, "pill_manage_bg", "MANAGE badge background"),
+    (pill_manage_fg, "pill_manage_fg", "MANAGE badge text"),
+);
 
 impl Default for ThemePalette {
     fn default() -> Self {
@@ -254,8 +247,8 @@ impl ThemePalette {
         if truecolor {
             return adapted;
         }
-        for &(_, _, mut_getter) in THEME_COLOR_FIELDS {
-            let slot = mut_getter(&mut adapted);
+        for spec in THEME_TOKEN_SPECS {
+            let slot = (spec.get_mut)(&mut adapted);
             if let Color::Rgb(r, g, b) = *slot {
                 *slot = Color::Indexed(color_caps::rgb_to_xterm256(r, g, b));
             }
@@ -294,11 +287,11 @@ impl ThemePalette {
                 continue;
             };
             let normalized = key.trim().to_ascii_lowercase();
-            if let Some(&(_, _, mut_getter)) = THEME_COLOR_FIELDS
+            if let Some(spec) = THEME_TOKEN_SPECS
                 .iter()
-                .find(|&&(field, _, _)| field == normalized)
+                .find(|spec| spec.key == normalized)
             {
-                *mut_getter(&mut palette) = color;
+                *(spec.get_mut)(&mut palette) = color;
             }
         }
         palette
@@ -307,18 +300,25 @@ impl ThemePalette {
     pub fn to_color_map(&self, preset_name: &str) -> BTreeMap<String, String> {
         let mut map = BTreeMap::new();
         map.insert("name".to_string(), preset_name.to_string());
-        for &(field, getter, _) in THEME_COLOR_FIELDS {
-            map.insert(field.to_string(), Self::format_color(getter(self)));
+        for spec in THEME_TOKEN_SPECS {
+            map.insert(spec.key.to_string(), Self::format_color((spec.get)(self)));
         }
         map
     }
 
     pub fn color_for_field(&self, field: &str) -> Option<Color> {
         let normalized = field.trim().to_ascii_lowercase();
-        THEME_COLOR_FIELDS
+        THEME_TOKEN_SPECS
             .iter()
-            .find(|&&(name, _, _)| name == normalized)
-            .map(|&(_, getter, _)| getter(self))
+            .find(|spec| spec.key == normalized)
+            .map(|spec| (spec.get)(self))
+    }
+
+    pub fn hash_tokens<H: std::hash::Hasher>(&self, hasher: &mut H) {
+        use std::hash::Hash;
+        for spec in THEME_TOKEN_SPECS {
+            (spec.get)(self).hash(hasher);
+        }
     }
 
     pub fn parse_color(spec: &str) -> Option<Color> {
@@ -455,41 +455,6 @@ pub fn color_swatches() -> &'static [&'static str] {
     COLOR_SWATCHES
 }
 
-const ORDERED_COLOR_FIELDS: &[(&str, &str)] = &[
-    ("user_text", "User text"),
-    ("inline_code", "Inline code (`code`)"),
-    ("code_comment", "Code comments"),
-    ("inline_code_bg", "Inline code (`code`) bg"),
-    ("heading", "Markdown headings"),
-    ("table_header", "Table header text"),
-    ("table_border", "Table borders / rules"),
-    ("bg", "Main background"),
-    ("panel_bg", "Panel background"),
-    ("status_bar_bg", "Status bar background"),
-    ("selection_bg", "Selection highlight bg"),
-    ("selection_fg", "Selection highlight text"),
-    ("selection_bar", "Selection indicator bar"),
-    ("border_focused", "Focused pane border"),
-    ("border_unfocused", "Unfocused pane border"),
-    ("text", "Primary body text"),
-    ("muted", "Muted / secondary text"),
-    ("ghost_text", "Inline ghost completion"),
-    ("accent", "Primary accent"),
-    ("accent_secondary", "Secondary accent"),
-    ("user_accent", "User prompt accent"),
-    ("dirty", "Dirty git status"),
-    ("success", "Success / ready indicator"),
-    ("error", "Error / failure indicator"),
-    ("warning", "Warning / caution indicator"),
-    ("diff_add", "Diff added line"),
-    ("diff_del", "Diff deleted line"),
-    ("diff_hunk", "Diff hunk header"),
-    ("pill_write_bg", "WRITE badge background"),
-    ("pill_write_fg", "WRITE badge text"),
-    ("pill_manage_bg", "MANAGE badge background"),
-    ("pill_manage_fg", "MANAGE badge text"),
-];
-
 pub fn ordered_color_fields() -> &'static [(&'static str, &'static str)] {
     ORDERED_COLOR_FIELDS
 }
@@ -537,7 +502,7 @@ mod tests {
         assert_eq!(ordered[1].0, "inline_code");
         assert_eq!(ordered[2].0, "code_comment");
         let ordered_names: BTreeSet<&str> = ordered.iter().map(|(k, _)| *k).collect();
-        let all_names: BTreeSet<&str> = THEME_COLOR_FIELDS.iter().map(|(k, _, _)| *k).collect();
+        let all_names: BTreeSet<&str> = THEME_TOKEN_SPECS.iter().map(|s| s.key).collect();
         assert_eq!(ordered.len(), ordered_names.len());
         assert_eq!(ordered_names, all_names);
     }

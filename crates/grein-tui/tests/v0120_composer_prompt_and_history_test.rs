@@ -50,8 +50,8 @@ fn render_screen(terminal: &Terminal<TestBackend>) -> String {
 fn composer_renders_grein_prompt_glyph_aligns_cursor_and_handles_tiny_rects() {
     let mut app = App::new();
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer = "hello".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "hello".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
 
     let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
@@ -61,7 +61,7 @@ fn composer_renders_grein_prompt_glyph_aligns_cursor_and_handles_tiny_rects() {
         "Composer border must not contain literal ' Composer ' title:\n{screen}"
     );
 
-    let c_inner = app.pane_rects.composer_inner.expect("composer_inner");
+    let c_inner = app.interaction.pane_rects.composer_inner.expect("composer_inner");
     let buf = terminal.backend().buffer();
     let prompt_row = buffer_row_text(buf, c_inner.y, 90);
     assert!(
@@ -69,7 +69,7 @@ fn composer_renders_grein_prompt_glyph_aligns_cursor_and_handles_tiny_rects() {
         "expected 'ᛇ ' prompt glyph flush with text start, got: {prompt_row}"
     );
     assert_eq!(buf[(c_inner.x, c_inner.y)].symbol(), "ᛇ");
-    assert_eq!(buf[(c_inner.x, c_inner.y)].fg, app.theme_palette.accent);
+    assert_eq!(buf[(c_inner.x, c_inner.y)].fg, app.ui_prefs.theme_palette.accent);
     assert!(buf[(c_inner.x, c_inner.y)]
         .modifier
         .contains(Modifier::BOLD));
@@ -83,20 +83,20 @@ fn composer_renders_grein_prompt_glyph_aligns_cursor_and_handles_tiny_rects() {
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let unfocused_cell = &terminal.backend().buffer()[(c_inner.x, c_inner.y)];
     assert_eq!(unfocused_cell.symbol(), "ᛇ");
-    assert_eq!(unfocused_cell.fg, app.theme_palette.muted);
+    assert_eq!(unfocused_cell.fg, app.ui_prefs.theme_palette.muted);
     assert!(!unfocused_cell.modifier.contains(Modifier::BOLD));
 
     // Attachment chips span full inner.width on row 0, with 'ᛇ ' + text on row 1
     app.set_focus(FocusedPane::Composer);
-    app.pending_attachments.push(ImageAttachment {
+    app.composer.pending_attachments.push(ImageAttachment {
         mime_type: "image/png".to_string(),
         data_base64: "AAAA".to_string(),
         label: Some("shot.png".to_string()),
     });
-    app.input_buffer = "inspect".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "inspect".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    let c_inner_att = app.pane_rects.composer_inner.expect("composer_inner");
+    let c_inner_att = app.interaction.pane_rects.composer_inner.expect("composer_inner");
     let att_buf = terminal.backend().buffer();
     let chip_row = buffer_row_text(att_buf, c_inner_att.y, 90);
     let text_row = buffer_row_text(att_buf, c_inner_att.y + 1, 90);
@@ -129,106 +129,106 @@ fn composer_renders_grein_prompt_glyph_aligns_cursor_and_handles_tiny_rects() {
 fn composer_up_down_cycles_sent_history_stashes_draft_and_avoids_popup_hijack() {
     let mut app = App::new();
     app.set_focus(FocusedPane::Composer);
-    app.sidebar_hidden = true;
+    app.ui_prefs.sidebar_hidden = true;
 
     // Submit regular prompt, /:cmd, !cmd, and /resume
     app.submit_composer_prompt("explain async traits");
     app.submit_composer_prompt("/:help");
     app.submit_composer_prompt("!git status");
     app.submit_composer_prompt("/resume");
-    app.show_help_modal = false;
-    app.session_picker = None;
-    app.thread_statuses.clear();
+    if app.is_help_active() { app.modals.active = None; }
+    app.modals.active = None;
+    app.thread_store.thread_statuses.clear();
     app.pending_actions.clear();
 
     // Type an unsent draft
     type_str(&mut app, "wip draft");
-    assert_eq!(app.input_buffer, "wip draft");
-    assert!(!app.composer_history.is_navigating());
+    assert_eq!(app.composer.input_buffer, "wip draft");
+    assert!(!app.composer.composer_history.is_navigating());
 
     // Cycle Up through newest -> oldest
     assert!(app.handle_key_event(key(KeyCode::Up)));
-    assert_eq!(app.input_buffer, "/resume");
+    assert_eq!(app.composer.input_buffer, "/resume");
     assert!(!app.has_visible_slash_popup());
 
     assert!(app.handle_key_event(key(KeyCode::Up)));
-    assert_eq!(app.input_buffer, "!git status");
+    assert_eq!(app.composer.input_buffer, "!git status");
     assert!(
         !app.has_visible_slash_popup(),
         "recalled !cmd must not auto-open shell popup and hijack next Up"
     );
-    assert!(app.composer_completion.is_none());
+    assert!(app.composer.composer_completion.is_none());
 
     assert!(app.handle_key_event(key(KeyCode::Up)));
-    assert_eq!(app.input_buffer, "/:help");
+    assert_eq!(app.composer.input_buffer, "/:help");
     assert!(
         !app.has_visible_slash_popup(),
         "recalled /:cmd must not auto-open slash popup and hijack next Up"
     );
 
     assert!(app.handle_key_event(key(KeyCode::Up)));
-    assert_eq!(app.input_buffer, "explain async traits");
+    assert_eq!(app.composer.input_buffer, "explain async traits");
 
     // At oldest entry, Up is a no-op
     assert!(!app.handle_key_event(key(KeyCode::Up)));
-    assert_eq!(app.input_buffer, "explain async traits");
+    assert_eq!(app.composer.input_buffer, "explain async traits");
 
     // Cycle Down back to unsent draft
     assert!(app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.input_buffer, "/:help");
+    assert_eq!(app.composer.input_buffer, "/:help");
     assert!(app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.input_buffer, "!git status");
+    assert_eq!(app.composer.input_buffer, "!git status");
     assert!(app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.input_buffer, "/resume");
+    assert_eq!(app.composer.input_buffer, "/resume");
     assert!(app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.input_buffer, "wip draft");
-    assert!(!app.composer_history.is_navigating());
+    assert_eq!(app.composer.input_buffer, "wip draft");
+    assert!(!app.composer.composer_history.is_navigating());
 
     // Down when not navigating is a no-op
     assert!(!app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.input_buffer, "wip draft");
+    assert_eq!(app.composer.input_buffer, "wip draft");
 
     // Editing a recalled /:cmd resets history navigation and re-enables slash popup
     assert!(app.handle_key_event(key(KeyCode::Up))); // /resume
     assert!(app.handle_key_event(key(KeyCode::Up))); // !git status
     assert!(app.handle_key_event(key(KeyCode::Up))); // /:help
-    assert!(app.composer_history.is_navigating());
+    assert!(app.composer.composer_history.is_navigating());
     assert!(app.handle_key_event(key(KeyCode::Backspace)));
-    assert_eq!(app.input_buffer, "/:hel");
-    assert!(!app.composer_history.is_navigating());
+    assert_eq!(app.composer.input_buffer, "/:hel");
+    assert!(!app.composer.composer_history.is_navigating());
     assert!(app.has_visible_slash_popup());
 
     // Ctrl+C clears input and resets history navigation
     app.handle_key_event(key(KeyCode::Esc)); // dismiss popup
     assert!(app.handle_key_event(key(KeyCode::Up)));
-    assert!(app.composer_history.is_navigating());
+    assert!(app.composer.composer_history.is_navigating());
     assert!(app.handle_key_event(ctrl('c')));
-    assert!(app.input_buffer.is_empty());
-    assert!(!app.composer_history.is_navigating());
+    assert!(app.composer.input_buffer.is_empty());
+    assert!(!app.composer.composer_history.is_navigating());
 
     // Multiline Composer buffers preserve normal Up/Down movement before triggering history
     app.submit_composer_prompt("first line\nsecond line");
-    app.input_buffer = "draft top\ndraft bottom".to_string();
-    app.cursor_position = app.input_buffer.len(); // row 1
+    app.composer.input_buffer = "draft top\ndraft bottom".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len(); // row 1
 
     // On row 1, Up moves to row 0 instead of recalling history
     assert!(app.handle_key_event(key(KeyCode::Up)));
     assert_eq!(app.composer_cursor_2d().1, 0);
-    assert_eq!(app.input_buffer, "draft top\ndraft bottom");
-    assert!(!app.composer_history.is_navigating());
+    assert_eq!(app.composer.input_buffer, "draft top\ndraft bottom");
+    assert!(!app.composer.composer_history.is_navigating());
 
     // Now on row 0, Up recalls multiline history entry with cursor at line_end(0)
     assert!(app.handle_key_event(key(KeyCode::Up)));
-    assert_eq!(app.input_buffer, "first line\nsecond line");
+    assert_eq!(app.composer.input_buffer, "first line\nsecond line");
     assert_eq!(app.composer_cursor_2d(), (10, 0));
 
     // Down inside multiline recalled entry moves to row 1 first, then restores draft on next Down
     assert!(app.handle_key_event(key(KeyCode::Down)));
     assert_eq!(app.composer_cursor_2d().1, 1);
-    assert_eq!(app.input_buffer, "first line\nsecond line");
+    assert_eq!(app.composer.input_buffer, "first line\nsecond line");
     assert!(app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.input_buffer, "draft top\ndraft bottom");
-    assert_eq!(app.cursor_position, app.input_buffer.len());
+    assert_eq!(app.composer.input_buffer, "draft top\ndraft bottom");
+    assert_eq!(app.composer.cursor_position, app.composer.input_buffer.len());
 }
 
 struct DelayedAutocompleteEngine {
@@ -303,9 +303,9 @@ async fn fetch_autocomplete_context_seeds_history_without_clobbering_active_reca
     let mut initial_app = App::new();
     initial_app.submit_composer_prompt("/:help");
     initial_app.submit_composer_prompt("in-session latest");
-    initial_app.show_help_modal = false;
-    initial_app.input_buffer = "live draft".to_string();
-    initial_app.cursor_position = initial_app.input_buffer.len();
+    if initial_app.is_help_active() { initial_app.modals.active = None; }
+    initial_app.composer.input_buffer = "live draft".to_string();
+    initial_app.composer.cursor_position = initial_app.composer.input_buffer.len();
     initial_app.pending_actions.clear();
 
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();

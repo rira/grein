@@ -119,8 +119,8 @@ fn draw(terminal: &mut Terminal<TestBackend>, app: &mut App) {
 fn build_app() -> (App, Arc<RecordingClipboard>) {
     let clip = Arc::new(RecordingClipboard::new());
     let mut app = App::with_services(TuiServices::default().with_clipboard(clip.clone()));
-    app.active_thread_id = "a1".to_string();
-    app.threads = vec![
+    app.thread_store.active_thread_id = "a1".to_string();
+    app.thread_store.threads = vec![
         ThreadItem {
             id: "a1".to_string(),
             title: "Alpha".to_string(),
@@ -140,20 +140,20 @@ fn build_app() -> (App, Arc<RecordingClipboard>) {
             anchors: Vec::new(),
         },
     ];
-    app.thread_meta
+    app.thread_store.thread_meta
         .insert("a1".to_string(), make_meta("a1", None, ThreadKind::Agent));
-    app.thread_meta
+    app.thread_store.thread_meta
         .insert("a2".to_string(), make_meta("a2", Some("a1"), ThreadKind::Agent));
-    app.thread_meta
+    app.thread_store.thread_meta
         .insert("s1".to_string(), make_meta("s1", Some("a1"), ThreadKind::Terminal));
-    app.active_transcript_md = "## Assistant\nalpha_token beta_token gamma\nsecond_line_here\n".to_string();
-    app.thread_transcripts
-        .insert("a1".to_string(), app.active_transcript_md.clone());
-    app.thread_transcripts.insert(
+    app.thread_store.active_transcript_md = "## Assistant\nalpha_token beta_token gamma\nsecond_line_here\n".to_string();
+    app.thread_store.thread_transcripts
+        .insert("a1".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store.thread_transcripts.insert(
         "a2".to_string(),
         "## Assistant\nbeta_pane_alpha beta_pane_word\nsecond_beta_line\n".to_string(),
     );
-    app.worktrees = vec![
+    app.worktree_panel.worktrees = vec![
         WorktreeEntry {
             repo_root: "/repo".to_string(),
             repo_name: "grein".to_string(),
@@ -190,7 +190,7 @@ fn build_app() -> (App, Arc<RecordingClipboard>) {
 }
 
 fn find_rendered_row(app: &App, needle: &str) -> usize {
-    app.last_rendered_lines
+    app.interaction.last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains(needle)))
         .unwrap_or_else(|| panic!("missing rendered line containing {needle:?}"))
@@ -216,7 +216,7 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     let mut term = Terminal::new(TestBackend::new(90, 24)).unwrap();
     draw(&mut term, &mut app);
 
-    let right_inner = app.pane_rects.right_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     let (alpha_x, vis_y) = find_text_in_rect(&term, right_inner, "alpha_token");
 
     // 1. LLM Transcript: drag, double-click, triple-click -> zero copy/flash/toast
@@ -239,18 +239,18 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
         KeyModifiers::NONE
     )));
     assert!(clip.copies().is_empty());
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
     assert!(app.dopamine.copy_flash.is_none());
-    assert!(app.status_notice.is_none());
+    assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("alpha")
     );
 
     // Double-click and triple-click
-    app.last_click_info = None;
+    app.interaction.last_click_info = None;
     for kind in [
         MouseEventKind::Down(MouseButton::Left),
         MouseEventKind::Up(MouseButton::Left),
@@ -260,9 +260,9 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     }
     assert!(clip.copies().is_empty());
     assert!(app.dopamine.copy_flash.is_none());
-    assert!(app.status_notice.is_none());
+    assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("alpha_token")
@@ -275,24 +275,24 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     ));
     assert!(clip.copies().is_empty());
     assert!(app.dopamine.copy_flash.is_none());
-    assert!(app.status_notice.is_none());
+    assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("✦ alpha_token beta_token gamma")
     );
 
     // 2. WorktreeDiff: drag, double-click, triple-click -> zero copy/flash/toast
-    app.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     app.set_focus(FocusedPane::Tree);
-    app.worktree_selected_idx = 1;
-    app.worktree_diff_preview = "+let explicit_diff = true;\n".to_string();
+    app.worktree_panel.worktree_selected_idx = 1;
+    app.worktree_panel.worktree_diff_preview = "+let explicit_diff = true;\n".to_string();
     draw(&mut term, &mut app);
-    let right_inner = app.pane_rects.right_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     let diff_row = find_rendered_row(&app, "explicit_diff");
-    let diff_y = right_inner.y + (diff_row - app.worktree_diff_scroll as usize) as u16;
-    app.last_click_info = None;
+    let diff_y = right_inner.y + (diff_row - app.worktree_panel.worktree_diff_scroll as usize) as u16;
+    app.interaction.last_click_info = None;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         right_inner.x,
@@ -313,24 +313,24 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     )));
     assert!(clip.copies().is_empty());
     assert!(app.dopamine.copy_flash.is_none());
-    assert!(app.status_notice.is_none());
+    assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("+let ")
     );
     assert_eq!(
-        app.pane_selection.as_ref().and_then(|s| s.thread_id.as_ref()),
+        app.interaction.pane_selection.as_ref().and_then(|s| s.thread_id.as_ref()),
         None
     );
 
     // 3. Shell PTY: drag, double-click, triple-click -> zero copy/flash/toast
-    app.sidebar_view = SidebarView::Grein;
+    app.worktree_panel.sidebar_view = SidebarView::Grein;
     app.switch_thread("s1");
     draw(&mut term, &mut app);
-    let right_inner = app.pane_rects.right_inner.unwrap();
-    app.pty_screens.insert(
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
+    app.thread_store.pty_screens.insert(
         "s1".to_string(),
         make_pty_snapshot(
             &["cargo test --locked"],
@@ -340,7 +340,7 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
         ),
     );
     draw(&mut term, &mut app);
-    app.last_click_info = None;
+    app.interaction.last_click_info = None;
     for kind in [
         MouseEventKind::Down(MouseButton::Left),
         MouseEventKind::Up(MouseButton::Left),
@@ -350,9 +350,9 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     }
     assert!(clip.copies().is_empty());
     assert!(app.dopamine.copy_flash.is_none());
-    assert!(app.status_notice.is_none());
+    assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("test")
@@ -365,9 +365,9 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     ));
     assert!(clip.copies().is_empty());
     assert!(app.dopamine.copy_flash.is_none());
-    assert!(app.status_notice.is_none());
+    assert!(app.interaction.status_notice.is_none());
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("cargo test --locked")
@@ -380,11 +380,11 @@ fn explicit_copy_shortcuts_and_unselected_fallbacks_work_across_all_modes() {
     let mut term = Terminal::new(TestBackend::new(90, 24)).unwrap();
     draw(&mut term, &mut app);
 
-    let right_inner = app.pane_rects.right_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     let (alpha_x, vis_y) = find_text_in_rect(&term, right_inner, "alpha_token");
 
     let mark_transcript_word = |app: &mut App| {
-        app.last_click_info = None;
+        app.interaction.last_click_info = None;
         app.handle_mouse_event(mouse(
             MouseEventKind::Down(MouseButton::Left),
             alpha_x + 1,
@@ -430,19 +430,19 @@ fn explicit_copy_shortcuts_and_unselected_fallbacks_work_across_all_modes() {
     mark_transcript_word(&mut app);
     app.open_command_palette("");
     assert!(!app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::SUPER)));
-    app.palette_active = false;
+    if app.is_palette_active() { app.modals.active = None; }
     app.clear_pane_selection();
 
     // 3. Ctrl+C in Agent Composer: selected copies (even with draft or busy turn); unselected clears draft / cancels
-    app.input_buffer = "keep my draft".to_string();
-    app.cursor_position = app.input_buffer.len();
-    app.thread_statuses
+    app.composer.input_buffer = "keep my draft".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
+    app.thread_store.thread_statuses
         .insert("a1".to_string(), "streaming".to_string());
     mark_transcript_word(&mut app);
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     assert_eq!(clip.copies().len(), 3);
-    assert_eq!(app.input_buffer, "keep my draft");
+    assert_eq!(app.composer.input_buffer, "keep my draft");
     assert!(app.pending_actions.is_empty());
 
     // Unselected Ctrl+C with busy turn cancels turn
@@ -453,9 +453,9 @@ fn explicit_copy_shortcuts_and_unselected_fallbacks_work_across_all_modes() {
     ));
 
     // Unselected Ctrl+C when idle clears draft
-    app.thread_statuses.clear();
+    app.thread_store.thread_statuses.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
-    assert!(app.input_buffer.is_empty());
+    assert!(app.composer.input_buffer.is_empty());
 
     // 4. Right-click copies when selected; no-op when unselected
     mark_transcript_word(&mut app);
@@ -477,8 +477,8 @@ fn explicit_copy_shortcuts_and_unselected_fallbacks_work_across_all_modes() {
     // 5. Shell PTY: Ctrl+C with selection copies (never sends \x03); Ctrl+Shift+C unselected never sends \x03; Ctrl+C unselected sends \x03; right-click unselected forwards SGR
     app.switch_thread("s1");
     draw(&mut term, &mut app);
-    let term_inner = app.pane_rects.right_inner.unwrap();
-    app.pty_screens.insert(
+    let term_inner = app.interaction.pane_rects.right_inner.unwrap();
+    app.thread_store.pty_screens.insert(
         "s1".to_string(),
         make_pty_snapshot(
             &["echo shell_ok"],
@@ -549,9 +549,9 @@ fn explicit_copy_shortcuts_and_unselected_fallbacks_work_across_all_modes() {
     app.switch_thread("a1");
     app.set_focus(FocusedPane::Tree);
     draw(&mut term, &mut app);
-    let right_inner = app.pane_rects.right_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     let (alpha_x, vis_y) = find_text_in_rect(&term, right_inner, "alpha_token");
-    app.last_click_info = None;
+    app.interaction.last_click_info = None;
     for kind in [
         MouseEventKind::Down(MouseButton::Left),
         MouseEventKind::Up(MouseButton::Left),
@@ -562,15 +562,15 @@ fn explicit_copy_shortcuts_and_unselected_fallbacks_work_across_all_modes() {
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     assert_eq!(clip.copies().last().map(String::as_str), Some("alpha_token"));
     assert!(!app.should_quit());
-    assert!(app.pending_quit_confirm.is_none());
+    assert!(app.modals.quit_confirm().is_none());
     assert!(!app.has_copyable_selection());
     assert!(app.handle_key_event(key(
         KeyCode::Char('C'),
         KeyModifiers::CONTROL | KeyModifiers::SHIFT
     )));
     assert!(!app.should_quit());
-    assert!(app.pending_quit_confirm.is_none());
-    if let Some(snap) = app.pty_screens.get_mut("s1") {
+    assert!(app.modals.quit_confirm().is_none());
+    if let Some(snap) = app.thread_store.pty_screens.get_mut("s1") {
         snap.exited = true;
     }
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
@@ -584,7 +584,7 @@ fn esc_tree_navigation_and_thread_id_guard_clear_and_isolate_selections() {
     draw(&mut term, &mut app);
 
     let mark_right_line = |app: &mut App, x: u16, y: u16| {
-        app.last_click_info = None;
+        app.interaction.last_click_info = None;
         for kind in [
             MouseEventKind::Down(MouseButton::Left),
             MouseEventKind::Up(MouseButton::Left),
@@ -597,21 +597,21 @@ fn esc_tree_navigation_and_thread_id_guard_clear_and_isolate_selections() {
         assert!(app.has_copyable_selection());
     };
 
-    let right_inner = app.pane_rects.right_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     let row = find_rendered_row(&app, "alpha_token");
-    let vis_y = right_inner.y + (row - app.last_transcript_scroll_y) as u16;
+    let vis_y = right_inner.y + (row - app.interaction.last_transcript_scroll_y) as u16;
 
     // 1. Esc in idle Agent Composer clears selection and stays in Composer
     mark_right_line(&mut app, right_inner.x + 1, vis_y);
     assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // 2. Esc in MANAGE Grein clears selection first before activating selected node
     app.set_focus(FocusedPane::Tree);
     mark_right_line(&mut app, right_inner.x + 1, vis_y);
     assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
@@ -620,13 +620,13 @@ fn esc_tree_navigation_and_thread_id_guard_clear_and_isolate_selections() {
     app.set_focus(FocusedPane::Tree);
     mark_right_line(&mut app, right_inner.x + 1, vis_y);
     assert_eq!(
-        app.pane_selection.as_ref().and_then(|s| s.thread_id.as_deref()),
+        app.interaction.pane_selection.as_ref().and_then(|s| s.thread_id.as_deref()),
         Some("a1")
     );
     // Even if selection survived manually while previewing a2, render guard suppresses bleed
-    app.tree.select_index(1);
+    app.thread_store.tree.select_index(1);
     draw(&mut term, &mut app);
-    let sel_bg = app.theme_palette.selection_bg;
+    let sel_bg = app.ui_prefs.theme_palette.selection_bg;
     let buf = term.backend().buffer();
     for x in right_inner.left()..right_inner.right() {
         assert_ne!(
@@ -636,35 +636,35 @@ fn esc_tree_navigation_and_thread_id_guard_clear_and_isolate_selections() {
         );
     }
     // Pressing j in tree clears selection cleanly
-    app.tree.select_index(0);
+    app.thread_store.tree.select_index(0);
     mark_right_line(&mut app, right_inner.x + 1, vis_y);
     assert!(app.handle_key_event(key(KeyCode::Char('j'), KeyModifiers::NONE)));
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
 
     // 4. Esc in MANAGE Worktrees clears Diff selection first, and j/k in Worktrees clears Diff selection
-    app.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     app.set_focus(FocusedPane::Tree);
-    app.worktree_selected_idx = 1;
-    app.worktree_diff_preview = "+diff_line_one\n".to_string();
+    app.worktree_panel.worktree_selected_idx = 1;
+    app.worktree_panel.worktree_diff_preview = "+diff_line_one\n".to_string();
     draw(&mut term, &mut app);
-    let wt_inner = app.pane_rects.right_inner.unwrap();
+    let wt_inner = app.interaction.pane_rects.right_inner.unwrap();
     let diff_row = find_rendered_row(&app, "+diff_line_one");
-    let diff_y = wt_inner.y + (diff_row - app.worktree_diff_scroll as usize) as u16;
+    let diff_y = wt_inner.y + (diff_row - app.worktree_panel.worktree_diff_scroll as usize) as u16;
     mark_right_line(&mut app, wt_inner.x + 1, diff_y);
     assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 
     mark_right_line(&mut app, wt_inner.x + 1, diff_y);
     assert!(app.handle_key_event(key(KeyCode::Char('j'), KeyModifiers::NONE)));
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
 
     // 5. Esc in live and exited Terminal clears selection first before PTY write / focus_tree
-    app.sidebar_view = SidebarView::Grein;
+    app.worktree_panel.sidebar_view = SidebarView::Grein;
     app.switch_thread("s1");
     draw(&mut term, &mut app);
-    let term_inner = app.pane_rects.right_inner.unwrap();
-    app.pty_screens.insert(
+    let term_inner = app.interaction.pane_rects.right_inner.unwrap();
+    app.thread_store.pty_screens.insert(
         "s1".to_string(),
         make_pty_snapshot(&["hello_term"], term_inner.height, term_inner.width, PtyMouseMode::None),
     );
@@ -672,17 +672,17 @@ fn esc_tree_navigation_and_thread_id_guard_clear_and_isolate_selections() {
     app.pending_actions.clear();
     mark_right_line(&mut app, term_inner.x + 1, term_inner.y);
     assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
     assert!(app.pending_actions.is_empty());
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
 
-    if let Some(snap) = app.pty_screens.get_mut("s1") {
+    if let Some(snap) = app.thread_store.pty_screens.get_mut("s1") {
         snap.exited = true;
         snap.exit_code = Some(0);
     }
     mark_right_line(&mut app, term_inner.x + 1, term_inner.y);
     assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
     assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
@@ -691,12 +691,12 @@ fn esc_tree_navigation_and_thread_id_guard_clear_and_isolate_selections() {
     app.switch_thread("a1");
     app.set_focus(FocusedPane::Transcript);
     draw(&mut term, &mut app);
-    let right_inner = app.pane_rects.right_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     let row = find_rendered_row(&app, "alpha_token");
-    let vis_y = right_inner.y + (row - app.last_transcript_scroll_y) as u16;
+    let vis_y = right_inner.y + (row - app.interaction.last_transcript_scroll_y) as u16;
     mark_right_line(&mut app, right_inner.x + 1, vis_y);
     assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
     assert_eq!(app.focused_pane(), FocusedPane::Transcript);
 }
 
@@ -745,7 +745,7 @@ fn unfocused_split_drag_defers_focus_and_targeted_flash_highlights_copied_slot_o
     assert_eq!(app.split.focused_pane, SlotId::Slot1);
     assert_eq!(app.split.selection_slot, Some(SlotId::Slot2));
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("beta_pane_word")
@@ -760,7 +760,7 @@ fn unfocused_split_drag_defers_focus_and_targeted_flash_highlights_copied_slot_o
     // 2. Explicit Ctrl+C copies a2's selection, clears selection, and flashes ONLY Slot2's border!
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     assert_eq!(clip.copies(), vec!["beta_pane_word".to_string()]);
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
     assert_eq!(app.split.selection_slot, None);
     let flash = app.dopamine.copy_flash.as_ref().expect("targeted copy_flash");
     assert_eq!(flash.slot_id, Some(SlotId::Slot2));
@@ -770,11 +770,11 @@ fn unfocused_split_drag_defers_focus_and_targeted_flash_highlights_copied_slot_o
     let buf = term.backend().buffer();
     assert_eq!(
         buf[(a2_hit.outer_rect.x, a2_hit.outer_rect.y)].fg,
-        app.theme_palette.success
+        app.ui_prefs.theme_palette.success
     );
     assert_ne!(
         buf[(a1_hit.outer_rect.x, a1_hit.outer_rect.y)].fg,
-        app.theme_palette.success
+        app.ui_prefs.theme_palette.success
     );
 
     // 3. Edge-clamp drag: starting on rightmost column and dragging further right still marks drag_moved=true (does not focus a2)
@@ -825,7 +825,7 @@ fn unfocused_split_drag_defers_focus_and_targeted_flash_highlights_copied_slot_o
         KeyModifiers::NONE
     )));
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("beta_pane_word")

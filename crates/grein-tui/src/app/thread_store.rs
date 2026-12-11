@@ -1,0 +1,176 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use crate::engine_port::{
+    AgentConfigOption, AgentSlashCommand, PlanEntry, PtyScreenSnapshot, SubagentSnapshot,
+    ThreadMeta,
+};
+use crate::transcript::{ThreadTranscript, TranscriptViewport};
+
+use super::threads::is_generic_agent_placeholder;
+
+pub type ThreadAgentMetaTuple = (Option<String>, Option<String>, Option<String>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeAction {
+    ActivateAnchor(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AnchorItem {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ThreadItem {
+    pub id: String,
+    pub title: String,
+    pub custom_name: Option<String>,
+    pub anchors: Vec<AnchorItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadDisplayParts {
+    pub custom_name: Option<String>,
+    pub auto_label: String,
+}
+
+impl ThreadDisplayParts {
+    pub fn combined(&self, is_terminal: bool) -> String {
+        match self.custom_name.as_deref() {
+            Some(name) if is_terminal || !is_generic_agent_placeholder(&self.auto_label) => {
+                format!("[{name}] {}", self.auto_label)
+            }
+            Some(name) => format!("[{name}]"),
+            None => self.auto_label.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActiveToolActivity {
+    pub tool_call_id: Option<String>,
+    pub tool_name: String,
+    pub summary: Option<String>,
+    pub started_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadStore {
+    pub active_thread_id: String,
+    pub active_transcript_md: String,
+    pub threads: Vec<ThreadItem>,
+    pub tree: crate::ui::tree::TreeState,
+    pub thread_transcripts: BTreeMap<String, String>,
+    pub thread_blocks: BTreeMap<String, ThreadTranscript>,
+    pub thread_blocks_synced_md: BTreeMap<String, String>,
+    pub thread_statuses: BTreeMap<String, String>,
+    pub streaming_assistant_threads: BTreeSet<String>,
+    pub thread_thoughts: BTreeMap<String, String>,
+    pub thread_viewports: BTreeMap<String, TranscriptViewport>,
+    pub thread_drafts: BTreeMap<String, String>,
+    pub thread_pending_attachments: HashMap<String, Vec<grein_core::ImageAttachment>>,
+    pub thread_meta: HashMap<String, ThreadMeta>,
+    pub thread_subagents: HashMap<String, Vec<SubagentSnapshot>>,
+    pub thread_agent_meta: HashMap<String, ThreadAgentMetaTuple>,
+    pub thread_context_usage: HashMap<String, grein_core::port::dto::ContextUsage>,
+    pub thread_config_options: HashMap<String, Vec<AgentConfigOption>>,
+    pub thread_commands: HashMap<String, Vec<AgentSlashCommand>>,
+    pub thread_active_tool: HashMap<String, Option<String>>,
+    pub thread_plans: HashMap<String, Vec<PlanEntry>>,
+    pub thread_plan_collapsed: HashMap<String, bool>,
+    pub thread_active_tools: HashMap<String, Vec<ActiveToolActivity>>,
+    pub thread_turn_started_ms: HashMap<String, u64>,
+    pub pty_screens: HashMap<String, PtyScreenSnapshot>,
+    pub pty_exit_codes: HashMap<String, Option<i32>>,
+    pub last_pty_sizes: HashMap<String, (u16, u16)>,
+    pub collapsed_threads: BTreeSet<String>,
+    pub tree_has_children: BTreeSet<String>,
+    pub tree_hidden_counts: BTreeMap<String, usize>,
+    pub last_visited_child: HashMap<String, String>,
+}
+
+impl Default for ThreadStore {
+    fn default() -> Self {
+        Self {
+            active_thread_id: "trunk".to_string(),
+            active_transcript_md: String::new(),
+            threads: Vec::new(),
+            tree: crate::ui::tree::TreeState::default(),
+            thread_transcripts: BTreeMap::new(),
+            thread_blocks: BTreeMap::new(),
+            thread_blocks_synced_md: BTreeMap::new(),
+            thread_statuses: BTreeMap::new(),
+            streaming_assistant_threads: BTreeSet::new(),
+            thread_thoughts: BTreeMap::new(),
+            thread_viewports: BTreeMap::new(),
+            thread_drafts: BTreeMap::new(),
+            thread_pending_attachments: HashMap::new(),
+            thread_meta: HashMap::new(),
+            thread_subagents: HashMap::new(),
+            thread_agent_meta: HashMap::new(),
+            thread_context_usage: HashMap::new(),
+            thread_config_options: HashMap::new(),
+            thread_commands: HashMap::new(),
+            thread_active_tool: HashMap::new(),
+            thread_plans: HashMap::new(),
+            thread_plan_collapsed: HashMap::new(),
+            thread_active_tools: HashMap::new(),
+            thread_turn_started_ms: HashMap::new(),
+            pty_screens: HashMap::new(),
+            pty_exit_codes: HashMap::new(),
+            last_pty_sizes: HashMap::new(),
+            collapsed_threads: BTreeSet::new(),
+            tree_has_children: BTreeSet::new(),
+            tree_hidden_counts: BTreeMap::new(),
+            last_visited_child: HashMap::new(),
+        }
+    }
+}
+
+impl ThreadStore {
+    pub fn remove_thread(&mut self, thread_id: &str) {
+        self.threads.retain(|t| t.id != thread_id);
+        self.thread_transcripts.remove(thread_id);
+        self.thread_blocks.remove(thread_id);
+        self.thread_blocks_synced_md.remove(thread_id);
+        self.thread_statuses.remove(thread_id);
+        self.streaming_assistant_threads.remove(thread_id);
+        self.thread_thoughts.remove(thread_id);
+        self.thread_viewports.remove(thread_id);
+        self.thread_drafts.remove(thread_id);
+        self.thread_pending_attachments.remove(thread_id);
+        self.thread_meta.remove(thread_id);
+        self.thread_subagents.remove(thread_id);
+        self.thread_agent_meta.remove(thread_id);
+        self.thread_context_usage.remove(thread_id);
+        self.thread_config_options.remove(thread_id);
+        self.thread_commands.remove(thread_id);
+        self.thread_active_tool.remove(thread_id);
+        self.thread_plans.remove(thread_id);
+        self.thread_plan_collapsed.remove(thread_id);
+        self.thread_active_tools.remove(thread_id);
+        self.thread_turn_started_ms.remove(thread_id);
+        self.pty_screens.remove(thread_id);
+        self.pty_exit_codes.remove(thread_id);
+        self.last_pty_sizes.remove(thread_id);
+        self.collapsed_threads.remove(thread_id);
+        self.tree_has_children.remove(thread_id);
+        self.tree_hidden_counts.remove(thread_id);
+        self.last_visited_child.remove(thread_id);
+        self.last_visited_child.retain(|_, v| v != thread_id);
+    }
+
+    pub fn clear_thread_runtime(&mut self, thread_id: &str) {
+        self.thread_statuses.remove(thread_id);
+        self.streaming_assistant_threads.remove(thread_id);
+        self.thread_thoughts.remove(thread_id);
+        self.thread_active_tool.remove(thread_id);
+        self.thread_active_tools.remove(thread_id);
+        self.thread_plans.remove(thread_id);
+        self.thread_turn_started_ms.remove(thread_id);
+        self.pty_screens.remove(thread_id);
+        self.pty_exit_codes.remove(thread_id);
+        self.last_pty_sizes.remove(thread_id);
+    }
+}

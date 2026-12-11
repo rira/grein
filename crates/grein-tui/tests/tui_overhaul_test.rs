@@ -147,31 +147,31 @@ fn test_unified_write_mode_zero_collision_altgr_and_safe_ctrl_c() {
     assert_eq!(app.composer_content(), "@£${}[]\\~|€");
 
     // Readline Ctrl+F / Ctrl+B move cursor forward / back
-    app.cursor_position = 0;
+    app.composer.cursor_position = 0;
     assert!(app.handle_key_event(ctrl('f')));
-    assert_eq!(app.cursor_position, 1);
+    assert_eq!(app.composer.cursor_position, 1);
     assert!(app.handle_key_event(ctrl('b')));
-    assert_eq!(app.cursor_position, 0);
+    assert_eq!(app.composer.cursor_position, 0);
 
     // Ctrl+C clears non-empty input -> empty input gives safe exit guidance (never quits)
     assert!(app.handle_key_event(ctrl('c')));
     assert!(!app.should_quit());
     assert!(app.composer_content().is_empty());
-    assert_eq!(app.status_notice.as_deref(), Some("Cleared input"));
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Cleared input"));
 
     assert!(app.handle_key_event(ctrl('c')));
     assert!(!app.should_quit());
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Use Ctrl+G then q (or /:quit) to exit")
     );
 
     // Switching status_notice clears automatically on next keypress
     assert!(app.handle_key_event(key(KeyCode::Char('a'))));
-    assert!(app.status_notice.is_none());
+    assert!(app.interaction.status_notice.is_none());
 
     // Busy Composer turn: Ctrl+C cancels turn
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("t-agent".to_string(), "streaming".to_string());
     assert!(app.handle_key_event(ctrl('c')));
     assert_eq!(
@@ -217,19 +217,19 @@ fn test_modal_priority_permission_no_enter_delete_and_quit_confirm() {
     app.push_permission(PendingPermission::simple("p1", "Delete files?"));
     assert!(app.handle_key_event(ctrl('g')));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    assert!(app.pending_permission.is_some());
+    assert!(app.active_permission().is_some());
 
     assert!(app.handle_key_event(alt('z')));
-    assert!(!app.sidebar_hidden);
-    assert!(app.pending_permission.is_some());
+    assert!(!app.ui_prefs.sidebar_hidden);
+    assert!(app.active_permission().is_some());
 
     assert!(app.handle_key_event(key(KeyCode::Char('x'))));
-    assert!(app.pending_permission.is_some(), "Unrecognized key must keep permission modal open");
+    assert!(app.active_permission().is_some(), "Unrecognized key must keep permission modal open");
     assert!(app.pending_actions.is_empty());
 
     assert!(app.handle_key_event(ctrl('c')));
     assert!(!app.should_quit());
-    assert!(app.pending_permission.is_none());
+    assert!(app.active_permission().is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::ResolvePermissionDecision(
@@ -246,7 +246,7 @@ fn test_modal_priority_permission_no_enter_delete_and_quit_confirm() {
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('q')));
     assert!(!app.should_quit());
-    let qc = app.pending_quit_confirm.clone().expect("quit confirm modal");
+    let qc = app.modals.quit_confirm().cloned().expect("quit confirm modal");
     assert_eq!(qc.active_terminals, 1);
 
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
@@ -259,11 +259,11 @@ fn test_modal_priority_permission_no_enter_delete_and_quit_confirm() {
 
     // Cancel quit confirm with Esc, then confirm with 'y'
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(app.pending_quit_confirm.is_none());
+    assert!(app.modals.quit_confirm().is_none());
     assert!(!app.should_quit());
 
     app.handle_key_event(key(KeyCode::Char('q')));
-    assert!(app.pending_quit_confirm.is_some());
+    assert!(app.modals.quit_confirm().is_some());
     app.handle_key_event(key(KeyCode::Char('y')));
     assert!(app.should_quit());
 }
@@ -288,30 +288,30 @@ fn test_theme_presets_overrides_export_and_live_preview_picker() {
         theme_overrides: overrides.clone(),
         ..Default::default()
     });
-    assert_eq!(app.theme_preset, ThemePreset::Nord);
-    let orig_palette = app.theme_palette.clone();
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Nord);
+    let orig_palette = app.ui_prefs.theme_palette.clone();
 
     // :theme opens live-preview ThemePickerModal; moving updates live palette, Esc reverts, Enter saves
     app.set_focus(FocusedPane::Tree);
     app.execute_sidebar_command("theme");
-    assert!(app.theme_picker.is_some());
+    assert!(app.theme_picker().is_some());
 
     app.handle_key_event(key(KeyCode::Char('k'))); // Nord -> CatppuccinMocha
-    assert_eq!(app.theme_preset, ThemePreset::CatppuccinMocha);
-    assert_ne!(app.theme_palette, orig_palette);
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::CatppuccinMocha);
+    assert_ne!(app.ui_prefs.theme_palette, orig_palette);
 
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(app.theme_picker.is_none());
-    assert_eq!(app.theme_preset, ThemePreset::Nord);
-    assert_eq!(app.theme_palette, orig_palette);
+    assert!(app.theme_picker().is_none());
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Nord);
+    assert_eq!(app.ui_prefs.theme_palette, orig_palette);
 
     app.submit_composer_prompt("/:theme");
-    assert!(app.theme_picker.is_some());
+    assert!(app.theme_picker().is_some());
     app.handle_key_event(key(KeyCode::Down)); // Nord -> Ansi
-    assert_eq!(app.theme_preset, ThemePreset::Ansi);
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Ansi);
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.theme_picker.is_none());
-    assert_eq!(app.theme_preset, ThemePreset::Ansi);
+    assert!(app.theme_picker().is_none());
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Ansi);
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveThemePreference {
@@ -361,7 +361,7 @@ fn test_custom_keymap_bind_unbind_conflict_and_help_sync() {
     ));
 
     // Help modal reflects live custom bindings
-    app.show_help_modal = true;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     app.execute_sidebar_command("bind enter_manage_mode f6");
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
     terminal
@@ -371,7 +371,7 @@ fn test_custom_keymap_bind_unbind_conflict_and_help_sync() {
     assert!(help.contains("F6"), "Help modal must show live rebound F6:\n{help}");
 
     // Unbind resets to default (empty for jump_terminal) and emits RemoveKeybindingPreference
-    app.show_help_modal = false;
+    if app.is_help_active() { app.modals.active = None; }
     app.pending_actions.clear();
     app.submit_composer_prompt("/:unbind jump_terminal");
     assert_eq!(
@@ -448,7 +448,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
 
     // Smart >_ auto-labels & cwd shortening
     assert_eq!(
-        display_thread_title(&app.threads[1], app.thread_meta.get("t-term")),
+        display_thread_title(&app.thread_store.threads[1], app.thread_store.thread_meta.get("t-term")),
         "worktree: feat-x"
     );
     assert_eq!(
@@ -464,12 +464,12 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
     );
 
     // Dynamic sidebar bounds & Fixed sidebar command
-    assert_eq!(app.sidebar_layout.mode, SidebarMode::Dynamic);
+    assert_eq!(app.ui_prefs.sidebar_layout.mode, SidebarMode::Dynamic);
     let dyn_w = compute_sidebar_width(&app, 100);
     assert!((18..=32).contains(&dyn_w), "dyn_w={dyn_w}");
 
     app.submit_composer_prompt("/:sidebar fixed 24");
-    assert_eq!(app.sidebar_layout.mode, SidebarMode::Fixed);
+    assert_eq!(app.ui_prefs.sidebar_layout.mode, SidebarMode::Fixed);
     assert_eq!(compute_sidebar_width(&app, 100), 24);
     assert!(app.pending_actions.iter().any(|a| matches!(
         a,
@@ -697,10 +697,10 @@ async fn test_e2e_preferences_load_palette_diff_preview_and_prune() {
 
     // Verify ':prune' in Worktrees works end-to-end (while plain 'p' opens palette)
     let mut app_prune = App::new();
-    app_prune.sidebar_view = SidebarView::Worktrees;
+    app_prune.worktree_panel.sidebar_view = SidebarView::Worktrees;
     app_prune.set_focus(FocusedPane::Tree);
     app_prune.handle_key_event(key(KeyCode::Char('p')));
-    assert!(app_prune.palette_active);
+    assert!(app_prune.is_palette_active());
     for ch in "prune".chars() {
         app_prune.handle_key_event(key(KeyCode::Char(ch)));
     }
@@ -716,13 +716,13 @@ fn test_sidebar_width_stays_identical_across_grein_and_worktrees_tabs() {
     let mut app = App::new();
     seed_agent_and_terminal(&mut app);
 
-    app.sidebar_view = SidebarView::Grein;
+    app.worktree_panel.sidebar_view = SidebarView::Grein;
     let width_grein_empty = compute_sidebar_width(&app, 120);
-    app.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     let width_wt_empty = compute_sidebar_width(&app, 120);
     assert_eq!(width_grein_empty, width_wt_empty);
 
-    app.worktrees = vec![WorktreeEntry {
+    app.worktree_panel.worktrees = vec![WorktreeEntry {
         repo_root: "/repos/example".to_string(),
         repo_name: "example".to_string(),
         path: "/home/alice/.local/share/grein/worktrees/example-0123456789abcdef/feature-very-long-worktree-branch".to_string(),
@@ -737,9 +737,9 @@ fn test_sidebar_width_stays_identical_across_grein_and_worktrees_tabs() {
         attached_thread_ids: vec!["t-agent".to_string()],
     }];
 
-    app.sidebar_view = SidebarView::Grein;
+    app.worktree_panel.sidebar_view = SidebarView::Grein;
     let width_grein_populated = compute_sidebar_width(&app, 120);
-    app.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     let width_wt_populated = compute_sidebar_width(&app, 120);
     assert_eq!(width_grein_populated, width_wt_populated);
 }

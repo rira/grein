@@ -103,12 +103,12 @@ fn build_split_test_app() -> App {
 
 fn select_thread_in_tree(app: &mut App, thread_id: &str) {
     let idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == thread_id))
         .expect("thread present in tree");
-    app.tree.select_index(idx);
+    app.thread_store.tree.select_index(idx);
 }
 
 #[test]
@@ -172,14 +172,14 @@ fn split_geometry_supports_all_five_layouts_including_1_plus_2_and_2_plus_1() {
 fn manage_p_opens_modal_navigates_with_arrows_digits_enter_esc_and_enforces_guards() {
     let mut app = build_split_test_app();
     app.set_focus(FocusedPane::Tree);
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
 
     // Group folder cannot be pinned -> clear notice, no modal
     select_thread_in_tree(&mut app, "g1");
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
-    assert!(app.pin_slot_picker.is_none());
+    assert!(app.pin_slot_picker().is_none());
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Cannot pin group folders")));
 
@@ -187,19 +187,19 @@ fn manage_p_opens_modal_navigates_with_arrows_digits_enter_esc_and_enforces_guar
     select_thread_in_tree(&mut app, "a2");
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
     assert_eq!(app.top_modal(), Some(ActiveModal::PinSlotPicker));
-    assert_eq!(app.pin_slot_picker.as_ref().unwrap().options.len(), 2);
+    assert_eq!(app.pin_slot_picker().unwrap().options.len(), 2);
     assert!(app.handle_key_event(key(KeyCode::Esc)));
-    assert!(app.pin_slot_picker.is_none());
+    assert!(app.pin_slot_picker().is_none());
     assert!(!app.split.is_split());
 
     // Pin a2 via p -> Right arrow -> Left arrow -> Enter
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
     assert!(app.handle_key_event(key(KeyCode::Right)));
-    assert_eq!(app.pin_slot_picker.as_ref().unwrap().selected_index, 1);
+    assert_eq!(app.pin_slot_picker().unwrap().selected_index, 1);
     assert!(app.handle_key_event(key(KeyCode::Left)));
-    assert_eq!(app.pin_slot_picker.as_ref().unwrap().selected_index, 0);
+    assert_eq!(app.pin_slot_picker().unwrap().selected_index, 0);
     assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert!(app.pin_slot_picker.is_none());
+    assert!(app.pin_slot_picker().is_none());
     assert_eq!(app.split.pinned, vec!["a2".to_string()]);
     assert_eq!(app.split.active_stage.as_deref(), Some("a1"));
 
@@ -207,14 +207,14 @@ fn manage_p_opens_modal_navigates_with_arrows_digits_enter_esc_and_enforces_guar
     select_thread_in_tree(&mut app, "s1");
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
     {
-        let modal = app.pin_slot_picker.as_ref().unwrap();
+        let modal = app.pin_slot_picker().unwrap();
         assert_eq!(modal.options.len(), 4);
         assert!(modal.options[0].ascii_preview.iter().any(|l| l.contains("NEW")));
     }
     assert!(app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.pin_slot_picker.as_ref().unwrap().selected_index, 2);
+    assert_eq!(app.pin_slot_picker().unwrap().selected_index, 2);
     assert!(app.handle_key_event(key(KeyCode::Up)));
-    assert_eq!(app.pin_slot_picker.as_ref().unwrap().selected_index, 0);
+    assert_eq!(app.pin_slot_picker().unwrap().selected_index, 0);
     assert!(app.handle_key_event(key(KeyCode::Char('3'))));
     assert_eq!(app.split.layout, SplitLayout::ThreeLeftTwoRightOne);
     assert_eq!(app.split.pinned.len(), 2);
@@ -222,7 +222,7 @@ fn manage_p_opens_modal_navigates_with_arrows_digits_enter_esc_and_enforces_guar
     // Pin a3 (3rd pin) via Enter (default next slot)
     select_thread_in_tree(&mut app, "a3");
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
-    assert_eq!(app.pin_slot_picker.as_ref().unwrap().options.len(), 4);
+    assert_eq!(app.pin_slot_picker().unwrap().options.len(), 4);
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(app.split.layout, SplitLayout::FourGrid);
     assert_eq!(app.split.pinned.len(), MAX_PINNED_PANES);
@@ -230,9 +230,9 @@ fn manage_p_opens_modal_navigates_with_arrows_digits_enter_esc_and_enforces_guar
     // 4th pin is blocked with warning notice
     select_thread_in_tree(&mut app, "a4");
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
-    assert!(app.pin_slot_picker.is_none());
+    assert!(app.pin_slot_picker().is_none());
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Maximum 3") || n.contains("more than 3")));
 
@@ -312,8 +312,8 @@ fn anti_duplication_and_focus_cycling_with_w_ctrl_g_w_and_bindable_actions() {
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Bound FocusNextPane / FocusPrevPane work directly in WRITE mode
-    app.keymap.bind(BindableAction::FocusNextPane, "alt+w").unwrap();
-    app.keymap.bind(BindableAction::FocusPrevPane, "alt+q").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::FocusNextPane, "alt+w").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::FocusPrevPane, "alt+q").unwrap();
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::ALT)));
     assert_eq!(app.split.focused_pane, SlotId::Slot1);
     assert_eq!(app.active_thread_id(), "s1");
@@ -346,12 +346,12 @@ fn palette_commands_pin_unpin_unpin_all_worktrees_p_and_sidebar_badge_rendering(
 
     // Worktrees view preserves plain 'p' for Command Palette
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
-    assert!(app.palette_active);
+    assert!(app.is_palette_active());
     assert!(app.handle_key_event(key(KeyCode::Esc)));
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
 
     // :pin a2 1 pins a2 directly; :pin a3 opens modal -> Enter pins a3
     app.execute_sidebar_command(":pin a2 1");
@@ -402,7 +402,7 @@ fn thread_deleted_event_cleans_up_pinned_stage_and_open_pin_modal() {
             next_active_thread_id: "a1".to_string(),
         },
     );
-    assert!(app.pin_slot_picker.is_none());
+    assert!(app.pin_slot_picker().is_none());
 
     // Delete pinned thread a2 -> collapses 3 -> 2
     apply_engine_event(

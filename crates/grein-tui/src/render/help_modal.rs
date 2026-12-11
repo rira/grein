@@ -1,5 +1,6 @@
 use crate::app::AppState;
 use crate::keymap::{BindableAction, KeyChord, Keymap};
+use crate::theme::ThemePalette;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -128,7 +129,7 @@ fn format_completion_keys(km: &Keymap) -> String {
 }
 
 pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
-    let km = &state.keymap;
+    let km = &state.ui_prefs.keymap;
     let enter_manage = km.display_for(BindableAction::EnterManageMode);
     let manage_first = km
         .chords_for(BindableAction::EnterManageMode)
@@ -381,11 +382,15 @@ fn entry_matches<'a>(entry: &'a HelpEntry, query: &str) -> Option<MatchedHelpEnt
     })
 }
 
-pub(super) fn render_help_modal(f: &mut Frame, area: Rect, state: &AppState) -> (u16, u16) {
+pub(super) fn render_help_modal(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &ThemePalette,
+) -> (u16, u16) {
     if area.width == 0 || area.height == 0 {
         return (0, 0);
     }
-    let theme = &state.theme_palette;
     let section_style = Style::default()
         .fg(theme.warning)
         .add_modifier(Modifier::BOLD);
@@ -401,9 +406,12 @@ pub(super) fn render_help_modal(f: &mut Frame, area: Rect, state: &AppState) -> 
         .fg(theme.accent)
         .add_modifier(Modifier::BOLD);
 
+    let help_state = state.modals.help();
     let entries = build_help_entries(state);
     let total_count = entries.len();
-    let query = state.help_filter_query.as_str();
+    let query = help_state.map_or("", |h| h.filter_input.buffer.as_str());
+    let help_filter_active = help_state.is_some_and(|h| h.filter_active);
+    let help_scroll_offset = help_state.map_or(0, |h| h.scroll_offset);
     let is_filtered = !query.trim().is_empty();
 
     let matched: Vec<MatchedHelpEntry<'_>> = entries
@@ -448,12 +456,12 @@ pub(super) fn render_help_modal(f: &mut Frame, area: Rect, state: &AppState) -> 
 
     if raw_body.is_empty() {
         raw_body.push(Line::from(Span::styled(
-            format!(" No bindings matching '{}'", state.help_filter_query.trim()),
+            format!(" No bindings matching '{}'", query.trim()),
             Style::default().fg(theme.muted),
         )));
     }
 
-    let show_filter_bar = state.help_filter_active || !state.help_filter_query.is_empty();
+    let show_filter_bar = help_filter_active || !query.is_empty();
     let filter_bar_h = u16::from(show_filter_bar);
 
     let popup_width = area.width.saturating_sub(6).clamp(30, 84).min(area.width);
@@ -481,10 +489,10 @@ pub(super) fn render_help_modal(f: &mut Frame, area: Rect, state: &AppState) -> 
     }
 
     if show_filter_bar && inner.height >= 2 {
-        let filter_text = if state.help_filter_active {
-            format!(" Filter: {}█ ", state.help_filter_query)
+        let filter_text = if help_filter_active {
+            format!(" Filter: {query}█ ")
         } else {
-            format!(" Filter: {} ", state.help_filter_query)
+            format!(" Filter: {query} ")
         };
         let filter_line = Line::from(vec![Span::styled(
             filter_text,
@@ -508,7 +516,7 @@ pub(super) fn render_help_modal(f: &mut Frame, area: Rect, state: &AppState) -> 
         .len()
         .saturating_sub(body_height)
         .min(u16::MAX as usize) as u16;
-    let scroll_y = state.help_scroll_offset.min(max_scroll);
+    let scroll_y = help_scroll_offset.min(max_scroll);
 
     if body_height > 0 {
         f.render_widget(
@@ -522,9 +530,9 @@ pub(super) fn render_help_modal(f: &mut Frame, area: Rect, state: &AppState) -> 
         );
     }
 
-    let footer_text = if state.help_filter_active {
+    let footer_text = if help_filter_active {
         " Type to filter · Enter lock · ↑/↓/Ctrl+N/P scroll · Esc clear"
-    } else if !state.help_filter_query.is_empty() {
+    } else if !query.is_empty() {
         " / Edit filter · Esc clear · j/k scroll · q/?/Enter close"
     } else if max_scroll > 0 {
         " / Filter · Esc/q/? Close · ↑/↓/j/k/Ctrl+U/D/F/B/g/G Scroll"

@@ -115,20 +115,20 @@ fn permission_modal_bounded_layout_dedup_pinned_options_and_scrolling_on_80x24()
         screen.contains("PgUp/PgDn/wheel"),
         "scroll indicator should appear on bottom border:\n{screen}"
     );
-    assert!(app.permission_max_scroll > 0);
-    assert_eq!(app.permission_scroll_offset, 0);
+    assert!(app.modals.permission_max_scroll > 0);
+    assert_eq!(app.modals.permission_scroll_offset, 0);
 
     // Stray mouse click inside or outside modal must not auto-deny/close
     assert!(!app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), 40, 12)));
-    assert!(app.pending_permission.is_some());
+    assert!(app.active_permission().is_some());
 
     // PageDown (+8), Ctrl+D (+8), Shift+Down (+1)
     app.handle_key_event(key(KeyCode::PageDown));
-    assert_eq!(app.permission_scroll_offset, 8);
+    assert_eq!(app.modals.permission_scroll_offset, 8);
     app.handle_key_event(key_mod(KeyCode::Char('d'), KeyModifiers::CONTROL));
-    assert_eq!(app.permission_scroll_offset, 16);
+    assert_eq!(app.modals.permission_scroll_offset, 16);
     app.handle_key_event(key_mod(KeyCode::Down, KeyModifiers::SHIFT));
-    assert_eq!(app.permission_scroll_offset, 17);
+    assert_eq!(app.modals.permission_scroll_offset, 17);
 
     let scrolled = render_screen(&mut app, 80, 24);
     assert!(scrolled.contains("print('line_18')"), "{scrolled}");
@@ -141,30 +141,30 @@ fn permission_modal_bounded_layout_dedup_pinned_options_and_scrolling_on_80x24()
 
     // Mouse wheel down (+3) and up (-3)
     assert!(app.handle_mouse_event(mouse(MouseEventKind::ScrollDown, 40, 12)));
-    assert_eq!(app.permission_scroll_offset, 20);
+    assert_eq!(app.modals.permission_scroll_offset, 20);
     assert!(app.handle_mouse_event(mouse(MouseEventKind::ScrollUp, 40, 12)));
-    assert_eq!(app.permission_scroll_offset, 17);
+    assert_eq!(app.modals.permission_scroll_offset, 17);
 
     // Shift+Up (-1), PageUp (-8), Ctrl+U (-8)
     app.handle_key_event(key_mod(KeyCode::Up, KeyModifiers::SHIFT));
-    assert_eq!(app.permission_scroll_offset, 16);
+    assert_eq!(app.modals.permission_scroll_offset, 16);
     app.handle_key_event(key(KeyCode::PageUp));
-    assert_eq!(app.permission_scroll_offset, 8);
+    assert_eq!(app.modals.permission_scroll_offset, 8);
     app.handle_key_event(key_mod(KeyCode::Char('u'), KeyModifiers::CONTROL));
-    assert_eq!(app.permission_scroll_offset, 0);
+    assert_eq!(app.modals.permission_scroll_offset, 0);
 
     // Ctrl+F (+16), Ctrl+B (-16), End, Home
     app.handle_key_event(key_mod(KeyCode::Char('f'), KeyModifiers::CONTROL));
-    assert_eq!(app.permission_scroll_offset, 16);
+    assert_eq!(app.modals.permission_scroll_offset, 16);
     app.handle_key_event(key_mod(KeyCode::Char('b'), KeyModifiers::CONTROL));
-    assert_eq!(app.permission_scroll_offset, 0);
+    assert_eq!(app.modals.permission_scroll_offset, 0);
     app.handle_key_event(key(KeyCode::End));
-    assert_eq!(app.permission_scroll_offset, app.permission_max_scroll);
+    assert_eq!(app.modals.permission_scroll_offset, app.modals.permission_max_scroll);
     let at_bottom = render_screen(&mut app, 80, 24);
     assert!(at_bottom.contains("print('line_50')"), "{at_bottom}");
     assert!(at_bottom.contains("4. Reject always (reject_always)"), "{at_bottom}");
     app.handle_key_event(key(KeyCode::Home));
-    assert_eq!(app.permission_scroll_offset, 0);
+    assert_eq!(app.modals.permission_scroll_offset, 0);
 }
 
 #[test]
@@ -175,15 +175,15 @@ fn permission_modal_empty_options_allows_plain_up_down_jk_scrolling() {
     app.push_permission(perm);
 
     let _ = render_screen(&mut app, 80, 24);
-    assert!(app.permission_max_scroll > 0);
-    assert_eq!(app.permission_scroll_offset, 0);
+    assert!(app.modals.permission_max_scroll > 0);
+    assert_eq!(app.modals.permission_scroll_offset, 0);
 
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Char('j')));
-    assert_eq!(app.permission_scroll_offset, 2);
+    assert_eq!(app.modals.permission_scroll_offset, 2);
     app.handle_key_event(key(KeyCode::Up));
     app.handle_key_event(key(KeyCode::Char('k')));
-    assert_eq!(app.permission_scroll_offset, 0);
+    assert_eq!(app.modals.permission_scroll_offset, 0);
 }
 
 #[test]
@@ -211,22 +211,22 @@ fn permission_modal_queue_advance_resets_scroll_offset() {
     );
 
     let _ = render_screen(&mut app, 80, 24);
-    assert!(app.permission_max_scroll > 0);
+    assert!(app.modals.permission_max_scroll > 0);
     app.handle_key_event(key(KeyCode::PageDown));
-    assert_eq!(app.permission_scroll_offset, 8);
+    assert_eq!(app.modals.permission_scroll_offset, 8);
 
     // Approve first permission -> advancing to req-2 resets scroll state immediately
     app.handle_key_event(key(KeyCode::Char('y')));
     assert_eq!(
-        app.pending_permission.as_ref().map(|p| p.request_id.as_str()),
+        app.active_permission().map(|p| p.request_id.as_str()),
         Some("req-2")
     );
-    assert_eq!(app.permission_scroll_offset, 0);
-    assert_eq!(app.permission_max_scroll, 0);
+    assert_eq!(app.modals.permission_scroll_offset, 0);
+    assert_eq!(app.modals.permission_max_scroll, 0);
 
     let screen_2 = render_screen(&mut app, 80, 24);
     assert!(screen_2.contains("print('line_01')"), "{screen_2}");
-    assert_eq!(app.permission_scroll_offset, 0);
+    assert_eq!(app.modals.permission_scroll_offset, 0);
 }
 
 #[test]

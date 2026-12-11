@@ -211,7 +211,7 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
         .expect("should find ✓ cell on BgWorker row");
     assert_eq!(
         buf_completed[check_cell].fg,
-        app.theme_palette.success
+        app.ui_prefs.theme_palette.success
     );
 
     // Background PermissionRequested escalates to Attention ('!' in theme.error + BOLD)
@@ -264,7 +264,7 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
             }
         })
         .expect("should find ! cell on BgWorker row");
-    assert_eq!(buf_attention[bang_cell].fg, app.theme_palette.error);
+    assert_eq!(buf_attention[bang_cell].fg, app.ui_prefs.theme_palette.error);
     assert!(buf_attention[bang_cell]
         .modifier
         .contains(Modifier::BOLD));
@@ -317,9 +317,9 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
     app.dopamine
         .unread_badges
         .insert("t-bg".to_string(), UnreadBadge::Completed);
-    app.terminal_focused = false;
+    app.interaction.terminal_focused = false;
     handle_event(&mut app, Event::FocusGained).unwrap();
-    assert!(app.terminal_focused);
+    assert!(app.interaction.terminal_focused);
     assert_eq!(app.effective_unread_badge("t-bg"), None);
 
     // ThreadDeleted fallback clears target's unread badge
@@ -333,23 +333,23 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
             next_active_thread_id: "t-active".to_string(),
         },
     );
-    assert_eq!(app.active_thread_id, "t-active");
+    assert_eq!(app.thread_store.active_thread_id, "t-active");
     assert_eq!(app.effective_unread_badge("t-active"), None);
 }
 
 #[test]
 fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     let mut app = setup_two_thread_app();
-    app.active_transcript_md = "Hello world from assistant\n".to_string();
-    app.thread_transcripts
-        .insert("t-active".to_string(), app.active_transcript_md.clone());
-    app.threads.push(ThreadItem {
+    app.thread_store.active_transcript_md = "Hello world from assistant\n".to_string();
+    app.thread_store.thread_transcripts
+        .insert("t-active".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store.threads.push(ThreadItem {
         id: "t-term".to_string(),
         title: "Terminal".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     });
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "t-term".to_string(),
         ThreadMeta {
             thread_id: "t-term".to_string(),
@@ -357,7 +357,7 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
             ..ThreadMeta::default()
         },
     );
-    app.pty_screens.insert(
+    app.thread_store.pty_screens.insert(
         "t-term".to_string(),
         PtyScreenSnapshot {
             rows: 4,
@@ -378,7 +378,7 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
 
     // Initial render populates pane_rects & last_rendered_lines
     let _ = render_buffer(&mut app, 100, 24);
-    let right_inner = app.pane_rects.right_inner.expect("right_inner rect");
+    let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner rect");
 
     // 1) Mouse drag marks selection without flash, then explicit Ctrl+C copies, clears selection, and triggers border_only flash
     let drag_y = right_inner.y;
@@ -405,14 +405,14 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     assert!(app.dopamine.copy_flash.is_none());
 
     let sel_buf = render_buffer(&mut app, 100, 24);
-    assert_eq!(sel_buf[(start_x, drag_y)].bg, app.theme_palette.selection_bg);
-    assert_eq!(sel_buf[(start_x, drag_y)].fg, app.theme_palette.selection_fg);
+    assert_eq!(sel_buf[(start_x, drag_y)].bg, app.ui_prefs.theme_palette.selection_bg);
+    assert_eq!(sel_buf[(start_x, drag_y)].fg, app.ui_prefs.theme_palette.selection_fg);
 
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Char('c'),
         KeyModifiers::CONTROL,
     )));
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
 
     let flash = app
         .dopamine
@@ -425,7 +425,7 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     let border_x = right_inner.x.saturating_sub(1);
     let border_y = right_inner.y;
     let flash_buf = render_buffer(&mut app, 100, 24);
-    assert_eq!(flash_buf[(border_x, border_y)].fg, app.theme_palette.success);
+    assert_eq!(flash_buf[(border_x, border_y)].fg, app.ui_prefs.theme_palette.success);
 
     // Expiry before deadline is a no-op; expiry after 150ms reverts border flash
     let before = flash.expires_at - Duration::from_millis(10);
@@ -437,7 +437,7 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     assert!(app.dopamine.copy_flash.is_none());
 
     let reverted_buf = render_buffer(&mut app, 100, 24);
-    assert_ne!(reverted_buf[(border_x, border_y)].fg, app.theme_palette.success);
+    assert_ne!(reverted_buf[(border_x, border_y)].fg, app.ui_prefs.theme_palette.success);
 
     // clear_pane_selection clears any active flash
     app.trigger_copy_flash(FocusedPane::Transcript, false);
@@ -445,7 +445,7 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     assert!(app.dopamine.copy_flash.is_none());
 
     // 2) Keyboard /:copy -> border_only = true, right-pane border painted in theme.success
-    app.active_transcript_md = "## Assistant\nCopyable reply text\n".to_string();
+    app.thread_store.active_transcript_md = "## Assistant\nCopyable reply text\n".to_string();
     app.submit_composer_prompt("/:copy");
     let kb_flash = app
         .dopamine
@@ -458,7 +458,7 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     let border_buf = render_buffer(&mut app, 100, 24);
     let border_x = right_inner.x.saturating_sub(1);
     let border_y = right_inner.y;
-    assert_eq!(border_buf[(border_x, border_y)].fg, app.theme_palette.success);
+    assert_eq!(border_buf[(border_x, border_y)].fg, app.ui_prefs.theme_palette.success);
 
     // switch_thread clears flash
     app.switch_thread("t-term");
@@ -467,7 +467,7 @@ fn copy_flash_triggers_on_mouse_and_colon_copy_and_expires_after_150ms() {
     // Expire check with real Instant sleep (>150ms)
     app.trigger_copy_flash(FocusedPane::Terminal, true);
     let term_buf = render_buffer(&mut app, 100, 24);
-    assert_eq!(term_buf[(border_x, border_y)].fg, app.theme_palette.success);
+    assert_eq!(term_buf[(border_x, border_y)].fg, app.ui_prefs.theme_palette.success);
     std::thread::sleep(Duration::from_millis(160));
     assert!(app.expire_copy_flash_if_needed(Instant::now()));
     assert!(app.dopamine.copy_flash.is_none());
@@ -559,8 +559,8 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
     assert!(!app.dopamine.desktop_notifications);
 
     // 4) Dispatch gating: desktop_notifications && !terminal_focused && (elapsed >= 10s or permission)
-    app.terminal_focused = false;
-    app.thread_turn_started_ms
+    app.interaction.terminal_focused = false;
+    app.thread_store.thread_turn_started_ms
         .insert("t-bg".to_string(), now_epoch_ms().saturating_sub(15_000));
     apply_engine_event(
         &mut app,
@@ -573,8 +573,8 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
 
     // Enable setting, but terminal is focused -> no notification
     app.dopamine.desktop_notifications = true;
-    app.terminal_focused = true;
-    app.thread_turn_started_ms
+    app.interaction.terminal_focused = true;
+    app.thread_store.thread_turn_started_ms
         .insert("t-bg".to_string(), now_epoch_ms().saturating_sub(15_000));
     apply_engine_event(
         &mut app,
@@ -586,8 +586,8 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
     assert!(sent.lock().unwrap().is_empty(), "focused terminal must not notify");
 
     // Unfocused, but elapsed < 10s (5s) -> no notification
-    app.terminal_focused = false;
-    app.thread_turn_started_ms
+    app.interaction.terminal_focused = false;
+    app.thread_store.thread_turn_started_ms
         .insert("t-bg".to_string(), now_epoch_ms().saturating_sub(5_000));
     apply_engine_event(
         &mut app,
@@ -599,7 +599,7 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
     assert!(sent.lock().unwrap().is_empty(), "<10s turn must not notify");
 
     // Unfocused and elapsed >= 10s -> notifies!
-    app.thread_turn_started_ms
+    app.thread_store.thread_turn_started_ms
         .insert("t-bg".to_string(), now_epoch_ms().saturating_sub(12_000));
     apply_engine_event(
         &mut app,

@@ -393,7 +393,7 @@ fn test_live_terminal_rendering_colors_attributes_wide_utf8_and_cursor() {
     );
 
     app.set_focus(FocusedPane::Terminal);
-    app.sidebar_hidden = true; // Terminal starts at x=0, y=0 with TOP|BOTTOM borders -> inner starts at (0, 1)
+    app.ui_prefs.sidebar_hidden = true; // Terminal starts at x=0, y=0 with TOP|BOTTOM borders -> inner starts at (0, 1)
 
     let mut terminal = Terminal::new(TestBackend::new(80, 14)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -422,7 +422,7 @@ fn test_live_terminal_rendering_colors_attributes_wide_utf8_and_cursor() {
     draw_frame_mut(&mut tiny_term, &mut app).unwrap();
     let mut zero_term = Terminal::new(TestBackend::new(0, 0)).unwrap();
     draw_frame_mut(&mut zero_term, &mut app).unwrap();
-    app.pty_screens.insert(
+    app.thread_store.pty_screens.insert(
         "t-term".to_string(),
         PtyScreenSnapshot {
             rows: 0,
@@ -534,10 +534,10 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     app.handle_key_event(ctrl('g'));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, grein_tui::app::SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, grein_tui::app::SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, grein_tui::app::SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, grein_tui::app::SidebarView::Grein);
     app.handle_key_event(key(KeyCode::Right));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Enter));
@@ -546,10 +546,10 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     // Render frame so pane dimensions are known, then Ctrl+G z toggles zoom & triggers PtyResize without forwarding to PTY
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     app.pending_actions.clear();
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     app.handle_key_event(ctrl('g'));
     app.handle_key_event(key(KeyCode::Char('z')));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
     assert!(
         app.pending_actions
@@ -687,7 +687,7 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     );
     app.handle_key_event(ctrl('g'));
     app.handle_key_event(key(KeyCode::Char('q')));
-    assert!(app.pending_quit_confirm.is_some());
+    assert!(app.modals.quit_confirm().is_some());
     assert!(!app.should_quit());
     app.handle_key_event(key(KeyCode::Char('y')));
     assert!(app.should_quit());
@@ -816,14 +816,14 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
     app.set_focus(FocusedPane::Tree);
     app.open_command_palette("copy");
     app.handle_key_event(key(KeyCode::Enter));
-    assert_eq!(app.last_copied_text.as_deref(), Some("hello pty\nline two"));
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("hello pty\nline two"));
 
-    app.last_copied_text = None;
+    app.interaction.last_copied_text = None;
     app.submit_composer_prompt("/:copy");
-    assert_eq!(app.last_copied_text.as_deref(), Some("hello pty\nline two"));
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("hello pty\nline two"));
 
     // Help modal includes WRITE / MANAGE sections, Ctrl+G, Ctrl+Shift+P, Tab, Ctrl+G z, /:term, /:wt
-    app.show_help_modal = true;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut terminal = Terminal::new(TestBackend::new(110, 32)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let help = render_screen(&terminal);
@@ -1297,7 +1297,7 @@ fn test_key_release_events_are_ignored_while_press_and_repeat_are_handled() {
     assert_eq!(app.composer_input(), "a");
 
     // Enter Release via runner::handle_key_event must not clear last_submitted_prompt
-    app.last_submitted_prompt = Some("keep-me".to_string());
+    app.composer.last_submitted_prompt = Some("keep-me".to_string());
     grein_tui::runner::handle_key_event(
         &mut app,
         key_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Release),
@@ -1307,13 +1307,13 @@ fn test_key_release_events_are_ignored_while_press_and_repeat_are_handled() {
 
     // Repeat Down in Tree advances selection
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(0);
+    app.thread_store.tree.select_index(0);
     app.handle_key_event(key_with_kind(
         KeyCode::Down,
         KeyModifiers::NONE,
         KeyEventKind::Repeat,
     ));
-    assert_eq!(app.tree.selected_index(), Some(1));
+    assert_eq!(app.thread_store.tree.selected_index(), Some(1));
 }
 
 #[test]
@@ -1374,7 +1374,7 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
 
     // 2. In MANAGE Tree with depth-0 t-agent-1 selected -> 's' dispatches sibling CreateTerminal (parent_thread_id: None)
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(0);
+    app.thread_store.tree.select_index(0);
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
     assert!(matches!(
         app.pending_actions.pop_front(),
@@ -1387,8 +1387,8 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
     ));
 
     // 3. In Tree with t-agent-2 selected -> 's' targets selected t-agent-2; optional :bind jump_terminal alt+t works
-    app.tree.select_index(1);
-    app.keymap
+    app.thread_store.tree.select_index(1);
+    app.ui_prefs.keymap
         .bind(grein_tui::keymap::BindableAction::JumpTerminal, "alt+t")
         .unwrap();
     assert!(app.handle_key_event(alt('t')));
@@ -1478,7 +1478,7 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
     ));
 
     // 5. With default keymap inside FocusedPane::Terminal, Alt+T MUST NOT be intercepted — passes through to PTY
-    app.keymap = grein_tui::keymap::Keymap::default();
+    app.ui_prefs.keymap = grein_tui::keymap::Keymap::default();
     app.pending_actions.clear();
     assert!(app.handle_key_event(alt('t')));
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
@@ -1491,12 +1491,12 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
     );
 
     // 6. From Tree hovering on t-term-1 while t-agent-1 is active -> bound JumpTerminal switches to t-term-1 & focuses Terminal
-    app.keymap
+    app.ui_prefs.keymap
         .bind(grein_tui::keymap::BindableAction::JumpTerminal, "alt+t")
         .unwrap();
     app.switch_thread("t-agent-1");
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(1);
+    app.thread_store.tree.select_index(1);
     app.pending_actions.clear();
     assert!(app.handle_key_event(alt('t')));
     assert_eq!(app.active_thread_id(), "t-term-1");
@@ -1576,13 +1576,13 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
 
     // 1. Idle Esc stays in WRITE Composer; Ctrl+G auto-unhides sidebar when entering MANAGE Tree
     app.set_focus(FocusedPane::Composer);
-    app.sidebar_hidden = true;
+    app.ui_prefs.sidebar_hidden = true;
     app.handle_key_event(key(KeyCode::Esc));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     app.handle_key_event(ctrl('g'));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert!(!app.sidebar_hidden, "Ctrl+G into Tree must unhide sidebar");
+    assert!(!app.ui_prefs.sidebar_hidden, "Ctrl+G into Tree must unhide sidebar");
 
     // 2. Moving Tree selection onto Terminal with missing pty_screens requests PtySnapshot,
     //    and Terminal preview hides the Agent Composer completely.
@@ -1637,14 +1637,14 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
 
     app.switch_thread("t-agent-1");
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(1); // t-term
+    app.thread_store.tree.select_index(1); // t-term
     app.handle_key_event(ctrl('g'));
     assert_eq!(app.active_thread_id(), "t-term");
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
 
     app.switch_thread("t-agent-1");
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(1); // t-term
+    app.thread_store.tree.select_index(1); // t-term
     app.handle_key_event(key(KeyCode::Right));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Enter));
@@ -1689,16 +1689,16 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
         app.pending_actions
     );
 
-    app.sidebar_hidden = true;
+    app.ui_prefs.sidebar_hidden = true;
     app.handle_key_event(key(KeyCode::Esc));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert!(!app.sidebar_hidden, "Esc from exited terminal into Tree must unhide sidebar");
+    assert!(!app.ui_prefs.sidebar_hidden, "Esc from exited terminal into Tree must unhide sidebar");
 }
 
 #[test]
 fn test_terminal_slash_command_aliases_case_insensitive() {
     let mut app = App::new();
-    app.active_thread_id = "t-main".to_string();
+    app.thread_store.active_thread_id = "t-main".to_string();
 
     for cmd in [
         "/:term",
@@ -1885,7 +1885,7 @@ fn test_composer_status_bar_and_help_modal_document_terminal_shortcuts() {
         "Idle Composer status bar missing expected hint:\n{idle_screen}"
     );
 
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("t-main".to_string(), "streaming".to_string());
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let busy_screen = render_screen(&terminal);
@@ -1894,7 +1894,7 @@ fn test_composer_status_bar_and_help_modal_document_terminal_shortcuts() {
         "Busy Composer status bar missing expected hint:\n{busy_screen}"
     );
 
-    app.show_help_modal = true;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let help_screen = render_screen(&terminal);
     for expected in [

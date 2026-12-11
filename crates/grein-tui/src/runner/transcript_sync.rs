@@ -1,6 +1,6 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use grein_core::model::{AuthorRole, ThreadId};
+
+pub use crate::status::now_epoch_ms;
 
 use crate::app::{AnchorItem, App, AppAction, ThreadItem};
 use crate::engine_port::{AgentSlashCommand, HydratedTurn};
@@ -130,12 +130,6 @@ pub(super) fn strip_trailing_shell_stub(buf: &mut String, command: &str) {
     }
 }
 
-pub fn now_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
 
 pub(super) fn parse_anchors_for_transcript(transcript: &str) -> Vec<AnchorItem> {
     grein_core::anchor::parse_anchors(transcript)
@@ -161,13 +155,13 @@ pub(super) fn with_thread_transcript_mut<F>(app: &mut App, thread_id: &str, f: F
 where
     F: FnOnce(&mut String),
 {
-    if thread_id == app.active_thread_id {
-        f(&mut app.active_transcript_md);
-        app.thread_transcripts
-            .insert(thread_id.to_string(), app.active_transcript_md.clone());
+    if thread_id == app.thread_store.active_thread_id {
+        f(&mut app.thread_store.active_transcript_md);
+        app.thread_store.thread_transcripts
+            .insert(thread_id.to_string(), app.thread_store.active_transcript_md.clone());
     } else {
         let entry = app
-            .thread_transcripts
+            .thread_store.thread_transcripts
             .entry(thread_id.to_string())
             .or_default();
         f(entry);
@@ -175,15 +169,15 @@ where
 }
 
 pub fn sync_thread_blocks_md(app: &mut App, thread_id: &str) {
-    let md = if thread_id == app.active_thread_id {
-        app.active_transcript_md.clone()
+    let md = if thread_id == app.thread_store.active_thread_id {
+        app.thread_store.active_transcript_md.clone()
     } else {
-        app.thread_transcripts
+        app.thread_store.thread_transcripts
             .get(thread_id)
             .cloned()
             .unwrap_or_default()
     };
-    app.thread_blocks_synced_md
+    app.thread_store.thread_blocks_synced_md
         .insert(thread_id.to_string(), md);
 }
 
@@ -231,7 +225,7 @@ impl App {
         commands: &[AgentSlashCommand],
     ) {
         if commands.is_empty() {
-            self.status_notice = Some("No agent commands advertised".to_string());
+            self.interaction.status_notice = Some("No agent commands advertised".to_string());
             return;
         }
         let mut names = Vec::with_capacity(commands.len());
@@ -260,68 +254,68 @@ impl App {
             buf.push_str(&md_note);
             buf.push_str("\n\n");
         });
-        if thread_id == self.active_thread_id {
+        if thread_id == self.thread_store.active_thread_id {
             self.sync_anchors();
         }
-        let resolved_id = if thread_id == "trunk" && self.active_thread_id != "trunk" {
-            self.active_thread_id.clone()
+        let resolved_id = if thread_id == "trunk" && self.thread_store.active_thread_id != "trunk" {
+            self.thread_store.active_thread_id.clone()
         } else {
             thread_id.to_string()
         };
-        self.thread_blocks
+        self.thread_store.thread_blocks
             .entry(resolved_id.clone())
             .or_default()
             .push_join_note(note);
         sync_thread_blocks_md(self, &resolved_id);
-        self.status_notice = Some(format!("Commands: {}", names.join(", ")));
+        self.interaction.status_notice = Some(format!("Commands: {}", names.join(", ")));
     }
 
     fn record_autocomplete_recent_prompt(&mut self, entry: &str) {
-        self.autocomplete_recent_prompts.retain(|p| p != entry);
-        self.autocomplete_recent_prompts
+        self.composer.autocomplete_recent_prompts.retain(|p| p != entry);
+        self.composer.autocomplete_recent_prompts
             .insert(0, entry.to_string());
-        if self.autocomplete_recent_prompts.len() > 200 {
-            self.autocomplete_recent_prompts.truncate(200);
+        if self.composer.autocomplete_recent_prompts.len() > 200 {
+            self.composer.autocomplete_recent_prompts.truncate(200);
         }
     }
 
     pub fn submit_composer_prompt(&mut self, prompt: impl Into<String>) {
-        self.worktree_autocomplete_open = false;
-        self.worktree_autocomplete_idx = 0;
-        self.composer_completion = None;
-        self.composer_completion_dismissed = false;
-        self.slash_popup_idx = 0;
-        self.slash_popup_dismissed = false;
-        self.composer_history.reset_navigation();
+        self.worktree_panel.worktree_autocomplete_open = false;
+        self.worktree_panel.worktree_autocomplete_idx = 0;
+        self.composer.composer_completion = None;
+        self.composer.composer_completion_dismissed = false;
+        self.composer.slash_popup_idx = 0;
+        self.composer.slash_popup_dismissed = false;
+        self.composer.composer_history.reset_navigation();
         let prompt = prompt.into();
         let trimmed = prompt.trim();
-        if trimmed.is_empty() && self.pending_attachments.is_empty() {
+        if trimmed.is_empty() && self.composer.pending_attachments.is_empty() {
             return;
         }
 
         if let Some(rest) = trimmed.strip_prefix('!') {
             let command = rest.trim();
             if !command.is_empty() {
-                self.composer_history.record(trimmed);
+                self.composer.composer_history.record(trimmed);
                 let shell_entry = format!("!{command}");
                 self.record_autocomplete_recent_prompt(&shell_entry);
-                ensure_paragraph_break(&mut self.active_transcript_md);
-                self.active_transcript_md
+                ensure_paragraph_break(&mut self.thread_store.active_transcript_md);
+                self.thread_store.active_transcript_md
                     .push_str(&format!("> $ {command}\n\n"));
                 self.sync_anchors();
-                let active_id = self.active_thread_id.clone();
-                self.thread_blocks
+                let active_id = self.thread_store.active_thread_id.clone();
+                self.thread_store.thread_blocks
                     .entry(active_id.clone())
                     .or_default()
                     .push_shell_pending(command);
                 sync_thread_blocks_md(self, &active_id);
                 self.transcript_viewport_mut(&active_id).scroll_to_bottom();
-                self.status_notice = None;
-                self.thread_active_tool.remove(&active_id);
-                self.thread_active_tools.remove(&active_id);
-                self.thread_turn_started_ms
+                self.interaction.status_notice = None;
+                self.thread_store.thread_active_tool.remove(&active_id);
+                self.thread_store.thread_active_tools.remove(&active_id);
+                self.thread_store.thread_turn_started_ms
                     .insert(active_id.clone(), now_epoch_ms());
-                self.thread_statuses
+                self.thread_store.thread_statuses
                     .insert(active_id.clone(), "executing".to_string());
                 self.pending_actions.push_back(AppAction::RunShell {
                     thread_id: active_id,
@@ -334,24 +328,24 @@ impl App {
         if let Some(colon_rest) = trimmed.strip_prefix("/:") {
             let rest = colon_rest.trim_start();
             if rest.is_empty() {
-                self.status_notice = Some("Unknown grein command: :".to_string());
+                self.interaction.status_notice = Some("Unknown grein command: :".to_string());
                 return;
             }
-            self.composer_history.record(trimmed);
+            self.composer.composer_history.record(trimmed);
             let slash_cmd = format!("/{rest}");
             let cmd = App::normalize_slash_alias(&slash_cmd);
             if !self.execute_slash_command(cmd.as_ref(), false)
                 && !self.try_execute_provider_palette_command(rest)
             {
                 let name = rest.split_whitespace().next().unwrap_or(rest);
-                self.status_notice = Some(format!("Unknown grein command: :{name}"));
+                self.interaction.status_notice = Some(format!("Unknown grein command: :{name}"));
             }
             return;
         }
 
         if let Some(head) = trimmed.split_whitespace().next() {
             if head.eq_ignore_ascii_case("/clear") {
-                self.composer_history.record(trimmed);
+                self.composer.composer_history.record(trimmed);
                 let _ = self.execute_slash_command("/clear", false);
                 return;
             }
@@ -359,13 +353,13 @@ impl App {
                 || head.eq_ignore_ascii_case("/conversation")
                 || head.eq_ignore_ascii_case("/conversations")
             {
-                self.composer_history.record(trimmed);
+                self.composer.composer_history.record(trimmed);
                 let _ = self.execute_slash_command(trimmed, false);
                 return;
             }
         }
 
-        let attachments = std::mem::take(&mut self.pending_attachments);
+        let attachments = std::mem::take(&mut self.composer.pending_attachments);
         let display_prompt = if attachments.is_empty() {
             trimmed.to_string()
         } else if trimmed.is_empty() {
@@ -374,36 +368,36 @@ impl App {
             format!("{trimmed}\n[{} image attachment(s)]", attachments.len())
         };
 
-        ensure_paragraph_break(&mut self.active_transcript_md);
-        self.active_transcript_md
+        ensure_paragraph_break(&mut self.thread_store.active_transcript_md);
+        self.thread_store.active_transcript_md
             .push_str(&render_node(&AuthorRole::User, &display_prompt));
         if !trimmed.is_empty() {
-            self.composer_history.record(trimmed);
-            self.last_submitted_prompt = Some(trimmed.to_string());
+            self.composer.composer_history.record(trimmed);
+            self.composer.last_submitted_prompt = Some(trimmed.to_string());
             self.record_autocomplete_recent_prompt(trimmed);
         }
         self.sync_anchors();
-        let active_id = self.active_thread_id.clone();
-        self.thread_blocks
+        let active_id = self.thread_store.active_thread_id.clone();
+        self.thread_store.thread_blocks
             .entry(active_id.clone())
             .or_default()
             .push_user(&display_prompt);
         sync_thread_blocks_md(self, &active_id);
         self.transcript_viewport_mut(&active_id).scroll_to_bottom();
-        self.status_notice = None;
-        self.thread_active_tool.remove(&active_id);
-        self.thread_active_tools.remove(&active_id);
+        self.interaction.status_notice = None;
+        self.thread_store.thread_active_tool.remove(&active_id);
+        self.thread_store.thread_active_tools.remove(&active_id);
         self.dopamine.turn_metrics.clear_thread(&active_id);
         let start_ctx = self
-            .thread_context_usage
+            .thread_store.thread_context_usage
             .get(&active_id)
             .map_or(0, |u| u.used_tokens);
         self.dopamine
             .turn_metrics
             .record_turn_start_ctx(&active_id, start_ctx);
-        self.thread_turn_started_ms
+        self.thread_store.thread_turn_started_ms
             .insert(active_id.clone(), now_epoch_ms());
-        self.thread_statuses
+        self.thread_store.thread_statuses
             .insert(active_id.clone(), "streaming".to_string());
         if attachments.is_empty() {
             self.pending_actions.push_back(AppAction::SendPrompt {
@@ -422,21 +416,21 @@ impl App {
 
     pub fn apply_agent_response(&mut self, response: &str) {
         let clean = response.trim_end_matches('\n');
-        let has_open_agent_turn = has_open_agent_turn(&self.active_transcript_md);
+        let has_open_agent_turn = has_open_agent_turn(&self.thread_store.active_transcript_md);
         if has_open_agent_turn {
-            let trimmed_len = self.active_transcript_md.trim_end_matches('\n').len();
-            self.active_transcript_md.truncate(trimmed_len);
-            self.active_transcript_md.push('\n');
-            self.active_transcript_md.push_str(clean);
-            self.active_transcript_md.push_str("\n\n");
+            let trimmed_len = self.thread_store.active_transcript_md.trim_end_matches('\n').len();
+            self.thread_store.active_transcript_md.truncate(trimmed_len);
+            self.thread_store.active_transcript_md.push('\n');
+            self.thread_store.active_transcript_md.push_str(clean);
+            self.thread_store.active_transcript_md.push_str("\n\n");
         } else {
-            ensure_paragraph_break(&mut self.active_transcript_md);
-            self.active_transcript_md
+            ensure_paragraph_break(&mut self.thread_store.active_transcript_md);
+            self.thread_store.active_transcript_md
                 .push_str(&render_node(&AuthorRole::Assistant, clean));
         }
         self.sync_anchors();
-        let active_id = self.active_thread_id.clone();
-        let blocks = self.thread_blocks.entry(active_id.clone()).or_default();
+        let active_id = self.thread_store.active_thread_id.clone();
+        let blocks = self.thread_store.thread_blocks.entry(active_id.clone()).or_default();
         if has_open_agent_turn {
             if let Some(TranscriptBlock::AssistantMarkdown { content }) = blocks.blocks.last_mut() {
                 if !content.is_empty() && !clean.is_empty() {
@@ -453,8 +447,8 @@ impl App {
     }
 
     pub fn sync_anchors(&mut self) {
-        let turns = collect_turns(&self.active_transcript_md);
-        if self.threads.is_empty() && !turns.is_empty() {
+        let turns = collect_turns(&self.thread_store.active_transcript_md);
+        if self.thread_store.threads.is_empty() && !turns.is_empty() {
             let title = turns
                 .iter()
                 .find(|(role, _)| *role == AuthorRole::User)
@@ -466,28 +460,28 @@ impl App {
                         .to_string()
                 })
                 .unwrap_or_else(|| "Active Session".to_string());
-            let old_id = self.active_thread_id.clone();
-            let new_id = if self.active_thread_id.is_empty() || self.active_thread_id == "trunk" {
+            let old_id = self.thread_store.active_thread_id.clone();
+            let new_id = if self.thread_store.active_thread_id.is_empty() || self.thread_store.active_thread_id == "trunk" {
                 let id = ThreadId::now_v7().to_string();
-                self.active_thread_id = id.clone();
+                self.thread_store.active_thread_id = id.clone();
                 id
             } else {
-                self.active_thread_id.clone()
+                self.thread_store.active_thread_id.clone()
             };
             if old_id != new_id {
-                if let Some(prev_blocks) = self.thread_blocks.remove(&old_id) {
-                    self.thread_blocks.insert(new_id.clone(), prev_blocks);
+                if let Some(prev_blocks) = self.thread_store.thread_blocks.remove(&old_id) {
+                    self.thread_store.thread_blocks.insert(new_id.clone(), prev_blocks);
                 }
-                if let Some(prev_synced) = self.thread_blocks_synced_md.remove(&old_id) {
-                    self.thread_blocks_synced_md
+                if let Some(prev_synced) = self.thread_store.thread_blocks_synced_md.remove(&old_id) {
+                    self.thread_store.thread_blocks_synced_md
                         .insert(new_id.clone(), prev_synced);
                 }
-                if let Some(prev_vp) = self.thread_viewports.remove(&old_id) {
-                    self.thread_viewports.insert(new_id.clone(), prev_vp);
+                if let Some(prev_vp) = self.thread_store.thread_viewports.remove(&old_id) {
+                    self.thread_store.thread_viewports.insert(new_id.clone(), prev_vp);
                 }
-                self.thread_transcripts.remove(&old_id);
+                self.thread_store.thread_transcripts.remove(&old_id);
             }
-            self.threads.push(ThreadItem {
+            self.thread_store.threads.push(ThreadItem {
                 id: new_id,
                 title,
                 custom_name: None,
@@ -495,19 +489,19 @@ impl App {
             });
         }
 
-        self.thread_transcripts.insert(
-            self.active_thread_id.clone(),
-            self.active_transcript_md.clone(),
+        self.thread_store.thread_transcripts.insert(
+            self.thread_store.active_thread_id.clone(),
+            self.thread_store.active_transcript_md.clone(),
         );
 
-        let anchor_items = parse_anchors_for_transcript(&self.active_transcript_md);
+        let anchor_items = parse_anchors_for_transcript(&self.thread_store.active_transcript_md);
         if let Some(thread) = self
-            .threads
+            .thread_store.threads
             .iter_mut()
-            .find(|t| t.id == self.active_thread_id)
+            .find(|t| t.id == self.thread_store.active_thread_id)
         {
             thread.anchors = anchor_items;
-        } else if let Some(thread) = self.threads.first_mut() {
+        } else if let Some(thread) = self.thread_store.threads.first_mut() {
             thread.anchors = anchor_items;
         }
 

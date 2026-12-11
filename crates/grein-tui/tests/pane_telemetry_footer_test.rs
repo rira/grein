@@ -140,9 +140,9 @@ fn seed_rich_app() -> App {
             usage: ContextUsage::new(150_000, 200_000),
         },
     );
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("a2".to_string(), "executing".to_string());
-    app.pty_screens.insert(
+    app.thread_store.pty_screens.insert(
         "s1".to_string(),
         PtyScreenSnapshot {
             rows: 20,
@@ -178,8 +178,8 @@ fn single_pane_puts_agent_telemetry_on_composer_footer_and_keeps_global_status_b
     let mut terminal = Terminal::new(TestBackend::new(150, 28)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
 
-    let composer_inner = app.pane_rects.composer_inner.expect("composer inner");
-    let transcript_inner = app.pane_rects.right_inner.expect("transcript inner");
+    let composer_inner = app.interaction.pane_rects.composer_inner.expect("composer inner");
+    let transcript_inner = app.interaction.pane_rects.right_inner.expect("transcript inner");
     let composer_bottom_row = row_text(
         &terminal,
         composer_inner.y + composer_inner.height,
@@ -380,7 +380,7 @@ fn split_screen_renders_distinct_footers_for_composer_pinned_agent_and_shell() {
 #[test]
 fn narrow_panes_drop_lower_priority_segments_without_mid_token_clipping() {
     let app = seed_rich_app();
-    let theme = &app.theme_palette;
+    let theme = &app.ui_prefs.theme_palette;
 
     // Full width fits everything including effort
     let full = format_agent_footer_line(&app, "a1", 120, theme).expect("wide footer");
@@ -427,9 +427,9 @@ fn narrow_panes_drop_lower_priority_segments_without_mid_token_clipping() {
 #[test]
 fn chrome_visibility_toggles_gate_pane_footer_segments_and_global_subagents() {
     let mut app = seed_rich_app();
-    let theme = &app.theme_palette;
+    let theme = &app.ui_prefs.theme_palette;
 
-    app.chrome_visibility = ChromeVisibilityPrefs {
+    app.ui_prefs.chrome_visibility = ChromeVisibilityPrefs {
         compact_hints: true,
         show_git_branch: false,
         show_provider: false,
@@ -463,10 +463,10 @@ fn chrome_visibility_toggles_gate_pane_footer_segments_and_global_subagents() {
 #[test]
 fn help_modal_documents_split_directional_nav_and_explicit_copy_within_110x30() {
     let mut app = App::new();
-    app.show_help_modal = true;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
-    assert_eq!(app.help_max_scroll, 0, "help modal must fit 110x30");
+    assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0, "help modal must fit 110x30");
     let screen = full_screen(&terminal);
     for expected in [
         "Ctrl+Shift+Arrows",

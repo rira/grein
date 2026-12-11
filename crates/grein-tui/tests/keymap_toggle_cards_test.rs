@@ -130,7 +130,7 @@ fn seed_app_with_collapsed_cards() -> App {
         },
     );
     app.pending_actions.clear();
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     app
 }
 
@@ -164,7 +164,7 @@ fn ctrl_o_in_composer_toggles_collapsed_tool_and_shell_cards() {
     app.set_focus(FocusedPane::Composer);
     assert!(app.handle_key_event(ctrl('o')));
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Expanded tool/shell cards")
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -175,7 +175,7 @@ fn ctrl_o_in_composer_toggles_collapsed_tool_and_shell_cards() {
 
     assert!(app.handle_key_event(ctrl('o')));
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Collapsed tool/shell cards")
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -188,7 +188,7 @@ fn ctrl_o_in_composer_toggles_collapsed_tool_and_shell_cards() {
     app.execute_sidebar_command("bind toggle_cards f6");
     assert!(app.handle_key_event(plain(KeyCode::F(6))));
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Expanded tool/shell cards")
     );
 }
@@ -202,17 +202,17 @@ fn ctrl_o_in_manage_tree_toggles_cards_while_plain_o_is_retired() {
 
     assert!(app.handle_key_event(ctrl('o')));
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Expanded tool/shell cards")
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(render_screen(&terminal).contains("│ l6"));
 
     // Plain 'o' in MANAGE opens QuickSwitcher; close it with Esc before toggling cards again
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     assert!(app.handle_key_event(plain(KeyCode::Char('o'))));
     assert_eq!(app.top_modal(), Some(grein_tui::app::ActiveModal::QuickSwitcher));
-    assert_eq!(app.status_notice, None);
+    assert_eq!(app.interaction.status_notice, None);
     assert!(app.handle_key_event(plain(KeyCode::Esc)));
     assert_eq!(app.top_modal(), None);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -220,7 +220,7 @@ fn ctrl_o_in_manage_tree_toggles_cards_while_plain_o_is_retired() {
 
     assert!(app.handle_key_event(ctrl('o')));
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Collapsed tool/shell cards")
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -234,7 +234,7 @@ fn ctrl_o_in_terminal_passes_through_to_pty_regardless_of_alt_screen() {
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
 
     for alternate_screen in [false, true] {
-        app.pty_screens.insert(
+        app.thread_store.pty_screens.insert(
             "t-term".to_string(),
             PtyScreenSnapshot {
                 alternate_screen,
@@ -242,11 +242,11 @@ fn ctrl_o_in_terminal_passes_through_to_pty_regardless_of_alt_screen() {
             },
         );
         app.pending_actions.clear();
-        app.status_notice = None;
+        app.interaction.status_notice = None;
 
         assert!(app.handle_key_event(ctrl('o')));
         assert_eq!(
-            app.status_notice, None,
+            app.interaction.status_notice, None,
             "Ctrl+O in Terminal must not trigger ToggleCards (alternate_screen={alternate_screen})"
         );
         let pty_writes: Vec<Vec<u8>> = app

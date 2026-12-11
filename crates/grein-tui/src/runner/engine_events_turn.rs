@@ -1,0 +1,251 @@
+use crate::app::{write_terminal_escape_if_tty, App, PendingPermission, UnreadBadge};
+use crate::engine_port::{PlanEntryStatus, TuiEngineEvent};
+
+use crate::runner::transcript_sync::{
+    ensure_paragraph_break, now_epoch_ms, parse_anchors_for_transcript, sync_thread_blocks_md,
+    with_thread_transcript_mut,
+};
+use crate::runner::tree_order::rebuild_tree_nodes;
+
+pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
+    match event {
+        TuiEngineEvent::TurnCompleted {
+            thread_id,
+            billed_tokens,
+        } => {
+            app.thread_store.streaming_assistant_threads.remove(&thread_id);
+            app.thread_store.thread_thoughts.remove(&thread_id);
+            app.thread_store.thread_active_tool.remove(&thread_id);
+            app.thread_store.thread_active_tools.remove(&thread_id);
+            let (tool_count, start_ctx_opt, has_assistant_or_tools) =
+                app.dopamine.turn_metrics.finish_turn(&thread_id);
+            let end_ctx = app
+                .thread_store.thread_context_usage
+                .get(&thread_id)
+                .map(|u| u.used_tokens);
+            let ctx_delta_tokens = match (start_ctx_opt, end_ctx) {
+                (Some(start), Some(end)) if end > start => Some(end - start),
+                _ => None,
+            };
+            let started_ms = app.thread_store.thread_turn_started_ms.remove(&thread_id);
+            let is_background = thread_id != app.thread_store.active_thread_id;
+            let elapsed_ms_opt = started_ms
+                .filter(|&s| s > 0)
+                .map(|start| now_epoch_ms().saturating_sub(start));
+            let elapsed_ms = elapsed_ms_opt.unwrap_or(0);
+            if has_assistant_or_tools
+                && (elapsed_ms >= 500
+                    || tool_count > 0
+                    || billed_tokens.is_some_and(|b| b > 0))
+            {
+                app.thread_store.thread_blocks
+                    .entry(thread_id.clone())
+                    .or_default()
+                    .push_turn_receipt(elapsed_ms, tool_count, ctx_delta_tokens, billed_tokens);
+            }
+            if let Some(elapsed_ms) = elapsed_ms_opt {
+                if elapsed_ms >= 500
+                    && (app.interaction.status_notice.is_none() || app.toast.expires_at.is_some())
+                {
+                    app.set_positive_toast(crate::app::format_done_toast(elapsed_ms));
+                }
+            }
+            if is_background {
+                crate::app::render_cache::ring_terminal_bell_if_tty();
+                app.mark_unread_badge(&thread_id, UnreadBadge::Completed);
+            }
+            if app.dopamine.desktop_notifications
+                && !app.interaction.terminal_focused
+                && elapsed_ms_opt.is_some_and(|ms| ms >= 10_000)
+            {
+                let elapsed_s = elapsed_ms_opt.unwrap_or(0) / 1000;
+                let thread_label = app.display_title_for(&thread_id, &thread_id);
+                let body = format!("{thread_label} finished ({elapsed_s}s)");
+                if let Some(seq) = app.services.terminal.encode_notification("Grein", &body) {
+                    write_terminal_escape_if_tty(&seq);
+                }
+            }
+            if let Some(entries) = app.thread_store.thread_plans.get(&thread_id) {
+                let has_active_step = entries.iter().any(|e| {
+                    matches!(
+                        e.status,
+                        PlanEntryStatus::InProgress | PlanEntryStatus::Pending
+                    )
+                });
+                if !has_active_step {
+                    app.thread_store.thread_plan_collapsed.insert(thread_id.clone(), true);
+                }
+            }
+            app.thread_store.thread_statuses
+                .insert(thread_id.clone(), "idle".to_string());
+            with_thread_transcript_mut(app, &thread_id, ensure_paragraph_break);
+            sync_thread_blocks_md(app, &thread_id);
+            if thread_id == app.thread_store.active_thread_id {
+                app.sync_anchors();
+            } else {
+                let anchors = app
+                    .thread_store.thread_transcripts
+                    .get(&thread_id)
+                    .map(|t| parse_anchors_for_transcript(t))
+                    .unwrap_or_default();
+                if let Some(thread) = app.thread_store.threads.iter_mut().find(|t| t.id == thread_id) {
+                    thread.anchors = anchors;
+                }
+                rebuild_tree_nodes(app);
+            }
+        }
+        TuiEngineEvent::PermissionRequested {
+            request_id,
+            description,
+            thread_id,
+            tool_name,
+            options,
+        } => {
+            let is_background = thread_id
+                .as_deref()
+                .is_some_and(|tid| tid != app.thread_store.active_thread_id);
+            if is_background {
+                if let Some(ref tid) = thread_id {
+                    app.mark_unread_badge(tid, UnreadBadge::Attention);
+                }
+            }
+            let notify_body = if app.dopamine.desktop_notifications && !app.interaction.terminal_focused {
+                let target = thread_id
+                    .as_deref()
+                    .map(|tid| app.display_title_for(tid, tid))
+                    .unwrap_or_else(|| "Agent".to_string());
+                let detail = tool_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(description.as_str());
+                Some(format!("{target}: {detail}"))
+            } else {
+                None
+            };
+            app.push_permission(PendingPermission {
+                request_id,
+                description,
+                thread_id,
+                tool_name,
+                options,
+                selected_idx: 0,
+            });
+            if is_background {
+                crate::app::render_cache::ring_terminal_bell_if_tty();
+            }
+            if let Some(body) = notify_body {
+                if let Some(seq) = app
+                    .services
+                    .terminal
+                    .encode_notification("Grein · Permission", &body)
+                {
+                    write_terminal_escape_if_tty(&seq);
+                }
+            }
+        }
+        TuiEngineEvent::ThreadStatusChanged { thread_id, status } => {
+            if matches!(status.as_str(), "idle" | "error") {
+                app.thread_store.thread_active_tool.remove(&thread_id);
+                app.thread_store.thread_active_tools.remove(&thread_id);
+                app.thread_store.thread_turn_started_ms.remove(&thread_id);
+                app.thread_store.thread_thoughts.remove(&thread_id);
+                app.dopamine.turn_metrics.clear_thread(&thread_id);
+            } else if matches!(status.as_str(), "streaming" | "executing" | "thinking") {
+                app.thread_store.thread_turn_started_ms
+                    .entry(thread_id.clone())
+                    .or_insert_with(now_epoch_ms);
+            }
+            if thread_id != app.thread_store.active_thread_id
+                && matches!(
+                    status.as_str(),
+                    "error" | "permission" | "permission_required"
+                )
+            {
+                app.mark_unread_badge(&thread_id, UnreadBadge::Attention);
+            }
+            app.thread_store.thread_statuses.insert(thread_id, status);
+        }
+        TuiEngineEvent::PtyScreenUpdated { thread_id, snapshot } => {
+            if snapshot.exited {
+                app.thread_store.pty_exit_codes
+                    .insert(thread_id.clone(), snapshot.exit_code);
+                let status = if snapshot.exit_code.is_some_and(|c| c != 0) {
+                    "error"
+                } else {
+                    "idle"
+                };
+                app.thread_store.thread_statuses
+                    .insert(thread_id.clone(), status.to_string());
+            } else {
+                let was_exited = app.thread_store.pty_exit_codes.remove(&thread_id).is_some()
+                    || app.thread_store.pty_screens.get(&thread_id).is_some_and(|s| s.exited);
+                if was_exited {
+                    app.thread_store.thread_statuses
+                        .insert(thread_id.clone(), "idle".to_string());
+                }
+            }
+            app.thread_store.pty_screens.insert(thread_id, snapshot);
+        }
+        TuiEngineEvent::PtyExited {
+            thread_id,
+            exit_code,
+        } => {
+            app.thread_store.pty_exit_codes.insert(thread_id.clone(), exit_code);
+            if let Some(snap) = app.thread_store.pty_screens.get_mut(&thread_id) {
+                snap.exited = true;
+                snap.exit_code = exit_code;
+            }
+            let status = if exit_code.is_some_and(|c| c != 0) {
+                "error"
+            } else {
+                "idle"
+            };
+            app.thread_store.thread_statuses.insert(thread_id, status.to_string());
+        }
+        TuiEngineEvent::PlanUpdated { thread_id, entries } => {
+            if entries.is_empty() {
+                app.thread_store.thread_plans.remove(&thread_id);
+                app.thread_store.thread_plan_collapsed.remove(&thread_id);
+            } else {
+                let has_active_step = entries.iter().any(|e| {
+                    matches!(
+                        e.status,
+                        PlanEntryStatus::InProgress | PlanEntryStatus::Pending
+                    )
+                });
+                app.thread_store.thread_plans.insert(thread_id.clone(), entries);
+                app.thread_store.thread_plan_collapsed
+                    .insert(thread_id, !has_active_step);
+            }
+        }
+        TuiEngineEvent::DaemonDisconnected { reason } => {
+            crate::runner::handle_daemon_disconnected(app, reason);
+        }
+        TuiEngineEvent::DaemonReconnected => {
+            crate::runner::handle_daemon_reconnected(app);
+        }
+        TuiEngineEvent::Error { message } => {
+            let active = app.thread_store.active_thread_id.clone();
+            app.set_persistent_notice(format!("Error: {message}"));
+            app.thread_store.streaming_assistant_threads.remove(&active);
+            app.thread_store.thread_thoughts.remove(&active);
+            app.thread_store.thread_active_tool.remove(&active);
+            app.thread_store.thread_active_tools.remove(&active);
+            app.thread_store.thread_turn_started_ms.remove(&active);
+            app.dopamine.turn_metrics.clear_thread(&active);
+            app.thread_store.thread_statuses
+                .insert(active.clone(), "error".to_string());
+            with_thread_transcript_mut(app, &active, |buf| {
+                ensure_paragraph_break(buf);
+                buf.push_str(&format!("Error: {message}\n\n"));
+            });
+            app.thread_store.thread_blocks
+                .entry(active.clone())
+                .or_default()
+                .push_error(message);
+            sync_thread_blocks_md(app, &active);
+            app.sync_anchors();
+        }
+        _ => {}
+    }
+}

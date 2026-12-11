@@ -119,14 +119,14 @@ pub fn compute_root_agent_sidebar_labels(
 
 impl App {
     pub fn effective_thread_cwd(&self, thread_id: &str) -> Option<String> {
-        let meta = self.thread_meta.get(thread_id);
+        let meta = self.thread_store.thread_meta.get(thread_id);
         meta.and_then(|m| m.cwd.as_deref())
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .or_else(|| effective_thread_workspace_path(meta))
             .map(str::to_string)
             .or_else(|| {
-                self.pty_screens
+                self.thread_store.pty_screens
                     .get(thread_id)
                     .and_then(|s| s.cwd.as_deref())
                     .map(str::trim)
@@ -144,7 +144,7 @@ impl App {
         let home = std::env::var("HOME").ok();
         compute_root_agent_sidebar_labels(
             parts,
-            self.thread_meta.get(thread_id),
+            self.thread_store.thread_meta.get(thread_id),
             depth,
             home.as_deref(),
         )
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(labels.primary, "~/projects/grein");
 
         let mut app = App::default();
-        app.thread_meta.insert("r1".to_string(), meta);
+        app.thread_store.thread_meta.insert("r1".to_string(), meta);
         assert_eq!(
             app.effective_thread_cwd("r1").as_deref(),
             Some("/home/alice/.local/share/grein/worktrees/grein-abc/feat")

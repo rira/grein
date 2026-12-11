@@ -6,8 +6,10 @@ use crate::autocomplete::provider::shell_path::expand_tilde_with_home;
 use crate::engine_port::{AgentSessionListResult, AgentSessionSummary};
 use crate::fuzzy::{FuzzyMatcher, UnicodeDpFuzzyMatcher};
 
-use super::editing::{clamp_char_boundary, is_altgr_char, is_paste_key, prev_word_boundary};
-use super::types::{App, AppAction, TuiExitReason};
+use crate::ui::{apply_edit_key_to, insert_single_line_into};
+
+use super::editing::is_paste_key;
+use super::types::{App, AppAction, OverlayModal, TuiExitReason};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionPickerModal {
@@ -162,17 +164,18 @@ impl App {
         let thread_id = if from_palette {
             self.selected_or_active_thread_id()
         } else {
-            self.active_thread_id.clone()
+            self.thread_store.active_thread_id.clone()
         };
         let active_cwd = self.effective_thread_cwd(&thread_id);
         let clean_query = query.trim().to_string();
         let cursor = clean_query.len();
         self.prepare_for_modal();
-        self.status_notice = None;
-        self.session_picker = Some(SessionPickerModal {
+        self.interaction.status_notice = None;
+        self.modals.active = Some(OverlayModal::SessionPicker(SessionPickerModal {
             thread_id: thread_id.clone(),
             active_cwd: active_cwd.clone(),
             provider_id: self
+                .thread_store
                 .thread_meta
                 .get(&thread_id)
                 .and_then(|m| m.agent_provider.clone()),
@@ -186,7 +189,7 @@ impl App {
             only_this_dir: active_cwd.is_some(),
             selected_idx: 0,
             scroll_offset: 0,
-        });
+        }));
         self.pending_actions.push_back(AppAction::ListAgentSessions {
             thread_id,
             cwd: active_cwd,
@@ -198,7 +201,7 @@ impl App {
         thread_id: &str,
         result: AgentSessionListResult,
     ) {
-        let Some(ref mut modal) = self.session_picker else {
+        let Some(modal) = self.modals.session_picker_mut() else {
             return;
         };
         if !modal.thread_id.is_empty() && modal.thread_id != thread_id {
@@ -219,7 +222,7 @@ impl App {
     }
 
     pub fn apply_agent_sessions_list_failed(&mut self, thread_id: &str, err: String) {
-        let Some(ref mut modal) = self.session_picker else {
+        let Some(modal) = self.modals.session_picker_mut() else {
             return;
         };
         if !modal.thread_id.is_empty() && modal.thread_id != thread_id {
@@ -235,16 +238,12 @@ impl App {
     }
 
     pub(super) fn paste_into_session_picker(&mut self, text: &str) -> bool {
-        let Some(ref mut modal) = self.session_picker else {
+        let Some(modal) = self.modals.session_picker_mut() else {
             return false;
         };
-        let single_line: String = text.chars().filter(|&c| c != '\r' && c != '\n').collect();
-        if single_line.is_empty() {
+        if !insert_single_line_into(&mut modal.query, &mut modal.cursor, text) {
             return true;
         }
-        let pos = clamp_char_boundary(&modal.query, modal.cursor);
-        modal.query.insert_str(pos, &single_line);
-        modal.cursor = pos + single_line.len();
         modal.selected_idx = 0;
         modal.scroll_offset = 0;
         modal.clamp_selection();
@@ -252,7 +251,7 @@ impl App {
     }
 
     pub(super) fn handle_mouse_session_picker(&mut self, mouse: MouseEvent) -> bool {
-        let Some(ref mut modal) = self.session_picker else {
+        let Some(modal) = self.modals.session_picker_mut() else {
             return false;
         };
         let len = modal.filtered_sessions().len();
@@ -282,7 +281,7 @@ impl App {
             (key.code, ctrl, alt),
             (KeyCode::Esc, false, false) | (KeyCode::Char('c' | 'C'), true, false)
         ) {
-            self.session_picker = None;
+            self.modals.active = None;
             return;
         }
 
@@ -292,22 +291,21 @@ impl App {
         }
 
         if self.attached_to_daemon
-            && self.session_picker.as_ref().is_some_and(|m| m.stale_daemon)
+            && self.modals.session_picker().is_some_and(|m| m.stale_daemon)
             && !alt
             && matches!(key.code, KeyCode::Char('r' | 'R'))
         {
-            self.session_picker = None;
+            self.modals.active = None;
             self.exit_reason = TuiExitReason::ReloadServer;
             self.should_quit = true;
             return;
         }
 
-        let Some(ref mut modal) = self.session_picker else {
+        let Some(modal) = self.modals.session_picker_mut() else {
             return;
         };
 
         let len = modal.filtered_sessions().len();
-        let pos = clamp_char_boundary(&modal.query, modal.cursor);
 
         match (key.code, ctrl, alt) {
             (KeyCode::Tab, false, false) | (KeyCode::Char('a' | 'A'), true, false) => {
@@ -350,8 +348,8 @@ impl App {
                     .map(|s| (*s).clone());
                 if let Some(session) = selected {
                     let thread_id = modal.thread_id.clone();
-                    self.session_picker = None;
-                    self.status_notice = Some("Resuming session...".to_string());
+                    self.modals.active = None;
+                    self.interaction.status_notice = Some("Resuming session...".to_string());
                     self.pending_actions.push_back(AppAction::ResumeAgentSession {
                         thread_id,
                         session_id: session.session_id,
@@ -360,65 +358,22 @@ impl App {
                     });
                 }
             }
-            (KeyCode::Home, false, false) => {
-                modal.cursor = 0;
-            }
-            (KeyCode::End, false, false) | (KeyCode::Char('e' | 'E'), true, false) => {
-                modal.cursor = modal.query.len();
-            }
-            (KeyCode::Left, false, false) if !shift && pos > 0 => {
-                if let Some((idx, _)) = modal.query[..pos].char_indices().next_back() {
-                    modal.cursor = idx;
-                }
-            }
-            (KeyCode::Right, false, false) if !shift && pos < modal.query.len() => {
-                if let Some(ch) = modal.query[pos..].chars().next() {
-                    modal.cursor = pos + ch.len_utf8();
-                }
-            }
-            (KeyCode::Char('u' | 'U'), true, false) => {
-                if pos > 0 {
-                    modal.query.drain(..pos);
-                    modal.cursor = 0;
+            _ => {
+                let outcome =
+                    apply_edit_key_to(&mut modal.query, &mut modal.cursor, key, false);
+                if outcome.text_changed() {
                     modal.selected_idx = 0;
                     modal.scroll_offset = 0;
                     modal.clamp_selection();
-                } else if len > 0 {
+                } else if !outcome.handled()
+                    && matches!(key.code, KeyCode::Char('u' | 'U'))
+                    && ctrl
+                    && !alt
+                    && len > 0
+                {
                     modal.selected_idx = modal.selected_idx.saturating_sub(10);
                 }
             }
-            (KeyCode::Char('w' | 'W'), true, false) => {
-                let start = prev_word_boundary(&modal.query, pos);
-                modal.query.drain(start..pos);
-                modal.cursor = start;
-                modal.selected_idx = 0;
-                modal.scroll_offset = 0;
-                modal.clamp_selection();
-            }
-            (KeyCode::Backspace, false, false) if pos > 0 => {
-                if let Some((idx, _)) = modal.query[..pos].char_indices().next_back() {
-                    modal.query.remove(idx);
-                    modal.cursor = idx;
-                    modal.selected_idx = 0;
-                    modal.scroll_offset = 0;
-                    modal.clamp_selection();
-                }
-            }
-            (KeyCode::Delete, false, false) if pos < modal.query.len() => {
-                modal.query.remove(pos);
-                modal.cursor = pos;
-                modal.selected_idx = 0;
-                modal.scroll_offset = 0;
-                modal.clamp_selection();
-            }
-            (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
-                modal.query.insert(pos, c);
-                modal.cursor = pos + c.len_utf8();
-                modal.selected_idx = 0;
-                modal.scroll_offset = 0;
-                modal.clamp_selection();
-            }
-            _ => {}
         }
     }
 }
@@ -429,7 +384,7 @@ mod tests {
 
     fn make_session_app(count: usize) -> App {
         let mut app = App::new();
-        let tid = app.active_thread_id.clone();
+        let tid = app.thread_store.active_thread_id.clone();
         app.open_session_picker("", false);
         let sessions = (0..count)
             .map(|i| AgentSessionSummary {
@@ -455,26 +410,26 @@ mod tests {
         let mut app = make_session_app(15);
 
         app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
-        assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 10);
+        assert_eq!(app.session_picker().unwrap().selected_idx, 10);
         app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
-        assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 14);
+        assert_eq!(app.session_picker().unwrap().selected_idx, 14);
         app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-        assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 4);
+        assert_eq!(app.session_picker().unwrap().selected_idx, 4);
         app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-        assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 0);
+        assert_eq!(app.session_picker().unwrap().selected_idx, 0);
 
         for ch in ['s', 'e', 's'] {
             app.handle_key_session_picker(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }
-        assert_eq!(app.session_picker.as_ref().unwrap().cursor, 3);
+        assert_eq!(app.session_picker().unwrap().cursor, 3);
         app.handle_key_session_picker(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
-        assert_eq!(app.session_picker.as_ref().unwrap().cursor, 0);
+        assert_eq!(app.session_picker().unwrap().cursor, 0);
         app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
-        assert_eq!(app.session_picker.as_ref().unwrap().cursor, 3);
+        assert_eq!(app.session_picker().unwrap().cursor, 3);
 
         // Non-empty query with cursor > 0 clears query before cursor on Ctrl+U
         app.handle_key_session_picker(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-        assert_eq!(app.session_picker.as_ref().unwrap().query, "");
-        assert_eq!(app.session_picker.as_ref().unwrap().cursor, 0);
+        assert_eq!(app.session_picker().unwrap().query, "");
+        assert_eq!(app.session_picker().unwrap().cursor, 0);
     }
 }

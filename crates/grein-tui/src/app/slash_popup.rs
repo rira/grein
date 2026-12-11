@@ -49,7 +49,7 @@ fn rank_command_match(cmd: &str, trimmed: &str, query_low: &str) -> Option<u8> {
 
 fn fingerprint_thread_commands(app: &App) -> u64 {
     let mut hasher = DefaultHasher::new();
-    if let Some(cmds) = app.thread_commands.get(&app.active_thread_id) {
+    if let Some(cmds) = app.thread_store.thread_commands.get(&app.thread_store.active_thread_id) {
         cmds.len().hash(&mut hasher);
         for cmd in cmds {
             cmd.name.hash(&mut hasher);
@@ -61,7 +61,7 @@ fn fingerprint_thread_commands(app: &App) -> u64 {
 
 fn fingerprint_recent_shell_prompts(app: &App) -> u64 {
     let mut hasher = DefaultHasher::new();
-    for prompt in &app.autocomplete_recent_prompts {
+    for prompt in &app.composer.autocomplete_recent_prompts {
         if prompt.trim_start().starts_with('!') {
             prompt.hash(&mut hasher);
         }
@@ -129,7 +129,7 @@ impl App {
                     },
                 );
             }
-            if let Some(cmds) = self.thread_commands.get(&self.active_thread_id) {
+            if let Some(cmds) = self.thread_store.thread_commands.get(&self.thread_store.active_thread_id) {
                 for cmd in cmds {
                     let clean = cmd.name.trim();
                     if clean.is_empty() {
@@ -162,20 +162,20 @@ impl App {
     }
 
     pub fn slash_popup_candidates(&self) -> Vec<SlashPopupCandidate> {
-        if self.focused_pane != FocusedPane::Composer
+        if self.interaction.focused_pane != FocusedPane::Composer
             || self.has_active_modal()
-            || self.transcript_search.editing
-            || self.worktree_autocomplete_open
-            || self.slash_popup_dismissed
+            || self.interaction.transcript_search.editing
+            || self.worktree_panel.worktree_autocomplete_open
+            || self.composer.slash_popup_dismissed
             || self.active_is_group()
             || self.active_is_terminal()
         {
             return Vec::new();
         }
-        if self.input_buffer.contains('\n') || self.input_buffer.contains('\r') {
+        if self.composer.input_buffer.contains('\n') || self.composer.input_buffer.contains('\r') {
             return Vec::new();
         }
-        let trimmed = self.input_buffer.trim_start();
+        let trimmed = self.composer.input_buffer.trim_start();
         let is_shell = trimmed.starts_with('!');
         let is_slash = trimmed.starts_with('/');
         if !is_shell && !is_slash {
@@ -186,14 +186,14 @@ impl App {
         }
 
         let cwd = if is_shell {
-            self.effective_thread_cwd(&self.active_thread_id)
+            self.effective_thread_cwd(&self.thread_store.active_thread_id)
         } else {
             None
         };
         let key = PopupCacheKey {
-            input: self.input_buffer.clone(),
-            cursor_position: self.cursor_position,
-            thread_id: self.active_thread_id.clone(),
+            input: self.composer.input_buffer.clone(),
+            cursor_position: self.composer.cursor_position,
+            thread_id: self.thread_store.active_thread_id.clone(),
             commands_fingerprint: if is_slash && !trimmed.starts_with("/:") {
                 fingerprint_thread_commands(self)
             } else {
@@ -208,21 +208,21 @@ impl App {
             env_fingerprint: if is_shell { fingerprint_shell_env() } else { 0 },
         };
 
-        self.autocomplete_cache.get_or_compute_popup(key, || {
+        self.composer.autocomplete_cache.get_or_compute_popup(key, || {
             if is_shell {
-                let cursor = clamp_char_boundary(&self.input_buffer, self.cursor_position);
+                let cursor = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
                 let cwd_path = cwd.as_deref().map(PathBuf::from);
                 let home = std::env::var_os("HOME")
                     .filter(|v| !v.is_empty())
                     .map(PathBuf::from);
                 let path_env = std::env::var_os("PATH");
                 AutocompleteFactory::shell_popup_candidates(
-                    &self.input_buffer,
+                    &self.composer.input_buffer,
                     cursor,
                     cwd_path.as_deref(),
                     home.as_deref(),
                     path_env.as_deref(),
-                    &self.autocomplete_recent_prompts,
+                    &self.composer.autocomplete_recent_prompts,
                 )
             } else {
                 self.compute_slash_or_colon_popup_candidates(trimmed)
@@ -238,12 +238,12 @@ impl App {
         if len == 0 {
             0
         } else {
-            self.slash_popup_idx.min(len - 1)
+            self.composer.slash_popup_idx.min(len - 1)
         }
     }
 
     fn sync_composer_completion_to_slash_selection(&mut self, chosen_command: &str) {
-        if let Some(ref mut ac) = self.composer_completion {
+        if let Some(ref mut ac) = self.composer.composer_completion {
             if let Some(pos) = ac.matches.iter().position(|m| m.full_text == chosen_command) {
                 ac.selected_idx = pos;
             }
@@ -251,18 +251,18 @@ impl App {
     }
 
     fn apply_slash_popup_completion(&mut self, command: &str, with_trailing_space: bool) {
-        let is_shell = self.input_buffer.trim_start().starts_with('!');
+        let is_shell = self.composer.input_buffer.trim_start().starts_with('!');
         if is_shell {
             let is_full_line_recent =
                 command.trim_start().starts_with('!') && command.contains(char::is_whitespace);
             if is_full_line_recent {
-                self.input_buffer = if with_trailing_space {
+                self.composer.input_buffer = if with_trailing_space {
                     format!("{command} ")
                 } else {
                     command.to_string()
                 };
-                self.cursor_position = self.input_buffer.len();
-            } else if let Some(tok) = extract_active_token(&self.input_buffer, self.cursor_position)
+                self.composer.cursor_position = self.composer.input_buffer.len();
+            } else if let Some(tok) = extract_active_token(&self.composer.input_buffer, self.composer.cursor_position)
             {
                 let start = tok.token_start;
                 let end = tok.token_end;
@@ -271,11 +271,11 @@ impl App {
                 } else {
                     command.to_string()
                 };
-                self.input_buffer.replace_range(start..end, &replacement);
-                self.cursor_position = start + replacement.len();
+                self.composer.input_buffer.replace_range(start..end, &replacement);
+                self.composer.cursor_position = start + replacement.len();
             } else {
-                self.input_buffer = command.to_string();
-                self.cursor_position = self.input_buffer.len();
+                self.composer.input_buffer = command.to_string();
+                self.composer.cursor_position = self.composer.input_buffer.len();
             }
         } else {
             let next = if with_trailing_space {
@@ -283,15 +283,15 @@ impl App {
             } else {
                 command.to_string()
             };
-            self.input_buffer = next;
-            self.cursor_position = self.input_buffer.len();
+            self.composer.input_buffer = next;
+            self.composer.cursor_position = self.composer.input_buffer.len();
         }
-        self.composer_history.reset_navigation();
-        self.composer_desired_col = None;
-        self.composer_completion_dismissed = false;
-        self.slash_popup_dismissed = false;
-        self.slash_popup_idx = 0;
-        self.status_notice = None;
+        self.composer.composer_history.reset_navigation();
+        self.composer.composer_desired_col = None;
+        self.composer.composer_completion_dismissed = false;
+        self.composer.slash_popup_dismissed = false;
+        self.composer.slash_popup_idx = 0;
+        self.interaction.status_notice = None;
         self.sync_worktree_autocomplete(true);
         self.sync_composer_completion();
     }
@@ -301,7 +301,7 @@ impl App {
         if candidates.is_empty() {
             return false;
         }
-        let is_shell = self.input_buffer.trim_start().starts_with('!');
+        let is_shell = self.composer.input_buffer.trim_start().starts_with('!');
         let len = candidates.len();
         let idx = self.selected_slash_popup_index(len);
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -309,14 +309,14 @@ impl App {
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let no_mods = !ctrl && !alt && !shift;
 
-        if let Some(action) = self.keymap.match_composer_completion_key(key) {
+        if let Some(action) = self.ui_prefs.keymap.match_composer_completion_key(key) {
             match action {
                 BindableAction::AcceptCompletion => {
                     let chosen = candidates[idx].command.clone();
                     if is_shell {
                         let same_non_dir = extract_active_token(
-                            &self.input_buffer,
-                            self.cursor_position,
+                            &self.composer.input_buffer,
+                            self.composer.cursor_position,
                         )
                         .is_some_and(|tok| tok.prefix == chosen && !chosen.ends_with('/'));
                         if same_non_dir {
@@ -328,22 +328,22 @@ impl App {
                 }
                 BindableAction::NextCompletion => {
                     let next = (idx + 1) % len;
-                    self.slash_popup_idx = next;
+                    self.composer.slash_popup_idx = next;
                     let cmd = candidates[next].command.clone();
                     self.sync_composer_completion_to_slash_selection(&cmd);
                     return true;
                 }
                 BindableAction::PrevCompletion => {
                     let prev = (idx + len - 1) % len;
-                    self.slash_popup_idx = prev;
+                    self.composer.slash_popup_idx = prev;
                     let cmd = candidates[prev].command.clone();
                     self.sync_composer_completion_to_slash_selection(&cmd);
                     return true;
                 }
                 BindableAction::DismissCompletion => {
-                    self.slash_popup_dismissed = true;
-                    self.composer_completion = None;
-                    self.composer_completion_dismissed = true;
+                    self.composer.slash_popup_dismissed = true;
+                    self.composer.composer_completion = None;
+                    self.composer.composer_completion_dismissed = true;
                     return true;
                 }
                 _ => {}
@@ -354,25 +354,25 @@ impl App {
             match key.code {
                 KeyCode::Down => {
                     let next = (idx + 1) % len;
-                    self.slash_popup_idx = next;
+                    self.composer.slash_popup_idx = next;
                     let cmd = candidates[next].command.clone();
                     self.sync_composer_completion_to_slash_selection(&cmd);
                     return true;
                 }
                 KeyCode::Up => {
                     let prev = (idx + len - 1) % len;
-                    self.slash_popup_idx = prev;
+                    self.composer.slash_popup_idx = prev;
                     let cmd = candidates[prev].command.clone();
                     self.sync_composer_completion_to_slash_selection(&cmd);
                     return true;
                 }
-                KeyCode::Right if self.cursor_position == self.input_buffer.len() => {
+                KeyCode::Right if self.composer.cursor_position == self.composer.input_buffer.len() => {
                     let chosen = &candidates[idx].command;
                     let already_matches = if is_shell {
-                        extract_active_token(&self.input_buffer, self.cursor_position)
+                        extract_active_token(&self.composer.input_buffer, self.composer.cursor_position)
                             .is_some_and(|tok| tok.prefix.eq_ignore_ascii_case(chosen))
                     } else {
-                        self.input_buffer.trim().eq_ignore_ascii_case(chosen)
+                        self.composer.input_buffer.trim().eq_ignore_ascii_case(chosen)
                     };
                     if !already_matches {
                         let cmd = chosen.clone();
@@ -387,7 +387,7 @@ impl App {
                     }
                     let selected = &candidates[idx];
                     if self
-                        .input_buffer
+                        .composer.input_buffer
                         .trim()
                         .eq_ignore_ascii_case(&selected.command)
                     {
@@ -399,11 +399,11 @@ impl App {
                         return true;
                     }
                     let cmd = selected.command.clone();
-                    self.input_buffer.clear();
-                    self.cursor_position = 0;
-                    self.composer_desired_col = None;
-                    self.slash_popup_idx = 0;
-                    self.slash_popup_dismissed = false;
+                    self.composer.input_buffer.clear();
+                    self.composer.cursor_position = 0;
+                    self.composer.composer_desired_col = None;
+                    self.composer.slash_popup_idx = 0;
+                    self.composer.slash_popup_dismissed = false;
                     self.submit_composer_prompt(cmd);
                     return true;
                 }

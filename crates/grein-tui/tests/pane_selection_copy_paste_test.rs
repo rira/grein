@@ -84,8 +84,8 @@ fn setup_agent_app() -> App {
 
 fn setup_agent_app_with_services(services: TuiServices) -> App {
     let mut app = App::with_services(services);
-    app.active_thread_id = "t1".to_string();
-    app.threads = vec![
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store.threads = vec![
         ThreadItem {
             id: "t1".to_string(),
             title: "Alpha".to_string(),
@@ -105,15 +105,15 @@ fn setup_agent_app_with_services(services: TuiServices) -> App {
             anchors: Vec::new(),
         },
     ];
-    app.thread_meta
+    app.thread_store.thread_meta
         .insert("t1".to_string(), make_meta("t1", None, ThreadKind::Agent));
-    app.thread_meta
+    app.thread_store.thread_meta
         .insert("t2".to_string(), make_meta("t2", Some("t1"), ThreadKind::Agent));
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "term1".to_string(),
         make_meta("term1", Some("t1"), ThreadKind::Terminal),
     );
-    app.active_transcript_md = [
+    app.thread_store.active_transcript_md = [
         "# User: check prose",
         "",
         "## Assistant",
@@ -124,11 +124,11 @@ fn setup_agent_app_with_services(services: TuiServices) -> App {
         "hi 🦀world!",
     ]
     .join("\n");
-    app.thread_transcripts
-        .insert("t1".to_string(), app.active_transcript_md.clone());
+    app.thread_store.thread_transcripts
+        .insert("t1".to_string(), app.thread_store.active_transcript_md.clone());
     app.sync_anchors();
     app.select_active_thread_in_tree();
-    app.focused_pane = FocusedPane::Composer;
+    app.interaction.focused_pane = FocusedPane::Composer;
     app
 }
 
@@ -137,7 +137,7 @@ fn setup_terminal_app(mode: PtyMouseMode) -> (App, Terminal<TestBackend>) {
     app.switch_thread("term1");
     let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
     draw_app(&mut terminal, &mut app);
-    let right_inner = app.pane_rects.right_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     let cols = right_inner.width as usize;
     let rows = right_inner.height as usize;
 
@@ -153,7 +153,7 @@ fn setup_terminal_app(mode: PtyMouseMode) -> (App, Terminal<TestBackend>) {
     let mut row_wrapped = vec![false; rows];
     row_wrapped[1] = true;
 
-    app.pty_screens.insert(
+    app.thread_store.pty_screens.insert(
         "term1".to_string(),
         PtyScreenSnapshot {
             rows: rows as u16,
@@ -175,7 +175,7 @@ fn test_transcript_drag_clamped_highlighting_soft_wraps_and_unmoved_click() {
     let mut terminal = Terminal::new(TestBackend::new(50, 20)).unwrap();
     draw_app(&mut terminal, &mut app);
 
-    let rects = app.pane_rects;
+    let rects = app.interaction.pane_rects;
     let tree_inner = rects.tree_inner.expect("tree_inner cached");
     let right_inner = rects.right_inner.expect("right_inner cached");
     let composer_inner = rects.composer_inner.expect("composer_inner cached");
@@ -189,30 +189,30 @@ fn test_transcript_drag_clamped_highlighting_soft_wraps_and_unmoved_click() {
         right_inner.y + 1,
         KeyModifiers::NONE,
     )));
-    assert!(app.pane_selection.as_ref().is_some_and(|s| s.dragging));
+    assert!(app.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging));
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Up(MouseButton::Left),
         right_inner.x + 2,
         right_inner.y + 1,
         KeyModifiers::NONE,
     )));
-    assert!(app.pane_selection.is_none());
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.pane_selection.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
 
     // Find wrapped "See https://..." rows in rendered lines.
     let url_start_row = app
-        .last_rendered_lines
+        .interaction.last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains("See")))
         .expect("url intro row");
     let url_end_row = app
-        .last_rendered_lines
+        .interaction.last_rendered_lines
         .iter()
         .rposition(|l| l.spans.iter().any(|s| s.content.contains("rows")))
         .expect("url end row");
     assert!(url_end_row > url_start_row, "URL must wrap across rows");
 
-    let scroll_y = app.last_transcript_scroll_y;
+    let scroll_y = app.interaction.last_transcript_scroll_y;
     assert!(url_start_row >= scroll_y);
     let vis_start_y = right_inner.y + (url_start_row - scroll_y) as u16;
     let vis_end_y = right_inner.y + (url_end_row - scroll_y) as u16;
@@ -237,7 +237,7 @@ fn test_transcript_drag_clamped_highlighting_soft_wraps_and_unmoved_click() {
 
     // Render mid-drag and assert selection highlight NEVER bleeds outside `right_inner`!
     draw_app(&mut terminal, &mut app);
-    let sel_bg = app.theme_palette.selection_bg;
+    let sel_bg = app.ui_prefs.theme_palette.selection_bg;
     let buf = terminal.backend().buffer();
     for y in 0..buf.area.height {
         for x in 0..buf.area.width {
@@ -273,18 +273,18 @@ fn test_transcript_drag_clamped_highlighting_soft_wraps_and_unmoved_click() {
         vis_start_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Char('c'),
         KeyModifiers::CONTROL,
     )));
-    let copied = app.last_copied_text.clone().expect("explicitly copied URL");
+    let copied = app.interaction.last_copied_text.clone().expect("explicitly copied URL");
     assert_eq!(
         copied,
         "See https://example.com/very/long/path/that/wraps/across/rows"
     );
     assert!(!copied.contains('│'));
-    assert!(app.status_notice.as_deref().unwrap_or("").contains("selection"));
+    assert!(app.interaction.status_notice.as_deref().unwrap_or("").contains("selection"));
 }
 
 #[test]
@@ -293,10 +293,10 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
     let mut terminal = Terminal::new(TestBackend::new(60, 22)).unwrap();
     draw_app(&mut terminal, &mut app);
 
-    let right_inner = app.pane_rects.right_inner.unwrap();
-    let scroll_y = app.last_transcript_scroll_y;
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
+    let scroll_y = app.interaction.last_transcript_scroll_y;
     let emoji_row = app
-        .last_rendered_lines
+        .interaction.last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains("🦀world")))
         .expect("emoji row");
@@ -305,7 +305,7 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
     // "hi 🦀world!" -> 'h'(0) 'i'(1) ' '(2) '🦀'(3..=4) 'w'(5)..'d'(9) '!'(10)
     // Double-click on 'w' (col 6 in "hi 🦀world!"): wait '🦀' is 2 cols -> col 5..=9 is "world".
     let click_x = right_inner.x + 6;
-    app.last_click_info = None;
+    app.interaction.last_click_info = None;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         click_x,
@@ -325,9 +325,9 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
     assert_eq!(
-        app.pane_selection.as_ref().map(|s| s.ordered()),
+        app.interaction.pane_selection.as_ref().map(|s| s.ordered()),
         Some(((emoji_row, 5), (emoji_row, 9)))
     );
     // Up after double-click keeps highlight.
@@ -338,7 +338,7 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
         KeyModifiers::NONE,
     )));
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("world")
@@ -351,27 +351,27 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
     assert_eq!(
-        app.pane_selection.as_ref().map(|s| s.ordered()),
+        app.interaction.pane_selection.as_ref().map(|s| s.ordered()),
         Some(((emoji_row, 0), (emoji_row, 10)))
     );
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Char('c'),
         KeyModifiers::CONTROL,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some("hi 🦀world!"));
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("hi 🦀world!"));
 
     // Click after >400ms resets click count back to 1 and snaps wide emoji cleanly on drag.
-    app.last_click_info = Some((now_epoch_ms().saturating_sub(500), right_inner.x + 4, vis_y, 2));
-    app.last_copied_text = None;
+    app.interaction.last_click_info = Some((now_epoch_ms().saturating_sub(500), right_inner.x + 4, vis_y, 2));
+    app.interaction.last_copied_text = None;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         right_inner.x + 4, // second half of 🦀
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Drag(MouseButton::Left),
         right_inner.x + 5, // 'w'
@@ -384,15 +384,15 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Char('c'),
         KeyModifiers::CONTROL,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some("🦀w"));
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("🦀w"));
 
     // Double-click in trailing blank padding on the same row clears selection without copying.
-    app.last_copied_text = None;
+    app.interaction.last_copied_text = None;
     let pad_x = right_inner.x + 25;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
@@ -412,14 +412,14 @@ fn test_double_triple_click_and_wide_glyph_snap_in_transcript() {
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.last_copied_text.is_none());
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
+    assert!(app.interaction.pane_selection.is_none());
 }
 
 #[test]
 fn test_pty_sgr_forwarding_vs_alt_drag_override_and_frozen_snapshot() {
     let (mut app, mut terminal) = setup_terminal_app(PtyMouseMode::PressRelease);
-    let right_inner = app.pane_rects.right_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     app.pending_actions.clear();
 
     // Normal click + release + scroll inside live Terminal forwards SGR sequences.
@@ -478,11 +478,11 @@ fn test_pty_sgr_forwarding_vs_alt_drag_override_and_frozen_snapshot() {
         KeyModifiers::ALT,
     )));
     assert!(app.pending_actions.is_empty());
-    assert!(app.frozen_pty_snapshot.is_some());
-    assert!(app.pane_selection.as_ref().is_some_and(|s| s.dragging));
+    assert!(app.interaction.frozen_pty_snapshot.is_some());
+    assert!(app.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging));
 
     // Mutate live PTY snapshot mid-drag to prove frozen snapshot protects selection.
-    if let Some(snap) = app.pty_screens.get_mut("term1") {
+    if let Some(snap) = app.thread_store.pty_screens.get_mut("term1") {
         snap.cells[0] = pty_row_from_str("MUTATED LIVE FRAME", snap.cols as usize);
     }
     draw_app(&mut terminal, &mut app);
@@ -498,7 +498,7 @@ fn test_pty_sgr_forwarding_vs_alt_drag_override_and_frozen_snapshot() {
     )));
     draw_app(&mut terminal, &mut app);
     let term_buf = terminal.backend().buffer();
-    let sel_bg = app.theme_palette.selection_bg;
+    let sel_bg = app.ui_prefs.theme_palette.selection_bg;
     assert_ne!(
         term_buf[(right_inner.left() - 1, right_inner.y)].bg,
         sel_bg,
@@ -517,13 +517,13 @@ fn test_pty_sgr_forwarding_vs_alt_drag_override_and_frozen_snapshot() {
         right_inner.y,
         KeyModifiers::NONE,
     )));
-    assert!(app.frozen_pty_snapshot.is_none());
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.frozen_pty_snapshot.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Char('c'),
         KeyModifiers::CONTROL,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some("echo hi 🦀!"));
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("echo hi 🦀!"));
     assert!(app.pending_actions.is_empty());
 
     // After release, next draw renders live updated PTY frame.
@@ -537,8 +537,8 @@ fn test_pty_sgr_forwarding_vs_alt_drag_override_and_frozen_snapshot() {
 #[test]
 fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
     let (mut app, mut terminal) = setup_terminal_app(PtyMouseMode::None);
-    let right_inner = app.pane_rects.right_inner.unwrap();
-    let tree_inner = app.pane_rects.tree_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
+    let tree_inner = app.interaction.pane_rects.tree_inner.unwrap();
 
     // Double-click "hi" on row 0 ("echo hi 🦀!").
     let hi_x = right_inner.x + 5;
@@ -560,10 +560,10 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
         right_inner.y,
         KeyModifiers::NONE,
     )));
-    assert!(app.last_copied_text.is_none());
-    assert_eq!(app.pane_selection.as_ref().map(|s| s.pane), Some(SelectionPane::Terminal));
+    assert!(app.interaction.last_copied_text.is_none());
+    assert_eq!(app.interaction.pane_selection.as_ref().map(|s| s.pane), Some(SelectionPane::Terminal));
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("hi")
@@ -576,9 +576,9 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
         right_inner.y,
         KeyModifiers::NONE,
     )));
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
     assert_eq!(
-        app.pane_selection
+        app.interaction.pane_selection
             .as_ref()
             .and_then(|s| s.selected_text.as_deref()),
         Some("echo hi 🦀!")
@@ -587,7 +587,7 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
         KeyCode::Char('c'),
         KeyModifiers::CONTROL,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some("echo hi 🦀!"));
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("echo hi 🦀!"));
 
     // Click row 0 in `tree_inner` clears `pane_selection`, focuses `Tree`, selects row 0 ("t1").
     assert!(app.handle_mouse_event(mouse(
@@ -596,15 +596,15 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
         tree_inner.y,
         KeyModifiers::NONE,
     )));
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert_eq!(app.tree.selected_index(), Some(0));
+    assert_eq!(app.thread_store.tree.selected_index(), Some(0));
 
     // Switch back to agent thread `t1`, render so `composer_inner` appears, then click `composer_inner`!
     app.switch_thread("t1");
     app.focus_set_tree_for_test();
     draw_app(&mut terminal, &mut app);
-    let composer_inner = app.pane_rects.composer_inner.expect("composer_inner visible");
+    let composer_inner = app.interaction.pane_rects.composer_inner.expect("composer_inner visible");
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
@@ -618,7 +618,7 @@ fn test_terminal_double_triple_click_and_click_to_focus_tree_composer() {
 #[test]
 fn test_worktree_diff_selection_and_worktree_row_click() {
     let mut app = setup_agent_app();
-    app.worktrees = vec![
+    app.worktree_panel.worktrees = vec![
         WorktreeEntry {
             repo_root: "/repo".to_string(),
             repo_name: "grein".to_string(),
@@ -648,19 +648,19 @@ fn test_worktree_diff_selection_and_worktree_row_click() {
             attached_thread_ids: vec![],
         },
     ];
-    app.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     app.set_focus(FocusedPane::Tree);
-    app.worktree_selected_idx = 1;
-    app.worktree_diff_preview = "diff --git a/src/lib.rs b/src/lib.rs\n+let ok = 1;\n".to_string();
+    app.worktree_panel.worktree_selected_idx = 1;
+    app.worktree_panel.worktree_diff_preview = "diff --git a/src/lib.rs b/src/lib.rs\n+let ok = 1;\n".to_string();
 
     let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
     draw_app(&mut terminal, &mut app);
-    let tree_inner = app.pane_rects.tree_inner.unwrap();
-    let right_inner = app.pane_rects.right_inner.unwrap();
+    let tree_inner = app.interaction.pane_rects.tree_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
 
     // Drag across "+let ok = 1;" in WorktreeDiff pane.
     let diff_row = app
-        .last_rendered_lines
+        .interaction.last_rendered_lines
         .iter()
         .position(|l| l.spans.iter().any(|s| s.content.contains("+let ok = 1;")))
         .expect("diff line");
@@ -683,17 +683,17 @@ fn test_worktree_diff_selection_and_worktree_row_click() {
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
     assert_eq!(
-        app.pane_selection.as_ref().map(|s| s.pane),
+        app.interaction.pane_selection.as_ref().map(|s| s.pane),
         Some(SelectionPane::WorktreeDiff)
     );
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Char('c'),
         KeyModifiers::CONTROL,
     )));
-    assert_eq!(app.last_copied_text.as_deref(), Some("+let ok = 1;"));
-    assert!(app.pane_selection.is_none());
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("+let ok = 1;"));
+    assert!(app.interaction.pane_selection.is_none());
 
     // Re-select and verify clicking row 2 in `tree_inner` clears selection.
     assert!(app.handle_mouse_event(mouse(
@@ -714,15 +714,15 @@ fn test_worktree_diff_selection_and_worktree_row_click() {
         vis_y,
         KeyModifiers::NONE,
     )));
-    assert!(app.pane_selection.is_some());
+    assert!(app.interaction.pane_selection.is_some());
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         tree_inner.x + 1,
         tree_inner.y + 2,
         KeyModifiers::NONE,
     )));
-    assert!(app.pane_selection.is_none());
-    assert_eq!(app.worktree_selected_idx, 2);
+    assert!(app.interaction.pane_selection.is_none());
+    assert_eq!(app.worktree_panel.worktree_selected_idx, 2);
 }
 
 #[test]
@@ -738,52 +738,52 @@ fn test_composer_paste_normalization_ctrl_v_middle_click_and_inline_prompts() {
     // 1. Composer `\r\n` and `\r` -> `\n` normalization.
     app.set_focus(FocusedPane::Composer);
     assert!(app.handle_paste_event("line1\r\nline2\rline3"));
-    assert_eq!(app.input_buffer, "line1\nline2\nline3");
+    assert_eq!(app.composer.input_buffer, "line1\nline2\nline3");
 
     // 2. Inline prompt paste: rename_prompt, palette_active, worktree_filter_active, transcript_search.
     app.set_focus(FocusedPane::Tree);
-    app.rename_prompt = Some(RenamePromptState {
+    app.interaction.rename_prompt = Some(RenamePromptState {
         thread_id: "t1".to_string(),
         buffer: "ab".to_string(),
         cursor: 1,
     });
     assert!(app.handle_paste_event("X\r\nY\n"));
-    assert_eq!(app.rename_prompt.as_ref().unwrap().buffer, "aXYb");
-    app.rename_prompt = None;
+    assert_eq!(app.interaction.rename_prompt.as_ref().unwrap().buffer, "aXYb");
+    app.interaction.rename_prompt = None;
 
     app.open_command_palette("th");
     assert!(app.handle_paste_event("em\ne\r\n"));
-    assert_eq!(app.palette_input, "theme");
-    app.palette_active = false;
+    assert_eq!(app.modals.palette().unwrap().input.buffer, "theme");
+    if app.is_palette_active() { app.modals.active = None; }
 
-    app.sidebar_view = SidebarView::Worktrees;
-    app.worktree_filter_active = true;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.worktree_filter_active = true;
     assert!(app.handle_paste_event("feat\r\n-1"));
-    assert_eq!(app.worktree_filter_query, "feat-1");
-    app.worktree_filter_active = false;
-    app.sidebar_view = SidebarView::Grein;
+    assert_eq!(app.worktree_panel.worktree_filter_query, "feat-1");
+    app.worktree_panel.worktree_filter_active = false;
+    app.worktree_panel.sidebar_view = SidebarView::Grein;
 
-    app.transcript_search.editing = true;
+    app.interaction.transcript_search.editing = true;
     assert!(app.handle_paste_event("alpha\n beta\r\n"));
-    assert_eq!(app.transcript_search.query, "alpha beta");
-    app.transcript_search.clear();
+    assert_eq!(app.interaction.transcript_search.query, "alpha beta");
+    app.interaction.transcript_search.clear();
 
     // Tree with no active prompt ignores paste.
     assert!(!app.handle_paste_event("ignored"));
 
     // 3. Ctrl+V in Composer reads clipboard; Middle click reads primary -> clipboard and focuses hovered Composer.
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     app.set_focus(FocusedPane::Composer);
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL)));
-    assert_eq!(app.input_buffer, "clip\npayload");
+    assert_eq!(app.composer.input_buffer, "clip\npayload");
 
     // Switch focus to Tree, middle-click inside Composer -> focuses Composer and pastes primary!
     app.set_focus(FocusedPane::Tree);
     draw_app(&mut terminal, &mut app);
-    let composer_inner = app.pane_rects.composer_inner.unwrap();
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    let composer_inner = app.interaction.pane_rects.composer_inner.unwrap();
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Middle),
         composer_inner.x + 1,
@@ -791,7 +791,7 @@ fn test_composer_paste_normalization_ctrl_v_middle_click_and_inline_prompts() {
         KeyModifiers::NONE,
     )));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    assert_eq!(app.input_buffer, "primary-payload");
+    assert_eq!(app.composer.input_buffer, "primary-payload");
 
     // 4. `>_` Terminal Ctrl+V still emits raw `\x16` untouched!
     app.switch_thread("term1");
@@ -810,7 +810,7 @@ fn test_composer_paste_normalization_ctrl_v_middle_click_and_inline_prompts() {
     clip.set_primary(Err("primary unavailable"));
     app.set_focus(FocusedPane::Tree);
     draw_app(&mut terminal, &mut app);
-    let right_inner = app.pane_rects.right_inner.unwrap();
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     app.pending_actions.clear();
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Middle),
@@ -831,8 +831,8 @@ fn test_composer_paste_normalization_ctrl_v_middle_click_and_inline_prompts() {
 #[test]
 fn test_pty_scrollback_bypasses_forwarding_and_scrolled_tree_click_and_headless_fallback() {
     let (mut app, mut terminal) = setup_terminal_app(PtyMouseMode::PressRelease);
-    let right_inner = app.pane_rects.right_inner.unwrap();
-    if let Some(snap) = app.pty_screens.get_mut("term1") {
+    let right_inner = app.interaction.pane_rects.right_inner.unwrap();
+    if let Some(snap) = app.thread_store.pty_screens.get_mut("term1") {
         snap.scrollback_offset = 2;
     }
     app.pending_actions.clear();
@@ -853,33 +853,33 @@ fn test_pty_scrollback_bypasses_forwarding_and_scrolled_tree_click_and_headless_
     );
 
     // Scrolled Grein tree click maps `scroll_offset + (row - tree_inner.y)`.
-    app.threads.push(ThreadItem {
+    app.thread_store.threads.push(ThreadItem {
         id: "t3".to_string(),
         title: "Gamma".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     });
-    app.thread_meta
+    app.thread_store.thread_meta
         .insert("t3".to_string(), make_meta("t3", Some("t1"), ThreadKind::Agent));
     grein_tui::runner::rebuild_tree_nodes(&mut app);
     app.set_focus(FocusedPane::Tree);
     draw_app(&mut terminal, &mut app);
-    let tree_inner = app.pane_rects.tree_inner.unwrap();
-    app.tree.scroll_offset = 1;
+    let tree_inner = app.interaction.pane_rects.tree_inner.unwrap();
+    app.thread_store.tree.scroll_offset = 1;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         tree_inner.x + 1,
         tree_inner.y + 1,
         KeyModifiers::NONE,
     )));
-    assert_eq!(app.tree.selected_index(), Some(2));
+    assert_eq!(app.thread_store.tree.selected_index(), Some(2));
 
     // Headless fallback when `pane_rects` is cleared but `last_frame_area` is set.
     app.switch_thread("t1");
     app.set_focus(FocusedPane::Tree);
     draw_app(&mut terminal, &mut app);
-    let expected_composer = app.pane_rects.composer_inner.unwrap();
-    app.pane_rects = Default::default();
+    let expected_composer = app.interaction.pane_rects.composer_inner.unwrap();
+    app.interaction.pane_rects = Default::default();
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         expected_composer.x + 1,
@@ -960,8 +960,8 @@ fn test_app_with_services_injected_clipboard_copy_ctrl_v_and_middle_click_withou
     let default_app = App::new();
     assert_eq!(app, default_app, "TuiServices PartialEq preserves App equality");
 
-    app.active_thread_id = "t1".to_string();
-    app.threads = vec![
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store.threads = vec![
         ThreadItem {
             id: "t1".to_string(),
             title: "Alpha".to_string(),
@@ -975,57 +975,57 @@ fn test_app_with_services_injected_clipboard_copy_ctrl_v_and_middle_click_withou
             anchors: Vec::new(),
         },
     ];
-    app.thread_meta
+    app.thread_store.thread_meta
         .insert("t1".to_string(), make_meta("t1", None, ThreadKind::Agent));
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "term1".to_string(),
         make_meta("term1", Some("t1"), ThreadKind::Terminal),
     );
-    app.active_transcript_md = "# User: hi\n\n## Assistant\nreply payload\n\n".to_string();
-    app.thread_transcripts
-        .insert("t1".to_string(), app.active_transcript_md.clone());
+    app.thread_store.active_transcript_md = "# User: hi\n\n## Assistant\nreply payload\n\n".to_string();
+    app.thread_store.thread_transcripts
+        .insert("t1".to_string(), app.thread_store.active_transcript_md.clone());
     app.sync_anchors();
     app.select_active_thread_in_tree();
 
     // 1. Copy via /copy routes through injected ClipboardPort
     app.submit_composer_prompt("/:copy");
     assert_eq!(clip.copied(), vec!["reply payload".to_string()]);
-    assert_eq!(app.last_copied_text.as_deref(), Some("reply payload"));
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("reply payload"));
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Copied last reply (13 chars) via injected-test")
     );
 
     // 2. Ctrl+V in Composer reads from injected ClipboardPort
     app.set_focus(FocusedPane::Composer);
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL)));
-    assert_eq!(app.input_buffer, "injected\nclip");
+    assert_eq!(app.composer.input_buffer, "injected\nclip");
 
     // 3. Ctrl+V in rename prompt, palette, worktree filter, and search all use injected ClipboardPort
     app.set_focus(FocusedPane::Tree);
-    app.rename_prompt = Some(RenamePromptState {
+    app.interaction.rename_prompt = Some(RenamePromptState {
         thread_id: "t1".to_string(),
         buffer: String::new(),
         cursor: 0,
     });
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL)));
     assert_eq!(
-        app.rename_prompt.as_ref().unwrap().buffer,
+        app.interaction.rename_prompt.as_ref().unwrap().buffer,
         "injectedclip"
     );
-    app.rename_prompt = None;
+    app.interaction.rename_prompt = None;
 
     app.open_command_palette("");
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL)));
-    assert_eq!(app.palette_input, "injectedclip");
-    app.palette_active = false;
+    assert_eq!(app.modals.palette().unwrap().input.buffer, "injectedclip");
+    if app.is_palette_active() { app.modals.active = None; }
 
     // 4. Middle click reads primary from injected ClipboardPort, then falls back to clipboard
     let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
     draw_app(&mut terminal, &mut app);
-    let composer_inner = app.pane_rects.composer_inner.unwrap();
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    let composer_inner = app.interaction.pane_rects.composer_inner.unwrap();
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Middle),
@@ -1034,18 +1034,18 @@ fn test_app_with_services_injected_clipboard_copy_ctrl_v_and_middle_click_withou
         KeyModifiers::NONE,
     )));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    assert_eq!(app.input_buffer, "injected-primary");
+    assert_eq!(app.composer.input_buffer, "injected-primary");
 
     clip.set_primary(Err("primary unavailable"));
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Middle),
         composer_inner.x + 1,
         composer_inner.y,
         KeyModifiers::NONE,
     )));
-    assert_eq!(app.input_buffer, "injected\nclip");
+    assert_eq!(app.composer.input_buffer, "injected\nclip");
 }
 
 #[tokio::test]
