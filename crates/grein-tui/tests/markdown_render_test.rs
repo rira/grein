@@ -939,7 +939,8 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     assert!(!screen.contains("> $ ls -latr"), "{screen}");
 
     let find_cell = |needle: &str| -> (Color, Modifier) {
-        for y in 0..buf.area.height {
+        // Start at row 1 (skip row 0's pane title border) so Nix store paths in cwd cannot collide.
+        for y in 1..buf.area.height {
             let row = &screen_rows[y as usize];
             if let Some(byte_idx) = row.find(needle) {
                 let col = row[..byte_idx].chars().count() as u16;
