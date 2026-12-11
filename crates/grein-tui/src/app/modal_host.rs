@@ -431,10 +431,15 @@ impl ModalHost {
 
     pub fn clear_for_deleted_thread(&mut self, thread_id: &str) {
         self.urgent_queue.retain(|u| match u {
+            UrgentModal::Permission(p) => p.thread_id.as_deref() != Some(thread_id),
             UrgentModal::ProfileEnterConfirm(p) => p.target_thread_id != thread_id,
             UrgentModal::ThreadDelete(p) => p.thread_id != thread_id,
             _ => true,
         });
+        if let Some(OverlayModal::QuickSwitcher(qs)) = self.active.as_mut() {
+            qs.items.retain(|item| item.thread_id != thread_id);
+            qs.clamp_selection();
+        }
         let clear_overlay = match self.active.as_ref() {
             Some(OverlayModal::ConfigPicker(p)) => p.thread_id == thread_id,
             Some(OverlayModal::AgentPicker(p)) => p.target_thread_id == thread_id,

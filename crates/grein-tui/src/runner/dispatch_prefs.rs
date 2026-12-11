@@ -113,11 +113,26 @@ pub(super) fn try_dispatch_pref_action(
             let local_ev_tx = local_ev_tx.clone();
             tokio::spawn(async move {
                 if let Some(repo) = preference_repo {
-                    if let Err(err) = repo.set_chrome_visibility(&prefs) {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Save chrome visibility failed: {err}"
-                        )));
+                    let res = tokio::task::spawn_blocking(move || repo.set_chrome_visibility(&prefs))
+                        .await;
+                    match res {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => {
+                            let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                                "Save chrome visibility failed: {err}"
+                            )));
+                        }
+                        Err(join_err) => {
+                            let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                                "Save chrome visibility failed: {join_err}"
+                            )));
+                        }
                     }
+                } else {
+                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(
+                        "Save chrome visibility failed: preference repository unavailable"
+                            .to_string(),
+                    ));
                 }
             });
             Ok(())
@@ -128,11 +143,23 @@ pub(super) fn try_dispatch_pref_action(
             let local_ev_tx = local_ev_tx.clone();
             tokio::spawn(async move {
                 if let Some(repo) = preference_repo {
-                    let arg = profile.as_deref().or(Some("auto"));
-                    if let Err(err) = repo.set_keymap_profile(arg) {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Save keymap profile failed: {err}"
-                        )));
+                    let arg = profile.unwrap_or_else(|| "auto".to_string());
+                    let res = tokio::task::spawn_blocking(move || {
+                        repo.set_keymap_profile(Some(arg.as_str()))
+                    })
+                    .await;
+                    match res {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => {
+                            let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                                "Save keymap profile failed: {err}"
+                            )));
+                        }
+                        Err(join_err) => {
+                            let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                                "Save keymap profile failed: {join_err}"
+                            )));
+                        }
                     }
                 } else {
                     let val = profile.as_deref().unwrap_or("auto");
@@ -151,10 +178,22 @@ pub(super) fn try_dispatch_pref_action(
             let local_ev_tx = local_ev_tx.clone();
             tokio::spawn(async move {
                 if let Some(repo) = preference_repo {
-                    if let Err(err) = repo.set_bang_interactive_shell(interactive) {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Save shell preference failed: {err}"
-                        )));
+                    let res = tokio::task::spawn_blocking(move || {
+                        repo.set_bang_interactive_shell(interactive)
+                    })
+                    .await;
+                    match res {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => {
+                            let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                                "Save shell preference failed: {err}"
+                            )));
+                        }
+                        Err(join_err) => {
+                            let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                                "Save shell preference failed: {join_err}"
+                            )));
+                        }
                     }
                 } else {
                     let val = if interactive { "true" } else { "false" };

@@ -18,7 +18,12 @@ pub(super) fn process_streamed_engine_event(
     if let TuiEngineEvent::ThreadDeleted { ref thread_id, .. } = event {
         dispatch_state.requested_agent_options.remove(thread_id);
     }
-    handle_streamed_engine_event(app, event, &mut dispatch_state.pending_local_merges);
+    handle_streamed_engine_event(
+        app,
+        event,
+        &mut dispatch_state.pending_local_merges,
+        &mut dispatch_state.fallback_applied_merges,
+    );
 }
 
 pub(super) fn apply_runner_error(app: &mut App, thread_id_opt: Option<String>, message: String) {
@@ -60,6 +65,12 @@ pub(super) fn process_runner_local_event(
         RunnerLocalEvent::OptimisticThreadMeta(meta) => {
             if let Some(existing) = app.thread_store.thread_meta.get_mut(&meta.thread_id) {
                 let mut changed = false;
+                if existing.kind == grein_core::ThreadKind::Agent
+                    && meta.kind != grein_core::ThreadKind::Agent
+                {
+                    existing.kind = meta.kind;
+                    changed = true;
+                }
                 if existing.parent_thread_id.is_none() && meta.parent_thread_id.is_some() {
                     existing.parent_thread_id = meta.parent_thread_id;
                     changed = true;
@@ -84,6 +95,8 @@ pub(super) fn process_runner_local_event(
                     let active = app.thread_store.active_thread_id.clone();
                     app.unfold_ancestors_for(&active);
                     rebuild_nodes(app);
+                    app.sync_focus_for_active_thread();
+                    app.maybe_request_pty_snapshot(&active);
                 }
             } else {
                 app.thread_store.thread_meta.insert(meta.thread_id.clone(), meta);
@@ -211,14 +224,32 @@ pub(super) fn process_runner_local_event(
             reconnect::apply_reconnected_session(app, &session, meta);
         }
         RunnerLocalEvent::ClipboardPasted {
+            token,
+            target,
             prefer_image,
             primary,
             image,
             text,
             err,
         } => {
-            dispatch_state.paste_deadline = None;
-            app.apply_clipboard_pasted(prefer_image, primary, image, text, err);
+            if dispatch_state
+                .paste_deadline
+                .is_some_and(|(active_token, _)| active_token == token)
+            {
+                dispatch_state.paste_deadline = None;
+            }
+            if let Some(target) = target {
+                app.apply_clipboard_pasted_for_target(
+                    &target,
+                    prefer_image,
+                    primary,
+                    image,
+                    text,
+                    err,
+                );
+            } else {
+                app.apply_clipboard_pasted(prefer_image, primary, image, text, err);
+            }
         }
         RunnerLocalEvent::OpenConfigPicker {
             snapshot,
@@ -314,6 +345,10 @@ pub(super) fn process_runner_local_event(
             if let Some(cnt) = dispatch_state.pending_local_merges.get_mut(&thread_id) {
                 if *cnt > 0 {
                     *cnt -= 1;
+                    *dispatch_state
+                        .fallback_applied_merges
+                        .entry(thread_id.clone())
+                        .or_insert(0) += 1;
                     apply_engine_event(
                         app,
                         TuiEngineEvent::ThreadMerged {
@@ -335,5 +370,387 @@ pub(super) fn process_runner_local_event(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{FocusedPane, PasteModalTag, PasteTarget};
+    use tokio::sync::mpsc;
+
+    #[test]
+    fn overlapping_clipboard_paste_tokens_do_not_clear_newer_deadline() {
+        let mut app = App::new();
+        app.thread_store.active_thread_id = "a1".to_string();
+        app.interaction.focused_pane = FocusedPane::Composer;
+        let target = app.capture_paste_target();
+
+        let (_tx, mut rx) = mpsc::unbounded_channel();
+        let mut state = RunnerDispatchState {
+            paste_token_seq: 2,
+            paste_deadline: Some((
+                2,
+                tokio::time::Instant::now() + std::time::Duration::from_millis(50),
+            )),
+            ..RunnerDispatchState::default()
+        };
+
+        process_runner_local_event(
+            &mut app,
+            RunnerLocalEvent::ClipboardPasted {
+                token: 1,
+                target: Some(PasteTarget {
+                    target_thread_id: "a1".to_string(),
+                    target_pane: FocusedPane::Composer,
+                    modal_tag: PasteModalTag::None,
+                    generation: target.generation,
+                }),
+                prefer_image: false,
+                primary: false,
+                image: None,
+                text: Some("first".to_string()),
+                err: None,
+            },
+            &mut rx,
+            &mut state,
+        );
+        assert!(
+            matches!(state.paste_deadline, Some((2, _))),
+            "stale token 1 completion must not clear active deadline for token 2"
+        );
+
+        process_runner_local_event(
+            &mut app,
+            RunnerLocalEvent::ClipboardPasted {
+                token: 2,
+                target: Some(target),
+                prefer_image: false,
+                primary: false,
+                image: None,
+                text: Some("second".to_string()),
+                err: None,
+            },
+            &mut rx,
+            &mut state,
+        );
+        assert!(state.paste_deadline.is_none());
+        assert_eq!(app.composer.input_buffer, "firstsecond");
+    }
+
+    #[tokio::test]
+    async fn save_chrome_visibility_without_preference_repo_emits_error_notice() {
+        use crate::engine_port::{HydratedSession, TuiEnginePort};
+        use std::sync::Arc;
+
+        struct StubEngine;
+        #[async_trait::async_trait]
+        impl TuiEnginePort for StubEngine {
+            async fn hydrate_session(&self) -> std::io::Result<HydratedSession> {
+                Ok(HydratedSession {
+                    active_thread_id: String::new(),
+                    threads: Vec::new(),
+                })
+            }
+            async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, String> {
+                Ok(Vec::new())
+            }
+            async fn send_turn(&self, _tid: &str, _p: &str) -> std::io::Result<()> {
+                Ok(())
+            }
+            async fn fork_thread(&self, _tid: &str, _a: &str) -> std::io::Result<String> {
+                Ok(String::new())
+            }
+            async fn merge_thread(&self, _s: &str, _t: &str) -> std::io::Result<()> {
+                Ok(())
+            }
+            async fn resolve_permission(&self, _r: &str, _a: bool) -> std::io::Result<()> {
+                Ok(())
+            }
+            async fn subscribe_events(
+                &self,
+            ) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+                let (_tx, rx) = mpsc::unbounded_channel();
+                Ok(rx)
+            }
+        }
+
+        let app = App::new();
+        let engine: Arc<dyn TuiEnginePort> = Arc::new(StubEngine);
+        let prefs = Arc::clone(&app.services.preferences);
+        let (local_tx, mut local_rx) = mpsc::unbounded_channel();
+        let res = super::super::dispatch_prefs::try_dispatch_pref_action(
+            &engine,
+            &prefs,
+            &None,
+            AppAction::SaveChromeVisibility {
+                prefs: grein_core::ChromeVisibilityPrefs::default(),
+            },
+            &local_tx,
+        );
+        assert!(res.is_ok());
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), local_rx.recv())
+            .await
+            .expect("SaveChromeVisibility without preference_repo must emit a StatusNotice instead of silently dropping")
+            .expect("channel open");
+        assert!(matches!(ev, RunnerLocalEvent::StatusNotice(msg) if msg.contains("chrome visibility")));
+    }
+
+    #[tokio::test]
+    async fn concurrent_native_clipboard_copies_run_in_dispatch_order() {
+        use crate::clipboard::ClipboardPort;
+        use crate::engine_port::{HydratedSession, TuiEnginePort};
+        use std::sync::{Arc, Mutex};
+
+        struct OrderedClipboard {
+            writes: Arc<Mutex<Vec<String>>>,
+            first_started_tx: tokio::sync::mpsc::UnboundedSender<()>,
+            first_release_rx: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        }
+
+        impl ClipboardPort for OrderedClipboard {
+            fn copy(&self, text: &str) -> Result<String, String> {
+                self.copy_native_only(text)
+            }
+            fn copy_native_only(&self, text: &str) -> Result<String, String> {
+                if text == "first" {
+                    let _ = self.first_started_tx.send(());
+                    if let Some(rx) = self.first_release_rx.lock().unwrap().take() {
+                        let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+                    }
+                }
+                self.writes.lock().unwrap().push(text.to_string());
+                Ok("mock".to_string())
+            }
+            fn copy_osc52_only(&self, _text: &str) -> bool {
+                true
+            }
+            fn read_clipboard(&self) -> Result<String, String> {
+                Ok(String::new())
+            }
+            fn read_primary(&self) -> Result<String, String> {
+                Ok(String::new())
+            }
+        }
+
+        struct StubEngine;
+        #[async_trait::async_trait]
+        impl TuiEnginePort for StubEngine {
+            async fn hydrate_session(&self) -> std::io::Result<HydratedSession> {
+                Ok(HydratedSession {
+                    active_thread_id: String::new(),
+                    threads: Vec::new(),
+                })
+            }
+            async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, String> {
+                Ok(Vec::new())
+            }
+            async fn send_turn(&self, _tid: &str, _p: &str) -> std::io::Result<()> {
+                Ok(())
+            }
+            async fn fork_thread(&self, _tid: &str, _a: &str) -> std::io::Result<String> {
+                Ok(String::new())
+            }
+            async fn merge_thread(&self, _s: &str, _t: &str) -> std::io::Result<()> {
+                Ok(())
+            }
+            async fn resolve_permission(&self, _r: &str, _a: bool) -> std::io::Result<()> {
+                Ok(())
+            }
+            async fn subscribe_events(
+                &self,
+            ) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+                let (_tx, rx) = mpsc::unbounded_channel();
+                Ok(rx)
+            }
+        }
+
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let (first_started_tx, mut first_started_rx) = mpsc::unbounded_channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let clip = Arc::new(OrderedClipboard {
+            writes: Arc::clone(&writes),
+            first_started_tx,
+            first_release_rx: Mutex::new(Some(release_rx)),
+        });
+
+        let mut app = App::with_services(crate::app::TuiServices::default().with_clipboard(clip));
+        let engine: Arc<dyn TuiEnginePort> = Arc::new(StubEngine);
+        let (local_ev_tx, _local_ev_rx) = mpsc::unbounded_channel();
+        let (err_tx, _err_rx) = mpsc::unbounded_channel();
+        let (pty_write_tx, _pty_write_rx) = mpsc::unbounded_channel();
+        let ports = super::super::dispatch_loop::RunnerDispatchPorts {
+            engine: Arc::clone(&engine),
+            preferences: Arc::clone(&app.services.preferences),
+            local_ev_tx,
+            err_tx,
+            pty_write_tx,
+            mouse_capture: None,
+        };
+        let mut state = RunnerDispatchState::default();
+
+        app.pending_actions.push_back(AppAction::CopyToClipboard {
+            kind: "msg".to_string(),
+            text: "first".to_string(),
+            osc52_copied: true,
+        });
+        app.pending_actions.push_back(AppAction::CopyToClipboard {
+            kind: "msg".to_string(),
+            text: "second".to_string(),
+            osc52_copied: true,
+        });
+        super::super::dispatch_loop::drain_pending_actions(&mut app, &ports, &mut state);
+
+        tokio::time::timeout(std::time::Duration::from_secs(1), first_started_rx.recv())
+            .await
+            .expect("first copy started")
+            .unwrap();
+        // Give unserialized second copy a chance to race ahead while first is blocked
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        assert!(
+            writes.lock().unwrap().is_empty(),
+            "second native copy must wait for first native copy to finish: {:?}",
+            *writes.lock().unwrap()
+        );
+        // Osc52 must remain lock-free while native copy is blocked
+        assert!(app.services.clipboard.copy_osc52_only("osc52"));
+
+        release_tx.send(()).unwrap();
+        for h in state.clipboard_tasks {
+            let _ = h.await;
+        }
+        assert_eq!(*writes.lock().unwrap(), vec!["first".to_string(), "second".to_string()]);
+    }
+
+    #[test]
+    fn optimistic_thread_meta_kind_after_thread_created_syncs_group_focus() {
+        use crate::app::{FocusedPane, ThreadItem, ThreadStore};
+        use crate::engine_port::HydratedThread;
+
+        let mut app = App {
+            thread_store: ThreadStore {
+                active_thread_id: "r1".to_string(),
+                threads: vec![ThreadItem {
+                    id: "r1".to_string(),
+                    title: "Root".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (_tx, mut rx) = mpsc::unbounded_channel();
+        let mut state = RunnerDispatchState::default();
+
+        // Streamed ThreadCreated arrives before OptimisticThreadMeta, setting Composer focus
+        process_runner_local_event(
+            &mut app,
+            RunnerLocalEvent::Engine(TuiEngineEvent::ThreadCreated {
+                thread: HydratedThread {
+                    id: "g1".to_string(),
+                    title: "Group".to_string(),
+                    ..HydratedThread::default()
+                },
+            }),
+            &mut rx,
+            &mut state,
+        );
+        // Even if a pre-populated default metadata entry (Agent) existed, OptimisticThreadMeta(Group) must correct it
+        app.thread_store.thread_meta.insert(
+            "g1".to_string(),
+            ThreadMeta {
+                thread_id: "g1".to_string(),
+                kind: grein_core::ThreadKind::Agent,
+                ..ThreadMeta::default()
+            },
+        );
+        app.set_focus(FocusedPane::Composer);
+
+        process_runner_local_event(
+            &mut app,
+            RunnerLocalEvent::OptimisticThreadMeta(ThreadMeta {
+                thread_id: "g1".to_string(),
+                kind: grein_core::ThreadKind::Group,
+                parent_thread_id: Some("r1".to_string()),
+                ..ThreadMeta::default()
+            }),
+            &mut rx,
+            &mut state,
+        );
+
+        assert_eq!(
+            app.thread_store.thread_meta.get("g1").map(|m| m.kind),
+            Some(grein_core::ThreadKind::Group)
+        );
+        assert_eq!(app.interaction.focused_pane, FocusedPane::Tree);
+    }
+
+    #[test]
+    fn delayed_streamed_thread_merged_after_merge_fallback_does_not_duplicate_landmark() {
+        use crate::app::{ThreadItem, ThreadStore};
+
+        let mut app = App {
+            thread_store: ThreadStore {
+                active_thread_id: "r1".to_string(),
+                threads: vec![
+                    ThreadItem {
+                        id: "r1".to_string(),
+                        title: "Root".to_string(),
+                        custom_name: None,
+                        anchors: Vec::new(),
+                    },
+                    ThreadItem {
+                        id: "b1".to_string(),
+                        title: "Branch".to_string(),
+                        custom_name: None,
+                        anchors: Vec::new(),
+                    },
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (_tx, mut rx) = mpsc::unbounded_channel();
+        let mut state = RunnerDispatchState::default();
+        state.pending_local_merges.insert("b1".to_string(), 1);
+
+        // Fallback runs first when streamed event hasn't arrived yet
+        process_runner_local_event(
+            &mut app,
+            RunnerLocalEvent::MergeFallback {
+                thread_id: "b1".to_string(),
+                target_thread_id: "r1".to_string(),
+                summary: Some("done".to_string()),
+            },
+            &mut rx,
+            &mut state,
+        );
+
+        // Delayed streamed ThreadMerged arrives afterwards -> must NOT append duplicate landmark
+        process_streamed_engine_event(
+            &mut app,
+            TuiEngineEvent::ThreadMerged {
+                thread_id: "b1".to_string(),
+                target_thread_id: "r1".to_string(),
+                summary: "done".to_string(),
+                source_title: None,
+                git_branch: None,
+                diff_stats: None,
+            },
+            &mut state,
+        );
+
+        let root_md = app
+            .thread_store
+            .thread_transcripts
+            .get("r1")
+            .map(String::as_str)
+            .unwrap_or("");
+        assert_eq!(
+            root_md.matches("done").count(),
+            1,
+            "duplicate join landmark appended into root transcript:\n{root_md}"
+        );
     }
 }

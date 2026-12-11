@@ -291,7 +291,7 @@ fn selection_gestures_mark_without_auto_copy_flash_or_toast_across_llm_diff_and_
     draw(&mut term, &mut app);
     let right_inner = app.interaction.pane_rects.right_inner.unwrap();
     let diff_row = find_rendered_row(&app, "explicit_diff");
-    let diff_y = right_inner.y + (diff_row - app.worktree_panel.worktree_diff_scroll as usize) as u16;
+    let diff_y = right_inner.y + (diff_row - app.worktree_panel.worktree_diff_scroll) as u16;
     app.interaction.last_click_info = None;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
@@ -649,7 +649,7 @@ fn esc_tree_navigation_and_thread_id_guard_clear_and_isolate_selections() {
     draw(&mut term, &mut app);
     let wt_inner = app.interaction.pane_rects.right_inner.unwrap();
     let diff_row = find_rendered_row(&app, "+diff_line_one");
-    let diff_y = wt_inner.y + (diff_row - app.worktree_panel.worktree_diff_scroll as usize) as u16;
+    let diff_y = wt_inner.y + (diff_row - app.worktree_panel.worktree_diff_scroll) as u16;
     mark_right_line(&mut app, wt_inner.x + 1, diff_y);
     assert!(app.handle_key_event(key(KeyCode::Esc, KeyModifiers::NONE)));
     assert!(app.interaction.pane_selection.is_none());

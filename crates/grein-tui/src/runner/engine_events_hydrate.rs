@@ -43,10 +43,13 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_store.pty_screens.clear();
     app.thread_store.pty_exit_codes.clear();
     app.thread_store.last_pty_sizes.clear();
-    app.modals
-        .urgent_queue
-        .retain(|u| matches!(u, crate::app::UrgentModal::Permission(_)));
+    app.close_settings_modal_reverting();
+    app.modals.urgent_queue.clear();
     app.modals.active = None;
+    app.interaction.settings_modal_hit_map = None;
+    app.clear_pane_selection();
+    app.interaction.frozen_pty_snapshot = None;
+    app.render_cache.invalidate();
     app.interaction.rename_prompt = None;
     app.worktree_panel.worktree_autocomplete_open = false;
     app.worktree_panel.worktree_autocomplete_idx = 0;
@@ -136,6 +139,8 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
 
     app.sync_anchors();
     app.select_active_thread_in_tree();
+    app.interaction.pending_paste_targets.clear();
+    app.bump_paste_context_generation();
 }
 
 pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThread, cwd: Option<String>) {

@@ -774,3 +774,95 @@ Settings → Connections and A -> B or X => Y, keep `a -> b`.
         Some(palette.accent_secondary)
     );
 }
+
+#[test]
+fn tight_plus_paren_multiline_and_nested_block_list_items_are_preserved() {
+    let md = "\
++ plus item
+1) paren item
+- tight line one
+  tight line two
+- # Nested heading
+- ---
+- ```rust
+  let answer = 42;
+  ```";
+
+    let lines = render_markdown_lines_with_width_and_theme(md, 60, &ThemePalette::default());
+    let plain: Vec<String> = lines.iter().map(line_text).collect();
+    let joined = plain.join("\n");
+
+    assert!(joined.contains("• plus item"), "missing + item:\n{joined}");
+    assert!(joined.contains("1) paren item"), "missing 1) item:\n{joined}");
+    assert!(
+        joined.contains("tight line one") && joined.contains("tight line two"),
+        "missing tight multiline continuation:\n{joined}"
+    );
+    assert!(
+        joined.contains("Nested heading"),
+        "missing nested heading in list item:\n{joined}"
+    );
+    assert!(
+        plain.iter().any(|l| l.contains("───")),
+        "missing nested horizontal rule in list item:\n{joined}"
+    );
+    assert!(
+        joined.contains("let answer = 42;") && joined.contains("╰───"),
+        "missing nested code fence in list item:\n{joined}"
+    );
+    assert!(
+        !joined.contains("```rust"),
+        "nested fence opener leaked as plain list text:\n{joined}"
+    );
+}
+
+#[test]
+fn inline_parser_does_not_leak_x_sentinel_on_leading_spaces_before_newline() {
+    let palette = ThemePalette::default();
+    for input in ["  \nhello", "   \n**bold**", "\t \nworld"] {
+        let lines = render_markdown_lines_with_width_and_theme(input, 40, &palette);
+        let text: String = lines.iter().map(line_text).collect::<Vec<_>>().join("\n");
+        assert!(
+            !text.contains('x'),
+            "sentinel 'x' leaked for input {input:?}: {text:?}"
+        );
+        let spans = parse_inline_spans(input);
+        let span_text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            !span_text.contains('x'),
+            "inline spans leaked sentinel 'x' for {input:?}: {span_text:?}"
+        );
+    }
+}
+
+#[test]
+fn table_respects_backtick_pipes_and_guards_wide_chars_in_col1() {
+    use unicode_width::UnicodeWidthStr;
+
+    let md_pipes = "| Expr | Note |\n| --- | --- |\n| `a | b` | ok |";
+    let lines = render_markdown_lines_with_width_and_theme(md_pipes, 60, &ThemePalette::default());
+    let plain = lines_text(&lines);
+    let body = plain
+        .iter()
+        .find(|l| l.contains("ok"))
+        .expect("missing table body row");
+    assert_eq!(
+        body.matches('│').count(),
+        3,
+        "backtick pipe must not split into 3 columns: {plain:?}"
+    );
+    assert!(body.contains("a | b"), "missing backtick pipe cell: {body:?}");
+
+    // Width-2 emoji/CJK in col_w == 1 cell (max_width = 9 -> 4*2+1 = 9 -> col_w = 1)
+    let md_wide = "| A | B |\n| - | - |\n| 🦀 | 你 |";
+    let wide_lines = render_markdown_lines_with_width_and_theme(md_wide, 9, &ThemePalette::default());
+    let wide_plain = lines_text(&wide_lines);
+    let top_w = wide_plain[0].width();
+    for row in &wide_plain {
+        assert_eq!(
+            row.width(),
+            top_w,
+            "narrow table row overflowed border width: {wide_plain:?}"
+        );
+    }
+}

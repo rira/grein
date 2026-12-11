@@ -24,7 +24,7 @@ use super::layout::{
 
 pub(super) struct TranscriptPaneRenderResult {
     pub(super) inner_rect: Option<Rect>,
-    pub(super) max_scroll: u16,
+    pub(super) max_scroll: usize,
     pub(super) scroll_y: usize,
     pub(super) updated_search: Option<TranscriptSearchState>,
     pub(super) lines: Arc<Vec<Line<'static>>>,
@@ -32,8 +32,8 @@ pub(super) struct TranscriptPaneRenderResult {
 }
 
 pub(super) struct WorktreeDiffRenderResult {
-    pub(super) scroll_y: u16,
-    pub(super) max_scroll: u16,
+    pub(super) scroll_y: usize,
+    pub(super) max_scroll: usize,
     pub(super) inner_rect: Option<Rect>,
     pub(super) lines: Arc<Vec<Line<'static>>>,
     pub(super) meta: Arc<Vec<LineMeta>>,
@@ -241,12 +241,9 @@ pub(super) fn render_worktree_diff_pane_opts(
         std::mem::take(&mut raw_lines),
         inner.width as usize,
     );
-    let max_scroll = wrapped
-        .len()
-        .saturating_sub(inner.height as usize)
-        .min(u16::MAX as usize) as u16;
+    let max_scroll = wrapped.len().saturating_sub(inner.height as usize);
     let scroll_y = state.worktree_panel.worktree_diff_scroll.min(max_scroll);
-    let start = (scroll_y as usize).min(wrapped.len());
+    let start = scroll_y.min(wrapped.len());
     let end = start
         .saturating_add(inner.height as usize)
         .min(wrapped.len());
@@ -270,7 +267,7 @@ pub(super) fn render_worktree_diff_pane_opts(
                 apply_selection_highlight(
                     f.buffer_mut(),
                     inner,
-                    scroll_y as usize,
+                    scroll_y,
                     sel,
                     sel_bg,
                     sel_fg,
@@ -562,12 +559,14 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     let mut updated_search = None;
     if allow_search && state.interaction.transcript_search.is_visible() && !state.interaction.transcript_search.query.is_empty()
     {
+        let current_matches_fp =
+            search_matches_fingerprint(&state.interaction.transcript_search.matches);
         let search_already_fresh = cache.as_deref().is_some_and(|c| {
             c.has_fresh_search(
                 &base_key,
                 &state.interaction.transcript_search.query,
                 state.interaction.transcript_search.direction,
-                state.interaction.transcript_search.matches.len(),
+                current_matches_fp,
             )
         });
         if !search_already_fresh {
@@ -578,14 +577,14 @@ pub(super) fn render_agent_transcript_pane_for_slot(
                 transcript_inner_height,
             );
             if let Some(ref mut c) = cache {
-                let count = updated_search
+                let matches_fp = updated_search
                     .as_ref()
-                    .map_or(state.interaction.transcript_search.matches.len(), |s| s.matches.len());
+                    .map_or(current_matches_fp, |s| search_matches_fingerprint(&s.matches));
                 c.record_search_computed(
                     base_key.clone(),
                     state.interaction.transcript_search.query.clone(),
                     state.interaction.transcript_search.direction,
-                    count,
+                    matches_fp,
                 );
             }
         }
@@ -622,14 +621,12 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         };
 
     let visual_lines = display_lines.len();
-    let max_scroll = visual_lines
-        .saturating_sub(transcript_inner_height as usize)
-        .min(u16::MAX as usize) as u16;
+    let max_scroll = visual_lines.saturating_sub(transcript_inner_height as usize);
     let vp = state.transcript_viewport(display_thread_id);
     let scroll_y = if vp.auto_scroll() {
-        max_scroll as usize
+        max_scroll
     } else {
-        (vp.scroll_offset() as u16).min(max_scroll) as usize
+        vp.scroll_offset().min(max_scroll)
     };
 
     let title = format_agent_pane_title_with_pin(

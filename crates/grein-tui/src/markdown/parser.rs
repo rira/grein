@@ -488,6 +488,21 @@ fn render_list_events(events: &[(Event<'_>, Range<usize>)], ctx: &mut RenderCtx<
     }
 }
 
+fn is_list_item_block_event(ev: &Event<'_>) -> bool {
+    matches!(
+        ev,
+        Event::Start(
+            Tag::Paragraph
+                | Tag::List(_)
+                | Tag::CodeBlock(_)
+                | Tag::BlockQuote(_)
+                | Tag::Table(_)
+                | Tag::Heading { .. }
+                | Tag::HtmlBlock
+        ) | Event::Rule
+    )
+}
+
 fn render_list_item(
     inner: &[(Event<'_>, Range<usize>)],
     item_range: Range<usize>,
@@ -502,31 +517,48 @@ fn render_list_item(
     let first_line = ctx.src[line_start..first_line_end]
         .strip_suffix('\r')
         .unwrap_or(&ctx.src[line_start..first_line_end]);
+    let block_starts_on_first_line = inner.first().is_some_and(|(ev, r)| {
+        is_list_item_block_event(ev)
+            && !matches!(ev, Event::Start(Tag::Paragraph))
+            && r.start <= first_line_end
+    });
 
     if let Some((indent, marker, body)) = split_list_prefix(first_line) {
         ctx.emit_gap_if_blank(line_start);
-        let prefix = format!("{indent}{marker}");
-        let prefix_w = str_display_width(&prefix);
-        let mut spans = vec![Span::styled(
-            prefix,
-            Style::default().fg(ctx.theme.accent_secondary),
-        )];
-        let (inline_spans, mut ranges) = ctx.render_inline_tagged(body, ctx.base_style);
-        shift_inline_code_ranges(&mut ranges, prefix_w);
-        spans.extend(inline_spans);
-        ctx.push_tagged_with_accent(Line::from(spans), ranges, true);
-        ctx.mark_end(first_line_end);
+        if block_starts_on_first_line {
+            let prefix = format!("{indent}{}", marker.trim_end());
+            ctx.push_with_accent(
+                Line::from(Span::styled(
+                    prefix,
+                    Style::default().fg(ctx.theme.accent_secondary),
+                )),
+                true,
+            );
+            ctx.mark_end(first_line_end);
+        } else {
+            let prefix = format!("{indent}{marker}");
+            let prefix_w = str_display_width(&prefix);
+            let mut spans = vec![Span::styled(
+                prefix,
+                Style::default().fg(ctx.theme.accent_secondary),
+            )];
+            let (inline_spans, mut ranges) = ctx.render_inline_tagged(body, ctx.base_style);
+            shift_inline_code_ranges(&mut ranges, prefix_w);
+            spans.extend(inline_spans);
+            ctx.push_tagged_with_accent(Line::from(spans), ranges, true);
+            ctx.mark_end(first_line_end);
+        }
     }
 
     let mut idx = 0usize;
-    let mut skipped_first_para = false;
+    let mut skipped_first_block = false;
     while idx < inner.len() {
         let (ev, range) = &inner[idx];
         match ev {
             Event::Start(Tag::Paragraph) => {
                 let end_idx = find_matching_end(inner, idx);
-                if !skipped_first_para && range.start <= first_line_end {
-                    skipped_first_para = true;
+                if !skipped_first_block && range.start <= first_line_end {
+                    skipped_first_block = true;
                     if range.end > first_line_end + 1 {
                         let rest = &ctx.src[first_line_end + 1..range.end];
                         render_raw_paragraph_slice(rest, ctx);
@@ -544,12 +576,46 @@ fn render_list_item(
                 render_list_events(&inner[idx + 1..end_idx], ctx);
                 idx = end_idx + 1;
             }
-            Event::Start(Tag::CodeBlock(_))
-            | Event::Start(Tag::BlockQuote(_))
-            | Event::Start(Tag::Table(_)) => {
+            Event::Start(
+                Tag::CodeBlock(_)
+                | Tag::BlockQuote(_)
+                | Tag::Table(_)
+                | Tag::Heading { .. }
+                | Tag::HtmlBlock,
+            )
+            | Event::Rule => {
+                skipped_first_block = true;
                 idx = process_block_event(inner, idx, ctx);
             }
-            _ => idx += 1,
+            _ => {
+                let mut run_end = idx + 1;
+                while run_end < inner.len() && !is_list_item_block_event(&inner[run_end].0) {
+                    run_end += 1;
+                }
+                let run_start = inner[idx..run_end]
+                    .iter()
+                    .map(|(_, r)| r.start)
+                    .min()
+                    .unwrap_or(range.start);
+                let run_end_byte = inner[idx..run_end]
+                    .iter()
+                    .map(|(_, r)| r.end)
+                    .max()
+                    .unwrap_or(range.end);
+                if !skipped_first_block && run_start <= first_line_end {
+                    skipped_first_block = true;
+                    if run_end_byte > first_line_end + 1 {
+                        let rest = &ctx.src[first_line_end + 1..run_end_byte];
+                        render_raw_paragraph_slice(rest, ctx);
+                        ctx.mark_end(run_end_byte);
+                    }
+                } else {
+                    ctx.emit_gap_if_blank(run_start);
+                    render_raw_paragraph_slice(&ctx.src[run_start..run_end_byte], ctx);
+                    ctx.mark_end(run_end_byte);
+                }
+                idx = run_end;
+            }
         }
     }
 }
@@ -665,17 +731,42 @@ fn normalize_inline_user_fence(markdown: &str) -> Cow<'_, str> {
     }
 }
 
-fn split_list_prefix(line: &str) -> Option<(String, &str, &str)> {
+fn split_list_prefix(line: &str) -> Option<(String, Cow<'_, str>, &str)> {
     let indent_len = line.len() - line.trim_start().len();
     let indent = line[..indent_len].replace('\t', "  ");
     let rest = &line[indent_len..];
-    if let Some(body) = rest.strip_prefix("- ").or_else(|| rest.strip_prefix("* ")) {
-        return Some((indent, "• ", body));
+    for marker in ["-", "*", "+"] {
+        if let Some(after) = rest.strip_prefix(marker) {
+            if after.is_empty() {
+                return Some((indent, Cow::Borrowed("• "), ""));
+            }
+            if let Some(body) = after.strip_prefix(' ').or_else(|| after.strip_prefix('\t')) {
+                return Some((indent, Cow::Borrowed("• "), body));
+            }
+        }
     }
     let digits_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
     if (1..=9).contains(&digits_len) {
-        if let Some(body) = rest[digits_len..].strip_prefix(". ") {
-            return Some((indent, &rest[..digits_len + 2], body));
+        let after_digits = &rest[digits_len..];
+        if let Some(sep) = after_digits.chars().next().filter(|&c| c == '.' || c == ')') {
+            let after_sep = &after_digits[1..];
+            if after_sep.is_empty() {
+                return Some((
+                    indent,
+                    Cow::Owned(format!("{}{} ", &rest[..digits_len], sep)),
+                    "",
+                ));
+            }
+            if let Some(body) = after_sep.strip_prefix(' ') {
+                return Some((indent, Cow::Borrowed(&rest[..digits_len + 2]), body));
+            }
+            if let Some(body) = after_sep.strip_prefix('\t') {
+                return Some((
+                    indent,
+                    Cow::Owned(format!("{}{} ", &rest[..digits_len], sep)),
+                    body,
+                ));
+            }
         }
     }
     None

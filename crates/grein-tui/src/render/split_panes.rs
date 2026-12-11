@@ -25,9 +25,9 @@ use super::panes::{
 pub(super) struct SplitRenderOutput {
     pub(super) rendered_panes: Vec<SplitPaneHit>,
     pub(super) terminal_sizes: Vec<(String, u16, u16)>,
-    pub(super) agent_max_scrolls: Vec<(String, u16)>,
+    pub(super) agent_max_scrolls: Vec<(String, usize)>,
     pub(super) primary_thread_id: String,
-    pub(super) primary_max_scroll: u16,
+    pub(super) primary_max_scroll: usize,
     pub(super) primary_transcript_inner_height: u16,
     pub(super) primary_scroll_y: usize,
     pub(super) primary_lines: Arc<Vec<Line<'static>>>,
@@ -36,8 +36,8 @@ pub(super) struct SplitRenderOutput {
     pub(super) composer_inner_width: u16,
     pub(super) composer_inner: Option<Rect>,
     pub(super) right_inner_fallback: Option<Rect>,
-    pub(super) worktree_diff_scroll: u16,
-    pub(super) worktree_diff_max_scroll: u16,
+    pub(super) worktree_diff_scroll: usize,
+    pub(super) worktree_diff_max_scroll: usize,
     pub(super) updated_search: Option<TranscriptSearchState>,
 }
 
@@ -117,7 +117,7 @@ pub(super) fn render_split_workspace(
     let mut terminal_sizes = Vec::new();
     let mut agent_max_scrolls = Vec::new();
     let mut primary_thread_id = active_id.to_string();
-    let mut primary_max_scroll = 0u16;
+    let mut primary_max_scroll = 0usize;
     let mut primary_transcript_inner_height = 0u16;
     let mut primary_scroll_y = 0usize;
     let mut primary_lines = Arc::new(Vec::new());
@@ -163,7 +163,7 @@ pub(super) fn render_split_workspace(
                 is_pinned: false,
                 is_focused: pane_focused,
                 is_preview: false,
-                scroll_y: diff_res.scroll_y as usize,
+                scroll_y: diff_res.scroll_y,
                 rendered_lines: diff_res.lines,
                 rendered_meta: diff_res.meta,
             });

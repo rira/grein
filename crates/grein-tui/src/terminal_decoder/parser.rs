@@ -161,6 +161,7 @@ impl TerminalInputDecoder {
     pub fn has_pending_idle_flush(&self) -> bool {
         match self.state {
             State::EscPending => true,
+            State::Csi => self.raw == b"\x1b[",
             State::Ss3 => self.raw.len() == 2 && self.raw[1] == b'O',
             State::Delimited { allow_bel: false, saw_esc: false } => {
                 self.raw.len() == 2 && matches!(self.raw[1], b'P' | b'X' | b'^' | b'_')
@@ -287,7 +288,22 @@ impl TerminalInputDecoder {
     }
 
     fn step_csi(&mut self, b: u8, out: &mut Vec<DecodedInput>) {
-        if b == 0x1b { self.reenter_esc(); return; }
+        if b == 0x1b {
+            if self.raw == b"\x1b[" {
+                if let Some(ev) = self.flush_idle() {
+                    out.push(ev);
+                }
+            }
+            self.reenter_esc();
+            return;
+        }
+        if self.raw == b"\x1b[" && !(0x20..=0x7e).contains(&b) {
+            if let Some(ev) = self.flush_idle() {
+                out.push(ev);
+            }
+            self.step(b, out);
+            return;
+        }
         self.raw.push(b);
         // X10 mouse uses 3 raw bytes after \x1b[M that may fall outside 0x40..=0x7e.
         if self.raw.len() == 3 && b == b'M' { self.state = State::X10Mouse; return; }

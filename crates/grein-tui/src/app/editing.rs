@@ -218,10 +218,7 @@ impl App {
             if text.is_empty() {
                 if self.can_attach_image_in_composer() {
                     if self.ui_prefs.async_clipboard {
-                        self.pending_actions.push_back(AppAction::PasteClipboard {
-                            prefer_image: true,
-                            primary: false,
-                        });
+                        self.queue_async_clipboard_paste(true, false);
                         return true;
                     }
                     return match self.try_paste_clipboard_image() {

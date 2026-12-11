@@ -410,3 +410,174 @@ fn ctrl_g_m_toggles_mouse_capture_renders_badge_zooms_worktree_diff_and_help_fit
         &TuiServices::default().with_preference_repo(store)
     ));
 }
+
+#[tokio::test]
+async fn delayed_async_clipboard_paste_does_not_inject_into_switched_shell_pty() {
+    use grein_tui::engine_port::TuiEnginePort;
+    use grein_tui::runner::run_with_engine_events_and_services;
+    use tokio::sync::mpsc;
+
+    struct DelayedClipboard {
+        started_tx: tokio::sync::mpsc::UnboundedSender<()>,
+        release_rx: Mutex<Option<std::sync::mpsc::Receiver<String>>>,
+    }
+
+    impl ClipboardPort for DelayedClipboard {
+        fn copy(&self, _text: &str) -> Result<String, String> {
+            Ok("mock".to_string())
+        }
+        fn read_clipboard(&self) -> Result<String, String> {
+            let _ = self.started_tx.send(());
+            let rx = self.release_rx.lock().unwrap().take();
+            if let Some(rx) = rx {
+                Ok(rx
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .unwrap_or_default())
+            } else {
+                Ok(String::new())
+            }
+        }
+        fn read_primary(&self) -> Result<String, String> {
+            Ok(String::new())
+        }
+    }
+
+    type PtyWriteLog = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+    struct CapturePtyEngine {
+        pty_writes: PtyWriteLog,
+    }
+
+    #[async_trait::async_trait]
+    impl TuiEnginePort for CapturePtyEngine {
+        async fn hydrate_session(&self) -> std::io::Result<HydratedSession> {
+            Ok(HydratedSession {
+                active_thread_id: "a1".to_string(),
+                threads: vec![
+                    HydratedThread {
+                        id: "a1".to_string(),
+                        title: "Agent One".to_string(),
+                        ..HydratedThread::default()
+                    },
+                    HydratedThread {
+                        id: "t1".to_string(),
+                        title: "Shell One".to_string(),
+                        ..HydratedThread::default()
+                    },
+                ],
+            })
+        }
+        async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, String> {
+            Ok(vec![
+                ThreadMeta {
+                    thread_id: "a1".to_string(),
+                    kind: ThreadKind::Agent,
+                    ..ThreadMeta::default()
+                },
+                ThreadMeta {
+                    thread_id: "t1".to_string(),
+                    kind: ThreadKind::Terminal,
+                    ..ThreadMeta::default()
+                },
+            ])
+        }
+        async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn fork_thread(&self, _thread_id: &str, _anchor_id: &str) -> std::io::Result<String> {
+            Ok("f1".to_string())
+        }
+        async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn subscribe_events(
+            &self,
+        ) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            Ok(rx)
+        }
+        async fn pty_write(&self, thread_id: &str, bytes: Vec<u8>) -> std::io::Result<()> {
+            self.pty_writes
+                .lock()
+                .unwrap()
+                .push((thread_id.to_string(), bytes));
+            Ok(())
+        }
+    }
+
+    let (started_tx, mut started_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let clip = Arc::new(DelayedClipboard {
+        started_tx,
+        release_rx: Mutex::new(Some(release_rx)),
+    });
+    let pty_writes = Arc::new(Mutex::new(Vec::new()));
+    let engine: Arc<dyn TuiEnginePort> = Arc::new(CapturePtyEngine {
+        pty_writes: Arc::clone(&pty_writes),
+    });
+    let services = TuiServices::default().with_clipboard(clip);
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+
+    let handle = tokio::spawn(async move {
+        let mut term = Terminal::new(TestBackend::new(100, 26)).unwrap();
+        let app = App::new();
+        run_with_engine_events_and_services(&mut term, app, engine, services, ev_rx)
+            .await
+            .unwrap();
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    // Focus Composer on Agent a1 (enter WRITE), then trigger async paste
+    ev_tx
+        .send(crossterm::event::Event::Key(key(
+            KeyCode::Char('1'),
+            KeyModifiers::NONE,
+        )))
+        .unwrap();
+    ev_tx
+        .send(crossterm::event::Event::Key(key(
+            KeyCode::Char('v'),
+            KeyModifiers::CONTROL,
+        )))
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(1), started_rx.recv())
+        .await
+        .expect("clipboard read started")
+        .expect("started_tx open");
+
+    // Wait past 50ms paste_deadline, then switch to Shell t1 (WRITE · SHELL)
+    tokio::time::sleep(std::time::Duration::from_millis(70)).await;
+    ev_tx
+        .send(crossterm::event::Event::Key(key(
+            KeyCode::Char('g'),
+            KeyModifiers::CONTROL,
+        )))
+        .unwrap();
+    ev_tx
+        .send(crossterm::event::Event::Key(key(
+            KeyCode::Down,
+            KeyModifiers::NONE,
+        )))
+        .unwrap();
+    ev_tx
+        .send(crossterm::event::Event::Key(key(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )))
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+
+    // Now release the delayed clipboard payload; must NOT inject into t1's live PTY
+    release_tx.send("rm -rf /\n".to_string()).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    drop(ev_tx);
+    handle.await.unwrap();
+
+    let writes = pty_writes.lock().unwrap();
+    assert!(
+        writes.is_empty(),
+        "delayed async paste must not inject into newly switched WRITE SHELL PTY: {writes:?}"
+    );
+}

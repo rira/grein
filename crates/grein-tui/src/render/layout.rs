@@ -6,6 +6,7 @@ use crate::layout::{compute_layout_with_plan_and_composer_options, ChromeLayout}
 use crate::theme::{ThemePalette, ThemePreset};
 use crate::ui::tree::TreeNode;
 use crate::ui::compute_ordered_thread_entries_with_folds;
+use super::chrome::display_width;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
@@ -134,7 +135,7 @@ fn sidebar_row_badges_width(
     hidden_descendants: usize,
 ) -> usize {
     let fold_w = if hidden_descendants > 0 {
-        format!("▸  (+{hidden_descendants})").chars().count()
+        display_width(&format!("▸  (+{hidden_descendants})"))
     } else {
         0
     };
@@ -153,7 +154,7 @@ fn sidebar_row_badges_width(
                 .and_then(|m| m.agent_provider.as_deref())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(|p| p.chars().count() + 3)
+                .map(|p| display_width(p) + 3)
         })
         .flatten()
         .unwrap_or(0);
@@ -161,7 +162,7 @@ fn sidebar_row_badges_width(
         .and_then(|t| {
             super::profile_modal::format_root_profile_badge(state, t, &state.ui_prefs.theme_palette)
         })
-        .map_or(0, |(b, _)| b.chars().count() + 1);
+        .map_or(0, |(b, _)| display_width(&b) + 1);
     let pin_w = if state.split.is_pinned(thread_id) {
         3
     } else {
@@ -189,7 +190,7 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
                 } else {
                     0
                 };
-                let prefix_w = state.thread_store.tree.prefix_for(&t.id).chars().count();
+                let prefix_w = display_width(state.thread_store.tree.prefix_for(&t.id));
                 let item_opt = thread_by_id.get(t.id.as_str()).copied();
                 let title_w = if let Some(item) = item_opt {
                     state.sidebar_row_label_width_with_home(item, depth, home_dir)
@@ -222,7 +223,7 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
             } else {
                 0
             };
-            let prefix_w = e.prefix.chars().count();
+            let prefix_w = display_width(&e.prefix);
             let title_w = state.sidebar_row_label_width_with_home(t, e.depth, home_dir);
             let badges_w = sidebar_row_badges_width(state, &t.id, Some(t), e.hidden_descendants);
             max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
@@ -246,23 +247,23 @@ fn worktree_display_label_char_len(entry: &crate::engine_port::WorktreeEntry) ->
         .map(str::trim)
         .filter(|b| !b.is_empty())
     {
-        branch.chars().count()
+        display_width(branch)
     } else if let Some(sha) = entry
         .head_short
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        9 + sha.chars().count()
+        9 + display_width(sha)
     } else if entry.is_detached {
         13
     } else {
-        Path::new(&entry.path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(&entry.path)
-            .chars()
-            .count()
+        display_width(
+            Path::new(&entry.path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&entry.path),
+        )
     }
 }
 
@@ -330,7 +331,7 @@ fn max_worktree_sidebar_row_width(state: &AppState) -> usize {
             }
         }
         if count > 0 {
-            let header_w = repo_name.chars().count() + 3 + digit_count(count) + 4;
+            let header_w = display_width(repo_name) + 3 + digit_count(count) + 4;
             max_w = max_w.max(header_w);
         }
         idx = end;

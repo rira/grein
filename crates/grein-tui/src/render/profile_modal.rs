@@ -52,17 +52,6 @@ pub(super) fn status_bar_profile_badge(
     Some((format!(" {badge} "), badge_tone_color(tone.as_deref(), theme)))
 }
 
-pub(super) fn status_bar_prefix_extra_width(state: &AppState, theme: &ThemePalette) -> u16 {
-    let sandbox_w = if state.ui_prefs.sandbox_mode || state.services.sandbox_mode {
-        " SANDBOX ".chars().count() as u16 + 1
-    } else {
-        0
-    };
-    let profile_w = status_bar_profile_badge(state, theme)
-        .map_or(0, |(pill, _)| pill.chars().count() as u16 + 1);
-    sandbox_w + profile_w
-}
-
 pub(super) fn render_profile_enter_confirm_modal(
     f: &mut Frame,
     area: Rect,

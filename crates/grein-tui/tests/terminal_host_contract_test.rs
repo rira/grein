@@ -377,3 +377,97 @@ fn terminal_session_host_set_mouse_capture_updates_modes_and_skips_redundant_wri
         "leave must not re-emit DisableMouseCapture when already disabled: {leave_seq:?}"
     );
 }
+
+#[test]
+fn restore_with_writer_executes_all_disable_sequences_after_first_write_error() {
+    use grein_tui::terminal::host::restore_with_writer;
+    use grein_tui::terminal::{ActiveTerminalModes, TerminalProtocolPlan};
+    use std::io;
+
+    struct FailFirstWrite {
+        fail_remaining: usize,
+        bytes: Vec<u8>,
+    }
+
+    impl io::Write for FailFirstWrite {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.fail_remaining > 0 {
+                self.fail_remaining -= 1;
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "simulated error"));
+            }
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut writer = FailFirstWrite {
+        fail_remaining: 1,
+        bytes: Vec::new(),
+    };
+    let plan = TerminalProtocolPlan {
+        leave_bytes: b"\x1b[<u".to_vec(),
+        ..TerminalProtocolPlan::default()
+    };
+    let mut modes = ActiveTerminalModes {
+        raw_mode: true,
+        alternate_screen: true,
+        mouse_capture: true,
+        bracketed_paste: true,
+        focus_change: true,
+        keyboard_enhanced: true,
+    };
+    let mut disabled_raw = false;
+    let res = restore_with_writer(&mut writer, &plan, &mut modes, || {
+        disabled_raw = true;
+        Ok(())
+    });
+    assert!(res.is_err());
+    assert!(disabled_raw, "raw mode must still be disabled after write error");
+    let out = String::from_utf8_lossy(&writer.bytes).to_string();
+    assert!(out.contains("\x1b[?1004l"), "missing DisableFocusChange: {out:?}");
+    assert!(out.contains("\x1b[?1000l"), "missing DisableMouseCapture: {out:?}");
+    assert!(out.contains("\x1b[?2004l"), "missing DisableBracketedPaste: {out:?}");
+    assert!(out.contains("\x1b[?1049l"), "missing LeaveAlternateScreen: {out:?}");
+}
+
+#[test]
+fn enter_with_writer_with_rollback_disables_raw_mode_when_enter_write_fails() {
+    use std::io;
+
+    struct AlwaysFailWriter;
+    impl io::Write for AlwaysFailWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "boom"))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let env = TerminalEnv::default();
+    let adapter = default_adapter(&env);
+    let opts = TerminalSessionOptions::default();
+    let mut writer = AlwaysFailWriter;
+    let mut enabled = false;
+    let mut disabled = false;
+    let res = TerminalSessionHost::enter_with_writer_with_rollback(
+        adapter,
+        env,
+        opts,
+        &mut writer,
+        || {
+            enabled = true;
+            Ok(())
+        },
+        || {
+            disabled = true;
+            Ok(())
+        },
+    );
+    assert!(res.is_err());
+    assert!(enabled);
+    assert!(disabled, "rollback after enter write failure must disable raw mode");
+}

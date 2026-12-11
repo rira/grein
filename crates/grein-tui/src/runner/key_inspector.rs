@@ -9,7 +9,7 @@ use crate::terminal::{
     KeyboardProtocolPolicy, TerminalCapabilities, TerminalEnv, TerminalSessionHost,
     TerminalSessionOptions,
 };
-use crate::terminal_decoder::{DecodedInput, UnixRawInputReader};
+use crate::terminal_decoder::{DecodedInput, ReadNextOutcome, UnixRawInputReader};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyInspectorOptions {
@@ -326,8 +326,10 @@ pub fn run_key_inspector(options: KeyInspectorOptions) -> io::Result<()> {
     let mut exit_tracker = PendingExitKey::default();
 
     loop {
-        let Some(decoded) = reader.read_next(Duration::from_millis(250))? else {
-            continue;
+        let decoded = match reader.read_next_outcome(Duration::from_millis(250))? {
+            ReadNextOutcome::Event(ev) => ev,
+            ReadNextOutcome::Timeout => continue,
+            ReadNextOutcome::Eof => break,
         };
         match decoded.event {
             Event::Key(key) => {

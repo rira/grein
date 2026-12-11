@@ -22,7 +22,7 @@ fn session_title(session: &AgentSessionSummary) -> &str {
         .unwrap_or("(untitled)")
 }
 
-fn format_session_row(
+pub(super) fn format_session_row(
     session: &AgentSessionSummary,
     is_sel: bool,
     width: usize,
@@ -66,7 +66,7 @@ fn format_session_row(
     let right_w = if right_meta.is_empty() {
         0
     } else {
-        right_meta.chars().count() + 1
+        super::chrome::display_width(&right_meta) + 1
     };
 
     let title_style = with_bg(
@@ -92,15 +92,16 @@ fn format_session_row(
         avail_left
     };
     let title_text = truncate_single_line(title, title_budget);
-    let mut used = 2 + title_text.chars().count();
+    let mut used = 2 + super::chrome::display_width(&title_text);
     let mut spans = vec![marker, Span::styled(title_text, title_style)];
 
     if let Some(cwd) = cwd_short {
         let sep = " · ";
-        if used + sep.len() + 3 < max_left {
-            let cwd_budget = max_left - used - sep.len();
+        let sep_w = super::chrome::display_width(sep);
+        if used + sep_w + 3 < max_left {
+            let cwd_budget = max_left - used - sep_w;
             let cwd_text = truncate_single_line(&cwd, cwd_budget);
-            used += sep.len() + cwd_text.chars().count();
+            used += sep_w + super::chrome::display_width(&cwd_text);
             spans.push(Span::styled(sep, muted_style));
             spans.push(Span::styled(cwd_text, muted_style));
         }

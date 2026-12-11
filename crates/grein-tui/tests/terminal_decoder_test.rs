@@ -609,3 +609,93 @@ fn oversized_bracketed_paste_stays_in_paste_state_until_end_marker_and_preserves
         Event::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn unix_reader_eof_and_bad_fd_do_not_spin_ok_none() {
+    let mut fds: [libc::c_int; 2] = [0; 2];
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let (read_fd, write_fd) = (fds[0], fds[1]);
+
+    // Write lone ESC then close write end -> first read flushes Esc, subsequent read must NOT return Ok(None)
+    let mut writer = unsafe { std::fs::File::from_raw_fd(write_fd) };
+    writer.write_all(b"\x1b").unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+
+    let mut reader = UnixRawInputReader::with_fd(read_fd);
+    let flushed = reader
+        .read_next(Duration::from_millis(50))
+        .expect("flushed ESC before EOF")
+        .expect("expected flushed Esc event");
+    assert_eq!(
+        flushed.event,
+        Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+    );
+
+    let after_eof = reader.read_next(Duration::from_millis(25));
+    assert!(
+        after_eof.is_err(),
+        "EOF on stdin must not return Ok(None) in a busy-spin loop: {after_eof:?}"
+    );
+
+    // Closed read_fd (POLLNVAL / EBADF) must return Err, never Ok(None)
+    unsafe {
+        libc::close(read_fd);
+    }
+    let mut bad_reader = UnixRawInputReader::with_fd(read_fd);
+    let bad_res = bad_reader.read_next(Duration::from_millis(25));
+    assert!(
+        bad_res.is_err(),
+        "POLLNVAL/EBADF must return Err, got: {bad_res:?}"
+    );
+}
+
+#[test]
+fn standalone_alt_left_bracket_flushes_on_idle_and_followup_while_preserving_csi() {
+    let mut idle_dec = TerminalInputDecoder::new();
+    let immediate = idle_dec.feed(b"\x1b[");
+    assert!(immediate.is_empty());
+    assert!(idle_dec.has_pending_idle_flush());
+    let flushed = idle_dec.flush_idle().expect("expected Alt+[ on idle flush");
+    assert_eq!(
+        flushed.event,
+        Event::Key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::ALT))
+    );
+    assert_eq!(flushed.raw_bytes, b"\x1b[");
+
+    // Alt+[ followed by Enter (\r)
+    let mut enter_dec = TerminalInputDecoder::new();
+    let evs = enter_dec.feed(b"\x1b[\r");
+    assert_eq!(evs.len(), 2, "expected Alt+[ then Enter: {evs:?}");
+    assert_eq!(
+        evs[0].event,
+        Event::Key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::ALT))
+    );
+    assert_eq!(
+        evs[1].event,
+        Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    );
+
+    // Alt+[ followed by Up (\x1b[A)
+    let mut esc_dec = TerminalInputDecoder::new();
+    let esc_evs = esc_dec.feed(b"\x1b[\x1b[A");
+    assert_eq!(esc_evs.len(), 2, "expected Alt+[ then Up: {esc_evs:?}");
+    assert_eq!(
+        esc_evs[0].event,
+        Event::Key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::ALT))
+    );
+    assert_eq!(
+        esc_evs[1].event,
+        Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))
+    );
+
+    // Normal CSI Up still decodes intact
+    let mut csi_dec = TerminalInputDecoder::new();
+    let csi_evs = csi_dec.feed(b"\x1b[A");
+    assert_eq!(csi_evs.len(), 1);
+    assert_eq!(
+        csi_evs[0].event,
+        Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))
+    );
+}

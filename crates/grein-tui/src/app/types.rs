@@ -3,7 +3,8 @@ use std::collections::VecDeque;
 pub use super::actions::{AppAction, AppConfig, AppEvent, TuiError, TuiExitReason, TuiServices};
 pub use super::composer_state::ComposerState;
 pub use super::interaction::{
-    FocusDirection, FocusPane, FocusedPane, InteractionState, PaneFocus, RenamePromptState,
+    FocusDirection, FocusPane, FocusedPane, InteractionState, PaneFocus, PasteModalTag,
+    PasteTarget, RenamePromptState,
 };
 pub use super::modal_host::{
     ActiveModal, AgentPickerModal, ConfigPickerModal, HelpModalState, ModalHost, OverlayModal,

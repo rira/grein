@@ -143,3 +143,105 @@ fn test_active_selection_status_hint_presets_clearing_and_error_precedence() {
     let cleared_line = render_bar(&app);
     assert!(!cleared_line.contains("Selection active"), "{cleared_line}");
 }
+
+#[test]
+fn cjk_and_emoji_widths_fit_slash_popup_session_picker_settings_and_sidebar_layout() {
+    use crate::app::{App, OverlayModal, SlashPopupCandidate, ThreadItem, ThreadStore};
+    use crate::engine_port::AgentSessionSummary;
+    use crate::theme::{SettingsModalTab, ThemePickerModal, ThemePreset};
+    use ratatui::backend::{Backend, TestBackend};
+    use ratatui::Terminal;
+    use unicode_width::UnicodeWidthStr;
+
+    let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+
+    // 1. Slash popup row with CJK arg_hint & description must equal exact width 36
+    let cand = SlashPopupCandidate {
+        command: "/日本語".to_string(),
+        arg_hint: "<参数>",
+        description: "中文说明信息很长".to_string(),
+    };
+    let slash_line = super::slash_popup::format_slash_popup_row(&cand, true, 36, &theme);
+    assert_eq!(
+        slash_line.width(),
+        36,
+        "slash popup row width mismatch with CJK: {slash_line:?}"
+    );
+
+    // 2. Session picker row with CJK title & cwd must equal exact width 40
+    let session = AgentSessionSummary {
+        session_id: "sess12345678".to_string(),
+        title: Some("日本語セッションタイトル".to_string()),
+        cwd: Some("/work/项目目录".to_string()),
+        updated_at: Some("2m".to_string()),
+    };
+    let sess_line = super::session_picker::format_session_row(&session, true, 40, &theme, None);
+    assert_eq!(
+        sess_line.width(),
+        40,
+        "session picker row width mismatch with CJK: {sess_line:?}"
+    );
+
+    // 3. Settings modal color input cursor must advance by display width for CJK input
+    let mut app = App::default();
+    let mut picker = ThemePickerModal::new(ThemePreset::TokyoNight, Default::default());
+    picker.active_tab = SettingsModalTab::Colors;
+    picker.color_input = Some("日本".to_string());
+    app.modals.active = Some(OverlayModal::Settings(picker));
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal
+        .draw(|f| {
+            super::settings_modal::render_settings_modal(
+                f,
+                Rect::new(0, 0, 80, 24),
+                app.modals.settings().unwrap(),
+                &app,
+                &theme,
+            );
+        })
+        .unwrap();
+    let pos = terminal
+        .backend_mut()
+        .get_cursor_position()
+        .expect("expected color_input cursor");
+    let buf = terminal.backend().buffer();
+    let row_str: String = (0..80u16).map(|x| buf[(x, pos.y)].symbol()).collect();
+    let x_start = (0..80u16)
+        .find(|&x| buf[(x, pos.y)].symbol() == "日")
+        .unwrap_or_else(|| panic!("color_input rendered: {row_str:?}"));
+    assert_eq!(pos.x, x_start + "日本".width() as u16);
+
+    // 4. Sidebar width computation accounts for CJK display width (2 cols/char)
+    let cjk_app = App {
+        thread_store: ThreadStore {
+            active_thread_id: "t1".to_string(),
+            threads: vec![ThreadItem {
+                id: "t1".to_string(),
+                title: "日本語の非常に長いスレッドタイトル".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let ascii_app = App {
+        thread_store: ThreadStore {
+            active_thread_id: "t1".to_string(),
+            threads: vec![ThreadItem {
+                id: "t1".to_string(),
+                title: "aaaaaaaaaaaaaaaaaa".to_string(), // 18 chars = 18 cols vs 18 CJK chars = 36 cols
+                custom_name: None,
+                anchors: Vec::new(),
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let cjk_w = super::layout::compute_sidebar_width(&cjk_app, 140);
+    let ascii_w = super::layout::compute_sidebar_width(&ascii_app, 140);
+    assert!(
+        cjk_w > ascii_w + 10,
+        "CJK sidebar width ({cjk_w}) should be significantly wider than equal-char ASCII ({ascii_w})"
+    );
+}

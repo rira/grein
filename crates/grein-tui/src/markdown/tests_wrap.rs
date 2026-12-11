@@ -255,3 +255,47 @@ fn test_wrap_bullet_char_wrapped_long_url() {
         ]
     );
 }
+
+#[test]
+fn narrow_table_preserves_borders_and_table_row_meta() {
+    let md = "| A | B | C |\n| - | - | - |\n| 1 | 2 | 3 |";
+    let theme = crate::theme::ThemePalette::default();
+    let tagged = super::render_markdown_tagged_with_width_and_theme(md, 10, &theme);
+    let (lines, meta) = super::wrap_tagged_lines_with_meta(tagged, 10);
+    let rendered = plain(&lines);
+
+    assert!(
+        rendered.iter().any(|l| l.starts_with('┌') && l.ends_with('┐')),
+        "top border corrupted/wrapped in narrow viewport: {rendered:?}"
+    );
+    assert!(
+        rendered.iter().any(|l| l.starts_with('╞') && l.ends_with('╡')),
+        "header separator corrupted/wrapped in narrow viewport: {rendered:?}"
+    );
+    assert!(
+        rendered.iter().any(|l| l.starts_with('└') && l.ends_with('┘')),
+        "bottom border corrupted/wrapped in narrow viewport: {rendered:?}"
+    );
+    let row_meta_count = meta.iter().filter(|m| m.table_row.is_some()).count();
+    assert_eq!(
+        row_meta_count, 2,
+        "expected TableRowMeta preserved on header and body rows even when 4*ncols+1 > max_width: {rendered:?}"
+    );
+}
+
+#[test]
+fn wrap_preserves_zwj_emoji_and_combining_grapheme_clusters() {
+    let lines = super::wrap_styled_lines(vec![Line::raw("👨‍👩‍👧a")], 2);
+    assert_eq!(
+        plain(&lines),
+        vec!["👨‍👩‍👧", "a"],
+        "markdown wrapper must not split ZWJ emoji grapheme cluster"
+    );
+
+    let combining = super::wrap_styled_lines(vec![Line::raw("ae\u{0301}b")], 2);
+    assert_eq!(
+        plain(&combining),
+        vec!["ae\u{0301}", "b"],
+        "markdown wrapper must keep combining accent attached to base char"
+    );
+}

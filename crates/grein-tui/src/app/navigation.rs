@@ -259,6 +259,7 @@ impl App {
         {
             self.composer.composer_completion = None;
         }
+        self.sync_paste_context_generation();
     }
 
     pub fn focused_pane(&self) -> FocusedPane {

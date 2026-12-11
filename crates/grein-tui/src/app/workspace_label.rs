@@ -161,19 +161,19 @@ impl App {
         if !is_terminal && !is_group && depth == 0 {
             let parts = self.display_parts_for_elided(thread_id, fallback_title, true);
             let labels = self.sidebar_agent_row_labels(thread_id, &parts, depth);
-            labels.primary.chars().count()
+            use unicode_width::UnicodeWidthStr;
+            labels.primary.width()
                 + labels
                     .secondary_title
                     .as_deref()
-                    .map_or(0, |s| s.chars().count())
+                    .map_or(0, UnicodeWidthStr::width)
                 + labels
                     .workspace_suffix
                     .as_deref()
-                    .map_or(0, |s| s.chars().count())
+                    .map_or(0, UnicodeWidthStr::width)
         } else {
-            self.display_title_for(thread_id, fallback_title)
-                .chars()
-                .count()
+            use unicode_width::UnicodeWidthStr;
+            self.display_title_for(thread_id, fallback_title).width()
         }
     }
 }

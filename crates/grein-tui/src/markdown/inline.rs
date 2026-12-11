@@ -125,7 +125,18 @@ fn parse_core_inline_with_pulldown(
     out: &mut Vec<Span<'static>>,
     ranges: &mut Vec<InlineCodeRange>,
 ) {
-    let wrapped = format!("x {core}");
+    let prefix_len = core
+        .char_indices()
+        .find(|&(_, ch)| !ch.is_whitespace())
+        .map_or(core.len(), |(idx, _)| idx);
+    let (leading_ws_nl, rest_core) = core.split_at(prefix_len);
+    if !leading_ws_nl.is_empty() {
+        push_merged_span(out, leading_ws_nl, base);
+    }
+    if rest_core.is_empty() {
+        return;
+    }
+    let wrapped = format!("x {rest_core}");
     let mut options = Options::empty();
     options.insert(Options::ENABLE_STRIKETHROUGH);
 
@@ -353,7 +364,10 @@ fn parse_core_inline_with_pulldown(
                 let mut slice = txt.as_ref();
                 if !stripped_sentinel {
                     stripped_sentinel = true;
-                    slice = slice.strip_prefix("x ").unwrap_or(slice);
+                    slice = slice
+                        .strip_prefix("x ")
+                        .or_else(|| (slice == "x").then_some(""))
+                        .unwrap_or(slice);
                 }
                 pending_text.push_str(slice);
             }
@@ -368,7 +382,10 @@ fn parse_core_inline_with_pulldown(
                     let mut slice = raw;
                     if !stripped_sentinel {
                         stripped_sentinel = true;
-                        slice = slice.strip_prefix("x ").unwrap_or(slice);
+                        slice = slice
+                            .strip_prefix("x ")
+                            .or_else(|| (slice == "x").then_some(""))
+                            .unwrap_or(slice);
                     }
                     pending_text.push_str(slice);
                 }

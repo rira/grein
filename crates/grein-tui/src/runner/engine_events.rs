@@ -361,6 +361,8 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             if app.is_terminal_thread(&new_id) {
                 app.set_focus(FocusedPane::Terminal);
                 app.maybe_request_pty_snapshot(&new_id);
+            } else if app.is_group_thread(&new_id) {
+                app.set_focus(FocusedPane::Tree);
             } else {
                 app.set_focus(FocusedPane::Composer);
             }
@@ -504,15 +506,41 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             next_active_thread_id,
         } => {
             app.thread_store.remove_thread(&thread_id);
+            app.render_cache.remove_thread(&thread_id);
             app.split.remove_thread(&thread_id);
             app.clear_unread_badge(&thread_id);
             app.dopamine.turn_metrics.clear_thread(&thread_id);
             app.modals.clear_for_deleted_thread(&thread_id);
+            if app
+                .interaction
+                .rename_prompt
+                .as_ref()
+                .is_some_and(|r| r.thread_id == thread_id)
+            {
+                app.interaction.rename_prompt = None;
+            }
+            if app
+                .interaction
+                .pane_selection
+                .as_ref()
+                .is_some_and(|s| s.thread_id.as_deref() == Some(thread_id.as_str()))
+            {
+                app.clear_pane_selection();
+            }
+            if app
+                .interaction
+                .frozen_pty_snapshot
+                .as_ref()
+                .is_some_and(|(id, _)| id == &thread_id)
+            {
+                app.interaction.frozen_pty_snapshot = None;
+            }
             app.clear_status_notice();
 
             if app.thread_store.active_thread_id == thread_id
                 || !app.thread_store.threads.iter().any(|t| t.id == app.thread_store.active_thread_id)
             {
+                app.interaction.transcript_search.clear();
                 let target = if !next_active_thread_id.is_empty()
                     && app.thread_store.threads.iter().any(|t| t.id == next_active_thread_id)
                 {
@@ -561,6 +589,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.sync_composer_completion();
             let active = app.thread_store.active_thread_id.clone();
             app.maybe_request_pty_snapshot(&active);
+            app.bump_paste_context_generation();
         }
         TuiEngineEvent::AgentMetaUpdated {
             thread_id,

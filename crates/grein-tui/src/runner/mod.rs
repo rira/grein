@@ -39,11 +39,10 @@ use crate::engine_port::{
 use crate::terminal::{
     TerminalAdapter, TerminalEnv, TerminalSessionHost, TerminalSessionOptions,
 };
+use crate::terminal_decoder::ReadNextOutcome;
 
 use dispatch::RunnerLocalEvent;
-use dispatch_loop::{
-    drain_pending_actions, handle_streamed_engine_event, RunnerDispatchPorts, RunnerDispatchState,
-};
+use dispatch_loop::{drain_pending_actions, RunnerDispatchPorts, RunnerDispatchState};
 use local_events::{apply_runner_error, process_runner_local_event, process_streamed_engine_event};
 
 pub type MouseCaptureCallback = Arc<dyn Fn(bool) -> io::Result<()> + Send + Sync>;
@@ -171,29 +170,43 @@ pub fn handle_key_event(app: &mut App, key: KeyEvent) -> Result<Option<TreeActio
     Ok(None)
 }
 
-fn spawn_key_reader(
+fn spawn_key_reader_with<R, F>(
     stop: Arc<AtomicBool>,
     tx: mpsc::UnboundedSender<Event>,
-    initial_bytes: Vec<u8>,
-) -> std::thread::JoinHandle<()> {
+    mut open_reader: F,
+) -> std::thread::JoinHandle<io::Result<()>>
+where
+    F: FnMut() -> io::Result<R> + Send + 'static,
+    R: FnMut(Duration) -> io::Result<ReadNextOutcome>,
+{
     std::thread::spawn(move || {
-        let Ok(mut reader) = crate::terminal_decoder::UnixRawInputReader::new() else {
-            return;
-        };
-        if !initial_bytes.is_empty() {
-            reader.push_initial_bytes(&initial_bytes);
-        }
+        let mut read_fn = open_reader()?;
         while !stop.load(Ordering::Relaxed) {
-            match reader.read_next(Duration::from_millis(25)) {
-                Ok(Some(decoded)) => {
+            match read_fn(Duration::from_millis(25))? {
+                ReadNextOutcome::Event(decoded) => {
                     if tx.send(decoded.event).is_err() {
                         break;
                     }
                 }
-                Ok(None) => {}
-                Err(_) => break,
+                ReadNextOutcome::Timeout => {}
+                ReadNextOutcome::Eof => break,
             }
         }
+        Ok(())
+    })
+}
+
+fn spawn_key_reader(
+    stop: Arc<AtomicBool>,
+    tx: mpsc::UnboundedSender<Event>,
+    initial_bytes: Vec<u8>,
+) -> std::thread::JoinHandle<io::Result<()>> {
+    spawn_key_reader_with(stop, tx, move || {
+        let mut reader = crate::terminal_decoder::UnixRawInputReader::new()?;
+        if !initial_bytes.is_empty() {
+            reader.push_initial_bytes(&initial_bytes);
+        }
+        Ok(move |timeout| reader.read_next_outcome(timeout))
     })
 }
 
@@ -236,11 +249,36 @@ pub async fn run_with_engine_with_initial_bytes_and_mouse_exit<B: Backend>(
     let stop = Arc::new(AtomicBool::new(false));
     let (key_tx, key_rx) = mpsc::unbounded_channel::<Event>();
     let reader = spawn_key_reader(Arc::clone(&stop), key_tx, initial_bytes);
+    run_with_reader_handle(
+        terminal,
+        app,
+        engine,
+        key_rx,
+        mouse_capture,
+        stop,
+        reader,
+    )
+    .await
+}
+
+async fn run_with_reader_handle<B: Backend>(
+    terminal: &mut Terminal<B>,
+    app: App,
+    engine: Arc<dyn TuiEnginePort>,
+    key_rx: mpsc::UnboundedReceiver<Event>,
+    mouse_capture: Option<MouseCaptureCallback>,
+    stop: Arc<AtomicBool>,
+    reader: std::thread::JoinHandle<io::Result<()>>,
+) -> io::Result<TuiExitReason> {
     let result =
         run_with_engine_events_with_mouse_exit(terminal, app, engine, key_rx, mouse_capture).await;
     stop.store(true, Ordering::Relaxed);
-    let _ = reader.join();
-    result
+    let reader_res = reader.join();
+    match (result, reader_res) {
+        (Err(err), _) => Err(err),
+        (Ok(_), Ok(Err(reader_err))) => Err(reader_err),
+        (Ok(reason), _) => Ok(reason),
+    }
 }
 
 pub async fn run_with_engine_events_and_services<B: Backend>(
@@ -455,11 +493,7 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
     });
     let mut dispatch_state = RunnerDispatchState::default();
     while let Ok(event) = engine_events.try_recv() {
-        handle_streamed_engine_event(
-            &mut app,
-            event,
-            &mut dispatch_state.pending_local_merges,
-        );
+        process_streamed_engine_event(&mut app, event, &mut dispatch_state);
     }
     let initial_cwd = app.effective_thread_cwd(&app.thread_store.active_thread_id);
     app.composer.last_autocomplete_cwd = initial_cwd.clone();
@@ -527,7 +561,7 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
                 }
             }
             _ = async {
-                if let Some(deadline) = dispatch_state.paste_deadline {
+                if let Some((_, deadline)) = dispatch_state.paste_deadline {
                     tokio::time::sleep_until(deadline).await;
                 }
             }, if paste_gated => {
@@ -590,7 +624,13 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
 
     drop(dispatch_ports);
     drop(pty_write_tx);
-    let _ = pty_writer_handle.await;
+    let mut pty_writer_handle = pty_writer_handle;
+    if tokio::time::timeout(Duration::from_millis(250), &mut pty_writer_handle)
+        .await
+        .is_err()
+    {
+        pty_writer_handle.abort();
+    }
 
     dispatch_state.clipboard_tasks.retain(|h| !h.is_finished());
     if !dispatch_state.clipboard_tasks.is_empty() {
@@ -603,5 +643,151 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
     }
 
     Ok(app.exit_reason)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine_port::{HydratedSession, HydratedThread, ThreadMeta};
+    use ratatui::backend::TestBackend;
+    use std::sync::atomic::AtomicUsize;
+
+    struct DummyRunnerEngine {
+        block_pty_write: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl TuiEnginePort for DummyRunnerEngine {
+        async fn hydrate_session(&self) -> io::Result<HydratedSession> {
+            Ok(HydratedSession {
+                active_thread_id: "t1".to_string(),
+                threads: vec![HydratedThread {
+                    id: "t1".to_string(),
+                    title: "Main".to_string(),
+                    ..HydratedThread::default()
+                }],
+            })
+        }
+        async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> io::Result<()> {
+            Ok(())
+        }
+        async fn fork_thread(&self, _thread_id: &str, _anchor_id: &str) -> io::Result<String> {
+            Ok("f1".to_string())
+        }
+        async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> io::Result<()> {
+            Ok(())
+        }
+        async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> io::Result<()> {
+            Ok(())
+        }
+        async fn subscribe_events(&self) -> io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            Ok(rx)
+        }
+        async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, String> {
+            Ok(Vec::new())
+        }
+        async fn pty_write(&self, _thread_id: &str, _bytes: Vec<u8>) -> io::Result<()> {
+            if self.block_pty_write {
+                std::future::pending::<()>().await;
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn runner_propagates_key_reader_errors_and_exits_cleanly_on_eof() {
+        // 1. Open error propagates as Err instead of silent Ok(Quit)
+        let stop = Arc::new(AtomicBool::new(false));
+        let (key_tx, key_rx) = mpsc::unbounded_channel();
+        let err_reader = spawn_key_reader_with(Arc::clone(&stop), key_tx, || {
+            Err::<fn(Duration) -> io::Result<ReadNextOutcome>, _>(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "stdin open failed",
+            ))
+        });
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let engine: Arc<dyn TuiEnginePort> = Arc::new(DummyRunnerEngine {
+            block_pty_write: false,
+        });
+        let res = run_with_reader_handle(
+            &mut term,
+            App::new(),
+            Arc::clone(&engine),
+            key_rx,
+            None,
+            stop,
+            err_reader,
+        )
+        .await;
+        assert!(res.is_err(), "expected reader error to propagate, got {res:?}");
+        assert_eq!(res.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+
+        // 2. Read error during loop propagates as Err
+        let stop2 = Arc::new(AtomicBool::new(false));
+        let (key_tx2, key_rx2) = mpsc::unbounded_channel();
+        let err_reader2 = spawn_key_reader_with(Arc::clone(&stop2), key_tx2, || {
+            Ok(|_| Err(io::Error::other("read EIO")))
+        });
+        let res2 = run_with_reader_handle(
+            &mut term,
+            App::new(),
+            Arc::clone(&engine),
+            key_rx2,
+            None,
+            stop2,
+            err_reader2,
+        )
+        .await;
+        assert!(res2.is_err());
+
+        // 3. ReadNextOutcome::Eof stops after 1 call without spinning and exits cleanly
+        let stop3 = Arc::new(AtomicBool::new(false));
+        let (key_tx3, key_rx3) = mpsc::unbounded_channel();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = Arc::clone(&calls);
+        let eof_reader = spawn_key_reader_with(Arc::clone(&stop3), key_tx3, move || {
+            let calls_inner = Arc::clone(&calls_ref);
+            Ok(move |_| {
+                calls_inner.fetch_add(1, Ordering::SeqCst);
+                Ok(ReadNextOutcome::Eof)
+            })
+        });
+        let res3 = run_with_reader_handle(
+            &mut term,
+            App::new(),
+            engine,
+            key_rx3,
+            None,
+            stop3,
+            eof_reader,
+        )
+        .await;
+        assert_eq!(res3.unwrap(), TuiExitReason::Quit);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn runner_shutdown_bounds_hung_pty_writer_handle_with_timeout() {
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let engine: Arc<dyn TuiEnginePort> = Arc::new(DummyRunnerEngine {
+            block_pty_write: true,
+        });
+        let (key_tx, key_rx) = mpsc::unbounded_channel();
+        let mut app = App::new();
+        app.pending_actions.push_back(AppAction::PtyWrite {
+            thread_id: "t1".to_string(),
+            bytes: b"ls\n".to_vec(),
+        });
+        drop(key_tx);
+        let started = std::time::Instant::now();
+        let res = run_with_engine_events_exit(&mut term, app, engine, key_rx).await;
+        assert_eq!(res.unwrap(), TuiExitReason::Quit);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "shutdown must not hang forever on blocked pty_write: {:?}",
+            started.elapsed()
+        );
+    }
 }
 

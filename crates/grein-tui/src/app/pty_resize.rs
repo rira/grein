@@ -117,7 +117,7 @@ pub(crate) fn queue_split_terminal_resizes(app: &mut App) {
 impl App {
     pub(crate) fn apply_frame_layout(&mut self, output: crate::render::FrameLayoutOutput) {
         self.transcript_viewport_mut(&output.thread_id)
-            .set_max_scroll(output.max_scroll as usize);
+            .set_max_scroll(output.max_scroll);
         self.thread_store.tree.scroll_offset = output.tree_scroll;
         self.worktree_panel.worktree_scroll_offset = output.worktree_scroll;
         self.worktree_panel.worktree_diff_scroll = output.worktree_diff_scroll;
@@ -134,8 +134,7 @@ impl App {
         if let Some(split_panes) = output.split_rendered_panes {
             self.split.rendered_panes = split_panes;
             for (tid, max_s) in output.split_agent_max_scrolls {
-                self.transcript_viewport_mut(&tid)
-                    .set_max_scroll(max_s as usize);
+                self.transcript_viewport_mut(&tid).set_max_scroll(max_s);
             }
             sync_rendered_split_pty_sizes(self, &output.split_terminal_sizes);
             if let Some((rows, cols)) = output.terminal_inner_size {

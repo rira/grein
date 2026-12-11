@@ -24,6 +24,7 @@ pub struct WrappableLine {
     pub(crate) soft_wrapped: bool,
     pub(crate) joined_by_space: bool,
     pub(crate) hanging_indent_cols: usize,
+    pub(crate) no_wrap: bool,
 }
 
 impl WrappableLine {
@@ -36,6 +37,7 @@ impl WrappableLine {
             soft_wrapped: false,
             joined_by_space: false,
             hanging_indent_cols: 0,
+            no_wrap: false,
         }
     }
 }
@@ -91,7 +93,7 @@ fn detect_list_hanging_indent(line: &Line<'_>) -> Option<usize> {
                     return None;
                 }
             }
-            if chars.next() == Some('.') && chars.next() == Some(' ') {
+            if matches!(chars.next(), Some('.' | ')')) && chars.next() == Some(' ') {
                 Some(cols + 2)
             } else {
                 None
@@ -118,8 +120,55 @@ pub(crate) fn char_display_width(ch: char) -> usize {
     ch.width().unwrap_or(0)
 }
 
-pub(super) fn str_display_width(s: &str) -> usize {
+pub(crate) fn str_display_width(s: &str) -> usize {
     s.width()
+}
+
+fn is_regional_indicator(ch: char) -> bool {
+    ('\u{1f1e6}'..='\u{1f1ff}').contains(&ch)
+}
+
+fn is_grapheme_extend_char(ch: char) -> bool {
+    !ch.is_control()
+        && (ch.width() == Some(0)
+            || ('\u{fe00}'..='\u{fe0f}').contains(&ch)
+            || ('\u{e0100}'..='\u{e01ef}').contains(&ch)
+            || ('\u{1f3fb}'..='\u{1f3ff}').contains(&ch)
+            || ('\u{e0020}'..='\u{e007f}').contains(&ch))
+}
+
+pub(crate) fn next_grapheme_len(s: &str) -> usize {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return 0;
+    };
+    let mut len = first.len_utf8();
+    if first == '\r' && s[len..].starts_with('\n') {
+        return len + 1;
+    }
+    if is_regional_indicator(first) {
+        if let Some(next) = chars.next() {
+            if is_regional_indicator(next) {
+                len += next.len_utf8();
+            }
+        }
+        return len;
+    }
+    while let Some(ch) = s[len..].chars().next() {
+        if ch == '\u{200d}' {
+            len += ch.len_utf8();
+            if let Some(joined) = s[len..].chars().next() {
+                if !joined.is_control() {
+                    len += joined.len_utf8();
+                }
+            }
+        } else if is_grapheme_extend_char(ch) {
+            len += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    len
 }
 
 pub(super) fn spans_display_width(spans: &[Span<'_>]) -> usize {
@@ -137,16 +186,6 @@ pub(super) fn push_merged_span(target: &mut Vec<Span<'static>>, text: &str, styl
         }
     }
     target.push(Span::styled(text.to_string(), style));
-}
-
-pub(super) fn push_merged_char(target: &mut Vec<Span<'static>>, ch: char, style: Style) {
-    if let Some(last) = target.last_mut() {
-        if last.style == style {
-            last.content.to_mut().push(ch);
-            return;
-        }
-    }
-    target.push(Span::styled(ch.to_string(), style));
 }
 
 fn push_chunk(target: &mut Vec<SpanChunk>, text: &str, style: Style, code_id: Option<u32>) {
@@ -356,10 +395,13 @@ fn push_spans_char_wrapped(
     hanging_indent_cols: usize,
 ) {
     for chunk in chunks {
-        for ch in chunk.span.content.chars() {
-            let cw = char_display_width(ch);
+        let mut rest = chunk.span.content.as_ref();
+        while !rest.is_empty() {
+            let g_len = next_grapheme_len(rest);
+            let grapheme = &rest[..g_len];
+            let gw = str_display_width(grapheme);
             let row_base_w = if out.is_empty() { 0 } else { hanging_indent_cols };
-            if *cur_w > row_base_w && *cur_w + cw > max_width {
+            if *cur_w > row_base_w && *cur_w + gw > max_width {
                 push_wrapped_line(
                     out,
                     tracker.as_deref_mut(),
@@ -368,13 +410,14 @@ fn push_spans_char_wrapped(
                 );
                 begin_continuation_row(cur_line, cur_w, hanging_indent_cols);
             }
-            if cw > 0 {
+            if gw > 0 {
                 if let (Some(t), Some(id)) = (tracker.as_deref_mut(), chunk.code_id) {
-                    push_or_extend_inline_code_range(&mut t.cur_ranges, id, *cur_w, *cur_w + cw - 1);
+                    push_or_extend_inline_code_range(&mut t.cur_ranges, id, *cur_w, *cur_w + gw - 1);
                 }
             }
-            push_merged_char(cur_line, ch, chunk.span.style);
-            *cur_w += cw;
+            push_merged_span(cur_line, grapheme, chunk.span.style);
+            *cur_w += gw;
+            rest = &rest[g_len..];
         }
     }
 }
@@ -494,6 +537,18 @@ pub fn wrap_tagged_lines_with_meta(
     let mut prev_list_item_rows: Option<usize> = None;
 
     for item in lines {
+        if item.no_wrap || item.table_row.is_some() {
+            prev_list_item_rows = None;
+            wrapped_lines.push(item.line);
+            wrapped_meta.push(LineMeta {
+                soft_wrapped: item.soft_wrapped,
+                joined_by_space: item.joined_by_space,
+                hanging_indent_cols: item.hanging_indent_cols,
+                table_row: item.table_row.map(Box::new),
+                inline_code_ranges: item.inline_code_ranges,
+            });
+            continue;
+        }
         let is_list_item = item.is_list_item && detect_list_hanging_indent(&item.line).is_some();
         let (fragments, mut meta) = wrap_styled_line_with_meta_opt(
             item.line,

@@ -21,8 +21,11 @@ pub(super) struct RunnerDispatchPorts {
 #[derive(Default)]
 pub(super) struct RunnerDispatchState {
     pub(super) pending_local_merges: HashMap<String, usize>,
+    pub(super) fallback_applied_merges: HashMap<String, usize>,
     pub(super) clipboard_tasks: Vec<tokio::task::JoinHandle<()>>,
-    pub(super) paste_deadline: Option<tokio::time::Instant>,
+    pub(super) native_copy_tail: Option<tokio::sync::oneshot::Receiver<()>>,
+    pub(super) paste_token_seq: u64,
+    pub(super) paste_deadline: Option<(u64, tokio::time::Instant)>,
     pub(super) requested_agent_options: HashSet<String>,
 }
 
@@ -50,6 +53,9 @@ pub(super) fn drain_pending_actions(
             osc52_copied,
         } = action
         {
+            let prev_done = state.native_copy_tail.take();
+            let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+            state.native_copy_tail = Some(done_rx);
             state
                 .clipboard_tasks
                 .push(super::dispatch_clipboard::spawn_copy_to_clipboard(
@@ -58,6 +64,8 @@ pub(super) fn drain_pending_actions(
                     text,
                     osc52_copied,
                     ports.local_ev_tx.clone(),
+                    prev_done,
+                    done_tx,
                 ));
             continue;
         }
@@ -66,16 +74,23 @@ pub(super) fn drain_pending_actions(
             primary,
         } = action
         {
+            state.paste_token_seq = state.paste_token_seq.wrapping_add(1);
+            let paste_token = state.paste_token_seq;
+            let target = app.take_pending_paste_target();
             state
                 .clipboard_tasks
                 .push(super::dispatch_clipboard::spawn_paste_clipboard(
                     Arc::clone(&app.services.clipboard),
                     prefer_image,
                     primary,
+                    paste_token,
+                    target,
                     ports.local_ev_tx.clone(),
                 ));
-            state.paste_deadline =
-                Some(tokio::time::Instant::now() + std::time::Duration::from_millis(50));
+            state.paste_deadline = Some((
+                paste_token,
+                tokio::time::Instant::now() + std::time::Duration::from_millis(50),
+            ));
             continue;
         }
         if let AppAction::ForkBranch {
@@ -150,8 +165,15 @@ pub(super) fn handle_streamed_engine_event(
     app: &mut App,
     event: TuiEngineEvent,
     pending_local_merges: &mut HashMap<String, usize>,
+    fallback_applied_merges: &mut HashMap<String, usize>,
 ) {
     if let TuiEngineEvent::ThreadMerged { ref thread_id, .. } = event {
+        if let Some(fb) = fallback_applied_merges.get_mut(thread_id) {
+            if *fb > 0 {
+                *fb -= 1;
+                return;
+            }
+        }
         if let Some(cnt) = pending_local_merges.get_mut(thread_id) {
             if *cnt > 0 {
                 *cnt -= 1;

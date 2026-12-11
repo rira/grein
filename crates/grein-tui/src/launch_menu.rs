@@ -12,7 +12,7 @@ use crate::engine_port::ProfileSummary;
 use crate::render::{badge_tone_color, rounded_block};
 use crate::terminal::providers::default_adapter;
 use crate::terminal::{TerminalEnv, TerminalSessionHost, TerminalSessionOptions};
-use crate::terminal_decoder::UnixRawInputReader;
+use crate::terminal_decoder::{ReadNextOutcome, UnixRawInputReader};
 use crate::theme::ThemePalette;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -641,8 +641,10 @@ pub fn run_launch_menu_with_tty_check(
 
     let outcome = loop {
         terminal.draw(|f| render_launch_menu(f, f.area(), &state, &theme))?;
-        let Some(decoded) = reader.read_next(Duration::from_millis(100))? else {
-            continue;
+        let decoded = match reader.read_next_outcome(Duration::from_millis(100))? {
+            ReadNextOutcome::Event(ev) => ev,
+            ReadNextOutcome::Timeout => continue,
+            ReadNextOutcome::Eof => break None,
         };
         match decoded.event {
             Event::Key(key) => match state.handle_key(key) {

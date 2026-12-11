@@ -1,6 +1,7 @@
 use crate::markdown::{
     char_display_width, find_closing_backtick_run, find_closing_single_star,
-    find_closing_star_run, find_closing_tilde_run, parse_opening_fence,
+    find_closing_star_run, find_closing_tilde_run, next_grapheme_len, parse_opening_fence,
+    str_display_width,
 };
 use crate::search::clamp_char_boundary;
 use crate::syntax::{highlight_code_line_with_comment_color, Lang};
@@ -284,6 +285,19 @@ fn push_styled_char(spans: &mut Vec<Span<'static>>, ch: char, style: Style) {
     spans.push(Span::styled(ch.to_string(), style));
 }
 
+fn push_styled_str(spans: &mut Vec<Span<'static>>, text: &str, style: Style) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = spans.last_mut() {
+        if last.style == style {
+            last.content.to_mut().push_str(text);
+            return;
+        }
+    }
+    spans.push(Span::styled(text.to_string(), style));
+}
+
 fn take_styled_line(spans: &mut Vec<Span<'static>>) -> Line<'static> {
     if spans.is_empty() {
         Line::raw("")
@@ -357,16 +371,15 @@ pub(crate) fn layout_composer_visual_rows_styled(
                 idx += ch.len_utf8();
             } else {
                 let word_start = idx;
-                let mut word_w = 0usize;
                 while idx < bytes.len() {
                     let wch = logical_line[idx..].chars().next().unwrap();
                     if wch.is_whitespace() {
                         break;
                     }
-                    word_w += char_display_width(wch);
                     idx += wch.len_utf8();
                 }
                 let word = &logical_line[word_start..idx];
+                let word_w = str_display_width(word);
                 if max_width.is_some_and(|w| cur_w > 0 && cur_w + word_w > w && word_w <= w) {
                     out_lines.push(take_styled_line(&mut cur_spans));
                     out_rows.push(ComposerVisualRow {
@@ -374,10 +387,13 @@ pub(crate) fn layout_composer_visual_rows_styled(
                     });
                     cur_w = 0;
                 }
-                for (rel_idx, wch) in word.char_indices() {
+                let mut rel_idx = 0usize;
+                while rel_idx < word.len() {
+                    let g_len = next_grapheme_len(&word[rel_idx..]);
+                    let grapheme = &word[rel_idx..rel_idx + g_len];
                     let byte_idx = line_start + word_start + rel_idx;
-                    let cw = char_display_width(wch);
-                    if max_width.is_some_and(|w| cur_w > 0 && cur_w + cw > w) {
+                    let gw = str_display_width(grapheme);
+                    if max_width.is_some_and(|w| cur_w > 0 && cur_w + gw > w) {
                         out_lines.push(take_styled_line(&mut cur_spans));
                         out_rows.push(ComposerVisualRow {
                             stops: std::mem::take(&mut cur_stops),
@@ -385,7 +401,7 @@ pub(crate) fn layout_composer_visual_rows_styled(
                         cur_w = 0;
                     }
                     cur_stops.push((byte_idx, cur_w));
-                    if byte_idx == cursor_byte && !cursor_set {
+                    if cursor_byte >= byte_idx && cursor_byte < byte_idx + g_len && !cursor_set {
                         cursor_col = cur_w;
                         cursor_row = out_rows.len();
                         cursor_set = true;
@@ -393,8 +409,9 @@ pub(crate) fn layout_composer_visual_rows_styled(
                     let style = byte_styles
                         .as_ref()
                         .map_or_else(Style::default, |s| s[byte_idx]);
-                    push_styled_char(&mut cur_spans, wch, style);
-                    cur_w += cw;
+                    push_styled_str(&mut cur_spans, grapheme, style);
+                    cur_w += gw;
+                    rel_idx += g_len;
                 }
             }
         }
@@ -630,7 +647,7 @@ pub(super) fn render_composer_pane(
         } else {
             format!(" {counter} ")
         };
-        if composer_inner_width as usize >= hint.len() {
+        if composer_inner_width as usize >= str_display_width(&hint) {
             composer_block = composer_block.title_top(
                 Line::from(Span::styled(hint, Style::default().fg(theme.muted))).right_aligned(),
             );

@@ -415,7 +415,9 @@ fn thread_deleted_event_cleans_up_pinned_stage_and_open_pin_modal() {
     assert_eq!(app.split.pinned, vec!["s1".to_string()]);
     assert_eq!(app.split.layout, SplitLayout::TwoEqual);
 
-    // Delete active stage thread a1 -> transitions cleanly to a4 on stage
+    // Focus active stage thread a1, then delete a1 -> transitions cleanly to a4 on stage
+    app.request_activate_thread("a1", false);
+    assert_eq!(app.active_thread_id(), "a1");
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ThreadDeleted {
@@ -583,4 +585,40 @@ fn unpin_collapse_from_two_plus_one_preserves_stage_half() {
     assert_eq!(st_r.layout, SplitLayout::TwoEqual);
     assert_eq!(st_r.stage_slot, 1);
     assert_eq!(slot_threads(&st_r), vec![Some("p2"), Some("s0")]);
+}
+
+#[test]
+fn pin_unpin_and_unpin_all_sync_active_thread_and_focused_pane() {
+    let mut app = build_split_test_app();
+    // Start in WRITE Composer on agent a1
+    app.request_activate_thread("a1", true);
+    assert_eq!(app.active_thread_id(), "a1");
+    assert_eq!(app.focused_pane(), FocusedPane::Composer);
+
+    // Pin shell s1 via command palette (opens PinSlotPicker, Enter picks option 0 focusing s1)
+    app.execute_sidebar_command(":pin s1");
+    assert_eq!(app.top_modal(), Some(ActiveModal::PinSlotPicker));
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
+    assert_eq!(app.split.focused_thread_id(), Some("s1"));
+    assert_eq!(app.active_thread_id(), "s1");
+    assert_eq!(app.focused_pane(), FocusedPane::Terminal);
+
+    // Unpin currently focused shell s1 -> collapses to stage a1, syncing active thread & Composer
+    app.execute_sidebar_command(":unpin s1");
+    assert!(!app.split.is_split());
+    assert_eq!(app.split.focused_thread_id(), Some("a1"));
+    assert_eq!(app.active_thread_id(), "a1");
+    assert_eq!(app.focused_pane(), FocusedPane::Composer);
+
+    // Pin s1 again (now focused on s1 in Terminal), then :unpin-all -> returns focus to stage a1 Composer
+    app.execute_sidebar_command(":pin s1");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
+    assert_eq!(app.active_thread_id(), "s1");
+    assert_eq!(app.focused_pane(), FocusedPane::Terminal);
+
+    app.execute_sidebar_command(":unpin-all");
+    assert!(!app.split.is_split());
+    assert_eq!(app.split.focused_thread_id(), Some("a1"));
+    assert_eq!(app.active_thread_id(), "a1");
+    assert_eq!(app.focused_pane(), FocusedPane::Composer);
 }

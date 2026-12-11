@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 
 use crate::clipboard::is_image_validation_error;
 
-use super::types::{App, AppAction, FocusedPane};
+use super::types::{
+    App, AppAction, FocusedPane, OverlayModal, PasteModalTag, PasteTarget, SidebarView,
+};
 
 pub(super) fn attachment_size_kb(att: &grein_core::ImageAttachment) -> usize {
     let raw = att
@@ -199,13 +201,91 @@ impl App {
         }
     }
 
+    pub(crate) fn current_paste_modal_tag(&self) -> PasteModalTag {
+        match self.modals.active.as_ref() {
+            Some(OverlayModal::Settings(s)) if s.color_input.is_some() => {
+                PasteModalTag::SettingsColorInput
+            }
+            Some(OverlayModal::Palette(_)) => PasteModalTag::Palette,
+            Some(OverlayModal::SessionPicker(_)) => PasteModalTag::SessionPicker,
+            Some(OverlayModal::QuickSwitcher(_)) => PasteModalTag::QuickSwitcher,
+            Some(OverlayModal::Help(_)) => PasteModalTag::HelpFilter,
+            Some(OverlayModal::ConfigPicker(_)) => PasteModalTag::ConfigPicker,
+            Some(OverlayModal::AgentPicker(_)) => PasteModalTag::AgentPicker,
+            _ if self.interaction.rename_prompt.is_some() => PasteModalTag::RenamePrompt,
+            _ if self.worktree_panel.sidebar_view == SidebarView::Worktrees
+                && self.worktree_panel.worktree_filter_active =>
+            {
+                PasteModalTag::WorktreeFilter
+            }
+            _ if self.interaction.transcript_search.editing => PasteModalTag::TranscriptSearch,
+            _ => PasteModalTag::None,
+        }
+    }
+
+    pub(crate) fn sync_paste_context_generation(&mut self) {
+        let current = (
+            self.thread_store.active_thread_id.clone(),
+            self.interaction.focused_pane,
+            self.current_paste_modal_tag(),
+        );
+        if self.interaction.last_observed_paste_context.as_ref() != Some(&current) {
+            self.interaction.last_observed_paste_context = Some(current);
+            self.interaction.paste_context_generation =
+                self.interaction.paste_context_generation.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn bump_paste_context_generation(&mut self) {
+        let current = (
+            self.thread_store.active_thread_id.clone(),
+            self.interaction.focused_pane,
+            self.current_paste_modal_tag(),
+        );
+        self.interaction.last_observed_paste_context = Some(current);
+        self.interaction.paste_context_generation =
+            self.interaction.paste_context_generation.wrapping_add(1);
+    }
+
+    pub(crate) fn capture_paste_target(&mut self) -> PasteTarget {
+        self.sync_paste_context_generation();
+        PasteTarget {
+            target_thread_id: self.thread_store.active_thread_id.clone(),
+            target_pane: self.interaction.focused_pane,
+            modal_tag: self.current_paste_modal_tag(),
+            generation: self.interaction.paste_context_generation,
+        }
+    }
+
+    pub(crate) fn queue_async_clipboard_paste(&mut self, prefer_image: bool, primary: bool) {
+        let target = self.capture_paste_target();
+        self.interaction.pending_paste_targets.push_back(target);
+        self.pending_actions.push_back(AppAction::PasteClipboard {
+            prefer_image,
+            primary,
+        });
+    }
+
+    pub(crate) fn take_pending_paste_target(&mut self) -> PasteTarget {
+        if let Some(target) = self.interaction.pending_paste_targets.pop_front() {
+            target
+        } else {
+            self.capture_paste_target()
+        }
+    }
+
+    pub(crate) fn matches_paste_target(&mut self, target: &PasteTarget) -> bool {
+        self.sync_paste_context_generation();
+        target.target_thread_id == self.thread_store.active_thread_id
+            && target.target_pane == self.interaction.focused_pane
+            && target.modal_tag == self.current_paste_modal_tag()
+            && target.generation == self.interaction.paste_context_generation
+    }
+
     pub(super) fn paste_from_clipboard(&mut self) -> bool {
         if self.ui_prefs.async_clipboard {
             let prefer_image = self.can_attach_image_in_composer();
-            self.pending_actions.push_back(AppAction::PasteClipboard {
-                prefer_image,
-                primary: false,
-            });
+            self.queue_async_clipboard_paste(prefer_image, false);
             return true;
         }
         if self.can_attach_image_in_composer() {
@@ -242,10 +322,7 @@ impl App {
 
     pub(super) fn paste_primary_or_clipboard(&mut self) -> bool {
         if self.ui_prefs.async_clipboard {
-            self.pending_actions.push_back(AppAction::PasteClipboard {
-                prefer_image: false,
-                primary: true,
-            });
+            self.queue_async_clipboard_paste(false, true);
             return true;
         }
         match self.read_primary_or_clipboard() {
@@ -256,6 +333,21 @@ impl App {
                 false
             }
         }
+    }
+
+    pub fn apply_clipboard_pasted_for_target(
+        &mut self,
+        target: &PasteTarget,
+        prefer_image: bool,
+        primary: bool,
+        image: Option<grein_core::ImageAttachment>,
+        text: Option<String>,
+        err: Option<String>,
+    ) -> bool {
+        if !self.matches_paste_target(target) {
+            return false;
+        }
+        self.apply_clipboard_pasted(prefer_image, primary, image, text, err)
     }
 
     pub fn apply_clipboard_pasted(

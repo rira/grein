@@ -98,6 +98,8 @@ pub(super) enum RunnerLocalEvent {
         meta: Vec<ThreadMeta>,
     },
     ClipboardPasted {
+        token: u64,
+        target: Option<crate::app::PasteTarget>,
         prefer_image: bool,
         primary: bool,
         image: Option<grein_core::ImageAttachment>,

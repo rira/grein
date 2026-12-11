@@ -55,7 +55,7 @@ use crate::split::SplitPaneHit;
 use crate::theme::ThemePalette;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
@@ -92,11 +92,11 @@ fn resolve_runtime_truecolor() -> bool {
 
 pub struct FrameLayoutOutput {
     pub thread_id: String,
-    pub max_scroll: u16,
+    pub max_scroll: usize,
     pub tree_scroll: u16,
     pub worktree_scroll: usize,
-    pub worktree_diff_scroll: u16,
-    pub worktree_diff_max_scroll: u16,
+    pub worktree_diff_scroll: usize,
+    pub worktree_diff_max_scroll: usize,
     pub transcript_inner_height: u16,
     pub composer_scroll_y: u16,
     pub composer_inner_width: u16,
@@ -115,7 +115,7 @@ pub struct FrameLayoutOutput {
     pub settings_modal_hit_map: Option<SettingsModalHitMap>,
     pub split_rendered_panes: Option<Vec<SplitPaneHit>>,
     pub split_terminal_sizes: Vec<(String, u16, u16)>,
-    pub split_agent_max_scrolls: Vec<(String, u16)>,
+    pub split_agent_max_scrolls: Vec<(String, usize)>,
     pub cursor_pos: Option<Position>,
 }
 
@@ -207,40 +207,20 @@ fn render_status_and_cursor(
     status_bar_area: Rect,
     state: &AppState,
     subagent_count: usize,
-    tree_focused: bool,
     tree_result: &TreeRenderResult,
     effective_search: &TranscriptSearchState,
     theme: &ThemePalette,
 ) -> Option<Position> {
-    render_status_bar_with_theme(
+    if let Some(search_pos) = render_status_bar_with_theme(
         f,
         status_bar_area,
         state,
         subagent_count,
         effective_search,
         theme,
-    );
-
-    if effective_search.editing
-        && !state.has_active_modal()
-        && status_bar_area.width > 1
-        && status_bar_area.height > 0
-    {
-        let query_w = Span::raw(&effective_search.query).width() as u16;
-        let pill_w = if tree_focused {
-            match state.worktree_panel.sidebar_view {
-                SidebarView::Grein => 17u16,
-                SidebarView::Worktrees => 21u16,
-            }
-        } else {
-            16u16
-        };
-        let extra_w = profile_modal::status_bar_prefix_extra_width(state, theme);
-        let cursor_x = status_bar_area.x
-            + (pill_w + extra_w + 1 + query_w).min(status_bar_area.width.saturating_sub(1));
-        let pos = Position::new(cursor_x, status_bar_area.y);
-        f.set_cursor_position(pos);
-        return Some(pos);
+    ) {
+        f.set_cursor_position(search_pos);
+        return Some(search_pos);
     }
 
     if let Some(filter_pos) = tree_result.cursor_pos {
@@ -336,7 +316,6 @@ fn render_app_inner(
             layout.status_bar_area,
             state,
             active_subagents.len(),
-            tree_focused,
             &tree_result,
             effective_search,
             theme,
@@ -436,7 +415,7 @@ fn render_app_inner(
         render_tree_view_inner_with_theme(f, layout.tree_area, state, theme, home_dir)
     };
 
-    let mut max_scroll_u16 = 0u16;
+    let mut max_scroll_usize = 0usize;
     let mut transcript_inner_height = layout.transcript_area.height.saturating_sub(2);
     let mut terminal_inner_size = None;
     let mut updated_search: Option<TranscriptSearchState> = None;
@@ -513,7 +492,7 @@ fn render_app_inner(
             initial_cwd,
             cache,
         );
-        max_scroll_u16 = t_res.max_scroll;
+        max_scroll_usize = t_res.max_scroll;
         right_inner = t_res.inner_rect;
         transcript_scroll_y_usize = t_res.scroll_y;
         updated_search = t_res.updated_search;
@@ -553,7 +532,6 @@ fn render_app_inner(
         layout.status_bar_area,
         state,
         active_subagents.len(),
-        tree_focused,
         &tree_result,
         effective_search,
         theme,
@@ -576,7 +554,7 @@ fn render_app_inner(
 
     FrameLayoutOutput {
         thread_id: display_thread_id.to_string(),
-        max_scroll: max_scroll_u16,
+        max_scroll: max_scroll_usize,
         tree_scroll: tree_result.tree_scroll,
         worktree_scroll: tree_result.worktree_scroll,
         worktree_diff_scroll,
