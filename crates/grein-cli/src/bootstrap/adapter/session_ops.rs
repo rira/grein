@@ -1,11 +1,9 @@
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex as StdMutex;
+use std::sync::atomic::Ordering;
 
 use grein_core::port::dto::{AgentSessionListResult, ContextUsage};
 use grein_tui::engine_port::{HydratedThread, TuiEngineEvent};
-use tokio::sync::mpsc;
 
 use super::tui_to_engine::{is_unsupported_engine_error, to_io, EngineClientPort};
 use crate::engine::{GreinEngine, ImageAttachment, PermissionDecisionPayload};
@@ -34,45 +32,6 @@ fn normalize_lexical_path(path: &Path) -> PathBuf {
         PathBuf::from(".")
     } else {
         out
-    }
-}
-
-pub(super) struct InFlightTurnGuard<'a> {
-    in_flight_turns: &'a AtomicUsize,
-    buffered_sync_errors: &'a StdMutex<Vec<String>>,
-    events_tx: &'a mpsc::UnboundedSender<TuiEngineEvent>,
-}
-
-impl<'a> InFlightTurnGuard<'a> {
-    pub(super) fn acquire(
-        in_flight_turns: &'a AtomicUsize,
-        buffered_sync_errors: &'a StdMutex<Vec<String>>,
-        events_tx: &'a mpsc::UnboundedSender<TuiEngineEvent>,
-    ) -> Self {
-        in_flight_turns.fetch_add(1, Ordering::SeqCst);
-        Self {
-            in_flight_turns,
-            buffered_sync_errors,
-            events_tx,
-        }
-    }
-}
-
-impl Drop for InFlightTurnGuard<'_> {
-    fn drop(&mut self) {
-        let remaining = self.in_flight_turns.fetch_sub(1, Ordering::SeqCst) - 1;
-        if remaining == 0 {
-            let leftover: Vec<String> = {
-                let mut buf = self
-                    .buffered_sync_errors
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                std::mem::take(&mut *buf)
-            };
-            for msg in leftover {
-                let _ = self.events_tx.send(TuiEngineEvent::Error { message: msg });
-            }
-        }
     }
 }
 
@@ -233,18 +192,6 @@ impl<E: GreinEngine> EngineClientPort<E> {
             .or_else(|| fallback_main.map(|m| m.thread_id))
             .unwrap_or_default();
         Ok((active_thread_id, threads))
-    }
-
-    pub(super) async fn save_ui_preference_impl(&self, key: &str, value: &str) -> io::Result<()> {
-        self.prefs.set_ui_pref(key, value).map_err(to_io)?;
-        if key.trim() == "tool_approval_policy" {
-            match self.client.set_tool_approval_policy(value).await {
-                Ok(()) => {}
-                Err(err) if is_unsupported_engine_error(&err) => {}
-                Err(err) => return Err(to_io(err)),
-            }
-        }
-        Ok(())
     }
 
     pub async fn send_turn_with_attachments(

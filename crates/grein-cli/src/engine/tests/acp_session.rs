@@ -8,7 +8,7 @@ use serde_json::json;
 use tokio::time::timeout;
 
 use super::super::types::{extract_tool_call_summary, normalize_session_config_options};
-use super::super::{AcpBackendConfig, EngineDependencies, InProcessEngine};
+use super::super::{AcpBackendConfig, AgentTurnPort, EngineDependencies, InProcessEngine, ThreadUseCasePort};
 use super::write_executable_script;
 use crate::subagent_watch::SubagentWatcher;
 

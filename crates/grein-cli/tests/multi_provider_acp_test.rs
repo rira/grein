@@ -18,8 +18,8 @@ use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::discovery::AcpAgentKind;
 use grein_cli::engine::{
     dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineDependencies, EngineError,
-    GreinEngine, InProcessEngine, RegisteredAgentProvider, ThreadUseCasePort,
-    UnixSocketEngineClient,
+    GreinEngine, InProcessEngine, RegisteredAgentProvider, TerminalPtyUseCasePort,
+    ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_cli::subagent_watch::{EventEmitter, SubagentObserverPort};
 use grein_core::model::NodeId;

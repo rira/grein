@@ -1,0 +1,386 @@
+use crossterm::event::KeyEvent;
+use std::io;
+use std::sync::Arc;
+use thiserror::Error;
+
+use crate::clipboard::{ChainedClipboardDriver, ClipboardPort};
+use crate::engine_port::{PermissionDecisionPayload, PreferencesPort, UserPreferencesSnapshot};
+use crate::pager::{DefaultPagerRunner, PagerRunner};
+use crate::terminal::{TerminalAdapter, TerminalEnv};
+
+use super::interaction::FocusedPane;
+
+struct NoopPreferencesPort;
+
+#[async_trait::async_trait]
+impl PreferencesPort for NoopPreferencesPort {
+    async fn load_preferences(&self) -> io::Result<UserPreferencesSnapshot> {
+        Ok(UserPreferencesSnapshot::default())
+    }
+
+    async fn save_theme_preference(&self, _theme: &str) -> io::Result<()> {
+        Ok(())
+    }
+
+    async fn save_keybinding_preference(&self, _action: &str, _binding: &str) -> io::Result<()> {
+        Ok(())
+    }
+
+    async fn remove_keybinding_preference(&self, _action: &str) -> io::Result<()> {
+        Ok(())
+    }
+
+    async fn save_ui_pref(&self, _key: &str, _value: &str) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TuiExitReason {
+    #[default]
+    Quit,
+    Reload,
+    ReloadServer,
+}
+
+#[derive(Clone)]
+pub struct TuiServices {
+    pub clipboard: Arc<dyn ClipboardPort>,
+    pub pager: Arc<dyn PagerRunner>,
+    pub preferences: Arc<dyn PreferencesPort>,
+    pub terminal: Arc<dyn TerminalAdapter>,
+    pub sandbox_mode: bool,
+    pub attached_to_daemon: bool,
+    pub server_version_mismatch: Option<(String, String)>,
+    pub preference_repo: Option<Arc<dyn grein_core::port::outbound::PreferenceRepository>>,
+    has_custom_preferences: bool,
+}
+
+impl TuiServices {
+    pub fn new(clipboard: Arc<dyn ClipboardPort>, pager: Arc<dyn PagerRunner>) -> Self {
+        Self {
+            clipboard,
+            pager,
+            preferences: Arc::new(NoopPreferencesPort),
+            terminal: crate::terminal::providers::default_adapter(&TerminalEnv::from_env()),
+            sandbox_mode: false,
+            attached_to_daemon: false,
+            server_version_mismatch: None,
+            preference_repo: None,
+            has_custom_preferences: false,
+        }
+    }
+
+    pub fn with_clipboard(mut self, clipboard: Arc<dyn ClipboardPort>) -> Self {
+        self.clipboard = clipboard;
+        self
+    }
+
+    pub fn with_pager(mut self, pager: Arc<dyn PagerRunner>) -> Self {
+        self.pager = pager;
+        self
+    }
+
+    pub fn with_preferences(mut self, preferences: Arc<dyn PreferencesPort>) -> Self {
+        self.preferences = preferences;
+        self.has_custom_preferences = true;
+        self
+    }
+
+    pub fn with_terminal(mut self, terminal: Arc<dyn TerminalAdapter>) -> Self {
+        self.terminal = terminal;
+        self
+    }
+
+    pub fn with_sandbox_mode(mut self, sandbox_mode: bool) -> Self {
+        self.sandbox_mode = sandbox_mode;
+        self
+    }
+
+    pub fn with_attached_to_daemon(mut self, attached_to_daemon: bool) -> Self {
+        self.attached_to_daemon = attached_to_daemon;
+        self
+    }
+
+    pub fn with_server_version_mismatch(mut self, mismatch: Option<(String, String)>) -> Self {
+        self.server_version_mismatch = mismatch;
+        self
+    }
+
+    pub fn with_preference_repo(
+        mut self,
+        repo: Arc<dyn grein_core::port::outbound::PreferenceRepository>,
+    ) -> Self {
+        self.preference_repo = Some(repo);
+        self
+    }
+
+    pub(crate) fn has_custom_preferences(&self) -> bool {
+        self.has_custom_preferences
+    }
+}
+
+impl Default for TuiServices {
+    fn default() -> Self {
+        Self {
+            clipboard: Arc::new(ChainedClipboardDriver::default()),
+            pager: Arc::new(DefaultPagerRunner::new()),
+            preferences: Arc::new(NoopPreferencesPort),
+            terminal: crate::terminal::providers::default_adapter(&TerminalEnv::from_env()),
+            sandbox_mode: false,
+            attached_to_daemon: false,
+            server_version_mismatch: None,
+            preference_repo: None,
+            has_custom_preferences: false,
+        }
+    }
+}
+
+impl std::fmt::Debug for TuiServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TuiServices")
+            .field("clipboard", &"<dyn ClipboardPort>")
+            .field("pager", &"<dyn PagerRunner>")
+            .field("preferences", &"<dyn PreferencesPort>")
+            .field("terminal", &"<dyn TerminalAdapter>")
+            .field("sandbox_mode", &self.sandbox_mode)
+            .field("attached_to_daemon", &self.attached_to_daemon)
+            .field("server_version_mismatch", &self.server_version_mismatch)
+            .field(
+                "preference_repo",
+                &self
+                    .preference_repo
+                    .as_ref()
+                    .map(|_| "<dyn PreferenceRepository>"),
+            )
+            .finish()
+    }
+}
+
+impl PartialEq for TuiServices {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for TuiServices {}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum TuiError {
+    #[error("Terminal I/O error: {0}")]
+    Io(String),
+}
+
+impl From<std::io::Error> for TuiError {
+    fn from(err: std::io::Error) -> Self {
+        Self::Io(err.to_string())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AppConfig {
+    pub poll_interval: std::time::Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppEvent {
+    Key(KeyEvent),
+    Tick,
+    Quit,
+    FocusChanged(FocusedPane),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppAction {
+    Scrolled { delta: i32 },
+    None,
+    SendPrompt {
+        thread_id: String,
+        prompt: String,
+    },
+    RunShell {
+        thread_id: String,
+        command: String,
+    },
+    ForkBranch {
+        source_thread_id: String,
+        title: Option<String>,
+    },
+    CreateRoot {
+        title: Option<String>,
+        cwd: Option<String>,
+    },
+    CreateRootWithProfile {
+        title: Option<String>,
+        cwd: Option<String>,
+        profile_id: Option<String>,
+    },
+    CreateAgentThread {
+        title: Option<String>,
+        cwd: Option<String>,
+        parent_thread_id: Option<String>,
+        agent_provider: Option<String>,
+    },
+    CreateGroup {
+        title: Option<String>,
+        parent_thread_id: Option<String>,
+    },
+    SwitchThreadProvider {
+        thread_id: String,
+        provider: String,
+    },
+    RefreshAgentProviders,
+    SaveDefaultAgentProvider {
+        provider: String,
+    },
+    SetDefaultProfile(String),
+    RenameThread {
+        thread_id: String,
+        title: String,
+    },
+    MergeBranch {
+        source_thread_id: String,
+        target_thread_id: String,
+        summary: Option<String>,
+    },
+    DeleteThread(String),
+    CancelTurn {
+        thread_id: String,
+    },
+    ResolvePermission {
+        request_id: String,
+        approved: bool,
+    },
+    ResolvePermissionDecision(PermissionDecisionPayload),
+    OpenConfigPicker {
+        thread_id: String,
+        config_id: String,
+    },
+    SetAgentConfig {
+        thread_id: String,
+        config_id: String,
+        value: String,
+        set_default: bool,
+    },
+    ApplyAgentConfigQuery {
+        thread_id: String,
+        config_id: String,
+        query: String,
+        set_default: bool,
+    },
+    FetchAgentCommands {
+        thread_id: String,
+    },
+    FetchAgentOptions {
+        thread_id: String,
+    },
+    ListAgentSessions {
+        thread_id: String,
+        cwd: Option<String>,
+    },
+    ResumeAgentSession {
+        thread_id: String,
+        session_id: String,
+        cwd: Option<String>,
+        title: Option<String>,
+    },
+    CreateTerminal {
+        parent_thread_id: Option<String>,
+        title: Option<String>,
+        cwd: Option<String>,
+        rows: u16,
+        cols: u16,
+    },
+    PtyWrite {
+        thread_id: String,
+        bytes: Vec<u8>,
+    },
+    PtyResize {
+        thread_id: String,
+        rows: u16,
+        cols: u16,
+    },
+    PtySnapshot {
+        thread_id: String,
+        rows: u16,
+        cols: u16,
+    },
+    PtyScroll {
+        thread_id: String,
+        delta: isize,
+    },
+    PtyRestart {
+        thread_id: String,
+        rows: u16,
+        cols: u16,
+    },
+    EnsureThreadWorktree {
+        thread_id: String,
+    },
+    ListWorktrees,
+    SwitchThreadWorktree {
+        thread_id: String,
+        target_path: String,
+    },
+    RemoveWorktree {
+        path: String,
+        force: bool,
+    },
+    FetchWorktreeDiff {
+        path: String,
+    },
+    PruneWorktrees,
+    SaveThemePreference {
+        theme: String,
+    },
+    SaveThemeColorOverride {
+        token: String,
+        value: Option<String>,
+    },
+    SaveKeybindingPreference {
+        action: String,
+        binding: String,
+    },
+    RemoveKeybindingPreference {
+        action: String,
+    },
+    SaveUiPreference {
+        key: String,
+        value: String,
+    },
+    SaveChromeVisibility {
+        prefs: grein_core::ChromeVisibilityPrefs,
+    },
+    SaveKeymapProfile {
+        profile: Option<String>,
+    },
+    SaveBangInteractiveShell {
+        interactive: bool,
+    },
+    SetMouseCapture(bool),
+    FetchAutocompleteContext {
+        cwd: Option<String>,
+    },
+    SendPromptWithAttachments {
+        thread_id: String,
+        prompt: String,
+        attachments: Vec<grein_core::ImageAttachment>,
+    },
+    ResetThreadSession {
+        thread_id: String,
+    },
+    SetThreadCwd {
+        thread_id: String,
+        path: String,
+    },
+    HydrateSession,
+    CopyToClipboard {
+        kind: String,
+        text: String,
+        osc52_copied: bool,
+    },
+    PasteClipboard {
+        prefer_image: bool,
+        primary: bool,
+    },
+}

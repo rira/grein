@@ -47,20 +47,11 @@ pub enum PolicyDecision {
     PromptUser,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PolicyError {
+    #[error("Policy parse error: {0}")]
     ParseError(String),
 }
-
-impl std::fmt::Display for PolicyError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::ParseError(msg) => write!(f, "Policy parse error: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for PolicyError {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -177,7 +168,7 @@ impl SecurityPolicy {
         global_toml: Option<&str>,
         local_toml: Option<&str>,
     ) -> Result<Self, PolicyError> {
-        Self::from_configs_with_decoder(toml::decoder(), global_toml, local_toml)
+        toml::from_toml_configs(global_toml, local_toml)
     }
 
     pub fn from_configs_with_decoder(
@@ -480,42 +471,110 @@ fn is_denied_by_policy(policy: &SecurityPolicy, request: &ToolInvocationRequest)
     tool_matches_any(policy.deny_tools(), request)
 }
 
+trait PolicyRule: Send + Sync {
+    fn evaluate(
+        &self,
+        policy: &SecurityPolicy,
+        request: &ToolInvocationRequest,
+    ) -> Option<PolicyDecision>;
+}
+
+struct ExplicitDenyRule;
+
+impl PolicyRule for ExplicitDenyRule {
+    fn evaluate(
+        &self,
+        policy: &SecurityPolicy,
+        request: &ToolInvocationRequest,
+    ) -> Option<PolicyDecision> {
+        is_denied_by_policy(policy, request).then_some(PolicyDecision::Deny)
+    }
+}
+
+struct AllowAllRule;
+
+impl PolicyRule for AllowAllRule {
+    fn evaluate(
+        &self,
+        policy: &SecurityPolicy,
+        _request: &ToolInvocationRequest,
+    ) -> Option<PolicyDecision> {
+        policy.allow_all.then_some(PolicyDecision::Allow)
+    }
+}
+
+struct ExplicitAllowToolRule;
+
+impl PolicyRule for ExplicitAllowToolRule {
+    fn evaluate(
+        &self,
+        policy: &SecurityPolicy,
+        request: &ToolInvocationRequest,
+    ) -> Option<PolicyDecision> {
+        tool_matches_any(policy.allow_tools(), request).then_some(PolicyDecision::Allow)
+    }
+}
+
+struct ReadToolRule;
+
+impl PolicyRule for ReadToolRule {
+    fn evaluate(
+        &self,
+        policy: &SecurityPolicy,
+        request: &ToolInvocationRequest,
+    ) -> Option<PolicyDecision> {
+        (policy.allow_read_tools() && request.is_read_tool()).then_some(PolicyDecision::Allow)
+    }
+}
+
+struct WorktreeWriteRule;
+
+impl PolicyRule for WorktreeWriteRule {
+    fn evaluate(
+        &self,
+        policy: &SecurityPolicy,
+        request: &ToolInvocationRequest,
+    ) -> Option<PolicyDecision> {
+        (policy.auto_allow_writes_in_worktrees()
+            && request.is_write_tool()
+            && request.is_in_isolated_worktree())
+        .then_some(PolicyDecision::Allow)
+    }
+}
+
+struct CommandPrefixRule;
+
+impl PolicyRule for CommandPrefixRule {
+    fn evaluate(
+        &self,
+        policy: &SecurityPolicy,
+        request: &ToolInvocationRequest,
+    ) -> Option<PolicyDecision> {
+        if !request.is_command_tool() {
+            return None;
+        }
+        let cmd = request.command_line().map(str::trim)?;
+        is_command_allowed(policy, cmd).then_some(PolicyDecision::Allow)
+    }
+}
+
+static POLICY_RULES: &[&dyn PolicyRule] = &[
+    &ExplicitDenyRule,
+    &AllowAllRule,
+    &ExplicitAllowToolRule,
+    &ReadToolRule,
+    &WorktreeWriteRule,
+    &CommandPrefixRule,
+];
+
 fn evaluate_with_policy(
     policy: &SecurityPolicy,
     request: &ToolInvocationRequest,
 ) -> PolicyDecision {
-    if is_denied_by_policy(policy, request) {
-        return PolicyDecision::Deny;
-    }
-
-    if policy.allow_all {
-        return PolicyDecision::Allow;
-    }
-
-    if tool_matches_any(policy.allow_tools(), request) {
-        return PolicyDecision::Allow;
-    }
-
-    if policy.allow_read_tools() && request.is_read_tool() {
-        return PolicyDecision::Allow;
-    }
-
-    if policy.auto_allow_writes_in_worktrees()
-        && request.is_write_tool()
-        && request.is_in_isolated_worktree()
-    {
-        return PolicyDecision::Allow;
-    }
-
-    if request.is_command_tool() {
-        if let Some(cmd) = request.command_line().map(str::trim) {
-            if is_command_allowed(policy, cmd) {
-                return PolicyDecision::Allow;
-            }
-        }
-    }
-
-    PolicyDecision::PromptUser
+    POLICY_RULES
+        .iter()
+        .find_map(|rule| rule.evaluate(policy, request))
+        .unwrap_or(PolicyDecision::PromptUser)
 }
 
 fn tool_matches_any(patterns: &[String], request: &ToolInvocationRequest) -> bool {

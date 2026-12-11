@@ -146,6 +146,7 @@ pub trait ConfigFsPort: Send + Sync {
 pub trait TerminalSetupProvider: Send + Sync {
     fn kind(&self) -> TerminalKind;
     fn display_name(&self) -> &'static str;
+    fn matches_active(&self, env: &TerminalEnv) -> Option<u8>;
     fn detect_status(
         &self,
         env: &TerminalEnv,

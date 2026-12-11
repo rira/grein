@@ -93,7 +93,7 @@ fn normalized_path_components(path: &str) -> Vec<std::path::Component<'_>> {
 impl App {
     pub fn selected_worktree_entry(&self) -> Option<WorktreeEntry> {
         self.visible_worktree_rows()
-            .get(self.worktree_selected_idx)
+            .get(self.worktree_panel.worktree_selected_idx)
             .and_then(|row| match row {
                 WorktreeRow::Entry(entry) => Some(entry.clone()),
                 WorktreeRow::RepoHeader { .. } => None,
@@ -101,53 +101,53 @@ impl App {
     }
 
     pub fn maybe_fetch_selected_worktree_diff(&mut self, force: bool) {
-        if self.sidebar_view != SidebarView::Worktrees {
+        if self.worktree_panel.sidebar_view != SidebarView::Worktrees {
             return;
         }
         let Some(entry) = self.selected_worktree_entry() else {
-            if self.worktree_diff_path.is_some() || !self.worktree_diff_preview.is_empty() {
+            if self.worktree_panel.worktree_diff_path.is_some() || !self.worktree_panel.worktree_diff_preview.is_empty() {
                 self.clear_pane_selection();
             }
-            self.worktree_diff_path = None;
-            self.worktree_diff_preview.clear();
-            self.worktree_diff_scroll = 0;
-            self.worktree_diff_max_scroll = 0;
-            self.worktree_diff_in_flight = None;
+            self.worktree_panel.worktree_diff_path = None;
+            self.worktree_panel.worktree_diff_preview.clear();
+            self.worktree_panel.worktree_diff_scroll = 0;
+            self.worktree_panel.worktree_diff_max_scroll = 0;
+            self.worktree_panel.worktree_diff_in_flight = None;
             return;
         };
         if !force {
-            if self.worktree_diff_path.as_deref() == Some(entry.path.as_str()) {
+            if self.worktree_panel.worktree_diff_path.as_deref() == Some(entry.path.as_str()) {
                 return;
             }
-            if self.worktree_diff_in_flight.as_deref() == Some(entry.path.as_str()) {
+            if self.worktree_panel.worktree_diff_in_flight.as_deref() == Some(entry.path.as_str()) {
                 return;
             }
         }
         self.clear_pane_selection();
-        self.worktree_diff_path = Some(entry.path.clone());
-        self.worktree_diff_preview.clear();
-        self.worktree_diff_scroll = 0;
-        self.worktree_diff_max_scroll = 0;
-        self.worktree_diff_in_flight = Some(entry.path.clone());
+        self.worktree_panel.worktree_diff_path = Some(entry.path.clone());
+        self.worktree_panel.worktree_diff_preview.clear();
+        self.worktree_panel.worktree_diff_scroll = 0;
+        self.worktree_panel.worktree_diff_max_scroll = 0;
+        self.worktree_panel.worktree_diff_in_flight = Some(entry.path.clone());
         self.pending_actions
             .push_back(AppAction::FetchWorktreeDiff { path: entry.path });
     }
 
     pub fn request_prune_worktrees(&mut self) {
-        self.status_notice = Some("Pruning stale worktrees...".to_string());
+        self.interaction.status_notice = Some("Pruning stale worktrees...".to_string());
         self.pending_actions.push_back(AppAction::PruneWorktrees);
     }
 
     pub fn active_worktree_path(&self) -> Option<String> {
         let active_id = self.active_thread_id();
         let cwd = self
-            .pty_screens
+            .thread_store.pty_screens
             .get(active_id)
             .and_then(|s| s.cwd.as_deref())
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .or_else(|| {
-                self.thread_meta
+                self.thread_store.thread_meta
                     .get(active_id)
                     .and_then(|m| m.cwd.as_deref())
                     .map(str::trim)
@@ -159,7 +159,7 @@ impl App {
                 return None;
             }
             return self
-                .worktrees
+                .worktree_panel.worktrees
                 .iter()
                 .filter_map(|w| {
                     let w_comps = normalized_path_components(&w.path);
@@ -175,7 +175,7 @@ impl App {
                 .max_by_key(|(score, _)| *score)
                 .map(|(_, path)| path);
         }
-        self.worktrees
+        self.worktree_panel.worktrees
             .iter()
             .find(|w| w.attached_thread_ids.iter().any(|id| id == active_id))
             .map(|w| w.path.clone())
@@ -183,21 +183,21 @@ impl App {
 
     pub fn active_worktree_repo_root(&self) -> Option<String> {
         if let Some(active_path) = self.active_worktree_path() {
-            if let Some(entry) = self.worktrees.iter().find(|w| w.path == active_path) {
+            if let Some(entry) = self.worktree_panel.worktrees.iter().find(|w| w.path == active_path) {
                 return Some(entry.repo_root.clone());
             }
         }
         let active_id = self.active_thread_id();
-        self.worktrees
+        self.worktree_panel.worktrees
             .iter()
             .find(|w| w.attached_thread_ids.iter().any(|id| id == active_id))
             .map(|w| w.repo_root.clone())
     }
 
     pub fn visible_worktree_rows(&self) -> Vec<WorktreeRow> {
-        let q = self.worktree_filter_query.trim().to_ascii_lowercase();
+        let q = self.worktree_panel.worktree_filter_query.trim().to_ascii_lowercase();
         let mut groups: Vec<(String, String, Vec<WorktreeEntry>)> = Vec::new();
-        for entry in &self.worktrees {
+        for entry in &self.worktree_panel.worktrees {
             if let Some(last) = groups.last_mut() {
                 if last.0 == entry.repo_root {
                     last.2.push(entry.clone());
@@ -225,7 +225,7 @@ impl App {
             if filtered.is_empty() {
                 continue;
             }
-            let collapsed = self.collapsed_worktree_repos.contains(&repo_root);
+            let collapsed = self.worktree_panel.collapsed_worktree_repos.contains(&repo_root);
             rows.push(WorktreeRow::RepoHeader {
                 repo_root,
                 repo_name,
@@ -244,22 +244,22 @@ impl App {
     pub fn clamp_worktree_selection(&mut self) {
         let count = self.visible_worktree_rows().len();
         if count == 0 {
-            self.worktree_selected_idx = 0;
-            self.worktree_scroll_offset = 0;
+            self.worktree_panel.worktree_selected_idx = 0;
+            self.worktree_panel.worktree_scroll_offset = 0;
         } else {
-            self.worktree_selected_idx = self.worktree_selected_idx.min(count - 1);
+            self.worktree_panel.worktree_selected_idx = self.worktree_panel.worktree_selected_idx.min(count - 1);
         }
     }
 
     pub fn worktree_autocomplete_candidates(&self) -> Vec<WorktreeAutocompleteItem> {
-        let query = parse_worktree_autocomplete_query(&self.input_buffer)
+        let query = parse_worktree_autocomplete_query(&self.composer.input_buffer)
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
         let active_repo = self.active_worktree_repo_root();
         let mut active_entries = Vec::new();
         let mut other_entries = Vec::new();
-        for entry in &self.worktrees {
+        for entry in &self.worktree_panel.worktrees {
             if !query.is_empty() && !worktree_matches_autocomplete(entry, &query) {
                 continue;
             }
@@ -283,39 +283,39 @@ impl App {
     }
 
     pub fn sync_worktree_autocomplete(&mut self, buffer_changed: bool) {
-        let eligible = self.focused_pane == FocusedPane::Composer
+        let eligible = self.interaction.focused_pane == FocusedPane::Composer
             && !self.has_active_modal()
-            && parse_worktree_autocomplete_query(&self.input_buffer).is_some();
+            && parse_worktree_autocomplete_query(&self.composer.input_buffer).is_some();
         if !eligible {
-            self.worktree_autocomplete_open = false;
-            self.worktree_autocomplete_idx = 0;
+            self.worktree_panel.worktree_autocomplete_open = false;
+            self.worktree_panel.worktree_autocomplete_idx = 0;
             return;
         }
         if buffer_changed {
-            let was_open = self.worktree_autocomplete_open;
-            self.worktree_autocomplete_open = true;
-            self.worktree_autocomplete_idx = 0;
-            if !was_open && !self.worktree_list_in_flight {
-                self.worktree_list_in_flight = true;
+            let was_open = self.worktree_panel.worktree_autocomplete_open;
+            self.worktree_panel.worktree_autocomplete_open = true;
+            self.worktree_panel.worktree_autocomplete_idx = 0;
+            if !was_open && !self.worktree_panel.worktree_list_in_flight {
+                self.worktree_panel.worktree_list_in_flight = true;
                 self.pending_actions.push_back(AppAction::ListWorktrees);
             }
         }
         let count = self.worktree_autocomplete_candidates().len();
         if count == 0 {
-            self.worktree_autocomplete_idx = 0;
+            self.worktree_panel.worktree_autocomplete_idx = 0;
         } else {
-            self.worktree_autocomplete_idx = self.worktree_autocomplete_idx.min(count - 1);
+            self.worktree_panel.worktree_autocomplete_idx = self.worktree_panel.worktree_autocomplete_idx.min(count - 1);
         }
     }
 
     fn sync_active_thread_from_grein_selection(&mut self) -> bool {
-        if self.sidebar_view != SidebarView::Grein {
+        if self.worktree_panel.sidebar_view != SidebarView::Grein {
             return true;
         }
         let (sel_id, _) = self.selected_tree_thread_info();
         if !sel_id.is_empty()
-            && sel_id != self.active_thread_id
-            && self.threads.iter().any(|t| t.id == sel_id)
+            && sel_id != self.thread_store.active_thread_id
+            && self.thread_store.threads.iter().any(|t| t.id == sel_id)
         {
             return self.request_activate_thread(&sel_id, false);
         }
@@ -324,39 +324,39 @@ impl App {
 
     pub fn toggle_worktrees_sidebar_view(&mut self) {
         self.clear_pane_selection();
-        self.rename_prompt = None;
-        self.pending_g_prefix = false;
-        self.worktree_filter_active = false;
-        if self.sidebar_hidden {
+        self.interaction.rename_prompt = None;
+        self.interaction.pending_g_prefix = false;
+        self.worktree_panel.worktree_filter_active = false;
+        if self.ui_prefs.sidebar_hidden {
             if !self.sync_active_thread_from_grein_selection() {
                 return;
             }
-            self.sidebar_hidden = false;
-            self.sidebar_view = SidebarView::Worktrees;
-            self.focused_pane = FocusedPane::Tree;
+            self.ui_prefs.sidebar_hidden = false;
+            self.worktree_panel.sidebar_view = SidebarView::Worktrees;
+            self.interaction.focused_pane = FocusedPane::Tree;
             self.clamp_worktree_selection();
-            self.worktree_list_in_flight = true;
+            self.worktree_panel.worktree_list_in_flight = true;
             self.pending_actions.push_back(AppAction::ListWorktrees);
             self.maybe_fetch_selected_worktree_diff(false);
             self.sync_focus_out();
             self.maybe_queue_terminal_resize();
             return;
         }
-        match self.sidebar_view {
+        match self.worktree_panel.sidebar_view {
             SidebarView::Grein => {
                 if !self.sync_active_thread_from_grein_selection() {
                     return;
                 }
-                self.sidebar_view = SidebarView::Worktrees;
-                self.focused_pane = FocusedPane::Tree;
+                self.worktree_panel.sidebar_view = SidebarView::Worktrees;
+                self.interaction.focused_pane = FocusedPane::Tree;
                 self.clamp_worktree_selection();
-                self.worktree_list_in_flight = true;
+                self.worktree_panel.worktree_list_in_flight = true;
                 self.pending_actions.push_back(AppAction::ListWorktrees);
                 self.maybe_fetch_selected_worktree_diff(false);
             }
             SidebarView::Worktrees => {
-                self.sidebar_view = SidebarView::Grein;
-                self.focused_pane = FocusedPane::Tree;
+                self.worktree_panel.sidebar_view = SidebarView::Grein;
+                self.interaction.focused_pane = FocusedPane::Tree;
             }
         }
         self.sync_focus_out();
@@ -364,20 +364,20 @@ impl App {
 
     pub fn open_worktrees_sidebar_view(&mut self, filter_query: Option<String>) {
         self.clear_pane_selection();
-        self.rename_prompt = None;
-        self.pending_g_prefix = false;
+        self.interaction.rename_prompt = None;
+        self.interaction.pending_g_prefix = false;
         if !self.sync_active_thread_from_grein_selection() {
             return;
         }
-        self.sidebar_hidden = false;
-        self.sidebar_view = SidebarView::Worktrees;
-        self.worktree_filter_active = false;
-        self.worktree_filter_query = filter_query.unwrap_or_default();
-        self.worktree_selected_idx = 0;
-        self.worktree_scroll_offset = 0;
+        self.ui_prefs.sidebar_hidden = false;
+        self.worktree_panel.sidebar_view = SidebarView::Worktrees;
+        self.worktree_panel.worktree_filter_active = false;
+        self.worktree_panel.worktree_filter_query = filter_query.unwrap_or_default();
+        self.worktree_panel.worktree_selected_idx = 0;
+        self.worktree_panel.worktree_scroll_offset = 0;
         self.clamp_worktree_selection();
-        self.focused_pane = FocusedPane::Tree;
-        self.worktree_list_in_flight = true;
+        self.interaction.focused_pane = FocusedPane::Tree;
+        self.worktree_panel.worktree_list_in_flight = true;
         self.pending_actions.push_back(AppAction::ListWorktrees);
         self.maybe_fetch_selected_worktree_diff(false);
         self.sync_focus_out();
@@ -389,12 +389,12 @@ impl App {
         if trimmed.is_empty() {
             return None;
         }
-        if let Some(exact) = self.worktrees.iter().find(|w| w.path == trimmed) {
+        if let Some(exact) = self.worktree_panel.worktrees.iter().find(|w| w.path == trimmed) {
             return Some(exact.path.clone());
         }
         let q_lower = trimmed.to_ascii_lowercase();
         let matches: Vec<&WorktreeEntry> = self
-            .worktrees
+            .worktree_panel.worktrees
             .iter()
             .filter(|w| worktree_matches_autocomplete(w, &q_lower))
             .collect();
@@ -406,16 +406,16 @@ impl App {
     }
 
     fn toggle_worktree_repo_fold(&mut self, repo_root: &str) {
-        if !self.collapsed_worktree_repos.insert(repo_root.to_string()) {
-            self.collapsed_worktree_repos.remove(repo_root);
+        if !self.worktree_panel.collapsed_worktree_repos.insert(repo_root.to_string()) {
+            self.worktree_panel.collapsed_worktree_repos.remove(repo_root);
         }
         self.clamp_worktree_selection();
         let rows = self.visible_worktree_rows();
         if let Some(hdr_idx) = rows.iter().position(|r| {
             matches!(r, WorktreeRow::RepoHeader { repo_root: rr, .. } if rr == repo_root)
         }) {
-            if self.collapsed_worktree_repos.contains(repo_root) {
-                self.worktree_selected_idx = hdr_idx;
+            if self.worktree_panel.collapsed_worktree_repos.contains(repo_root) {
+                self.worktree_panel.worktree_selected_idx = hdr_idx;
             }
         }
     }
@@ -428,57 +428,57 @@ impl App {
         if candidates.is_empty() {
             return false;
         }
-        let idx = self.worktree_autocomplete_idx.min(candidates.len() - 1);
+        let idx = self.worktree_panel.worktree_autocomplete_idx.min(candidates.len() - 1);
 
         match key.code {
             KeyCode::Down if !ctrl && !alt && !shift => {
-                self.composer_desired_col = None;
-                self.worktree_autocomplete_idx = (idx + 1) % candidates.len();
+                self.composer.composer_desired_col = None;
+                self.worktree_panel.worktree_autocomplete_idx = (idx + 1) % candidates.len();
                 true
             }
             KeyCode::Up if !ctrl && !alt && !shift => {
-                self.composer_desired_col = None;
-                self.worktree_autocomplete_idx = (idx + candidates.len() - 1) % candidates.len();
+                self.composer.composer_desired_col = None;
+                self.worktree_panel.worktree_autocomplete_idx = (idx + candidates.len() - 1) % candidates.len();
                 true
             }
             KeyCode::BackTab if !ctrl && !alt => {
-                self.composer_desired_col = None;
-                self.worktree_autocomplete_idx = (idx + candidates.len() - 1) % candidates.len();
+                self.composer.composer_desired_col = None;
+                self.worktree_panel.worktree_autocomplete_idx = (idx + candidates.len() - 1) % candidates.len();
                 true
             }
             KeyCode::Tab if !ctrl && !alt && !shift => {
                 match &candidates[idx] {
                     WorktreeAutocompleteItem::CreateNew => {
-                        self.input_buffer = "/:worktree".to_string();
+                        self.composer.input_buffer = "/:worktree".to_string();
                     }
                     WorktreeAutocompleteItem::Existing(entry) => {
-                        self.input_buffer = format!("/:worktree {}", entry.path);
+                        self.composer.input_buffer = format!("/:worktree {}", entry.path);
                     }
                 }
-                self.cursor_position = self.input_buffer.len();
-                self.composer_history.reset_navigation();
-                self.worktree_autocomplete_open = false;
-                self.worktree_autocomplete_idx = 0;
+                self.composer.cursor_position = self.composer.input_buffer.len();
+                self.composer.composer_history.reset_navigation();
+                self.worktree_panel.worktree_autocomplete_open = false;
+                self.worktree_panel.worktree_autocomplete_idx = 0;
                 true
             }
             KeyCode::Enter if !ctrl && !alt && !shift => {
                 let selected = candidates[idx].clone();
-                self.input_buffer.clear();
-                self.cursor_position = 0;
-                self.composer_history.reset_navigation();
-                self.worktree_autocomplete_open = false;
-                self.worktree_autocomplete_idx = 0;
-                let active_id = self.active_thread_id.clone();
+                self.composer.input_buffer.clear();
+                self.composer.cursor_position = 0;
+                self.composer.composer_history.reset_navigation();
+                self.worktree_panel.worktree_autocomplete_open = false;
+                self.worktree_panel.worktree_autocomplete_idx = 0;
+                let active_id = self.thread_store.active_thread_id.clone();
                 match selected {
                     WorktreeAutocompleteItem::CreateNew => {
-                        self.status_notice = Some("Allocating worktree...".to_string());
+                        self.interaction.status_notice = Some("Allocating worktree...".to_string());
                         self.pending_actions
                             .push_back(AppAction::EnsureThreadWorktree {
                                 thread_id: active_id,
                             });
                     }
                     WorktreeAutocompleteItem::Existing(entry) => {
-                        self.status_notice = Some("Switching worktree...".to_string());
+                        self.interaction.status_notice = Some("Switching worktree...".to_string());
                         self.pending_actions
                             .push_back(AppAction::SwitchThreadWorktree {
                                 thread_id: active_id,
@@ -489,7 +489,7 @@ impl App {
                 true
             }
             KeyCode::Esc if !ctrl && !alt => {
-                self.worktree_autocomplete_open = false;
+                self.worktree_panel.worktree_autocomplete_open = false;
                 true
             }
             _ => false,
@@ -506,31 +506,31 @@ impl App {
         }
 
         let rows = self.visible_worktree_rows();
-        let selected_row = rows.get(self.worktree_selected_idx).cloned();
+        let selected_row = rows.get(self.worktree_panel.worktree_selected_idx).cloned();
 
         match (key.code, shift) {
             (KeyCode::Down, false) | (KeyCode::Char('j'), _) => {
-                if !rows.is_empty() && self.worktree_selected_idx + 1 < rows.len() {
-                    self.worktree_selected_idx += 1;
+                if !rows.is_empty() && self.worktree_panel.worktree_selected_idx + 1 < rows.len() {
+                    self.worktree_panel.worktree_selected_idx += 1;
                     self.maybe_fetch_selected_worktree_diff(false);
                 }
             }
             (KeyCode::Up, false) | (KeyCode::Char('k'), _) => {
-                self.worktree_selected_idx = self.worktree_selected_idx.saturating_sub(1);
+                self.worktree_panel.worktree_selected_idx = self.worktree_panel.worktree_selected_idx.saturating_sub(1);
                 self.maybe_fetch_selected_worktree_diff(false);
             }
             (KeyCode::Char('g'), _) => {
                 if had_g_prefix {
-                    self.worktree_selected_idx = 0;
-                    self.pending_g_prefix = false;
+                    self.worktree_panel.worktree_selected_idx = 0;
+                    self.interaction.pending_g_prefix = false;
                     self.maybe_fetch_selected_worktree_diff(false);
                 } else {
-                    self.pending_g_prefix = true;
+                    self.interaction.pending_g_prefix = true;
                 }
             }
             (KeyCode::Char('G'), _) => {
                 if !rows.is_empty() {
-                    self.worktree_selected_idx = rows.len() - 1;
+                    self.worktree_panel.worktree_selected_idx = rows.len() - 1;
                     self.maybe_fetch_selected_worktree_diff(false);
                 }
             }
@@ -554,7 +554,7 @@ impl App {
                         ..
                     }) => {
                         if !collapsed {
-                            self.collapsed_worktree_repos.insert(repo_root);
+                            self.worktree_panel.collapsed_worktree_repos.insert(repo_root);
                             self.clamp_worktree_selection();
                         }
                     }
@@ -562,7 +562,7 @@ impl App {
                         if let Some(hdr_idx) = rows.iter().position(|r| {
                             matches!(r, WorktreeRow::RepoHeader { repo_root, .. } if *repo_root == entry.repo_root)
                         }) {
-                            self.worktree_selected_idx = hdr_idx;
+                            self.worktree_panel.worktree_selected_idx = hdr_idx;
                         }
                     }
                     None => {}
@@ -570,14 +570,14 @@ impl App {
                 self.maybe_fetch_selected_worktree_diff(false);
             }
             (KeyCode::Char('H'), _) => {
-                for wt in &self.worktrees {
-                    self.collapsed_worktree_repos.insert(wt.repo_root.clone());
+                for wt in &self.worktree_panel.worktrees {
+                    self.worktree_panel.collapsed_worktree_repos.insert(wt.repo_root.clone());
                 }
                 self.clamp_worktree_selection();
                 self.maybe_fetch_selected_worktree_diff(false);
             }
             (KeyCode::Char('L'), _) => {
-                self.collapsed_worktree_repos.clear();
+                self.worktree_panel.collapsed_worktree_repos.clear();
                 self.clamp_worktree_selection();
                 self.maybe_fetch_selected_worktree_diff(false);
             }
@@ -589,15 +589,15 @@ impl App {
                         ..
                     }) => {
                         if collapsed {
-                            self.collapsed_worktree_repos.remove(&repo_root);
+                            self.worktree_panel.collapsed_worktree_repos.remove(&repo_root);
                             self.clamp_worktree_selection();
-                        } else if self.worktree_selected_idx + 1 < rows.len()
+                        } else if self.worktree_panel.worktree_selected_idx + 1 < rows.len()
                             && matches!(
-                                rows.get(self.worktree_selected_idx + 1),
+                                rows.get(self.worktree_panel.worktree_selected_idx + 1),
                                 Some(WorktreeRow::Entry(_))
                             )
                         {
-                            self.worktree_selected_idx += 1;
+                            self.worktree_panel.worktree_selected_idx += 1;
                         }
                     }
                     Some(WorktreeRow::Entry(_)) | None => {}
@@ -605,8 +605,8 @@ impl App {
                 self.maybe_fetch_selected_worktree_diff(false);
             }
             (KeyCode::Char('r'), _) => {
-                self.status_notice = Some("Refreshing worktrees...".to_string());
-                self.worktree_list_in_flight = true;
+                self.interaction.status_notice = Some("Refreshing worktrees...".to_string());
+                self.worktree_panel.worktree_list_in_flight = true;
                 self.pending_actions.push_back(AppAction::ListWorktrees);
                 self.maybe_fetch_selected_worktree_diff(true);
             }
@@ -616,22 +616,22 @@ impl App {
                     self.maybe_fetch_selected_worktree_diff(false);
                 }
                 Some(WorktreeRow::Entry(entry)) => {
-                    let active_id = self.active_thread_id.clone();
+                    let active_id = self.thread_store.active_thread_id.clone();
                     if self.is_group_thread(&active_id) {
-                        self.status_notice = Some(
+                        self.interaction.status_notice = Some(
                             "Group folders do not use worktrees — select an agent/shell, or press n/s"
                                 .to_string(),
                         );
                         return;
                     }
-                    self.status_notice = Some("Switching worktree...".to_string());
+                    self.interaction.status_notice = Some("Switching worktree...".to_string());
                     self.pending_actions
                         .push_back(AppAction::SwitchThreadWorktree {
                             thread_id: active_id,
                             target_path: entry.path,
                         });
-                    self.sidebar_view = SidebarView::Grein;
-                    self.focused_pane = if self.active_is_terminal() {
+                    self.worktree_panel.sidebar_view = SidebarView::Grein;
+                    self.interaction.focused_pane = if self.active_is_terminal() {
                         FocusedPane::Terminal
                     } else {
                         FocusedPane::Composer
@@ -641,10 +641,10 @@ impl App {
             },
             (KeyCode::Char('n'), _) => {
                 if let Some(WorktreeRow::Entry(entry)) = selected_row {
-                    self.status_notice = None;
-                    self.sidebar_view = SidebarView::Grein;
+                    self.interaction.status_notice = None;
+                    self.worktree_panel.sidebar_view = SidebarView::Grein;
                     if !self.active_is_group() {
-                        self.focused_pane = FocusedPane::Composer;
+                        self.interaction.focused_pane = FocusedPane::Composer;
                     }
                     self.pending_actions.push_back(AppAction::CreateRoot {
                         title: None,
@@ -655,20 +655,20 @@ impl App {
             (KeyCode::Char('s'), _) => {
                 if let Some(WorktreeRow::Entry(entry)) = selected_row {
                     self.dispatch_create_terminal(
-                        Some(self.active_thread_id.clone()),
+                        Some(self.thread_store.active_thread_id.clone()),
                         Some(entry.path),
                     );
-                    self.sidebar_view = SidebarView::Grein;
+                    self.worktree_panel.sidebar_view = SidebarView::Grein;
                 }
             }
             (KeyCode::Char('d'), _) => {
                 if let Some(WorktreeRow::Entry(entry)) = selected_row {
                     if entry.is_primary {
-                        self.status_notice =
+                        self.interaction.status_notice =
                             Some("Cannot delete primary repository worktree".to_string());
                     } else {
                         let label = worktree_display_label(&entry);
-                        self.pending_worktree_delete = Some(PendingWorktreeDelete {
+                        self.modals.set_worktree_delete(PendingWorktreeDelete {
                             path: entry.path,
                             label,
                             dirty_count: entry.dirty_count,

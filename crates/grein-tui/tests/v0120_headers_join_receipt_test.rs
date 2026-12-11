@@ -98,7 +98,7 @@ fn seed_two_threads(app: &mut App) {
 fn diff_stats_render_colored_on_agent_header_worktree_sidebar_and_diff_header() {
     let mut app = App::new();
     seed_two_threads(&mut app);
-    app.sidebar_layout.mode = SidebarMode::Dynamic;
+    app.ui_prefs.sidebar_layout.mode = SidebarMode::Dynamic;
 
     let mut terminal = Terminal::new(TestBackend::new(140, 26)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -111,11 +111,11 @@ fn diff_stats_render_colored_on_agent_header_worktree_sidebar_and_diff_header() 
     let add_x = find_substr_col(&top_row, "+14").expect("+14 col");
     let del_x = find_substr_col(&top_row, "-5").expect("-5 col");
     let buf = terminal.backend().buffer();
-    assert_eq!(buf[(add_x, 0)].fg, app.theme_palette.diff_add);
-    assert_eq!(buf[(del_x, 0)].fg, app.theme_palette.diff_del);
+    assert_eq!(buf[(add_x, 0)].fg, app.ui_prefs.theme_palette.diff_add);
+    assert_eq!(buf[(del_x, 0)].fg, app.ui_prefs.theme_palette.diff_del);
 
     // Clean thread omits +0 -0
-    if let Some(m) = app.thread_meta.get_mut("t-main") {
+    if let Some(m) = app.thread_store.thread_meta.get_mut("t-main") {
         m.git_added = 0;
         m.git_deleted = 0;
     }
@@ -143,21 +143,21 @@ fn diff_stats_render_colored_on_agent_header_worktree_sidebar_and_diff_header() 
     dirty_wt.added_lines = 128;
     dirty_wt.deleted_lines = 45;
 
-    app.worktrees = vec![clean_wt];
+    app.worktree_panel.worktrees = vec![clean_wt];
     let width_without_stats = compute_sidebar_width(&app, 200);
-    app.worktrees = vec![dirty_wt];
+    app.worktree_panel.worktrees = vec![dirty_wt];
     let width_with_stats = compute_sidebar_width(&app, 200);
     assert!(
         width_with_stats > width_without_stats,
         "expected dynamic sidebar width to grow for +128 -45 ({width_without_stats} -> {width_with_stats})"
     );
 
-    app.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     app.set_focus(FocusedPane::Tree);
-    app.worktree_selected_idx = 1;
+    app.worktree_panel.worktree_selected_idx = 1;
     app.clamp_worktree_selection();
-    app.worktree_diff_path = Some("/tmp/repo-wt".to_string());
-    app.worktree_diff_preview = "@@ -1,2 +1,2 @@\n-old\n+new\n".to_string();
+    app.worktree_panel.worktree_diff_path = Some("/tmp/repo-wt".to_string());
+    app.worktree_panel.worktree_diff_preview = "@@ -1,2 +1,2 @@\n-old\n+new\n".to_string();
 
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = buffer_text(&terminal);
@@ -174,14 +174,14 @@ fn diff_stats_render_colored_on_agent_header_worktree_sidebar_and_diff_header() 
     let wt_add_x = find_substr_col(&wt_row, "+128").expect("wt +128");
     let wt_del_x = find_substr_col(&wt_row, "-45").expect("wt -45");
     let buf2 = terminal.backend().buffer();
-    assert_eq!(buf2[(wt_add_x, wt_row_y)].fg, app.theme_palette.diff_add);
-    assert_eq!(buf2[(wt_del_x, wt_row_y)].fg, app.theme_palette.diff_del);
+    assert_eq!(buf2[(wt_add_x, wt_row_y)].fg, app.ui_prefs.theme_palette.diff_add);
+    assert_eq!(buf2[(wt_del_x, wt_row_y)].fg, app.ui_prefs.theme_palette.diff_del);
 
     let diff_hdr = buffer_row(&terminal, 0);
     let dh_add_x = find_substr_col(&diff_hdr, "+128").expect("diff header +128");
     let dh_del_x = find_substr_col(&diff_hdr, "-45").expect("diff header -45");
-    assert_eq!(buf2[(dh_add_x, 0)].fg, app.theme_palette.diff_add);
-    assert_eq!(buf2[(dh_del_x, 0)].fg, app.theme_palette.diff_del);
+    assert_eq!(buf2[(dh_add_x, 0)].fg, app.ui_prefs.theme_palette.diff_add);
+    assert_eq!(buf2[(dh_del_x, 0)].fg, app.ui_prefs.theme_palette.diff_del);
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn join_landmark_live_and_hydrated_render_cards_while_join_note_stays_plain() {
     seed_two_threads(&mut app);
 
     // /:commands uses JoinNote and must render as ↳ ..., never as a ━━ ᛇ Joined card
-    app.thread_blocks
+    app.thread_store.thread_blocks
         .entry("t-main".to_string())
         .or_default()
         .push_join_note("Agent commands:\n/review — Review changes");
@@ -232,16 +232,16 @@ fn join_landmark_live_and_hydrated_render_cards_while_join_note_stays_plain() {
     let rune_x = find_substr_col(&hdr_row, "ᛇ").expect("rune col");
     let add_x = find_substr_col(&hdr_row, "+42").expect("+42 col");
     let del_x = find_substr_col(&hdr_row, "-7").expect("-7 col");
-    assert_eq!(buf[(rune_x, hdr_y)].fg, app.theme_palette.accent);
+    assert_eq!(buf[(rune_x, hdr_y)].fg, app.ui_prefs.theme_palette.accent);
     assert!(buf[(rune_x, hdr_y)].modifier.contains(Modifier::BOLD));
-    assert_eq!(buf[(add_x, hdr_y)].fg, app.theme_palette.diff_add);
-    assert_eq!(buf[(del_x, hdr_y)].fg, app.theme_palette.diff_del);
+    assert_eq!(buf[(add_x, hdr_y)].fg, app.ui_prefs.theme_palette.diff_add);
+    assert_eq!(buf[(del_x, hdr_y)].fg, app.ui_prefs.theme_palette.diff_del);
 
     // Clean diff_stats (None or (0,0)) omits · +N/-M
     let mut tr = ThreadTranscript::new();
     tr.push_join_landmark("clean-branch", Some((0, 0)), "No file changes");
     tr.push_join_note("Command list note");
-    let lines = tr.render_lines_with_theme(80, &app.theme_palette);
+    let lines = tr.render_lines_with_theme(80, &app.ui_prefs.theme_palette);
     let rendered: Vec<String> = lines
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
@@ -286,7 +286,7 @@ fn join_landmark_live_and_hydrated_render_cards_while_join_note_stays_plain() {
             }],
         },
     );
-    let blocks = &rehydrated.thread_blocks["t-main"].blocks;
+    let blocks = &rehydrated.thread_store.thread_blocks["t-main"].blocks;
     assert_eq!(
         blocks[1],
         TranscriptBlock::JoinLandmark {
@@ -318,20 +318,20 @@ fn join_landmark_live_and_hydrated_render_cards_while_join_note_stays_plain() {
 #[test]
 fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings() {
     let mut app = App::new();
-    app.threads = vec![ThreadItem {
+    app.thread_store.threads = vec![ThreadItem {
         id: "t-1".to_string(),
         title: "Main".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     }];
-    app.active_thread_id = "t-1".to_string();
-    app.thread_context_usage
+    app.thread_store.active_thread_id = "t-1".to_string();
+    app.thread_store.thread_context_usage
         .insert("t-1".to_string(), ContextUsage::new(10_000, 200_000));
 
     // Submit prompt -> records baseline 10_000 tokens
     app.submit_composer_prompt("Inspect auth");
     // Force elapsed >= 4.2s
-    app.thread_turn_started_ms
+    app.thread_store.thread_turn_started_ms
         .insert("t-1".to_string(), now_epoch_ms().saturating_sub(4_200));
 
     // Duplicate ToolInvoked with same call_id must count only once
@@ -403,7 +403,7 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
         },
     );
 
-    let receipt = app.thread_blocks["t-1"]
+    let receipt = app.thread_store.thread_blocks["t-1"]
         .blocks
         .iter()
         .find(|b| matches!(b, TranscriptBlock::TurnReceipt { .. }))
@@ -437,7 +437,7 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
     let check_x = find_substr_col(&receipt_row, "✓").expect("check col");
     assert_eq!(
         terminal.backend().buffer()[(check_x, receipt_y)].fg,
-        app.theme_palette.muted
+        app.ui_prefs.theme_palette.muted
     );
 
     // Toggle "Turn completion receipt" in Settings -> invalidates cache and hides receipt live
@@ -455,7 +455,7 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
         "{modal_screen}"
     );
     app.handle_key_event(key(KeyCode::Char(' ')));
-    assert!(!app.chrome_visibility.show_turn_receipts);
+    assert!(!app.ui_prefs.chrome_visibility.show_turn_receipts);
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveChromeVisibility { prefs }) if !prefs.show_turn_receipts
@@ -471,13 +471,13 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
     );
 
     // Empty turn (no assistant output, no tools) and error turn must NOT emit TurnReceipt
-    let receipt_count_before = app.thread_blocks["t-1"]
+    let receipt_count_before = app.thread_store.thread_blocks["t-1"]
         .blocks
         .iter()
         .filter(|b| matches!(b, TranscriptBlock::TurnReceipt { .. }))
         .count();
     app.submit_composer_prompt("Empty turn");
-    app.thread_turn_started_ms
+    app.thread_store.thread_turn_started_ms
         .insert("t-1".to_string(), now_epoch_ms().saturating_sub(2_000));
     apply_engine_event(
         &mut app,
@@ -500,7 +500,7 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
             billed_tokens: None,
         },
     );
-    let receipt_count_after = app.thread_blocks["t-1"]
+    let receipt_count_after = app.thread_store.thread_blocks["t-1"]
         .blocks
         .iter()
         .filter(|b| matches!(b, TranscriptBlock::TurnReceipt { .. }))
@@ -522,13 +522,13 @@ fn turn_receipt_tracks_tools_ctx_delta_skips_empty_error_and_toggles_in_settings
 #[test]
 fn turn_billed_spend_does_not_overwrite_context_and_clear_removes_stale_context() {
     let mut app = App::new();
-    app.threads = vec![ThreadItem {
+    app.thread_store.threads = vec![ThreadItem {
         id: "t-1".to_string(),
         title: "Main".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     }];
-    app.active_thread_id = "t-1".to_string();
+    app.thread_store.active_thread_id = "t-1".to_string();
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ContextUsageUpdated {
@@ -553,10 +553,10 @@ fn turn_billed_spend_does_not_overwrite_context_and_clear_removes_stale_context(
     );
 
     assert_eq!(
-        app.thread_context_usage.get("t-1").copied(),
+        app.thread_store.thread_context_usage.get("t-1").copied(),
         Some(ContextUsage::new(150_000, 1_000_000))
     );
-    let receipt = app.thread_blocks["t-1"]
+    let receipt = app.thread_store.thread_blocks["t-1"]
         .blocks
         .iter()
         .find(|b| matches!(b, TranscriptBlock::TurnReceipt { .. }))
@@ -583,5 +583,5 @@ fn turn_billed_spend_does_not_overwrite_context_and_clear_removes_stale_context(
             usage: ContextUsage::new(0, 0),
         },
     );
-    assert!(!app.thread_context_usage.contains_key("t-1"));
+    assert!(!app.thread_store.thread_context_usage.contains_key("t-1"));
 }

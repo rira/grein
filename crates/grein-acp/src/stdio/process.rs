@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 #[cfg(test)]
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
@@ -16,6 +17,7 @@ use tokio_util::codec::Decoder;
 
 use super::lock;
 use super::protocol::{AgentDriverError, JsonRpcMessage, JsonRpcNotification, StdioRunnerError};
+use super::rpc_client::JsonRpcTransport;
 
 const CHANNEL_CAPACITY: usize = 100;
 const NOTIFICATION_CAPACITY: usize = 256;
@@ -630,6 +632,47 @@ impl StdioProcessRunner {
             });
         }
         (stdin_tx, stdout_rx)
+    }
+}
+
+#[async_trait]
+impl JsonRpcTransport for StdioProcessRunner {
+    fn sender(&self) -> Option<mpsc::Sender<JsonRpcMessage>> {
+        StdioProcessRunner::sender(self)
+    }
+
+    fn take_incoming(&mut self) -> Option<mpsc::UnboundedReceiver<JsonRpcMessage>> {
+        self.take_raw_rx()
+    }
+
+    fn is_running(&self) -> bool {
+        StdioProcessRunner::is_running(self)
+    }
+
+    fn recent_stderr(&self) -> Vec<String> {
+        StdioProcessRunner::recent_stderr(self)
+    }
+
+    fn exit_status_summary(&self) -> Option<String> {
+        StdioProcessRunner::exit_status_summary(self)
+    }
+
+    async fn wait_for_stderr_briefly(&self, timeout: Duration) {
+        StdioProcessRunner::wait_for_stderr_briefly(self, timeout).await;
+    }
+
+    async fn harvest_exit_status_briefly(&self, max_wait: Duration) {
+        StdioProcessRunner::harvest_exit_status_briefly(self, max_wait).await;
+    }
+
+    async fn terminate(&self, timeout_dur: Duration) -> Result<(), StdioRunnerError> {
+        StdioProcessRunner::terminate(self, timeout_dur)
+            .await
+            .map(|_| ())
+    }
+
+    fn abort_tasks(&self) {
+        StdioProcessRunner::abort_tasks(self);
     }
 }
 

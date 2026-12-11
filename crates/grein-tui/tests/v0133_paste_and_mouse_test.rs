@@ -113,14 +113,14 @@ fn build_test_app_with_clipboard(clip_text: &str) -> App {
             ],
         },
     );
-    app.pty_screens.insert(
+    app.thread_store.pty_screens.insert(
         "t1".to_string(),
         PtyScreenSnapshot {
             bracketed_paste: true,
             ..PtyScreenSnapshot::default()
         },
     );
-    app.worktrees = vec![WorktreeEntry {
+    app.worktree_panel.worktrees = vec![WorktreeEntry {
         path: "/repos/app-wt".to_string(),
         repo_root: "/repos/app".to_string(),
         repo_name: "app".to_string(),
@@ -145,57 +145,57 @@ fn quick_switcher_supports_event_paste_super_v_ctrl_v_and_alt_v() {
     assert_eq!(app.top_modal(), Some(ActiveModal::QuickSwitcher));
 
     assert!(app.handle_paste_event("sh\r\nell\n"));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "shell");
-    assert_eq!(app.quick_switcher.as_ref().unwrap().cursor, 5);
+    assert_eq!(app.quick_switcher().unwrap().query, "shell");
+    assert_eq!(app.quick_switcher().unwrap().cursor, 5);
 
     // Clear query, then paste via SUPER+V, Ctrl+V, and Alt+V
-    app.quick_switcher.as_mut().unwrap().query.clear();
-    app.quick_switcher.as_mut().unwrap().cursor = 0;
+    app.modals.quick_switcher_mut().unwrap().query.clear();
+    app.modals.quick_switcher_mut().unwrap().cursor = 0;
 
     assert!(app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::SUPER)));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "agent");
+    assert_eq!(app.quick_switcher().unwrap().query, "agent");
 
-    app.quick_switcher.as_mut().unwrap().query.clear();
-    app.quick_switcher.as_mut().unwrap().cursor = 0;
+    app.modals.quick_switcher_mut().unwrap().query.clear();
+    app.modals.quick_switcher_mut().unwrap().cursor = 0;
     assert!(app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::CONTROL)));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "agent");
+    assert_eq!(app.quick_switcher().unwrap().query, "agent");
 
-    app.quick_switcher.as_mut().unwrap().query.clear();
-    app.quick_switcher.as_mut().unwrap().cursor = 0;
+    app.modals.quick_switcher_mut().unwrap().query.clear();
+    app.modals.quick_switcher_mut().unwrap().cursor = 0;
     assert!(app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::ALT)));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "agent");
+    assert_eq!(app.quick_switcher().unwrap().query, "agent");
 }
 
 #[test]
 fn help_filter_supports_event_paste_super_v_ctrl_v_and_alt_v() {
     let mut app = build_test_app_with_clipboard("mouse");
-    app.show_help_modal = true;
-    app.help_scroll_offset = 5;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
+    app.modals.help_mut().unwrap().scroll_offset = 5;
 
     // When filter is NOT active, Event::Paste and SUPER+V do not mutate help_filter_query
     assert!(!app.handle_paste_event("ignored"));
     assert!(!app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::SUPER)));
-    assert!(app.help_filter_query.is_empty());
+    assert!(app.modals.help().unwrap().filter_input.buffer.is_empty());
 
     // Activate filter via '/'
     assert!(app.handle_key_event(key(KeyCode::Char('/'), KeyModifiers::NONE)));
-    assert!(app.help_filter_active);
+    assert!(app.modals.help().is_some_and(|h| h.filter_active));
 
     assert!(app.handle_paste_event("ctrl\r\n"));
-    assert_eq!(app.help_filter_query, "ctrl");
-    assert_eq!(app.help_scroll_offset, 0);
+    assert_eq!(app.modals.help().unwrap().filter_input.buffer, "ctrl");
+    assert_eq!(app.modals.help().map_or(0, |h| h.scroll_offset), 0);
 
-    app.help_filter_query.clear();
+    app.modals.help_mut().unwrap().filter_input.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::SUPER)));
-    assert_eq!(app.help_filter_query, "mouse");
+    assert_eq!(app.modals.help().unwrap().filter_input.buffer, "mouse");
 
-    app.help_filter_query.clear();
+    app.modals.help_mut().unwrap().filter_input.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::CONTROL)));
-    assert_eq!(app.help_filter_query, "mouse");
+    assert_eq!(app.modals.help().unwrap().filter_input.buffer, "mouse");
 
-    app.help_filter_query.clear();
+    app.modals.help_mut().unwrap().filter_input.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::ALT)));
-    assert_eq!(app.help_filter_query, "mouse");
+    assert_eq!(app.modals.help().unwrap().filter_input.buffer, "mouse");
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn write_shell_paste_handles_super_v_skips_empty_paste_and_strips_nested_end_mar
 
     // 4. SUPER+V (Cmd+V) in Terminal async mode queues PasteClipboard{prefer_image:false}
     //    and apply_clipboard_pasted routes text to PtyWrite via encode_paste
-    app.async_clipboard = true;
+    app.ui_prefs.async_clipboard = true;
     assert!(app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::SUPER)));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -248,7 +248,7 @@ fn settings_color_bare_cr_modal_priority_group_guard_and_status_notice_clear() {
     let mut app = build_test_app_with_clipboard("ignored");
     app.open_theme_picker();
     {
-        let picker = app.theme_picker.as_mut().unwrap();
+        let picker = app.modals.settings_mut().unwrap();
         picker.active_tab = SettingsModalTab::Colors;
         picker.color_input = Some(String::new());
     }
@@ -256,8 +256,7 @@ fn settings_color_bare_cr_modal_priority_group_guard_and_status_notice_clear() {
     // Bare \r multiline paste (Terminal.app) takes only first non-empty line
     assert!(app.handle_paste_event("\r  #ff00aa \r#112233\r"));
     assert_eq!(
-        app.theme_picker
-            .as_ref()
+        app.theme_picker()
             .unwrap()
             .color_input
             .as_deref(),
@@ -265,7 +264,7 @@ fn settings_color_bare_cr_modal_priority_group_guard_and_status_notice_clear() {
     );
 
     // Higher-priority modal (Permission) must block paste from leaking into theme_picker.color_input
-    app.pending_permission = Some(PendingPermission {
+    app.push_permission(PendingPermission {
         request_id: "req-1".to_string(),
         thread_id: Some("a1".to_string()),
         tool_name: Some("Bash".to_string()),
@@ -277,8 +276,7 @@ fn settings_color_bare_cr_modal_priority_group_guard_and_status_notice_clear() {
     assert!(!app.handle_paste_event("#000000"));
     assert!(!app.handle_key_event(key(KeyCode::Char('v'), KeyModifiers::SUPER)));
     assert_eq!(
-        app.theme_picker
-            .as_ref()
+        app.theme_picker()
             .unwrap()
             .color_input
             .as_deref(),
@@ -286,17 +284,17 @@ fn settings_color_bare_cr_modal_priority_group_guard_and_status_notice_clear() {
     );
 
     // Close modals and test Composer paste clears stale status_notice
-    app.pending_permission = None;
-    app.theme_picker = None;
+    app.modals.take_active_permission();
+    app.modals.active = None;
     app.set_focus(FocusedPane::Composer);
-    app.status_notice = Some("Stale notice".to_string());
+    app.interaction.status_notice = Some("Stale notice".to_string());
     assert!(app.handle_paste_event("hello world"));
     assert_eq!(app.composer_input(), "hello world");
-    assert_eq!(app.status_notice, None);
+    assert_eq!(app.interaction.status_notice, None);
 
     // Group active guard in handle_paste_event
     app.switch_thread("g1");
-    app.focused_pane = FocusedPane::Composer; // force inconsistent focus to verify guard
+    app.interaction.focused_pane = FocusedPane::Composer; // force inconsistent focus to verify guard
     assert!(!app.handle_paste_event("should not paste"));
     assert!(app.composer_input().is_empty());
     app.switch_thread("a1");
@@ -331,11 +329,11 @@ fn finder_non_image_file_url_script_returns_without_tiff_fallback_and_heic_path_
     let _ = std::fs::remove_dir_all(&tmp_dir);
     assert!(!pasted);
     assert!(
-        app.status_notice
+        app.interaction.status_notice
             .as_deref()
             .is_some_and(|n| n.contains("exceeds 10 MiB limit")),
         "expected .heic path to enter image attachment validation, got notice={:?} buf={:?}",
-        app.status_notice,
+        app.interaction.status_notice,
         app.composer_input()
     );
 }
@@ -343,20 +341,20 @@ fn finder_non_image_file_url_script_returns_without_tiff_fallback_and_heic_path_
 #[test]
 fn ctrl_g_m_toggles_mouse_capture_renders_badge_zooms_worktree_diff_and_help_fits_110x30() {
     let mut app = build_test_app_with_clipboard("");
-    assert!(app.mouse_capture);
+    assert!(app.ui_prefs.mouse_capture);
 
     // Default status bar omits mouse:off
     let on_screen = render_screen(&mut app, 120, 26);
     assert!(!on_screen.contains("mouse:off"), "{on_screen}");
 
     // Ctrl+G m toggles mouse_capture off in Grein MANAGE view and clears sidebar_unhidden_by_manage
-    app.sidebar_hidden = true;
+    app.ui_prefs.sidebar_hidden = true;
     assert!(app.handle_key_event(key(KeyCode::Char('g'), KeyModifiers::CONTROL)));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('m'), KeyModifiers::NONE)));
-    assert!(!app.mouse_capture);
+    assert!(!app.ui_prefs.mouse_capture);
     assert!(app
         .pending_actions
         .contains(&AppAction::SetMouseCapture(false)));
@@ -366,36 +364,36 @@ fn ctrl_g_m_toggles_mouse_capture_renders_badge_zooms_worktree_diff_and_help_fit
     }));
     // Pressing 'z' after 'm' must hide sidebar (proving sidebar_unhidden_by_manage was cleared)
     assert!(app.handle_key_event(key(KeyCode::Char('z'), KeyModifiers::NONE)));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     assert!(app.handle_key_event(key(KeyCode::Char('g'), KeyModifiers::CONTROL)));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
 
     let off_screen = render_screen(&mut app, 120, 26);
     assert!(off_screen.contains("mouse:off"), "{off_screen}");
 
     // Also toggles back on in Worktrees MANAGE view
     assert!(app.handle_key_event(key(KeyCode::Tab, KeyModifiers::NONE)));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert!(app.handle_key_event(key(KeyCode::Char('m'), KeyModifiers::NONE)));
-    assert!(app.mouse_capture);
+    assert!(app.ui_prefs.mouse_capture);
 
     // WorktreeDiff pane strips left/right borders when sidebar_hidden == true
-    app.sidebar_hidden = true;
+    app.ui_prefs.sidebar_hidden = true;
     let wt_zoom_screen = render_screen(&mut app, 100, 24);
     let top_row = wt_zoom_screen.lines().next().unwrap();
     assert!(
         !top_row.starts_with('╭') && !top_row.ends_with('╮'),
         "zoomed WorktreeDiff must strip left/right borders, got top row: {top_row:?}"
     );
-    app.sidebar_hidden = false;
+    app.ui_prefs.sidebar_hidden = false;
 
     // Help modal includes 'm'/'mouse' in MANAGE and fits 110x30 with help_max_scroll == 0
     for preset in [KeymapPreset::Standard, KeymapPreset::MacOs] {
-        app.keymap.preset = preset;
-        app.show_help_modal = true;
+        app.ui_prefs.keymap.preset = preset;
+        app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
         let help_screen = render_screen(&mut app, 110, 30);
         assert_eq!(
-            app.help_max_scroll, 0,
+            app.modals.help().map_or(0, |h| h.max_scroll), 0,
             "Help modal must fit 110x30 for {preset:?}:\n{help_screen}"
         );
         assert!(help_screen.contains("mouse"), "{help_screen}");

@@ -12,8 +12,8 @@ use super::write_executable_script;
 use crate::bootstrap::adapter::{EngineClientPort, InitialSessionMode};
 use crate::daemon::run_daemon_with_engine;
 use crate::engine::{
-    dispatch_json_rpc, AcpBackendConfig, EngineClient, EngineDependencies, InProcessEngine,
-    ThreadUseCasePort, UnixSocketEngineClient,
+    dispatch_json_rpc, AcpBackendConfig, AgentSessionPort, AgentTurnPort, EngineClient,
+    EngineDependencies, InProcessEngine, ThreadUseCasePort, UnixSocketEngineClient,
 };
 
 fn build_engine_with_script(

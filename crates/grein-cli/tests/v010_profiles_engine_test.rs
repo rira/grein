@@ -17,8 +17,8 @@ use grein_cli::bootstrap::profile_runtime::{
     AgentIsolationPort, HostIsolatedConfigProvider, PodmanPodIsolationProvider,
 };
 use grein_cli::engine::{
-    dispatch_json_rpc, AcpBackendConfig, EngineClient, EngineDependencies, InProcessEngine,
-    ThreadUseCasePort,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, EngineDependencies,
+    InProcessEngine, ProfileUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
 };
 use grein_core::model::{AuthorRole, ConversationNode, ThreadKind};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
@@ -699,7 +699,10 @@ async fn test_host_isolation_scoped_drivers_mcp_json_env_and_live_policy_gate() 
     );
     deps.prefs = Some(prefs as Arc<dyn PreferenceRepository>);
     deps.agent_factory = Arc::clone(&factory) as Arc<dyn AgentDriverFactory>;
-    deps.host_isolation = Arc::new(HostIsolatedConfigProvider::new());
+    deps.isolation_backends.insert(
+        IsolationBackend::Host.into(),
+        Arc::new(HostIsolatedConfigProvider::new()),
+    );
     deps.policy =
         Some(Arc::new(PolicyGate::new(build_runtime_policy("auto", &repo)))
             as Arc<dyn PermissionPolicyPort>);
@@ -870,12 +873,18 @@ async fn test_podman_isolation_pods_per_root_sidecars_ro_mounts_and_teardown() {
     );
     deps.prefs = Some(prefs as Arc<dyn PreferenceRepository>);
     deps.agent_factory = Arc::clone(&factory) as Arc<dyn AgentDriverFactory>;
-    deps.host_isolation = Arc::new(HostIsolatedConfigProvider::with_container_runtime(
-        Arc::clone(&container_rt) as Arc<dyn ContainerRuntimePort>,
-    ));
-    deps.podman_isolation = Arc::new(PodmanPodIsolationProvider::new(
-        Arc::clone(&container_rt) as Arc<dyn ContainerRuntimePort>,
-    ));
+    deps.isolation_backends.insert(
+        IsolationBackend::Host.into(),
+        Arc::new(HostIsolatedConfigProvider::with_container_runtime(
+            Arc::clone(&container_rt) as Arc<dyn ContainerRuntimePort>,
+        )),
+    );
+    deps.isolation_backends.insert(
+        IsolationBackend::Podman.into(),
+        Arc::new(PodmanPodIsolationProvider::new(
+            Arc::clone(&container_rt) as Arc<dyn ContainerRuntimePort>,
+        )),
+    );
 
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
     engine.set_state_dir(state_dir.clone());

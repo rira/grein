@@ -1,0 +1,358 @@
+mod trait_impl;
+mod transfer;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+
+use crate::error::{CoreError, Result};
+use crate::paths::{non_empty_trimmed, resolve_config_base_from_env};
+
+use super::helpers::{
+    is_readonly_or_cantopen, normalize_keymap_profile_lossy, normalize_tool_approval_policy_lossy,
+    read_prefs_from_path, read_prefs_immutable, upsert_preference, validate_keymap_profile,
+    validate_tool_approval_policy, wal_sidecar_path,
+};
+use super::policy::{
+    validate_theme_color_override, PreferencePolicyRegistry, BANG_INTERACTIVE_SHELL_KEY,
+    BANG_SHELL_RC_KEY, CHROME_NAMESPACE, KEYBINDING_NAMESPACE, KEYMAP_PROFILE_KEY,
+    MOUSE_CAPTURE_KEY, THEME_NAME_KEY, TOOL_APPROVAL_POLICY_KEY, UI_NAMESPACE,
+};
+use super::{parse_bool_lossy, ChromeVisibilityPrefs, THEME_NAMESPACE};
+
+pub fn resolve_prefs_db_path_from_env(
+    config_db: Option<&str>,
+    xdg_config_home: Option<&str>,
+    home: Option<&str>,
+) -> Option<PathBuf> {
+    if let Some(path) = non_empty_trimmed(config_db) {
+        return Some(PathBuf::from(path));
+    }
+    resolve_config_base_from_env(None, xdg_config_home, home).map(|dir| dir.join("grein.db"))
+}
+
+pub fn default_prefs_db_path() -> Option<PathBuf> {
+    let config_db = std::env::var("GREIN_CONFIG_DB").ok();
+    let xdg_config_home = std::env::var("XDG_CONFIG_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    resolve_prefs_db_path_from_env(
+        config_db.as_deref(),
+        xdg_config_home.as_deref(),
+        home.as_deref(),
+    )
+}
+
+#[derive(Debug)]
+pub struct UserPrefsStore {
+    conn: Mutex<rusqlite::Connection>,
+}
+
+impl UserPrefsStore {
+    fn init_connection(conn: Connection, enable_wal: bool) -> Result<Self> {
+        if enable_wal {
+            conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
+        } else {
+            conn.execute_batch("PRAGMA busy_timeout=5000;")?;
+        }
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS preferences (
+                namespace TEXT NOT NULL,
+                key TEXT NOT NULL,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (namespace, key)
+            );
+            CREATE TABLE IF NOT EXISTS profiles (
+                name TEXT PRIMARY KEY,
+                config_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );",
+        )?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    pub(in crate::prefs) fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.conn
+            .lock()
+            .map_err(|_| CoreError::SyncError("preferences connection mutex poisoned".to_string()))
+    }
+
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    CoreError::SyncError(format!(
+                        "failed to create preferences directory '{}': {e}",
+                        parent.display()
+                    ))
+                })?;
+            }
+        }
+        let conn = Connection::open(path)?;
+        Self::init_connection(conn, true)
+    }
+
+    pub fn open_default() -> Result<Option<Self>> {
+        match default_prefs_db_path() {
+            Some(path) => Self::open(&path).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        Self::init_connection(conn, false)
+    }
+
+    pub fn open_read_only_snapshot(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Self::in_memory();
+        }
+
+        let ro_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let has_nonempty_wal = wal_sidecar_path(path)
+            .metadata()
+            .map(|m| m.len() > 0)
+            .unwrap_or(false);
+
+        let (entries, profiles) = if !has_nonempty_wal {
+            read_prefs_immutable(path, ro_flags)?
+        } else {
+            match read_prefs_from_path(path, ro_flags) {
+                Ok(entries) => entries,
+                Err(err) if is_readonly_or_cantopen(&err) => {
+                    read_prefs_immutable(path, ro_flags)?
+                }
+                Err(err) => return Err(err.into()),
+            }
+        };
+
+        let snapshot = Self::in_memory()?;
+        if !entries.is_empty() || !profiles.is_empty() {
+            let mut mem_conn = snapshot.lock()?;
+            let tx = mem_conn.transaction()?;
+            for (namespace, key, value) in entries {
+                upsert_preference(&tx, &namespace, &key, &value)?;
+            }
+            for (name, config_json, updated_at) in profiles {
+                tx.execute(
+                    "INSERT INTO profiles (name, config_json, updated_at)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT(name) DO UPDATE SET
+                        config_json = excluded.config_json,
+                        updated_at = excluded.updated_at",
+                    params![name, config_json, updated_at],
+                )?;
+            }
+            tx.commit()?;
+        }
+        Ok(snapshot)
+    }
+
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        Self::open_read_only_snapshot(path)
+    }
+
+    pub fn get(&self, namespace: &str, key: &str) -> Result<Option<String>> {
+        let conn = self.lock()?;
+        let value = conn
+            .query_row(
+                "SELECT value FROM preferences WHERE namespace = ?1 AND key = ?2",
+                params![namespace, key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value)
+    }
+
+    pub fn set(&self, namespace: &str, key: &str, value: &str) -> Result<()> {
+        let (namespace, key) = PreferencePolicyRegistry::validate_namespace_and_key(namespace, key)?;
+        let conn = self.lock()?;
+        PreferencePolicyRegistry::apply_write(&conn, namespace, key, value)
+    }
+
+    pub fn delete(&self, namespace: &str, key: &str) -> Result<bool> {
+        let conn = self.lock()?;
+        let affected = conn.execute(
+            "DELETE FROM preferences WHERE namespace = ?1 AND key = ?2",
+            params![namespace, key],
+        )?;
+        Ok(affected > 0)
+    }
+
+    pub fn list_namespace(&self, namespace: &str) -> Result<BTreeMap<String, String>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare("SELECT key, value FROM preferences WHERE namespace = ?1 ORDER BY key ASC")?;
+        let rows = stmt.query_map(params![namespace], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut entries = BTreeMap::new();
+        for row in rows {
+            let (key, value) = row?;
+            entries.insert(key, value);
+        }
+        Ok(entries)
+    }
+
+    fn clear_namespace(&self, namespace: &str) -> Result<usize> {
+        let conn = self.lock()?;
+        let affected = conn.execute(
+            "DELETE FROM preferences WHERE namespace = ?1",
+            params![namespace],
+        )?;
+        Ok(affected)
+    }
+
+    pub fn keybindings(&self) -> Result<BTreeMap<String, String>> {
+        self.list_namespace(KEYBINDING_NAMESPACE)
+    }
+
+    pub fn set_keybinding(&self, action: &str, binding: &str) -> Result<()> {
+        self.set(KEYBINDING_NAMESPACE, action, binding)
+    }
+
+    pub fn remove_keybinding(&self, action: &str) -> Result<bool> {
+        self.delete(KEYBINDING_NAMESPACE, action)
+    }
+
+    pub fn clear_keybindings(&self) -> Result<usize> {
+        self.clear_namespace(KEYBINDING_NAMESPACE)
+    }
+
+    pub fn theme(&self) -> Result<Option<String>> {
+        self.get(THEME_NAMESPACE, THEME_NAME_KEY)
+    }
+
+    pub fn set_theme(&self, name: &str) -> Result<()> {
+        self.set(THEME_NAMESPACE, THEME_NAME_KEY, name)
+    }
+
+    pub fn theme_prefs(&self) -> Result<BTreeMap<String, String>> {
+        self.list_namespace(THEME_NAMESPACE)
+    }
+
+    pub fn set_theme_pref(&self, key: &str, value: &str) -> Result<()> {
+        self.set(THEME_NAMESPACE, key, value)
+    }
+
+    pub fn set_theme_color_override(&self, token: &str, value: Option<&str>) -> Result<()> {
+        let (normalized_token, normalized_value) = validate_theme_color_override(token, value)?;
+        match normalized_value {
+            Some(trimmed_value) => self.set(THEME_NAMESPACE, normalized_token, trimmed_value),
+            None => {
+                let _ = self.delete(THEME_NAMESPACE, normalized_token)?;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn clear_theme_prefs(&self) -> Result<usize> {
+        self.clear_namespace(THEME_NAMESPACE)
+    }
+
+    pub fn ui_prefs(&self) -> Result<BTreeMap<String, String>> {
+        self.list_namespace(UI_NAMESPACE)
+    }
+
+    pub fn set_ui_pref(&self, key: &str, value: &str) -> Result<()> {
+        self.set(UI_NAMESPACE, key, value)
+    }
+
+    pub fn clear_ui_prefs(&self) -> Result<usize> {
+        self.clear_namespace(UI_NAMESPACE)
+    }
+
+    pub fn chrome_visibility(&self) -> Result<ChromeVisibilityPrefs> {
+        let entries = self.list_namespace(CHROME_NAMESPACE)?;
+        Ok(ChromeVisibilityPrefs::from_entries(&entries))
+    }
+
+    pub fn set_chrome_visibility(&self, prefs: &ChromeVisibilityPrefs) -> Result<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        for (key, value) in prefs.to_entries() {
+            upsert_preference(&tx, CHROME_NAMESPACE, &key, &value)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn clear_chrome_visibility(&self) -> Result<usize> {
+        self.clear_namespace(CHROME_NAMESPACE)
+    }
+
+    pub fn keymap_profile(&self) -> Result<Option<String>> {
+        let raw = self.get(UI_NAMESPACE, KEYMAP_PROFILE_KEY)?;
+        Ok(raw.as_deref().and_then(normalize_keymap_profile_lossy))
+    }
+
+    pub fn set_keymap_profile(&self, profile: Option<&str>) -> Result<()> {
+        match validate_keymap_profile(profile)? {
+            Some(normalized) => self.set(UI_NAMESPACE, KEYMAP_PROFILE_KEY, normalized),
+            None => {
+                let _ = self.delete(UI_NAMESPACE, KEYMAP_PROFILE_KEY)?;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn bang_interactive_shell(&self) -> Result<bool> {
+        let raw = self.get(UI_NAMESPACE, BANG_INTERACTIVE_SHELL_KEY)?;
+        Ok(raw.as_deref().and_then(parse_bool_lossy).unwrap_or(false))
+    }
+
+    pub fn set_bang_interactive_shell(&self, interactive: bool) -> Result<()> {
+        self.set(
+            UI_NAMESPACE,
+            BANG_INTERACTIVE_SHELL_KEY,
+            if interactive { "true" } else { "false" },
+        )
+    }
+
+    pub fn bang_shell_rc(&self) -> Result<Option<String>> {
+        let raw = self.get(UI_NAMESPACE, BANG_SHELL_RC_KEY)?;
+        Ok(non_empty_trimmed(raw.as_deref()).map(str::to_string))
+    }
+
+    pub fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> Result<()> {
+        match non_empty_trimmed(rc_path) {
+            Some(trimmed) => self.set(UI_NAMESPACE, BANG_SHELL_RC_KEY, trimmed),
+            None => {
+                let _ = self.delete(UI_NAMESPACE, BANG_SHELL_RC_KEY)?;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn tool_approval_policy(&self) -> Result<String> {
+        let raw = self.get(UI_NAMESPACE, TOOL_APPROVAL_POLICY_KEY)?;
+        Ok(raw
+            .as_deref()
+            .map(normalize_tool_approval_policy_lossy)
+            .unwrap_or("safe")
+            .to_string())
+    }
+
+    pub fn set_tool_approval_policy(&self, policy: &str) -> Result<()> {
+        let normalized = validate_tool_approval_policy(policy)?;
+        self.set(UI_NAMESPACE, TOOL_APPROVAL_POLICY_KEY, normalized)
+    }
+
+    pub fn mouse_capture(&self) -> Result<bool> {
+        let raw = self.get(UI_NAMESPACE, MOUSE_CAPTURE_KEY)?;
+        Ok(raw.as_deref().and_then(parse_bool_lossy).unwrap_or(true))
+    }
+
+    pub fn set_mouse_capture(&self, enabled: bool) -> Result<()> {
+        self.set(
+            UI_NAMESPACE,
+            MOUSE_CAPTURE_KEY,
+            if enabled { "true" } else { "false" },
+        )
+    }
+}

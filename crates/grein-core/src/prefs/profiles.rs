@@ -7,9 +7,8 @@ use crate::profiles::{
 };
 
 use super::helpers::upsert_preference;
-use super::store::{UserPrefsStore, UI_NAMESPACE};
-
-pub(super) const DEFAULT_PROFILE_KEY: &str = "default_profile";
+use super::policy::{PreferencePolicyRegistry, DEFAULT_PROFILE_KEY, UI_NAMESPACE};
+use super::store::UserPrefsStore;
 
 impl UserPrefsStore {
     pub fn list_profiles(&self) -> Result<Vec<ProfileConfig>> {
@@ -136,23 +135,9 @@ impl UserPrefsStore {
     }
 
     pub fn set_default_profile(&self, name: &str) -> Result<()> {
-        let normalized = validate_profile_name(name)?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if normalized != DEFAULT_PROFILE_NAME {
-            let exists: Option<i64> = tx
-                .query_row(
-                    "SELECT 1 FROM profiles WHERE name = ?1",
-                    params![normalized],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if exists.is_none() {
-                return Err(CoreError::SyncError(format!(
-                    "cannot set default profile to unknown profile '{normalized}'"
-                )));
-            }
-        }
+        let normalized = PreferencePolicyRegistry::validate_default_profile(&tx, name)?;
         upsert_preference(&tx, UI_NAMESPACE, DEFAULT_PROFILE_KEY, &normalized)?;
         tx.commit()?;
         Ok(())

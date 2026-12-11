@@ -701,7 +701,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         )
         .unwrap();
     }
-    assert_eq!(app.input_buffer, "hello");
+    assert_eq!(app.composer.input_buffer, "hello");
     assert_eq!(app.composer_content(), "hello");
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(render_to_string(&terminal).contains("hello"));
@@ -735,16 +735,16 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
             billed_tokens: None,
         },
     );
-    assert!(app.active_transcript_md.contains("Tokens concatenate smoothly"));
-    assert_eq!(app.active_transcript_md.matches("## Assistant").count(), 1);
+    assert!(app.thread_store.active_transcript_md.contains("Tokens concatenate smoothly"));
+    assert_eq!(app.thread_store.active_transcript_md.matches("## Assistant").count(), 1);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let streamed_screen = render_to_string(&terminal);
     assert!(streamed_screen.contains("✦ Tokens concatenate smoothly"));
     assert!(!streamed_screen.contains("Assistant"));
 
     // 3. Shell escape !echo hi emits ShellOutput block into transcript
-    app.input_buffer = "!echo hi".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "!echo hi".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     handle_event(
         &mut app,
         Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
@@ -762,7 +762,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         apply_engine_event(&mut app, ev);
     }
     assert!(app
-        .active_transcript_md
+        .thread_store.active_transcript_md
         .contains("$ echo hi (exit 0)\n```ansi\nhi\n```"));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(render_to_string(&terminal).contains("$ echo hi (exit 0)"));
@@ -795,8 +795,8 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     .unwrap();
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
-    app.input_buffer = "/:branch bugfix".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "/:branch bugfix".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     handle_event(
         &mut app,
         Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
@@ -828,8 +828,8 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
             billed_tokens: None,
         },
     );
-    assert!(app.active_transcript_md.contains("BUGFIX_ISOLATED"));
-    assert!(!app.active_transcript_md.contains("Tokens concatenate smoothly"));
+    assert!(app.thread_store.active_transcript_md.contains("BUGFIX_ISOLATED"));
+    assert!(!app.thread_store.active_transcript_md.contains("Tokens concatenate smoothly"));
 
     // Switch back to Trunk via Ctrl+G (Composer -> Tree) + Up navigation + Enter
     handle_event(
@@ -840,10 +840,10 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 
     // Move Up until Tree selection lands on Thread(t-trunk)
-    for _ in 0..app.tree.nodes.len() {
-        if let Some(idx) = app.tree.selected_index() {
+    for _ in 0..app.thread_store.tree.nodes.len() {
+        if let Some(idx) = app.thread_store.tree.selected_index() {
             if matches!(
-                app.tree.nodes.get(idx),
+                app.thread_store.tree.nodes.get(idx),
                 Some(grein_tui::ui::tree::TreeNode::Thread(t)) if t.id == "t-trunk"
             ) {
                 break;
@@ -862,8 +862,8 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     .unwrap();
     assert_eq!(app.active_thread_id(), "t-trunk");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    assert!(app.active_transcript_md.contains("Tokens concatenate smoothly"));
-    assert!(!app.active_transcript_md.contains("BUGFIX_ISOLATED"));
+    assert!(app.thread_store.active_transcript_md.contains("Tokens concatenate smoothly"));
+    assert!(!app.thread_store.active_transcript_md.contains("BUGFIX_ISOLATED"));
 
     // Switch back to bugfix branch via Ctrl+G -> Tree Enter and confirm isolation in both directions
     handle_event(
@@ -871,10 +871,10 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         Event::Key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)),
     )
     .unwrap();
-    for _ in 0..app.tree.nodes.len() {
-        if let Some(idx) = app.tree.selected_index() {
+    for _ in 0..app.thread_store.tree.nodes.len() {
+        if let Some(idx) = app.thread_store.tree.selected_index() {
             if matches!(
-                app.tree.nodes.get(idx),
+                app.thread_store.tree.nodes.get(idx),
                 Some(grein_tui::ui::tree::TreeNode::Thread(t)) if t.id == b2.id
             ) {
                 break;
@@ -892,8 +892,8 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     )
     .unwrap();
     assert_eq!(app.active_thread_id(), b2.id);
-    assert!(app.active_transcript_md.contains("BUGFIX_ISOLATED"));
-    assert!(!app.active_transcript_md.contains("Tokens concatenate smoothly"));
+    assert!(app.thread_store.active_transcript_md.contains("BUGFIX_ISOLATED"));
+    assert!(!app.thread_store.active_transcript_md.contains("Tokens concatenate smoothly"));
 
     // 5. PermissionRequested popup renders visibly -> 'y' approves, 'n' denies
     apply_engine_event(
@@ -928,7 +928,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
             )
         ))
     );
-    assert!(app.pending_permission.is_none());
+    assert!(app.active_permission().is_none());
 
     apply_engine_event(
         &mut app,
@@ -956,7 +956,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
             )
         ))
     );
-    assert!(app.pending_permission.is_none());
+    assert!(app.active_permission().is_none());
 
     // 8. Esc during "streaming" emits CancelTurn
     apply_engine_event(
@@ -967,7 +967,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
         },
     );
     assert_eq!(
-        app.thread_statuses.get(&b2.id).map(String::as_str),
+        app.thread_store.thread_statuses.get(&b2.id).map(String::as_str),
         Some("streaming")
     );
     handle_event(
@@ -1315,7 +1315,7 @@ async fn test_e2e_tree_vertical_scrolling_short_viewport() {
         .unwrap();
     }
     draw_frame_mut(&mut terminal_c, &mut app).unwrap();
-    assert!(app.tree.scroll_offset > 0);
+    assert!(app.thread_store.tree.scroll_offset > 0);
     for _ in 0..13 {
         handle_event(
             &mut app,
@@ -1324,7 +1324,7 @@ async fn test_e2e_tree_vertical_scrolling_short_viewport() {
         .unwrap();
     }
     draw_frame_mut(&mut terminal_c, &mut app).unwrap();
-    assert_eq!(app.tree.scroll_offset, 0);
+    assert_eq!(app.thread_store.tree.scroll_offset, 0);
 }
 
 #[tokio::test]
@@ -2386,7 +2386,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
 
     // Help modal must contain new 2-mode keymap rows and zero /wb
     let mut help_app = App::new();
-    help_app.show_help_modal = true;
+    help_app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut help_term = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut help_term, &mut help_app).unwrap();
     let help_screen = render_to_string(&help_term);

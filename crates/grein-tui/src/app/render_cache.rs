@@ -191,42 +191,7 @@ impl TranscriptRenderCache {
 
 pub fn theme_fingerprint(palette: &ThemePalette) -> u64 {
     let mut h = DefaultHasher::new();
-    for c in [
-        palette.bg,
-        palette.panel_bg,
-        palette.status_bar_bg,
-        palette.selection_bg,
-        palette.selection_fg,
-        palette.selection_bar,
-        palette.border_focused,
-        palette.border_unfocused,
-        palette.table_border,
-        palette.table_header,
-        palette.heading,
-        palette.text,
-        palette.user_text,
-        palette.inline_code,
-        palette.inline_code_bg,
-        palette.code_comment,
-        palette.muted,
-        palette.ghost_text,
-        palette.accent,
-        palette.accent_secondary,
-        palette.user_accent,
-        palette.dirty,
-        palette.success,
-        palette.error,
-        palette.warning,
-        palette.diff_add,
-        palette.diff_del,
-        palette.diff_hunk,
-        palette.pill_write_bg,
-        palette.pill_write_fg,
-        palette.pill_manage_bg,
-        palette.pill_manage_fg,
-    ] {
-        c.hash(&mut h);
-    }
+    palette.hash_tokens(&mut h);
     h.finish()
 }
 
@@ -248,12 +213,30 @@ pub fn compute_transcript_cache_key(
     truecolor: bool,
     now_ms: u64,
 ) -> TranscriptCacheKey {
+    compute_transcript_cache_key_with_theme(
+        state,
+        &state.ui_prefs.theme_palette,
+        display_thread_id,
+        inner_width,
+        truecolor,
+        now_ms,
+    )
+}
+
+pub fn compute_transcript_cache_key_with_theme(
+    state: &App,
+    theme: &ThemePalette,
+    display_thread_id: &str,
+    inner_width: usize,
+    truecolor: bool,
+    now_ms: u64,
+) -> TranscriptCacheKey {
     let active_id = state.active_thread_id();
     let display_md: &str = if display_thread_id == active_id {
-        &state.active_transcript_md
+        &state.thread_store.active_transcript_md
     } else {
         state
-            .thread_transcripts
+            .thread_store.thread_transcripts
             .get(display_thread_id)
             .map(String::as_str)
             .unwrap_or("")
@@ -261,18 +244,18 @@ pub fn compute_transcript_cache_key(
     let use_blocks = state.has_synchronized_blocks(display_thread_id, display_md);
     let mut h = DefaultHasher::new();
 
-    if let Some(meta) = state.thread_meta.get(display_thread_id) {
+    if let Some(meta) = state.thread_store.thread_meta.get(display_thread_id) {
         if meta.kind != grein_core::ThreadKind::Group {
             if let Some(ref parent_id) = meta.parent_thread_id {
                 let parent_is_group = state
-                    .thread_meta
+                    .thread_store.thread_meta
                     .get(parent_id)
                     .is_some_and(|pm| pm.kind == grein_core::ThreadKind::Group);
                 true.hash(&mut h);
                 parent_is_group.hash(&mut h);
                 if !parent_is_group {
                     let parent_title = state
-                        .threads
+                        .thread_store.threads
                         .iter()
                         .find(|t| t.id == *parent_id)
                         .map(|t| t.title.as_str())
@@ -290,7 +273,7 @@ pub fn compute_transcript_cache_key(
     let mut running_tool_elapsed_sec: Option<u64> = None;
 
     if use_blocks {
-        if let Some(blocks) = state.thread_blocks.get(display_thread_id) {
+        if let Some(blocks) = state.thread_store.thread_blocks.get(display_thread_id) {
             blocks_count = blocks.blocks.len();
             let mut running_hash = DefaultHasher::new();
             let mut has_running = false;
@@ -397,12 +380,12 @@ pub fn compute_transcript_cache_key(
         thread_id: display_thread_id.to_string(),
         inner_width,
         truecolor,
-        theme_fp: theme_fingerprint(&state.theme_palette),
+        theme_fp: theme_fingerprint(theme),
         content_fp: h.finish(),
         content_len: display_md.len(),
         use_blocks,
         blocks_count,
-        show_turn_receipts: state.chrome_visibility.show_turn_receipts,
+        show_turn_receipts: state.ui_prefs.chrome_visibility.show_turn_receipts,
         running_tool_elapsed_sec,
     }
 }
@@ -434,7 +417,7 @@ impl App {
         let msg = message.into();
         self.toast.expires_at = Some(Instant::now() + ttl);
         self.toast.toast_text = Some(msg.clone());
-        self.status_notice = Some(msg);
+        self.interaction.status_notice = Some(msg);
     }
 
     pub fn set_positive_toast(&mut self, message: impl Into<String>) {
@@ -444,13 +427,13 @@ impl App {
     pub fn set_persistent_notice(&mut self, message: impl Into<String>) {
         self.toast.expires_at = None;
         self.toast.toast_text = None;
-        self.status_notice = Some(message.into());
+        self.interaction.status_notice = Some(message.into());
     }
 
     pub fn clear_status_notice(&mut self) {
         self.toast.expires_at = None;
         self.toast.toast_text = None;
-        self.status_notice = None;
+        self.interaction.status_notice = None;
     }
 
     pub fn expire_toast_if_needed(&mut self, now: Instant) -> bool {
@@ -462,8 +445,8 @@ impl App {
         }
         self.toast.expires_at = None;
         let expected = self.toast.toast_text.take();
-        if self.status_notice.as_ref() == expected.as_ref() && self.status_notice.is_some() {
-            self.status_notice = None;
+        if self.interaction.status_notice.as_ref() == expected.as_ref() && self.interaction.status_notice.is_some() {
+            self.interaction.status_notice = None;
             true
         } else {
             false
@@ -471,25 +454,28 @@ impl App {
     }
 
     pub fn has_active_animation(&self) -> bool {
-        self.thread_statuses
+        self.thread_store.thread_statuses
             .values()
             .any(|s| matches!(s.as_str(), "streaming" | "executing" | "thinking"))
-            || self.thread_active_tool.values().any(Option::is_some)
-            || self.thread_active_tools.values().any(|v| !v.is_empty())
-            || self.thread_thoughts.values().any(|t| !t.is_empty())
+            || self.thread_store.thread_active_tool.values().any(Option::is_some)
+            || self.thread_store.thread_active_tools.values().any(|v| !v.is_empty())
+            || self.thread_store.thread_thoughts.values().any(|t| !t.is_empty())
             || self
-                .thread_subagents
+                .thread_store.thread_subagents
                 .values()
                 .flatten()
                 .any(|sa| matches!(sa.status, SubagentStatus::Running))
-            || self.thread_plans.values().flatten().any(|e| {
+            || self.thread_store.thread_plans.values().flatten().any(|e| {
                 matches!(
                     e.status,
                     PlanEntryStatus::InProgress | PlanEntryStatus::Pending
                 )
             })
-            || self.session_picker.as_ref().is_some_and(|p| p.loading)
-            || self.thread_blocks.get(&self.active_thread_id).is_some_and(|b| {
+            || self
+                .modals
+                .session_picker()
+                .is_some_and(|p| p.loading)
+            || self.thread_store.thread_blocks.get(&self.thread_store.active_thread_id).is_some_and(|b| {
                 b.blocks.iter().rev().any(|blk| {
                     matches!(
                         blk,

@@ -206,8 +206,8 @@ impl TuiEnginePort for RecordingEngine {
 #[test]
 fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
     let mut app = App::new();
-    app.active_thread_id = "t-1".to_string();
-    app.threads.push(grein_tui::app::ThreadItem {
+    app.thread_store.active_thread_id = "t-1".to_string();
+    app.thread_store.threads.push(grein_tui::app::ThreadItem {
         id: "t-1".to_string(),
         title: "Main".to_string(),
         custom_name: None,
@@ -226,10 +226,10 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
         "/custom-skill arg1",
     ] {
         app.pending_actions.clear();
-        app.show_help_modal = false;
+        if app.is_help_active() { app.modals.active = None; }
         app.submit_composer_prompt(slash);
         assert!(
-            !app.show_help_modal,
+            !app.is_help_active(),
             "plain '{slash}' must not open Grein help modal"
         );
         assert_eq!(
@@ -247,7 +247,7 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
     app.submit_composer_prompt("/:doesnotexist arg");
     assert!(app.pending_actions.is_empty());
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Unknown grein command: :doesnotexist")
     );
 
@@ -256,28 +256,28 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
     app.submit_composer_prompt("/:");
     assert!(app.pending_actions.is_empty());
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Unknown grein command: :")
     );
 
     // /:color -> colors tab, /:setting -> settings tab, /:help -> help modal
     app.submit_composer_prompt("/:color");
     assert_eq!(
-        app.theme_picker.as_ref().unwrap().active_tab,
+        app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Colors
     );
-    app.theme_picker = None;
+    app.modals.active = None;
 
     app.submit_composer_prompt("/:setting");
     assert_eq!(
-        app.theme_picker.as_ref().unwrap().active_tab,
+        app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Settings
     );
-    app.theme_picker = None;
+    app.modals.active = None;
 
     app.submit_composer_prompt("/:help");
-    assert!(app.show_help_modal);
-    app.show_help_modal = false;
+    assert!(app.is_help_active());
+    if app.is_help_active() { app.modals.active = None; }
 
     // !cmd shell escape still queues RunShell
     app.pending_actions.clear();
@@ -294,8 +294,8 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
 #[test]
 fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
     let mut app = App::new();
-    app.active_thread_id = "t-1".to_string();
-    app.threads = vec![
+    app.thread_store.active_thread_id = "t-1".to_string();
+    app.thread_store.threads = vec![
         grein_tui::app::ThreadItem {
             id: "t-1".to_string(),
             title: "Main".to_string(),
@@ -318,7 +318,7 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
             anchors: Vec::new(),
         },
     ];
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "g-1".to_string(),
         ThreadMeta {
             thread_id: "g-1".to_string(),
@@ -326,7 +326,7 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "term-1".to_string(),
         ThreadMeta {
             thread_id: "term-1".to_string(),
@@ -336,15 +336,15 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
     );
 
     // Seed state on t-1
-    app.active_transcript_md = "# User: hi\n\n## Section\n\n## Agent (agy)\nhello\n\n".to_string();
-    app.thread_transcripts
-        .insert("t-1".to_string(), app.active_transcript_md.clone());
+    app.thread_store.active_transcript_md = "# User: hi\n\n## Section\n\n## Agent (agy)\nhello\n\n".to_string();
+    app.thread_store.thread_transcripts
+        .insert("t-1".to_string(), app.thread_store.active_transcript_md.clone());
     let mut blocks = ThreadTranscript::new();
     blocks.push_user("hi");
-    app.thread_blocks.insert("t-1".to_string(), blocks);
-    app.thread_blocks_synced_md
-        .insert("t-1".to_string(), app.active_transcript_md.clone());
-    app.thread_plans.insert(
+    app.thread_store.thread_blocks.insert("t-1".to_string(), blocks);
+    app.thread_store.thread_blocks_synced_md
+        .insert("t-1".to_string(), app.thread_store.active_transcript_md.clone());
+    app.thread_store.thread_plans.insert(
         "t-1".to_string(),
         vec![PlanEntry {
             content: "Step 1".to_string(),
@@ -352,9 +352,9 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
             priority: None,
         }],
     );
-    app.thread_context_usage
+    app.thread_store.thread_context_usage
         .insert("t-1".to_string(), ContextUsage::new(1000, 10_000));
-    app.pending_attachments.push(ImageAttachment {
+    app.composer.pending_attachments.push(ImageAttachment {
         mime_type: "image/png".to_string(),
         data_base64: "AAAA".to_string(),
         label: None,
@@ -362,14 +362,14 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
 
     // /clear clears transcript, blocks, plans, context usage, attachments and queues ResetThreadSession
     app.submit_composer_prompt("/clear");
-    assert!(app.active_transcript_md.is_empty());
-    assert!(!app.thread_blocks.contains_key("t-1"));
-    assert!(!app.thread_blocks_synced_md.contains_key("t-1"));
-    assert!(!app.thread_plans.contains_key("t-1"));
-    assert!(!app.thread_context_usage.contains_key("t-1"));
-    assert!(app.pending_attachments.is_empty());
+    assert!(app.thread_store.active_transcript_md.is_empty());
+    assert!(!app.thread_store.thread_blocks.contains_key("t-1"));
+    assert!(!app.thread_store.thread_blocks_synced_md.contains_key("t-1"));
+    assert!(!app.thread_store.thread_plans.contains_key("t-1"));
+    assert!(!app.thread_store.thread_context_usage.contains_key("t-1"));
+    assert!(app.composer.pending_attachments.is_empty());
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Cleared session & transcript")
     );
     assert_eq!(
@@ -380,9 +380,9 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
     );
 
     // /:clear and sidebar :clear also work
-    app.active_transcript_md = "again".to_string();
+    app.thread_store.active_transcript_md = "again".to_string();
     app.submit_composer_prompt("/:clear");
-    assert!(app.active_transcript_md.is_empty());
+    assert!(app.thread_store.active_transcript_md.is_empty());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::ResetThreadSession {
@@ -415,7 +415,7 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
     app.submit_composer_prompt("/:cd");
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|s| s.contains("Usage: /:cd")));
 
@@ -451,8 +451,8 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
 #[test]
 fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     let mut app = App::new();
-    app.active_thread_id = "t-1".to_string();
-    app.thread_commands.insert(
+    app.thread_store.active_thread_id = "t-1".to_string();
+    app.thread_store.thread_commands.insert(
         "t-1".to_string(),
         vec![
             AgentSlashCommand {
@@ -470,7 +470,7 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     // Typing /:th suggests /:theme
     type_str(&mut app, "/:th");
     let matches: Vec<String> = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -478,11 +478,11 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     assert!(!matches.contains(&"/compact".to_string()), "{matches:?}");
 
     // Typing /:cl suggests /:clear and /:close; /:cle narrows to /:clear
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "/:cl");
     let cl_matches: Vec<String> = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -492,18 +492,18 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     );
     type_str(&mut app, "e");
     let cle_matches: Vec<String> = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
     assert_eq!(cle_matches, vec!["/:clear".to_string()]);
 
     // Typing /:cd? -> /:c suggests /:cd, /:clear, /:colors, etc.
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "/:c");
     let c_colon_matches: Vec<String> = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -514,11 +514,11 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     );
 
     // Typing /c (without :) suggests ONLY /clear + advertised ACP commands (/compact), NOT Grein's /colors or /copy
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "/c");
     let slash_c_matches: Vec<String> = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -540,11 +540,11 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     );
 
     // Typing /r suggests /resume (built-in) and /review (ACP advertised)
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "/r");
     let slash_r_matches: Vec<String> = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -565,11 +565,11 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
         ("/:gr", "/:grein"),
         ("/:me", "/:merge"),
     ] {
-        app.input_buffer.clear();
-        app.cursor_position = 0;
+        app.composer.input_buffer.clear();
+        app.composer.cursor_position = 0;
         type_str(&mut app, prefix);
         let got: Vec<String> = app
-            .composer_completion
+            .composer.composer_completion
             .as_ref()
             .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
             .unwrap_or_default();
@@ -582,7 +582,7 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
     // Invalid /:autocomplete arg shows /:autocomplete usage notice
     app.submit_composer_prompt("/:autocomplete bogus");
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Usage: /:autocomplete [on|off|status]")
     );
 }
@@ -606,9 +606,9 @@ fn clipboard_image_paste_super_v_ctrl_v_empty_paste_backspace_and_submit() {
     );
     app.set_focus(FocusedPane::Composer);
     assert!(app.handle_key_event(ctrl('v')));
-    assert_eq!(app.pending_attachments, vec![png_att.clone()]);
+    assert_eq!(app.composer.pending_attachments, vec![png_att.clone()]);
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|s| s.contains("Attached image/png (4 KB)")));
 
@@ -618,32 +618,32 @@ fn clipboard_image_paste_super_v_ctrl_v_empty_paste_backspace_and_submit() {
     ));
     assert!(!app.handle_key_event(super_key('x')));
     assert!(app.handle_key_event(super_key('v')));
-    assert_eq!(app.pending_attachments.len(), 2);
-    assert_eq!(app.pending_attachments[1], jpg_att);
+    assert_eq!(app.composer.pending_attachments.len(), 2);
+    assert_eq!(app.composer.pending_attachments[1], jpg_att);
 
     // 3. Backspace on empty input_buffer pops last attachment
     assert!(app.handle_key_event(key(KeyCode::Backspace)));
-    assert_eq!(app.pending_attachments, vec![png_att.clone()]);
+    assert_eq!(app.composer.pending_attachments, vec![png_att.clone()]);
 
     // 4. Empty bracketed paste Event::Paste("") triggers image paste too
     app.services = TuiServices::default()
         .with_clipboard(Arc::new(MockImageClipboard::with_image(jpg_att.clone())));
     handle_event(&mut app, Event::Paste(String::new())).unwrap();
-    assert_eq!(app.pending_attachments.len(), 2);
+    assert_eq!(app.composer.pending_attachments.len(), 2);
 
     // 5. Normal text paste via SUPER+v inserts text instead of touching image
     app.services = TuiServices::default()
         .with_clipboard(Arc::new(MockImageClipboard::with_text("describe this")));
     assert!(app.handle_key_event(super_key('V')));
     assert_eq!(app.composer_input(), "describe this");
-    assert_eq!(app.pending_attachments.len(), 2);
+    assert_eq!(app.composer.pending_attachments.len(), 2);
 
     // 6. Enter submits SendPromptWithAttachments with prompt + attachments
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     let expected_tid = app.active_thread_id().to_string();
     assert!(app.composer_input().is_empty());
-    assert!(app.pending_attachments.is_empty());
+    assert!(app.composer.pending_attachments.is_empty());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SendPromptWithAttachments {
@@ -654,9 +654,9 @@ fn clipboard_image_paste_super_v_ctrl_v_empty_paste_backspace_and_submit() {
     );
 
     // 7. Enter on empty input_buffer with attachment still submits SendPromptWithAttachments
-    app.pending_attachments.push(png_att.clone());
+    app.composer.pending_attachments.push(png_att.clone());
     assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert!(app.pending_attachments.is_empty());
+    assert!(app.composer.pending_attachments.is_empty());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SendPromptWithAttachments {
@@ -738,13 +738,13 @@ fn buffer_row_text(buf: &ratatui::buffer::Buffer, y: u16, width: u16) -> String 
 fn render_app_displays_composer_attachment_chips_above_prompt_and_offsets_cursor() {
     let mut app = App::new();
     app.set_focus(FocusedPane::Composer);
-    app.pending_attachments.push(ImageAttachment {
+    app.composer.pending_attachments.push(ImageAttachment {
         mime_type: "image/png".to_string(),
         data_base64: "A".repeat(4 * 1024 * 4 / 3),
         label: None,
     });
-    app.input_buffer = "describe screenshot".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "describe screenshot".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
 
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
     terminal.draw(|f| render_app(f, &app)).unwrap();
@@ -769,7 +769,7 @@ fn render_app_displays_composer_attachment_chips_above_prompt_and_offsets_cursor
 
     // Also verify render_app_mut caches composer_inner and offsets cursor y by +1
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    let c_inner = app.pane_rects.composer_inner.expect("composer_inner cached");
+    let c_inner = app.interaction.pane_rects.composer_inner.expect("composer_inner cached");
     assert_eq!(c_inner.y, 26);
     assert_eq!(c_inner.height, 2);
 
@@ -781,7 +781,7 @@ fn render_app_displays_composer_attachment_chips_above_prompt_and_offsets_cursor
     );
 
     // Worktree autocomplete popup aligns immediately above expanded Composer without covering chips
-    app.worktree_autocomplete_open = true;
+    app.worktree_panel.worktree_autocomplete_open = true;
     terminal.draw(|f| render_app(f, &app)).unwrap();
     let popup_buf = terminal.backend().buffer();
     let popup_chip_row = buffer_row_text(popup_buf, 26, 100);
@@ -794,12 +794,12 @@ fn render_app_displays_composer_attachment_chips_above_prompt_and_offsets_cursor
         popup_bottom_row.contains('╰'),
         "expected worktree popup bottom border directly above Composer top border on row 24, got: {popup_bottom_row}"
     );
-    app.worktree_autocomplete_open = false;
+    app.worktree_panel.worktree_autocomplete_open = false;
 
     // Tiny terminal height gracefully falls back without panicking or hiding prompt/cursor
     let mut tiny_term = Terminal::new(TestBackend::new(80, 7)).unwrap();
     tiny_term.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    let tiny_inner = app.pane_rects.composer_inner.expect("tiny composer_inner");
+    let tiny_inner = app.interaction.pane_rects.composer_inner.expect("tiny composer_inner");
     let tiny_cursor = tiny_term.get_cursor_position().unwrap();
     assert!(tiny_inner.contains(tiny_cursor));
 }
@@ -854,21 +854,21 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
     );
 
     // Attach png on t-1, switch to t-2 -> empty
-    app.pending_attachments.push(png_att.clone());
+    app.composer.pending_attachments.push(png_att.clone());
     app.switch_thread("t-2");
-    assert!(app.pending_attachments.is_empty());
+    assert!(app.composer.pending_attachments.is_empty());
 
     // Attach jpg on t-2, switch back to t-1 -> png restored
-    app.pending_attachments.push(jpg_att.clone());
+    app.composer.pending_attachments.push(jpg_att.clone());
     app.switch_thread("t-1");
-    assert_eq!(app.pending_attachments, vec![png_att.clone()]);
+    assert_eq!(app.composer.pending_attachments, vec![png_att.clone()]);
 
     // Switch back to t-2 -> jpg restored
     app.switch_thread("t-2");
-    assert_eq!(app.pending_attachments, vec![jpg_att.clone()]);
+    assert_eq!(app.composer.pending_attachments, vec![jpg_att.clone()]);
 
     // /clear clears both attachments and pane_selection
-    app.pane_selection = Some(grein_tui::selection::PaneSelection {
+    app.interaction.pane_selection = Some(grein_tui::selection::PaneSelection {
         pane: grein_tui::selection::SelectionPane::Transcript,
         thread_id: Some("t-2".to_string()),
         anchor: (0, 0),
@@ -880,13 +880,13 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
         selected_text: Some("hello".to_string()),
     });
     app.submit_composer_prompt("/clear");
-    assert!(app.pending_attachments.is_empty());
-    assert!(app.pane_selection.is_none());
+    assert!(app.composer.pending_attachments.is_empty());
+    assert!(app.interaction.pane_selection.is_none());
 
     // Re-attach on t-2 and t-3, switch to t-1, then delete t-2 -> t-2 attachments cleaned up
-    app.pending_attachments.push(jpg_att);
+    app.composer.pending_attachments.push(jpg_att);
     app.switch_thread("t-3");
-    app.pending_attachments.push(webp_att.clone());
+    app.composer.pending_attachments.push(webp_att.clone());
     app.switch_thread("t-1");
     grein_tui::runner::apply_engine_event(
         &mut app,
@@ -895,8 +895,8 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
             next_active_thread_id: "t-1".to_string(),
         },
     );
-    assert!(!app.thread_pending_attachments.contains_key("t-2"));
-    assert_eq!(app.pending_attachments, vec![png_att]);
+    assert!(!app.thread_store.thread_pending_attachments.contains_key("t-2"));
+    assert_eq!(app.composer.pending_attachments, vec![png_att]);
 
     // Delete active t-1 with next_active = t-3 -> restores t-3's webp_att
     grein_tui::runner::apply_engine_event(
@@ -907,8 +907,8 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
         },
     );
     assert_eq!(app.active_thread_id(), "t-3");
-    assert_eq!(app.pending_attachments, vec![webp_att]);
-    assert!(!app.thread_pending_attachments.contains_key("t-1"));
+    assert_eq!(app.composer.pending_attachments, vec![webp_att]);
+    assert!(!app.thread_store.thread_pending_attachments.contains_key("t-1"));
 
     // apply_hydrated_session clears both pending_attachments and thread_pending_attachments
     app.switch_thread("t-3");
@@ -925,6 +925,6 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
             }],
         },
     );
-    assert!(app.pending_attachments.is_empty());
-    assert!(app.thread_pending_attachments.is_empty());
+    assert!(app.composer.pending_attachments.is_empty());
+    assert!(app.thread_store.thread_pending_attachments.is_empty());
 }

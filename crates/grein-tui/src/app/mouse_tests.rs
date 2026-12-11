@@ -7,7 +7,7 @@ use ratatui::Terminal;
 #[test]
 fn mouse_wheel_over_sidebar_tree_scrolls_selection_not_pty_when_terminal_active() {
     let mut app = App::new();
-    app.threads = vec![
+    app.thread_store.threads = vec![
         ThreadItem {
             id: "term-1".to_string(),
             title: "Shell".to_string(),
@@ -21,7 +21,7 @@ fn mouse_wheel_over_sidebar_tree_scrolls_selection_not_pty_when_terminal_active(
             anchors: Vec::new(),
         },
     ];
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "term-1".to_string(),
         ThreadMeta {
             thread_id: "term-1".to_string(),
@@ -39,7 +39,7 @@ fn mouse_wheel_over_sidebar_tree_scrolls_selection_not_pty_when_terminal_active(
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "agent-2".to_string(),
         ThreadMeta {
             thread_id: "agent-2".to_string(),
@@ -57,9 +57,9 @@ fn mouse_wheel_over_sidebar_tree_scrolls_selection_not_pty_when_terminal_active(
             ..ThreadMeta::default()
         },
     );
-    app.active_thread_id = "term-1".to_string();
+    app.thread_store.active_thread_id = "term-1".to_string();
     app.sync_anchors();
-    app.tree.select_index(0);
+    app.thread_store.tree.select_index(0);
     app.set_focus(FocusedPane::Tree);
 
     let mut terminal = Terminal::new(TestBackend::new(110, 24)).unwrap();
@@ -74,7 +74,7 @@ fn mouse_wheel_over_sidebar_tree_scrolls_selection_not_pty_when_terminal_active(
         row: 2,
         modifiers: KeyModifiers::NONE,
     }));
-    assert_eq!(app.tree.selected_index(), Some(1));
+    assert_eq!(app.thread_store.tree.selected_index(), Some(1));
     assert!(
         app.pending_actions.is_empty(),
         "hovering sidebar tree should not dispatch PtyScroll: {:?}",
@@ -87,7 +87,7 @@ fn mouse_wheel_over_sidebar_tree_scrolls_selection_not_pty_when_terminal_active(
         row: 2,
         modifiers: KeyModifiers::NONE,
     }));
-    assert_eq!(app.tree.selected_index(), Some(0));
+    assert_eq!(app.thread_store.tree.selected_index(), Some(0));
     assert!(
         !app.pending_actions
             .iter()
@@ -114,7 +114,7 @@ fn mouse_wheel_over_sidebar_tree_scrolls_selection_not_pty_when_terminal_active(
 
 #[test]
 fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
-    use crate::app::{AgentPickerModal, PendingProfileEnterConfirm};
+    use crate::app::PendingProfileEnterConfirm;
     use crate::theme::SettingsModalTab;
 
     let mut app = App::new();
@@ -123,10 +123,10 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
     terminal
         .draw(|f| crate::render::render_app_mut(f, &mut app))
         .unwrap();
-    assert!(app.settings_modal_hit_map.is_some());
+    assert!(app.interaction.settings_modal_hit_map.is_some());
 
     // 1. Settings modal mouse defers to pending_profile_enter, palette_active, agent_picker
-    app.pending_profile_enter = Some(PendingProfileEnterConfirm {
+    app.modals.set_profile_enter(PendingProfileEnterConfirm {
         target_thread_id: "r2".to_string(),
         target_profile: "prod".to_string(),
         badge: "PROD".to_string(),
@@ -139,22 +139,13 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
         row: 0,
         modifiers: KeyModifiers::NONE,
     }));
-    assert!(app.theme_picker.is_some(), "outside click must not close settings behind confirm");
-    app.pending_profile_enter = None;
+    assert!(app.theme_picker().is_some(), "outside click must not close settings behind confirm");
+    app.modals.clear_profile_enter();
 
-    app.palette_active = true;
-    assert!(!app.handle_mouse_event(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: 0,
-        row: 0,
-        modifiers: KeyModifiers::NONE,
-    }));
-    assert!(app.theme_picker.is_some(), "outside click must not close settings behind palette");
-    app.palette_active = false;
-
-    app.agent_picker = Some(AgentPickerModal {
-        selected_idx: 0,
-        target_thread_id: "trunk".to_string(),
+    // Test higher-priority urgent modal or modal replacement via ModalHost
+    app.modals.set_quit_confirm(crate::app::PendingQuitConfirm {
+        active_terminals: 1,
+        busy_agents: 0,
     });
     assert!(!app.handle_mouse_event(MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
@@ -162,34 +153,38 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
         row: 0,
         modifiers: KeyModifiers::NONE,
     }));
-    assert!(app.theme_picker.is_some(), "outside click must not close settings behind agent_picker");
-    app.agent_picker = None;
-    app.theme_picker = None;
+    assert!(app.theme_picker().is_some(), "outside click must not close settings behind quit confirm");
+    app.modals.clear_quit_confirm();
+    app.modals.active = None;
 
     // 2. Help scroll clamps to help_max_scroll and defers when a higher-priority modal is open
-    app.show_help_modal = true;
-    app.help_max_scroll = 2;
-    app.help_scroll_offset = 0;
-    app.palette_active = true;
+    app.modals.active = Some(crate::app::OverlayModal::Help(crate::app::HelpModalState {
+        max_scroll: 2,
+        ..Default::default()
+    }));
+    app.modals.set_quit_confirm(crate::app::PendingQuitConfirm {
+        active_terminals: 1,
+        busy_agents: 0,
+    });
     assert!(!app.handle_mouse_event(MouseEvent {
         kind: MouseEventKind::ScrollDown,
         column: 40,
         row: 10,
         modifiers: KeyModifiers::NONE,
     }));
-    assert_eq!(app.help_scroll_offset, 0, "higher-priority modal must block help wheel scroll");
+    assert_eq!(app.modals.help().unwrap().scroll_offset, 0, "higher-priority modal must block help wheel scroll");
 
-    app.palette_active = false;
+    app.modals.clear_quit_confirm();
     assert!(app.handle_mouse_event(MouseEvent {
         kind: MouseEventKind::ScrollDown,
         column: 40,
         row: 10,
         modifiers: KeyModifiers::NONE,
     }));
-    assert_eq!(app.help_scroll_offset, 2, "help wheel scroll must clamp to help_max_scroll");
+    assert_eq!(app.modals.help().unwrap().scroll_offset, 2, "help wheel scroll must clamp to help_max_scroll");
 
     // 3. prepare_for_modal clears pane_selection.dragging and non-confirmation sibling modals
-    app.pane_selection = Some(crate::selection::PaneSelection {
+    app.interaction.pane_selection = Some(crate::selection::PaneSelection {
         pane: crate::selection::SelectionPane::Transcript,
         thread_id: Some("trunk".to_string()),
         anchor: (0, 0),
@@ -201,7 +196,7 @@ fn settings_mouse_defers_to_higher_and_sibling_modals_and_help_scroll_clamps() {
         selected_text: None,
     });
     app.open_command_palette("help");
-    assert!(!app.show_help_modal);
-    assert!(!app.pane_selection.as_ref().unwrap().dragging);
+    assert!(!app.is_help_active());
+    assert!(!app.interaction.pane_selection.as_ref().unwrap().dragging);
     assert_eq!(app.top_modal(), Some(crate::app::ActiveModal::Palette));
 }

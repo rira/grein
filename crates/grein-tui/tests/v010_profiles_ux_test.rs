@@ -241,7 +241,7 @@ fn test_option_b_profile_root_resolution_and_last_visited_child_memory() {
     // Unguarded jump to root-4 (prod-ro) via Ctrl+G 4 opens a4 directly in WRITE Composer
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Char('4'))));
-    assert!(app.pending_profile_enter.is_none());
+    assert!(app.modals.profile_enter().is_none());
     assert_eq!(app.active_thread_id(), "a4");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
@@ -265,7 +265,7 @@ fn test_option_b_profile_root_resolution_and_last_visited_child_memory() {
     // Jump to guarded root-2 via Ctrl+G 2, confirm, then switch to t2 (Terminal), jump away, and jump back -> restores t2
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Char('2'))));
-    assert!(app.pending_profile_enter.is_some());
+    assert!(app.modals.profile_enter().is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('y'))));
     assert_eq!(app.active_thread_id(), "a2");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
@@ -284,7 +284,7 @@ fn test_option_b_profile_root_resolution_and_last_visited_child_memory() {
     // Jump back to root-2 and confirm -> resolves directly to remembered child t2 in Terminal WRITE mode!
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Char('2'))));
-    assert!(app.pending_profile_enter.is_some());
+    assert!(app.modals.profile_enter().is_some());
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(app.active_thread_id(), "t2");
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
@@ -299,24 +299,23 @@ fn test_prompt_on_enter_guarded_crossings_same_profile_and_manage_cursor_safety(
     // 1. Moving highlight in MANAGE with j/k/Up/Down onto guarded root-2 NEVER prompts
     app.set_focus(FocusedPane::Tree);
     let r2_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "root-2"))
         .unwrap();
-    let start_idx = app.tree.selected_index().unwrap_or(0);
+    let start_idx = app.thread_store.tree.selected_index().unwrap_or(0);
     for _ in start_idx..r2_idx {
         assert!(app.handle_key_event(key(KeyCode::Char('j'))));
     }
-    assert_eq!(app.tree.selected_index(), Some(r2_idx));
-    assert!(app.pending_profile_enter.is_none());
+    assert_eq!(app.thread_store.tree.selected_index(), Some(r2_idx));
+    assert!(app.modals.profile_enter().is_none());
     assert_eq!(app.active_thread_id(), "a1");
 
     // 2. Pressing Enter on highlighted guarded root-2 opens PendingProfileEnterConfirm; n/Esc cancels
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     let pending = app
-        .pending_profile_enter
-        .as_ref()
+        .modals.profile_enter()
         .expect("cross-profile enter into prod-rw must prompt");
     assert_eq!(pending.target_thread_id, "a2");
     assert_eq!(pending.badge, "PROD-RW");
@@ -331,49 +330,49 @@ fn test_prompt_on_enter_guarded_crossings_same_profile_and_manage_cursor_safety(
 
     // Cancel with 'n' keeps active thread a1
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
-    assert!(app.pending_profile_enter.is_none());
+    assert!(app.modals.profile_enter().is_none());
     assert_eq!(app.active_thread_id(), "a1");
 
     // Cancel with Esc on Ctrl+G 2 also keeps active thread a1
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Char('2'))));
-    assert!(app.pending_profile_enter.is_some());
+    assert!(app.modals.profile_enter().is_some());
     assert!(app.handle_key_event(key(KeyCode::Esc)));
-    assert!(app.pending_profile_enter.is_none());
+    assert!(app.modals.profile_enter().is_none());
     assert_eq!(app.active_thread_id(), "a1");
 
     // 3. Cross-profile Shift+Down from root-1 (default) -> root-2 (prod-rw) prompts; y activates a2
     let r1_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "root-1"))
         .unwrap();
-    app.tree.select_index(r1_idx);
+    app.thread_store.tree.select_index(r1_idx);
     assert!(app.handle_key_event(shift(KeyCode::Down)));
-    assert!(app.pending_profile_enter.is_some());
+    assert!(app.modals.profile_enter().is_some());
     assert_eq!(app.active_thread_id(), "a1");
     assert!(app.handle_key_event(key(KeyCode::Char('y'))));
-    assert!(app.pending_profile_enter.is_none());
+    assert!(app.modals.profile_enter().is_none());
     assert_eq!(app.active_thread_id(), "a2");
 
     // 4. Same-profile switch: root-2 [prod-rw] -> root-3 [prod-rw] via MANAGE '3' AND Shift+Arrows is INSTANT (NO modal!)
     assert!(app.handle_key_event(key(KeyCode::Char('3'))));
-    assert!(app.pending_profile_enter.is_none());
+    assert!(app.modals.profile_enter().is_none());
     assert_eq!(app.active_thread_id(), "a3");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Shift+Left to root-3, Shift+Up to root-2 -> a2 (same prod-rw profile -> NO modal!)
     assert!(app.handle_key_event(shift(KeyCode::Left)));
     assert_eq!(app.active_thread_id(), "root-3");
-    assert!(app.pending_profile_enter.is_none());
+    assert!(app.modals.profile_enter().is_none());
     assert!(app.handle_key_event(shift(KeyCode::Up)));
-    assert!(app.pending_profile_enter.is_none());
+    assert!(app.modals.profile_enter().is_none());
     assert_eq!(app.active_thread_id(), "a2");
 
     // 5. Cross-profile switch into unguarded prod-ro (root-4) from prod-rw is instant (NO modal)
     assert!(app.handle_key_event(key(KeyCode::Char('4'))));
-    assert!(app.pending_profile_enter.is_none());
+    assert!(app.modals.profile_enter().is_none());
     assert_eq!(app.active_thread_id(), "a4");
 }
 
@@ -438,7 +437,7 @@ fn test_zero_badge_noise_when_only_default_profile_exists() {
 #[test]
 fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     let mut app = build_multi_profile_app();
-    app.sandbox_mode = true;
+    app.ui_prefs.sandbox_mode = true;
 
     // Move into prod-rw (a2) via Ctrl+G 2
     assert!(app.handle_key_event(ctrl('g')));
@@ -478,13 +477,13 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
 
     // Retired 'P' in MANAGE is a no-op; Ctrl+G : -> profile opens ProfilePickerModal; 'd' is removed; Enter switches to existing root; 'n' creates new root
     assert!(app.handle_key_event(shift_char('P')));
-    assert!(app.profile_picker.is_none());
+    assert!(app.profile_picker().is_none());
     assert!(app.handle_key_event(key(KeyCode::Char(':'))));
     for ch in "profile".chars() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
     assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert!(app.profile_picker.is_some());
+    assert!(app.profile_picker().is_some());
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let picker_screen = render_screen(&terminal);
     assert!(picker_screen.contains("Select Profile"), "{picker_screen}");
@@ -494,22 +493,22 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     // 'd' no longer changes default inside ProfilePickerModal
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('d'))));
-    assert_eq!(app.default_profile, "default");
+    assert_eq!(app.ui_prefs.default_profile, "default");
     assert!(app.pending_actions.is_empty());
 
     // Move up to prod-ro and press Enter -> switches to existing root-4 -> a4
     assert!(app.handle_key_event(key(KeyCode::Char('k'))));
     assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert!(app.profile_picker.is_none());
+    assert!(app.profile_picker().is_none());
     assert!(app.pending_actions.is_empty());
     assert_eq!(app.active_thread_id(), "a4");
 
     // Re-open ProfilePickerModal via ':profile' (active is prod-ro, so prod-ro is pre-selected) and press 'n' -> CreateRootWithProfile("prod-ro")
     app.set_focus(FocusedPane::Tree);
     app.execute_sidebar_command("profile");
-    assert!(app.profile_picker.is_some());
+    assert!(app.profile_picker().is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
-    assert!(app.profile_picker.is_none());
+    assert!(app.profile_picker().is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateRootWithProfile {
@@ -521,7 +520,7 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
 
     // :profile default prod-rw sets default profile via command palette
     app.execute_sidebar_command("profile default prod-rw");
-    assert_eq!(app.default_profile, "prod-rw");
+    assert_eq!(app.ui_prefs.default_profile, "prod-rw");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SetDefaultProfile("prod-rw".to_string()))
@@ -533,13 +532,13 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
     }
     assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert!(app.profile_picker.is_some());
+    assert!(app.profile_picker().is_some());
     assert!(app.handle_key_event(key(KeyCode::Esc)));
-    assert!(app.profile_picker.is_none());
+    assert!(app.profile_picker().is_none());
 
     app.set_focus(FocusedPane::Composer);
     app.submit_composer_prompt("/:profile");
-    assert!(app.profile_picker.is_some());
+    assert!(app.profile_picker().is_some());
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     // /:new --profile prod-rw /tmp/repo API and /:new -p prod-ro
@@ -569,7 +568,7 @@ fn test_badges_status_pill_search_cursor_picker_commands_and_settings() {
     let settings_screen = render_screen(&terminal);
     assert!(settings_screen.contains("Default profile"), "{settings_screen}");
     assert!(app.handle_key_event(key(KeyCode::Char(' '))));
-    assert_eq!(app.default_profile, "default");
+    assert_eq!(app.ui_prefs.default_profile, "default");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SetDefaultProfile("default".to_string()))

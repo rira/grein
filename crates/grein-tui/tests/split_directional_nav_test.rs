@@ -398,11 +398,11 @@ fn keymap_focus_pane_actions_defaults_aliases_and_rebind() {
     assert_eq!(app.split.focused_pane, SlotId::Slot2);
     app.execute_sidebar_command(":bind focus_pane_left alt+h");
     assert_eq!(
-        app.keymap.canonical_for(BindableAction::FocusPaneLeft),
+        app.ui_prefs.keymap.canonical_for(BindableAction::FocusPaneLeft),
         "alt+h"
     );
     assert_eq!(
-        app.keymap.match_write_key(ctrl_shift(KeyCode::Left)),
+        app.ui_prefs.keymap.match_write_key(ctrl_shift(KeyCode::Left)),
         None
     );
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::ALT)));
@@ -455,12 +455,12 @@ fn app_directional_nav_cross_mode_empty_stage_word_jump_and_non_split_pty() {
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Alt+Left / Alt+Right word-jump preserved in Composer during split mode
-    app.input_buffer = "hello world".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "hello world".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     assert!(app.handle_key_event(alt(KeyCode::Left)));
-    assert_eq!(app.cursor_position, 6);
+    assert_eq!(app.composer.cursor_position, 6);
     assert!(app.handle_key_event(alt(KeyCode::Right)));
-    assert_eq!(app.cursor_position, 11);
+    assert_eq!(app.composer.cursor_position, 11);
 
     // WRITE · AGENT (Slot3, BR) -> Left -> WRITE · SHELL (Slot1, Full-L)
     assert!(app.handle_key_event(ctrl_shift(KeyCode::Left)));
@@ -488,7 +488,7 @@ fn app_directional_nav_cross_mode_empty_stage_word_jump_and_non_split_pty() {
     assert_eq!(app.split.focused_pane, SlotId::Slot3);
     assert_eq!(app.active_thread_id(), "a1");
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
 
     // 3. Empty Stage transition: clear active_stage, focus Shell (Slot1), navigate Right -> BR (empty Stage)
     app.split.remove_thread("a1");
@@ -499,7 +499,7 @@ fn app_directional_nav_cross_mode_empty_stage_word_jump_and_non_split_pty() {
     assert_eq!(app.split.focused_pane, SlotId::Slot3);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Active Stage is empty")));
 

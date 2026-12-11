@@ -14,36 +14,38 @@ fn step_wrapped(pos: usize, len: usize, forward: bool) -> usize {
 
 impl App {
     pub(super) fn focus_tree(&mut self) {
-        self.rename_prompt = None;
-        self.palette_active = false;
-        self.worktree_filter_active = false;
-        self.transcript_search.editing = false;
-        self.composer_desired_col = None;
-        self.pending_g_prefix = false;
-        self.focused_pane = FocusedPane::Tree;
-        let was_hidden = self.sidebar_hidden;
-        self.sidebar_hidden = false;
-        self.sidebar_unhidden_by_manage = was_hidden;
+        self.interaction.rename_prompt = None;
+        if self.modals.is_palette_active() {
+            self.modals.active = None;
+        }
+        self.worktree_panel.worktree_filter_active = false;
+        self.interaction.transcript_search.editing = false;
+        self.composer.composer_desired_col = None;
+        self.interaction.pending_g_prefix = false;
+        self.interaction.focused_pane = FocusedPane::Tree;
+        let was_hidden = self.ui_prefs.sidebar_hidden;
+        self.ui_prefs.sidebar_hidden = false;
+        self.ui_prefs.sidebar_unhidden_by_manage = was_hidden;
         self.sync_focus_out();
         self.maybe_queue_terminal_resize();
     }
 
     pub(super) fn open_or_jump_to_terminal(&mut self) {
-        self.rename_prompt = None;
-        self.sidebar_unhidden_by_manage = false;
+        self.interaction.rename_prompt = None;
+        self.ui_prefs.sidebar_unhidden_by_manage = false;
         let target_id =
-            if self.focused_pane == FocusedPane::Tree && self.sidebar_view == SidebarView::Grein {
+            if self.interaction.focused_pane == FocusedPane::Tree && self.worktree_panel.sidebar_view == SidebarView::Grein {
                 self.selected_tree_thread_info().0
             } else {
-                self.active_thread_id.clone()
+                self.thread_store.active_thread_id.clone()
             };
         if let Some(term_id) = self.find_existing_terminal_for(&target_id) {
-            if term_id != self.active_thread_id {
+            if term_id != self.thread_store.active_thread_id {
                 let _ = self.request_activate_thread(&term_id, true);
             } else {
                 self.maybe_request_pty_snapshot(&term_id);
                 self.maybe_queue_terminal_resize();
-                self.focused_pane = FocusedPane::Terminal;
+                self.interaction.focused_pane = FocusedPane::Terminal;
                 self.sync_focus_out();
             }
         } else {
@@ -55,23 +57,23 @@ impl App {
     pub(crate) fn sync_focus_for_active_thread(&mut self) {
         if self.active_is_group() {
             if matches!(
-                self.focused_pane,
+                self.interaction.focused_pane,
                 FocusedPane::Composer | FocusedPane::Terminal
             ) {
-                self.focused_pane = FocusedPane::Tree;
-                self.sidebar_hidden = false;
+                self.interaction.focused_pane = FocusedPane::Tree;
+                self.ui_prefs.sidebar_hidden = false;
                 self.sync_focus_out();
             }
         } else if self.active_is_terminal() {
             if matches!(
-                self.focused_pane,
+                self.interaction.focused_pane,
                 FocusedPane::Composer | FocusedPane::Transcript
             ) {
-                self.focused_pane = FocusedPane::Terminal;
+                self.interaction.focused_pane = FocusedPane::Terminal;
                 self.sync_focus_out();
             }
-        } else if self.focused_pane == FocusedPane::Terminal {
-            self.focused_pane = FocusedPane::Composer;
+        } else if self.interaction.focused_pane == FocusedPane::Terminal {
+            self.interaction.focused_pane = FocusedPane::Composer;
             self.sync_focus_out();
         }
     }
@@ -80,7 +82,7 @@ impl App {
         let mut changed = false;
         let mut visited = HashSet::new();
         let mut cur = self
-            .thread_meta
+            .thread_store.thread_meta
             .get(thread_id)
             .and_then(|m| m.parent_thread_id.as_deref())
             .map(str::to_string);
@@ -88,11 +90,11 @@ impl App {
             if !visited.insert(pid.clone()) {
                 break;
             }
-            if self.collapsed_threads.remove(&pid) {
+            if self.thread_store.collapsed_threads.remove(&pid) {
                 changed = true;
             }
             cur = self
-                .thread_meta
+                .thread_store.thread_meta
                 .get(&pid)
                 .and_then(|m| m.parent_thread_id.as_deref())
                 .map(str::to_string);
@@ -101,10 +103,10 @@ impl App {
     }
 
     pub fn thread_has_children(&self, thread_id: &str) -> bool {
-        self.tree_has_children.contains(thread_id)
-            || self.thread_meta.values().any(|m| {
+        self.thread_store.tree_has_children.contains(thread_id)
+            || self.thread_store.thread_meta.values().any(|m| {
                 m.parent_thread_id.as_deref() == Some(thread_id)
-                    && self.threads.iter().any(|t| t.id == m.thread_id)
+                    && self.thread_store.threads.iter().any(|t| t.id == m.thread_id)
             })
     }
 
@@ -112,23 +114,23 @@ impl App {
         if !self.thread_has_children(thread_id) {
             return false;
         }
-        if !self.collapsed_threads.insert(thread_id.to_string()) {
-            self.collapsed_threads.remove(thread_id);
+        if !self.thread_store.collapsed_threads.insert(thread_id.to_string()) {
+            self.thread_store.collapsed_threads.remove(thread_id);
         }
         crate::runner::rebuild_tree_nodes(self);
         true
     }
 
     pub fn fold_or_jump_parent_in_tree(&mut self) -> bool {
-        let Some(idx) = self.tree.selected_index() else {
+        let Some(idx) = self.thread_store.tree.selected_index() else {
             return false;
         };
-        match self.tree.nodes.get(idx).cloned() {
+        match self.thread_store.tree.nodes.get(idx).cloned() {
             Some(crate::ui::tree::TreeNode::Anchor(anchor)) => {
-                if let Some(parent_idx) = self.tree.nodes.iter().position(|n| {
+                if let Some(parent_idx) = self.thread_store.tree.nodes.iter().position(|n| {
                     matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == anchor.thread_id)
                 }) {
-                    self.tree.select_index(parent_idx);
+                    self.thread_store.tree.select_index(parent_idx);
                     self.clear_pane_selection();
                     self.maybe_request_pty_snapshot(&anchor.thread_id);
                     return true;
@@ -137,22 +139,22 @@ impl App {
             }
             Some(crate::ui::tree::TreeNode::Thread(thread)) => {
                 if self.thread_has_children(&thread.id)
-                    && !self.collapsed_threads.contains(&thread.id)
+                    && !self.thread_store.collapsed_threads.contains(&thread.id)
                 {
-                    self.collapsed_threads.insert(thread.id);
+                    self.thread_store.collapsed_threads.insert(thread.id);
                     crate::runner::rebuild_tree_nodes(self);
                     return true;
                 }
                 if let Some(parent_id) = self
-                    .thread_meta
+                    .thread_store.thread_meta
                     .get(&thread.id)
                     .and_then(|m| m.parent_thread_id.as_deref())
                     .map(str::to_string)
                 {
-                    if let Some(parent_idx) = self.tree.nodes.iter().position(|n| {
+                    if let Some(parent_idx) = self.thread_store.tree.nodes.iter().position(|n| {
                         matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == parent_id)
                     }) {
-                        self.tree.select_index(parent_idx);
+                        self.thread_store.tree.select_index(parent_idx);
                         self.clear_pane_selection();
                         self.maybe_request_pty_snapshot(&parent_id);
                         return true;
@@ -165,26 +167,26 @@ impl App {
     }
 
     pub fn expand_or_step_child_in_tree(&mut self) -> bool {
-        let Some(curr) = self.tree.selected_index() else {
+        let Some(curr) = self.thread_store.tree.selected_index() else {
             return false;
         };
-        let sel_id = match self.tree.nodes.get(curr) {
+        let sel_id = match self.thread_store.tree.nodes.get(curr) {
             Some(crate::ui::tree::TreeNode::Thread(t)) => t.id.clone(),
             _ => return false,
         };
-        if self.collapsed_threads.remove(&sel_id) {
+        if self.thread_store.collapsed_threads.remove(&sel_id) {
             crate::runner::rebuild_tree_nodes(self);
             return true;
         }
-        if let Some(crate::ui::tree::TreeNode::Thread(next_t)) = self.tree.nodes.get(curr + 1) {
+        if let Some(crate::ui::tree::TreeNode::Thread(next_t)) = self.thread_store.tree.nodes.get(curr + 1) {
             if self
-                .thread_meta
+                .thread_store.thread_meta
                 .get(&next_t.id)
                 .and_then(|m| m.parent_thread_id.as_deref())
                 == Some(sel_id.as_str())
             {
                 let next_id = next_t.id.clone();
-                self.tree.select_index(curr + 1);
+                self.thread_store.tree.select_index(curr + 1);
                 self.clear_pane_selection();
                 self.maybe_request_pty_snapshot(&next_id);
                 return true;
@@ -199,10 +201,10 @@ impl App {
         let mut visited = HashSet::new();
         while visited.insert(cur.clone()) {
             if let Some(parent_id) = self
-                .thread_meta
+                .thread_store.thread_meta
                 .get(&cur)
                 .and_then(|m| m.parent_thread_id.as_deref())
-                .filter(|pid| *pid != cur && self.threads.iter().any(|t| t.id == *pid))
+                .filter(|pid| *pid != cur && self.thread_store.threads.iter().any(|t| t.id == *pid))
             {
                 cur = parent_id.to_string();
             } else {
@@ -210,104 +212,83 @@ impl App {
             }
         }
         let parent_ids: Vec<String> = self
-            .threads
+            .thread_store.threads
             .iter()
             .filter(|t| self.thread_has_children(&t.id))
             .map(|t| t.id.clone())
             .collect();
         for id in parent_ids {
-            self.collapsed_threads.insert(id);
+            self.thread_store.collapsed_threads.insert(id);
         }
         crate::runner::rebuild_tree_nodes(self);
-        if let Some(idx) = self.tree.nodes.iter().position(|n| {
+        if let Some(idx) = self.thread_store.tree.nodes.iter().position(|n| {
             matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == cur)
         }) {
-            if self.tree.selected_index() != Some(idx) {
+            if self.thread_store.tree.selected_index() != Some(idx) {
                 self.clear_pane_selection();
             }
-            self.tree.select_index(idx);
+            self.thread_store.tree.select_index(idx);
             self.maybe_request_pty_snapshot(&cur);
         }
     }
 
     pub fn expand_all_in_tree(&mut self) {
         let (sel_id, _) = self.selected_tree_thread_info();
-        self.collapsed_threads.clear();
+        self.thread_store.collapsed_threads.clear();
         crate::runner::rebuild_tree_nodes(self);
-        if let Some(idx) = self.tree.nodes.iter().position(|n| {
+        if let Some(idx) = self.thread_store.tree.nodes.iter().position(|n| {
             matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == sel_id)
         }) {
-            self.tree.select_index(idx);
+            self.thread_store.tree.select_index(idx);
             self.maybe_request_pty_snapshot(&sel_id);
         }
     }
 
-    pub(super) fn sync_focus_in(&mut self) {
-        let prev = self.focused_pane;
-        if self.focus != self.focused_pane {
-            if self.focus != FocusedPane::Composer {
-                self.focused_pane = self.focus;
-            } else {
-                self.focus = self.focused_pane;
-            }
-        }
-        if self.active_focus != self.focused_pane {
-            if self.active_focus != FocusedPane::Composer {
-                self.focused_pane = self.active_focus;
-            } else {
-                self.active_focus = self.focused_pane;
-            }
-        }
-        if prev != FocusedPane::Tree && self.focused_pane == FocusedPane::Tree {
-            let was_hidden = self.sidebar_hidden;
-            self.sidebar_hidden = false;
-            self.sidebar_unhidden_by_manage = was_hidden;
-        }
-    }
+    pub(super) fn sync_focus_in(&mut self) {}
 
     pub(super) fn sync_focus_out(&mut self) {
-        self.focus = self.focused_pane;
-        self.active_focus = self.focused_pane;
-        if self.focused_pane != FocusedPane::Tree {
-            self.rename_prompt = None;
+        if self.interaction.focused_pane != FocusedPane::Tree {
+            self.interaction.rename_prompt = None;
         }
         self.sync_worktree_autocomplete(false);
-        if !self.composer_autocomplete_enabled
-            || self.composer_completion_dismissed
-            || self.worktree_autocomplete_open
-            || self.focused_pane != FocusedPane::Composer
+        if !self.composer.composer_autocomplete_enabled
+            || self.composer.composer_completion_dismissed
+            || self.worktree_panel.worktree_autocomplete_open
+            || self.interaction.focused_pane != FocusedPane::Composer
             || self.has_active_modal()
         {
-            self.composer_completion = None;
+            self.composer.composer_completion = None;
         }
     }
 
     pub fn focused_pane(&self) -> FocusedPane {
-        self.focused_pane
+        self.interaction.focused_pane
     }
 
     pub fn focus(&self) -> FocusedPane {
-        self.focus
+        self.interaction.focused_pane
     }
 
     pub fn active_focus(&self) -> FocusedPane {
-        self.active_focus
+        self.interaction.focused_pane
     }
 
     pub fn set_focus(&mut self, pane: impl Into<FocusedPane>) {
-        self.pending_g_prefix = false;
+        self.interaction.pending_g_prefix = false;
         let pane = pane.into();
         if pane == FocusedPane::Tree
             || (self.active_is_group() && matches!(pane, FocusedPane::Composer | FocusedPane::Terminal))
         {
             self.focus_tree();
         } else {
-            self.rename_prompt = None;
-            self.palette_active = false;
-            self.worktree_filter_active = false;
-            self.transcript_search.editing = false;
-            self.sidebar_unhidden_by_manage = false;
-            self.focused_pane = pane;
+            self.interaction.rename_prompt = None;
+            if self.modals.is_palette_active() {
+                self.modals.active = None;
+            }
+            self.worktree_panel.worktree_filter_active = false;
+            self.interaction.transcript_search.editing = false;
+            self.ui_prefs.sidebar_unhidden_by_manage = false;
+            self.interaction.focused_pane = pane;
             self.sync_focus_out();
         }
     }
@@ -317,11 +298,11 @@ impl App {
     }
 
     pub(super) fn activate_selected_tree_node(&mut self) -> Option<TreeAction> {
-        self.rename_prompt = None;
-        self.sidebar_unhidden_by_manage = false;
-        let Some(idx) = self.tree.selected_index() else {
-            self.focused_pane = if self.active_is_group() {
-                self.sidebar_hidden = false;
+        self.interaction.rename_prompt = None;
+        self.ui_prefs.sidebar_unhidden_by_manage = false;
+        let Some(idx) = self.thread_store.tree.selected_index() else {
+            self.interaction.focused_pane = if self.active_is_group() {
+                self.ui_prefs.sidebar_hidden = false;
                 FocusedPane::Tree
             } else if self.active_is_terminal() {
                 FocusedPane::Terminal
@@ -331,29 +312,29 @@ impl App {
             self.sync_focus_out();
             return None;
         };
-        match self.tree.nodes.get(idx).cloned() {
+        match self.thread_store.tree.nodes.get(idx).cloned() {
             Some(crate::ui::tree::TreeNode::Anchor(anchor)) => {
                 let id = anchor.id;
                 let thread_id = anchor.thread_id;
-                if thread_id != self.active_thread_id
-                    && self.threads.iter().any(|t| t.id == thread_id)
+                if thread_id != self.thread_store.active_thread_id
+                    && self.thread_store.threads.iter().any(|t| t.id == thread_id)
                     && !self.request_activate_thread(&thread_id, false)
                 {
                     return None;
                 }
-                self.tree.set_active_anchor_id(Some(id.clone()));
+                self.thread_store.tree.set_active_anchor_id(Some(id.clone()));
                 Some(TreeAction::ActivateAnchor(id))
             }
             Some(crate::ui::tree::TreeNode::Thread(thread)) => {
                 if self.is_profile_root(&thread.id) {
                     let resolved = self.resolve_activation_target(&thread.id);
                     if resolved == thread.id
-                        && thread.id == self.active_thread_id
+                        && thread.id == self.thread_store.active_thread_id
                         && self.thread_has_children(&thread.id)
                     {
                         self.toggle_tree_fold(&thread.id);
-                        self.focused_pane = FocusedPane::Tree;
-                        self.sidebar_hidden = false;
+                        self.interaction.focused_pane = FocusedPane::Tree;
+                        self.ui_prefs.sidebar_hidden = false;
                         self.sync_focus_out();
                         return None;
                     }
@@ -362,7 +343,7 @@ impl App {
                     return None;
                 }
                 if self.is_group_thread(&thread.id) {
-                    let was_active = thread.id == self.active_thread_id;
+                    let was_active = thread.id == self.thread_store.active_thread_id;
                     if !was_active {
                         if !self.request_activate_thread(&thread.id, false) {
                             return None;
@@ -370,8 +351,8 @@ impl App {
                     } else if self.thread_has_children(&thread.id) {
                         self.toggle_tree_fold(&thread.id);
                     }
-                    self.focused_pane = FocusedPane::Tree;
-                    self.sidebar_hidden = false;
+                    self.interaction.focused_pane = FocusedPane::Tree;
+                    self.ui_prefs.sidebar_hidden = false;
                     self.sync_focus_out();
                     return None;
                 }
@@ -379,8 +360,8 @@ impl App {
                 None
             }
             None => {
-                self.focused_pane = if self.active_is_group() {
-                    self.sidebar_hidden = false;
+                self.interaction.focused_pane = if self.active_is_group() {
+                    self.ui_prefs.sidebar_hidden = false;
                     FocusedPane::Tree
                 } else if self.active_is_terminal() {
                     FocusedPane::Terminal
@@ -394,18 +375,18 @@ impl App {
     }
 
     pub(super) fn toggle_composer_tree_focus(&mut self) {
-        self.rename_prompt = None;
+        self.interaction.rename_prompt = None;
         if matches!(
-            self.focused_pane,
+            self.interaction.focused_pane,
             FocusedPane::Composer | FocusedPane::Terminal
         ) {
             self.focus_tree();
-        } else if self.focused_pane == FocusedPane::Tree {
-            self.sidebar_unhidden_by_manage = false;
-            if self.sidebar_view == SidebarView::Worktrees {
-                self.worktree_filter_active = false;
-                self.sidebar_view = SidebarView::Grein;
-                self.focused_pane = if self.active_is_group() {
+        } else if self.interaction.focused_pane == FocusedPane::Tree {
+            self.ui_prefs.sidebar_unhidden_by_manage = false;
+            if self.worktree_panel.sidebar_view == SidebarView::Worktrees {
+                self.worktree_panel.worktree_filter_active = false;
+                self.worktree_panel.sidebar_view = SidebarView::Grein;
+                self.interaction.focused_pane = if self.active_is_group() {
                     FocusedPane::Tree
                 } else if self.active_is_terminal() {
                     FocusedPane::Terminal
@@ -417,17 +398,17 @@ impl App {
                 let _ = self.activate_selected_tree_node();
             }
         } else if self.active_is_group() {
-            self.sidebar_unhidden_by_manage = false;
-            self.sidebar_hidden = false;
-            self.focused_pane = FocusedPane::Tree;
+            self.ui_prefs.sidebar_unhidden_by_manage = false;
+            self.ui_prefs.sidebar_hidden = false;
+            self.interaction.focused_pane = FocusedPane::Tree;
             self.sync_focus_out();
         } else if self.active_is_terminal() {
-            self.sidebar_unhidden_by_manage = false;
-            self.focused_pane = FocusedPane::Terminal;
+            self.ui_prefs.sidebar_unhidden_by_manage = false;
+            self.interaction.focused_pane = FocusedPane::Terminal;
             self.sync_focus_out();
         } else {
-            self.sidebar_unhidden_by_manage = false;
-            self.focused_pane = FocusedPane::Composer;
+            self.ui_prefs.sidebar_unhidden_by_manage = false;
+            self.interaction.focused_pane = FocusedPane::Composer;
             self.sync_focus_out();
         }
     }
@@ -478,9 +459,9 @@ impl App {
     }
 
     pub fn cycle_branch_in_active_root(&mut self, forward: bool) {
-        let ordered = compute_ordered_thread_entries(&self.threads, &self.thread_meta);
+        let ordered = compute_ordered_thread_entries(&self.thread_store.threads, &self.thread_store.thread_meta);
         let Some((root_start, root_end, active_pos)) =
-            Self::active_root_subtree_bounds(&ordered, &self.threads, &self.active_thread_id)
+            Self::active_root_subtree_bounds(&ordered, &self.thread_store.threads, &self.thread_store.active_thread_id)
         else {
             return;
         };
@@ -489,24 +470,24 @@ impl App {
             return;
         }
         let next_pos = step_wrapped(active_pos - root_start, subtree.len(), forward);
-        let target_id = self.threads[subtree[next_pos].index].id.clone();
-        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let target_id = self.thread_store.threads[subtree[next_pos].index].id.clone();
+        let enter_write = self.interaction.focused_pane != FocusedPane::Tree;
         let _ = self.request_activate_thread(&target_id, enter_write);
     }
 
     pub fn switch_root(&mut self, forward: bool) {
-        let ordered = compute_ordered_thread_entries(&self.threads, &self.thread_meta);
+        let ordered = compute_ordered_thread_entries(&self.thread_store.threads, &self.thread_store.thread_meta);
         let roots: Vec<(usize, String)> = ordered
             .iter()
             .enumerate()
             .filter(|(_, e)| e.depth == 0)
-            .map(|(ord_pos, e)| (ord_pos, self.threads[e.index].id.clone()))
+            .map(|(ord_pos, e)| (ord_pos, self.thread_store.threads[e.index].id.clone()))
             .collect();
         if roots.len() <= 1 {
             return;
         }
         let Some((root_start, _, _)) =
-            Self::active_root_subtree_bounds(&ordered, &self.threads, &self.active_thread_id)
+            Self::active_root_subtree_bounds(&ordered, &self.thread_store.threads, &self.thread_store.active_thread_id)
         else {
             return;
         };
@@ -519,7 +500,7 @@ impl App {
         let next_root_idx = step_wrapped(root_idx, roots.len(), forward);
         let target_root_id = roots[next_root_idx].1.clone();
         let resolved = self.resolve_activation_target(&target_root_id);
-        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let enter_write = self.interaction.focused_pane != FocusedPane::Tree;
         let _ = self.request_activate_thread(&resolved, enter_write);
     }
 
@@ -528,28 +509,28 @@ impl App {
         thread_id: &str,
         valid_ids: &HashSet<&str>,
     ) -> Option<&'a str> {
-        self.thread_meta
+        self.thread_store.thread_meta
             .get(thread_id)
             .and_then(|m| m.parent_thread_id.as_deref())
             .filter(|pid| *pid != thread_id && valid_ids.contains(pid))
     }
 
     fn navigation_anchor_thread_id(&self) -> String {
-        if self.focused_pane == FocusedPane::Tree && self.sidebar_view == SidebarView::Grein {
+        if self.interaction.focused_pane == FocusedPane::Tree && self.worktree_panel.sidebar_view == SidebarView::Grein {
             let (sel_id, _) = self.selected_tree_thread_info();
-            if !sel_id.is_empty() && self.threads.iter().any(|t| t.id == sel_id) {
+            if !sel_id.is_empty() && self.thread_store.threads.iter().any(|t| t.id == sel_id) {
                 return sel_id;
             }
         }
-        self.active_thread_id.clone()
+        self.thread_store.active_thread_id.clone()
     }
 
     fn next_sibling_thread_id(&self, forward: bool) -> Option<String> {
-        let ordered = compute_ordered_thread_entries(&self.threads, &self.thread_meta);
+        let ordered = compute_ordered_thread_entries(&self.thread_store.threads, &self.thread_store.thread_meta);
         if ordered.len() <= 1 {
             return None;
         }
-        let valid_ids: HashSet<&str> = self.threads.iter().map(|t| t.id.as_str()).collect();
+        let valid_ids: HashSet<&str> = self.thread_store.threads.iter().map(|t| t.id.as_str()).collect();
         let anchor_id = self.navigation_anchor_thread_id();
         if !valid_ids.contains(anchor_id.as_str()) {
             return None;
@@ -557,7 +538,7 @@ impl App {
         let anchor_parent = self.effective_parent_id(&anchor_id, &valid_ids);
         let siblings: Vec<String> = ordered
             .iter()
-            .map(|e| self.threads[e.index].id.clone())
+            .map(|e| self.thread_store.threads[e.index].id.clone())
             .filter(|id| self.effective_parent_id(id, &valid_ids) == anchor_parent)
             .collect();
         if siblings.len() <= 1 {
@@ -573,7 +554,7 @@ impl App {
             return false;
         };
         let resolved = self.resolve_activation_target(&target_id);
-        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let enter_write = self.interaction.focused_pane != FocusedPane::Tree;
         let _ = self.request_activate_thread(&resolved, enter_write);
         true
     }
@@ -583,13 +564,13 @@ impl App {
             return false;
         };
         let resolved = self.resolve_activation_target(&target_id);
-        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let enter_write = self.interaction.focused_pane != FocusedPane::Tree;
         let _ = self.request_activate_thread(&resolved, enter_write);
         true
     }
 
     pub fn ascend_to_parent_thread(&mut self) -> bool {
-        let valid_ids: HashSet<&str> = self.threads.iter().map(|t| t.id.as_str()).collect();
+        let valid_ids: HashSet<&str> = self.thread_store.threads.iter().map(|t| t.id.as_str()).collect();
         let anchor_id = self.navigation_anchor_thread_id();
         if !valid_ids.contains(anchor_id.as_str()) {
             return false;
@@ -600,23 +581,23 @@ impl App {
         else {
             return false;
         };
-        self.last_visited_child
+        self.thread_store.last_visited_child
             .insert(parent_id.clone(), anchor_id);
-        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let enter_write = self.interaction.focused_pane != FocusedPane::Tree;
         let _ = self.request_activate_thread(&parent_id, enter_write);
         true
     }
 
     pub fn descend_to_child_thread(&mut self) -> bool {
-        let valid_ids: HashSet<&str> = self.threads.iter().map(|t| t.id.as_str()).collect();
+        let valid_ids: HashSet<&str> = self.thread_store.threads.iter().map(|t| t.id.as_str()).collect();
         let anchor_id = self.navigation_anchor_thread_id();
         if !valid_ids.contains(anchor_id.as_str()) {
             return false;
         }
-        let ordered = compute_ordered_thread_entries(&self.threads, &self.thread_meta);
+        let ordered = compute_ordered_thread_entries(&self.thread_store.threads, &self.thread_store.thread_meta);
         let children: Vec<String> = ordered
             .iter()
-            .map(|e| self.threads[e.index].id.clone())
+            .map(|e| self.thread_store.threads[e.index].id.clone())
             .filter(|id| {
                 self.effective_parent_id(id, &valid_ids) == Some(anchor_id.as_str())
             })
@@ -625,12 +606,12 @@ impl App {
             return false;
         }
         let target_id = self
-            .last_visited_child
+            .thread_store.last_visited_child
             .get(&anchor_id)
             .filter(|last| children.iter().any(|c| c == *last))
             .cloned()
             .unwrap_or_else(|| children[0].clone());
-        let enter_write = self.focused_pane != FocusedPane::Tree;
+        let enter_write = self.interaction.focused_pane != FocusedPane::Tree;
         let _ = self.request_activate_thread(&target_id, enter_write);
         true
     }
@@ -639,27 +620,27 @@ impl App {
         if !(1..=9).contains(&one_based) {
             return false;
         }
-        let ordered = compute_ordered_thread_entries(&self.threads, &self.thread_meta);
+        let ordered = compute_ordered_thread_entries(&self.thread_store.threads, &self.thread_store.thread_meta);
         let target_id = ordered
             .into_iter()
             .filter(|e| e.depth == 0)
             .nth(one_based - 1)
-            .map(|e| self.threads[e.index].id.clone());
+            .map(|e| self.thread_store.threads[e.index].id.clone());
         let Some(id) = target_id else {
             return false;
         };
         let resolved = self.resolve_activation_target(&id);
-        let enter_write = resolved != id || self.focused_pane != FocusedPane::Transcript;
+        let enter_write = resolved != id || self.interaction.focused_pane != FocusedPane::Transcript;
         let _ = self.request_activate_thread(&resolved, enter_write);
         true
     }
 
     pub(super) fn active_pty_is_alt_screen(&self) -> bool {
-        self.focused_pane == FocusedPane::Terminal
-            && !self.is_terminal_exited(&self.active_thread_id)
+        self.interaction.focused_pane == FocusedPane::Terminal
+            && !self.is_terminal_exited(&self.thread_store.active_thread_id)
             && self
-                .pty_screens
-                .get(&self.active_thread_id)
+                .thread_store.pty_screens
+                .get(&self.thread_store.active_thread_id)
                 .is_some_and(|s| s.alternate_screen)
     }
 }

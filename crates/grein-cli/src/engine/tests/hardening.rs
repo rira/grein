@@ -9,8 +9,9 @@ use tokio::time::timeout;
 
 use super::super::rpc::rpc_error;
 use super::super::{
-    dispatch_json_rpc, AcpBackendConfig, EngineClient, EngineError, InProcessEngine,
-    PermissionDecisionPayload, UnixSocketEngineClient,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, EngineError,
+    EngineEventPort, InProcessEngine, PermissionDecisionPayload, ShellUseCasePort,
+    TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient, WorktreeUseCasePort,
 };
 use super::write_executable_script;
 

@@ -1,0 +1,194 @@
+use super::composer::*;
+use super::*;
+use crate::theme::ThemePreset;
+use ratatui::backend::TestBackend;
+use ratatui::style::Modifier;
+use ratatui::Terminal;
+
+#[test]
+fn test_layout_composer_zero_and_single_width_with_cjk_emoji_and_tabs() {
+    let zero = layout_composer_visual_rows("abc\t中😀", 3, Some(0));
+    assert_eq!(zero.lines.len(), 1);
+    assert_eq!(zero.cursor_col, 0);
+    assert_eq!(zero.cursor_row, 0);
+
+    let one = layout_composer_visual_rows("a\tb中😀c", 0, Some(1));
+    assert!(one.lines.len() >= 5);
+    assert_eq!(one.cursor_col, 0);
+
+    let end_cursor = layout_composer_visual_rows("ab", 2, Some(2));
+    assert_eq!(end_cursor.cursor_row, 1);
+    assert_eq!(end_cursor.cursor_col, 0);
+
+    assert_eq!(clip_to_display_width("a中b\nc", 3), "a中");
+    assert_eq!(clip_to_display_width("😀x", 1), "");
+
+    let backend = TestBackend::new(10, 4);
+    let mut terminal = Terminal::new(backend).unwrap();
+    let theme = ThemePalette::default();
+    terminal
+        .draw(|f| {
+            render_composer_ghost_suffix(f, Rect::new(0, 0, 5, 2), 2, 0, "hello world", &theme);
+            render_composer_ghost_suffix(f, Rect::new(0, 0, 0, 0), 0, 0, "hello", &theme);
+            render_composer_ghost_suffix(f, Rect::new(0, 0, 5, 2), 5, 0, "hello", &theme);
+        })
+        .unwrap();
+    let cell = &terminal.backend().buffer()[(2, 0)];
+    assert_eq!(cell.symbol(), "h");
+    assert_eq!(cell.fg, theme.ghost_text);
+    assert_eq!(cell.bg, theme.panel_bg);
+    assert!(cell.modifier.contains(Modifier::ITALIC));
+
+    let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
+    terminal
+        .draw(|f| {
+            render_composer_ghost_suffix(f, Rect::new(0, 0, 5, 2), 1, 0, "ok", &ansi);
+        })
+        .unwrap();
+    let ansi_cell = &terminal.backend().buffer()[(1, 0)];
+    assert_eq!(ansi_cell.fg, ansi.ghost_text);
+    assert_eq!(ansi_cell.bg, Color::Reset);
+    assert!(ansi_cell.modifier.contains(Modifier::ITALIC));
+}
+
+#[test]
+fn test_attachment_chips_formatting_and_rendering() {
+    let png_b64 = "A".repeat(12 * 1024 * 4 / 3);
+    let jpg_b64 = "B".repeat(48 * 1024 * 4 / 3);
+    let attachments = vec![
+        grein_core::ImageAttachment {
+            mime_type: "image/png".to_string(),
+            data_base64: png_b64,
+            label: None,
+        },
+        grein_core::ImageAttachment {
+            mime_type: "image/jpeg".to_string(),
+            data_base64: jpg_b64,
+            label: None,
+        },
+    ];
+    assert_eq!(
+        format_attachment_chip(1, &attachments[0]),
+        "[img 1 · PNG · 12KB]"
+    );
+    assert_eq!(
+        format_attachment_chip(2, &attachments[1]),
+        "[img 2 · JPEG · 48KB]"
+    );
+
+    let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    let backend = TestBackend::new(60, 3);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| {
+            let rows = render_composer_attachment_chips(
+                f,
+                Rect::new(0, 0, 60, 3),
+                &attachments,
+                &theme,
+            );
+            assert_eq!(rows, 1);
+        })
+        .unwrap();
+    let row_text: String = (0..60)
+        .map(|x| terminal.backend().buffer()[(x, 0)].symbol().to_string())
+        .collect();
+    assert!(
+        row_text.contains("[img 1 · PNG · 12KB]  [img 2 · JPEG · 48KB]"),
+        "{row_text}"
+    );
+    let first_cell = &terminal.backend().buffer()[(0, 0)];
+    assert_eq!(first_cell.fg, theme.accent);
+    assert_eq!(first_cell.bg, theme.selection_bg);
+
+    // Narrow area clips cleanly with +1 overflow badge without panic
+    let narrow = build_attachment_chips_line(&attachments, 25, &theme).unwrap();
+    let narrow_text: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(narrow_text.contains("[img 1 · PNG · 12KB]"), "{narrow_text}");
+    assert!(narrow_text.contains("+1"), "{narrow_text}");
+}
+
+#[test]
+fn test_style_composer_markdown_and_stops_invariance() {
+    let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    let sample = "Plain `*not italic*` ***both*** **bold** *ital* ~~strike~~\n```rust\n// comment\nlet x = 1;\n```\n```\nunlabeled\n```";
+    let styles = style_composer_markdown(sample, &theme);
+    assert_eq!(styles.len(), sample.len());
+
+    let code_start = sample.find("*not italic*").unwrap();
+    assert_eq!(styles[code_start - 1].fg, Some(theme.muted));
+    assert_eq!(styles[code_start].fg, Some(theme.inline_code));
+    assert_eq!(styles[code_start].bg, Some(theme.inline_code_bg));
+    assert!(!styles[code_start].add_modifier.contains(Modifier::ITALIC));
+
+    let both_start = sample.find("both").unwrap();
+    assert!(styles[both_start].add_modifier.contains(Modifier::BOLD | Modifier::ITALIC));
+    assert_eq!(styles[both_start - 1].fg, Some(theme.muted));
+
+    let bold_start = sample.find("bold").unwrap();
+    assert!(styles[bold_start].add_modifier.contains(Modifier::BOLD));
+
+    let ital_start = sample.find("ital*").unwrap();
+    assert!(styles[ital_start].add_modifier.contains(Modifier::ITALIC));
+
+    let strike_start = sample.find("strike").unwrap();
+    assert!(styles[strike_start].add_modifier.contains(Modifier::CROSSED_OUT));
+
+    let comment_start = sample.find("// comment").unwrap();
+    assert_eq!(styles[comment_start].fg, Some(theme.code_comment));
+
+    let unlab_start = sample.find("unlabeled").unwrap();
+    assert_eq!(styles[unlab_start].fg, Some(theme.inline_code));
+    assert_eq!(styles[unlab_start].bg, None);
+
+    let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
+    let ansi_styles = style_composer_markdown("hi `code`", &ansi);
+    let ansi_code_idx = "hi `code`".find("code").unwrap();
+    assert_eq!(ansi_styles[ansi_code_idx].fg, Some(Color::White));
+    assert_eq!(ansi_styles[ansi_code_idx].bg, None);
+
+    for width in [None, Some(12), Some(20), Some(40)] {
+        for pos in [0, 10, sample.len() / 2, sample.len()] {
+            let plain = layout_composer_visual_rows(sample, pos, width);
+            let styled = layout_composer_visual_rows_styled(sample, pos, width, Some(&theme));
+            assert_eq!(plain.lines.len(), styled.lines.len());
+            assert_eq!(plain.cursor_col, styled.cursor_col);
+            assert_eq!(plain.cursor_row, styled.cursor_row);
+            assert_eq!(plain.rows.len(), styled.rows.len());
+            for (p_row, s_row) in plain.rows.iter().zip(styled.rows.iter()) {
+                assert_eq!(p_row.stops, s_row.stops);
+            }
+        }
+    }
+}
+
+#[test]
+fn test_composer_gutter_width_and_prompt_render() {
+    assert_eq!(composer_gutter_width(0), 0);
+    assert_eq!(composer_gutter_width(3), 0);
+    assert_eq!(composer_gutter_width(4), COMPOSER_PROMPT_GUTTER_WIDTH);
+    assert_eq!(composer_text_width(0), 0);
+    assert_eq!(composer_text_width(5), 3);
+    assert_eq!(composer_text_width(6), 2);
+    assert_eq!(composer_text_width(80), 76);
+
+    let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    let backend = TestBackend::new(10, 2);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| {
+            render_composer_prompt_gutter(f, Rect::new(0, 0, 2, 1), true, &theme);
+            render_composer_prompt_gutter(f, Rect::new(0, 1, 2, 1), false, &theme);
+            render_composer_prompt_gutter(f, Rect::new(0, 0, 1, 1), true, &theme);
+        })
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    assert_eq!(buf[(0, 0)].symbol(), "ᛇ");
+    assert_eq!(buf[(1, 0)].symbol(), " ");
+    assert_eq!(buf[(0, 0)].fg, theme.accent);
+    assert!(buf[(0, 0)].modifier.contains(Modifier::BOLD));
+
+    assert_eq!(buf[(0, 1)].symbol(), "ᛇ");
+    assert_eq!(buf[(0, 1)].fg, theme.muted);
+    assert!(!buf[(0, 1)].modifier.contains(Modifier::BOLD));
+}

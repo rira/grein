@@ -1,13 +1,12 @@
-use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::Command;
 use std::time::Duration;
 
-use wait_timeout::ChildExt;
+use crate::process_runner::{self, ProcessError, ProcessRunOptions};
 
 const GIT_READONLY_TIMEOUT: Duration = Duration::from_secs(3);
 const GIT_PIPE_READ_GRACE: Duration = Duration::from_millis(150);
+const GIT_STDERR_READ_GRACE: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitRepository {
@@ -59,80 +58,37 @@ impl std::fmt::Display for GitError {
 
 impl std::error::Error for GitError {}
 
-fn spawn_pipe_reader<R: Read + Send + 'static>(
-    mut reader: R,
-) -> mpsc::Receiver<io::Result<Vec<u8>>> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let res = reader.read_to_end(&mut buf).map(|_| buf);
-        let _ = tx.send(res);
-    });
-    rx
-}
-
-fn read_pipe_bounded(
-    rx: Option<mpsc::Receiver<io::Result<Vec<u8>>>>,
-    timeout: Duration,
-) -> Result<Vec<u8>, GitError> {
-    let Some(rx) = rx else {
-        return Ok(Vec::new());
-    };
-    match rx.recv_timeout(timeout) {
-        Ok(Ok(bytes)) => Ok(bytes),
-        Ok(Err(err)) => Err(GitError::CommandFailed(err.to_string())),
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(GitError::CommandFailed(format!(
-            "timed out draining command output after {}ms",
-            timeout.as_millis()
-        ))),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Ok(Vec::new()),
-    }
-}
-
 pub(crate) fn run_command_with_timeout(
-    mut cmd: Command,
+    cmd: Command,
     timeout: Duration,
 ) -> Result<String, GitError> {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| GitError::CommandFailed(e.to_string()))?;
-    let stdout_rx = child.stdout.take().map(spawn_pipe_reader);
-    let stderr_rx = child.stderr.take().map(spawn_pipe_reader);
-
-    let status = match child.wait_timeout(timeout) {
-        Ok(Some(status)) => status,
-        Ok(None) => {
-            let _ = child.kill();
-            let _ = child.wait_timeout(GIT_PIPE_READ_GRACE);
-            return Err(GitError::CommandFailed(format!(
-                "git command timed out after {}ms",
-                timeout.as_millis()
-            )));
-        }
-        Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait_timeout(GIT_PIPE_READ_GRACE);
-            return Err(GitError::CommandFailed(err.to_string()));
-        }
+    let options = ProcessRunOptions {
+        timeout: Some(timeout),
+        kill_reap_timeout: GIT_PIPE_READ_GRACE,
+        stdout_drain_timeout: Some(GIT_PIPE_READ_GRACE),
+        stderr_drain_timeout: Some(GIT_STDERR_READ_GRACE),
+        timeout_drain_timeout: GIT_PIPE_READ_GRACE,
+        collect_stdout_on_failure: false,
+        ..ProcessRunOptions::default()
     };
+    let output = process_runner::run_command(cmd, &options).map_err(|err| match err {
+        ProcessError::Timeout(limit) => {
+            GitError::CommandFailed(format!("git command timed out after {}ms", limit.as_millis()))
+        }
+        other => GitError::CommandFailed(other.to_string()),
+    })?;
 
-    let stderr_bytes = read_pipe_bounded(stderr_rx, Duration::from_millis(50)).unwrap_or_default();
-    if !status.success() {
-        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let detail = if stderr.is_empty() {
-            format!("exit status: {status}")
+            format!("exit status: {}", output.status)
         } else {
             stderr
         };
         return Err(GitError::CommandFailed(detail));
     }
 
-    let stdout_bytes = read_pipe_bounded(stdout_rx, GIT_PIPE_READ_GRACE)?;
-    Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 pub(crate) fn run_git_readonly_with_timeout(

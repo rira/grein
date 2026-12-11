@@ -1,7 +1,7 @@
 use grein_core::model::ThreadKind;
 use grein_core::port::dto::TuiEngineEvent;
 
-use super::super::{EngineError, InProcessEngine};
+use super::super::{EngineError, InProcessEngine, TerminalPtyUseCasePort, ThreadUseCasePort};
 
 #[tokio::test]
 async fn test_create_terminal_emits_metadata_updated_before_thread_created() {
@@ -191,7 +191,7 @@ mod pty_perf_unit_tests {
     use grein_core::storage::sqlite::SqliteStorage;
     use grein_workspace::port::{PtySpawnerPort, TerminalPtyHandle};
 
-    use super::super::super::{EngineDependencies, InProcessEngine};
+    use super::super::super::{EngineDependencies, InProcessEngine, TerminalPtyUseCasePort};
 
     struct CountingPtyState {
         cwd: Option<String>,

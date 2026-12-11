@@ -75,8 +75,8 @@ fn make_meta(id: &str, parent: Option<&str>, kind: ThreadKind) -> ThreadMeta {
 }
 
 fn seed_two_threads(app: &mut App) {
-    app.active_thread_id = "t1".to_string();
-    app.threads = vec![
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store.threads = vec![
         ThreadItem {
             id: "t1".to_string(),
             title: "Root One".to_string(),
@@ -90,15 +90,15 @@ fn seed_two_threads(app: &mut App) {
             anchors: Vec::new(),
         },
     ];
-    app.thread_meta
+    app.thread_store.thread_meta
         .insert("t1".to_string(), make_meta("t1", None, ThreadKind::Agent));
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "t2".to_string(),
         make_meta("t2", Some("t1"), ThreadKind::Agent),
     );
-    app.thread_transcripts
+    app.thread_store.thread_transcripts
         .insert("t1".to_string(), "# User: hi\n\n## Assistant\nHello `world`\n```rs\nfn ok() {}\n```\n".to_string());
-    app.active_transcript_md = app.thread_transcripts["t1"].clone();
+    app.thread_store.active_transcript_md = app.thread_store.thread_transcripts["t1"].clone();
     app.sync_anchors();
     app.select_active_thread_in_tree();
 }
@@ -381,55 +381,55 @@ fn test_sidebar_commands_layout_prefs_and_bind_actions() {
     seed_two_threads(&mut app);
 
     app.execute_sidebar_command("sidebar");
-    assert!(app.status_notice.as_deref().unwrap().contains("dynamic"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("dynamic"));
 
     app.execute_sidebar_command("sidebar dynamic 45% 20%");
-    assert_eq!(app.sidebar_layout.mode, SidebarMode::Dynamic);
-    assert_eq!(app.sidebar_layout.min_pct, 45);
-    assert_eq!(app.sidebar_layout.max_pct, 45);
+    assert_eq!(app.ui_prefs.sidebar_layout.mode, SidebarMode::Dynamic);
+    assert_eq!(app.ui_prefs.sidebar_layout.min_pct, 45);
+    assert_eq!(app.ui_prefs.sidebar_layout.max_pct, 45);
 
     app.execute_sidebar_command("sidebar auto 5 90");
-    assert_eq!(app.sidebar_layout.min_pct, 10);
-    assert_eq!(app.sidebar_layout.max_pct, 60);
+    assert_eq!(app.ui_prefs.sidebar_layout.min_pct, 10);
+    assert_eq!(app.ui_prefs.sidebar_layout.max_pct, 60);
 
     app.execute_sidebar_command("sidebar fixed 99%");
-    assert_eq!(app.sidebar_layout.mode, SidebarMode::Fixed);
-    assert_eq!(app.sidebar_layout.fixed_pct, Some(60));
+    assert_eq!(app.ui_prefs.sidebar_layout.mode, SidebarMode::Fixed);
+    assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, Some(60));
 
     app.execute_sidebar_command("sidebar fixed 12");
-    assert_eq!(app.sidebar_layout.fixed_cols, 16);
-    assert_eq!(app.sidebar_layout.fixed_pct, None);
+    assert_eq!(app.ui_prefs.sidebar_layout.fixed_cols, 16);
+    assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, None);
 
     app.execute_sidebar_command("sidebar min");
-    assert!(app.status_notice.as_deref().unwrap().contains("Usage"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("Usage"));
     app.execute_sidebar_command("sidebar min bad");
-    assert!(app.status_notice.as_deref().unwrap().contains("Usage"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("Usage"));
     app.execute_sidebar_command("sidebar min 55%");
-    assert_eq!(app.sidebar_layout.min_pct, 50);
+    assert_eq!(app.ui_prefs.sidebar_layout.min_pct, 50);
 
     app.execute_sidebar_command("sidebar max");
-    assert!(app.status_notice.as_deref().unwrap().contains("Usage"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("Usage"));
     app.execute_sidebar_command("sidebar max bad");
-    assert!(app.status_notice.as_deref().unwrap().contains("Usage"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("Usage"));
     app.execute_sidebar_command("sidebar max 20%");
-    assert_eq!(app.sidebar_layout.max_pct, 50);
+    assert_eq!(app.ui_prefs.sidebar_layout.max_pct, 50);
 
     app.execute_sidebar_command("sidebar overflow off");
-    assert!(!app.sidebar_layout.overflow);
+    assert!(!app.ui_prefs.sidebar_layout.overflow);
     app.execute_sidebar_command("sidebar overflow");
-    assert!(app.sidebar_layout.overflow);
+    assert!(app.ui_prefs.sidebar_layout.overflow);
     app.execute_sidebar_command("sidebar overflow bogus");
-    assert!(app.status_notice.as_deref().unwrap().contains("Usage"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("Usage"));
 
     app.execute_sidebar_command("sidebar 35%");
-    assert_eq!(app.sidebar_layout.fixed_pct, Some(35));
+    assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, Some(35));
     app.execute_sidebar_command("sidebar 28");
-    assert_eq!(app.sidebar_layout.fixed_cols, 28);
-    assert_eq!(app.sidebar_layout.fixed_pct, None);
+    assert_eq!(app.ui_prefs.sidebar_layout.fixed_cols, 28);
+    assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, None);
     app.execute_sidebar_command("sidebar bad%");
-    assert!(app.status_notice.as_deref().unwrap().contains("Usage"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("Usage"));
     app.execute_sidebar_command("sidebar bogus");
-    assert!(app.status_notice.as_deref().unwrap().contains("Usage"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("Usage"));
 
     let mut cfg = SidebarLayoutConfig::default();
     let mut ui = BTreeMap::new();
@@ -456,22 +456,22 @@ fn test_sidebar_commands_layout_prefs_and_bind_actions() {
 
     app.pending_actions.clear();
     app.execute_sidebar_command("bind");
-    assert!(app.status_notice.as_deref().unwrap().contains("WRITE keybinds"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("WRITE keybinds"));
     app.execute_sidebar_command("keybinds custom");
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("No custom keybindings; defaults active")
     );
     app.execute_sidebar_command("bind nope alt+n");
-    assert!(app.status_notice.as_deref().unwrap().contains("Unknown action"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("Unknown action"));
     app.execute_sidebar_command("bind help");
-    assert!(app.status_notice.as_deref().unwrap().contains("usage: :bind help"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("usage: :bind help"));
     app.execute_sidebar_command("bind enter_manage_mode none");
-    assert!(app.status_notice.as_deref().unwrap().contains("Invalid keybind"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("Invalid keybind"));
     app.execute_sidebar_command("unbind");
-    assert_eq!(app.status_notice.as_deref(), Some("Usage: :unbind <action>"));
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Usage: :unbind <action>"));
     app.execute_sidebar_command("unbind nope");
-    assert_eq!(app.status_notice.as_deref(), Some("Unknown action 'nope'"));
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Unknown action 'nope'"));
 
     app.execute_sidebar_command("bind new_agent f2");
     app.execute_sidebar_command("bind fork_thread f3");
@@ -481,7 +481,7 @@ fn test_sidebar_commands_layout_prefs_and_bind_actions() {
     app.execute_sidebar_command("bind copy_reply f7");
     app.execute_sidebar_command("bind quit f8");
     app.execute_sidebar_command("keybinds custom");
-    assert!(app.status_notice.as_deref().unwrap().contains("Custom keybinds:"));
+    assert!(app.interaction.status_notice.as_deref().unwrap().contains("Custom keybinds:"));
     app.pending_actions.clear();
 
     app.set_focus(FocusedPane::Composer);
@@ -501,22 +501,22 @@ fn test_sidebar_commands_layout_prefs_and_bind_actions() {
         Some(AppAction::EnsureThreadWorktree { .. })
     ));
     assert!(app.handle_key_event(plain(KeyCode::F(5))));
-    assert!(app.show_help_modal);
+    assert!(app.is_help_active());
     assert!(app.handle_key_event(plain(KeyCode::Esc)));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
     assert!(app.handle_key_event(plain(KeyCode::F(6))));
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("No collapsible tool/shell cards")
     );
     assert!(app.handle_key_event(plain(KeyCode::F(7))));
-    assert_eq!(app.last_copied_text.as_deref(), Some("Hello `world`\n```rs\nfn ok() {}\n```"));
+    assert_eq!(app.interaction.last_copied_text.as_deref(), Some("Hello `world`\n```rs\nfn ok() {}\n```"));
     assert!(app.handle_key_event(plain(KeyCode::F(8))));
     assert!(app.should_quit());
 
     app.should_quit = false;
     app.execute_sidebar_command("unbind new_agent");
-    assert_eq!(app.keymap.display_for(BindableAction::NewAgent), "unbound");
+    assert_eq!(app.ui_prefs.keymap.display_for(BindableAction::NewAgent), "unbound");
 }
 
 #[test]
@@ -526,61 +526,61 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
 
     // Palette readline editing, UTF-8/AltGr, completion, cycling, backspace-close
     app.open_command_palette("th");
-    assert!(app.palette_active);
+    assert!(app.is_palette_active());
     app.handle_key_event(ctrl('a'));
-    assert_eq!(app.palette_cursor, 0);
+    assert_eq!(app.modals.palette().unwrap().input.cursor, 0);
     app.handle_key_event(ctrl('e'));
-    assert_eq!(app.palette_cursor, 2);
+    assert_eq!(app.modals.palette().unwrap().input.cursor, 2);
     app.handle_key_event(plain(KeyCode::Left));
-    assert_eq!(app.palette_cursor, 1);
+    assert_eq!(app.modals.palette().unwrap().input.cursor, 1);
     app.handle_key_event(plain(KeyCode::Right));
-    assert_eq!(app.palette_cursor, 2);
+    assert_eq!(app.modals.palette().unwrap().input.cursor, 2);
     app.handle_key_event(key(KeyCode::Char('@'), KeyModifiers::CONTROL | KeyModifiers::ALT));
-    assert_eq!(app.palette_input, "th@");
+    assert_eq!(app.modals.palette().unwrap().input.buffer, "th@");
     app.handle_key_event(plain(KeyCode::Left));
     app.handle_key_event(plain(KeyCode::Delete));
-    assert_eq!(app.palette_input, "th");
+    assert_eq!(app.modals.palette().unwrap().input.buffer, "th");
     app.handle_key_event(plain(KeyCode::Down));
     app.handle_key_event(ctrl('n'));
     app.handle_key_event(plain(KeyCode::Up));
     app.handle_key_event(ctrl('p'));
     app.handle_key_event(plain(KeyCode::Tab));
-    assert_eq!(app.palette_input, "theme");
+    assert_eq!(app.modals.palette().unwrap().input.buffer, "theme");
     app.handle_key_event(ctrl('w'));
-    assert_eq!(app.palette_input, "");
+    assert_eq!(app.modals.palette().unwrap().input.buffer, "");
     app.handle_key_event(plain(KeyCode::Char('ä')));
     app.handle_key_event(plain(KeyCode::Char('b')));
     app.handle_key_event(ctrl('u'));
-    assert_eq!(app.palette_input, "");
+    assert_eq!(app.modals.palette().unwrap().input.buffer, "");
     app.handle_key_event(plain(KeyCode::Backspace));
-    assert!(!app.palette_active);
+    assert!(!app.is_palette_active());
 
     // Paste event: modal blocks, Composer mid-UTF-8 clamps, Tree ignores
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer = "aåb".to_string();
-    app.cursor_position = 2; // inside 2-byte 'å'
-    app.show_help_modal = true;
+    app.composer.input_buffer = "aåb".to_string();
+    app.composer.cursor_position = 2; // inside 2-byte 'å'
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     assert!(!app.handle_paste_event("X"));
-    assert_eq!(app.input_buffer, "aåb");
-    app.show_help_modal = false;
+    assert_eq!(app.composer.input_buffer, "aåb");
+    if app.is_help_active() { app.modals.active = None; }
     assert!(app.handle_paste_event("Z"));
-    assert_eq!(app.input_buffer, "aZåb");
+    assert_eq!(app.composer.input_buffer, "aZåb");
     app.set_focus(FocusedPane::Tree);
     assert!(!app.handle_paste_event("nope"));
 
     // PendingThreadDelete (confirm & cancel)
     app.handle_key_event(plain(KeyCode::Char('d')));
-    assert!(app.pending_thread_delete.is_some());
+    assert!(app.modals.thread_delete().is_some());
     app.handle_key_event(plain(KeyCode::Esc));
-    assert!(app.pending_thread_delete.is_none());
-    assert_eq!(app.status_notice.as_deref(), Some("Delete cancelled"));
-    app.pending_thread_delete = Some(PendingThreadDelete {
+    assert!(app.modals.thread_delete().is_none());
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Delete cancelled"));
+    app.modals.set_thread_delete(PendingThreadDelete {
         thread_id: "t2".to_string(),
         title: "Child Branch".to_string(),
     });
     app.handle_key_event(ctrl('c'));
-    assert!(app.pending_thread_delete.is_none());
-    app.pending_thread_delete = Some(PendingThreadDelete {
+    assert!(app.modals.thread_delete().is_none());
+    app.modals.set_thread_delete(PendingThreadDelete {
         thread_id: "t2".to_string(),
         title: "Child Branch".to_string(),
     });
@@ -591,13 +591,13 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
     );
 
     // PendingQuitConfirm with both busy agent and live terminal
-    app.thread_statuses.insert("t1".to_string(), "streaming".to_string());
-    app.thread_meta
+    app.thread_store.thread_statuses.insert("t1".to_string(), "streaming".to_string());
+    app.thread_store.thread_meta
         .insert("term-1".to_string(), make_meta("term-1", Some("t1"), ThreadKind::Terminal));
     app.request_quit_with_confirm();
     assert_eq!(
-        app.pending_quit_confirm,
-        Some(PendingQuitConfirm {
+        app.modals.quit_confirm(),
+        Some(&PendingQuitConfirm {
             active_terminals: 1,
             busy_agents: 1,
         })
@@ -608,20 +608,20 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
     app.handle_key_event(plain(KeyCode::Char('y')));
     assert!(app.should_quit());
     app.should_quit = false;
-    app.thread_statuses.clear();
-    app.thread_meta.remove("term-1");
+    app.thread_store.thread_statuses.clear();
+    app.thread_store.thread_meta.remove("term-1");
 
     // RenamePromptState readline & UTF-8 + rendering
     app.set_focus(FocusedPane::Tree);
-    app.rename_prompt = Some(RenamePromptState {
+    app.interaction.rename_prompt = Some(RenamePromptState {
         thread_id: "t1".to_string(),
         buffer: "seed".to_string(),
         cursor: 4,
     });
     let _ = render_to_string(&mut app, 40, 12);
-    app.rename_prompt = None;
+    app.interaction.rename_prompt = None;
     app.begin_inline_rename();
-    assert!(app.rename_prompt.is_some());
+    assert!(app.interaction.rename_prompt.is_some());
     app.handle_key_event(plain(KeyCode::Char('ö')));
     app.handle_key_event(plain(KeyCode::Char('k')));
     app.handle_key_event(ctrl('a'));
@@ -652,21 +652,21 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
     app.apply_preferences(&prefs);
     app.open_theme_picker();
     app.handle_key_event(plain(KeyCode::End));
-    assert_eq!(app.theme_preset, ThemePreset::RosePineDawn);
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::RosePineDawn);
     app.handle_key_event(plain(KeyCode::Home));
-    assert_eq!(app.theme_preset, ThemePreset::TokyoNight);
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::TokyoNight);
     app.handle_key_event(plain(KeyCode::Char('q')));
-    assert_eq!(app.theme_preset, ThemePreset::Nord);
-    assert_eq!(app.theme_palette.bg, Color::Rgb(0x01, 0x02, 0x03));
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Nord);
+    assert_eq!(app.ui_prefs.theme_palette.bg, Color::Rgb(0x01, 0x02, 0x03));
     app.open_theme_picker();
     app.handle_key_event(plain(KeyCode::Down));
     app.handle_key_event(ctrl('c'));
-    assert_eq!(app.theme_preset, ThemePreset::Nord);
-    assert_eq!(app.theme_palette.bg, Color::Rgb(0x01, 0x02, 0x03));
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Nord);
+    assert_eq!(app.ui_prefs.theme_palette.bg, Color::Rgb(0x01, 0x02, 0x03));
 
     // Mouse event modal blocking & hit testing
     let _ = render_to_string(&mut app, 80, 24);
-    app.pending_quit_confirm = Some(PendingQuitConfirm {
+    app.modals.set_quit_confirm(PendingQuitConfirm {
         active_terminals: 1,
         busy_agents: 0,
     });
@@ -676,7 +676,7 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
         row: 2,
         modifiers: KeyModifiers::NONE,
     }));
-    app.pending_quit_confirm = None;
+    app.modals.clear_quit_confirm();
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_mouse_event(MouseEvent {
         kind: MouseEventKind::ScrollDown,
@@ -701,19 +701,19 @@ fn test_palette_paste_modals_rename_theme_picker_mouse_and_legacy_transcript() {
     app.transcript_viewport_mut("t1").set_max_scroll(50);
     app.set_focus(FocusedPane::Transcript);
     assert!(app.handle_key_event(plain(KeyCode::Char('/'))));
-    assert!(app.transcript_search.editing);
+    assert!(app.interaction.transcript_search.editing);
     assert!(app.handle_key_event(plain(KeyCode::Char('H'))));
     assert!(app.handle_key_event(plain(KeyCode::Char('x'))));
     assert!(app.handle_key_event(plain(KeyCode::Backspace)));
     assert!(app.handle_key_event(plain(KeyCode::Enter)));
-    assert!(!app.transcript_search.editing);
+    assert!(!app.interaction.transcript_search.editing);
     assert!(app.handle_key_event(plain(KeyCode::Char('n'))));
     assert!(app.handle_key_event(plain(KeyCode::Char('N'))));
     assert!(app.handle_key_event(plain(KeyCode::Esc)));
-    assert!(app.transcript_search.query.is_empty());
+    assert!(app.interaction.transcript_search.query.is_empty());
 
     assert!(app.handle_key_event(plain(KeyCode::Char('?'))));
-    assert!(app.show_help_modal);
+    assert!(app.is_help_active());
     assert!(app.handle_key_event(plain(KeyCode::Esc)));
     assert!(app.handle_key_event(plain(KeyCode::Char('o'))));
     app.transcript_viewport_mut("t1").set_max_scroll(50);
@@ -745,10 +745,10 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
     for (w, h) in sizes {
         let mut app = App::new();
         seed_two_threads(&mut app);
-        app.status_notice = Some("Compact status notice for narrow terminal sweep".to_string());
-        app.input_buffer = "a中😀\tbcdef".to_string();
-        app.cursor_position = app.input_buffer.len();
-        app.thread_subagents.insert(
+        app.interaction.status_notice = Some("Compact status notice for narrow terminal sweep".to_string());
+        app.composer.input_buffer = "a中😀\tbcdef".to_string();
+        app.composer.cursor_position = app.composer.input_buffer.len();
+        app.thread_store.thread_subagents.insert(
             "t1".to_string(),
             vec![SubagentSnapshot {
                 id: "sa-1".to_string(),
@@ -767,26 +767,26 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
         let _ = render_to_string(&mut app, w, h);
 
         // Help modal (with active filter)
-        app.show_help_modal = true;
-        app.help_filter_active = true;
-        app.help_filter_query = "zoom".to_string();
+        app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
+        app.modals.help_mut().unwrap().filter_active = true;
+        app.modals.help_mut().unwrap().filter_input.set_text("zoom");
         let _ = render_to_string(&mut app, w, h);
-        app.show_help_modal = false;
+        if app.is_help_active() { app.modals.active = None; }
 
         // ThemePicker scrolling across all 16 themes
         for idx in [0usize, 8, 15] {
-            app.theme_picker = Some(ThemePickerModal {
+            app.modals.active = Some(grein_tui::app::OverlayModal::Settings(ThemePickerModal {
                 selected_idx: idx,
                 original_preset: ThemePreset::TokyoNight,
                 original_overrides: BTreeMap::new(),
                 ..ThemePickerModal::default()
-            });
+            }));
             let _ = render_to_string(&mut app, w, h);
         }
-        app.theme_picker = None;
+        app.modals.active = None;
 
         // ConfigPicker
-        app.config_picker = Some(ConfigPickerModal {
+        app.modals.active = Some(grein_tui::app::OverlayModal::ConfigPicker(ConfigPickerModal {
             thread_id: "t1".to_string(),
             config_id: "model".to_string(),
             title: "Model".to_string(),
@@ -805,20 +805,20 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
             ],
             selected_index: 1,
             set_default: true,
-        });
+        }));
         let _ = render_to_string(&mut app, w, h);
-        app.config_picker = None;
+        app.modals.active = None;
 
         // Permission
-        app.pending_permission = Some(PendingPermission::simple(
+        app.push_permission(PendingPermission::simple(
             "p1",
             "Run verification command?",
         ));
         let _ = render_to_string(&mut app, w, h);
-        app.pending_permission = None;
+        app.modals.take_active_permission();
 
         // ThreadDelete (empty title fallback & named title)
-        app.pending_thread_delete = Some(PendingThreadDelete {
+        app.modals.set_thread_delete(PendingThreadDelete {
             thread_id: "t-empty-fallback".to_string(),
             title: "   ".to_string(),
         });
@@ -826,10 +826,10 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
         if w >= 40 && h >= 12 {
             assert!(rendered.contains("t-empty-fallback"));
         }
-        app.pending_thread_delete = None;
+        app.modals.clear_thread_delete();
 
         // WorktreeDelete
-        app.pending_worktree_delete = Some(PendingWorktreeDelete {
+        app.modals.set_worktree_delete(PendingWorktreeDelete {
             path: "/tmp/wt".to_string(),
             label: "feat".to_string(),
             dirty_count: 3,
@@ -837,41 +837,41 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
             force: true,
         });
         let _ = render_to_string(&mut app, w, h);
-        app.pending_worktree_delete = None;
+        app.modals.clear_worktree_delete();
 
         // QuitConfirm
-        app.pending_quit_confirm = Some(PendingQuitConfirm {
+        app.modals.set_quit_confirm(PendingQuitConfirm {
             active_terminals: 2,
             busy_agents: 1,
         });
         let _ = render_to_string(&mut app, w, h);
-        app.pending_quit_confirm = None;
+        app.modals.clear_quit_confirm();
     }
 
     // Verify ThemePicker scrolling buffer at 80x14 selects bottom theme visibly
     let mut app = App::new();
-    app.theme_picker = Some(ThemePickerModal {
+    app.modals.active = Some(grein_tui::app::OverlayModal::Settings(ThemePickerModal {
         selected_idx: ThemePreset::all().len() - 1,
         original_preset: ThemePreset::TokyoNight,
         original_overrides: BTreeMap::new(),
         ..ThemePickerModal::default()
-    });
+    }));
     let screen = render_to_string(&mut app, 80, 14);
     assert!(screen.contains("Rose Pine Dawn"));
 
     // Terminal pane + Worktrees view & mouse scroll across narrow and normal sizes
     let mut term_app = App::new();
-    term_app.active_thread_id = "term-1".to_string();
-    term_app.threads = vec![ThreadItem {
+    term_app.thread_store.active_thread_id = "term-1".to_string();
+    term_app.thread_store.threads = vec![ThreadItem {
         id: "term-1".to_string(),
         title: "Shell".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     }];
     term_app
-        .thread_meta
+        .thread_store.thread_meta
         .insert("term-1".to_string(), make_meta("term-1", None, ThreadKind::Terminal));
-    term_app.pty_screens.insert(
+    term_app.thread_store.pty_screens.insert(
         "term-1".to_string(),
         PtyScreenSnapshot {
             rows: 2,
@@ -909,7 +909,7 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
         let _ = render_to_string(&mut term_app, w, h);
     }
 
-    term_app.worktrees.push(WorktreeEntry {
+    term_app.worktree_panel.worktrees.push(WorktreeEntry {
         repo_root: "/repo".to_string(),
         repo_name: "grein".to_string(),
         path: "/home/alice/.local/share/grein/worktrees/repo-0123456789abcdef/feat-1".to_string(),
@@ -923,9 +923,9 @@ fn test_narrow_and_short_terminal_geometry_sweep_with_all_modals() {
         deleted_lines: 0,
         attached_thread_ids: vec!["term-1".to_string()],
     });
-    term_app.sidebar_view = SidebarView::Worktrees;
-    term_app.worktree_selected_idx = 1;
-    term_app.worktree_diff_preview = "diff --git a/x b/x\n@@ -1 +1 @@\n-old\n+new\n".to_string();
+    term_app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+    term_app.worktree_panel.worktree_selected_idx = 1;
+    term_app.worktree_panel.worktree_diff_preview = "diff --git a/x b/x\n@@ -1 +1 @@\n-old\n+new\n".to_string();
     term_app.set_focus(FocusedPane::Tree);
     for (w, h) in sizes {
         let _ = render_to_string(&mut term_app, w, h);

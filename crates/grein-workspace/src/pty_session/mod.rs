@@ -7,6 +7,7 @@ pub(crate) mod state;
 mod tests;
 #[cfg(unix)]
 pub(crate) mod unix;
+pub(crate) mod vt_tracker;
 
 use std::io;
 #[cfg(unix)]
@@ -25,7 +26,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-use self::reader::spawn_reader_thread;
+use self::reader::{spawn_reader_thread, PtyReaderContext};
 use self::state::PtyState;
 
 // Work around upstream vt100-0.15.2 Grid::col_wrap unsigned underflow/panic on 1-row or 1-col screens.
@@ -244,14 +245,16 @@ impl InteractivePtySession {
         let exited = Arc::new(AtomicBool::new(false));
 
         let reader_thread = match spawn_reader_thread(
-            Arc::clone(&master),
+            PtyReaderContext {
+                master: Arc::clone(&master),
+                write_lock: Arc::clone(&write_lock),
+                state: Arc::clone(&state),
+                child: Arc::clone(&child_proc),
+                shutdown: Arc::clone(&shutdown),
+                exited: Arc::clone(&exited),
+                on_update: Arc::clone(&on_update),
+            },
             wake_read_fd,
-            Arc::clone(&write_lock),
-            Arc::clone(&state),
-            Arc::clone(&child_proc),
-            Arc::clone(&shutdown),
-            Arc::clone(&exited),
-            Arc::clone(&on_update),
         ) {
             Ok(handle) => handle,
             Err(err) => {
@@ -455,7 +458,7 @@ impl InteractivePtySession {
     /// Returns the latest non-empty terminal window title emitted via OSC 0/2.
     pub fn terminal_title(&self) -> Option<String> {
         let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let title = guard.parser.screen().title().trim();
+        let title = guard.vt.screen().title().trim();
         (!title.is_empty()).then(|| title.to_string())
     }
 
@@ -465,7 +468,7 @@ impl InteractivePtySession {
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .parser
+            .vt
             .screen()
             .size();
         let env_refs: Vec<(&str, &str)> = self

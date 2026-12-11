@@ -141,7 +141,7 @@ fn setup_app() -> App {
             ],
         },
     );
-    app.worktrees = sample_worktrees();
+    app.worktree_panel.worktrees = sample_worktrees();
     app
 }
 
@@ -149,15 +149,15 @@ fn setup_app() -> App {
 fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation() {
     let mut app = setup_app();
     app.set_focus(FocusedPane::Composer);
-    app.autocomplete_workspace_files = vec![
+    app.composer.autocomplete_workspace_files = vec![
         "crates/grein-tui/src/keymap.rs".to_string(),
         "crates/grein-tui/src/engine_port.rs".to_string(),
     ];
-    app.autocomplete_recent_prompts = vec![
+    app.composer.autocomplete_recent_prompts = vec![
         "refactor the autocomplete engine".to_string(),
         "implement tiered completion".to_string(),
     ];
-    app.active_transcript_md =
+    app.thread_store.active_transcript_md =
         "## Agent (agy)\nCheck `sync_composer_completion` and `ActiveCompletion`.\n\n".to_string();
     apply_engine_event(
         &mut app,
@@ -204,17 +204,17 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
 
     // 2. Tier 1 slash command + dynamic ACP command
     type_str(&mut app, "/comp");
-    let ac = app.composer_completion.as_ref().expect("slash completion");
+    let ac = app.composer.composer_completion.as_ref().expect("slash completion");
     assert_eq!(ac.active().unwrap().full_text, "/compact");
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.composer_input(), "/compact");
 
     // Tier 1 @file completion
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "inspect @key");
     assert_eq!(
-        app.composer_completion
+        app.composer.composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
@@ -224,11 +224,11 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     assert_eq!(app.composer_input(), "inspect @keymap.rs");
 
     // Tier 2 transcript identifier + recent prompt + Tier 3 dictionary word with cycling & ghost rendering
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "sync_");
     assert_eq!(
-        app.composer_completion
+        app.composer.composer_completion
             .as_ref()
             .and_then(|c| c.active())
             .map(|s| s.full_text.as_str()),
@@ -238,10 +238,10 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     assert_eq!(app.composer_input(), "sync_composer_completion");
 
     // Tier 3 dictionary capitalized prefix + Shift+Tab / Ctrl+N / Ctrl+P cycling + ghost render
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "Imple");
-    let initial = app.composer_completion.as_ref().unwrap();
+    let initial = app.composer.composer_completion.as_ref().unwrap();
     let total = initial.matches.len();
     assert!(total >= 2, "expected multiple matches for Imple: {:?}", initial.matches);
     let first_text = initial.active().unwrap().full_text.clone();
@@ -256,7 +256,7 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
         screen.contains(&format!("Tab/C-y accept · 1/{total}")),
         "title counter hint missing:\n{screen}"
     );
-    let palette = app.theme_palette.clone();
+    let palette = app.ui_prefs.theme_palette.clone();
     let buf = terminal.backend().buffer();
     let mut found_distinct_ghost = false;
     for y in 0..buf.area.height {
@@ -286,13 +286,13 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
 
     // Shift+Tab -> next, Ctrl+N -> next, Ctrl+P -> prev
     app.handle_key_event(shift(KeyCode::BackTab));
-    assert_eq!(app.composer_completion.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(app.composer.composer_completion.as_ref().unwrap().selected_idx, 1);
     app.handle_key_event(ctrl('p'));
-    assert_eq!(app.composer_completion.as_ref().unwrap().selected_idx, 0);
+    assert_eq!(app.composer.composer_completion.as_ref().unwrap().selected_idx, 0);
     app.handle_key_event(ctrl('n'));
-    assert_eq!(app.composer_completion.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(app.composer.composer_completion.as_ref().unwrap().selected_idx, 1);
     let second_suffix = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .unwrap()
         .active()
@@ -303,32 +303,32 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     assert_eq!(app.composer_input(), format!("Imple{second_suffix}"));
 
     // 3. Ctrl+E dismisses ghost text, second Ctrl+E acts as readline EOL, typing resets dismissed
-    app.input_buffer = "Imple tail".to_string();
-    app.cursor_position = 5;
-    app.composer_completion_dismissed = false;
+    app.composer.input_buffer = "Imple tail".to_string();
+    app.composer.cursor_position = 5;
+    app.composer.composer_completion_dismissed = false;
     app.sync_composer_completion();
-    assert!(app.composer_completion.is_some());
+    assert!(app.composer.composer_completion.is_some());
     app.handle_key_event(ctrl('e'));
-    assert!(app.composer_completion.is_none());
-    assert!(app.composer_completion_dismissed);
-    assert_eq!(app.cursor_position, 5, "first Ctrl+E only dismisses ghost");
+    assert!(app.composer.composer_completion.is_none());
+    assert!(app.composer.composer_completion_dismissed);
+    assert_eq!(app.composer.cursor_position, 5, "first Ctrl+E only dismisses ghost");
     app.handle_key_event(ctrl('e'));
     assert_eq!(
-        app.cursor_position,
+        app.composer.cursor_position,
         "Imple tail".len(),
         "second Ctrl+E falls through to EOL"
     );
-    assert!(app.composer_completion.is_none());
+    assert!(app.composer.composer_completion.is_none());
 
     // Ctrl+Y yanks kill_ring when NO completion is active
-    app.kill_ring = "!".to_string();
+    app.composer.kill_ring = "!".to_string();
     app.handle_key_event(ctrl('y'));
     assert_eq!(app.composer_input(), "Imple tail!");
 
     // 4. Mid-line ghost does not shift existing characters on screen
-    app.input_buffer = "Imple tail".to_string();
-    app.cursor_position = 5;
-    app.composer_completion_dismissed = false;
+    app.composer.input_buffer = "Imple tail".to_string();
+    app.composer.cursor_position = 5;
+    app.composer.composer_completion_dismissed = false;
     app.sync_composer_completion();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let mid_screen = render_screen(&terminal);
@@ -337,8 +337,8 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
     // 5. :autocomplete off / on and preference persistence
     app.pending_actions.clear();
     app.execute_sidebar_command("autocomplete off");
-    assert!(!app.composer_autocomplete_enabled);
-    assert!(app.composer_completion.is_none());
+    assert!(!app.composer.composer_autocomplete_enabled);
+    assert!(app.composer.composer_completion.is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveUiPreference {
@@ -347,13 +347,13 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
         })
     );
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "Imple");
-    assert!(app.composer_completion.is_none());
+    assert!(app.composer.composer_completion.is_none());
 
     app.submit_composer_prompt("/:autocomplete on");
-    assert!(app.composer_autocomplete_enabled);
+    assert!(app.composer.composer_autocomplete_enabled);
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveUiPreference {
@@ -368,7 +368,7 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
         ui,
         ..Default::default()
     });
-    assert!(!app.composer_autocomplete_enabled);
+    assert!(!app.composer.composer_autocomplete_enabled);
 
     // 6. FocusedPane::Terminal PTY keeps Tab, Shift+Tab, Ctrl+Y, Ctrl+N, Ctrl+P, Ctrl+E 100% untouched
     app.switch_thread("t-term");
@@ -403,15 +403,15 @@ fn test_help_modal_vim_slash_fuzzy_filter_highlighting_and_section_pruning() {
     let mut app = setup_app();
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('?')));
-    assert!(app.show_help_modal);
-    assert!(!app.help_filter_active);
-    assert!(app.help_filter_query.is_empty());
+    assert!(app.is_help_active());
+    assert!(!app.modals.help().is_some_and(|h| h.filter_active));
+    assert!(app.modals.help().unwrap().filter_input.buffer.is_empty());
 
     // '/' enters filter typing mode
     app.handle_key_event(key(KeyCode::Char('/')));
-    assert!(app.help_filter_active);
+    assert!(app.modals.help().is_some_and(|h| h.filter_active));
     type_str(&mut app, "hide");
-    assert_eq!(app.help_filter_query, "hide");
+    assert_eq!(app.modals.help().unwrap().filter_input.buffer, "hide");
 
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -432,12 +432,12 @@ fn test_help_modal_vim_slash_fuzzy_filter_highlighting_and_section_pruning() {
 
     // Highlight check on a direct description match ("zoom")
     app.handle_key_event(ctrl('u'));
-    assert!(app.help_filter_query.is_empty());
+    assert!(app.modals.help().unwrap().filter_input.buffer.is_empty());
     type_str(&mut app, "zoom");
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let zoom_screen = render_screen(&terminal);
     assert!(zoom_screen.contains("Filter: zoom█"), "{zoom_screen}");
-    let palette = app.theme_palette.clone();
+    let palette = app.ui_prefs.theme_palette.clone();
     let buf = terminal.backend().buffer();
     let mut found_highlighted_zoom = false;
     for y in 0..buf.area.height {
@@ -461,9 +461,9 @@ fn test_help_modal_vim_slash_fuzzy_filter_highlighting_and_section_pruning() {
 
     // Enter locks filter (keeps query, removes cursor █, allows j/k/Esc)
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(!app.help_filter_active);
-    assert_eq!(app.help_filter_query, "zoom");
-    assert!(app.show_help_modal);
+    assert!(!app.modals.help().is_some_and(|h| h.filter_active));
+    assert_eq!(app.modals.help().unwrap().filter_input.buffer, "zoom");
+    assert!(app.is_help_active());
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let locked = render_screen(&terminal);
     assert!(locked.contains("Filter: zoom "), "{locked}");
@@ -471,10 +471,10 @@ fn test_help_modal_vim_slash_fuzzy_filter_highlighting_and_section_pruning() {
 
     // First Esc clears locked query without closing modal; second Esc closes modal
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(app.show_help_modal);
-    assert!(app.help_filter_query.is_empty());
+    assert!(app.is_help_active());
+    assert!(app.modals.help().unwrap().filter_input.buffer.is_empty());
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
 }
 
 #[test]
@@ -486,14 +486,14 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
     assert_eq!(app.active_thread_id(), "t-term");
     app.set_focus(FocusedPane::Tree);
     let agent_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "t-agent"))
         .unwrap();
-    app.tree.select_index(agent_idx);
+    app.thread_store.tree.select_index(agent_idx);
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert_eq!(
         app.active_thread_id(),
         "t-agent",
@@ -502,22 +502,22 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
 
     // Render Worktrees view: check Target: footer and human-readable Attached: names
     let mut terminal = Terminal::new(TestBackend::new(120, 28)).unwrap();
-    app.worktree_selected_idx = 2; // feat/auth (attached: t-agent, t-term)
+    app.worktree_panel.worktree_selected_idx = 2; // feat/auth (attached: t-agent, t-term)
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
     assert!(
         screen.contains("Target: [Auth]") && screen.contains("· 1 repos · 2 wt"),
         "Worktrees footer missing Target: label:\n{screen}"
     );
-    app.sidebar_layout.mode = grein_tui::app::SidebarMode::Fixed;
-    app.sidebar_layout.fixed_cols = 46;
+    app.ui_prefs.sidebar_layout.mode = grein_tui::app::SidebarMode::Fixed;
+    app.ui_prefs.sidebar_layout.fixed_cols = 46;
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let wide_wt_screen = render_screen(&terminal);
     assert!(
         wide_wt_screen.contains("Target: [Auth] Auth Agent · 1 repos · 2 wt"),
         "Wide Worktrees footer missing full Target: title:\n{wide_wt_screen}"
     );
-    app.sidebar_layout.mode = grein_tui::app::SidebarMode::Dynamic;
+    app.ui_prefs.sidebar_layout.mode = grein_tui::app::SidebarMode::Dynamic;
     assert!(
         screen.contains("Attached: [Auth] Auth Agent, worktree: feat-auth"),
         "Attached: must show human-readable display titles instead of raw IDs:\n{screen}"
@@ -541,31 +541,31 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
             target_path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
         })
     );
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Ctrl+G and Esc exiting Worktrees also return sidebar_view to Grein
     app.handle_key_event(ctrl('g'));
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     app.handle_key_event(ctrl('g'));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     app.handle_key_event(ctrl('g'));
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     app.handle_key_event(key(KeyCode::Esc));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // 's' in Worktrees flips sidebar_view to Grein; Tab returns to Worktrees for 'n'
     app.handle_key_event(ctrl('g'));
     app.handle_key_event(key(KeyCode::Tab));
-    app.worktree_selected_idx = 2;
+    app.worktree_panel.worktree_selected_idx = 2;
     app.pending_actions.clear();
     app.handle_key_event(key(KeyCode::Char('s')));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::CreateTerminal { cwd: Some(ref p), .. }) if p == "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
@@ -573,8 +573,8 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
 
     // 'n' on WorktreeRow::Entry queues CreateRoot with cwd and returns to Grein + Composer
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
-    app.worktree_selected_idx = 2;
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
+    app.worktree_panel.worktree_selected_idx = 2;
     app.pending_actions.clear();
     app.handle_key_event(key(KeyCode::Char('n')));
     assert_eq!(
@@ -584,19 +584,19 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
             cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
         })
     );
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Composer is NEVER hidden behind Diff Preview while in WRITE mode even if sidebar_view == Worktrees (e.g. /:zoom)
-    app.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     app.set_focus(FocusedPane::Composer);
     app.submit_composer_prompt("/:zoom");
-    assert!(app.sidebar_hidden);
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert!(app.ui_prefs.sidebar_hidden);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     app.submit_composer_prompt("/:zoom");
-    assert!(!app.sidebar_hidden);
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert!(!app.ui_prefs.sidebar_hidden);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let write_screen = render_screen(&terminal);
@@ -608,7 +608,7 @@ fn test_worktrees_target_sync_exit_to_grein_attached_names_footer_and_new_agent(
 fn test_16_theme_scrollable_picker_renders_swatches_and_tone_tags_at_short_height() {
     let mut app = setup_app();
     app.execute_sidebar_command("theme");
-    assert!(app.theme_picker.is_some());
+    assert!(app.theme_picker().is_some());
 
     let mut short_term = Terminal::new(TestBackend::new(80, 14)).unwrap();
     draw_frame_mut(&mut short_term, &mut app).unwrap();
@@ -639,7 +639,7 @@ fn test_16_theme_scrollable_picker_renders_swatches_and_tone_tags_at_short_heigh
 
     // Scroll to bottom (index 15 = Rose Pine Dawn, light tone)
     app.handle_key_event(key(KeyCode::End));
-    assert_eq!(app.theme_preset, ThemePreset::RosePineDawn);
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::RosePineDawn);
     draw_frame_mut(&mut short_term, &mut app).unwrap();
     let bottom_screen = render_screen(&short_term);
     assert!(
@@ -656,7 +656,7 @@ fn test_16_theme_scrollable_picker_renders_swatches_and_tone_tags_at_short_heigh
     for _ in 0..3 {
         app.handle_key_event(key(KeyCode::Down));
     }
-    assert_eq!(app.theme_preset, ThemePreset::Ansi);
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Ansi);
     draw_frame_mut(&mut short_term, &mut app).unwrap();
     let ansi_screen = render_screen(&short_term);
     assert!(ansi_screen.contains("ANSI") && ansi_screen.contains("term"), "{ansi_screen}");

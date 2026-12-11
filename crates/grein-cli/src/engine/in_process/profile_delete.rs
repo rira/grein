@@ -4,10 +4,11 @@ use grein_core::model::{Thread, ThreadId, ThreadKind};
 use grein_core::port::dto::EngineStreamEvent;
 
 use super::super::types::{parse_typed_id, storage_err, EngineError};
-use super::{EngineRuntime, InProcessEngine};
+use super::thread_service::ThreadService;
+use super::EngineRuntime;
 
-impl InProcessEngine {
-    pub(super) async fn delete_thread_profile_aware_impl(
+impl ThreadService {
+    pub(super) async fn delete_thread_profile_aware(
         &self,
         thread_id: &str,
     ) -> Result<String, EngineError> {
@@ -133,7 +134,7 @@ impl InProcessEngine {
 
             if let Some((session_id, driver_gen, provider_id, driver_scope_key)) = removed_session
             {
-                if let Some(provider) = self.runtime.providers.get(&provider_id) {
+                if let Some(provider) = self.runtime.driver_registry.get(&provider_id) {
                     provider
                         .close_session_if_running(&driver_scope_key, &session_id, driver_gen)
                         .await;
@@ -154,14 +155,15 @@ impl InProcessEngine {
                 .storage
                 .delete_thread(&victim.id)
                 .map_err(storage_err)?;
-            if let Ok(mut state) = self.runtime.lock() {
-                state.thread_turn_locks.remove(&victim_id_str);
-            }
+            self.runtime.thread_locks.remove(&victim_id_str);
         }
 
         if is_profile_root {
             let pod_scope_key = format!("pod:{canonical_id}");
-            self.runtime.shutdown_drivers_for_scope(&pod_scope_key).await;
+            self.runtime
+                .driver_registry
+                .shutdown_drivers_for_scope(&pod_scope_key)
+                .await;
             self.runtime.teardown_pod_scope_async(&canonical_id).await;
         }
 

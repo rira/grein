@@ -1,16 +1,18 @@
 mod cards;
 mod pane;
 mod render;
+mod render_tools;
 
 pub use pane::{MessageRole, TranscriptMessage, TranscriptPane};
 pub(crate) use render::{extract_last_fenced_code_block, format_compact_tokens};
+use render_tools::render_tool_call_group;
 
 use crate::markdown::WrappableLine;
 use crate::theme::{ThemePalette, ThemePreset};
 use ratatui::text::Line;
 
 use render::{
-    clean_summary, render_block_with_theme_tagged, render_tool_call_group, shell_output_line_count,
+    clean_summary, render_block_with_theme_tagged, shell_output_line_count,
     starts_with_code_fence, strip_ansi_sequences, trim_trailing_newlines, trimmed_line_count,
 };
 
@@ -707,3 +709,6 @@ impl ThreadTranscript {
         out
     }
 }
+
+#[cfg(test)]
+mod tests_render;

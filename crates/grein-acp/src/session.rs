@@ -70,20 +70,11 @@ impl Session {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SessionError {
+    #[error("Session not found: {0}")]
     SessionNotFound(String),
 }
-
-impl std::fmt::Display for SessionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::SessionNotFound(msg) => write!(f, "Session not found: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for SessionError {}
 
 #[derive(Debug)]
 pub struct SessionManager {

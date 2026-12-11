@@ -8,8 +8,8 @@ fn paste_multibyte_utf8_and_file_uri_do_not_panic() {
     assert!(app.handle_paste_event("🦀🦀"));
     assert_eq!(app.composer_input(), "🦀🦀");
 
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     assert!(app.handle_paste_event("file://🦀🦀🦀"));
     assert_eq!(app.composer_input(), "file://🦀🦀🦀");
 }
@@ -18,25 +18,25 @@ fn paste_multibyte_utf8_and_file_uri_do_not_panic() {
 fn palette_empty_enter_executes_first_entry_and_write_rename_opens_inline_rename() {
     let mut app = App::new();
     app.set_focus(FocusedPane::Composer);
-    app.threads = vec![ThreadItem {
+    app.thread_store.threads = vec![ThreadItem {
         id: "trunk".to_string(),
         title: "Root".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     }];
-    app.active_thread_id = "trunk".to_string();
+    app.thread_store.active_thread_id = "trunk".to_string();
 
     app.open_command_palette("");
-    assert_eq!(app.palette_match_idx, 0);
+    assert_eq!(app.modals.palette().unwrap().match_idx, 0);
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
-    assert!(!app.palette_active);
-    assert!(app.agent_picker.is_some());
-    app.agent_picker = None;
+    assert!(!app.is_palette_active());
+    assert!(app.agent_picker().is_some());
+    app.modals.active = None;
 
     app.open_command_palette("rename");
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
     assert_eq!(
-        app.rename_prompt.as_ref().map(|p| p.thread_id.as_str()),
+        app.interaction.rename_prompt.as_ref().map(|p| p.thread_id.as_str()),
         Some("trunk")
     );
 }
@@ -65,15 +65,15 @@ fn composer_provider_colon_command_and_quit_confirm_and_registry_parity() {
         })
     );
 
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("trunk".to_string(), "streaming".to_string());
     for cmd in ["/quit", "/q", "/exit"] {
-        app.pending_quit_confirm = None;
+        app.modals.clear_quit_confirm();
         app.should_quit = false;
         assert!(app.execute_slash_command(cmd, false));
         assert!(!app.should_quit(), "{cmd} should prompt when busy");
         assert!(
-            app.pending_quit_confirm.is_some(),
+            app.modals.quit_confirm().is_some(),
             "{cmd} must open quit confirm"
         );
     }
@@ -87,7 +87,7 @@ fn composer_provider_colon_command_and_quit_confirm_and_registry_parity() {
     }
 
     assert!(app.execute_slash_command("/bind bogus_action", false));
-    let notice = app.status_notice.as_deref().unwrap_or("");
+    let notice = app.interaction.status_notice.as_deref().unwrap_or("");
     for action in crate::keymap::BindableAction::all() {
         assert!(
             notice.contains(action.as_str()),
@@ -112,7 +112,7 @@ fn cross_profile_navigation_and_worktree_switch_respect_prompt_on_enter() {
             ..Default::default()
         },
     ]);
-    app.threads = vec![
+    app.thread_store.threads = vec![
         ThreadItem {
             id: "r1".to_string(),
             title: "Default".to_string(),
@@ -132,7 +132,7 @@ fn cross_profile_navigation_and_worktree_switch_respect_prompt_on_enter() {
             anchors: Vec::new(),
         },
     ];
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "r1".to_string(),
         crate::engine_port::ThreadMeta {
             thread_id: "r1".to_string(),
@@ -141,7 +141,7 @@ fn cross_profile_navigation_and_worktree_switch_respect_prompt_on_enter() {
             ..Default::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "r2".to_string(),
         crate::engine_port::ThreadMeta {
             thread_id: "r2".to_string(),
@@ -151,7 +151,7 @@ fn cross_profile_navigation_and_worktree_switch_respect_prompt_on_enter() {
             ..Default::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "t2".to_string(),
         crate::engine_port::ThreadMeta {
             thread_id: "t2".to_string(),
@@ -163,34 +163,35 @@ fn cross_profile_navigation_and_worktree_switch_respect_prompt_on_enter() {
         },
     );
     crate::runner::rebuild_tree_nodes(&mut app);
-    app.active_thread_id = "r1".to_string();
+    app.thread_store.active_thread_id = "r1".to_string();
     app.set_focus(FocusedPane::Tree);
 
     let r2_idx = app
+        .thread_store
         .tree
         .nodes
         .iter()
         .position(|n| matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == "r2"))
         .unwrap();
-    app.tree.select_index(r2_idx);
+    app.thread_store.tree.select_index(r2_idx);
     app.execute_bindable_action(crate::keymap::BindableAction::JumpTerminal);
-    assert!(app.pending_profile_enter.is_some());
+    assert!(app.modals.profile_enter().is_some());
     assert_eq!(app.active_thread_id(), "r1");
 
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)));
     assert_eq!(app.active_thread_id(), "t2");
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Switched to profile 'prod'")
     );
 
     app.switch_thread("r1");
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(r2_idx);
+    app.thread_store.tree.select_index(r2_idx);
     app.toggle_worktrees_sidebar_view();
-    assert!(app.pending_profile_enter.is_some());
+    assert!(app.modals.profile_enter().is_some());
     assert_eq!(app.active_thread_id(), "r1");
-    app.pending_profile_enter = None;
+    app.modals.clear_profile_enter();
 
     assert!(!app.apply_activated_thread_focus("deleted-thread", true));
 }
@@ -223,7 +224,7 @@ fn paste_keys_ctrl_alt_super_work_across_all_input_surfaces() {
         );
         app.open_command_palette("");
         assert!(app.handle_key_event(pk));
-        assert_eq!(app.palette_input, "th");
+        assert_eq!(app.modals.palette().unwrap().input.buffer, "th");
 
         let mut app = App::with_services(
             TuiServices::default().with_clipboard(Arc::new(FixedClip("MyTitle"))),
@@ -232,7 +233,7 @@ fn paste_keys_ctrl_alt_super_work_across_all_input_surfaces() {
         app.begin_inline_rename();
         assert!(app.handle_key_event(pk));
         assert_eq!(
-            app.rename_prompt.as_ref().map(|r| r.buffer.as_str()),
+            app.interaction.rename_prompt.as_ref().map(|r| r.buffer.as_str()),
             Some("MyTitle")
         );
 
@@ -242,28 +243,27 @@ fn paste_keys_ctrl_alt_super_work_across_all_input_surfaces() {
         app.set_focus(FocusedPane::Tree);
         app.handle_key_event(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
         assert!(app.handle_key_event(pk));
-        assert_eq!(app.transcript_search.query, "needle");
+        assert_eq!(app.interaction.transcript_search.query, "needle");
 
         let mut app = App::with_services(
             TuiServices::default().with_clipboard(Arc::new(FixedClip("feat"))),
         );
         app.set_focus(FocusedPane::Tree);
-        app.sidebar_view = SidebarView::Worktrees;
-        app.worktree_filter_active = true;
+        app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+        app.worktree_panel.worktree_filter_active = true;
         assert!(app.handle_key_event(pk));
-        assert_eq!(app.worktree_filter_query, "feat");
+        assert_eq!(app.worktree_panel.worktree_filter_query, "feat");
 
         let mut app = App::with_services(
             TuiServices::default().with_clipboard(Arc::new(FixedClip("#112233"))),
         );
         app.open_theme_picker_on_tab(crate::theme::SettingsModalTab::Colors);
-        if let Some(ref mut picker) = app.theme_picker {
+        if let Some(picker) = app.modals.settings_mut() {
             picker.color_input = Some(String::new());
         }
         assert!(app.handle_key_event(pk));
         assert_eq!(
-            app.theme_picker
-                .as_ref()
+            app.theme_picker()
                 .and_then(|p| p.color_input.as_deref()),
             Some("#112233")
         );
@@ -275,10 +275,10 @@ fn keymap_command_unifies_with_settings_and_preserves_custom_binds() {
     let mut app = App::new();
     app.submit_composer_prompt("/:bind help f5");
     app.submit_composer_prompt("/:keymap macos");
-    assert_eq!(app.keymap_profile.as_deref(), Some("macos"));
-    assert_eq!(app.keymap.preset, crate::keymap::KeymapPreset::MacOs);
+    assert_eq!(app.ui_prefs.keymap_profile.as_deref(), Some("macos"));
+    assert_eq!(app.ui_prefs.keymap.preset, crate::keymap::KeymapPreset::MacOs);
     assert_eq!(
-        app.keymap.display_for(crate::keymap::BindableAction::Help),
+        app.ui_prefs.keymap.display_for(crate::keymap::BindableAction::Help),
         "F5"
     );
     assert!(app
@@ -288,7 +288,7 @@ fn keymap_command_unifies_with_settings_and_preserves_custom_binds() {
 
     app.pending_actions.clear();
     app.submit_composer_prompt("/:keymap auto");
-    assert_eq!(app.keymap_profile, None);
+    assert_eq!(app.ui_prefs.keymap_profile, None);
     assert!(app
         .pending_actions
         .iter()

@@ -9,8 +9,8 @@ use crate::runner::compute_ordered_thread_indices;
 use crate::split::SlotId;
 
 use super::dopamine::UnreadBadge;
-use super::editing::{clamp_char_boundary, is_altgr_char, is_paste_key, prev_word_boundary};
-use super::types::App;
+use super::editing::is_paste_key;
+use super::types::{App, OverlayModal};
 use super::workspace_label::root_workspace_label_with_home;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,7 +274,7 @@ impl App {
             return QuickSwitcherStatus::Permission;
         }
         match self
-            .thread_statuses
+            .thread_store.thread_statuses
             .get(thread_id)
             .map(String::as_str)
             .unwrap_or("idle")
@@ -293,12 +293,12 @@ impl App {
         thread_id: &str,
         home_dir: Option<&str>,
     ) -> (Option<String>, Option<String>) {
-        let direct_ws = root_workspace_label_with_home(self.thread_meta.get(thread_id), home_dir);
+        let direct_ws = root_workspace_label_with_home(self.thread_store.thread_meta.get(thread_id), home_dir);
         let mut group_label: Option<String> = None;
         let mut fallback_ws: Option<String> = None;
         let mut visited = HashSet::new();
         let mut cur = self
-            .thread_meta
+            .thread_store.thread_meta
             .get(thread_id)
             .and_then(|m| m.parent_thread_id.as_deref())
             .map(str::to_string);
@@ -314,10 +314,10 @@ impl App {
                 }
             }
             if fallback_ws.is_none() {
-                fallback_ws = root_workspace_label_with_home(self.thread_meta.get(&pid), home_dir);
+                fallback_ws = root_workspace_label_with_home(self.thread_store.thread_meta.get(&pid), home_dir);
             }
             cur = self
-                .thread_meta
+                .thread_store.thread_meta
                 .get(&pid)
                 .and_then(|m| m.parent_thread_id.as_deref())
                 .map(str::to_string);
@@ -329,12 +329,12 @@ impl App {
     pub(crate) fn collect_quick_switcher_items(&self) -> Vec<QuickSwitcherItem> {
         let home_os = std::env::var_os("HOME");
         let home_dir = home_os.as_deref().and_then(|s| s.to_str());
-        let ordered = compute_ordered_thread_indices(&self.threads, &self.thread_meta);
+        let ordered = compute_ordered_thread_indices(&self.thread_store.threads, &self.thread_store.thread_meta);
         let mut items = Vec::with_capacity(ordered.len());
 
         for (tree_order, (thread_idx, depth)) in ordered.into_iter().enumerate() {
-            let thread = &self.threads[thread_idx];
-            let meta = self.thread_meta.get(&thread.id);
+            let thread = &self.thread_store.threads[thread_idx];
+            let meta = self.thread_store.thread_meta.get(&thread.id);
             let kind = meta
                 .map(|m| QuickSwitcherKind::from_thread_kind(m.kind))
                 .unwrap_or(QuickSwitcherKind::Agent);
@@ -359,7 +359,7 @@ impl App {
                 (kind == QuickSwitcherKind::Terminal).then(|| self.terminal_exit_code(&thread.id)).flatten();
             let unread_badge = self.effective_unread_badge(&thread.id);
             let pinned_slot = self.split.pinned_slot_for_thread(&thread.id);
-            let is_active = self.active_thread_id == thread.id;
+            let is_active = self.thread_store.active_thread_id == thread.id;
 
             items.push(QuickSwitcherItem {
                 thread_id: thread.id.clone(),
@@ -391,27 +391,23 @@ impl App {
         let cursor = clean_query.len();
         let items = self.collect_quick_switcher_items();
         self.prepare_for_modal();
-        self.status_notice = None;
-        self.quick_switcher = Some(QuickSwitcherModal {
+        self.interaction.status_notice = None;
+        self.modals.active = Some(OverlayModal::QuickSwitcher(QuickSwitcherModal {
             query: clean_query,
             cursor,
             items,
             selected_idx: 0,
             scroll_offset: 0,
-        });
+        }));
     }
 
     pub(super) fn paste_into_quick_switcher(&mut self, text: &str) -> bool {
-        let Some(ref mut modal) = self.quick_switcher else {
+        let Some(modal) = self.modals.quick_switcher_mut() else {
             return false;
         };
-        let single_line: String = text.chars().filter(|&c| c != '\r' && c != '\n').collect();
-        if single_line.is_empty() {
+        if !crate::ui::insert_single_line_into(&mut modal.query, &mut modal.cursor, text) {
             return true;
         }
-        let pos = clamp_char_boundary(&modal.query, modal.cursor);
-        modal.query.insert_str(pos, &single_line);
-        modal.cursor = pos + single_line.len();
         modal.selected_idx = 0;
         modal.scroll_offset = 0;
         modal.clamp_selection();
@@ -427,7 +423,7 @@ impl App {
             (key.code, ctrl, alt),
             (KeyCode::Esc, false, false) | (KeyCode::Char('c' | 'C'), true, false)
         ) {
-            self.quick_switcher = None;
+            self.modals.active = None;
             return;
         }
 
@@ -441,11 +437,11 @@ impl App {
         {
             let pin = alt || key.code == KeyCode::Tab;
             let selected_id = self
-                .quick_switcher
-                .as_ref()
+                .modals
+                .quick_switcher()
                 .and_then(QuickSwitcherModal::selected_thread_id)
                 .map(str::to_string);
-            self.quick_switcher = None;
+            self.modals.active = None;
             if let Some(thread_id) = selected_id {
                 if pin {
                     self.toggle_pin_for_thread(&thread_id);
@@ -456,12 +452,11 @@ impl App {
             return;
         }
 
-        let Some(ref mut modal) = self.quick_switcher else {
+        let Some(modal) = self.modals.quick_switcher_mut() else {
             return;
         };
 
         let len = modal.filtered_matches().len();
-        let pos = clamp_char_boundary(&modal.query, modal.cursor);
 
         match (key.code, ctrl, alt) {
             (KeyCode::Up, false, false) | (KeyCode::Char('p' | 'P'), true, false)
@@ -490,65 +485,22 @@ impl App {
                     modal.selected_idx = (modal.selected_idx + 10).min(len - 1);
                 }
             }
-            (KeyCode::Home, false, false) | (KeyCode::Char('a' | 'A'), true, false) => {
-                modal.cursor = 0;
-            }
-            (KeyCode::End, false, false) | (KeyCode::Char('e' | 'E'), true, false) => {
-                modal.cursor = modal.query.len();
-            }
-            (KeyCode::Left, false, false) if !shift && pos > 0 => {
-                if let Some((idx, _)) = modal.query[..pos].char_indices().next_back() {
-                    modal.cursor = idx;
-                }
-            }
-            (KeyCode::Right, false, false) if !shift && pos < modal.query.len() => {
-                if let Some(ch) = modal.query[pos..].chars().next() {
-                    modal.cursor = pos + ch.len_utf8();
-                }
-            }
-            (KeyCode::Char('u' | 'U'), true, false) => {
-                if pos > 0 {
-                    modal.query.drain(..pos);
-                    modal.cursor = 0;
+            _ => {
+                let outcome =
+                    crate::ui::apply_edit_key_to(&mut modal.query, &mut modal.cursor, key, true);
+                if outcome.text_changed() {
                     modal.selected_idx = 0;
                     modal.scroll_offset = 0;
                     modal.clamp_selection();
-                } else if len > 0 {
+                } else if !outcome.handled()
+                    && matches!(key.code, KeyCode::Char('u' | 'U'))
+                    && ctrl
+                    && !alt
+                    && len > 0
+                {
                     modal.selected_idx = modal.selected_idx.saturating_sub(10);
                 }
             }
-            (KeyCode::Char('w' | 'W'), true, false) => {
-                let start = prev_word_boundary(&modal.query, pos);
-                modal.query.drain(start..pos);
-                modal.cursor = start;
-                modal.selected_idx = 0;
-                modal.scroll_offset = 0;
-                modal.clamp_selection();
-            }
-            (KeyCode::Backspace, false, false) if pos > 0 => {
-                if let Some((idx, _)) = modal.query[..pos].char_indices().next_back() {
-                    modal.query.remove(idx);
-                    modal.cursor = idx;
-                    modal.selected_idx = 0;
-                    modal.scroll_offset = 0;
-                    modal.clamp_selection();
-                }
-            }
-            (KeyCode::Delete, false, false) if pos < modal.query.len() => {
-                modal.query.remove(pos);
-                modal.cursor = pos;
-                modal.selected_idx = 0;
-                modal.scroll_offset = 0;
-                modal.clamp_selection();
-            }
-            (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
-                modal.query.insert(pos, c);
-                modal.cursor = pos + c.len_utf8();
-                modal.selected_idx = 0;
-                modal.scroll_offset = 0;
-                modal.clamp_selection();
-            }
-            _ => {}
         }
     }
 }

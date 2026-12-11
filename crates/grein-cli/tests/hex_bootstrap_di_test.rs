@@ -517,8 +517,7 @@ impl DagStorage for StubSessionRepository {
             .iter_mut()
             .find(|t| t.id.0 == *thread_id)
             .ok_or_else(|| CoreError::ThreadNotFound(thread_id.to_string()))?;
-        t.active_leaf_id = NodeId(*leaf_id);
-        t.leaf_node_id = NodeId(*leaf_id);
+        t.set_active_leaf(NodeId(*leaf_id));
         Ok(())
     }
 
@@ -529,8 +528,7 @@ impl DagStorage for StubSessionRepository {
             .iter_mut()
             .find(|t| t.id.0 == *thread_id)
             .ok_or_else(|| CoreError::ThreadNotFound(thread_id.to_string()))?;
-        t.status = status;
-        t.state = status;
+        t.set_status(status);
         Ok(())
     }
 }
@@ -1461,12 +1459,20 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         }),
         providers: Vec::new(),
         prefs: None,
-        host_isolation: Arc::new(
-            grein_cli::bootstrap::profile_runtime::HostIsolatedConfigProvider::new(),
-        ),
-        podman_isolation: Arc::new(
-            grein_cli::bootstrap::profile_runtime::PodmanPodIsolationProvider::default(),
-        ),
+        isolation_backends: HashMap::from([
+            (
+                grein_core::profiles::IsolationBackend::Host.into(),
+                Arc::new(grein_cli::bootstrap::profile_runtime::HostIsolatedConfigProvider::new())
+                    as Arc<dyn grein_cli::engine::AgentIsolationPort>,
+            ),
+            (
+                grein_core::profiles::IsolationBackend::Podman.into(),
+                Arc::new(
+                    grein_cli::bootstrap::profile_runtime::PodmanPodIsolationProvider::default(),
+                ) as Arc<dyn grein_cli::engine::AgentIsolationPort>,
+            ),
+        ]),
+        policy_resolver: Arc::new(grein_cli::bootstrap::policy::BootstrapPolicyResolver),
         profile_name: None,
     };
 

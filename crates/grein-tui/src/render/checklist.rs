@@ -6,7 +6,7 @@ use ratatui::Frame;
 
 use crate::app::{ActiveToolActivity, AppState};
 use crate::engine_port::{PlanEntry, PlanEntryStatus};
-use crate::runner::now_epoch_ms;
+use crate::status::now_epoch_ms;
 use crate::theme::ThemePalette;
 
 use super::chrome::{format_elapsed_ms, truncate_single_line, SPINNER_FRAMES};
@@ -16,7 +16,7 @@ const SHIMMER_WINDOW_CHARS: usize = 5;
 
 fn active_thought_line<'a>(state: &'a AppState, active_id: &str) -> Option<&'a str> {
     state
-        .thread_thoughts
+        .thread_store.thread_thoughts
         .get(active_id)
         .and_then(|t| t.lines().rev().find(|l| !l.trim().is_empty()))
 }
@@ -83,12 +83,12 @@ pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
     }
     let active_id = state.active_thread_id();
     let plan = state
-        .thread_plans
+        .thread_store.thread_plans
         .get(active_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let tools = state
-        .thread_active_tools
+        .thread_store.thread_active_tools
         .get(active_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
@@ -102,7 +102,7 @@ pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
     let tool_rows = u16::from(!tools.is_empty());
     let summary_rows = 1u16;
     let collapsed = state
-        .thread_plan_collapsed
+        .thread_store.thread_plan_collapsed
         .get(active_id)
         .copied()
         .unwrap_or(false);
@@ -348,17 +348,26 @@ fn build_plan_step_line(
 }
 
 pub fn render_plan_strip(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+    render_plan_strip_with_theme(frame, area, state, &state.ui_prefs.theme_palette);
+}
+
+pub(super) fn render_plan_strip_with_theme(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    theme: &ThemePalette,
+) {
     if area.width == 0 || area.height == 0 {
         return;
     }
     let active_id = state.active_thread_id();
     let plan = state
-        .thread_plans
+        .thread_store.thread_plans
         .get(active_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let tools = state
-        .thread_active_tools
+        .thread_store.thread_active_tools
         .get(active_id)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
@@ -366,8 +375,6 @@ pub fn render_plan_strip(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     if plan.is_empty() && tools.is_empty() && active_thought.is_none() {
         return;
     }
-
-    let theme = &state.theme_palette;
     if theme.panel_bg != Color::Reset {
         frame.render_widget(
             Block::default().style(Style::default().bg(theme.panel_bg)),
@@ -383,7 +390,7 @@ pub fn render_plan_strip(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let max_width = inner.width as usize;
     let now_ms = now_epoch_ms();
     let spin = SPINNER_FRAMES[(state.tick_count as usize / 2) % SPINNER_FRAMES.len()];
-    let turn_started_ms = state.thread_turn_started_ms.get(active_id).copied();
+    let turn_started_ms = state.thread_store.thread_turn_started_ms.get(active_id).copied();
 
     let mut lines = Vec::with_capacity(area.height as usize);
     if let Some(tool_line) =
@@ -408,7 +415,7 @@ pub fn render_plan_strip(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
         }
     } else {
         let collapsed = state
-            .thread_plan_collapsed
+            .thread_store.thread_plan_collapsed
             .get(active_id)
             .copied()
             .unwrap_or(false);

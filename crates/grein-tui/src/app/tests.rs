@@ -4,54 +4,57 @@ use crate::engine_port::ThreadMeta;
 
 fn multi_root_app() -> App {
     let mut app = App {
-        active_thread_id: "r1".to_string(),
-        threads: vec![
-            ThreadItem {
-                id: "r1".to_string(),
-                title: "Root 1".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-            ThreadItem {
-                id: "b1".to_string(),
-                title: "Branch 1A".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-            ThreadItem {
-                id: "g1".to_string(),
-                title: "Grand 1A1".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-            ThreadItem {
-                id: "b2".to_string(),
-                title: "Branch 1B".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-            ThreadItem {
-                id: "r2".to_string(),
-                title: "Root 2".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-            ThreadItem {
-                id: "r2b".to_string(),
-                title: "Root 2 Branch".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-            ThreadItem {
-                id: "r3".to_string(),
-                title: "Lone Root 3".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-        ],
+        thread_store: ThreadStore {
+            active_thread_id: "r1".to_string(),
+            threads: vec![
+                ThreadItem {
+                    id: "r1".to_string(),
+                    title: "Root 1".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+                ThreadItem {
+                    id: "b1".to_string(),
+                    title: "Branch 1A".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+                ThreadItem {
+                    id: "g1".to_string(),
+                    title: "Grand 1A1".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+                ThreadItem {
+                    id: "b2".to_string(),
+                    title: "Branch 1B".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+                ThreadItem {
+                    id: "r2".to_string(),
+                    title: "Root 2".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+                ThreadItem {
+                    id: "r2b".to_string(),
+                    title: "Root 2 Branch".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+                ThreadItem {
+                    id: "r3".to_string(),
+                    title: "Lone Root 3".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+            ],
+            ..ThreadStore::default()
+        },
         ..App::default()
     };
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "r1".to_string(),
         ThreadMeta {
             thread_id: "r1".to_string(),
@@ -69,7 +72,7 @@ fn multi_root_app() -> App {
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "b1".to_string(),
         ThreadMeta {
             thread_id: "b1".to_string(),
@@ -87,7 +90,7 @@ fn multi_root_app() -> App {
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "g1".to_string(),
         ThreadMeta {
             thread_id: "g1".to_string(),
@@ -105,7 +108,7 @@ fn multi_root_app() -> App {
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "b2".to_string(),
         ThreadMeta {
             thread_id: "b2".to_string(),
@@ -123,7 +126,7 @@ fn multi_root_app() -> App {
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "r2".to_string(),
         ThreadMeta {
             thread_id: "r2".to_string(),
@@ -141,7 +144,7 @@ fn multi_root_app() -> App {
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "r2b".to_string(),
         ThreadMeta {
             thread_id: "r2b".to_string(),
@@ -159,7 +162,7 @@ fn multi_root_app() -> App {
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "r3".to_string(),
         ThreadMeta {
             thread_id: "r3".to_string(),
@@ -186,7 +189,7 @@ fn multi_root_app() -> App {
 fn test_initial_focus_is_composer() {
     let app = App::default();
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    assert_eq!(app.focus, FocusedPane::Composer);
+    assert_eq!(app.interaction.focused_pane, FocusedPane::Composer);
 }
 
 #[test]
@@ -218,8 +221,8 @@ fn test_focus_next_prev_ctrl_g_and_esc_toggle_composer_tree() {
     app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
-    app.thread_statuses
-        .insert(app.active_thread_id.clone(), "streaming".to_string());
+    app.thread_store.thread_statuses
+        .insert(app.thread_store.active_thread_id.clone(), "streaming".to_string());
     app.handle_key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app.pending_actions.is_empty());
@@ -230,7 +233,7 @@ fn test_focus_next_prev_ctrl_g_and_esc_toggle_composer_tree() {
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::CancelTurn {
-            thread_id: app.active_thread_id.clone(),
+            thread_id: app.thread_store.active_thread_id.clone(),
         })
     );
 }
@@ -265,12 +268,12 @@ fn test_tab_switches_manage_views_and_cycle_branch_within_active_root() {
 
     // In MANAGE (Tree), Tab toggles Grein <-> Worktrees
     app.set_focus(FocusedPane::Tree);
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     app.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     app.handle_key_event(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 }
 
@@ -324,8 +327,8 @@ fn test_global_transcript_scroll_from_composer_and_tree_preview() {
 
     // From Composer (WRITE): PageUp/PageDown scroll active thread r1 (Alt+K/J unbound by default); plain Home/End still operate
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer = "draft".to_string();
-    app.cursor_position = 2;
+    app.composer.input_buffer = "draft".to_string();
+    app.composer.cursor_position = 2;
     assert!(!app.handle_key_event(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::ALT)));
     assert_eq!(app.transcript_viewport("r1").scroll_offset(), 100);
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE)));
@@ -334,9 +337,9 @@ fn test_global_transcript_scroll_from_composer_and_tree_preview() {
     assert_eq!(app.transcript_viewport("r1").scroll_offset(), 100);
 
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE)));
-    assert_eq!(app.cursor_position, 0);
+    assert_eq!(app.composer.cursor_position, 0);
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::End, KeyModifiers::NONE)));
-    assert_eq!(app.cursor_position, 5);
+    assert_eq!(app.composer.cursor_position, 5);
     assert_eq!(app.transcript_viewport("r1").scroll_offset(), 100);
 
     // From Tree previewing b1 (MANAGE): Ctrl+U/D half-page and Ctrl+B/F full-page scroll b1
@@ -371,17 +374,17 @@ fn test_ctrl_q_and_ctrl_c_safe_in_composer_and_q_quits_in_manage() {
     app1.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
     assert!(!app1.should_quit());
 
-    app1.input_buffer = "unsent draft".to_string();
-    app1.cursor_position = app1.input_buffer.len();
+    app1.composer.input_buffer = "unsent draft".to_string();
+    app1.composer.cursor_position = app1.composer.input_buffer.len();
     app1.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(!app1.should_quit());
     assert_eq!(app1.composer_content(), "");
-    assert_eq!(app1.status_notice.as_deref(), Some("Cleared input"));
+    assert_eq!(app1.interaction.status_notice.as_deref(), Some("Cleared input"));
 
     app1.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(!app1.should_quit());
     assert_eq!(
-        app1.status_notice.as_deref(),
+        app1.interaction.status_notice.as_deref(),
         Some("Use Ctrl+G then q (or /:quit) to exit")
     );
 
@@ -405,22 +408,22 @@ fn test_composer_input_routing() {
     app.handle_key_event(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
     app.handle_key_event(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
     assert_eq!(app.composer_input(), "hi");
-    assert_eq!(app.cursor_position, 2);
+    assert_eq!(app.composer.cursor_position, 2);
 
     app.handle_key_event(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
     assert_eq!(app.composer_input(), "h");
-    assert_eq!(app.cursor_position, 1);
+    assert_eq!(app.composer.cursor_position, 1);
 }
 
 #[test]
 fn test_composer_command_parsing_and_root_join_guard() {
     let mut app = App::default();
-    app.active_thread_id = "t-main".to_string();
+    app.thread_store.active_thread_id = "t-main".to_string();
 
-    app.input_buffer = "!cargo test".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "!cargo test".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(app.active_transcript_md.contains("cargo test"));
+    assert!(app.thread_store.active_transcript_md.contains("cargo test"));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::RunShell {
@@ -429,8 +432,8 @@ fn test_composer_command_parsing_and_root_join_guard() {
         })
     );
 
-    app.input_buffer = "/:branch feature-x".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "/:branch feature-x".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -440,8 +443,8 @@ fn test_composer_command_parsing_and_root_join_guard() {
         })
     );
 
-    app.input_buffer = "/:fork".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "/:fork".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -452,26 +455,26 @@ fn test_composer_command_parsing_and_root_join_guard() {
     );
 
     // /:join on a root context sets status_notice without emitting MergeBranch; retired Tree 'm' is a no-op
-    app.input_buffer = "/:join".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "/:join".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(app.pending_actions.is_empty());
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Cannot join a root context (no parent branch)")
     );
 
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
     assert!(app.pending_actions.is_empty());
-    assert_eq!(app.status_notice, None);
+    assert_eq!(app.interaction.status_notice, None);
 
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer = "explain tree".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "explain tree".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(app.active_transcript_md.contains("# User: explain tree"));
+    assert!(app.thread_store.active_transcript_md.contains("# User: explain tree"));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SendPrompt {
@@ -480,11 +483,11 @@ fn test_composer_command_parsing_and_root_join_guard() {
         })
     );
 
-    app.input_buffer = "/:quit".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "/:quit".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(!app.should_quit());
-    assert!(app.pending_quit_confirm.is_some());
+    assert!(app.modals.quit_confirm().is_some());
     app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert!(app.should_quit());
 }
@@ -512,7 +515,7 @@ fn test_permission_modal_intercepts_keys_and_queues_multiple() {
         ))
     );
     assert_eq!(
-        app.pending_permission.as_ref().map(|p| p.request_id.as_str()),
+        app.active_permission().map(|p| p.request_id.as_str()),
         Some("req-2")
     );
 
@@ -528,33 +531,36 @@ fn test_permission_modal_intercepts_keys_and_queues_multiple() {
             )
         ))
     );
-    assert!(app.pending_permission.is_none());
+    assert!(app.active_permission().is_none());
 }
 
 #[test]
 fn test_tree_fork_and_enter_switches_thread_to_composer() {
     let mut app = App {
-        active_thread_id: "t-1".to_string(),
-        active_transcript_md: "# User: root\n\n".to_string(),
-        threads: vec![
-            ThreadItem {
-                id: "t-1".to_string(),
-                title: "Root".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-            ThreadItem {
-                id: "t-2".to_string(),
-                title: "Branch".to_string(),
-                custom_name: None,
-                anchors: Vec::new(),
-            },
-        ],
+        thread_store: ThreadStore {
+            active_thread_id: "t-1".to_string(),
+            active_transcript_md: "# User: root\n\n".to_string(),
+            threads: vec![
+                ThreadItem {
+                    id: "t-1".to_string(),
+                    title: "Root".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+                ThreadItem {
+                    id: "t-2".to_string(),
+                    title: "Branch".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+            ],
+            ..ThreadStore::default()
+        },
         ..App::default()
     };
-    app.thread_transcripts
+    app.thread_store.thread_transcripts
         .insert("t-1".to_string(), "# User: root\n\n".to_string());
-    app.thread_transcripts
+    app.thread_store.thread_transcripts
         .insert("t-2".to_string(), "# User: branch\n\n".to_string());
     app.sync_anchors();
 
@@ -573,32 +579,35 @@ fn test_tree_fork_and_enter_switches_thread_to_composer() {
     );
 
     let t2_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == "t-2"))
         .unwrap();
-    app.tree.select_index(t2_idx);
+    app.thread_store.tree.select_index(t2_idx);
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     assert_eq!(app.active_thread_id(), "t-2");
-    assert!(app.active_transcript_md.contains("branch"));
+    assert!(app.thread_store.active_transcript_md.contains("branch"));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 }
 
 #[test]
 fn test_bindable_fork_and_worktree_guard_group_threads() {
     let mut app = App {
-        active_thread_id: "g1".to_string(),
-        threads: vec![ThreadItem {
-            id: "g1".to_string(),
-            title: "Backend".to_string(),
-            custom_name: None,
-            anchors: Vec::new(),
-        }],
+        thread_store: ThreadStore {
+            active_thread_id: "g1".to_string(),
+            threads: vec![ThreadItem {
+                id: "g1".to_string(),
+                title: "Backend".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            }],
+            ..ThreadStore::default()
+        },
         ..App::default()
     };
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "g1".to_string(),
         crate::engine_port::ThreadMeta {
             thread_id: "g1".to_string(),
@@ -610,11 +619,11 @@ fn test_bindable_fork_and_worktree_guard_group_threads() {
     app.execute_bindable_action(crate::keymap::BindableAction::Worktree);
     assert!(app.pending_actions.is_empty(), "{:?}", app.pending_actions);
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|s| s.to_ascii_lowercase().contains("group")));
 
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     app.execute_bindable_action(crate::keymap::BindableAction::ForkThread);
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -630,31 +639,38 @@ fn test_bindable_fork_and_worktree_guard_group_threads() {
 #[test]
 fn test_detach_friendly_quit_and_version_mismatch_notice() {
     let mut standalone = App::new();
-    standalone.thread_statuses.insert("t-1".to_string(), "streaming".to_string());
+    standalone
+        .thread_store
+        .thread_statuses
+        .insert("t-1".to_string(), "streaming".to_string());
     standalone.request_quit_with_confirm();
     assert!(!standalone.should_quit());
-    assert!(standalone.pending_quit_confirm.is_some());
+    assert!(standalone.modals.quit_confirm().is_some());
 
     let services = TuiServices::default()
         .with_attached_to_daemon(true)
         .with_server_version_mismatch(Some(("0.8.0".to_string(), "0.9.0".to_string())));
     let mut attached = App::with_services(services);
     assert!(attached
+        .interaction
         .status_notice
         .as_deref()
         .is_some_and(|s| s.contains("0.9.0") && s.contains("0.8.0") && s.contains("/:reload --server")));
-    attached.thread_statuses.insert("t-1".to_string(), "streaming".to_string());
+    attached
+        .thread_store
+        .thread_statuses
+        .insert("t-1".to_string(), "streaming".to_string());
     attached.request_quit_with_confirm();
     assert!(attached.should_quit());
-    assert!(attached.pending_quit_confirm.is_none());
+    assert!(attached.modals.quit_confirm().is_none());
 }
 
 #[test]
 fn test_switch_thread_triggers_autocomplete_fetch_when_cwd_differs() {
     let mut app = multi_root_app();
-    app.thread_meta.get_mut("r1").unwrap().cwd = Some("/tmp/repo-a".to_string());
-    app.thread_meta.get_mut("r2").unwrap().cwd = Some("/tmp/repo-b".to_string());
-    app.thread_meta.get_mut("b1").unwrap().cwd = Some("/tmp/repo-a".to_string());
+    app.thread_store.thread_meta.get_mut("r1").unwrap().cwd = Some("/tmp/repo-a".to_string());
+    app.thread_store.thread_meta.get_mut("r2").unwrap().cwd = Some("/tmp/repo-b".to_string());
+    app.thread_store.thread_meta.get_mut("b1").unwrap().cwd = Some("/tmp/repo-a".to_string());
 
     app.switch_thread("b1");
     assert!(

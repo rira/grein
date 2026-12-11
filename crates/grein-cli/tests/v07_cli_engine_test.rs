@@ -12,8 +12,9 @@ use grein_acp::{
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    dispatch_json_rpc, AcpBackendConfig, EngineClient, EngineDependencies, EngineError,
-    InProcessEngine, ThreadUseCasePort, UnixSocketEngineClient,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineClient, EngineDependencies,
+    EngineError, InProcessEngine, TerminalPtyUseCasePort, ThreadUseCasePort,
+    UnixSocketEngineClient, WorktreeUseCasePort,
 };
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::model::ThreadKind;

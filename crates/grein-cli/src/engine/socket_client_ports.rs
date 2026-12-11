@@ -7,8 +7,9 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use super::ports::{
-    AgentTurnPort, AutocompleteContextPort, EngineEventPort, ShellUseCasePort,
-    TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
+    AgentSessionPort, AgentTurnPort, AutocompleteContextPort, EngineEventPort, ProfileUseCasePort,
+    ServerInfoPort, ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
+    WorktreeUseCasePort,
 };
 use super::reconnect;
 use super::rpc::to_json;
@@ -281,7 +282,10 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
         self.focus_workspace_for_mode_and_profile(cwd, kind, profile_id)
             .await
     }
+}
 
+#[async_trait]
+impl ProfileUseCasePort for UnixSocketEngineClient {
     async fn list_profiles(&self) -> Result<Vec<ProfileSummary>, EngineError> {
         self.call_dedicated_typed("profiles.list", json!({})).await
     }
@@ -291,13 +295,19 @@ impl ThreadUseCasePort for UnixSocketEngineClient {
             .await
             .map(|_| ())
     }
+}
 
+#[async_trait]
+impl ServerInfoPort for UnixSocketEngineClient {
     async fn server_info(
         &self,
     ) -> Result<Option<grein_core::port::dto::ServerInfo>, EngineError> {
         self.fetch_server_info().await.map(Some)
     }
+}
 
+#[async_trait]
+impl AgentSessionPort for UnixSocketEngineClient {
     async fn list_agent_sessions(
         &self,
         thread_id: &str,

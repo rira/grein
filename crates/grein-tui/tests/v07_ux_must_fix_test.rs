@@ -47,7 +47,7 @@ fn render_screen(app: &mut App, width: u16, height: u16) -> String {
 
 fn build_multi_kind_app() -> App {
     let mut app = App::new();
-    app.threads = vec![
+    app.thread_store.threads = vec![
         ThreadItem {
             id: "a1".to_string(),
             title: "Agent One".to_string(),
@@ -67,7 +67,7 @@ fn build_multi_kind_app() -> App {
             anchors: Vec::new(),
         },
     ];
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "a1".to_string(),
         ThreadMeta {
             thread_id: "a1".to_string(),
@@ -77,7 +77,7 @@ fn build_multi_kind_app() -> App {
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "g1".to_string(),
         ThreadMeta {
             thread_id: "g1".to_string(),
@@ -85,7 +85,7 @@ fn build_multi_kind_app() -> App {
             ..ThreadMeta::default()
         },
     );
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "t1".to_string(),
         ThreadMeta {
             thread_id: "t1".to_string(),
@@ -101,7 +101,7 @@ fn build_multi_kind_app() -> App {
 #[test]
 fn mf1_commands_group_guards_and_completion_sync() {
     let mut app = build_multi_kind_app();
-    app.worktrees = vec![WorktreeEntry {
+    app.worktree_panel.worktrees = vec![WorktreeEntry {
         path: "/repo/wt-auth".to_string(),
         repo_root: "/repo".to_string(),
         repo_name: "repo".to_string(),
@@ -122,7 +122,7 @@ fn mf1_commands_group_guards_and_completion_sync() {
 
     // /worktree and /wt (with and without args, both direct and palette) on Group do not dispatch worktree actions
     for cmd in ["/worktree", "/wt", "/wt feat/auth"] {
-        app.status_notice = None;
+        app.interaction.status_notice = None;
         assert!(app.execute_slash_command(cmd, false));
         assert!(
             app.pending_actions.is_empty(),
@@ -130,7 +130,7 @@ fn mf1_commands_group_guards_and_completion_sync() {
             app.pending_actions
         );
         assert!(app
-            .status_notice
+            .interaction.status_notice
             .as_deref()
             .is_some_and(|s| s.to_ascii_lowercase().contains("group")));
     }
@@ -139,17 +139,17 @@ fn mf1_commands_group_guards_and_completion_sync() {
     app.switch_thread("a1");
     app.set_focus(FocusedPane::Tree);
     let g1_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "g1"))
         .unwrap();
-    app.tree.select_index(g1_idx);
-    app.status_notice = None;
+    app.thread_store.tree.select_index(g1_idx);
+    app.interaction.status_notice = None;
     app.execute_sidebar_command("worktree");
     assert!(app.pending_actions.is_empty(), "{:?}", app.pending_actions);
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|s| s.to_ascii_lowercase().contains("group")));
     app.execute_sidebar_command("fork pal-child");
@@ -187,21 +187,21 @@ fn mf1_commands_group_guards_and_completion_sync() {
     for id in ["g1", "t1"] {
         app.switch_thread(id);
         for cmd in ["/usage", "/context"] {
-            app.status_notice = None;
+            app.interaction.status_notice = None;
             assert!(app.execute_slash_command(cmd, false));
-            assert!(app.status_notice.is_some(), "'{cmd}' on {id} must set status_notice");
+            assert!(app.interaction.status_notice.is_some(), "'{cmd}' on {id} must set status_notice");
             assert!(
-                app.active_transcript_md.is_empty(),
+                app.thread_store.active_transcript_md.is_empty(),
                 "'{cmd}' on {id} must not pollute active_transcript_md"
             );
             assert!(
-                app.thread_transcripts
+                app.thread_store.thread_transcripts
                     .get(id)
                     .is_none_or(|s| s.is_empty()),
                 "'{cmd}' on {id} must not pollute thread_transcripts"
             );
             assert!(
-                app.thread_blocks.get(id).is_none_or(|b| b.is_empty()),
+                app.thread_store.thread_blocks.get(id).is_none_or(|b| b.is_empty()),
                 "'{cmd}' on {id} must not pollute thread_blocks"
             );
         }
@@ -216,11 +216,11 @@ fn mf1_commands_group_guards_and_completion_sync() {
         ("/:usa", "/:usage"),
         ("/:con", "/:context"),
     ] {
-        app.input_buffer = typed.to_string();
-        app.cursor_position = typed.len();
+        app.composer.input_buffer = typed.to_string();
+        app.composer.cursor_position = typed.len();
         app.sync_composer_completion();
         let matches: Vec<String> = app
-            .composer_completion
+            .composer.composer_completion
             .as_ref()
             .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
             .unwrap_or_default();
@@ -234,7 +234,7 @@ fn mf1_commands_group_guards_and_completion_sync() {
 #[test]
 fn mf2_chrome_narrow_terminal_preserves_subagent_count_with_and_without_notice() {
     let mut app = build_multi_kind_app();
-    app.thread_agent_meta.insert(
+    app.thread_store.thread_agent_meta.insert(
         "a1".to_string(),
         (
             Some("claude-sonnet-4".to_string()),
@@ -242,7 +242,7 @@ fn mf2_chrome_narrow_terminal_preserves_subagent_count_with_and_without_notice()
             None,
         ),
     );
-    app.thread_subagents.insert(
+    app.thread_store.thread_subagents.insert(
         "a1".to_string(),
         (1..=3)
             .map(|i| SubagentSnapshot {
@@ -258,7 +258,7 @@ fn mf2_chrome_narrow_terminal_preserves_subagent_count_with_and_without_notice()
     );
 
     for width in [45u16, 55, 72] {
-        app.status_notice = None;
+        app.interaction.status_notice = None;
         let screen = render_screen(&mut app, width, 24);
         let status_line = screen.lines().last().unwrap_or("");
         assert!(
@@ -266,7 +266,7 @@ fn mf2_chrome_narrow_terminal_preserves_subagent_count_with_and_without_notice()
             "width={width} without notice must preserve '3 subagents':\n{status_line}"
         );
 
-        app.status_notice =
+        app.interaction.status_notice =
             Some("Very long status notice that must clamp cleanly on narrow screens".to_string());
         let screen_notice = render_screen(&mut app, width, 24);
         let status_line_notice = screen_notice.lines().last().unwrap_or("");
@@ -294,9 +294,9 @@ fn mf3_settings_confirm_different_preset_and_apply_theme_clear_disk_overrides() 
     // Confirming a different preset queues SaveThemePreference AND SaveThemeColorOverride { value: None } for each cleared key
     app.open_theme_picker();
     app.handle_key_event(key(KeyCode::Down));
-    assert_ne!(app.theme_preset, ThemePreset::Nord);
+    assert_ne!(app.ui_prefs.theme_preset, ThemePreset::Nord);
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.theme_overrides.is_empty());
+    assert!(app.ui_prefs.theme_overrides.is_empty());
     let actions: Vec<AppAction> = app.pending_actions.drain(..).collect();
     assert!(actions
         .iter()
@@ -319,7 +319,7 @@ fn mf3_settings_confirm_different_preset_and_apply_theme_clear_disk_overrides() 
     });
     app.pending_actions.clear();
     app.apply_theme_by_name("dracula");
-    assert!(app.theme_overrides.is_empty());
+    assert!(app.ui_prefs.theme_overrides.is_empty());
     let by_name_actions: Vec<AppAction> = app.pending_actions.drain(..).collect();
     assert_eq!(
         by_name_actions.first(),
@@ -343,33 +343,33 @@ fn mf4_set_focus_away_from_tree_clears_stale_sub_inputs() {
     let mut app = build_multi_kind_app();
     app.switch_thread("a1");
     app.set_focus(FocusedPane::Tree);
-    app.palette_active = true;
-    app.worktree_filter_active = true;
-    app.transcript_search.editing = true;
+    app.open_command_palette("");
+    app.worktree_panel.worktree_filter_active = true;
+    app.interaction.transcript_search.editing = true;
 
     app.set_focus(FocusedPane::Composer);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    assert!(!app.palette_active);
-    assert!(!app.worktree_filter_active);
-    assert!(!app.transcript_search.editing);
+    assert!(!app.is_palette_active());
+    assert!(!app.worktree_panel.worktree_filter_active);
+    assert!(!app.interaction.transcript_search.editing);
 
     app.switch_thread("t1");
     app.set_focus(FocusedPane::Tree);
-    app.palette_active = true;
-    app.worktree_filter_active = true;
-    app.transcript_search.editing = true;
+    app.open_command_palette("");
+    app.worktree_panel.worktree_filter_active = true;
+    app.interaction.transcript_search.editing = true;
 
     app.set_focus(FocusedPane::Terminal);
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
-    assert!(!app.palette_active);
-    assert!(!app.worktree_filter_active);
-    assert!(!app.transcript_search.editing);
+    assert!(!app.is_palette_active());
+    assert!(!app.worktree_panel.worktree_filter_active);
+    assert!(!app.interaction.transcript_search.editing);
 }
 
 #[test]
 fn mf5_mouse_wheel_over_previewed_group_or_agent_does_not_scroll_active_terminal() {
     let mut app = build_multi_kind_app();
-    app.thread_transcripts.insert(
+    app.thread_store.thread_transcripts.insert(
         "a1".to_string(),
         (0..60)
             .map(|i| format!("Line {i}"))
@@ -381,14 +381,14 @@ fn mf5_mouse_wheel_over_previewed_group_or_agent_does_not_scroll_active_terminal
 
     // Select Group g1 in tree so right pane previews Group Overview while t1 is active
     let g1_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "g1"))
         .unwrap();
-    app.tree.select_index(g1_idx);
+    app.thread_store.tree.select_index(g1_idx);
     let _ = render_screen(&mut app, 110, 26);
-    let right_inner = app.pane_rects.right_inner.expect("right_inner");
+    let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner");
     app.pending_actions.clear();
 
     assert!(app.handle_mouse_event(mouse_scroll(true, right_inner.x + 2, right_inner.y + 2)));
@@ -402,14 +402,14 @@ fn mf5_mouse_wheel_over_previewed_group_or_agent_does_not_scroll_active_terminal
 
     // Select Agent a1 in tree so right pane previews Agent transcript while t1 is active
     let a1_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "a1"))
         .unwrap();
-    app.tree.select_index(a1_idx);
+    app.thread_store.tree.select_index(a1_idx);
     let _ = render_screen(&mut app, 110, 26);
-    let right_inner = app.pane_rects.right_inner.expect("right_inner");
+    let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner");
     app.pending_actions.clear();
 
     assert!(app.handle_mouse_event(mouse_scroll(true, right_inner.x + 2, right_inner.y + 2)));
@@ -423,14 +423,14 @@ fn mf5_mouse_wheel_over_previewed_group_or_agent_does_not_scroll_active_terminal
 
     // Select Terminal t1 itself -> wheel over right pane sends PtyScroll for t1
     let t1_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "t1"))
         .unwrap();
-    app.tree.select_index(t1_idx);
+    app.thread_store.tree.select_index(t1_idx);
     let _ = render_screen(&mut app, 110, 26);
-    let right_inner = app.pane_rects.right_inner.expect("right_inner");
+    let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner");
     app.pending_actions.clear();
 
     assert!(app.handle_mouse_event(mouse_scroll(true, right_inner.x + 2, right_inner.y + 2)));
@@ -446,7 +446,7 @@ fn mf5_mouse_wheel_over_previewed_group_or_agent_does_not_scroll_active_terminal
 #[test]
 fn mf6_worktree_n_on_active_group_does_not_switch_focus_to_composer_prematurely() {
     let mut app = build_multi_kind_app();
-    app.worktrees = vec![WorktreeEntry {
+    app.worktree_panel.worktrees = vec![WorktreeEntry {
         path: "/repo/wt-auth".to_string(),
         repo_root: "/repo".to_string(),
         repo_name: "repo".to_string(),
@@ -462,12 +462,12 @@ fn mf6_worktree_n_on_active_group_does_not_switch_focus_to_composer_prematurely(
     }];
     app.switch_thread("g1");
     app.set_focus(FocusedPane::Tree);
-    app.sidebar_view = SidebarView::Worktrees;
-    app.worktree_selected_idx = 1; // WorktreeRow::Entry (row 0 is RepoHeader)
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.worktree_selected_idx = 1; // WorktreeRow::Entry (row 0 is RepoHeader)
     app.pending_actions.clear();
 
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert_eq!(
         app.pending_actions.pop_front(),

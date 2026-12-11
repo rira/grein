@@ -147,7 +147,7 @@ fn build_switcher_test_app() -> App {
             ],
         },
     );
-    app.pty_screens
+    app.thread_store.pty_screens
         .insert("t1".to_string(), PtyScreenSnapshot::default());
     app.pending_actions.clear();
     app
@@ -159,11 +159,11 @@ fn ctrl_shift_o_and_switch_command_open_across_modes_while_ctrl_o_keeps_toggling
 
     // 1. WRITE · AGENT: Ctrl+O toggles cards cleanly, Ctrl+Shift+O opens QuickSwitcher
     app.set_focus(FocusedPane::Composer);
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     assert!(app.handle_key_event(ctrl('o')));
     assert!(
         matches!(
-            app.status_notice.as_deref(),
+            app.interaction.status_notice.as_deref(),
             Some(
                 "Expanded tool/shell cards"
                     | "Collapsed tool/shell cards"
@@ -171,7 +171,7 @@ fn ctrl_shift_o_and_switch_command_open_across_modes_while_ctrl_o_keeps_toggling
             )
         ),
         "Ctrl+O must still toggle cards: {:?}",
-        app.status_notice
+        app.interaction.status_notice
     );
     assert_eq!(app.top_modal(), None);
 
@@ -196,9 +196,9 @@ fn ctrl_shift_o_and_switch_command_open_across_modes_while_ctrl_o_keeps_toggling
     assert_eq!(app.top_modal(), None);
 
     // Confirm Ctrl+O in Terminal still passes through to PTY (not ToggleCards)
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     assert!(app.handle_key_event(ctrl('o')));
-    assert_eq!(app.status_notice, None);
+    assert_eq!(app.interaction.status_notice, None);
     assert!(app
         .pending_actions
         .iter()
@@ -219,7 +219,7 @@ fn ctrl_shift_o_and_switch_command_open_across_modes_while_ctrl_o_keeps_toggling
     assert!(app.execute_slash_command("/go feat auth", false));
     assert_eq!(app.top_modal(), Some(ActiveModal::QuickSwitcher));
     assert_eq!(
-        app.quick_switcher.as_ref().unwrap().query,
+        app.quick_switcher().unwrap().query,
         "feat auth"
     );
     assert!(app.handle_key_event(key(KeyCode::Esc)));
@@ -235,7 +235,7 @@ fn multi_token_fuzzy_matching_scores_title_and_metadata_with_positions() {
 
     // Empty query returns all 5 items in tree order
     {
-        let modal = app.quick_switcher.as_ref().unwrap();
+        let modal = app.quick_switcher().unwrap();
         let all = modal.filtered_matches();
         assert_eq!(all.len(), 5);
         assert_eq!(
@@ -252,7 +252,7 @@ fn multi_token_fuzzy_matching_scores_title_and_metadata_with_positions() {
     // Primary title match ("Auth Refactor" on a1) must outrank branch-only match (t1).
     type_str(&mut app, "feat auth");
     {
-        let modal = app.quick_switcher.as_ref().unwrap();
+        let modal = app.quick_switcher().unwrap();
         let matches = modal.filtered_matches();
         let ids: Vec<&str> = matches.iter().map(|m| m.item.thread_id.as_str()).collect();
         assert_eq!(ids, vec!["a1", "t1"]);
@@ -262,10 +262,10 @@ fn multi_token_fuzzy_matching_scores_title_and_metadata_with_positions() {
 
     // Clear with Ctrl+U and match by kind "shell"
     assert!(app.handle_key_event(ctrl('u')));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "");
+    assert_eq!(app.quick_switcher().unwrap().query, "");
     type_str(&mut app, "shell");
     {
-        let modal = app.quick_switcher.as_ref().unwrap();
+        let modal = app.quick_switcher().unwrap();
         let matches = modal.filtered_matches();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].item.thread_id, "t1");
@@ -276,7 +276,7 @@ fn multi_token_fuzzy_matching_scores_title_and_metadata_with_positions() {
     assert!(app.handle_key_event(ctrl('w')));
     type_str(&mut app, "agy cache");
     {
-        let modal = app.quick_switcher.as_ref().unwrap();
+        let modal = app.quick_switcher().unwrap();
         let matches = modal.filtered_matches();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].item.thread_id, "a2");
@@ -345,7 +345,7 @@ fn alt_enter_pins_unpins_and_enforces_group_and_max_three_pin_guards() {
     assert!(app.handle_key_event(alt_enter()));
     assert_eq!(app.top_modal(), Some(ActiveModal::PinSlotPicker));
     assert_eq!(
-        app.pin_slot_picker.as_ref().unwrap().target_thread_id,
+        app.pin_slot_picker().unwrap().target_thread_id,
         "a2"
     );
     // Confirm pin
@@ -364,7 +364,7 @@ fn alt_enter_pins_unpins_and_enforces_group_and_max_three_pin_guards() {
     assert!(app.handle_key_event(alt_enter()));
     assert_eq!(app.top_modal(), None);
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .unwrap_or("")
         .contains("Cannot pin group folders"));
@@ -375,7 +375,7 @@ fn alt_enter_pins_unpins_and_enforces_group_and_max_three_pin_guards() {
     assert!(app.handle_key_event(alt_enter()));
     assert_eq!(app.top_modal(), None);
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .unwrap_or("")
         .contains("Cannot pin more than 3 panes"));
@@ -386,7 +386,7 @@ fn esc_navigation_rebind_and_modal_rendering_badges_work_cleanly() {
     let mut app = build_switcher_test_app();
 
     // Set badges, running status, and pin so all glyphs render
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("a1".to_string(), "streaming".to_string());
     app.mark_unread_badge("a2", UnreadBadge::Completed);
     app.mark_unread_badge("t1", UnreadBadge::Attention);
@@ -426,16 +426,16 @@ fn esc_navigation_rebind_and_modal_rendering_badges_work_cleanly() {
 
     // Navigate with Down / Ctrl+N / Up / Ctrl+P
     assert!(app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(app.quick_switcher().unwrap().selected_idx, 1);
     assert!(app.handle_key_event(ctrl('n')));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 2);
+    assert_eq!(app.quick_switcher().unwrap().selected_idx, 2);
     assert!(app.handle_key_event(ctrl('p')));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(app.quick_switcher().unwrap().selected_idx, 1);
     assert!(app.handle_key_event(key(KeyCode::Up)));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 0);
+    assert_eq!(app.quick_switcher().unwrap().selected_idx, 0);
     // Wrap backwards from 0 -> 4
     assert!(app.handle_key_event(key(KeyCode::Up)));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 4);
+    assert_eq!(app.quick_switcher().unwrap().selected_idx, 4);
 
     // Filter to 1 item and check counter + underlined highlight on matched title chars
     type_str(&mut app, "cache");
@@ -465,7 +465,7 @@ fn esc_navigation_rebind_and_modal_rendering_badges_work_cleanly() {
     // :bind quick_switch ctrl+k overrides default chord cleanly
     assert!(app.execute_slash_command("/bind quick_switch ctrl+k", false));
     assert_eq!(
-        app.keymap.chords_for(BindableAction::QuickSwitch),
+        app.ui_prefs.keymap.chords_for(BindableAction::QuickSwitch),
         &[KeyChord::new(KeyCode::Char('k'), KeyModifiers::CONTROL)]
     );
     app.set_focus(FocusedPane::Composer);
@@ -482,21 +482,21 @@ fn cursor_editing_paging_and_workspace_matching_work_cleanly() {
 
     // PageDown / PageUp clamp cleanly across items
     assert!(app.handle_key_event(key(KeyCode::PageDown)));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 4);
+    assert_eq!(app.quick_switcher().unwrap().selected_idx, 4);
     assert!(app.handle_key_event(key(KeyCode::PageUp)));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 0);
+    assert_eq!(app.quick_switcher().unwrap().selected_idx, 0);
 
     // Cursor editing: type "acme/wb", move left, insert 'e' -> "acme/web"
     type_str(&mut app, "acme/wb");
     assert_eq!(
-        app.quick_switcher.as_ref().unwrap().filtered_matches().len(),
+        app.quick_switcher().unwrap().filtered_matches().len(),
         1
     );
     assert!(app.handle_key_event(key(KeyCode::Left)));
     type_str(&mut app, "e");
-    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "acme/web");
+    assert_eq!(app.quick_switcher().unwrap().query, "acme/web");
     {
-        let modal = app.quick_switcher.as_ref().unwrap();
+        let modal = app.quick_switcher().unwrap();
         let matches = modal.filtered_matches();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].item.thread_id, "a2");
@@ -506,10 +506,10 @@ fn cursor_editing_paging_and_workspace_matching_work_cleanly() {
     // Home + Delete removes 'a' -> "cme/web"; End + Backspace removes 'b' -> "cme/we"
     assert!(app.handle_key_event(key(KeyCode::Home)));
     assert!(app.handle_key_event(key(KeyCode::Delete)));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "cme/web");
+    assert_eq!(app.quick_switcher().unwrap().query, "cme/web");
     assert!(app.handle_key_event(key(KeyCode::End)));
     assert!(app.handle_key_event(key(KeyCode::Backspace)));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "cme/we");
+    assert_eq!(app.quick_switcher().unwrap().query, "cme/we");
 }
 
 #[test]
@@ -518,7 +518,7 @@ fn alt_o_and_ctrl_g_o_open_quick_switcher_across_views_without_breaking_inline_i
     use grein_tui::engine_port::WorktreeEntry;
 
     let mut app = build_switcher_test_app();
-    app.worktrees = vec![WorktreeEntry {
+    app.worktree_panel.worktrees = vec![WorktreeEntry {
         path: "/repos/acme-api".to_string(),
         repo_root: "/repos/acme-api".to_string(),
         repo_name: "acme-api".to_string(),
@@ -562,14 +562,14 @@ fn alt_o_and_ctrl_g_o_open_quick_switcher_across_views_without_breaking_inline_i
     app.set_focus(FocusedPane::Composer);
     assert!(app.handle_key_event(ctrl('g')));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert!(app.handle_key_event(key(KeyCode::Char('o'))));
     assert_eq!(app.top_modal(), Some(ActiveModal::QuickSwitcher));
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert!(app.handle_key_event(key(KeyCode::Char('o'))));
     assert_eq!(app.top_modal(), Some(ActiveModal::QuickSwitcher));
     assert!(app.handle_key_event(key(KeyCode::Esc)));
@@ -577,26 +577,26 @@ fn alt_o_and_ctrl_g_o_open_quick_switcher_across_views_without_breaking_inline_i
     // 3. Inline rename, worktree filter, and transcript search still receive literal 'o'
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_key_event(key(KeyCode::Char('/'))));
-    assert!(app.worktree_filter_active);
+    assert!(app.worktree_panel.worktree_filter_active);
     assert!(app.handle_key_event(key(KeyCode::Char('o'))));
     assert_eq!(app.top_modal(), None);
-    assert_eq!(app.worktree_filter_query, "o");
+    assert_eq!(app.worktree_panel.worktree_filter_query, "o");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert!(app.handle_key_event(key(KeyCode::Char('/'))));
-    assert!(app.transcript_search.editing);
+    assert!(app.interaction.transcript_search.editing);
     assert!(app.handle_key_event(key(KeyCode::Char('o'))));
     assert_eq!(app.top_modal(), None);
-    assert_eq!(app.transcript_search.query, "o");
+    assert_eq!(app.interaction.transcript_search.query, "o");
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 
     assert!(app.handle_key_event(key(KeyCode::Char('r'))));
-    assert!(app.rename_prompt.is_some());
+    assert!(app.interaction.rename_prompt.is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('o'))));
     assert_eq!(app.top_modal(), None);
-    assert!(app.rename_prompt.as_ref().unwrap().buffer.ends_with('o'));
+    assert!(app.interaction.rename_prompt.as_ref().unwrap().buffer.ends_with('o'));
     assert!(app.handle_key_event(key(KeyCode::Esc)));
 }
 
@@ -604,7 +604,7 @@ fn alt_o_and_ctrl_g_o_open_quick_switcher_across_views_without_breaking_inline_i
 fn tab_pins_unpins_and_ctrl_d_ctrl_u_page_without_breaking_ctrl_u_clear() {
     let mut app = build_switcher_test_app();
     for i in 0..10 {
-        app.threads.push(grein_tui::app::ThreadItem {
+        app.thread_store.threads.push(grein_tui::app::ThreadItem {
             id: format!("extra-{i}"),
             title: format!("Extra Thread {i:02}"),
             custom_name: None,
@@ -617,7 +617,7 @@ fn tab_pins_unpins_and_ctrl_d_ctrl_u_page_without_breaking_ctrl_u_clear() {
     assert!(app.handle_key_event(key(KeyCode::Tab)));
     assert_eq!(app.top_modal(), Some(ActiveModal::PinSlotPicker));
     assert_eq!(
-        app.pin_slot_picker.as_ref().unwrap().target_thread_id,
+        app.pin_slot_picker().unwrap().target_thread_id,
         "a2"
     );
     assert!(app.handle_key_event(key(KeyCode::Enter)));
@@ -631,12 +631,12 @@ fn tab_pins_unpins_and_ctrl_d_ctrl_u_page_without_breaking_ctrl_u_clear() {
     // Ctrl+D pages down; Ctrl+U pages up when cursor is at 0, and clears query when pos > 0
     app.open_quick_switcher();
     assert!(app.handle_key_event(ctrl('d')));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 10);
+    assert_eq!(app.quick_switcher().unwrap().selected_idx, 10);
     assert!(app.handle_key_event(ctrl('u')));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().selected_idx, 0);
+    assert_eq!(app.quick_switcher().unwrap().selected_idx, 0);
 
     type_str(&mut app, "ops");
-    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "ops");
+    assert_eq!(app.quick_switcher().unwrap().query, "ops");
     assert!(app.handle_key_event(ctrl('u')));
-    assert_eq!(app.quick_switcher.as_ref().unwrap().query, "");
+    assert_eq!(app.quick_switcher().unwrap().query, "");
 }

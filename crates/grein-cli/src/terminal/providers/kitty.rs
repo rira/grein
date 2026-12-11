@@ -5,8 +5,8 @@ use crate::terminal::port::{
     TerminalSetupProvider, TerminalStatusEntry,
 };
 use crate::terminal::providers::{
-    apply_two_file_setup, detect_two_file_status, plan_two_file_setup, remove_matching_line,
-    revert_main_file_and_snippet, xdg_config_dir, TwoFileIncludeSpec,
+    apply_two_file_setup, detect_two_file_status, plan_two_file_setup, revert_two_file_setup,
+    xdg_config_dir, LineIncludeHook, TwoFileIncludeSpec,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -17,13 +17,19 @@ const KITTY_INCLUDE_LINE: &str = "include grein.conf";
 
 fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetupError> {
     let dir = xdg_config_dir(fs)?.join("kitty");
+    let manual_steps = vec![
+        "Reload Kitty config (Ctrl+Shift+F5 on Linux or Cmd+Ctrl+, on macOS).".to_string(),
+    ];
     Ok(TwoFileIncludeSpec {
         kind: TerminalKind::Kitty,
+        display_name: "Kitty",
         main_config_path: dir.join("kitty.conf"),
         snippet_path: dir.join("grein.conf"),
         snippet_content: KITTY_SNIPPET.to_string(),
-        include_line: KITTY_INCLUDE_LINE.to_string(),
-        manual_steps: vec!["Reload Kitty config (Ctrl+Shift+F5 on Linux or Cmd+Ctrl+, on macOS).".to_string()],
+        snippet_plan_summary: "Write Grein terminal settings snippet".to_string(),
+        plan_manual_steps: manual_steps.clone(),
+        apply_manual_steps: manual_steps,
+        main_hook: Box::new(LineIncludeHook::new(KITTY_INCLUDE_LINE)),
     })
 }
 
@@ -36,27 +42,32 @@ impl TerminalSetupProvider for KittySetupProvider {
         "Kitty"
     }
 
+    fn matches_active(&self, env: &TerminalEnv) -> Option<u8> {
+        if env.kitty_window_id.is_some()
+            || env
+                .term
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case("xterm-kitty"))
+        {
+            Some(90)
+        } else if env
+            .term_program
+            .as_deref()
+            .is_some_and(|tp| tp.eq_ignore_ascii_case("kitty"))
+        {
+            Some(65)
+        } else {
+            None
+        }
+    }
+
     fn detect_status(
         &self,
         env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<TerminalStatusEntry, TerminalSetupError> {
         let spec = build_spec(fs)?;
-        let install_status = detect_two_file_status(&spec, fs)?;
-        let active_detected = env.kitty_window_id.is_some()
-            || env
-                .term
-                .as_deref()
-                .is_some_and(|t| t.eq_ignore_ascii_case("xterm-kitty"));
-
-        Ok(TerminalStatusEntry {
-            kind: self.kind(),
-            display_name: self.display_name().to_string(),
-            active_detected,
-            install_status,
-            config_paths: vec![spec.main_config_path, spec.snippet_path],
-            notes: Vec::new(),
-        })
+        detect_two_file_status(&spec, self.matches_active(env).is_some(), fs)
     }
 
     fn plan_setup(
@@ -83,12 +94,6 @@ impl TerminalSetupProvider for KittySetupProvider {
         fs: &dyn ConfigFsPort,
     ) -> Result<RevertReceipt, TerminalSetupError> {
         let spec = build_spec(fs)?;
-        revert_main_file_and_snippet(
-            self.kind(),
-            &spec.main_config_path,
-            &spec.snippet_path,
-            fs,
-            |content| remove_matching_line(content, &spec.include_line),
-        )
+        revert_two_file_setup(&spec, fs)
     }
 }

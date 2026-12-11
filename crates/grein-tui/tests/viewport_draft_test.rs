@@ -115,48 +115,48 @@ fn test_transcript_keyboard_scrolling_key_events() {
 fn test_per_thread_composer_draft_save_and_restore() {
     let mut app = App::new();
     assert_eq!(app.active_thread_id(), "trunk");
-    assert_eq!(app.input_buffer, "");
-    assert_eq!(app.cursor_position, 0);
+    assert_eq!(app.composer.input_buffer, "");
+    assert_eq!(app.composer.cursor_position, 0);
 
     // Enter draft in trunk
     let trunk_draft = "draft for trunk branch";
-    app.input_buffer = trunk_draft.to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = trunk_draft.to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
 
     // Switch to thread "investigation/issue-42"
     app.switch_thread("investigation/issue-42");
     assert_eq!(app.active_thread_id(), "investigation/issue-42");
-    assert_eq!(app.input_buffer, "");
-    assert_eq!(app.cursor_position, 0);
+    assert_eq!(app.composer.input_buffer, "");
+    assert_eq!(app.composer.cursor_position, 0);
 
     // Enter draft in investigation thread
     let issue_draft = "Investigating memory leak on allocator";
-    app.input_buffer = issue_draft.to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = issue_draft.to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
 
     // Switch to a third thread with no prior draft
     app.switch_thread("bugfix/fast-path");
     assert_eq!(app.active_thread_id(), "bugfix/fast-path");
-    assert_eq!(app.input_buffer, "");
-    assert_eq!(app.cursor_position, 0);
+    assert_eq!(app.composer.input_buffer, "");
+    assert_eq!(app.composer.cursor_position, 0);
 
     // Switch back to "trunk": draft should be restored
     app.switch_thread("trunk");
     assert_eq!(app.active_thread_id(), "trunk");
-    assert_eq!(app.input_buffer, trunk_draft);
-    assert_eq!(app.cursor_position, trunk_draft.len());
+    assert_eq!(app.composer.input_buffer, trunk_draft);
+    assert_eq!(app.composer.cursor_position, trunk_draft.len());
 
     // Switch back to "investigation/issue-42": draft should be restored
     app.switch_thread("investigation/issue-42");
     assert_eq!(app.active_thread_id(), "investigation/issue-42");
-    assert_eq!(app.input_buffer, issue_draft);
-    assert_eq!(app.cursor_position, issue_draft.len());
+    assert_eq!(app.composer.input_buffer, issue_draft);
+    assert_eq!(app.composer.cursor_position, issue_draft.len());
 }
 
 #[test]
 fn test_global_scroll_shortcuts_from_composer_and_tree_preview() {
     let mut app = App::new();
-    app.threads = vec![
+    app.thread_store.threads = vec![
         grein_tui::app::ThreadItem {
             id: "trunk".to_string(),
             title: "Trunk".to_string(),
@@ -180,8 +180,8 @@ fn test_global_scroll_shortcuts_from_composer_and_tree_preview() {
 
     // Composer focused: Alt+K/Alt+J unbound by default; PageUp/PageDown scroll by 10; plain Home/End still operate
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer = "keep".to_string();
-    app.cursor_position = 2;
+    app.composer.input_buffer = "keep".to_string();
+    app.composer.cursor_position = 2;
 
     assert!(!app.handle_key_event(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::ALT)));
     assert_eq!(app.transcript_viewport("trunk").scroll_offset(), 100);
@@ -192,9 +192,9 @@ fn test_global_scroll_shortcuts_from_composer_and_tree_preview() {
 
     // Plain Home/End still operate on Composer line bounds
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE)));
-    assert_eq!(app.cursor_position, 0);
+    assert_eq!(app.composer.cursor_position, 0);
     assert!(app.handle_key_event(KeyEvent::new(KeyCode::End, KeyModifiers::NONE)));
-    assert_eq!(app.cursor_position, 4);
+    assert_eq!(app.composer.cursor_position, 4);
     assert_eq!(app.transcript_viewport("trunk").scroll_offset(), 100);
 
     // Tree focused & previewing "preview": Ctrl+U/Ctrl+B scroll targets previewed thread, not trunk

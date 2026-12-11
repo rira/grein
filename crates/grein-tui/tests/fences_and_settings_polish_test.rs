@@ -214,11 +214,11 @@ fn raw_markdown_user_fence_fallback_roundtrips_and_renders_cleanly() {
     // Syncing anchors must not emit a bogus "User:" heading anchor
     let mut app = App::new();
     app.submit_composer_prompt(user_payload);
-    assert!(app.threads[0].anchors.is_empty());
+    assert!(app.thread_store.threads[0].anchors.is_empty());
     app.apply_agent_response("First chunk");
     app.apply_agent_response("Second chunk");
-    assert_eq!(app.active_transcript_md.matches("## Agent (agy)").count(), 1);
-    assert!(app.active_transcript_md.contains("First chunk\nSecond chunk"));
+    assert_eq!(app.thread_store.active_transcript_md.matches("## Agent (agy)").count(), 1);
+    assert!(app.thread_store.active_transcript_md.contains("First chunk\nSecond chunk"));
 }
 
 #[test]
@@ -237,25 +237,23 @@ fn settings_modal_colors_input_supports_ctrl_v_and_bracketed_paste() {
     app.handle_key_event(key(KeyCode::Enter));
     app.handle_key_event(ctrl('u'));
     assert_eq!(
-        app.theme_picker
-            .as_ref()
+        app.theme_picker()
             .and_then(|p| p.color_input.as_deref()),
         Some("")
     );
     app.handle_key_event(ctrl('v'));
     assert_eq!(
-        app.theme_picker
-            .as_ref()
+        app.theme_picker()
             .and_then(|p| p.color_input.as_deref()),
         Some("#12abef")
     );
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
-        app.theme_overrides.get("user_text").map(String::as_str),
+        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
         Some("#12abef")
     );
     assert_eq!(
-        app.theme_palette.user_text,
+        app.ui_prefs.theme_palette.user_text,
         Color::Rgb(0x12, 0xab, 0xef)
     );
 
@@ -265,14 +263,13 @@ fn settings_modal_colors_input_supports_ctrl_v_and_bracketed_paste() {
     app.handle_key_event(ctrl('u'));
     handle_event(&mut app, Event::Paste("  #ff00aa\n".to_string())).unwrap();
     assert_eq!(
-        app.theme_picker
-            .as_ref()
+        app.theme_picker()
             .and_then(|p| p.color_input.as_deref()),
         Some("#ff00aa")
     );
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
-        app.theme_overrides.get("inline_code").map(String::as_str),
+        app.ui_prefs.theme_overrides.get("inline_code").map(String::as_str),
         Some("#ff00aa")
     );
 }
@@ -296,11 +293,11 @@ fn settings_modal_confirming_saved_preset_preserves_custom_overrides() {
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Up));
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.theme_picker.is_none());
-    assert_eq!(app.theme_preset, ThemePreset::Nord);
-    assert_eq!(app.theme_overrides, overrides);
-    assert_eq!(app.theme_palette.user_text, Color::Rgb(0xa6, 0xe3, 0xa1));
-    assert_eq!(app.theme_palette.inline_code, Color::Rgb(0xff, 0x00, 0xaa));
+    assert!(app.theme_picker().is_none());
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::Nord);
+    assert_eq!(app.ui_prefs.theme_overrides, overrides);
+    assert_eq!(app.ui_prefs.theme_palette.user_text, Color::Rgb(0xa6, 0xe3, 0xa1));
+    assert_eq!(app.ui_prefs.theme_palette.inline_code, Color::Rgb(0xff, 0x00, 0xaa));
     assert!(
         !app.pending_actions
             .iter()
@@ -312,8 +309,8 @@ fn settings_modal_confirming_saved_preset_preserves_custom_overrides() {
     app.open_theme_picker();
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Enter));
-    assert_ne!(app.theme_preset, ThemePreset::Nord);
-    assert!(app.theme_overrides.is_empty());
+    assert_ne!(app.ui_prefs.theme_preset, ThemePreset::Nord);
+    assert!(app.ui_prefs.theme_overrides.is_empty());
     assert!(app
         .pending_actions
         .iter()
@@ -329,28 +326,28 @@ fn color_and_setting_aliases_work_in_palette_composer_and_autocomplete() {
     let mut app = App::new();
     app.execute_sidebar_command("color");
     assert_eq!(
-        app.theme_picker.as_ref().unwrap().active_tab,
+        app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Colors
     );
     app.handle_key_event(key(KeyCode::Esc));
 
     app.execute_sidebar_command("setting");
     assert_eq!(
-        app.theme_picker.as_ref().unwrap().active_tab,
+        app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Settings
     );
     app.handle_key_event(key(KeyCode::Esc));
 
     app.submit_composer_prompt("/:color");
     assert_eq!(
-        app.theme_picker.as_ref().unwrap().active_tab,
+        app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Colors
     );
     app.handle_key_event(key(KeyCode::Esc));
 
     app.submit_composer_prompt("/:setting");
     assert_eq!(
-        app.theme_picker.as_ref().unwrap().active_tab,
+        app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Settings
     );
     app.handle_key_event(key(KeyCode::Esc));
@@ -360,7 +357,7 @@ fn color_and_setting_aliases_work_in_palette_composer_and_autocomplete() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let color_matches: Vec<String> = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -372,7 +369,7 @@ fn color_and_setting_aliases_work_in_palette_composer_and_autocomplete() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
     let setting_matches: Vec<String> = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
@@ -390,11 +387,11 @@ fn color_and_setting_aliases_work_in_palette_composer_and_autocomplete() {
 fn help_modal_documents_v07_shortcuts_and_fits_110x30_in_both_keymaps() {
     for preset in [KeymapPreset::Standard, KeymapPreset::MacOs] {
         let mut app = App::new();
-        app.keymap.preset = preset;
-        app.show_help_modal = true;
+        app.ui_prefs.keymap.preset = preset;
+        app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
         let screen = render_screen(&mut app, 110, 30);
         assert_eq!(
-            app.help_max_scroll, 0,
+            app.modals.help().map_or(0, |h| h.max_scroll), 0,
             "help modal must fit 110x30 without overflow for {preset:?}:\n{screen}"
         );
         for expected in [

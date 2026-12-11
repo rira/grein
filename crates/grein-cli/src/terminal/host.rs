@@ -29,7 +29,7 @@ impl TerminalSetupHost {
     }
 
     pub fn active_terminal(&self, env: &TerminalEnv) -> TerminalKind {
-        detect_active_terminal_kind(env, self.registry.as_ref())
+        detect_active_terminal_kind(env, self.registry.as_ref(), &self.installers)
     }
 
     pub fn registered_kinds(&self) -> Vec<TerminalKind> {
@@ -105,6 +105,7 @@ impl TerminalSetupHost {
 fn detect_active_terminal_kind(
     env: &TerminalEnv,
     registry: Option<&TerminalRegistry>,
+    installers: &[Box<dyn TerminalSetupProvider>],
 ) -> TerminalKind {
     if let Some(raw) = env.grein_terminal_override.as_deref() {
         let trimmed = raw.trim();
@@ -123,65 +124,14 @@ fn detect_active_terminal_kind(
         }
     }
 
-    if env.tmux.is_some() {
-        return TerminalKind::Tmux;
-    }
-    if env.zellij.is_some() || env.zellij_session_name.is_some() {
-        return TerminalKind::Zellij;
-    }
-    if env.kitty_window_id.is_some()
-        || env
-            .term
-            .as_deref()
-            .is_some_and(|t| t.eq_ignore_ascii_case("xterm-kitty"))
-    {
-        return TerminalKind::Kitty;
-    }
-    if env.ghostty_resources_dir.is_some()
-        || env
-            .term
-            .as_deref()
-            .is_some_and(|t| t.eq_ignore_ascii_case("xterm-ghostty"))
-    {
-        return TerminalKind::Ghostty;
-    }
-    if env.wezterm_executable.is_some() {
-        return TerminalKind::WezTerm;
-    }
-    if let Some(tp) = env.term_program.as_deref() {
-        let lower = tp.to_ascii_lowercase();
-        if lower == "apple_terminal" {
-            return TerminalKind::AppleTerminal;
-        }
-        if lower == "iterm.app" || lower == "iterm2" {
-            return TerminalKind::ITerm2;
-        }
-        if lower == "ghostty" {
-            return TerminalKind::Ghostty;
-        }
-        if lower == "wezterm" {
-            return TerminalKind::WezTerm;
-        }
-        if lower == "alacritty" {
-            return TerminalKind::Alacritty;
-        }
-        if lower == "kitty" {
-            return TerminalKind::Kitty;
-        }
-        if lower == "tmux" {
-            return TerminalKind::Tmux;
-        }
-        if lower == "zellij" {
-            return TerminalKind::Zellij;
+    let mut best: Option<(u8, TerminalKind)> = None;
+    for installer in installers {
+        if let Some(score) = installer.matches_active(env) {
+            match best {
+                Some((best_score, _)) if score <= best_score => {}
+                _ => best = Some((score, installer.kind())),
+            }
         }
     }
-    if env
-        .term
-        .as_deref()
-        .is_some_and(|t| t.to_ascii_lowercase().contains("alacritty"))
-    {
-        return TerminalKind::Alacritty;
-    }
-
-    TerminalKind::GenericXterm
+    best.map_or(TerminalKind::GenericXterm, |(_, kind)| kind)
 }

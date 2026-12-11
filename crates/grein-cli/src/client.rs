@@ -49,6 +49,24 @@ impl DaemonClient {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 
+    async fn rpc_opt(
+        &mut self,
+        method: &str,
+        base: &[(&str, Value)],
+        opts: &[(&str, Option<Value>)],
+    ) -> Result<Value, std::io::Error> {
+        let mut params = serde_json::Map::new();
+        for (k, v) in base {
+            params.insert((*k).to_string(), v.clone());
+        }
+        for (k, v) in opts {
+            if let Some(val) = v {
+                params.insert((*k).to_string(), val.clone());
+            }
+        }
+        self.json_rpc(method, Value::Object(params)).await
+    }
+
     pub async fn session_ping(&mut self) -> Result<Value, std::io::Error> {
         self.json_rpc("session.ping", json!({})).await
     }
@@ -63,11 +81,12 @@ impl DaemonClient {
         thread_id: Option<&str>,
         prompt: &str,
     ) -> Result<Value, std::io::Error> {
-        let params = match thread_id {
-            Some(tid) => json!({"thread_id": tid, "prompt": prompt}),
-            None => json!({"prompt": prompt}),
-        };
-        self.json_rpc("session.send_turn", params).await
+        self.rpc_opt(
+            "session.send_turn",
+            &[("prompt", json!(prompt))],
+            &[("thread_id", thread_id.map(|v| json!(v)))],
+        )
+        .await
     }
 
     pub async fn session_fork_thread(
@@ -75,15 +94,15 @@ impl DaemonClient {
         parent_node_id: Option<&str>,
         title: Option<&str>,
     ) -> Result<Value, std::io::Error> {
-        let mut params = serde_json::Map::new();
-        if let Some(p) = parent_node_id {
-            params.insert("parent_node_id".to_string(), json!(p));
-        }
-        if let Some(t) = title {
-            params.insert("title".to_string(), json!(t));
-        }
-        self.json_rpc("session.fork_thread", Value::Object(params))
-            .await
+        self.rpc_opt(
+            "session.fork_thread",
+            &[],
+            &[
+                ("parent_node_id", parent_node_id.map(|v| json!(v))),
+                ("title", title.map(|v| json!(v))),
+            ],
+        )
+        .await
     }
 
     pub async fn session_list_threads(&mut self) -> Result<Value, std::io::Error> {
@@ -94,11 +113,12 @@ impl DaemonClient {
         &mut self,
         thread_id: Option<&str>,
     ) -> Result<Value, std::io::Error> {
-        let params = match thread_id {
-            Some(tid) => json!({"thread_id": tid}),
-            None => json!({}),
-        };
-        self.json_rpc("session.get_transcript", params).await
+        self.rpc_opt(
+            "session.get_transcript",
+            &[],
+            &[("thread_id", thread_id.map(|v| json!(v)))],
+        )
+        .await
     }
 
     pub async fn session_create_root_thread(
@@ -113,15 +133,15 @@ impl DaemonClient {
         title: Option<&str>,
         cwd: Option<&str>,
     ) -> Result<Value, std::io::Error> {
-        let mut params = serde_json::Map::new();
-        if let Some(t) = title {
-            params.insert("title".to_string(), json!(t));
-        }
-        if let Some(dir) = cwd {
-            params.insert("cwd".to_string(), json!(dir));
-        }
-        self.json_rpc("session.create_root_thread", Value::Object(params))
-            .await
+        self.rpc_opt(
+            "session.create_root_thread",
+            &[],
+            &[
+                ("title", title.map(|v| json!(v))),
+                ("cwd", cwd.map(|v| json!(v))),
+            ],
+        )
+        .await
     }
 
     pub async fn session_rename_thread(
@@ -147,16 +167,15 @@ impl DaemonClient {
         target_thread_id: Option<&str>,
         summary: Option<&str>,
     ) -> Result<Value, std::io::Error> {
-        let mut params = serde_json::Map::new();
-        params.insert("thread_id".to_string(), json!(thread_id));
-        if let Some(target) = target_thread_id {
-            params.insert("target_thread_id".to_string(), json!(target));
-        }
-        if let Some(sum) = summary {
-            params.insert("summary".to_string(), json!(sum));
-        }
-        self.json_rpc("session.merge_thread", Value::Object(params))
-            .await
+        self.rpc_opt(
+            "session.merge_thread",
+            &[("thread_id", json!(thread_id))],
+            &[
+                ("target_thread_id", target_thread_id.map(|v| json!(v))),
+                ("summary", summary.map(|v| json!(v))),
+            ],
+        )
+        .await
     }
 
     pub async fn permissions_resolve(
@@ -339,85 +358,24 @@ impl DaemonClient {
         &mut self,
         limit: Option<usize>,
     ) -> Result<Value, std::io::Error> {
-        let mut params = serde_json::Map::new();
-        if let Some(l) = limit {
-            params.insert("limit".to_string(), json!(l));
-        }
-        self.json_rpc("session.list_recent_prompts", Value::Object(params))
-            .await
+        self.rpc_opt(
+            "session.list_recent_prompts",
+            &[],
+            &[("limit", limit.map(|v| json!(v)))],
+        )
+        .await
     }
 
     pub async fn session_list_workspace_files(
         &mut self,
         root: Option<&str>,
     ) -> Result<Value, std::io::Error> {
-        let mut params = serde_json::Map::new();
-        if let Some(r) = root {
-            params.insert("root".to_string(), json!(r));
-        }
-        self.json_rpc("session.list_workspace_files", Value::Object(params))
-            .await
-    }
-
-    pub async fn session_list_agent_providers(&mut self) -> Result<Value, std::io::Error> {
-        self.json_rpc("session.list_agent_providers", json!({}))
-            .await
-    }
-
-    pub async fn session_switch_thread_provider(
-        &mut self,
-        thread_id: &str,
-        provider: &str,
-    ) -> Result<Value, std::io::Error> {
-        self.json_rpc(
-            "session.switch_thread_provider",
-            json!({"thread_id": thread_id, "provider": provider}),
+        self.rpc_opt(
+            "session.list_workspace_files",
+            &[],
+            &[("root", root.map(|v| json!(v)))],
         )
         .await
-    }
-
-    pub async fn session_create_agent_thread(
-        &mut self,
-        title: Option<&str>,
-        cwd: Option<&str>,
-        parent_thread_id: Option<&str>,
-        agent_provider: Option<&str>,
-    ) -> Result<Value, std::io::Error> {
-        let mut params = serde_json::Map::new();
-        if let Some(t) = title {
-            params.insert("title".to_string(), json!(t));
-        }
-        if let Some(c) = cwd {
-            params.insert("cwd".to_string(), json!(c));
-        }
-        if let Some(pid) = parent_thread_id {
-            params.insert("parent_thread_id".to_string(), json!(pid));
-        }
-        if let Some(p) = agent_provider {
-            params.insert("agent_provider".to_string(), json!(p));
-        }
-        self.json_rpc("session.create_root_thread", Value::Object(params))
-            .await
-    }
-
-    pub async fn session_fork_thread_with_provider(
-        &mut self,
-        source_thread_id: Option<&str>,
-        title: Option<&str>,
-        agent_provider: Option<&str>,
-    ) -> Result<Value, std::io::Error> {
-        let mut params = serde_json::Map::new();
-        if let Some(s) = source_thread_id {
-            params.insert("source_thread_id".to_string(), json!(s));
-        }
-        if let Some(t) = title {
-            params.insert("title".to_string(), json!(t));
-        }
-        if let Some(p) = agent_provider {
-            params.insert("agent_provider".to_string(), json!(p));
-        }
-        self.json_rpc("session.fork_thread", Value::Object(params))
-            .await
     }
 
     async fn send_command(&mut self, cmd: &str) -> Result<String, std::io::Error> {

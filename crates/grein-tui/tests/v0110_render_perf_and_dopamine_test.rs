@@ -54,8 +54,8 @@ fn seed_agent_app(md: &str) -> App {
             }],
         },
     );
-    app.active_transcript_md = md.to_string();
-    app.thread_transcripts
+    app.thread_store.active_transcript_md = md.to_string();
+    app.thread_store.thread_transcripts
         .insert("t-1".to_string(), md.to_string());
     app.set_focus(FocusedPane::Composer);
     app
@@ -69,7 +69,7 @@ fn transcript_render_cache_hits_while_typing_and_invalidates_on_mutations() {
     draw_frame_mut(&mut term, &mut app).unwrap();
     assert_eq!(app.render_cache.misses(), 1);
     assert_eq!(app.render_cache.hits(), 0);
-    let initial_lines = app.last_rendered_lines.len();
+    let initial_lines = app.interaction.last_rendered_lines.len();
     assert!(initial_lines > 0);
 
     // Repeated draws and typing in Composer hit the cache without re-rendering transcript.
@@ -81,9 +81,9 @@ fn transcript_render_cache_hits_while_typing_and_invalidates_on_mutations() {
     assert_eq!(app.render_cache.hits(), "typing in composer".len() as u64);
 
     // Direct mutation of active_transcript_md with SAME length still invalidates immediately.
-    let same_len_md = app.active_transcript_md.replacen("alpha", "omega", 1);
-    assert_eq!(same_len_md.len(), app.active_transcript_md.len());
-    app.active_transcript_md = same_len_md;
+    let same_len_md = app.thread_store.active_transcript_md.replacen("alpha", "omega", 1);
+    assert_eq!(same_len_md.len(), app.thread_store.active_transcript_md.len());
+    app.thread_store.active_transcript_md = same_len_md;
     draw_frame_mut(&mut term, &mut app).unwrap();
     assert_eq!(app.render_cache.misses(), 2);
     assert!(render_screen(&term).contains("omega beta"));
@@ -99,7 +99,7 @@ fn transcript_render_cache_hits_while_typing_and_invalidates_on_mutations() {
     let hits_before_theme = app.render_cache.hits();
 
     // Direct theme_palette mutation invalidates.
-    app.theme_palette = ThemePalette::from_preset(ThemePreset::Dracula);
+    app.ui_prefs.theme_palette = ThemePalette::from_preset(ThemePreset::Dracula);
     draw_frame_mut(&mut narrow_term, &mut app).unwrap();
     assert_eq!(app.render_cache.misses(), 4);
     assert_eq!(app.render_cache.hits(), hits_before_theme);
@@ -153,12 +153,12 @@ fn transcript_render_cache_invalidates_on_card_toggle_and_search_changes() {
     assert_eq!(app.render_cache.misses(), 2);
 
     // Transcript search highlights matches while reusing base wrapped cache.
-    app.transcript_search.editing = true;
-    app.transcript_search.query = "line".to_string();
+    app.interaction.transcript_search.editing = true;
+    app.interaction.transcript_search.query = "line".to_string();
     draw_frame_mut(&mut term, &mut app).unwrap();
     assert_eq!(app.render_cache.hits(), 2);
     assert_eq!(app.render_cache.misses(), 2);
-    assert_eq!(app.transcript_search.matches.len(), 3);
+    assert_eq!(app.interaction.transcript_search.matches.len(), 3);
 
     // Repeating frame with active search hits both base cache and highlight cache.
     draw_frame_mut(&mut term, &mut app).unwrap();
@@ -176,16 +176,16 @@ fn viewport_slicing_preserves_scroll_clamping_and_last_rendered_lines() {
     let mut term = Terminal::new(TestBackend::new(90, 18)).unwrap();
 
     draw_frame_mut(&mut term, &mut app).unwrap();
-    let total = app.last_rendered_lines.len();
+    let total = app.interaction.last_rendered_lines.len();
     assert!(total >= 80);
-    assert_eq!(total, app.last_rendered_meta.len());
+    assert_eq!(total, app.interaction.last_rendered_meta.len());
     assert!(render_screen(&term).contains("Row 079"));
     assert!(!render_screen(&term).contains("Row 000"));
 
     // Scroll to top and verify top lines render while last_rendered_lines keeps full transcript.
     app.transcript_viewport_mut("t-1").scroll_to_top();
     draw_frame_mut(&mut term, &mut app).unwrap();
-    assert_eq!(app.last_rendered_lines.len(), total);
+    assert_eq!(app.interaction.last_rendered_lines.len(), total);
     assert_eq!(app.render_cache.hits(), 1);
     assert!(render_screen(&term).contains("Row 000"));
     assert!(!render_screen(&term).contains("Row 079"));
@@ -253,14 +253,14 @@ fn hoisted_fence_lang_renders_rust_and_ansi_fences_identically() {
 #[test]
 fn dynamic_sidebar_width_matches_borrowed_worktree_calculation() {
     let mut app = App::new();
-    app.sidebar_layout.mode = SidebarMode::Dynamic;
-    app.threads.push(ThreadItem {
+    app.ui_prefs.sidebar_layout.mode = SidebarMode::Dynamic;
+    app.thread_store.threads.push(ThreadItem {
         id: "t-1".to_string(),
         title: "Main".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     });
-    app.worktrees = vec![WorktreeEntry {
+    app.worktree_panel.worktrees = vec![WorktreeEntry {
         repo_root: "/repos/demo".to_string(),
         repo_name: "demo".to_string(),
         path: "/repos/demo-wt/feat-super-long-branch-name".to_string(),
@@ -274,9 +274,9 @@ fn dynamic_sidebar_width_matches_borrowed_worktree_calculation() {
         deleted_lines: 0,
         attached_thread_ids: vec!["t-1".to_string()],
     }];
-    app.sidebar_view = SidebarView::Grein;
+    app.worktree_panel.sidebar_view = SidebarView::Grein;
     let w_grein = compute_sidebar_width(&app, 120);
-    app.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     let w_wt = compute_sidebar_width(&app, 120);
     assert_eq!(w_grein, w_wt);
     assert!(w_grein >= 24);
@@ -286,28 +286,28 @@ fn dynamic_sidebar_width_matches_borrowed_worktree_calculation() {
 fn toast_expiry_and_turn_completed_pulse_behave_cleanly() {
     let mut app = App::new();
     app.set_positive_toast("✓ Done in 1.5s");
-    assert_eq!(app.status_notice.as_deref(), Some("✓ Done in 1.5s"));
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("✓ Done in 1.5s"));
     assert!(app.toast.expires_at.is_some());
 
     // Not expired before deadline.
     assert!(!app.expire_toast_if_needed(Instant::now()));
-    assert_eq!(app.status_notice.as_deref(), Some("✓ Done in 1.5s"));
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("✓ Done in 1.5s"));
 
     // Overwritten notice is NOT cleared when the older toast expires.
     app.set_persistent_notice("Error: failed");
     app.toast.expires_at = Some(Instant::now() - Duration::from_secs(1));
     assert!(!app.expire_toast_if_needed(Instant::now()));
-    assert_eq!(app.status_notice.as_deref(), Some("Error: failed"));
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Error: failed"));
 
     // Active toast expires cleanly after TTL.
     app.set_toast_notice("Copied reply", DEFAULT_TOAST_TTL);
     assert!(app.expire_toast_if_needed(Instant::now() + Duration::from_secs(3)));
-    assert_eq!(app.status_notice, None);
+    assert_eq!(app.interaction.status_notice, None);
 
     // TurnCompleted sets completion pulse when >= 0.5s, and leaves None when < 0.5s.
     let mut app_turn = seed_agent_app("");
     app_turn
-        .thread_turn_started_ms
+        .thread_store.thread_turn_started_ms
         .insert("t-1".to_string(), now_epoch_ms().saturating_sub(1_250));
     apply_engine_event(
         &mut app_turn,
@@ -317,14 +317,14 @@ fn toast_expiry_and_turn_completed_pulse_behave_cleanly() {
         },
     );
     assert!(app_turn
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.starts_with("✓ Done in ")));
     assert!(app_turn.toast.expires_at.is_some());
 
     let mut fast_turn = seed_agent_app("");
     fast_turn
-        .thread_turn_started_ms
+        .thread_store.thread_turn_started_ms
         .insert("t-1".to_string(), now_epoch_ms());
     apply_engine_event(
         &mut fast_turn,
@@ -333,7 +333,7 @@ fn toast_expiry_and_turn_completed_pulse_behave_cleanly() {
             billed_tokens: None,
         },
     );
-    assert_eq!(fast_turn.status_notice, None);
+    assert_eq!(fast_turn.interaction.status_notice, None);
     assert_eq!(format_done_toast(65_000), "✓ Done in 1m 05s");
 }
 
@@ -342,13 +342,13 @@ fn has_active_animation_gates_idle_vs_busy_states() {
     let mut app = seed_agent_app("");
     assert!(!app.has_active_animation());
 
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("t-1".to_string(), "streaming".to_string());
     assert!(app.has_active_animation());
-    app.thread_statuses.insert("t-1".to_string(), "idle".to_string());
+    app.thread_store.thread_statuses.insert("t-1".to_string(), "idle".to_string());
     assert!(!app.has_active_animation());
 
-    app.thread_subagents.insert(
+    app.thread_store.thread_subagents.insert(
         "t-1".to_string(),
         vec![SubagentSnapshot {
             id: "sa-1".to_string(),
@@ -361,10 +361,10 @@ fn has_active_animation_gates_idle_vs_busy_states() {
         }],
     );
     assert!(app.has_active_animation());
-    app.thread_subagents.clear();
+    app.thread_store.thread_subagents.clear();
     assert!(!app.has_active_animation());
 
-    app.thread_plans.insert(
+    app.thread_store.thread_plans.insert(
         "t-1".to_string(),
         vec![PlanEntry {
             content: "Step 1".to_string(),
@@ -373,7 +373,7 @@ fn has_active_animation_gates_idle_vs_busy_states() {
         }],
     );
     assert!(app.has_active_animation());
-    app.thread_plans.insert(
+    app.thread_store.thread_plans.insert(
         "t-1".to_string(),
         vec![PlanEntry {
             content: "Step 1".to_string(),

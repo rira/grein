@@ -244,7 +244,7 @@ pub fn ensure_background_daemon_running(
         return Ok(());
     }
     let argv0 = std::env::args_os().next();
-    let exe = crate::bootstrap::reload::resolve_reload_executable(argv0.as_deref());
+    let exe = crate::bootstrap::exec_reload::resolve_reload_executable(argv0.as_deref());
     ensure_background_daemon_running_with_exe(&exe, socket_path, db_path, log_path)
 }
 

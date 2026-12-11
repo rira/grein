@@ -7,8 +7,8 @@ use std::time::Duration;
 use assert_cmd::prelude::*;
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    dispatch_json_rpc, EngineDependencies, EngineError, GreinEngine, InProcessEngine,
-    UnixSocketEngineClient,
+    dispatch_json_rpc, AgentTurnPort, EngineDependencies, EngineError, EngineEventPort, GreinEngine,
+    InProcessEngine, ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_core::port::dto::EngineStreamEvent;
 use grein_core::storage::sqlite::SqliteStorage;

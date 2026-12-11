@@ -324,13 +324,13 @@ fn assert_split_focus_wire(
 
     // Verify App dispatches this decoded Event through the write-key bindable action path
     let mut app = build_contract_app();
-    app.threads.push(grein_tui::ThreadItem {
+    app.thread_store.threads.push(grein_tui::ThreadItem {
         id: "t-term".to_string(),
         title: "Shell".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     });
-    app.thread_meta
+    app.thread_store.thread_meta
         .insert("t-term".to_string(), make_meta("t-term", None, ThreadKind::Terminal));
     app.switch_thread("t-term");
     app.set_focus(FocusedPane::Terminal);
@@ -514,16 +514,16 @@ fn layer4_iterm2_setup_keyboard_map_decodes_to_exact_tui_actions() {
     assert!(dbg_enter.contains("Enter") && dbg_enter.contains("SHIFT"), "{dbg_enter}");
     let mut app = build_contract_app();
     handle_event(&mut app, decoded_enter.event).unwrap();
-    assert_eq!(app.input_buffer, "\n");
+    assert_eq!(app.composer.input_buffer, "\n");
 
     // Option Key Sends = 2 (Esc+) gives immediate Alt+o -> QuickSwitch & Alt+p -> CommandPalette
     let mut app_sw = build_contract_app();
     handle_event(&mut app_sw, decode_single_wire(b"\x1bo").event).unwrap();
-    assert!(app_sw.quick_switcher.is_some());
+    assert!(app_sw.quick_switcher().is_some());
 
     let mut app_pal = build_contract_app();
     handle_event(&mut app_pal, decode_single_wire(b"\x1bp").event).unwrap();
-    assert!(app_pal.palette_active);
+    assert!(app_pal.is_palette_active());
 }
 
 #[test]
@@ -558,7 +558,7 @@ fn layer4_tmux_setup_extended_keys_contract_decodes_to_exact_tui_actions() {
     ] {
         let mut app = build_contract_app();
         handle_event(&mut app, decode_single_wire(seq).event).unwrap();
-        assert!(app.quick_switcher.is_some(), "tmux wire {seq:?} must open QuickSwitcher");
+        assert!(app.quick_switcher().is_some(), "tmux wire {seq:?} must open QuickSwitcher");
     }
 
     // CommandPalette wire forms
@@ -569,14 +569,14 @@ fn layer4_tmux_setup_extended_keys_contract_decodes_to_exact_tui_actions() {
     ] {
         let mut app = build_contract_app();
         handle_event(&mut app, decode_single_wire(seq).event).unwrap();
-        assert!(app.palette_active, "tmux wire {seq:?} must open CommandPalette");
+        assert!(app.is_palette_active(), "tmux wire {seq:?} must open CommandPalette");
     }
 
     // Shift+Enter wire forms (CSI-u & modifyOtherKeys)
     for seq in [b"\x1b[13;2u".as_slice(), b"\x1b[27;2;13~".as_slice()] {
         let mut app = build_contract_app();
         handle_event(&mut app, decode_single_wire(seq).event).unwrap();
-        assert_eq!(app.input_buffer, "\n", "tmux wire {seq:?} must insert newline");
+        assert_eq!(app.composer.input_buffer, "\n", "tmux wire {seq:?} must insert newline");
     }
 
     // xterm-keys Shift+Arrows & Ctrl+Shift+Arrows

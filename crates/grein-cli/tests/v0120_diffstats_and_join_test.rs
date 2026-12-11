@@ -6,7 +6,10 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use grein_cli::engine::{AcpBackendConfig, InProcessEngine};
+use grein_cli::engine::{
+    AcpBackendConfig, AgentTurnPort, InProcessEngine, ShellUseCasePort, ThreadUseCasePort,
+    WorktreeUseCasePort,
+};
 use grein_core::blackboard::DecisionLandmark;
 use grein_core::port::dto::EngineStreamEvent;
 use grein_workspace::git_status::inspect_git_status;

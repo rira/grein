@@ -3,11 +3,12 @@ use std::path::{Path, PathBuf};
 use grein_tui::terminal::{TerminalEnv, TerminalKind};
 
 use crate::terminal::port::{
-    ChangeAction, ConfigFsPort, InstallStatus, PlannedChange, RevertReceipt, SetupPlan,
-    SetupReceipt, TerminalSetupError, TerminalSetupProvider, TerminalStatusEntry,
+    ConfigFsPort, RevertReceipt, SetupPlan, SetupReceipt, TerminalSetupError,
+    TerminalSetupProvider, TerminalStatusEntry,
 };
 use crate::terminal::providers::{
-    ensure_backup_if_needed, revert_main_file_and_snippet, xdg_config_dir,
+    apply_two_file_setup, detect_two_file_status, plan_two_file_setup, revert_two_file_setup,
+    xdg_config_dir, MainConfigHook, MainPlanChange, MainUpdateResult, TwoFileIncludeSpec,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -210,6 +211,76 @@ fn remove_import_from_alacritty_toml(
     TomlEditImportEditor.remove_import(content, &targets)
 }
 
+struct AlacrittyImportHook {
+    main_path: PathBuf,
+    snippet_path: PathBuf,
+    home_dir: Option<PathBuf>,
+}
+
+impl MainConfigHook for AlacrittyImportHook {
+    fn is_configured(&self, content: &str) -> bool {
+        has_import_entry(content, self.home_dir.as_deref(), &self.snippet_path)
+    }
+
+    fn plan_change(&self, existing: Option<&str>) -> Result<MainPlanChange, TerminalSetupError> {
+        let updated = add_import_to_alacritty_toml(
+            existing,
+            &self.main_path,
+            self.home_dir.as_deref(),
+            &self.snippet_path,
+        )?;
+        Ok(MainPlanChange {
+            summary: "Add grein.toml import under [general] in alacritty.toml".to_string(),
+            snippet: updated,
+            warning: None,
+        })
+    }
+
+    fn apply_update(&self, existing: Option<&str>) -> Result<MainUpdateResult, TerminalSetupError> {
+        let updated = add_import_to_alacritty_toml(
+            existing,
+            &self.main_path,
+            self.home_dir.as_deref(),
+            &self.snippet_path,
+        )?;
+        Ok(MainUpdateResult {
+            content: updated,
+            warning: None,
+        })
+    }
+
+    fn strip(&self, content: &str) -> String {
+        remove_import_from_alacritty_toml(content, self.home_dir.as_deref(), &self.snippet_path)
+    }
+}
+
+fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetupError> {
+    let (main_config_path, snippet_path) = resolve_paths(fs)?;
+    let home_dir = fs.home_dir();
+    let hook = AlacrittyImportHook {
+        main_path: main_config_path.clone(),
+        snippet_path: snippet_path.clone(),
+        home_dir,
+    };
+    Ok(TwoFileIncludeSpec {
+        kind: TerminalKind::Alacritty,
+        display_name: "Alacritty",
+        main_config_path,
+        snippet_path,
+        snippet_content: ALACRITTY_SNIPPET.to_string(),
+        snippet_plan_summary: "Write Alacritty TOML snippet with option_as_alt = \"Both\""
+            .to_string(),
+        plan_manual_steps: vec![
+            "Alacritty reloads configuration automatically when live_config_reload is enabled."
+                .to_string(),
+        ],
+        apply_manual_steps: vec![
+            "Restart or reload Alacritty if live_config_reload is disabled.".to_string(),
+        ],
+        main_hook: Box::new(hook),
+    })
+}
+
 impl TerminalSetupProvider for AlacrittySetupProvider {
     fn kind(&self) -> TerminalKind {
         TerminalKind::Alacritty
@@ -219,146 +290,49 @@ impl TerminalSetupProvider for AlacrittySetupProvider {
         "Alacritty"
     }
 
+    fn matches_active(&self, env: &TerminalEnv) -> Option<u8> {
+        if env
+            .term_program
+            .as_deref()
+            .is_some_and(|tp| tp.eq_ignore_ascii_case("Alacritty"))
+        {
+            Some(67)
+        } else if env
+            .term
+            .as_deref()
+            .is_some_and(|t| t.to_ascii_lowercase().contains("alacritty"))
+        {
+            Some(50)
+        } else {
+            None
+        }
+    }
+
     fn detect_status(
         &self,
         env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<TerminalStatusEntry, TerminalSetupError> {
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        let home = fs.home_dir();
-        let snippet_ok = fs
-            .read_to_string(&snippet_path)?
-            .is_some_and(|c| c == ALACRITTY_SNIPPET);
-        let main_ok = fs
-            .read_to_string(&main_path)?
-            .is_some_and(|c| has_import_entry(&c, home.as_deref(), &snippet_path));
-
-        let install_status = if snippet_ok && main_ok {
-            InstallStatus::Configured
-        } else if snippet_ok || main_ok || fs.exists(&snippet_path) {
-            InstallStatus::Partial
-        } else {
-            InstallStatus::NotConfigured
-        };
-
-        let active_detected = env
-            .term_program
-            .as_deref()
-            .is_some_and(|tp| tp.eq_ignore_ascii_case("Alacritty"))
-            || env
-                .term
-                .as_deref()
-                .is_some_and(|t| t.to_ascii_lowercase().contains("alacritty"));
-
-        Ok(TerminalStatusEntry {
-            kind: self.kind(),
-            display_name: self.display_name().to_string(),
-            active_detected,
-            install_status,
-            config_paths: vec![main_path, snippet_path],
-            notes: Vec::new(),
-        })
+        let spec = build_spec(fs)?;
+        detect_two_file_status(&spec, self.matches_active(env).is_some(), fs)
     }
 
     fn plan_setup(
         &self,
-        env: &TerminalEnv,
+        _env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<SetupPlan, TerminalSetupError> {
-        let status = self.detect_status(env, fs)?;
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        let mut changes = Vec::new();
-
-        let existing_snippet = fs.read_to_string(&snippet_path)?;
-        if existing_snippet.as_deref() != Some(ALACRITTY_SNIPPET) {
-            changes.push(PlannedChange {
-                path: snippet_path.clone(),
-                action: if existing_snippet.is_some() {
-                    ChangeAction::Update
-                } else {
-                    ChangeAction::Create
-                },
-                summary: "Write Alacritty TOML snippet with option_as_alt = \"Both\"".to_string(),
-                snippet: ALACRITTY_SNIPPET.to_string(),
-            });
-        }
-
-        let existing_main = fs.read_to_string(&main_path)?;
-        let home = fs.home_dir();
-        if !existing_main
-            .as_deref()
-            .is_some_and(|c| has_import_entry(c, home.as_deref(), &snippet_path))
-        {
-            let updated = add_import_to_alacritty_toml(
-                existing_main.as_deref(),
-                &main_path,
-                home.as_deref(),
-                &snippet_path,
-            )?;
-            changes.push(PlannedChange {
-                path: main_path,
-                action: if existing_main.is_some() {
-                    ChangeAction::Update
-                } else {
-                    ChangeAction::Create
-                },
-                summary: "Add grein.toml import under [general] in alacritty.toml".to_string(),
-                snippet: updated,
-            });
-        }
-
-        Ok(SetupPlan {
-            terminal: self.kind(),
-            dry_run: true,
-            status_before: status.install_status,
-            changes,
-            warnings: Vec::new(),
-            manual_steps: vec!["Alacritty reloads configuration automatically when live_config_reload is enabled.".to_string()],
-        })
+        let spec = build_spec(fs)?;
+        plan_two_file_setup(&spec, fs)
     }
 
     fn apply_setup(
         &self,
-        env: &TerminalEnv,
+        _env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<SetupReceipt, TerminalSetupError> {
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        let mut changed_paths = Vec::new();
-        let mut backup_paths = Vec::new();
-
-        let existing_snippet = fs.read_to_string(&snippet_path)?;
-        if existing_snippet.as_deref() != Some(ALACRITTY_SNIPPET) {
-            ensure_backup_if_needed(fs, &snippet_path, &mut backup_paths)?;
-            fs.write_atomic(&snippet_path, ALACRITTY_SNIPPET)?;
-            changed_paths.push(snippet_path.clone());
-        }
-
-        let existing_main = fs.read_to_string(&main_path)?;
-        let home = fs.home_dir();
-        if !existing_main
-            .as_deref()
-            .is_some_and(|c| has_import_entry(c, home.as_deref(), &snippet_path))
-        {
-            ensure_backup_if_needed(fs, &main_path, &mut backup_paths)?;
-            let updated = add_import_to_alacritty_toml(
-                existing_main.as_deref(),
-                &main_path,
-                home.as_deref(),
-                &snippet_path,
-            )?;
-            fs.write_atomic(&main_path, &updated)?;
-            changed_paths.push(main_path);
-        }
-
-        Ok(SetupReceipt {
-            terminal: self.kind(),
-            applied: !changed_paths.is_empty(),
-            status_after: self.detect_status(env, fs)?.install_status,
-            changed_paths,
-            backup_paths,
-            warnings: Vec::new(),
-            manual_steps: vec!["Restart or reload Alacritty if live_config_reload is disabled.".to_string()],
-        })
+        let spec = build_spec(fs)?;
+        apply_two_file_setup(&spec, fs)
     }
 
     fn revert_setup(
@@ -366,15 +340,8 @@ impl TerminalSetupProvider for AlacrittySetupProvider {
         _env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<RevertReceipt, TerminalSetupError> {
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        let home = fs.home_dir();
-        revert_main_file_and_snippet(
-            self.kind(),
-            &main_path,
-            &snippet_path,
-            fs,
-            |content| remove_import_from_alacritty_toml(content, home.as_deref(), &snippet_path),
-        )
+        let spec = build_spec(fs)?;
+        revert_two_file_setup(&spec, fs)
     }
 }
 

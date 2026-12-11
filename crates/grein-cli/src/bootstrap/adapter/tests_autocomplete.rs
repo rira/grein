@@ -241,6 +241,9 @@ async fn test_engine_client_port_graceful_fallback_on_32601_and_unsupported() {
             unreachable!()
         }
     }
+    impl crate::engine::ProfileUseCasePort for StaleMockEngine {}
+    impl crate::engine::ServerInfoPort for StaleMockEngine {}
+    impl crate::engine::AgentSessionPort for StaleMockEngine {}
     impl TerminalPtyUseCasePort for StaleMockEngine {}
     impl WorktreeUseCasePort for StaleMockEngine {}
 

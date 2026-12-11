@@ -1,0 +1,202 @@
+use std::io::{self, IsTerminal};
+use std::sync::Arc;
+
+use grein_core::port::outbound::PreferenceRepository;
+
+use super::exec_reload::{
+    exit_disposition_for, handle_attach_exit_reason_with, in_process_exit_disposition,
+    ExitDisposition,
+};
+use super::registry::FrozenPluginRegistry;
+use super::session_runner::{
+    resolve_daemon_paths, run_attached_tui_session, run_daemon_session_with_prefs,
+    run_in_process_tui,
+};
+use super::{build_doctor_deps, build_headless_deps, build_settings_deps_with_prefs, BootstrapConfig};
+use crate::args::{
+    AttachArgs, Command, DaemonArgs, DaemonCommand, DaemonStatusArgs, KeysArgs, ProfileCommand,
+    SettingsCommand, TerminalCommand, ThemeCommand,
+};
+use crate::daemon::default_daemon_log_path;
+use crate::doctor::handle_doctor_with;
+use crate::engine::UnixSocketEngineClient;
+use crate::headless::{handle_agents_with, handle_status_with, handle_threads_with};
+use crate::profiles_cmd::handle_profile;
+use crate::settings_cmd::{handle_settings_with, handle_theme_with};
+use crate::terminal::cmd::handle_terminal_command;
+
+pub(super) async fn dispatch_cli(
+    command: Option<Command>,
+    config: &BootstrapConfig,
+    registry: &FrozenPluginRegistry,
+    prefs: Arc<dyn PreferenceRepository>,
+) -> Result<ExitDisposition, Box<dyn std::error::Error + Send + Sync>> {
+    let sandbox = config.sandbox;
+    let sandbox_prefs = sandbox.then(|| Arc::clone(&prefs));
+    match command {
+        None => {
+            if !config.sandbox && std::io::stdout().is_terminal() {
+                let log_path = default_daemon_log_path();
+                crate::daemon_spawn::ensure_background_daemon_running(
+                    &config.default_socket_path,
+                    &config.default_db_path,
+                    &log_path,
+                )?;
+                let reason =
+                    run_attached_tui_session(&config.default_socket_path, config, prefs).await?;
+                return Ok(exit_disposition_for(reason, &config.default_socket_path));
+            }
+            let reason = run_in_process_tui(config, registry, prefs).await?;
+            return Ok(in_process_exit_disposition(reason));
+        }
+        Some(Command::Daemon(DaemonArgs {
+            socket,
+            db,
+            command,
+        })) => {
+            if sandbox {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--sandbox cannot run or manage a persistent daemon",
+                )
+                .into());
+            }
+            match command {
+                None | Some(DaemonCommand::Start) => {
+                    run_daemon_session_with_prefs(
+                        socket,
+                        db,
+                        config,
+                        registry,
+                        prefs,
+                        crate::daemon::daemon_shutdown_signal(),
+                    )
+                    .await?;
+                }
+                Some(DaemonCommand::Stop) => {
+                    let (socket_path, _) = resolve_daemon_paths(socket, db, config);
+                    crate::daemon_ctl::stop_daemon(&socket_path).await?;
+                }
+                Some(DaemonCommand::Restart) => {
+                    let (socket_path, _) =
+                        resolve_daemon_paths(socket.clone(), db.clone(), config);
+                    crate::daemon_ctl::stop_daemon(&socket_path).await?;
+                    run_daemon_session_with_prefs(
+                        socket,
+                        db,
+                        config,
+                        registry,
+                        prefs,
+                        crate::daemon::daemon_shutdown_signal(),
+                    )
+                    .await?;
+                }
+                Some(DaemonCommand::Status(DaemonStatusArgs { json })) => {
+                    let (socket_path, _) = resolve_daemon_paths(socket, db, config);
+                    crate::daemon_ctl::handle_daemon_status(&socket_path, json)?;
+                }
+            }
+        }
+        Some(Command::Attach(AttachArgs { socket })) => {
+            if sandbox {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--sandbox cannot attach to a persistent daemon socket",
+                )
+                .into());
+            }
+            let explicit_socket = socket.is_some();
+            let socket_path = socket.unwrap_or_else(|| config.default_socket_path.clone());
+            if std::io::stdout().is_terminal() {
+                let reason = run_attached_tui_session(&socket_path, config, prefs).await?;
+                return handle_attach_exit_reason_with(
+                    reason,
+                    &socket_path,
+                    explicit_socket,
+                    config,
+                    crate::daemon_spawn::ensure_background_daemon_running,
+                )
+                .await;
+            }
+            let _transport = UnixSocketEngineClient::connect(&socket_path).await?;
+        }
+        Some(Command::Threads(args)) => {
+            let mut effective_args = args;
+            if sandbox {
+                effective_args.db = None;
+            }
+            let deps = build_headless_deps(config, registry);
+            handle_threads_with(&effective_args, &deps).await?;
+        }
+        Some(Command::Status(args)) => {
+            let mut effective_args = args;
+            if sandbox {
+                effective_args.db = None;
+                effective_args.socket = None;
+            }
+            let deps = build_headless_deps(config, registry);
+            handle_status_with(&effective_args, &deps).await?;
+        }
+        Some(Command::Agents(args)) => {
+            let deps = build_headless_deps(config, registry);
+            handle_agents_with(&args, &deps).await?;
+        }
+        Some(Command::Doctor(args)) => {
+            let deps = build_doctor_deps(config, registry);
+            handle_doctor_with(&args, &deps)?;
+        }
+        Some(Command::Keys(KeysArgs { no_enhance, raw })) => {
+            grein_tui::run_key_inspector(grein_tui::KeyInspectorOptions {
+                enhance_keyboard: !no_enhance,
+                raw_bytes: raw,
+            })?;
+        }
+        Some(Command::Terminal(args)) => {
+            if sandbox
+                && matches!(
+                    &args.command,
+                    TerminalCommand::Setup(setup) if setup.apply || setup.revert
+                )
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--sandbox cannot modify host terminal config via `terminal setup --apply` or `--revert`",
+                )
+                .into());
+            }
+            handle_terminal_command(&args)?;
+        }
+        Some(Command::Settings(args)) => {
+            let read_only = matches!(args.command, SettingsCommand::Export(_));
+            let deps = build_settings_deps_with_prefs(config, read_only, sandbox_prefs)?;
+            handle_settings_with(&args, &deps)?;
+        }
+        Some(Command::Theme(args)) => {
+            let read_only = matches!(args.command, ThemeCommand::Export(_));
+            let deps = build_settings_deps_with_prefs(config, read_only, sandbox_prefs)?;
+            handle_theme_with(&args, &deps)?;
+        }
+        Some(Command::Profile(args)) => {
+            let read_only = matches!(
+                args.command,
+                ProfileCommand::List { .. }
+                    | ProfileCommand::Show { .. }
+                    | ProfileCommand::Export { .. }
+                    | ProfileCommand::Default { name: None }
+            );
+            let deps = build_settings_deps_with_prefs(config, read_only, sandbox_prefs)?;
+            let repo = if read_only {
+                deps.read_repo.as_ref()
+            } else {
+                deps.write_repo.as_deref().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "preferences database path is unavailable; set GREIN_CONFIG_DB, XDG_CONFIG_HOME, or HOME",
+                    )
+                })?
+            };
+            handle_profile(&args, repo).map_err(io::Error::other)?;
+        }
+    }
+    Ok(ExitDisposition::Exit)
+}

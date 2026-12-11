@@ -10,7 +10,10 @@ use crate::daemon::{
     resolve_db_path, resolve_socket_path, resolve_state_dir, resolve_workspace_anchor,
     run_daemon_with_engine, run_daemon_with_engine_until,
 };
-use crate::engine::UnixSocketEngineClient;
+use crate::engine::{
+    AgentSessionPort, AgentTurnPort, EngineEventPort, ProfileUseCasePort, ServerInfoPort,
+    ThreadUseCasePort, UnixSocketEngineClient,
+};
 use serde_json::Value;
 
 async fn wait_for_socket_ready(socket_path: &Path) {
@@ -367,6 +370,9 @@ async fn test_daemon_subscribe_events_errors_before_sending_ack() {
     impl ShellUseCasePort for SubMockEngine {
         async fn run_shell_command(&self, _: &str, _: &str) -> Result<ShellCommandResult, EngineError> { unreachable!() }
     }
+    impl ProfileUseCasePort for SubMockEngine {}
+    impl ServerInfoPort for SubMockEngine {}
+    impl AgentSessionPort for SubMockEngine {}
     impl TerminalPtyUseCasePort for SubMockEngine {}
     impl WorktreeUseCasePort for SubMockEngine {}
     impl AutocompleteContextPort for SubMockEngine {}

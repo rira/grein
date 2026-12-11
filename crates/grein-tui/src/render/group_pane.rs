@@ -1,11 +1,11 @@
-use crate::app::{is_generic_agent_placeholder, shorten_terminal_cwd, AppState};
+use crate::app::{is_generic_agent_placeholder, shorten_terminal_cwd_with_home, AppState};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::layout::themed_border_style;
+use super::layout::{rounded_block_styled, themed_border_style};
 
 pub(super) fn push_diff_stat_spans(
     spans: &mut Vec<Span<'static>>,
@@ -47,19 +47,22 @@ pub(super) fn push_diff_stat_spans(
 
 pub(super) fn format_agent_pane_title_with_pin(
     state: &AppState,
+    theme: &crate::theme::ThemePalette,
     display_thread_id: &str,
     is_preview: bool,
     is_pinned: bool,
+    home_dir: Option<&str>,
+    initial_cwd: Option<&str>,
 ) -> Line<'static> {
-    let vis = &state.chrome_visibility;
+    let vis = &state.ui_prefs.chrome_visibility;
     let raw_title = state
-        .threads
+        .thread_store.threads
         .iter()
         .find(|t| t.id == display_thread_id)
         .map(|t| t.title.as_str())
         .unwrap_or("Agent");
-    let parts = state.display_parts_for_elided(display_thread_id, raw_title, false);
-    let meta = state.thread_meta.get(display_thread_id);
+    let parts = state.display_parts_for_with_home(display_thread_id, raw_title, home_dir, false);
+    let meta = state.thread_store.thread_meta.get(display_thread_id);
 
     let mut label = if vis.header_show_project {
         let remote = meta
@@ -68,13 +71,11 @@ pub(super) fn format_agent_pane_title_with_pin(
             .filter(|s| !s.is_empty())
             .map(str::to_string);
         let resolved_cwd = crate::app::effective_thread_workspace_path(meta)
-            .map(shorten_terminal_cwd)
+            .map(|p| shorten_terminal_cwd_with_home(p, home_dir))
             .or_else(|| {
                 let is_root = meta.is_none_or(|m| m.parent_thread_id.is_none());
                 if !is_preview && is_root {
-                    std::env::current_dir()
-                        .ok()
-                        .map(|p| shorten_terminal_cwd(&p.to_string_lossy()))
+                    initial_cwd.map(|p| shorten_terminal_cwd_with_home(p, home_dir))
                 } else {
                     None
                 }
@@ -114,7 +115,7 @@ pub(super) fn format_agent_pane_title_with_pin(
     }
 
     if vis.header_show_model_mode {
-        if let Some((model_opt, mode_opt, _)) = state.thread_agent_meta.get(display_thread_id) {
+        if let Some((model_opt, mode_opt, _)) = state.thread_store.thread_agent_meta.get(display_thread_id) {
             let mode = mode_opt
                 .as_deref()
                 .map(str::trim)
@@ -147,7 +148,7 @@ pub(super) fn format_agent_pane_title_with_pin(
             m.git_deleted,
             None,
             false,
-            &state.theme_palette,
+            theme,
         );
     }
     spans.push(Span::raw(" "));
@@ -156,16 +157,16 @@ pub(super) fn format_agent_pane_title_with_pin(
 
 pub(super) fn format_grein_sidebar_footer(state: &AppState) -> String {
     let groups = state
-        .threads
+        .thread_store.threads
         .iter()
         .filter(|t| state.is_group_thread(&t.id))
         .count();
     let shells = state
-        .threads
+        .thread_store.threads
         .iter()
         .filter(|t| state.is_terminal_thread(&t.id))
         .count();
-    let agents = state.threads.len().saturating_sub(shells + groups);
+    let agents = state.thread_store.threads.len().saturating_sub(shells + groups);
     let agent_word = if agents == 1 { "agent" } else { "agents" };
     let shell_word = if shells == 1 { "shell" } else { "shells" };
     if groups > 0 {
@@ -176,42 +177,53 @@ pub(super) fn format_grein_sidebar_footer(state: &AppState) -> String {
     }
 }
 
+pub(super) struct GroupPaneOptions<'a> {
+    pub group_id: &'a str,
+    pub is_preview: bool,
+    pub focused: bool,
+    pub borders: Borders,
+    pub home_dir: Option<&'a str>,
+}
+
 pub(super) fn render_group_pane(
     f: &mut Frame,
     area: Rect,
     state: &AppState,
-    group_id: &str,
-    is_preview: bool,
-    focused: bool,
+    theme: &crate::theme::ThemePalette,
+    mut opts: GroupPaneOptions<'_>,
 ) -> Option<Rect> {
-    let borders = if state.sidebar_hidden {
+    opts.borders = if state.ui_prefs.sidebar_hidden {
         Borders::TOP | Borders::BOTTOM
     } else {
         Borders::ALL
     };
-    render_group_pane_with_borders(f, area, state, group_id, is_preview, focused, borders)
+    render_group_pane_with_borders(f, area, state, theme, opts)
 }
 
 pub(super) fn render_group_pane_with_borders(
     f: &mut Frame,
     area: Rect,
     state: &AppState,
-    group_id: &str,
-    is_preview: bool,
-    focused: bool,
-    borders: Borders,
+    theme: &crate::theme::ThemePalette,
+    opts: GroupPaneOptions<'_>,
 ) -> Option<Rect> {
+    let GroupPaneOptions {
+        group_id,
+        is_preview,
+        focused,
+        borders,
+        home_dir,
+    } = opts;
     if area.width == 0 || area.height == 0 {
         return None;
     }
-    let theme = &state.theme_palette;
     let raw_title = state
-        .threads
+        .thread_store.threads
         .iter()
         .find(|t| t.id == group_id)
         .map(|t| t.title.as_str())
         .unwrap_or("Group");
-    let group_label = state.display_title_for(group_id, raw_title);
+    let group_label = state.display_title_for_with_home(group_id, raw_title, home_dir);
     let title = if is_preview {
         format!(" Group Overview: {group_label} (Preview) ")
     } else {
@@ -219,11 +231,11 @@ pub(super) fn render_group_pane_with_borders(
     };
 
     let children: Vec<&crate::app::ThreadItem> = state
-        .threads
+        .thread_store.threads
         .iter()
         .filter(|t| {
             state
-                .thread_meta
+                .thread_store.thread_meta
                 .get(&t.id)
                 .and_then(|m| m.parent_thread_id.as_deref())
                 == Some(group_id)
@@ -272,7 +284,7 @@ pub(super) fn render_group_pane_with_borders(
         let (badge, tone, prompt_on_enter) = state.profile_display_meta(group_id, &prof_name);
         let badge_color = super::profile_modal::badge_tone_color(tone.as_deref(), theme);
         let prof_summary = state
-            .profiles
+            .ui_prefs.profiles
             .iter()
             .find(|p| p.name.eq_ignore_ascii_case(&prof_name));
         let mut prof_spans = vec![Span::styled(" Profile: ", Style::default().fg(theme.muted))];
@@ -317,9 +329,9 @@ pub(super) fn render_group_pane_with_borders(
         )));
     } else {
         for child in children {
-            let child_label = state.display_title_for(&child.id, &child.title);
+            let child_label = state.display_title_for_with_home(&child.id, &child.title, home_dir);
             if state.is_group_thread(&child.id) {
-                let arrow = if state.collapsed_threads.contains(&child.id) {
+                let arrow = if state.thread_store.collapsed_threads.contains(&child.id) {
                     "▸"
                 } else {
                     "▾"
@@ -346,7 +358,7 @@ pub(super) fn render_group_pane_with_borders(
                 ]));
             } else {
                 let raw_status = state
-                    .thread_statuses
+                    .thread_store.thread_statuses
                     .get(&child.id)
                     .map(String::as_str)
                     .unwrap_or("idle");
@@ -361,7 +373,7 @@ pub(super) fn render_group_pane_with_borders(
                     Span::styled(format!("  {raw_status}"), Style::default().fg(color)),
                 ];
                 if let Some(provider) = state
-                    .thread_meta
+                    .thread_store.thread_meta
                     .get(&child.id)
                     .and_then(|m| m.agent_provider.as_deref())
                     .map(str::trim)
@@ -391,14 +403,7 @@ pub(super) fn render_group_pane_with_borders(
         Style::default().fg(theme.muted),
     )));
 
-    let mut block = Block::default()
-        .title(title)
-        .borders(borders)
-        .border_type(BorderType::Rounded)
-        .border_style(themed_border_style(theme, focused));
-    if theme.panel_bg != Color::Reset {
-        block = block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
-    }
+    let block = rounded_block_styled(theme, borders, themed_border_style(theme, focused)).title(title);
     let inner = block.inner(area);
     let widget = Paragraph::new(lines)
         .block(block)

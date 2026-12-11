@@ -183,7 +183,7 @@ fn setup_multi_repo_app() -> App {
             ],
         },
     );
-    app.worktrees = sample_worktrees();
+    app.worktree_panel.worktrees = sample_worktrees();
     app.pending_actions.clear();
     app
 }
@@ -191,20 +191,20 @@ fn setup_multi_repo_app() -> App {
 #[test]
 fn test_manage_ctrl_t_toggles_views_unhides_zoom_and_leaves_ctrl_t_passthrough_in_terminal() {
     let mut app = setup_multi_repo_app();
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Ctrl+T in WRITE and MANAGE does not switch sidebar views; Tab in MANAGE toggles views
     assert!(!app.handle_key_event(ctrl('t')));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert!(app.handle_key_event(ctrl('g')));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 
     // Tab from MANAGE -> Worktrees view, focuses Tree, queues ListWorktrees
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert!(matches!(
         app.pending_actions.pop_front(),
         Some(AppAction::ListWorktrees)
@@ -212,7 +212,7 @@ fn test_manage_ctrl_t_toggles_views_unhides_zoom_and_leaves_ctrl_t_passthrough_i
 
     // Tab again -> returns to Grein view and focuses Tree
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 
     // Enter live Terminal thread: Alt+Z passes through as \x1bz to PTY; Ctrl+G z zooms out without forwarding to PTY
@@ -224,7 +224,7 @@ fn test_manage_ctrl_t_toggles_views_unhides_zoom_and_leaves_ctrl_t_passthrough_i
 
     app.pending_actions.clear();
     assert!(app.handle_key_event(alt('z')));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::PtyWrite {
@@ -236,7 +236,7 @@ fn test_manage_ctrl_t_toggles_views_unhides_zoom_and_leaves_ctrl_t_passthrough_i
     app.pending_actions.clear();
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
     assert!(
         app.pending_actions
@@ -266,7 +266,7 @@ fn test_manage_ctrl_t_toggles_views_unhides_zoom_and_leaves_ctrl_t_passthrough_i
     // Ctrl+G enters MANAGE (unhiding sidebar and resizing PTY), then Tab switches to Worktrees
     app.pending_actions.clear();
     assert!(app.handle_key_event(ctrl('g')));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app
         .pending_actions
@@ -275,7 +275,7 @@ fn test_manage_ctrl_t_toggles_views_unhides_zoom_and_leaves_ctrl_t_passthrough_i
 
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app
         .pending_actions
@@ -293,34 +293,34 @@ fn test_ctrl_g_z_toggles_zoom_globally_without_interfering_with_ctrl_t() {
         FocusedPane::Transcript,
     ] {
         app.set_focus(pane);
-        assert!(!app.sidebar_hidden);
+        assert!(!app.ui_prefs.sidebar_hidden);
         if pane != FocusedPane::Tree {
             assert!(app.handle_key_event(ctrl('g')));
         }
         assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-        assert!(app.sidebar_hidden, "z in MANAGE must hide sidebar from {pane:?}");
+        assert!(app.ui_prefs.sidebar_hidden, "z in MANAGE must hide sidebar from {pane:?}");
         assert!(app.handle_key_event(ctrl('g')));
         assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-        assert!(!app.sidebar_hidden, "Ctrl+G z must restore sidebar from {pane:?}");
+        assert!(!app.ui_prefs.sidebar_hidden, "Ctrl+G z must restore sidebar from {pane:?}");
     }
 
     // Preserve Worktrees view when /:zoom hides & restores sidebar
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     app.submit_composer_prompt("/:zoom");
-    assert!(app.sidebar_hidden);
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert!(app.ui_prefs.sidebar_hidden);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     app.submit_composer_prompt("/:zoom");
-    assert!(!app.sidebar_hidden);
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert!(!app.ui_prefs.sidebar_hidden);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
 
     // 'z' in Worktrees sidebar and '/zoom' also toggle zoom
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_key_event(key(KeyCode::Char('z'))));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     app.submit_composer_prompt("/:zoom");
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
 }
 
 #[test]
@@ -394,16 +394,16 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     assert!(dirty_themed, "Dirty badge *3 must use theme.dirty");
 
     // Navigation & folding: 0=repo-a header, 1=main, 2=feat/auth, 3=detached@deadbeef, 4=repo-b header, 5=develop
-    assert_eq!(app.worktree_selected_idx, 0);
+    assert_eq!(app.worktree_panel.worktree_selected_idx, 0);
     app.handle_key_event(key(KeyCode::Char('j')));
     app.handle_key_event(key(KeyCode::Char('j')));
-    assert_eq!(app.worktree_selected_idx, 2); // feat/auth
+    assert_eq!(app.worktree_panel.worktree_selected_idx, 2); // feat/auth
 
     // 'h' on worktree entry moves up to its repo header; 'h' on repo header collapses it
     app.handle_key_event(key(KeyCode::Char('h')));
-    assert_eq!(app.worktree_selected_idx, 0);
+    assert_eq!(app.worktree_panel.worktree_selected_idx, 0);
     app.handle_key_event(key(KeyCode::Char('h')));
-    assert!(app.collapsed_worktree_repos.contains("/repos/alpha"));
+    assert!(app.worktree_panel.collapsed_worktree_repos.contains("/repos/alpha"));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let folded = render_screen(&terminal);
     assert!(folded.contains("▸ repo-a (3)"), "{folded}");
@@ -411,14 +411,14 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
 
     // 'l' unfolds repo-a
     app.handle_key_event(key(KeyCode::Char('l')));
-    assert!(!app.collapsed_worktree_repos.contains("/repos/alpha"));
+    assert!(!app.worktree_panel.collapsed_worktree_repos.contains("/repos/alpha"));
 
     // Inline '/' filter intercepts ahead of transcript search
     app.handle_key_event(key(KeyCode::Char('/')));
-    assert!(app.worktree_filter_active);
-    assert!(!app.transcript_search.is_visible());
+    assert!(app.worktree_panel.worktree_filter_active);
+    assert!(!app.interaction.transcript_search.is_visible());
     type_str(&mut app, "auth");
-    assert_eq!(app.worktree_filter_query, "auth");
+    assert_eq!(app.worktree_panel.worktree_filter_query, "auth");
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let filtered_screen = render_screen(&terminal);
     assert!(filtered_screen.contains("/auth"), "{filtered_screen}");
@@ -428,26 +428,26 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
 
     // Enter exits filter editing while keeping filtered list
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(!app.worktree_filter_active);
-    assert_eq!(app.worktree_filter_query, "auth");
+    assert!(!app.worktree_panel.worktree_filter_active);
+    assert_eq!(app.worktree_panel.worktree_filter_query, "auth");
 
     // Filter mode Esc exits & clears query
     app.handle_key_event(key(KeyCode::Char('/')));
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(!app.worktree_filter_active);
-    assert!(app.worktree_filter_query.is_empty());
+    assert!(!app.worktree_panel.worktree_filter_active);
+    assert!(app.worktree_panel.worktree_filter_query.is_empty());
 
     // Case-insensitive filter by repo_name and head_short
     app.handle_key_event(key(KeyCode::Char('/')));
     type_str(&mut app, "DEADBEEF");
     app.handle_key_event(key(KeyCode::Down));
-    assert!(!app.worktree_filter_active);
+    assert!(!app.worktree_panel.worktree_filter_active);
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let sha_filtered = render_screen(&terminal);
     assert!(sha_filtered.contains("detached@deadbeef"), "{sha_filtered}");
     assert!(!sha_filtered.contains("feat/auth "), "{sha_filtered}");
     app.handle_key_event(key(KeyCode::Esc)); // clears remaining filter query
-    assert!(app.worktree_filter_query.is_empty());
+    assert!(app.worktree_panel.worktree_filter_query.is_empty());
 
     // Actions on rows: r refresh, Enter on header folds, Enter on entry switches worktree, t creates terminal, w/n ensures worktree
     app.pending_actions.clear();
@@ -457,12 +457,12 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
         Some(AppAction::ListWorktrees)
     );
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Refreshing worktrees...")
     );
 
     // Select feat/auth (idx 2)
-    app.worktree_selected_idx = 2;
+    app.worktree_panel.worktree_selected_idx = 2;
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -471,17 +471,17 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
             target_path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
         })
     );
-    assert_eq!(app.status_notice.as_deref(), Some("Switching worktree..."));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Switching worktree..."));
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     // Enter on a worktree attaches and returns to Grein + WRITE; Ctrl+G then Tab re-enters MANAGE Worktrees for s/w/n/d
     app.handle_key_event(ctrl('g'));
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     app.pending_actions.clear();
 
-    app.worktree_selected_idx = 2;
+    app.worktree_panel.worktree_selected_idx = 2;
     app.handle_key_event(key(KeyCode::Char('s')));
     assert!(matches!(
         app.pending_actions.pop_front(),
@@ -491,7 +491,7 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
             ..
         }) if pid == "t-auth" && cwd == "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
     ));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
 
     app.handle_key_event(key(KeyCode::Tab));
     app.pending_actions.clear();
@@ -514,7 +514,7 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
             cwd: Some("/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string()),
         })
     );
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     app.handle_key_event(ctrl('g'));
@@ -522,22 +522,22 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     app.pending_actions.clear();
 
     // Primary deletion guard
-    app.worktree_selected_idx = 1; // main (primary)
+    app.worktree_panel.worktree_selected_idx = 1; // main (primary)
     app.handle_key_event(key(KeyCode::Char('d')));
-    assert!(app.pending_worktree_delete.is_none());
+    assert!(app.modals.worktree_delete().is_none());
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Cannot delete primary repository worktree")
     );
 
     // Clean non-primary delete modal: detached@deadbeef (idx 3) via 'd' ('x' ignored)
-    app.worktree_selected_idx = 3;
+    app.worktree_panel.worktree_selected_idx = 3;
     app.handle_key_event(key(KeyCode::Char('x')));
-    assert!(app.pending_worktree_delete.is_none());
+    assert!(app.modals.worktree_delete().is_none());
     app.handle_key_event(key(KeyCode::Char('d')));
     assert_eq!(
-        app.pending_worktree_delete,
-        Some(PendingWorktreeDelete {
+        app.modals.worktree_delete(),
+        Some(&PendingWorktreeDelete {
             path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth-v2".to_string(),
             label: "detached@deadbeef".to_string(),
             dirty_count: 0,
@@ -555,17 +555,17 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
     assert!(clean_modal.contains("feat-auth-v2"), "{clean_modal}");
     // Unrelated keys ignored while modal open; 'n' cancels
     app.handle_key_event(key(KeyCode::Char('j')));
-    assert!(app.pending_worktree_delete.is_some());
+    assert!(app.modals.worktree_delete().is_some());
     app.handle_key_event(key(KeyCode::Char('n')));
-    assert!(app.pending_worktree_delete.is_none());
+    assert!(app.modals.worktree_delete().is_none());
     assert!(app.pending_actions.is_empty());
 
     // Dirty + attached worktree delete modal: feat/auth (idx 2) -> dirty=3, attached=2, force=true
-    app.worktree_selected_idx = 2;
+    app.worktree_panel.worktree_selected_idx = 2;
     app.handle_key_event(key(KeyCode::Char('d')));
     assert_eq!(
-        app.pending_worktree_delete,
-        Some(PendingWorktreeDelete {
+        app.modals.worktree_delete(),
+        Some(&PendingWorktreeDelete {
             path: "/home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth".to_string(),
             label: "feat/auth".to_string(),
             dirty_count: 3,
@@ -598,11 +598,11 @@ fn test_worktrees_sidebar_grouping_longest_prefix_fold_filter_actions_and_delete
             )
         ))
     );
-    assert!(app.pending_worktree_delete.is_some());
+    assert!(app.modals.worktree_delete().is_some());
 
     // Now confirm delete with 'y'
     app.handle_key_event(key(KeyCode::Char('y')));
-    assert!(app.pending_worktree_delete.is_none());
+    assert!(app.modals.worktree_delete().is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::RemoveWorktree {
@@ -619,7 +619,7 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     let mut reordered = sample_worktrees();
     let beta = reordered.pop().unwrap();
     reordered.insert(0, beta);
-    app.worktrees = reordered;
+    app.worktree_panel.worktrees = reordered;
 
     // Outside '/worktree ' in Composer, Tab does not hijack threads
     assert_eq!(app.active_thread_id(), "t-auth");
@@ -630,23 +630,23 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
 
     // Plain '/worktree ' and '/wt ' forward to ACP and do NOT open Grein worktree autocomplete
     type_str(&mut app, "/worktree ");
-    assert!(!app.worktree_autocomplete_open);
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    assert!(!app.worktree_panel.worktree_autocomplete_open);
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "/wt ");
-    assert!(!app.worktree_autocomplete_open);
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    assert!(!app.worktree_panel.worktree_autocomplete_open);
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
 
     // Typing '/:worktree ' opens autocomplete and queues ListWorktrees ONCE
-    app.worktree_list_in_flight = false;
+    app.worktree_panel.worktree_list_in_flight = false;
     type_str(&mut app, "/:worktree ");
-    assert!(app.worktree_autocomplete_open);
+    assert!(app.worktree_panel.worktree_autocomplete_open);
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::ListWorktrees)
     );
-    assert!(app.worktree_list_in_flight);
+    assert!(app.worktree_panel.worktree_list_in_flight);
 
     let candidates = app.worktree_autocomplete_candidates();
     assert_eq!(candidates.len(), 5);
@@ -698,15 +698,15 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
         app.composer_input(),
         "/:worktree /home/alice/.local/share/grein/worktrees/alpha-0123456789abcdef/feat-auth"
     );
-    assert!(!app.worktree_autocomplete_open);
+    assert!(!app.worktree_panel.worktree_autocomplete_open);
 
     // Esc closes popup without leaving Composer
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "/:wt ");
-    assert!(app.worktree_autocomplete_open);
+    assert!(app.worktree_panel.worktree_autocomplete_open);
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(!app.worktree_autocomplete_open);
+    assert!(!app.worktree_panel.worktree_autocomplete_open);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.active_thread_id(), "t-auth");
@@ -714,15 +714,15 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     // Enter on worktree candidate dispatches SwitchThreadWorktree and clears Composer
     app.switch_thread("t-auth");
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer.clear();
-    app.cursor_position = 0;
-    app.worktree_list_in_flight = true;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
+    app.worktree_panel.worktree_list_in_flight = true;
     type_str(&mut app, "/:wt ");
     app.handle_key_event(key(KeyCode::Down)); // select first existing (main)
     app.pending_actions.clear();
     app.handle_key_event(key(KeyCode::Enter));
     assert!(app.composer_input().is_empty());
-    assert!(!app.worktree_autocomplete_open);
+    assert!(!app.worktree_panel.worktree_autocomplete_open);
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SwitchThreadWorktree {
@@ -744,18 +744,18 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
     );
 
     // Multi-line input does not open autocomplete
-    app.input_buffer = "/:worktree \nsecond line".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "/:worktree \nsecond line".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     app.handle_key_event(key(KeyCode::Char('x')));
-    assert!(!app.worktree_autocomplete_open);
+    assert!(!app.worktree_panel.worktree_autocomplete_open);
 
     // Slash commands: /worktrees, /wt <unique>, /worktree <ambiguous>
-    app.input_buffer.clear();
+    app.composer.input_buffer.clear();
     app.pending_actions.clear();
     app.submit_composer_prompt("/:worktrees");
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::ListWorktrees)
@@ -773,17 +773,17 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
 
     // Ambiguous query 'auth' opens Worktrees sidebar filtered to 'auth'
     app.submit_composer_prompt("/:worktree auth");
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert_eq!(app.worktree_filter_query, "auth");
+    assert_eq!(app.worktree_panel.worktree_filter_query, "auth");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::ListWorktrees)
     );
 
     // Mouse scroll in Worktrees sidebar updates worktree_selected_idx
-    app.worktree_filter_query.clear();
-    app.worktree_selected_idx = 0;
+    app.worktree_panel.worktree_filter_query.clear();
+    app.worktree_panel.worktree_selected_idx = 0;
     handle_event(
         &mut app,
         Event::Mouse(MouseEvent {
@@ -794,7 +794,7 @@ fn test_composer_worktree_autocomplete_and_slash_commands() {
         }),
     )
     .unwrap();
-    assert_eq!(app.worktree_selected_idx, 1);
+    assert_eq!(app.worktree_panel.worktree_selected_idx, 1);
 }
 
 #[derive(Default)]

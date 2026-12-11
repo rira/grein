@@ -69,7 +69,7 @@ async fn test_runner_event_loop_ctrl_c_in_composer_does_not_quit() {
         "Ctrl+C in empty Composer must show guidance instead of quitting"
     );
     assert_eq!(
-        app_state.status_notice.as_deref(),
+        app_state.interaction.status_notice.as_deref(),
         Some("Use Ctrl+G then q (or /:quit) to exit")
     );
 }
@@ -178,6 +178,7 @@ fn test_golden_e2e_two_column_integration_and_multiline_sqlite() {
     reloaded.load_state_from_sqlite(&db_path);
     assert!(
         reloaded
+            .thread_store
             .active_transcript_md
             .contains("Rendered 2-column layout cleanly"),
         "Multi-line streamed agent output must persist across SQLite saves without truncating after line 1"

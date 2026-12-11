@@ -1,0 +1,460 @@
+use std::path::Path;
+
+use uuid::Uuid;
+
+use crate::blackboard::BlackboardEntry;
+use crate::dag::DagStorage;
+use crate::error::{CoreError, Result};
+use crate::model::{
+    Anchor, AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus,
+};
+
+/// Narrow outbound persistence port for conversation DAG nodes.
+pub trait NodeRepository: Send + Sync {
+    fn insert_node(&self, node: &ConversationNode) -> Result<()>;
+    fn get_node(&self, id: &Uuid) -> Result<Option<ConversationNode>>;
+    fn get_children(&self, parent_id: &Uuid) -> Result<Vec<ConversationNode>>;
+    fn get_trunk_path(&self, leaf_id: &Uuid) -> Result<Vec<ConversationNode>>;
+    fn list_nodes(&self) -> Result<Vec<ConversationNode>>;
+    fn list_root_nodes(&self) -> Result<Vec<ConversationNode>>;
+    fn list_recent_user_prompts(&self, limit: usize) -> Result<Vec<String>>;
+}
+
+/// Narrow outbound persistence port for document/code anchors and node-anchor links.
+pub trait AnchorRepository: Send + Sync {
+    fn insert_anchor(&self, anchor_id: &Uuid, anchor: &Anchor) -> Result<()>;
+    fn get_anchor(&self, anchor_id: &Uuid) -> Result<Option<Anchor>>;
+    fn list_anchors(&self) -> Result<Vec<(AnchorId, Anchor)>>;
+    fn link_node_anchor(&self, node_id: &Uuid, anchor_id: &Uuid) -> Result<()>;
+    fn list_anchors_for_node(&self, node_id: &Uuid) -> Result<Vec<Anchor>>;
+}
+
+/// Narrow outbound persistence port for thread lifecycle and metadata.
+pub trait ThreadRepository: Send + Sync {
+    fn create_thread(&self, parent_node_id: &Uuid, anchor_id: &Uuid) -> Result<Uuid>;
+    fn get_thread(&self, thread_id: &Uuid) -> Result<Option<Thread>>;
+    fn list_threads(&self) -> Result<Vec<Thread>>;
+    fn update_thread_leaf(&self, thread_id: &Uuid, leaf_id: &Uuid) -> Result<()>;
+    fn update_thread_status(&self, thread_id: &Uuid, status: ThreadStatus) -> Result<()>;
+    fn insert_thread(&self, thread: &Thread) -> Result<()>;
+    fn create_thread_with_kind(
+        &self,
+        parent_node_id: NodeId,
+        anchor_id: AnchorId,
+        title: Option<&str>,
+        parent_thread_id: Option<ThreadId>,
+        kind: ThreadKind,
+        cwd: Option<&str>,
+    ) -> Result<ThreadId>;
+    fn create_thread_with_parent(
+        &self,
+        parent_node_id: NodeId,
+        anchor_id: AnchorId,
+        title: Option<&str>,
+        parent_thread_id: Option<ThreadId>,
+    ) -> Result<ThreadId>;
+    fn create_thread_with_title(
+        &self,
+        parent_node_id: NodeId,
+        anchor_id: AnchorId,
+        title: &str,
+    ) -> Result<ThreadId>;
+    fn reparent_child_threads(
+        &self,
+        old_parent_id: &ThreadId,
+        new_parent_id: Option<&ThreadId>,
+    ) -> Result<usize>;
+    fn update_thread_title(&self, thread_id: &ThreadId, title: &str) -> Result<()>;
+    fn update_thread_acp_session_id(
+        &self,
+        thread_id: &ThreadId,
+        session_id: Option<&str>,
+    ) -> Result<()>;
+    fn mark_thread_merged(&self, thread_id: &ThreadId, merged: bool) -> Result<()>;
+    fn update_thread_cwd(&self, thread_id: &ThreadId, cwd: Option<&str>) -> Result<()>;
+    fn update_thread_custom_name(
+        &self,
+        thread_id: &ThreadId,
+        custom_name: Option<&str>,
+    ) -> Result<()>;
+    fn update_thread_agent_provider(
+        &self,
+        thread_id: &ThreadId,
+        provider: Option<&str>,
+    ) -> Result<()>;
+    fn update_thread_profile_id(
+        &self,
+        thread_id: &ThreadId,
+        profile_id: Option<&str>,
+    ) -> Result<()>;
+    fn set_thread_workspace_root(
+        &self,
+        thread_id: ThreadId,
+        workspace_root: Option<&str>,
+    ) -> Result<()>;
+    fn delete_thread(&self, thread_id: &ThreadId) -> Result<bool>;
+    fn replace_thread_root(
+        &self,
+        old_thread_id: &ThreadId,
+        new_root: &ConversationNode,
+        replacement_thread: &Thread,
+    ) -> Result<()>;
+    fn get_thread_leaf(&self, thread_id: &ThreadId) -> Result<NodeId>;
+    fn get_thread_state(&self, thread_id: &ThreadId) -> Result<ThreadStatus>;
+}
+
+/// Narrow outbound persistence port for blackboard scratchpad entries.
+pub trait BlackboardRepository: Send + Sync {
+    fn insert_blackboard_entry(&self, entry: &BlackboardEntry) -> Result<()>;
+    fn get_blackboard_entry(&self, key: &str) -> Result<Option<BlackboardEntry>>;
+    fn list_blackboard_entries(&self) -> Result<Vec<BlackboardEntry>>;
+    fn delete_blackboard_entry(&self, key: &str) -> Result<bool>;
+}
+
+/// Narrow outbound port for migrating legacy workspace and root thread state.
+pub trait LegacyMigrationPort: Send + Sync {
+    fn migrate_legacy_workspace_for_cwd(&self, anchor: &Path) -> Result<usize>;
+    fn migrate_legacy_root_threads_to_profile_roots(
+        &self,
+        default_profile_id: &str,
+    ) -> Result<usize>;
+}
+
+/// Outbound persistence facade for session DAG nodes, threads, anchors, and blackboard state.
+pub trait SessionRepository: DagStorage + Send + Sync {
+    fn insert_anchor(&self, anchor_id: &Uuid, anchor: &Anchor) -> Result<()>;
+    fn list_anchors(&self) -> Result<Vec<(AnchorId, Anchor)>>;
+    fn link_node_anchor(&self, node_id: &Uuid, anchor_id: &Uuid) -> Result<()>;
+    fn list_anchors_for_node(&self, node_id: &Uuid) -> Result<Vec<Anchor>>;
+
+    fn list_root_nodes(&self) -> Result<Vec<ConversationNode>>;
+    fn list_recent_user_prompts(&self, limit: usize) -> Result<Vec<String>>;
+
+    fn insert_thread(&self, thread: &Thread) -> Result<()>;
+    fn create_thread_with_kind(
+        &self,
+        parent_node_id: NodeId,
+        anchor_id: AnchorId,
+        title: Option<&str>,
+        parent_thread_id: Option<ThreadId>,
+        kind: ThreadKind,
+        cwd: Option<&str>,
+    ) -> Result<ThreadId>;
+    fn create_thread_with_parent(
+        &self,
+        parent_node_id: NodeId,
+        anchor_id: AnchorId,
+        title: Option<&str>,
+        parent_thread_id: Option<ThreadId>,
+    ) -> Result<ThreadId>;
+    fn create_thread_with_title(
+        &self,
+        parent_node_id: NodeId,
+        anchor_id: AnchorId,
+        title: &str,
+    ) -> Result<ThreadId>;
+    fn reparent_child_threads(
+        &self,
+        old_parent_id: &ThreadId,
+        new_parent_id: Option<&ThreadId>,
+    ) -> Result<usize>;
+    fn update_thread_title(&self, thread_id: &ThreadId, title: &str) -> Result<()>;
+    fn update_thread_acp_session_id(
+        &self,
+        thread_id: &ThreadId,
+        session_id: Option<&str>,
+    ) -> Result<()>;
+    fn mark_thread_merged(&self, thread_id: &ThreadId, merged: bool) -> Result<()>;
+    fn update_thread_cwd(&self, thread_id: &ThreadId, cwd: Option<&str>) -> Result<()>;
+    fn update_thread_custom_name(
+        &self,
+        thread_id: &ThreadId,
+        custom_name: Option<&str>,
+    ) -> Result<()>;
+    fn update_thread_agent_provider(
+        &self,
+        thread_id: &ThreadId,
+        provider: Option<&str>,
+    ) -> Result<()>;
+    fn update_thread_profile_id(
+        &self,
+        _thread_id: &ThreadId,
+        _profile_id: Option<&str>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn set_thread_workspace_root(
+        &self,
+        _thread_id: ThreadId,
+        _workspace_root: Option<&str>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn delete_thread(&self, thread_id: &ThreadId) -> Result<bool>;
+    fn replace_thread_root(
+        &self,
+        old_thread_id: &ThreadId,
+        new_root: &ConversationNode,
+        replacement_thread: &Thread,
+    ) -> Result<()> {
+        if self.get_thread(&old_thread_id.0)?.is_none() {
+            return Err(CoreError::ThreadNotFound(old_thread_id.to_string()));
+        }
+        self.insert_node(new_root)?;
+        self.delete_thread(old_thread_id)?;
+        self.insert_thread(replacement_thread)
+    }
+    fn get_thread_leaf(&self, thread_id: &ThreadId) -> Result<NodeId>;
+    fn get_thread_state(&self, thread_id: &ThreadId) -> Result<ThreadStatus>;
+
+    fn insert_blackboard_entry(&self, entry: &BlackboardEntry) -> Result<()>;
+    fn get_blackboard_entry(&self, key: &str) -> Result<Option<BlackboardEntry>>;
+    fn list_blackboard_entries(&self) -> Result<Vec<BlackboardEntry>>;
+    fn delete_blackboard_entry(&self, key: &str) -> Result<bool>;
+
+    fn migrate_legacy_workspace_for_cwd(&self, _anchor: &Path) -> Result<usize> {
+        Ok(0)
+    }
+
+    fn migrate_legacy_root_threads_to_profile_roots(
+        &self,
+        _default_profile_id: &str,
+    ) -> Result<usize> {
+        Ok(0)
+    }
+}
+
+impl<T: SessionRepository + ?Sized> NodeRepository for T {
+    fn insert_node(&self, node: &ConversationNode) -> Result<()> {
+        DagStorage::insert_node(self, node)
+    }
+
+    fn get_node(&self, id: &Uuid) -> Result<Option<ConversationNode>> {
+        DagStorage::get_node(self, id)
+    }
+
+    fn get_children(&self, parent_id: &Uuid) -> Result<Vec<ConversationNode>> {
+        DagStorage::get_children(self, parent_id)
+    }
+
+    fn get_trunk_path(&self, leaf_id: &Uuid) -> Result<Vec<ConversationNode>> {
+        DagStorage::get_trunk_path(self, leaf_id)
+    }
+
+    fn list_nodes(&self) -> Result<Vec<ConversationNode>> {
+        DagStorage::list_nodes(self)
+    }
+
+    fn list_root_nodes(&self) -> Result<Vec<ConversationNode>> {
+        SessionRepository::list_root_nodes(self)
+    }
+
+    fn list_recent_user_prompts(&self, limit: usize) -> Result<Vec<String>> {
+        SessionRepository::list_recent_user_prompts(self, limit)
+    }
+}
+
+impl<T: SessionRepository + ?Sized> AnchorRepository for T {
+    fn insert_anchor(&self, anchor_id: &Uuid, anchor: &Anchor) -> Result<()> {
+        SessionRepository::insert_anchor(self, anchor_id, anchor)
+    }
+
+    fn get_anchor(&self, anchor_id: &Uuid) -> Result<Option<Anchor>> {
+        DagStorage::get_anchor(self, anchor_id)
+    }
+
+    fn list_anchors(&self) -> Result<Vec<(AnchorId, Anchor)>> {
+        SessionRepository::list_anchors(self)
+    }
+
+    fn link_node_anchor(&self, node_id: &Uuid, anchor_id: &Uuid) -> Result<()> {
+        SessionRepository::link_node_anchor(self, node_id, anchor_id)
+    }
+
+    fn list_anchors_for_node(&self, node_id: &Uuid) -> Result<Vec<Anchor>> {
+        SessionRepository::list_anchors_for_node(self, node_id)
+    }
+}
+
+impl<T: SessionRepository + ?Sized> ThreadRepository for T {
+    fn create_thread(&self, parent_node_id: &Uuid, anchor_id: &Uuid) -> Result<Uuid> {
+        DagStorage::create_thread(self, parent_node_id, anchor_id)
+    }
+
+    fn get_thread(&self, thread_id: &Uuid) -> Result<Option<Thread>> {
+        DagStorage::get_thread(self, thread_id)
+    }
+
+    fn list_threads(&self) -> Result<Vec<Thread>> {
+        DagStorage::list_threads(self)
+    }
+
+    fn update_thread_leaf(&self, thread_id: &Uuid, leaf_id: &Uuid) -> Result<()> {
+        DagStorage::update_thread_leaf(self, thread_id, leaf_id)
+    }
+
+    fn update_thread_status(&self, thread_id: &Uuid, status: ThreadStatus) -> Result<()> {
+        DagStorage::update_thread_status(self, thread_id, status)
+    }
+
+    fn insert_thread(&self, thread: &Thread) -> Result<()> {
+        SessionRepository::insert_thread(self, thread)
+    }
+
+    fn create_thread_with_kind(
+        &self,
+        parent_node_id: NodeId,
+        anchor_id: AnchorId,
+        title: Option<&str>,
+        parent_thread_id: Option<ThreadId>,
+        kind: ThreadKind,
+        cwd: Option<&str>,
+    ) -> Result<ThreadId> {
+        SessionRepository::create_thread_with_kind(
+            self,
+            parent_node_id,
+            anchor_id,
+            title,
+            parent_thread_id,
+            kind,
+            cwd,
+        )
+    }
+
+    fn create_thread_with_parent(
+        &self,
+        parent_node_id: NodeId,
+        anchor_id: AnchorId,
+        title: Option<&str>,
+        parent_thread_id: Option<ThreadId>,
+    ) -> Result<ThreadId> {
+        SessionRepository::create_thread_with_parent(
+            self,
+            parent_node_id,
+            anchor_id,
+            title,
+            parent_thread_id,
+        )
+    }
+
+    fn create_thread_with_title(
+        &self,
+        parent_node_id: NodeId,
+        anchor_id: AnchorId,
+        title: &str,
+    ) -> Result<ThreadId> {
+        SessionRepository::create_thread_with_title(self, parent_node_id, anchor_id, title)
+    }
+
+    fn reparent_child_threads(
+        &self,
+        old_parent_id: &ThreadId,
+        new_parent_id: Option<&ThreadId>,
+    ) -> Result<usize> {
+        SessionRepository::reparent_child_threads(self, old_parent_id, new_parent_id)
+    }
+
+    fn update_thread_title(&self, thread_id: &ThreadId, title: &str) -> Result<()> {
+        SessionRepository::update_thread_title(self, thread_id, title)
+    }
+
+    fn update_thread_acp_session_id(
+        &self,
+        thread_id: &ThreadId,
+        session_id: Option<&str>,
+    ) -> Result<()> {
+        SessionRepository::update_thread_acp_session_id(self, thread_id, session_id)
+    }
+
+    fn mark_thread_merged(&self, thread_id: &ThreadId, merged: bool) -> Result<()> {
+        SessionRepository::mark_thread_merged(self, thread_id, merged)
+    }
+
+    fn update_thread_cwd(&self, thread_id: &ThreadId, cwd: Option<&str>) -> Result<()> {
+        SessionRepository::update_thread_cwd(self, thread_id, cwd)
+    }
+
+    fn update_thread_custom_name(
+        &self,
+        thread_id: &ThreadId,
+        custom_name: Option<&str>,
+    ) -> Result<()> {
+        SessionRepository::update_thread_custom_name(self, thread_id, custom_name)
+    }
+
+    fn update_thread_agent_provider(
+        &self,
+        thread_id: &ThreadId,
+        provider: Option<&str>,
+    ) -> Result<()> {
+        SessionRepository::update_thread_agent_provider(self, thread_id, provider)
+    }
+
+    fn update_thread_profile_id(
+        &self,
+        thread_id: &ThreadId,
+        profile_id: Option<&str>,
+    ) -> Result<()> {
+        SessionRepository::update_thread_profile_id(self, thread_id, profile_id)
+    }
+
+    fn set_thread_workspace_root(
+        &self,
+        thread_id: ThreadId,
+        workspace_root: Option<&str>,
+    ) -> Result<()> {
+        SessionRepository::set_thread_workspace_root(self, thread_id, workspace_root)
+    }
+
+    fn delete_thread(&self, thread_id: &ThreadId) -> Result<bool> {
+        SessionRepository::delete_thread(self, thread_id)
+    }
+
+    fn replace_thread_root(
+        &self,
+        old_thread_id: &ThreadId,
+        new_root: &ConversationNode,
+        replacement_thread: &Thread,
+    ) -> Result<()> {
+        SessionRepository::replace_thread_root(self, old_thread_id, new_root, replacement_thread)
+    }
+
+    fn get_thread_leaf(&self, thread_id: &ThreadId) -> Result<NodeId> {
+        SessionRepository::get_thread_leaf(self, thread_id)
+    }
+
+    fn get_thread_state(&self, thread_id: &ThreadId) -> Result<ThreadStatus> {
+        SessionRepository::get_thread_state(self, thread_id)
+    }
+}
+
+impl<T: SessionRepository + ?Sized> BlackboardRepository for T {
+    fn insert_blackboard_entry(&self, entry: &BlackboardEntry) -> Result<()> {
+        SessionRepository::insert_blackboard_entry(self, entry)
+    }
+
+    fn get_blackboard_entry(&self, key: &str) -> Result<Option<BlackboardEntry>> {
+        SessionRepository::get_blackboard_entry(self, key)
+    }
+
+    fn list_blackboard_entries(&self) -> Result<Vec<BlackboardEntry>> {
+        SessionRepository::list_blackboard_entries(self)
+    }
+
+    fn delete_blackboard_entry(&self, key: &str) -> Result<bool> {
+        SessionRepository::delete_blackboard_entry(self, key)
+    }
+}
+
+impl<T: SessionRepository + ?Sized> LegacyMigrationPort for T {
+    fn migrate_legacy_workspace_for_cwd(&self, anchor: &Path) -> Result<usize> {
+        SessionRepository::migrate_legacy_workspace_for_cwd(self, anchor)
+    }
+
+    fn migrate_legacy_root_threads_to_profile_roots(
+        &self,
+        default_profile_id: &str,
+    ) -> Result<usize> {
+        SessionRepository::migrate_legacy_root_threads_to_profile_roots(self, default_profile_id)
+    }
+}

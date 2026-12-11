@@ -13,11 +13,13 @@ mod tests;
 mod tests_types;
 
 pub use client::EngineClient;
+pub(crate) use in_process::{profile_policy_patch, DefaultPolicyResolver};
 pub use in_process::{EngineDependencies, InProcessEngine};
 pub use ports::{
-    AgentIsolationPort, AgentTurnPort, AutocompleteContextPort, DaemonEngine, EngineEventPort,
-    GreinEngine, PreparedSpawn, ShellUseCasePort, TerminalPtyUseCasePort, ThreadUseCasePort,
-    WorktreeUseCasePort,
+    AgentIsolationPort, AgentSessionPort, AgentTurnPort, AutocompleteContextPort, DaemonEngine,
+    EngineEventPort, GreinEngine, IsolationBackendKey, PolicyResolverPort, PreparedSpawn,
+    ProfileUseCasePort, ServerInfoPort, ShellUseCasePort, TerminalPtyUseCasePort,
+    ThreadUseCasePort, WorktreeUseCasePort,
 };
 pub use rpc::dispatch_json_rpc;
 pub use socket_client::UnixSocketEngineClient;

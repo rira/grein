@@ -496,7 +496,7 @@ fn build_parity_app() -> (App, Arc<RecordingClipboard>) {
             ],
         },
     );
-    app.worktrees = vec![WorktreeEntry {
+    app.worktree_panel.worktrees = vec![WorktreeEntry {
         path: "/repo/wt-main".to_string(),
         repo_root: "/repo".to_string(),
         repo_name: "repo".to_string(),
@@ -541,7 +541,7 @@ fn attach_collapsed_tool_card(app: &mut App, thread_id: &str) {
 fn create_active_transcript_selection(app: &mut App) {
     let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
     draw_frame_mut(&mut term, app).unwrap();
-    let inner = app.pane_rects.right_inner.expect("right_inner rect");
+    let inner = app.interaction.pane_rects.right_inner.expect("right_inner rect");
     let target_y = (inner.y..inner.y + inner.height)
         .find(|&y| {
             let line: String = (inner.x..inner.x + inner.width)
@@ -631,7 +631,7 @@ fn try_capability(profile: &TerminalWireProfile, cap: CoreCapability) -> bool {
             ];
             candidates.iter().any(|seq| {
                 let (mut app, _) = build_parity_app();
-                feed_wire_sequence(&mut app, seq) && app.palette_active
+                feed_wire_sequence(&mut app, seq) && app.is_palette_active()
             })
         }
         CoreCapability::QuickSwitch => {
@@ -642,7 +642,7 @@ fn try_capability(profile: &TerminalWireProfile, cap: CoreCapability) -> bool {
             ];
             candidates.iter().any(|seq| {
                 let (mut app, _) = build_parity_app();
-                feed_wire_sequence(&mut app, seq) && app.quick_switcher.is_some()
+                feed_wire_sequence(&mut app, seq) && app.quick_switcher().is_some()
             })
         }
         CoreCapability::CopySelection => {
@@ -655,7 +655,7 @@ fn try_capability(profile: &TerminalWireProfile, cap: CoreCapability) -> bool {
                 create_active_transcript_selection(&mut app);
                 feed_wire_to_app(&mut app, bytes);
                 !app.has_copyable_selection()
-                    && app.last_copied_text.as_deref() == Some("copy_target_token")
+                    && app.interaction.last_copied_text.as_deref() == Some("copy_target_token")
                     && clip.copies() == vec!["copy_target_token".to_string()]
             })
         }
@@ -666,7 +666,7 @@ fn try_capability(profile: &TerminalWireProfile, cap: CoreCapability) -> bool {
             let (mut app, _) = build_parity_app();
             attach_collapsed_tool_card(&mut app, "c1");
             feed_wire_to_app(&mut app, bytes);
-            app.status_notice
+            app.interaction.status_notice
                 .as_deref()
                 .is_some_and(|s| s.contains("Expanded"))
         }
@@ -707,11 +707,11 @@ fn try_capability(profile: &TerminalWireProfile, cap: CoreCapability) -> bool {
                         return false;
                     };
                     let (mut app, _) = build_parity_app();
-                    if !feed_wire_sequence(&mut app, open_seq) || app.quick_switcher.is_none() {
+                    if !feed_wire_sequence(&mut app, open_seq) || app.quick_switcher().is_none() {
                         return false;
                     }
                     feed_wire_to_app(&mut app, pin_b);
-                    app.quick_switcher.is_none() && app.pin_slot_picker.is_some()
+                    app.quick_switcher().is_none() && app.pin_slot_picker().is_some()
                 })
             })
         }
@@ -725,7 +725,7 @@ fn try_capability(profile: &TerminalWireProfile, cap: CoreCapability) -> bool {
             let (mut app, _) = build_parity_app();
             feed_wire_to_app(&mut app, ctrl_g);
             feed_wire_to_app(&mut app, qmark);
-            app.show_help_modal
+            app.is_help_active()
         }
     }
 }
@@ -868,13 +868,13 @@ fn layer2_exhaustive_reachability_invariant_across_all_wire_profiles() {
         .unwrap();
     let (mut app, _) = build_parity_app();
     feed_wire_to_app(&mut app, stock.ctrl_shift_o.unwrap());
-    assert!(app.quick_switcher.is_none());
+    assert!(app.quick_switcher().is_none());
     feed_wire_to_app(&mut app, stock.alt_o.unwrap());
-    assert!(app.quick_switcher.is_none());
-    assert_eq!(app.input_buffer, "ø");
+    assert!(app.quick_switcher().is_none());
+    assert_eq!(app.composer.input_buffer, "ø");
     feed_wire_to_app(&mut app, stock.ctrl_g.unwrap());
     feed_wire_to_app(&mut app, stock.plain_o.unwrap());
-    assert!(app.quick_switcher.is_some());
+    assert!(app.quick_switcher().is_some());
 }
 
 #[test]
@@ -897,23 +897,23 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
                 2 => app.set_focus(FocusedPane::Tree),
                 3 => {
                     app.set_focus(FocusedPane::Tree);
-                    app.sidebar_view = SidebarView::Worktrees;
+                    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
                 }
                 _ => unreachable!(),
             }
             feed_wire_to_app(&mut app, seq);
             if expects_switcher {
                 assert!(
-                    app.quick_switcher.is_some(),
+                    app.quick_switcher().is_some(),
                     "mode {mode_idx} failed to open QuickSwitcher for {seq:?}"
                 );
-                assert!(!app.palette_active);
+                assert!(!app.is_palette_active());
             } else {
                 assert!(
-                    app.palette_active,
+                    app.is_palette_active(),
                     "mode {mode_idx} failed to open CommandPalette for {seq:?}"
                 );
-                assert!(app.quick_switcher.is_none());
+                assert!(app.quick_switcher().is_none());
             }
         }
     }
@@ -923,9 +923,9 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         let (mut app, _) = build_parity_app();
         attach_collapsed_tool_card(&mut app, "c1");
         feed_wire_to_app(&mut app, seq);
-        assert!(app.quick_switcher.is_none(), "CapsLock must not trigger QuickSwitch");
+        assert!(app.quick_switcher().is_none(), "CapsLock must not trigger QuickSwitch");
         assert!(
-            app.status_notice.as_deref().is_some_and(|s| s.contains("Expanded")),
+            app.interaction.status_notice.as_deref().is_some_and(|s| s.contains("Expanded")),
             "CapsLock Ctrl+O must trigger ToggleCards for {seq:?}"
         );
     }
@@ -949,15 +949,15 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
                 2 => app.set_focus(FocusedPane::Tree),
                 3 => {
                     app.set_focus(FocusedPane::Tree);
-                    app.sidebar_view = SidebarView::Worktrees;
+                    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
                 }
                 _ => unreachable!(),
             }
             feed_wire_to_app(&mut app, seq);
             if expects_switcher {
-                assert!(app.quick_switcher.is_some());
+                assert!(app.quick_switcher().is_some());
             } else {
-                assert!(app.palette_active);
+                assert!(app.is_palette_active());
             }
         }
     }
@@ -977,17 +977,17 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         let (mut app, _) = build_parity_app();
         feed_wire_to_app(&mut app, b"\x07");
         assert_eq!(app.focused_pane(), FocusedPane::Tree);
-        assert_eq!(app.sidebar_view, SidebarView::Grein);
+        assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
         feed_wire_to_app(&mut app, b"o");
-        assert!(app.quick_switcher.is_some());
+        assert!(app.quick_switcher().is_some());
     }
     {
         let (mut app, _) = build_parity_app();
         feed_wire_to_app(&mut app, b"\x07");
         feed_wire_to_app(&mut app, b"\t"); // Grein -> Worktrees
-        assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+        assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
         feed_wire_to_app(&mut app, b"o");
-        assert!(app.quick_switcher.is_some());
+        assert!(app.quick_switcher().is_some());
     }
 
     // 4. Ctrl+C copy vs SIGINT vs cancel/clear/quit
@@ -995,7 +995,7 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
     {
         let (mut app, clip) = build_parity_app();
         create_active_transcript_selection(&mut app);
-        app.thread_statuses.insert("c1".to_string(), "streaming".to_string());
+        app.thread_store.thread_statuses.insert("c1".to_string(), "streaming".to_string());
         app.pending_actions.clear();
         feed_wire_to_app(&mut app, b"\x03");
         assert_eq!(clip.copies(), vec!["copy_target_token".to_string()]);
@@ -1009,7 +1009,7 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         app.set_focus(FocusedPane::Terminal);
         let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
         draw_frame_mut(&mut term, &mut app).unwrap();
-        let inner = app.pane_rects.right_inner.unwrap();
+        let inner = app.interaction.pane_rects.right_inner.unwrap();
         let mut snap = PtyScreenSnapshot {
             rows: inner.height,
             cols: inner.width,
@@ -1022,7 +1022,7 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         }
         snap.cells = vec![vec![grein_tui::engine_port::PtyCell::default(); inner.width as usize]; inner.height as usize];
         snap.cells[0] = row;
-        app.pty_screens.insert("s1".to_string(), snap);
+        app.thread_store.pty_screens.insert("s1".to_string(), snap);
         draw_frame_mut(&mut term, &mut app).unwrap();
         assert!(app.handle_mouse_event(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -1066,7 +1066,7 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
     // 4d. Without selection in WRITE · AGENT (busy / buffer / empty) and MANAGE
     {
         let (mut app, _) = build_parity_app();
-        app.thread_statuses.insert("c1".to_string(), "streaming".to_string());
+        app.thread_store.thread_statuses.insert("c1".to_string(), "streaming".to_string());
         feed_wire_to_app(&mut app, b"\x03");
         assert_eq!(
             app.pending_actions.pop_front(),
@@ -1074,20 +1074,20 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
                 thread_id: "c1".to_string(),
             })
         );
-        app.thread_statuses.insert("c1".to_string(), "idle".to_string());
-        app.input_buffer = "draft".to_string();
-        app.cursor_position = 5;
+        app.thread_store.thread_statuses.insert("c1".to_string(), "idle".to_string());
+        app.composer.input_buffer = "draft".to_string();
+        app.composer.cursor_position = 5;
         feed_wire_to_app(&mut app, b"\x03");
-        assert!(app.input_buffer.is_empty());
+        assert!(app.composer.input_buffer.is_empty());
         feed_wire_to_app(&mut app, b"\x03");
         assert!(!app.should_quit());
         assert_eq!(
-            app.status_notice.as_deref(),
+            app.interaction.status_notice.as_deref(),
             Some("Use Ctrl+G then q (or /:quit) to exit")
         );
         feed_wire_to_app(&mut app, b"\x07");
         feed_wire_to_app(&mut app, b"\x03");
-        assert!(app.pending_quit_confirm.is_some());
+        assert!(app.modals.quit_confirm().is_some());
         feed_wire_to_app(&mut app, b"y");
         assert!(app.should_quit());
     }
@@ -1097,28 +1097,28 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         let (mut app, _) = build_parity_app();
         feed_wire_to_app(&mut app, b"\x07");
         feed_wire_to_app(&mut app, b"o");
-        assert!(app.quick_switcher.is_some());
+        assert!(app.quick_switcher().is_some());
         feed_wire_to_app(&mut app, b"\t");
-        assert!(app.quick_switcher.is_none());
-        assert!(app.pin_slot_picker.is_some());
+        assert!(app.quick_switcher().is_none());
+        assert!(app.pin_slot_picker().is_some());
         feed_wire_to_app(&mut app, b"\x1b");
-        assert!(app.pin_slot_picker.is_none());
+        assert!(app.pin_slot_picker().is_none());
         assert_eq!(app.focused_pane(), FocusedPane::Tree);
-        assert_eq!(app.sidebar_view, SidebarView::Grein);
+        assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
         feed_wire_to_app(&mut app, b"\t");
-        assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+        assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     }
 
     // 6. Modal shadowing: QuickSwitcher / Palette / Help capture keys without leaking to underlying pane
     {
         let (mut app, _) = build_parity_app();
         feed_wire_to_app(&mut app, b"\x1bo");
-        assert!(app.quick_switcher.is_some());
+        assert!(app.quick_switcher().is_some());
         feed_wire_to_app(&mut app, b"\x07"); // Ctrl+G must not focus Tree behind modal
         assert_eq!(app.focused_pane(), FocusedPane::Composer);
-        assert!(app.quick_switcher.is_some());
+        assert!(app.quick_switcher().is_some());
         feed_wire_to_app(&mut app, b"\x1b");
-        assert!(app.quick_switcher.is_none());
+        assert!(app.quick_switcher().is_none());
     }
 
     // 7. WRITE · SHELL normal vs alternate_screen passthrough
@@ -1126,7 +1126,7 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         let (mut app, _) = build_parity_app();
         app.switch_thread("s1");
         app.set_focus(FocusedPane::Terminal);
-        app.pty_screens.insert(
+        app.thread_store.pty_screens.insert(
             "s1".to_string(),
             PtyScreenSnapshot {
                 alternate_screen: true,
@@ -1146,7 +1146,7 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
         );
         // Gateways (Alt+O, Alt+P, Ctrl+G) still work in alt-screen
         feed_wire_to_app(&mut app, b"\x1bo");
-        assert!(app.quick_switcher.is_some());
+        assert!(app.quick_switcher().is_some());
         feed_wire_to_app(&mut app, b"\x1b");
         feed_wire_to_app(&mut app, b"\x07");
         assert_eq!(app.focused_pane(), FocusedPane::Tree);
@@ -1158,10 +1158,10 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
 #[test]
 fn help_modal_reads_split_focus_keys_dynamically_and_fits_110x30() {
     let mut app = App::new();
-    app.show_help_modal = true;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut term, &mut app).unwrap();
-    assert_eq!(app.help_max_scroll, 0, "default help modal must fit 110x30");
+    assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0, "default help modal must fit 110x30");
     let default_screen: String = {
         let buf = term.backend().buffer();
         let mut s = String::new();
@@ -1181,9 +1181,9 @@ fn help_modal_reads_split_focus_keys_dynamically_and_fits_110x30() {
     assert!(default_screen.contains("Fn+drag"), "{default_screen}");
 
     // Customizing split-focus bindings updates the help modal row dynamically
-    app.keymap.bind(BindableAction::FocusNextPane, "f8").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::FocusNextPane, "f8").unwrap();
     draw_frame_mut(&mut term, &mut app).unwrap();
-    assert_eq!(app.help_max_scroll, 0);
+    assert_eq!(app.modals.help().map_or(0, |h| h.max_scroll), 0);
     let custom_screen: String = {
         let buf = term.backend().buffer();
         let mut s = String::new();
@@ -1197,7 +1197,7 @@ fn help_modal_reads_split_focus_keys_dynamically_and_fits_110x30() {
     };
     assert!(
         custom_screen.contains("Ctrl+Shift+Arrows, F8"),
-        "help modal must read FocusNextPane dynamically from state.keymap:\n{custom_screen}"
+        "help modal must read FocusNextPane dynamically from state.ui_prefs.keymap:\n{custom_screen}"
     );
 }
 

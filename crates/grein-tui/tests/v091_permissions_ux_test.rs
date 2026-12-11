@@ -124,15 +124,15 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Char('j')));
     app.handle_key_event(key(KeyCode::Down));
-    assert_eq!(app.pending_permission.as_ref().unwrap().selected_idx, 3);
+    assert_eq!(app.active_permission().unwrap().selected_idx, 3);
     app.handle_key_event(key(KeyCode::Up));
     app.handle_key_event(key(KeyCode::Char('k')));
-    assert_eq!(app.pending_permission.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(app.active_permission().unwrap().selected_idx, 1);
 
     // Out-of-bounds digit does not submit
     app.handle_key_event(key(KeyCode::Char('9')));
     assert_eq!(
-        app.pending_permission.as_ref().unwrap().request_id,
+        app.active_permission().unwrap().request_id,
         "req-1"
     );
 
@@ -196,7 +196,7 @@ fn permission_modal_shortcuts_navigation_digit_selection_and_queue_badge() {
             )
         ))
     );
-    assert!(app.pending_permission.is_none());
+    assert!(app.active_permission().is_none());
 
     // Direct shortcut coverage: y / a / t / n / Esc on full options
     for (k, expected) in [
@@ -374,18 +374,18 @@ async fn runner_dispatches_resolve_permission_decision_payload() {
 fn shift_tab_cycles_mode_and_yields_to_completion_popup() {
     let mut app = App::new();
     app.set_focus(FocusedPane::Composer);
-    app.active_thread_id = "t-1".to_string();
+    app.thread_store.active_thread_id = "t-1".to_string();
 
     // Without "mode" option -> helpful notice, no SetAgentConfig
     app.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.contains("mode")));
 
     // Populate "mode" option
-    app.thread_config_options.insert(
+    app.thread_store.thread_config_options.insert(
         "t-1".to_string(),
         vec![AgentConfigOption {
             id: "mode".to_string(),
@@ -418,7 +418,7 @@ fn shift_tab_cycles_mode_and_yields_to_completion_popup() {
             set_default: false,
         })
     );
-    assert_eq!(app.status_notice.as_deref(), Some("Mode: Plan"));
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Mode: Plan"));
 
     // Cycle plan -> code
     app.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
@@ -431,12 +431,12 @@ fn shift_tab_cycles_mode_and_yields_to_completion_popup() {
             set_default: false,
         })
     );
-    assert_eq!(app.status_notice.as_deref(), Some("Mode: Code"));
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Mode: Code"));
 
     // When completion popup is visible, BackTab yields to completion and does NOT cycle mode
     app.handle_key_event(key(KeyCode::Char('/')));
     assert!(app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .and_then(|c| c.active())
         .is_some());
@@ -455,7 +455,7 @@ fn sidebar_palette_exposes_mode_model_effort() {
     assert!(specs.iter().any(|(cmd, _)| *cmd == "effort"));
 
     let mut app = App::new();
-    app.active_thread_id = "t-1".to_string();
+    app.thread_store.active_thread_id = "t-1".to_string();
     app.execute_sidebar_command("mode");
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -473,7 +473,7 @@ fn settings_modal_tool_approvals_hydrates_renders_and_cycles() {
         tool_approval_policy: "ask".to_string(),
         ..UserPreferencesSnapshot::default()
     });
-    assert_eq!(app.tool_approval_policy, "ask");
+    assert_eq!(app.ui_prefs.tool_approval_policy, "ask");
 
     app.open_theme_picker_on_tab(SettingsModalTab::Settings);
     // Navigate to last row (Tool approvals when <= 1 agent provider)
@@ -483,7 +483,7 @@ fn settings_modal_tool_approvals_hydrates_renders_and_cycles() {
     assert!(screen.contains("Ask always"), "{screen}");
 
     app.handle_key_event(key(KeyCode::Enter));
-    assert_eq!(app.tool_approval_policy, "auto");
+    assert_eq!(app.ui_prefs.tool_approval_policy, "auto");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveUiPreference {
@@ -495,7 +495,7 @@ fn settings_modal_tool_approvals_hydrates_renders_and_cycles() {
     assert!(auto_screen.contains("Auto-approve all"), "{auto_screen}");
 
     app.handle_key_event(key(KeyCode::Char(' ')));
-    assert_eq!(app.tool_approval_policy, "safe");
+    assert_eq!(app.ui_prefs.tool_approval_policy, "safe");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveUiPreference {
@@ -507,7 +507,7 @@ fn settings_modal_tool_approvals_hydrates_renders_and_cycles() {
     assert!(safe_screen.contains("Safe defaults"), "{safe_screen}");
 
     app.handle_key_event(key(KeyCode::Enter));
-    assert_eq!(app.tool_approval_policy, "ask");
+    assert_eq!(app.ui_prefs.tool_approval_policy, "ask");
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::SaveUiPreference {
@@ -520,14 +520,14 @@ fn settings_modal_tool_approvals_hydrates_renders_and_cycles() {
 #[test]
 fn agent_picker_inherited_cwd_for_respects_workspace_root_and_pty_cwd() {
     let mut app = App::new();
-    app.threads = vec![ThreadItem {
+    app.thread_store.threads = vec![ThreadItem {
         id: "t-root".to_string(),
         title: "Root".to_string(),
         custom_name: None,
         anchors: Vec::new(),
     }];
-    app.active_thread_id = "t-root".to_string();
-    app.thread_meta.insert(
+    app.thread_store.active_thread_id = "t-root".to_string();
+    app.thread_store.thread_meta.insert(
         "t-root".to_string(),
         ThreadMeta {
             thread_id: "t-root".to_string(),
@@ -564,7 +564,7 @@ fn agent_picker_inherited_cwd_for_respects_workspace_root_and_pty_cwd() {
     );
 
     // Live PTY cwd fallback when both cwd and workspace_root are None
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "t-pty".to_string(),
         ThreadMeta {
             thread_id: "t-pty".to_string(),
@@ -573,7 +573,7 @@ fn agent_picker_inherited_cwd_for_respects_workspace_root_and_pty_cwd() {
             ..ThreadMeta::default()
         },
     );
-    app.pty_screens.insert(
+    app.thread_store.pty_screens.insert(
         "t-pty".to_string(),
         PtyScreenSnapshot {
             cwd: Some("/tmp/pty-live".to_string()),

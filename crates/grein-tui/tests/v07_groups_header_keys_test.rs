@@ -124,7 +124,7 @@ fn build_app_with_group() -> App {
             ],
         },
     );
-    app.thread_statuses.insert("a1".to_string(), "streaming".to_string());
+    app.thread_store.thread_statuses.insert("a1".to_string(), "streaming".to_string());
     app
 }
 
@@ -229,24 +229,24 @@ fn test_option1_agent_pane_header_variants() {
     app.set_focus(FocusedPane::Tree);
     app.pending_actions.clear();
     let idx_sub = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "c-named-placeholder"))
         .unwrap();
-    app.tree.select_index(idx_sub);
+    app.thread_store.tree.select_index(idx_sub);
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let s5 = render_screen(&terminal);
     assert!(s5.contains(" ✦ [Sub] (Preview) "), "{s5}");
 
     // 6. Preview child with title only
     let idx_title = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "c-title"))
         .unwrap();
-    app.tree.select_index(idx_title);
+    app.thread_store.tree.select_index(idx_title);
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let s6 = render_screen(&terminal);
     assert!(s6.contains(" ✦ Feature Alt (Preview) "), "{s6}");
@@ -255,7 +255,7 @@ fn test_option1_agent_pane_header_variants() {
 #[test]
 fn test_group_creation_children_keys_and_slash_commands() {
     let mut app = build_app_with_group();
-    app.agent_providers = vec![AgentProviderInfo {
+    app.ui_prefs.agent_providers = vec![AgentProviderInfo {
         id: "codex".to_string(),
         plugin_id: "codex".to_string(),
         display_name: "Codex".to_string(),
@@ -302,12 +302,12 @@ fn test_group_creation_children_keys_and_slash_commands() {
 
     // Select Group g1 in Tree
     let g1_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "g1"))
         .unwrap();
-    app.tree.select_index(g1_idx);
+    app.thread_store.tree.select_index(g1_idx);
 
     // ':group' on g1 creates nested Group inside g1
     app.open_command_palette("group");
@@ -339,14 +339,14 @@ fn test_group_creation_children_keys_and_slash_commands() {
 
     // Retired 'A' is no-op; ':agent' opens AgentPickerModal targeting g1; 's' inside picker is guarded; Enter spawns child Agent in g1
     assert!(app.handle_key_event(shift_char('A')));
-    assert!(app.agent_picker.is_none());
+    assert!(app.agent_picker().is_none());
     app.open_command_palette("agent");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert!(app.agent_picker.is_some());
+    assert!(app.agent_picker().is_some());
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.to_ascii_lowercase().contains("group")));
     assert!(app.handle_key_event(key(KeyCode::Enter)));
@@ -397,12 +397,12 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     app.set_focus(FocusedPane::Tree);
     app.pending_actions.clear();
     let g1_idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == "g1"))
         .unwrap();
-    app.tree.select_index(g1_idx);
+    app.thread_store.tree.select_index(g1_idx);
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let preview = render_screen(&terminal);
     assert!(preview.contains("Group Overview"), "{preview}");
@@ -422,7 +422,7 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
 
     // Enter again on already-active g1 toggles fold -> collapsed ▸ and (+2)
     assert!(app.handle_key_event(key(KeyCode::Enter)));
-    assert!(app.collapsed_threads.contains("g1"));
+    assert!(app.thread_store.collapsed_threads.contains("g1"));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let collapsed = render_screen(&terminal);
@@ -441,7 +441,7 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     app.open_command_palette("worktree");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.pending_actions.is_empty());
-    assert!(app.status_notice.is_some());
+    assert!(app.interaction.status_notice.is_some());
 
     // Child of Group (a1) cannot join into Group parent via :join
     app.switch_thread("a1");
@@ -452,14 +452,14 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.pending_actions.is_empty());
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.to_ascii_lowercase().contains("group")));
 
     // Clicking Group Overview right pane while Group active does not switch to Composer
     app.switch_thread("g1");
     terminal.draw(|f| render_app_mut(f, &mut app)).unwrap();
-    let right_inner = app.pane_rects.right_inner.expect("right_inner");
+    let right_inner = app.interaction.pane_rects.right_inner.expect("right_inner");
     assert!(app.handle_mouse_event(MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: right_inner.x + 1,
@@ -484,8 +484,8 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
     assert!(BindableAction::all().contains(&BindableAction::NewRootTerminal));
 
     let mut app = build_app_with_group();
-    app.keymap.bind(BindableAction::NewTerminal, "alt+t").unwrap();
-    app.keymap
+    app.ui_prefs.keymap.bind(BindableAction::NewTerminal, "alt+t").unwrap();
+    app.ui_prefs.keymap
         .bind(BindableAction::NewRootTerminal, "alt+shift+t")
         .unwrap();
 
@@ -513,7 +513,7 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
     ));
 
     // 2. MANAGE · WORKTREES: 's' spawns child shell; retired 'S'/'w' are no-ops; BindableAction::NewRootTerminal still works
-    app.worktrees = vec![WorktreeEntry {
+    app.worktree_panel.worktrees = vec![WorktreeEntry {
         path: "/repo/wt-feat".to_string(),
         repo_root: "/repo".to_string(),
         repo_name: "repo".to_string(),
@@ -529,8 +529,8 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
     }];
     app.set_focus(FocusedPane::Tree);
     app.pending_actions.clear();
-    app.sidebar_view = SidebarView::Worktrees;
-    app.worktree_selected_idx = 1; // Entry
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.worktree_selected_idx = 1; // Entry
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
     assert!(matches!(
         app.pending_actions.pop_front(),
@@ -541,8 +541,8 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
         }) if pid == "r1" && cwd == "/repo/wt-feat"
     ));
 
-    app.sidebar_view = SidebarView::Worktrees;
-    app.worktree_selected_idx = 1;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.worktree_selected_idx = 1;
     assert!(app.handle_key_event(shift_char('S')));
     assert!(app.pending_actions.is_empty());
     assert!(app.handle_key_event(KeyEvent::new(
@@ -557,54 +557,54 @@ fn test_bindable_new_terminal_worktree_shift_s_and_macos_ctrl_g_z_fix() {
             ..
         }) if cwd == "/repo/wt-feat"
     ));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
 
     // Guard: Enter / :worktree in Worktrees while Group active
     app.switch_thread("g1");
-    app.sidebar_view = SidebarView::Worktrees;
-    app.worktree_selected_idx = 1;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+    app.worktree_panel.worktree_selected_idx = 1;
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.pending_actions.is_empty());
-    assert!(app.status_notice.is_some());
-    app.status_notice = None;
+    assert!(app.interaction.status_notice.is_some());
+    app.interaction.status_notice = None;
     app.open_command_palette("worktree");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.pending_actions.is_empty());
-    assert!(app.status_notice.is_some());
+    assert!(app.interaction.status_notice.is_some());
 
     // 3. macOS Ctrl+G+z (holding Ctrl across Ctrl+G then Ctrl+Z / Ctrl+Shift+Z) & stale sub-inputs
     app.switch_thread("r1");
-    app.sidebar_view = SidebarView::Grein;
+    app.worktree_panel.sidebar_view = SidebarView::Grein;
     app.set_focus(FocusedPane::Composer);
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
 
     // Ctrl+G then Ctrl+Z hides sidebar and returns to WRITE Composer
     assert!(app.handle_key_event(ctrl('g')));
     assert!(app.handle_key_event(ctrl('z')));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // While hidden: Ctrl+G unhides, then Ctrl+Z keeps sidebar visible and returns to WRITE
     assert!(app.handle_key_event(ctrl('g')));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert!(app.handle_key_event(ctrl('z')));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Stale palette_active / worktree_filter_active / transcript_search.editing cleared by focus_tree()
     app.set_focus(FocusedPane::Tree);
     app.pending_actions.clear();
-    app.palette_active = true;
-    app.worktree_filter_active = true;
-    app.transcript_search.editing = true;
+    app.open_command_palette("");
+    app.worktree_panel.worktree_filter_active = true;
+    app.interaction.transcript_search.editing = true;
     // Simulate mouse click on Composer then Ctrl+G + Ctrl+Z
     app.set_focus(FocusedPane::Composer);
     assert!(app.handle_key_event(ctrl('g')));
-    assert!(!app.palette_active);
-    assert!(!app.worktree_filter_active);
-    assert!(!app.transcript_search.editing);
+    assert!(!app.is_palette_active());
+    assert!(!app.worktree_panel.worktree_filter_active);
+    assert!(!app.interaction.transcript_search.editing);
     assert!(app.handle_key_event(ctrl('z')));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 }
 
@@ -777,12 +777,12 @@ fn test_manage_a_and_s_spawn_siblings_while_group_spawns_children_and_f_forks() 
 
     let select_id = |app: &mut App, id: &str| {
         let idx = app
-            .tree
+            .thread_store.tree
             .nodes
             .iter()
             .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == id))
             .unwrap();
-        app.tree.select_index(idx);
+        app.thread_store.tree.select_index(idx);
     };
 
     // 1. Depth-0 root thread r1: 'a' and 's' spawn depth-0 siblings; 'f' forks child under r1

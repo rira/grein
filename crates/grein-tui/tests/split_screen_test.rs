@@ -173,12 +173,12 @@ fn build_multi_pane_app() -> App {
 
 fn select_thread_in_tree(app: &mut App, thread_id: &str) {
     let idx = app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .position(|n| matches!(n, grein_tui::ui::tree::TreeNode::Thread(t) if t.id == thread_id))
         .expect("thread present in tree");
-    app.tree.select_index(idx);
+    app.thread_store.tree.select_index(idx);
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn pin_modal_overlay_renders_ascii_diagrams_pins_layouts_collapses_and_enforces_
     // Group pin guard renders notice and never opens modal
     select_thread_in_tree(&mut app, "g1");
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
-    assert!(app.pin_slot_picker.is_none());
+    assert!(app.pin_slot_picker().is_none());
     draw_frame_mut(&mut term, &mut app).unwrap();
     let screen = render_full(&term);
     assert!(screen.contains("Cannot pin group folders"), "{screen}");
@@ -238,7 +238,7 @@ fn pin_modal_overlay_renders_ascii_diagrams_pins_layouts_collapses_and_enforces_
     // 4th pin guard -> toast/notice rendered, never panics
     select_thread_in_tree(&mut app, "a4");
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
-    assert!(app.pin_slot_picker.is_none());
+    assert!(app.pin_slot_picker().is_none());
     draw_frame_mut(&mut term, &mut app).unwrap();
     let guard_screen = render_full(&term);
     assert!(
@@ -269,9 +269,9 @@ fn focused_only_composer_pin_badges_in_headers_and_sidebar_and_focus_switching()
     for i in 0..30 {
         long_beta.push_str(&format!("Beta line {i:02}\n"));
     }
-    app.thread_transcripts.insert("a2".to_string(), long_beta);
-    app.thread_blocks.remove("a2");
-    app.thread_blocks_synced_md.remove("a2");
+    app.thread_store.thread_transcripts.insert("a2".to_string(), long_beta);
+    app.thread_store.thread_blocks.remove("a2");
+    app.thread_store.thread_blocks_synced_md.remove("a2");
     app.transcript_viewport_mut("a2").scroll_to_top();
 
     app.execute_sidebar_command(":pin a2 1");
@@ -291,8 +291,8 @@ fn focused_only_composer_pin_badges_in_headers_and_sidebar_and_focus_switching()
     assert!(right_hit.composer_inner.is_some());
 
     // Border highlight matches theme.border_focused ONLY on focused pane
-    let focused_border_fg = app.theme_palette.border_focused;
-    let unfocused_border_fg = app.theme_palette.border_unfocused;
+    let focused_border_fg = app.ui_prefs.theme_palette.border_focused;
+    let unfocused_border_fg = app.ui_prefs.theme_palette.border_unfocused;
     let buf = term.backend().buffer();
     assert_eq!(buf[(left_hit.outer_rect.x, left_hit.outer_rect.y)].fg, unfocused_border_fg);
     assert_eq!(buf[(right_hit.outer_rect.x, right_hit.outer_rect.y)].fg, focused_border_fg);
@@ -394,9 +394,9 @@ fn per_pane_mouse_click_focus_wheel_scroll_drag_double_and_triple_click_selectio
     for i in 0..40 {
         beta_md.push_str(&format!("line_{i:02} alpha_word_{i:02} tail\n"));
     }
-    app.thread_transcripts.insert("a2".to_string(), beta_md);
-    app.thread_blocks.remove("a2");
-    app.thread_blocks_synced_md.remove("a2");
+    app.thread_store.thread_transcripts.insert("a2".to_string(), beta_md);
+    app.thread_store.thread_blocks.remove("a2");
+    app.thread_store.thread_blocks_synced_md.remove("a2");
     app.transcript_viewport_mut("a2").scroll_to_top();
 
     // Pin a2 to Right (slot 1), s1 to Bottom-Left? Let's do 2x2 or 1+2:
@@ -405,7 +405,7 @@ fn per_pane_mouse_click_focus_wheel_scroll_drag_double_and_triple_click_selectio
     app.execute_sidebar_command(":pin s1 1");
     app.execute_sidebar_command(":pin a2 2");
     app.request_activate_thread("a1", true);
-    app.pty_screens
+    app.thread_store.pty_screens
         .insert("s1".to_string(), make_snapshot(&["shell_ready"], 24, 40));
 
     let mut term = Terminal::new(TestBackend::new(120, 32)).unwrap();
@@ -482,7 +482,7 @@ fn per_pane_mouse_click_focus_wheel_scroll_drag_double_and_triple_click_selectio
     let x = word_col_x.unwrap();
 
     // Clean single-click in unfocused pane a2 defers focus until Up(Left), then preserves double/triple-click chain
-    app.last_copied_text = None;
+    app.interaction.last_copied_text = None;
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
     assert_eq!(app.active_thread_id(), "a1", "Down must defer focus");
     assert_eq!(app.split.focused_pane, SlotId::Slot2);
@@ -490,14 +490,14 @@ fn per_pane_mouse_click_focus_wheel_scroll_drag_double_and_triple_click_selectio
     assert_eq!(app.active_thread_id(), "a2", "clean click Up focuses a2");
     assert_eq!(app.split.focused_pane, SlotId::Slot3);
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
-    assert!(app.last_copied_text.is_none());
+    assert!(app.interaction.last_copied_text.is_none());
 
     // Double-click marks word without auto-copying; Ctrl+C copies and clears selection
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
-    assert!(app.last_copied_text.is_none(), "double-click must not auto-copy");
+    assert!(app.interaction.last_copied_text.is_none(), "double-click must not auto-copy");
     assert_eq!(app.split.selection_slot, Some(SlotId::Slot3));
     let marked_word = app
-        .pane_selection
+        .interaction.pane_selection
         .as_ref()
         .and_then(|s| s.selected_text.as_deref())
         .expect("double-click marked word");
@@ -506,26 +506,26 @@ fn per_pane_mouse_click_focus_wheel_scroll_drag_double_and_triple_click_selectio
         "expected alpha_word_*, got {marked_word:?}"
     );
     assert!(app.handle_key_event(ctrl('c')));
-    let copied_word = app.last_copied_text.clone().expect("Ctrl+C copied word");
+    let copied_word = app.interaction.last_copied_text.clone().expect("Ctrl+C copied word");
     assert!(
         copied_word.starts_with("alpha_word_"),
         "expected alpha_word_*, got {copied_word:?}"
     );
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
     assert_eq!(app.split.selection_slot, None);
 
     // Triple-click in a2 marks the entire line without auto-copying; Ctrl+Shift+C copies it
-    app.last_copied_text = None;
+    app.interaction.last_copied_text = None;
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Up(MouseButton::Left), x, y)));
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
     assert!(app.handle_mouse_event(mouse(MouseEventKind::Down(MouseButton::Left), x, y)));
-    assert!(app.last_copied_text.is_none(), "triple-click must not auto-copy");
+    assert!(app.interaction.last_copied_text.is_none(), "triple-click must not auto-copy");
     assert!(app.handle_key_event(KeyEvent::new(
         KeyCode::Char('C'),
         KeyModifiers::CONTROL | KeyModifiers::SHIFT
     )));
-    let copied_line = app.last_copied_text.clone().expect("Ctrl+Shift+C copied line");
+    let copied_line = app.interaction.last_copied_text.clone().expect("Ctrl+Shift+C copied line");
     assert!(
         copied_line.contains("line_") && copied_line.contains("tail"),
         "expected full line, got {copied_line:?}"
@@ -544,7 +544,7 @@ fn per_pane_mouse_click_focus_wheel_scroll_drag_double_and_triple_click_selectio
     let a2_hit = app.split.hit_for_slot(SlotId::Slot3).unwrap().clone();
     let a2_inner = a2_hit.content_inner.unwrap();
     let drag_start_x = a2_inner.x;
-    app.last_copied_text = None;
+    app.interaction.last_copied_text = None;
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Left),
         drag_start_x,
@@ -563,16 +563,16 @@ fn per_pane_mouse_click_focus_wheel_scroll_drag_double_and_triple_click_selectio
     )));
     assert_eq!(app.active_thread_id(), "a1", "drag on unfocused pane must not steal focus");
     assert_eq!(app.split.focused_pane, SlotId::Slot2);
-    assert!(app.last_copied_text.is_none(), "drag release must not auto-copy");
+    assert!(app.interaction.last_copied_text.is_none(), "drag release must not auto-copy");
     assert_eq!(app.split.selection_slot, Some(SlotId::Slot3));
     assert!(app.handle_mouse_event(mouse(
         MouseEventKind::Down(MouseButton::Right),
         drag_start_x + 2,
         y
     )));
-    let dragged = app.last_copied_text.clone().expect("right-click copied dragged text");
+    let dragged = app.interaction.last_copied_text.clone().expect("right-click copied dragged text");
     assert_eq!(dragged.chars().count(), 7, "expected 7 chars inclusive, got {dragged:?}");
-    assert!(app.pane_selection.is_none());
+    assert!(app.interaction.pane_selection.is_none());
 
     // Clicking inside Composer enters/keeps WRITE Composer mode; clicking Shell s1 enters Terminal on Up
     let a1_comp = a1_hit.composer_inner.unwrap();
@@ -685,7 +685,7 @@ fn multi_shell_pty_resize_and_live_snapshots_and_unpin_restore_single_size() {
     // Start on s2 (single-pane Terminal)
     app.request_activate_thread("s2", true);
     draw_frame_mut(&mut term, &mut app).unwrap();
-    let single_s2_size = app.last_pty_sizes.get("s2").copied().expect("single s2 size");
+    let single_s2_size = app.thread_store.last_pty_sizes.get("s2").copied().expect("single s2 size");
     app.pending_actions.clear();
 
     // Pin s1 to Left (slot 0) while s2 stays on Active Stage (slot 1)
@@ -789,7 +789,7 @@ async fn runner_dispatches_per_pane_pty_resizes_for_pinned_and_active_shells() {
         let _ = tx_clone.send(Event::Key(key(KeyCode::Char('y'))));
     });
 
-    app.last_frame_area = Some(Rect::new(0, 0, 120, 30));
+    app.interaction.last_frame_area = Some(Rect::new(0, 0, 120, 30));
     timeout(
         Duration::from_secs(3),
         run_with_engine_events(&mut term, app, engine.clone(), key_rx),
@@ -824,7 +824,7 @@ fn pin_modal_preserves_stage_and_existing_pins_across_all_transitions() {
     select_thread_in_tree(&mut app_tr, "a3");
     assert!(app_tr.handle_key_event(key(KeyCode::Char('p'))));
     {
-        let modal = app_tr.pin_slot_picker.as_ref().unwrap();
+        let modal = app_tr.pin_slot_picker().unwrap();
         assert_eq!(modal.options[0].title, "1+2 · Top-Right");
         assert!(modal.options[0].ascii_preview[1].contains("STG"));
         assert!(modal.options[0].ascii_preview[1].contains("NEW"));

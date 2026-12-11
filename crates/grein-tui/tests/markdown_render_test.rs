@@ -412,7 +412,7 @@ fn test_ratatui_test_backend_transcript_renders_aligned_box_table_without_pipe_w
     let backend = TestBackend::new(110, 30);
     let mut terminal = Terminal::new(backend).unwrap();
     let mut app = App::new();
-    app.active_transcript_md = "\
+    app.thread_store.active_transcript_md = "\
 ## Comparing **Pins** vs. **Shared Context**
 
 | Dimension | **Pins** | `shared_context` |
@@ -636,7 +636,7 @@ fn test_assistant_accent_wrapping_and_ratatui_screen() {
     let backend = TestBackend::new(80, 18);
     let mut terminal = Terminal::new(backend).unwrap();
     let mut app = App::new();
-    app.active_transcript_md =
+    app.thread_store.active_transcript_md =
         "# User: hi\n\n## Assistant\nHello world\n\n## Agent (agy)\n\n```rust\nlet x = 1;\n```"
             .to_string();
 
@@ -664,7 +664,7 @@ fn test_assistant_accent_wrapping_and_ratatui_screen() {
         if let Some(byte_idx) = row.find("✦ Hello world") {
             let col = row[..byte_idx].chars().count() as u16;
             let cell = &buf[(col, y)];
-            assert_eq!(cell.fg, app.theme_palette.accent);
+            assert_eq!(cell.fg, app.ui_prefs.theme_palette.accent);
             assert!(cell.modifier.contains(Modifier::BOLD));
             found_cyan_bold_star = true;
             break;
@@ -876,9 +876,9 @@ fn test_ansi_strips_non_sgr_osc_cr_and_survives_malformed_sequences() {
 fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     let mut app = App::new();
     app.submit_composer_prompt("!ls -latr");
-    assert!(app.active_transcript_md.contains("> $ ls -latr"));
+    assert!(app.thread_store.active_transcript_md.contains("> $ ls -latr"));
 
-    let tid = app.active_thread_id.clone();
+    let tid = app.thread_store.active_thread_id.clone();
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ShellOutput {
@@ -891,17 +891,17 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     );
 
     assert!(
-        !app.active_transcript_md.contains("> $ ls -latr"),
+        !app.thread_store.active_transcript_md.contains("> $ ls -latr"),
         "pending stub must be deduplicated: {:?}",
-        app.active_transcript_md
+        app.thread_store.active_transcript_md
     );
-    assert_eq!(app.active_transcript_md.matches("$ ls -latr").count(), 1);
+    assert_eq!(app.thread_store.active_transcript_md.matches("$ ls -latr").count(), 1);
     assert!(app
-        .active_transcript_md
+        .thread_store.active_transcript_md
         .contains("$ ls -latr (exit 0)\n```ansi\n"));
 
     app.submit_composer_prompt("!false");
-    let tid2 = app.active_thread_id.clone();
+    let tid2 = app.thread_store.active_thread_id.clone();
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ShellOutput {
@@ -912,10 +912,10 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
             exit_code: 2,
         },
     );
-    assert!(!app.active_transcript_md.contains("> $ false"));
-    assert!(app.active_transcript_md.contains("$ false (exit 2)\n\n"));
+    assert!(!app.thread_store.active_transcript_md.contains("> $ false"));
+    assert!(app.thread_store.active_transcript_md.contains("$ false (exit 2)\n\n"));
     assert!(!app
-        .active_transcript_md
+        .thread_store.active_transcript_md
         .contains("$ false (exit 2)\n```ansi"));
 
     let backend = TestBackend::new(110, 24);
@@ -939,7 +939,8 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     assert!(!screen.contains("> $ ls -latr"), "{screen}");
 
     let find_cell = |needle: &str| -> (Color, Modifier) {
-        for y in 0..buf.area.height {
+        // Start at row 1 (skip row 0's pane title border) so Nix store paths in cwd cannot collide.
+        for y in 1..buf.area.height {
             let row = &screen_rows[y as usize];
             if let Some(byte_idx) = row.find(needle) {
                 let col = row[..byte_idx].chars().count() as u16;
@@ -951,9 +952,9 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     };
 
     let (exit0_fg, _) = find_cell("(exit 0)");
-    assert_eq!(exit0_fg, app.theme_palette.success);
+    assert_eq!(exit0_fg, app.ui_prefs.theme_palette.success);
     let (exit2_fg, _) = find_cell("(exit 2)");
-    assert_eq!(exit2_fg, app.theme_palette.error);
+    assert_eq!(exit2_fg, app.ui_prefs.theme_palette.error);
     let (dir_fg, dir_mod) = find_cell("src");
     assert_eq!(dir_fg, Color::Blue);
     assert!(dir_mod.contains(Modifier::BOLD));
@@ -962,7 +963,7 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     let (rgb_fg, _) = find_cell("rgb");
     assert_eq!(rgb_fg, Color::Rgb(10, 200, 30));
     let (plain_fg, _) = find_cell("plain");
-    assert_eq!(plain_fg, app.theme_palette.text);
+    assert_eq!(plain_fg, app.ui_prefs.theme_palette.text);
     let (stderr_fg, _) = find_cell("[stderr]");
     assert_eq!(stderr_fg, Color::Red);
 }

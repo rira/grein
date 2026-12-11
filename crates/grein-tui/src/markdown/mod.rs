@@ -341,3 +341,6 @@ mod tests {
         assert_eq!(lines[4].line.spans[0].style.fg, Some(Color::Green));
     }
 }
+
+#[cfg(test)]
+mod tests_wrap;

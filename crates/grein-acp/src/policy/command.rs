@@ -428,6 +428,44 @@ fn skip_sudo_wrapper(words: &[String], mut idx: usize) -> usize {
     idx
 }
 
+trait WrapperUnwrapper: Send + Sync {
+    fn unwrap_next_index(&self, words: &[String], idx: usize) -> Option<usize>;
+}
+
+struct EnvAssignmentUnwrapper;
+
+impl WrapperUnwrapper for EnvAssignmentUnwrapper {
+    fn unwrap_next_index(&self, words: &[String], idx: usize) -> Option<usize> {
+        is_env_assignment(words[idx].as_str()).then_some(idx + 1)
+    }
+}
+
+struct EnvCommandUnwrapper;
+
+impl WrapperUnwrapper for EnvCommandUnwrapper {
+    fn unwrap_next_index(&self, words: &[String], idx: usize) -> Option<usize> {
+        let head = words[idx].as_str();
+        let base = head.rsplit('/').next().unwrap_or(head);
+        (base == "env").then(|| skip_env_wrapper(words, idx))
+    }
+}
+
+struct SudoCommandUnwrapper;
+
+impl WrapperUnwrapper for SudoCommandUnwrapper {
+    fn unwrap_next_index(&self, words: &[String], idx: usize) -> Option<usize> {
+        let head = words[idx].as_str();
+        let base = head.rsplit('/').next().unwrap_or(head);
+        (base == "sudo").then(|| skip_sudo_wrapper(words, idx))
+    }
+}
+
+static WRAPPER_UNWRAPPERS: &[&dyn WrapperUnwrapper] = &[
+    &EnvAssignmentUnwrapper,
+    &EnvCommandUnwrapper,
+    &SudoCommandUnwrapper,
+];
+
 fn subcommand_candidates(seg: &str) -> Option<Vec<String>> {
     let words = shell_words_checked(seg)?;
     let mut candidates = Vec::new();
@@ -443,15 +481,10 @@ fn subcommand_candidates(seg: &str) -> Option<Vec<String>> {
 
     let mut idx = 0usize;
     while idx < words.len() {
-        let head = words[idx].as_str();
-        let base = head.rsplit('/').next().unwrap_or(head);
-        let next_idx = if is_env_assignment(head) {
-            idx + 1
-        } else if base == "env" {
-            skip_env_wrapper(&words, idx)
-        } else if base == "sudo" {
-            skip_sudo_wrapper(&words, idx)
-        } else {
+        let Some(next_idx) = WRAPPER_UNWRAPPERS
+            .iter()
+            .find_map(|unwrapper| unwrapper.unwrap_next_index(&words, idx))
+        else {
             break;
         };
         if next_idx <= idx || next_idx >= words.len() {
@@ -520,39 +553,68 @@ fn segment_is_allowed(policy: &SecurityPolicy, seg: &str) -> bool {
         })
 }
 
+trait CommandSafetyRule: Send + Sync {
+    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool;
+}
+
+struct FindSafetyRule;
+
+impl CommandSafetyRule for FindSafetyRule {
+    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
+        is_unsafe_find_for_pattern(pattern, seg, words)
+    }
+}
+
+struct RgSafetyRule;
+
+impl CommandSafetyRule for RgSafetyRule {
+    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
+        command_matches("rg", seg)
+            && !pattern.contains("--pre")
+            && words.iter().any(|tok| {
+                tok == "--pre"
+                    || tok == "--pre-glob"
+                    || tok.starts_with("--pre=")
+                    || tok.starts_with("--pre-glob=")
+            })
+    }
+}
+
+struct GitDiffShowSafetyRule;
+
+impl CommandSafetyRule for GitDiffShowSafetyRule {
+    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
+        (command_matches("git diff", seg) || command_matches("git show", seg))
+            && !pattern.contains("--output")
+            && !pattern.contains("--ext-diff")
+            && words
+                .iter()
+                .any(|tok| tok == "--output" || tok == "--ext-diff" || tok.starts_with("--output="))
+    }
+}
+
+struct GitBranchSafetyRule;
+
+impl CommandSafetyRule for GitBranchSafetyRule {
+    fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
+        command_matches("git branch", seg) && is_unsafe_git_branch(pattern, words)
+    }
+}
+
+static COMMAND_SAFETY_RULES: &[&dyn CommandSafetyRule] = &[
+    &FindSafetyRule,
+    &RgSafetyRule,
+    &GitDiffShowSafetyRule,
+    &GitBranchSafetyRule,
+];
+
 fn is_unsafe_command_for_pattern(pattern: &str, seg: &str) -> bool {
     let Some(words) = shell_words_checked(seg) else {
         return true;
     };
-    if is_unsafe_find_for_pattern(pattern, seg, &words) {
-        return true;
-    }
-    if command_matches("rg", seg) && !pattern.contains("--pre") {
-        let has_pre = words.iter().any(|tok| {
-            tok == "--pre"
-                || tok == "--pre-glob"
-                || tok.starts_with("--pre=")
-                || tok.starts_with("--pre-glob=")
-        });
-        if has_pre {
-            return true;
-        }
-    }
-    if (command_matches("git diff", seg) || command_matches("git show", seg))
-        && !pattern.contains("--output")
-        && !pattern.contains("--ext-diff")
-    {
-        let has_unsafe_git = words.iter().any(|tok| {
-            tok == "--output" || tok == "--ext-diff" || tok.starts_with("--output=")
-        });
-        if has_unsafe_git {
-            return true;
-        }
-    }
-    if command_matches("git branch", seg) && is_unsafe_git_branch(pattern, &words) {
-        return true;
-    }
-    false
+    COMMAND_SAFETY_RULES
+        .iter()
+        .any(|rule| rule.is_unsafe(pattern, seg, &words))
 }
 
 fn is_unsafe_find_for_pattern(pattern: &str, seg: &str, words: &[String]) -> bool {
@@ -609,20 +671,8 @@ fn is_unsafe_git_branch(pattern: &str, words: &[String]) -> bool {
     false
 }
 
-trait ShellWordTokenizer {
-    fn tokenize(&self, input: &str) -> Option<Vec<String>>;
-}
-
-struct ShellWordsTokenizer;
-
-impl ShellWordTokenizer for ShellWordsTokenizer {
-    fn tokenize(&self, input: &str) -> Option<Vec<String>> {
-        shell_words::split(input).ok()
-    }
-}
-
 fn shell_words_checked(input: &str) -> Option<Vec<String>> {
-    ShellWordsTokenizer.tokenize(input)
+    shell_words::split(input).ok()
 }
 
 /// Matches a command against a pattern. Supports `*` wildcards (internal or trailing);

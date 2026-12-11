@@ -257,7 +257,7 @@ fn shell_path_command_completion_and_floating_popup_render_in_composer() {
     type_str(&mut app, "!grein_custom_c");
 
     let ac = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .expect("shell command ghost completion");
     assert_eq!(ac.active().unwrap().full_text, "!grein_custom_cat");
@@ -410,7 +410,7 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
 
     // Normal Agent prompt ~/... completion + Tab drill-down
     type_str(&mut app, "inspect ~/pro");
-    let ac = app.composer_completion.as_ref().expect("agent tilde match");
+    let ac = app.composer.composer_completion.as_ref().expect("agent tilde match");
     assert_eq!(ac.active().unwrap().full_text, "~/projects/");
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.composer_input(), "inspect ~/projects/");
@@ -418,11 +418,11 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
     assert_eq!(app.composer_input(), "inspect ~/projects/spec.md");
 
     // Built-ins /clear and /resume + ACP commands remain top-priority on /
-    app.input_buffer.clear();
-    app.cursor_position = 0;
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
     type_str(&mut app, "/");
     let slash_cmds: Vec<String> = app
-        .composer_completion
+        .composer.composer_completion
         .as_ref()
         .unwrap()
         .matches
@@ -434,16 +434,16 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
     assert!(slash_cmds.contains(&"/review".to_string()));
 
     // Popup candidate list is cached across repeated calls for identical input
-    let before_popup_computes = app.autocomplete_cache.popup_compute_count();
+    let before_popup_computes = app.composer.autocomplete_cache.popup_compute_count();
     let first_popup = app.slash_popup_candidates();
-    let after_first_compute = app.autocomplete_cache.popup_compute_count();
+    let after_first_compute = app.composer.autocomplete_cache.popup_compute_count();
     assert_eq!(after_first_compute, before_popup_computes + 1);
     let second_popup = app.slash_popup_candidates();
     let third_popup = app.slash_popup_candidates();
     assert_eq!(first_popup, second_popup);
     assert_eq!(first_popup, third_popup);
     assert_eq!(
-        app.autocomplete_cache.popup_compute_count(),
+        app.composer.autocomplete_cache.popup_compute_count(),
         after_first_compute
     );
 
@@ -484,18 +484,18 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
     assert_eq!(cache.transcript_scan_count(), 1);
 
     // And inside App typing loop
-    app.input_buffer.clear();
-    app.cursor_position = 0;
-    app.active_transcript_md = transcript.to_string();
-    let base_scans = app.autocomplete_cache.transcript_scan_count();
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
+    app.thread_store.active_transcript_md = transcript.to_string();
+    let base_scans = app.composer.autocomplete_cache.transcript_scan_count();
     type_str(&mut app, "my_un");
     assert_eq!(
-        app.autocomplete_cache.transcript_scan_count(),
+        app.composer.autocomplete_cache.transcript_scan_count(),
         base_scans + 1
     );
     type_str(&mut app, "ique");
     assert_eq!(
-        app.autocomplete_cache.transcript_scan_count(),
+        app.composer.autocomplete_cache.transcript_scan_count(),
         base_scans + 1
     );
 

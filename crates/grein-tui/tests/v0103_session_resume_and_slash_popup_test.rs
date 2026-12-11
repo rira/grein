@@ -117,10 +117,10 @@ fn resume_and_conversation_commands_intercept_and_prefill_query_without_send_tur
         "/:conversations",
     ] {
         app.pending_actions.clear();
-        app.session_picker = None;
+        app.modals.active = None;
         app.submit_composer_prompt(cmd);
         assert_eq!(app.top_modal(), Some(ActiveModal::SessionPicker));
-        let modal = app.session_picker.as_ref().expect("modal open");
+        let modal = app.session_picker().expect("modal open");
         assert!(modal.loading);
         assert_eq!(modal.query, "");
         assert_eq!(
@@ -145,9 +145,9 @@ fn resume_and_conversation_commands_intercept_and_prefill_query_without_send_tur
         ("/:conversations   api fix  ", "api fix"),
     ] {
         app.pending_actions.clear();
-        app.session_picker = None;
+        app.modals.active = None;
         app.submit_composer_prompt(cmd);
-        let modal = app.session_picker.as_ref().expect("modal open");
+        let modal = app.session_picker().expect("modal open");
         assert_eq!(modal.query, expected_query);
         assert_eq!(modal.cursor, expected_query.len());
         assert_eq!(
@@ -159,10 +159,10 @@ fn resume_and_conversation_commands_intercept_and_prefill_query_without_send_tur
         );
     }
 
-    app.session_picker = None;
+    app.modals.active = None;
     app.open_command_palette("resume oauth");
     app.handle_key_event(key(KeyCode::Enter));
-    let modal = app.session_picker.as_ref().expect("palette opens modal");
+    let modal = app.session_picker().expect("palette opens modal");
     assert_eq!(modal.query, "oauth");
 }
 
@@ -201,7 +201,7 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
             ],
         },
     );
-    let modal = app.session_picker.as_ref().unwrap();
+    let modal = app.session_picker().unwrap();
     assert!(!modal.loading);
     assert!(!modal.only_this_dir, "zero cwd matches must auto-fallback to all dirs");
     assert_eq!(modal.filtered_sessions().len(), 2);
@@ -235,7 +235,7 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
         },
     );
     {
-        let modal = app.session_picker.as_ref().unwrap();
+        let modal = app.session_picker().unwrap();
         assert!(modal.only_this_dir);
         assert_eq!(modal.filtered_sessions().len(), 2);
     }
@@ -248,15 +248,15 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
 
     // Tab toggles to [all dirs], Ctrl+A toggles back to [this dir]
     app.handle_key_event(key(KeyCode::Tab));
-    assert!(!app.session_picker.as_ref().unwrap().only_this_dir);
+    assert!(!app.session_picker().unwrap().only_this_dir);
     assert_eq!(
-        app.session_picker.as_ref().unwrap().filtered_sessions().len(),
+        app.session_picker().unwrap().filtered_sessions().len(),
         3
     );
     app.handle_key_event(ctrl('a'));
-    assert!(app.session_picker.as_ref().unwrap().only_this_dir);
+    assert!(app.session_picker().unwrap().only_this_dir);
     assert_eq!(
-        app.session_picker.as_ref().unwrap().filtered_sessions().len(),
+        app.session_picker().unwrap().filtered_sessions().len(),
         2
     );
 
@@ -264,8 +264,7 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
     app.handle_key_event(key(KeyCode::Tab)); // all dirs
     type_str(&mut app, "other-1");
     assert_eq!(
-        app.session_picker
-            .as_ref()
+        app.session_picker()
             .unwrap()
             .filtered_sessions()
             .iter()
@@ -276,8 +275,7 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
     app.handle_key_event(ctrl('u'));
     type_str(&mut app, "2026-12-06");
     assert_eq!(
-        app.session_picker
-            .as_ref()
+        app.session_picker()
             .unwrap()
             .filtered_sessions()
             .iter()
@@ -287,19 +285,19 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
     );
     app.handle_key_event(ctrl('u'));
     assert_eq!(
-        app.session_picker.as_ref().unwrap().filtered_sessions().len(),
+        app.session_picker().unwrap().filtered_sessions().len(),
         3
     );
 
     // Down / Up / PageDown / PageUp / Mouse scroll navigation
     app.handle_key_event(key(KeyCode::Down));
-    assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(app.session_picker().unwrap().selected_idx, 1);
     app.handle_key_event(key(KeyCode::PageDown));
-    assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 2);
+    assert_eq!(app.session_picker().unwrap().selected_idx, 2);
     app.handle_key_event(key(KeyCode::Up));
-    assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(app.session_picker().unwrap().selected_idx, 1);
     app.handle_key_event(key(KeyCode::PageUp));
-    assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 0);
+    assert_eq!(app.session_picker().unwrap().selected_idx, 0);
     handle_event(
         &mut app,
         Event::Mouse(MouseEvent {
@@ -310,12 +308,12 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
         }),
     )
     .unwrap();
-    assert_eq!(app.session_picker.as_ref().unwrap().selected_idx, 1);
+    assert_eq!(app.session_picker().unwrap().selected_idx, 1);
 
     // Enter dispatches ResumeAgentSession and closes modal
     app.pending_actions.clear();
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.session_picker.is_none());
+    assert!(app.session_picker().is_none());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::ResumeAgentSession {
@@ -343,7 +341,7 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
         "{unsupported_screen}"
     );
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(app.session_picker.is_none());
+    assert!(app.session_picker().is_none());
 }
 
 #[test]
@@ -409,21 +407,21 @@ fn slash_popup_renders_descriptions_cycles_completes_and_dismisses() {
     );
     app.handle_key_event(key(KeyCode::Right));
     assert_eq!(app.composer_input(), "/resume");
-    assert!(app.session_picker.is_none());
+    assert!(app.session_picker().is_none());
 
     // Enter on complete '/resume' submits and opens SessionPickerModal
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.session_picker.is_some());
+    assert!(app.session_picker().is_some());
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(app.session_picker.is_none());
+    assert!(app.session_picker().is_none());
 
     // Typing partial '/res' + Enter completes and opens SessionPickerModal directly
     type_str(&mut app, "/res");
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.session_picker.is_some());
+    assert!(app.session_picker().is_some());
     assert!(app.composer_input().is_empty());
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(app.session_picker.is_none());
+    assert!(app.session_picker().is_none());
 
     // '/:' popup shows Grein commands with descriptions, Tab completes, Esc dismisses
     type_str(&mut app, "/:co");

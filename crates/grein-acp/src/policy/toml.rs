@@ -1,4 +1,4 @@
-use super::{PolicyConfigDecoder, PolicyError, SecurityPolicyPatch};
+use super::{PolicyConfigDecoder, PolicyError, SecurityPolicy, SecurityPolicyPatch};
 
 struct TomlCratePolicyDecoder;
 
@@ -6,6 +6,13 @@ static TOML_CRATE_DECODER: TomlCratePolicyDecoder = TomlCratePolicyDecoder;
 
 pub(super) fn decoder() -> &'static dyn PolicyConfigDecoder {
     &TOML_CRATE_DECODER
+}
+
+pub(super) fn from_toml_configs(
+    global_toml: Option<&str>,
+    local_toml: Option<&str>,
+) -> Result<SecurityPolicy, PolicyError> {
+    SecurityPolicy::from_configs_with_decoder(decoder(), global_toml, local_toml)
 }
 
 impl PolicyConfigDecoder for TomlCratePolicyDecoder {

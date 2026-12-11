@@ -5,9 +5,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use grein_core::port::dto::PtyScreenSnapshot;
+use grein_workspace::driver::{
+    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner,
+};
 use grein_workspace::port::{
-    GitCliInspector, GitInspectorPort, GitWorktreeDriver, PtyShellExecutor, PtySpawnerPort,
-    ShadowCopyIsolator, ShellExecOptions, ShellExecutorPort, TerminalPtyHandle, UnixPtySpawner,
+    GitInspectorPort, PtySpawnerPort, ShellExecOptions, ShellExecutorPort, TerminalPtyHandle,
     WorkspaceIsolationPort,
 };
 use grein_workspace::shadow::SHADOW_META_FILE;

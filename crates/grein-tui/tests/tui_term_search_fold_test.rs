@@ -152,7 +152,7 @@ fn test_dynamic_shell_label_from_env_and_status_bar() {
         "Idle status bar must reflect WRITE mode and compact hint:\n{idle_screen}"
     );
 
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("t-1".to_string(), "streaming".to_string());
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let busy_screen = render_screen(&terminal);
@@ -234,10 +234,10 @@ fn test_pty_scrollback_shortcuts_mouse_scroll_cwd_and_badge_rendering() {
             bytes: b"\x1bk".to_vec(),
         })
     );
-    app.keymap
+    app.ui_prefs.keymap
         .bind(grein_tui::keymap::BindableAction::ScrollUp, "alt+k")
         .unwrap();
-    app.keymap
+    app.ui_prefs.keymap
         .bind(grein_tui::keymap::BindableAction::ScrollDown, "alt+j")
         .unwrap();
     assert!(app.handle_key_event(alt(KeyCode::Char('k'))));
@@ -483,7 +483,7 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
         },
     );
     assert_eq!(
-        unit_app.thread_statuses.get("t-term").map(String::as_str),
+        unit_app.thread_store.thread_statuses.get("t-term").map(String::as_str),
         Some("error")
     );
     unit_app.pending_actions.clear();
@@ -507,7 +507,7 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
     );
     assert!(!unit_app.is_terminal_exited("t-term"));
     assert_ne!(
-        unit_app.thread_statuses.get("t-term").map(String::as_str),
+        unit_app.thread_store.thread_statuses.get("t-term").map(String::as_str),
         Some("error")
     );
 
@@ -624,30 +624,33 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
     // 1. F1 remains unbound in Composer, Tree, and Transcript (single '?' canonical Help trigger)
     app.set_focus(FocusedPane::Composer);
     assert!(!app.handle_key_event(key(KeyCode::F(1))));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
     for pane in [FocusedPane::Tree, FocusedPane::Transcript] {
         app.set_focus(pane);
-        app.help_scroll_offset = 5;
         assert!(app.handle_key_event(key(KeyCode::Char('?'))));
-        assert!(app.show_help_modal, "? must open Help in {pane:?}");
-        assert_eq!(app.help_scroll_offset, 0);
+        assert!(app.is_help_active(), "? must open Help in {pane:?}");
+        app.modals.help_mut().unwrap().scroll_offset = 5;
         app.handle_key_event(key(KeyCode::Char('?')));
-        assert!(!app.show_help_modal, "Second ? must toggle Help closed");
+        assert!(!app.is_help_active(), "Second ? must toggle Help closed");
+        assert!(app.handle_key_event(key(KeyCode::Char('?'))));
+        assert_eq!(app.modals.help().map_or(0, |h| h.scroll_offset), 0);
+        app.handle_key_event(key(KeyCode::Char('?')));
+        assert!(!app.is_help_active(), "Second ? must toggle Help closed");
     }
 
     // 2. '?' opens Help directly in MANAGE Tree while legacy F1 stays unbound; '/' opens Forward Search
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::F(1)));
-    assert!(!app.show_help_modal, "F1 must not open Help");
+    assert!(!app.is_help_active(), "F1 must not open Help");
     app.handle_key_event(key(KeyCode::Char('g')));
-    assert!(app.pending_g_prefix);
+    assert!(app.interaction.pending_g_prefix);
     app.handle_key_event(key(KeyCode::Char('x')));
-    assert!(!app.pending_g_prefix);
-    assert!(!app.show_help_modal);
+    assert!(!app.interaction.pending_g_prefix);
+    assert!(!app.is_help_active());
     app.handle_key_event(key(KeyCode::Char('?')));
-    assert!(app.show_help_modal, "'?' must open Help in Tree");
+    assert!(app.is_help_active(), "'?' must open Help in Tree");
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
 
     // 3. Forward search '/' in Transcript: live recompute, highlight, Enter confirm, n/N + scroll
     app.set_focus(FocusedPane::Transcript);
@@ -655,13 +658,13 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
     assert_eq!(app.active_transcript_scroll_offset(), 0);
 
     app.handle_key_event(key(KeyCode::Char('/')));
-    assert!(app.transcript_search.editing);
-    assert_eq!(app.transcript_search.direction, SearchDirection::Forward);
+    assert!(app.interaction.transcript_search.editing);
+    assert_eq!(app.interaction.transcript_search.direction, SearchDirection::Forward);
     for ch in "needle".chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
-    assert_eq!(app.transcript_search.matches.len(), 3);
-    assert_eq!(app.transcript_search.current_index, Some(0));
+    assert_eq!(app.interaction.transcript_search.matches.len(), 3);
+    assert_eq!(app.interaction.transcript_search.current_index, Some(0));
 
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let searching_screen = render_screen(&terminal);
@@ -690,23 +693,23 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
 
     // Confirm with Enter, then 'n' jumps to match 2 (line 20) & match 3 (line 42) and scrolls viewport
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(!app.transcript_search.editing);
-    assert!(app.transcript_search.is_visible());
+    assert!(!app.interaction.transcript_search.editing);
+    assert!(app.interaction.transcript_search.is_visible());
 
     app.handle_key_event(key(KeyCode::Char('n')));
-    assert_eq!(app.transcript_search.current_index, Some(1));
+    assert_eq!(app.interaction.transcript_search.current_index, Some(1));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(render_screen(&terminal).contains("needle_two"));
     assert!(render_screen(&terminal).contains("/needle [2/3]"));
 
     app.handle_key_event(key(KeyCode::Char('n')));
-    assert_eq!(app.transcript_search.current_index, Some(2));
+    assert_eq!(app.interaction.transcript_search.current_index, Some(2));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(render_screen(&terminal).contains("needle_three"));
 
     // 'N' steps back to match 2
     app.handle_key_event(key(KeyCode::Char('N')));
-    assert_eq!(app.transcript_search.current_index, Some(1));
+    assert_eq!(app.interaction.transcript_search.current_index, Some(1));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert!(render_screen(&terminal).contains("needle_two"));
 
@@ -720,68 +723,68 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let streamed_screen = render_screen(&terminal);
-    assert_eq!(app.transcript_search.matches.len(), 4);
-    assert_eq!(app.transcript_search.current_index, Some(1));
+    assert_eq!(app.interaction.transcript_search.matches.len(), 4);
+    assert_eq!(app.interaction.transcript_search.current_index, Some(1));
     assert!(streamed_screen.contains("/needle [2/4]"), "{streamed_screen}");
 
     // Esc clears search
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(!app.transcript_search.is_visible());
-    assert!(app.transcript_search.query.is_empty());
+    assert!(!app.interaction.transcript_search.is_visible());
+    assert!(app.interaction.transcript_search.query.is_empty());
 
     // 4. Forward search '/' in Tree from bottom: 'n' walks matches cleanly, does not create root
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('G'))); // jump to bottom first
-    let initial_threads = app.threads.len();
+    let initial_threads = app.thread_store.threads.len();
     app.handle_key_event(key(KeyCode::Char('/')));
     for ch in "needlex".chars() {
         app.handle_key_event(key(KeyCode::Char(ch)));
     }
-    assert_eq!(app.transcript_search.matches.len(), 0);
+    assert_eq!(app.interaction.transcript_search.matches.len(), 0);
     app.handle_key_event(key(KeyCode::Backspace));
-    assert_eq!(app.transcript_search.matches.len(), 4);
+    assert_eq!(app.interaction.transcript_search.matches.len(), 4);
     app.handle_key_event(key(KeyCode::Enter));
-    assert!(app.transcript_search.current_index.is_some());
+    assert!(app.interaction.transcript_search.current_index.is_some());
     app.handle_key_event(key(KeyCode::Char('n')));
     assert!(app.pending_actions.is_empty(), "'n' during search must not CreateRoot");
-    assert_eq!(app.threads.len(), initial_threads);
+    assert_eq!(app.thread_store.threads.len(), initial_threads);
     app.handle_key_event(key(KeyCode::Char('N')));
     app.handle_key_event(key(KeyCode::Esc));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    assert!(!app.transcript_search.is_visible());
+    assert!(!app.interaction.transcript_search.is_visible());
 
     // 5. Ctrl+F performs Readline forward_char in Composer (never opens search); '/' opens search in Tree & Transcript
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer = "ab".to_string();
-    app.cursor_position = 0;
+    app.composer.input_buffer = "ab".to_string();
+    app.composer.cursor_position = 0;
     assert!(app.handle_key_event(ctrl('f')));
-    assert!(!app.transcript_search.is_visible());
-    assert_eq!(app.cursor_position, 1);
+    assert!(!app.interaction.transcript_search.is_visible());
+    assert_eq!(app.composer.cursor_position, 1);
 
     for pane in [FocusedPane::Tree, FocusedPane::Transcript] {
         app.set_focus(pane);
         assert!(app.handle_key_event(key(KeyCode::Char('/'))));
-        assert!(app.transcript_search.editing);
-        assert_eq!(app.transcript_search.direction, SearchDirection::Forward);
+        assert!(app.interaction.transcript_search.editing);
+        assert_eq!(app.interaction.transcript_search.direction, SearchDirection::Forward);
         app.handle_key_event(key(KeyCode::Esc));
-        assert!(!app.transcript_search.is_visible());
+        assert!(!app.interaction.transcript_search.is_visible());
     }
 
     // Inside Terminal, F1 and Ctrl+F pass through to PtyWrite
-    app.threads.push(grein_tui::app::ThreadItem {
+    app.thread_store.threads.push(grein_tui::app::ThreadItem {
         id: "t-term".to_string(),
         title: "Shell".to_string(),
         anchors: Vec::new(),
                                          custom_name: None,
     });
-    app.thread_meta.insert(
+    app.thread_store.thread_meta.insert(
         "t-term".to_string(),
         meta_entry("t-term", Some("t-1"), ThreadKind::Terminal, None, None, 0),
     );
     app.switch_thread("t-term");
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::F(1))));
-    assert!(!app.show_help_modal);
+    assert!(!app.is_help_active());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::PtyWrite {
@@ -790,7 +793,7 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
         })
     );
     assert!(app.handle_key_event(ctrl('f')));
-    assert!(!app.transcript_search.is_visible());
+    assert!(!app.interaction.transcript_search.is_visible());
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::PtyWrite {
@@ -869,23 +872,23 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
 
     // compute_ordered_thread_entries remains full while compute_ordered_thread_entries_with_folds hides folded subtrees
     assert_eq!(
-        compute_ordered_thread_entries(&app.threads, &app.thread_meta).len(),
+        compute_ordered_thread_entries(&app.thread_store.threads, &app.thread_store.thread_meta).len(),
         6
     );
     let mut collapsed = BTreeSet::new();
     collapsed.insert("b1".to_string());
     let folded_entries =
-        compute_ordered_thread_entries_with_folds(&app.threads, &app.thread_meta, &collapsed);
+        compute_ordered_thread_entries_with_folds(&app.thread_store.threads, &app.thread_store.thread_meta, &collapsed);
     assert_eq!(folded_entries.len(), 4);
     assert_eq!(folded_entries[1].hidden_descendants, 2);
     assert!(folded_entries[1].has_children);
 
     // Space in Tree folds b1 (selected) -> hides g1 & gg1, renders ▸ and (+2)
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(1); // b1
+    app.thread_store.tree.select_index(1); // b1
     app.handle_key_event(key(KeyCode::Char(' ')));
-    assert!(app.collapsed_threads.contains("b1"));
-    assert_eq!(app.tree.nodes.len(), 4);
+    assert!(app.thread_store.collapsed_threads.contains("b1"));
+    assert_eq!(app.thread_store.tree.nodes.len(), 4);
 
     let mut terminal = Terminal::new(TestBackend::new(110, 24)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -900,7 +903,7 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
 
     // 'h' on already-folded b1 jumps selection to parent r1
     app.handle_key_event(key(KeyCode::Char('h')));
-    let selected_id = match app.tree.nodes.get(app.tree.selected_index().unwrap()) {
+    let selected_id = match app.thread_store.tree.nodes.get(app.thread_store.tree.selected_index().unwrap()) {
         Some(TreeNode::Thread(t)) => t.id.as_str(),
         _ => "",
     };
@@ -908,8 +911,8 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
 
     // 'h' on expanded r1 folds r1 (all 4 descendants hidden -> (+4))
     app.handle_key_event(key(KeyCode::Char('h')));
-    assert!(app.collapsed_threads.contains("r1"));
-    assert_eq!(app.tree.nodes.len(), 2); // r1, r2
+    assert!(app.thread_store.collapsed_threads.contains("r1"));
+    assert_eq!(app.thread_store.tree.nodes.len(), 2); // r1, r2
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let root_folded = render_screen(&terminal);
     assert!(
@@ -919,73 +922,73 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
 
     // 'l' / Right on folded r1 unfolds r1 while staying in Tree
     app.handle_key_event(key(KeyCode::Char('l')));
-    assert!(!app.collapsed_threads.contains("r1"));
+    assert!(!app.thread_store.collapsed_threads.contains("r1"));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     // b1 is still folded (4 visible nodes: r1, b1, b2, r2)
-    assert_eq!(app.tree.nodes.len(), 4);
+    assert_eq!(app.thread_store.tree.nodes.len(), 4);
 
     // Left on expanded r1 folds it; Right unfolds it; Right again steps into 1st child (staying in MANAGE);
     // Enter enters WRITE (Composer)
     app.handle_key_event(key(KeyCode::Left));
-    assert!(app.collapsed_threads.contains("r1"));
+    assert!(app.thread_store.collapsed_threads.contains("r1"));
     app.handle_key_event(key(KeyCode::Right));
-    assert!(!app.collapsed_threads.contains("r1"));
+    assert!(!app.thread_store.collapsed_threads.contains("r1"));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Right));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
-    let sel_after_right = match app.tree.nodes.get(app.tree.selected_index().unwrap()) {
+    let sel_after_right = match app.thread_store.tree.nodes.get(app.thread_store.tree.selected_index().unwrap()) {
         Some(TreeNode::Thread(t)) => t.id.as_str(),
         _ => "",
     };
     assert_eq!(sel_after_right, "b1");
-    app.tree.select_index(0); // r1
+    app.thread_store.tree.select_index(0); // r1
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // Space on leaf b2 is a safe no-op
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(2); // b2
+    app.thread_store.tree.select_index(2); // b2
     app.handle_key_event(key(KeyCode::Char(' ')));
-    assert!(!app.collapsed_threads.contains("b2"));
+    assert!(!app.thread_store.collapsed_threads.contains("b2"));
 
     // Fold r1 & b1, then Tab cycle from r1 to b1 -> g1 -> gg1 auto-unfolds ancestors!
-    app.tree.select_index(0); // r1
+    app.thread_store.tree.select_index(0); // r1
     app.handle_key_event(key(KeyCode::Char(' ')));
-    assert!(app.collapsed_threads.contains("r1"));
-    assert!(app.collapsed_threads.contains("b1"));
-    assert_eq!(app.tree.nodes.len(), 2);
+    assert!(app.thread_store.collapsed_threads.contains("r1"));
+    assert!(app.thread_store.collapsed_threads.contains("b1"));
+    assert_eq!(app.thread_store.tree.nodes.len(), 2);
 
     // Cycle r1 -> b1 -> g1 -> gg1 auto-unfolds ancestors
     app.cycle_branch_in_active_root(true);
     assert_eq!(app.active_thread_id(), "b1");
-    assert!(!app.collapsed_threads.contains("r1"));
+    assert!(!app.thread_store.collapsed_threads.contains("r1"));
     app.cycle_branch_in_active_root(true);
     assert_eq!(app.active_thread_id(), "g1");
-    assert!(!app.collapsed_threads.contains("b1"));
-    assert_eq!(app.tree.nodes.len(), 6);
+    assert!(!app.thread_store.collapsed_threads.contains("b1"));
+    assert_eq!(app.thread_store.tree.nodes.len(), 6);
 
     // Fold r1 again, then switching via custom JumpTerminal binding while g1 is active jumps to child terminal gg1 and unfolds r1 + b1
     app.switch_thread("r1");
-    app.collapsed_threads.insert("r1".to_string());
-    app.collapsed_threads.insert("b1".to_string());
+    app.thread_store.collapsed_threads.insert("r1".to_string());
+    app.thread_store.collapsed_threads.insert("b1".to_string());
     app.switch_thread("g1");
-    assert!(!app.collapsed_threads.contains("r1"));
-    assert!(!app.collapsed_threads.contains("b1"));
-    app.collapsed_threads.insert("r1".to_string());
+    assert!(!app.thread_store.collapsed_threads.contains("r1"));
+    assert!(!app.thread_store.collapsed_threads.contains("b1"));
+    app.thread_store.collapsed_threads.insert("r1".to_string());
     app.set_focus(FocusedPane::Tree);
-    app.keymap
+    app.ui_prefs.keymap
         .bind(grein_tui::keymap::BindableAction::JumpTerminal, "alt+t")
         .unwrap();
     app.handle_key_event(alt(KeyCode::Char('t')));
     assert_eq!(app.active_thread_id(), "gg1");
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
-    assert!(!app.collapsed_threads.contains("r1"));
-    assert_eq!(app.tree.nodes.len(), 6);
+    assert!(!app.thread_store.collapsed_threads.contains("r1"));
+    assert_eq!(app.thread_store.tree.nodes.len(), 6);
 
     // ThreadCreated under folded parent unfolds ancestors automatically
     app.switch_thread("r1");
-    app.collapsed_threads.insert("r1".to_string());
-    app.collapsed_threads.insert("b1".to_string());
+    app.thread_store.collapsed_threads.insert("r1".to_string());
+    app.thread_store.collapsed_threads.insert("b1".to_string());
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ThreadMetadataUpdated {
@@ -1013,10 +1016,10 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
         },
     );
     assert_eq!(app.active_thread_id(), "g1-new");
-    assert!(!app.collapsed_threads.contains("r1"));
-    assert!(!app.collapsed_threads.contains("b1"));
+    assert!(!app.thread_store.collapsed_threads.contains("r1"));
+    assert!(!app.thread_store.collapsed_threads.contains("b1"));
     assert!(app
-        .tree
+        .thread_store.tree
         .nodes
         .iter()
         .any(|n| matches!(n, TreeNode::Thread(t) if t.id == "g1-new")));
@@ -1025,7 +1028,7 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
 #[test]
 fn test_help_modal_documents_search_folding_pty_scroll_restart_and_git_badge() {
     let mut app = App::new();
-    app.show_help_modal = true;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let help = render_screen(&terminal);
@@ -1199,7 +1202,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     );
 
     // Busy agent keeps MANAGE action hints when in MANAGE Tree mode (no WRITE Esc-cancel clobber)
-    app.thread_statuses
+    app.thread_store.thread_statuses
         .insert("t-agent".to_string(), "streaming".to_string());
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let busy_tree_status = render_rect(&terminal, Rect::new(0, 29, 110, 1));
@@ -1208,7 +1211,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
             && busy_tree_status.contains("[↵]write [a]gent [f]ork [s]hell"),
         "Busy agent in MANAGE must keep MANAGE hints:\n{busy_tree_status}"
     );
-    app.thread_statuses.insert("t-agent".to_string(), "idle".to_string());
+    app.thread_store.thread_statuses.insert("t-agent".to_string(), "idle".to_string());
 
     // Terminal focused renders WRITE · SHELL + Ctrl+G manage; Tree focused renders MANAGE · GREIN
     app.set_focus(FocusedPane::Composer);
@@ -1257,7 +1260,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     );
 
     // Active '/' search still routes 'n' to search stepping while 'a' creates an agent
-    app.transcript_search.query = "agent".to_string();
+    app.interaction.transcript_search.query = "agent".to_string();
     assert!(app.handle_key_event(key(KeyCode::Char('n'))));
     assert!(app.pending_actions.is_empty());
     assert!(app.handle_key_event(key(KeyCode::Char('a'))));
@@ -1268,10 +1271,10 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
             cwd: None,
         })
     );
-    app.transcript_search.clear();
+    app.interaction.transcript_search.clear();
 
     // 3. 'w' in Tree enters WRITE (never EnsureThreadWorktree); :worktree in palette emits AppAction::EnsureThreadWorktree
-    app.tree.select_index(1); // t-agent-2 (Agent)
+    app.thread_store.tree.select_index(1); // t-agent-2 (Agent)
     assert!(app.handle_key_event(key(KeyCode::Char('w'))));
     assert!(app.pending_actions.is_empty());
     app.set_focus(FocusedPane::Tree);
@@ -1285,7 +1288,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     );
 
     app.set_focus(FocusedPane::Tree);
-    app.tree.select_index(2); // t-term (Terminal)
+    app.thread_store.tree.select_index(2); // t-term (Terminal)
     app.open_command_palette("worktree");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(
@@ -1303,7 +1306,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     );
 
     // Fallback to active_thread_id when tree selection is absent
-    app.tree = grein_tui::ui::tree::TreeState::default();
+    app.thread_store.tree = grein_tui::ui::tree::TreeState::default();
     app.open_command_palette("worktree");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(
@@ -1314,11 +1317,11 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
     );
 
     // 4. Help modal documents 'n', 's', and 'p' cleanly without overflow at 110x30 and scrolls on 80x12
-    app.show_help_modal = true;
-    app.help_scroll_offset = 5;
+    app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
+    app.modals.help_mut().unwrap().scroll_offset = 5;
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     assert_eq!(
-        app.help_scroll_offset, 0,
+        app.modals.help().map_or(0, |h| h.scroll_offset), 0,
         "Help modal body must fit within 110x30 without vertical scroll overflow"
     );
     let help = render_screen(&terminal);

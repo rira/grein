@@ -825,10 +825,10 @@ fn test_assistant_markdown_leading_table_and_hr_emit_standalone_accent() {
 #[test]
 fn test_assistant_markdown_line_zero_prose_preserves_soft_wrap_meta_and_selection() {
     let mut app = grein_tui::app::App::default();
-    app.active_thread_id = "t1".to_string();
+    app.thread_store.active_thread_id = "t1".to_string();
     let mut tr = ThreadTranscript::new();
     tr.append_assistant_chunk("Alpha beta gamma delta epsilon");
-    app.thread_blocks.insert("t1".to_string(), tr);
+    app.thread_store.thread_blocks.insert("t1".to_string(), tr);
     grein_tui::runner::sync_thread_blocks_md(&mut app, "t1");
 
     let (wrapped, meta) = grein_tui::render::build_transcript_wrapped_lines_with_meta(&app, "t1", 18);
@@ -864,7 +864,7 @@ fn test_assistant_markdown_line_zero_prose_preserves_soft_wrap_meta_and_selectio
 #[test]
 fn test_code_fence_ansi_fence_and_shell_execution_never_trigger_list_hanging_indent() {
     let mut app = grein_tui::app::App::default();
-    app.active_thread_id = "t1".to_string();
+    app.thread_store.active_thread_id = "t1".to_string();
     let mut tr = ThreadTranscript::new();
     tr.append_assistant_chunk(
         "- real bullet item wraps cleanly\n\n```rust\n1. code item wraps cleanly here\n• code bullet wraps cleanly here\n```\n\n```ansi\n1. ansi line wraps cleanly here\n2. ansi second wraps cleanly here\n```",
@@ -875,7 +875,7 @@ fn test_code_fence_ansi_fence_and_shell_execution_never_trigger_list_hanging_ind
         String::new(),
         0,
     );
-    app.thread_blocks.insert("t1".to_string(), tr);
+    app.thread_store.thread_blocks.insert("t1".to_string(), tr);
     grein_tui::runner::sync_thread_blocks_md(&mut app, "t1");
 
     let (wrapped, meta) = grein_tui::render::build_transcript_wrapped_lines_with_meta(&app, "t1", 20);

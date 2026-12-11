@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use tokio::sync::mpsc;
 
 use crate::mcp::AcpMcpServer;
-use crate::stdio::{
+use crate::protocol::{
     AcpConfigOption, AcpInitializeResult, AcpSessionInfo, AcpSessionSummary, DriverEvent,
 };
 
@@ -221,6 +221,260 @@ pub trait AgentDriver: Send + Sync {
     }
 
     async fn shutdown(&self) -> Result<(), AgentDriverError>;
+}
+
+/// Segregated lifecycle port for ACP agent process status, handshake, auth, and shutdown.
+#[async_trait]
+pub trait AgentLifecycle: Send + Sync {
+    fn is_running(&self) -> bool;
+
+    async fn initialize(&self) -> Result<AcpInitializeResult, AgentDriverError>;
+
+    async fn authenticate(&self, method_id: &str) -> Result<(), AgentDriverError>;
+
+    fn recent_stderr(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn exit_status(&self) -> Option<String> {
+        None
+    }
+
+    async fn shutdown(&self) -> Result<(), AgentDriverError>;
+}
+
+/// Segregated session management port for creating, listing, loading, resuming, and closing sessions.
+#[async_trait]
+pub trait SessionStore: Send + Sync {
+    async fn new_session(
+        &self,
+        cwd: &Path,
+        system_prompt_append: Option<&str>,
+    ) -> Result<AcpSessionInfo, AgentDriverError>;
+
+    async fn new_session_with_mcp(
+        &self,
+        cwd: &Path,
+        system_prompt_append: Option<&str>,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError>;
+
+    async fn list_sessions(
+        &self,
+        cwd: Option<&Path>,
+    ) -> Result<Vec<AcpSessionSummary>, AgentDriverError>;
+
+    async fn load_session(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError>;
+
+    async fn resume_session(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError>;
+
+    async fn cancel_session(&self, session_id: &str) -> Result<(), AgentDriverError>;
+
+    async fn close_session(&self, session_id: &str) -> Result<(), AgentDriverError>;
+}
+
+/// Segregated prompt execution port for streaming updates, submitting turns, and replying to permissions.
+#[async_trait]
+pub trait PromptExecutor: Send + Sync {
+    async fn send_prompt(
+        &self,
+        session_id: &str,
+        prompt: &str,
+    ) -> Result<mpsc::UnboundedReceiver<DriverEvent>, AgentDriverError>;
+
+    async fn respond_permission(
+        &self,
+        request_id: serde_json::Value,
+        option_id: Option<&str>,
+    ) -> Result<(), AgentDriverError>;
+
+    fn subscribe_session(&self, session_id: &str) -> mpsc::UnboundedReceiver<DriverEvent>;
+
+    async fn submit_prompt(&self, session_id: &str, prompt: &str) -> Result<(), AgentDriverError>;
+
+    async fn submit_prompt_with_images(
+        &self,
+        session_id: &str,
+        prompt: &str,
+        images: &[AcpImageAttachment],
+    ) -> Result<(), AgentDriverError>;
+}
+
+/// Segregated runtime configuration port for switching session model, mode, and config options.
+#[async_trait]
+pub trait SessionConfigurator: Send + Sync {
+    async fn set_session_model(
+        &self,
+        session_id: &str,
+        model_id: &str,
+    ) -> Result<(), AgentDriverError>;
+
+    async fn set_session_mode(
+        &self,
+        session_id: &str,
+        mode_id: &str,
+    ) -> Result<(), AgentDriverError>;
+
+    async fn set_config_option(
+        &self,
+        session_id: &str,
+        config_id: &str,
+        value: &str,
+    ) -> Result<Vec<AcpConfigOption>, AgentDriverError>;
+}
+
+#[async_trait]
+impl<T: AgentDriver + ?Sized> AgentLifecycle for T {
+    fn is_running(&self) -> bool {
+        AgentDriver::is_running(self)
+    }
+
+    async fn initialize(&self) -> Result<AcpInitializeResult, AgentDriverError> {
+        AgentDriver::initialize(self).await
+    }
+
+    async fn authenticate(&self, method_id: &str) -> Result<(), AgentDriverError> {
+        AgentDriver::authenticate(self, method_id).await
+    }
+
+    fn recent_stderr(&self) -> Vec<String> {
+        AgentDriver::recent_stderr(self)
+    }
+
+    fn exit_status(&self) -> Option<String> {
+        AgentDriver::exit_status(self)
+    }
+
+    async fn shutdown(&self) -> Result<(), AgentDriverError> {
+        AgentDriver::shutdown(self).await
+    }
+}
+
+#[async_trait]
+impl<T: AgentDriver + ?Sized> SessionStore for T {
+    async fn new_session(
+        &self,
+        cwd: &Path,
+        system_prompt_append: Option<&str>,
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        AgentDriver::new_session(self, cwd, system_prompt_append).await
+    }
+
+    async fn new_session_with_mcp(
+        &self,
+        cwd: &Path,
+        system_prompt_append: Option<&str>,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        AgentDriver::new_session_with_mcp(self, cwd, system_prompt_append, mcp_servers).await
+    }
+
+    async fn list_sessions(
+        &self,
+        cwd: Option<&Path>,
+    ) -> Result<Vec<AcpSessionSummary>, AgentDriverError> {
+        AgentDriver::list_sessions(self, cwd).await
+    }
+
+    async fn load_session(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        AgentDriver::load_session(self, session_id, cwd, mcp_servers).await
+    }
+
+    async fn resume_session(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        AgentDriver::resume_session(self, session_id, cwd, mcp_servers).await
+    }
+
+    async fn cancel_session(&self, session_id: &str) -> Result<(), AgentDriverError> {
+        AgentDriver::cancel_session(self, session_id).await
+    }
+
+    async fn close_session(&self, session_id: &str) -> Result<(), AgentDriverError> {
+        AgentDriver::close_session(self, session_id).await
+    }
+}
+
+#[async_trait]
+impl<T: AgentDriver + ?Sized> PromptExecutor for T {
+    async fn send_prompt(
+        &self,
+        session_id: &str,
+        prompt: &str,
+    ) -> Result<mpsc::UnboundedReceiver<DriverEvent>, AgentDriverError> {
+        AgentDriver::send_prompt(self, session_id, prompt).await
+    }
+
+    async fn respond_permission(
+        &self,
+        request_id: serde_json::Value,
+        option_id: Option<&str>,
+    ) -> Result<(), AgentDriverError> {
+        AgentDriver::respond_permission(self, request_id, option_id).await
+    }
+
+    fn subscribe_session(&self, session_id: &str) -> mpsc::UnboundedReceiver<DriverEvent> {
+        AgentDriver::subscribe_session(self, session_id)
+    }
+
+    async fn submit_prompt(&self, session_id: &str, prompt: &str) -> Result<(), AgentDriverError> {
+        AgentDriver::submit_prompt(self, session_id, prompt).await
+    }
+
+    async fn submit_prompt_with_images(
+        &self,
+        session_id: &str,
+        prompt: &str,
+        images: &[AcpImageAttachment],
+    ) -> Result<(), AgentDriverError> {
+        AgentDriver::submit_prompt_with_images(self, session_id, prompt, images).await
+    }
+}
+
+#[async_trait]
+impl<T: AgentDriver + ?Sized> SessionConfigurator for T {
+    async fn set_session_model(
+        &self,
+        session_id: &str,
+        model_id: &str,
+    ) -> Result<(), AgentDriverError> {
+        AgentDriver::set_session_model(self, session_id, model_id).await
+    }
+
+    async fn set_session_mode(
+        &self,
+        session_id: &str,
+        mode_id: &str,
+    ) -> Result<(), AgentDriverError> {
+        AgentDriver::set_session_mode(self, session_id, mode_id).await
+    }
+
+    async fn set_config_option(
+        &self,
+        session_id: &str,
+        config_id: &str,
+        value: &str,
+    ) -> Result<Vec<AcpConfigOption>, AgentDriverError> {
+        AgentDriver::set_config_option(self, session_id, config_id, value).await
+    }
 }
 
 /// Outbound factory port for spawning and handshaking live [`AgentDriver`] instances.

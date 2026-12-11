@@ -379,9 +379,9 @@ fn color_caps_detection_and_render_256color_fallback() {
 
     let mut app = App::new();
     app.set_focus(FocusedPane::Composer);
-    app.input_buffer = "hello".to_string();
-    app.cursor_position = 5;
-    let orig_palette = app.theme_palette.clone();
+    app.composer.input_buffer = "hello".to_string();
+    app.composer.cursor_position = 5;
+    let orig_palette = app.ui_prefs.theme_palette.clone();
 
     let mut tc_term = Terminal::new(TestBackend::new(80, 20)).unwrap();
     tc_term
@@ -415,7 +415,7 @@ fn color_caps_detection_and_render_256color_fallback() {
         .draw(|f| render_app_mut_with_color_support(f, &mut app, false))
         .unwrap();
     assert_eq!(
-        app.theme_palette, orig_palette,
+        app.ui_prefs.theme_palette, orig_palette,
         "render_app_mut_with_color_support must restore original RGB theme_palette"
     );
     let has_rgb_in_mut_256 = mut_term

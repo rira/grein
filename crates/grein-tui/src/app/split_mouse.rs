@@ -4,15 +4,12 @@ use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 
-use crate::engine_port::PtyMouseMode;
 use crate::markdown::LineMeta;
-use crate::runner::now_epoch_ms;
 use crate::selection::{selection_thread_id, PaneSelection, SelectionPane};
 use crate::split::{SplitPaneHit, SplitPaneKind};
 
+use super::mouse_selection::{clamp_pos_to_content, resolve_table_cell_cols_for_pane};
 use super::types::{App, AppAction, FocusedPane, SidebarView};
-
-const DOUBLE_CLICK_WINDOW_MS: u64 = 400;
 
 impl App {
     pub(super) fn select_word_in_content(
@@ -26,11 +23,11 @@ impl App {
     ) {
         let resolved = match pane {
             SelectionPane::Terminal => self
-                .frozen_pty_snapshot
+                .interaction.frozen_pty_snapshot
                 .as_ref()
                 .filter(|(tid, _)| tid == display_thread_id)
                 .map(|(_, s)| s)
-                .or_else(|| self.pty_screens.get(display_thread_id))
+                .or_else(|| self.thread_store.pty_screens.get(display_thread_id))
                 .and_then(|snap| {
                     let row = snap.cells.get(content_row)?;
                     let is_wrapped = snap.row_wrapped.get(content_row).copied().unwrap_or(false);
@@ -44,8 +41,8 @@ impl App {
         };
 
         let Some((start, end, cell_cols)) = resolved else {
-            self.pane_selection = None;
-            self.frozen_pty_snapshot = None;
+            self.interaction.pane_selection = None;
+            self.interaction.frozen_pty_snapshot = None;
             self.split.selection_slot = None;
             return;
         };
@@ -62,13 +59,13 @@ impl App {
             selected_text: None,
         };
         let text = self.extract_selection_text_with_lines(&sel, display_thread_id, lines, meta);
-        self.frozen_pty_snapshot = None;
+        self.interaction.frozen_pty_snapshot = None;
         if text.is_empty() {
-            self.pane_selection = None;
+            self.interaction.pane_selection = None;
             self.split.selection_slot = None;
         } else {
             sel.selected_text = Some(text);
-            self.pane_selection = Some(sel);
+            self.interaction.pane_selection = Some(sel);
         }
     }
 
@@ -136,13 +133,13 @@ impl App {
                 };
                 let text =
                     self.extract_selection_text_with_lines(&sel, display_thread_id, lines, meta);
-                self.frozen_pty_snapshot = None;
+                self.interaction.frozen_pty_snapshot = None;
                 if text.is_empty() {
-                    self.pane_selection = None;
+                    self.interaction.pane_selection = None;
                     self.split.selection_slot = None;
                 } else {
                     sel.selected_text = Some(text);
-                    self.pane_selection = Some(sel);
+                    self.interaction.pane_selection = Some(sel);
                 }
                 return;
             }
@@ -150,11 +147,11 @@ impl App {
 
         let end_col = match pane {
             SelectionPane::Terminal => self
-                .frozen_pty_snapshot
+                .interaction.frozen_pty_snapshot
                 .as_ref()
                 .filter(|(tid, _)| tid == display_thread_id)
                 .map(|(_, s)| s)
-                .or_else(|| self.pty_screens.get(display_thread_id))
+                .or_else(|| self.thread_store.pty_screens.get(display_thread_id))
                 .and_then(|snap| {
                     let row = snap.cells.get(content_row)?;
                     let is_wrapped = snap.row_wrapped.get(content_row).copied().unwrap_or(false);
@@ -170,8 +167,8 @@ impl App {
         };
 
         let Some(line_end) = end_col else {
-            self.pane_selection = None;
-            self.frozen_pty_snapshot = None;
+            self.interaction.pane_selection = None;
+            self.interaction.frozen_pty_snapshot = None;
             self.split.selection_slot = None;
             return;
         };
@@ -188,13 +185,13 @@ impl App {
             selected_text: None,
         };
         let text = self.extract_selection_text_with_lines(&sel, display_thread_id, lines, meta);
-        self.frozen_pty_snapshot = None;
+        self.interaction.frozen_pty_snapshot = None;
         if text.is_empty() {
-            self.pane_selection = None;
+            self.interaction.pane_selection = None;
             self.split.selection_slot = None;
         } else {
             sel.selected_text = Some(text);
-            self.pane_selection = Some(sel);
+            self.interaction.pane_selection = Some(sel);
         }
     }
 
@@ -202,7 +199,7 @@ impl App {
         if !self.split.rendered_panes.is_empty() {
             return self.split.rendered_panes.clone();
         }
-        let Some(area) = self.last_frame_area else {
+        let Some(area) = self.interaction.last_frame_area else {
             return Vec::new();
         };
         if area.width == 0 || area.height == 0 {
@@ -255,7 +252,7 @@ impl App {
         if hit.is_preview {
             return;
         }
-        if tid != &self.active_thread_id {
+        if tid != &self.thread_store.active_thread_id {
             let _ = self.request_activate_thread(tid, true);
         } else if self.is_group_thread(tid) {
             self.focus_tree();
@@ -267,15 +264,11 @@ impl App {
     }
 
     fn clamp_to_hit_content(hit: &SplitPaneHit, inner: Rect, pos: Position) -> (usize, usize) {
-        let clamped_col = pos.x.clamp(inner.left(), inner.right().saturating_sub(1));
-        let clamped_row = pos.y.clamp(inner.top(), inner.bottom().saturating_sub(1));
-        let local_col = usize::from(clamped_col - inner.x);
-        let local_row = usize::from(clamped_row - inner.y);
         let scroll_y = match hit.kind {
             SplitPaneKind::Terminal => 0,
             _ => hit.scroll_y,
         };
-        (scroll_y + local_row, local_col)
+        clamp_pos_to_content(inner, scroll_y, pos)
     }
 
     fn update_split_drag_selection(&mut self, hits: &[SplitPaneHit], pos: Position) -> bool {
@@ -291,31 +284,14 @@ impl App {
             self.clear_pane_selection();
             return false;
         };
-        let Some(pane) = self.pane_selection.as_ref().map(|s| s.pane) else {
-            return false;
-        };
         let focus = Self::clamp_to_hit_content(hit, inner, pos);
-        let cell_cols = if pane != SelectionPane::Terminal {
-            self.pane_selection.as_ref().and_then(|sel| {
-                crate::selection::resolve_same_table_cell(&hit.rendered_meta, sel.anchor, focus)
-                    .map(|(_, cs, ce)| (cs, ce))
-            })
-        } else {
-            None
-        };
-        if let Some(ref mut sel) = self.pane_selection {
-            if sel.press_pos.is_some_and(|p| p != (pos.x, pos.y)) || focus != sel.anchor {
-                sel.drag_moved = true;
-            }
-            sel.focus = focus;
-            sel.cell_cols = cell_cols;
-        }
+        self.apply_drag_focus_to_selection(focus, pos, &hit.rendered_meta);
         true
     }
 
     fn finish_split_drag_selection(&mut self, hits: &[SplitPaneHit], pos: Position) -> bool {
-        let Some(mut sel) = self.pane_selection.take() else {
-            self.frozen_pty_snapshot = None;
+        let Some(mut sel) = self.interaction.pane_selection.take() else {
+            self.interaction.frozen_pty_snapshot = None;
             self.split.selection_slot = None;
             return false;
         };
@@ -324,7 +300,7 @@ impl App {
             .selection_slot
             .and_then(|sid| hits.iter().find(|h| h.slot_id == sid));
         let Some(hit) = hit_opt.cloned() else {
-            self.frozen_pty_snapshot = None;
+            self.interaction.frozen_pty_snapshot = None;
             self.split.selection_slot = None;
             return false;
         };
@@ -335,44 +311,27 @@ impl App {
         if sel.press_pos.is_some_and(|p| p != (pos.x, pos.y)) || sel.focus != sel.anchor {
             sel.drag_moved = true;
         }
-        sel.cell_cols = if sel.pane != SelectionPane::Terminal {
-            crate::selection::resolve_same_table_cell(&hit.rendered_meta, sel.anchor, sel.focus)
-                .map(|(_, cs, ce)| (cs, ce))
-        } else {
-            None
-        };
-        let click_count = self.last_click_info.map(|(_, _, _, count)| count);
+        sel.cell_cols =
+            resolve_table_cell_cols_for_pane(sel.pane, &hit.rendered_meta, sel.anchor, sel.focus);
+        let click_count = self.interaction.last_click_info.map(|(_, _, _, count)| count);
         if !sel.drag_moved {
-            self.frozen_pty_snapshot = None;
+            self.interaction.frozen_pty_snapshot = None;
             self.split.selection_slot = None;
             if click_count == Some(1) && hit.content_inner.is_some_and(|r| r.contains(pos)) {
-                let saved_click_info = self.last_click_info;
+                let saved_click_info = self.interaction.last_click_info;
                 self.focus_split_slot_from_mouse(&hit);
                 if !self.has_active_modal() {
-                    self.last_click_info = saved_click_info;
+                    self.interaction.last_click_info = saved_click_info;
                 }
             }
             return true;
         }
-        self.last_click_info = None;
         let tid = hit
             .thread_id
             .as_deref()
-            .unwrap_or(&self.active_thread_id);
-        let text = self.extract_selection_text_with_lines(
-            &sel,
-            tid,
-            &hit.rendered_lines,
-            &hit.rendered_meta,
-        );
-        self.frozen_pty_snapshot = None;
-        if text.is_empty() {
-            self.pane_selection = None;
-            self.split.selection_slot = None;
-        } else {
-            sel.selected_text = Some(text);
-            self.pane_selection = Some(sel);
-        }
+            .unwrap_or(&self.thread_store.active_thread_id)
+            .to_string();
+        self.finalize_drag_selection_text(sel, &tid, &hit.rendered_lines, &hit.rendered_meta);
         true
     }
 
@@ -402,12 +361,12 @@ impl App {
                 }
                 SplitPaneKind::WorktreeDiff => {
                     if is_up {
-                        self.worktree_diff_scroll = self.worktree_diff_scroll.saturating_sub(3);
+                        self.worktree_panel.worktree_diff_scroll = self.worktree_panel.worktree_diff_scroll.saturating_sub(3);
                     } else {
-                        self.worktree_diff_scroll = self
-                            .worktree_diff_scroll
+                        self.worktree_panel.worktree_diff_scroll = self
+                            .worktree_panel.worktree_diff_scroll
                             .saturating_add(3)
-                            .min(self.worktree_diff_max_scroll);
+                            .min(self.worktree_panel.worktree_diff_max_scroll);
                     }
                     return true;
                 }
@@ -415,7 +374,7 @@ impl App {
             }
         }
         if tree_inner.is_some_and(|r| r.contains(pos))
-            || (self.focused_pane == FocusedPane::Tree && !self.sidebar_hidden)
+            || (self.interaction.focused_pane == FocusedPane::Tree && !self.ui_prefs.sidebar_hidden)
         {
             return self.handle_tree_scroll(is_up);
         }
@@ -426,7 +385,7 @@ impl App {
         let rects = self.effective_pane_rects();
         let pos = Position::new(mouse.column, mouse.row);
         let hits = self.effective_split_hits();
-        let is_dragging = self.pane_selection.as_ref().is_some_and(|s| s.dragging);
+        let is_dragging = self.interaction.pane_selection.as_ref().is_some_and(|s| s.dragging);
 
         if is_dragging {
             match mouse.kind {
@@ -448,43 +407,19 @@ impl App {
         }
 
         if !is_dragging
-            && self.focused_pane == FocusedPane::Terminal
+            && self.interaction.focused_pane == FocusedPane::Terminal
             && self.active_is_terminal()
-            && !self.is_terminal_exited(&self.active_thread_id)
+            && !self.is_terminal_exited(&self.thread_store.active_thread_id)
             && !mouse.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
         {
             if let Some(hit) = hits.iter().find(|h| {
                 h.kind == SplitPaneKind::Terminal
-                    && h.thread_id.as_deref() == Some(self.active_thread_id.as_str())
+                    && h.thread_id.as_deref() == Some(self.thread_store.active_thread_id.as_str())
                     && h.content_inner.is_some_and(|r| r.contains(pos))
             }) {
-                if let (Some(inner), Some(snap)) = (
-                    hit.content_inner,
-                    self.pty_screens.get(&self.active_thread_id),
-                ) {
-                    if snap.mouse_protocol_mode != PtyMouseMode::None && snap.scrollback_offset == 0
-                    {
-                        let local_col = mouse.column - inner.x;
-                        let local_row = mouse.row - inner.y;
-                        if let Some(bytes) = crate::vt_input::encode_mouse_event(
-                            mouse,
-                            local_col,
-                            local_row,
-                            snap.mouse_protocol_mode,
-                            snap.mouse_protocol_encoding,
-                        ) {
-                            self.pending_actions.push_back(AppAction::PtyWrite {
-                                thread_id: self.active_thread_id.clone(),
-                                bytes,
-                            });
-                            return true;
-                        }
-                        if !matches!(
-                            mouse.kind,
-                            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                        ) {
-                            return false;
-                        }
+                if let Some(inner) = hit.content_inner {
+                    if let Some(handled) = self.try_forward_pty_mouse(inner, mouse) {
+                        return handled;
                     }
                 }
             }
@@ -521,11 +456,10 @@ impl App {
                         self.focus_split_slot_from_mouse(&hit);
                         if hit.kind == SplitPaneKind::EmptyStage {
                             self.focus_tree();
-                            self.sidebar_view = SidebarView::Grein;
+                            self.worktree_panel.sidebar_view = SidebarView::Grein;
                         }
                         return true;
                     }
-                    let prev_click_info = self.last_click_info;
                     let pane = match hit.kind {
                         SplitPaneKind::Terminal => SelectionPane::Terminal,
                         SplitPaneKind::WorktreeDiff => SelectionPane::WorktreeDiff,
@@ -534,68 +468,17 @@ impl App {
                     let tid = hit
                         .thread_id
                         .clone()
-                        .unwrap_or_else(|| self.active_thread_id.clone());
-                    let local_col = usize::from(pos.x - inner.x);
-                    let local_row = usize::from(pos.y - inner.y);
-                    let content_row = if pane == SelectionPane::Terminal {
-                        local_row
-                    } else {
-                        hit.scroll_y + local_row
-                    };
-                    let now_ms = now_epoch_ms();
-                    let click_count = match prev_click_info {
-                        Some((prev_ms, prev_col, prev_row, prev_count))
-                            if prev_col == pos.x
-                                && prev_row == pos.y
-                                && now_ms >= prev_ms
-                                && now_ms - prev_ms <= DOUBLE_CLICK_WINDOW_MS =>
-                        {
-                            (prev_count % 3) + 1
-                        }
-                        _ => 1,
-                    };
-                    self.last_click_info = Some((now_ms, pos.x, pos.y, click_count));
-                    if pane == SelectionPane::Terminal {
-                        self.frozen_pty_snapshot = self
-                            .pty_screens
-                            .get(&tid)
-                            .cloned()
-                            .map(|s| (tid.clone(), s));
-                    } else {
-                        self.frozen_pty_snapshot = None;
-                    }
+                        .unwrap_or_else(|| self.thread_store.active_thread_id.clone());
                     self.split.selection_slot = Some(hit.slot_id);
-                    match click_count {
-                        2 => self.select_word_in_content(
-                            pane,
-                            &tid,
-                            content_row,
-                            local_col,
-                            &hit.rendered_lines,
-                            &hit.rendered_meta,
-                        ),
-                        3 => self.select_line_in_content(
-                            pane,
-                            &tid,
-                            content_row,
-                            local_col,
-                            &hit.rendered_lines,
-                            &hit.rendered_meta,
-                        ),
-                        _ => {
-                            self.pane_selection = Some(PaneSelection {
-                                pane,
-                                thread_id: selection_thread_id(pane, &tid),
-                                anchor: (content_row, local_col),
-                                focus: (content_row, local_col),
-                                dragging: true,
-                                drag_moved: false,
-                                press_pos: Some((pos.x, pos.y)),
-                                cell_cols: None,
-                                selected_text: None,
-                            });
-                        }
-                    }
+                    self.begin_pane_press_selection(super::mouse_selection::PaneSelectionPress {
+                        pane,
+                        display_thread_id: &tid,
+                        pos,
+                        inner,
+                        scroll_y: hit.scroll_y,
+                        lines: &hit.rendered_lines,
+                        meta: &hit.rendered_meta,
+                    });
                     return true;
                 }
                 self.clear_pane_selection();

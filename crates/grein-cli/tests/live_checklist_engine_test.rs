@@ -10,7 +10,10 @@ use grein_acp::{
     AgentDriverError, AgentDriverFactory, DriverEvent,
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
-use grein_cli::engine::{AcpBackendConfig, EngineClient, EngineDependencies, InProcessEngine};
+use grein_cli::engine::{
+    AcpBackendConfig, AgentTurnPort, EngineClient, EngineDependencies, InProcessEngine,
+    ThreadUseCasePort,
+};
 use grein_core::port::dto::{PlanEntry, PlanEntryStatus, TuiEngineEvent};
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_tui::engine_port::TuiEnginePort;

@@ -1,24 +1,25 @@
 use std::sync::Arc;
 
 use crate::app::{
-    compute_transcript_cache_key, search_matches_fingerprint, shorten_terminal_cwd,
-    worktree_display_label, AppState, FocusedPane, SearchHighlightCacheKey, TranscriptCacheKey,
-    TranscriptRenderCache,
+    compute_transcript_cache_key_with_theme, search_matches_fingerprint,
+    worktree_display_label, AppState, FocusedPane, SearchHighlightCacheKey,
+    TranscriptCacheKey, TranscriptRenderCache,
 };
-use crate::engine_port::{PtyCell, PtyColor};
 use crate::markdown::{LineMeta, WrappableLine};
 use crate::search::{highlight_lines_with_matches, SearchDirection, TranscriptSearchState};
 use crate::selection::{apply_selection_highlight, SelectionPane};
 use crate::split::SlotId;
-use ratatui::layout::{Position, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use crate::theme::ThemePalette;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::widgets::{Borders, Paragraph};
 use ratatui::Frame;
 
 use super::group_pane::format_agent_pane_title_with_pin;
 use super::layout::{
     right_pane_border_style_for_slot, right_pane_selection_colors, rounded_block,
+    rounded_block_styled,
 };
 
 pub(super) struct TranscriptPaneRenderResult {
@@ -38,310 +39,45 @@ pub(super) struct WorktreeDiffRenderResult {
     pub(super) meta: Arc<Vec<LineMeta>>,
 }
 
-fn map_pty_color(color: PtyColor) -> Color {
-    match color {
-        PtyColor::Default => Color::Reset,
-        PtyColor::Indexed(idx) => Color::Indexed(idx),
-        PtyColor::Rgb(r, g, b) => Color::Rgb(r, g, b),
-    }
-}
-
-fn pty_cell_style(cell: &PtyCell) -> Style {
-    let mut style = Style::default()
-        .fg(map_pty_color(cell.fg))
-        .bg(map_pty_color(cell.bg));
-    if cell.bold {
-        style = style.add_modifier(Modifier::BOLD);
-    }
-    if cell.italic {
-        style = style.add_modifier(Modifier::ITALIC);
-    }
-    if cell.underline {
-        style = style.add_modifier(Modifier::UNDERLINED);
-    }
-    if cell.inverse {
-        style = style.add_modifier(Modifier::REVERSED);
-    }
-    style
-}
-
-pub(super) fn render_terminal_pane(
-    f: &mut Frame,
-    area: Rect,
-    state: &AppState,
-    display_thread_id: &str,
-    preview_title: Option<&str>,
-    terminal_focused: bool,
-) -> Option<Rect> {
-    let borders = if state.sidebar_hidden {
-        Borders::TOP | Borders::BOTTOM
-    } else {
-        Borders::ALL
-    };
-    render_terminal_pane_opts(
-        f,
-        area,
-        state,
-        display_thread_id,
-        preview_title.is_some(),
-        terminal_focused,
-        borders,
-        false,
-        true,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn render_terminal_pane_opts(
-    f: &mut Frame,
-    area: Rect,
-    state: &AppState,
-    display_thread_id: &str,
-    is_preview: bool,
-    terminal_focused: bool,
-    borders: Borders,
-    is_pinned: bool,
-    selection_active: bool,
-    slot_id: Option<SlotId>,
-) -> Option<Rect> {
-    if area.width == 0 || area.height == 0 {
-        return None;
-    }
-
-    let theme = &state.theme_palette;
-    let raw_title = state
-        .threads
-        .iter()
-        .find(|t| t.id == display_thread_id)
-        .map(|t| t.title.as_str())
-        .unwrap_or("Terminal");
-    let parts = state.display_parts_for_elided(display_thread_id, raw_title, false);
-    let short_cwd = state
-        .pty_screens
-        .get(display_thread_id)
-        .and_then(|s| s.cwd.as_deref())
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            state
-                .thread_meta
-                .get(display_thread_id)
-                .and_then(|m| m.cwd.as_deref())
-                .filter(|s| !s.trim().is_empty())
-        })
-        .map(shorten_terminal_cwd);
-
-    let label = match (parts.custom_name.as_deref(), short_cwd.as_deref()) {
-        (Some(name), Some(cwd)) => format!("[{name}] · {cwd}"),
-        (Some(name), None) => format!("[{name}]"),
-        (None, Some(cwd)) => cwd.to_string(),
-        (None, None) => parts.auto_label,
-    };
-    let pin_prefix = if is_pinned { "📌 " } else { "" };
-    let left_title = if is_preview {
-        format!(" {pin_prefix}>_ {label} (Preview) ")
-    } else {
-        format!(" {pin_prefix}>_ {label} ")
-    };
-    let status_pill = match state.terminal_exit_code(display_thread_id) {
-        Some(Some(0)) => Some((" ✓ exit 0 ".to_string(), theme.success)),
-        Some(Some(c)) => Some((format!(" ✗ exit {c} "), theme.error)),
-        Some(None) => Some((" ✓ exited ".to_string(), theme.muted)),
-        None => None,
-    };
-
-    let term_border_style = right_pane_border_style_for_slot(
-        state,
-        FocusedPane::Terminal,
-        slot_id,
-        terminal_focused,
-    );
-    let mut block = Block::default()
-        .title(left_title)
-        .borders(borders)
-        .border_type(BorderType::Rounded)
-        .border_style(term_border_style);
-    if let Some((pill, status_color)) = status_pill {
-        block = block.title_top(
-            Line::from(Span::styled(
-                pill,
-                Style::default()
-                    .fg(status_color)
-                    .add_modifier(Modifier::BOLD),
-            ))
-            .right_aligned(),
-        );
-    }
-    if let Some(footer_line) =
-        super::pane_telemetry::format_shell_footer_line(state, display_thread_id, area.width, theme)
-    {
-        block = block.title_bottom(footer_line.right_aligned());
-    }
-    if theme.panel_bg != Color::Reset {
-        block = block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
-    }
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-
-    if inner.width == 0 || inner.height == 0 {
-        return None;
-    }
-
-    let snap_opt = state
-        .frozen_pty_snapshot
-        .as_ref()
-        .filter(|(tid, _)| tid == display_thread_id)
-        .map(|(_, snap)| snap)
-        .or_else(|| state.pty_screens.get(display_thread_id));
-
-    if let Some(snap) = snap_opt {
-        let buf = f.buffer_mut();
-        for r in 0..inner.height {
-            let Some(row) = snap.cells.get(r as usize) else {
-                break;
-            };
-            let y = inner.y + r;
-            let mut skip_cols = 0usize;
-            for c in 0..inner.width {
-                if skip_cols > 0 {
-                    skip_cols -= 1;
-                    continue;
-                }
-                let Some(cell) = row.get(c as usize) else {
-                    break;
-                };
-                if cell.is_wide_continuation {
-                    continue;
-                }
-                let x = inner.x + c;
-                let style = pty_cell_style(cell);
-                let raw_sym = if cell.contents.is_empty() {
-                    " "
-                } else {
-                    cell.contents.as_str()
-                };
-                let vt_width: usize = if row
-                    .get(c as usize + 1)
-                    .is_some_and(|n| n.is_wide_continuation)
-                {
-                    2
-                } else {
-                    1
-                };
-                let remaining = (inner.width - c) as usize;
-                if vt_width == 2 {
-                    if c as usize + 1 >= inner.width as usize || remaining < 2 {
-                        buf[(x, y)].set_symbol(" ").set_style(style).set_skip(false);
-                    } else {
-                        let w = Span::raw(raw_sym).width();
-                        if w == 2 {
-                            buf[(x, y)]
-                                .set_symbol(raw_sym)
-                                .set_style(style)
-                                .set_skip(false);
-                            buf[(x + 1, y)]
-                                .set_symbol(" ")
-                                .set_style(style)
-                                .set_skip(true);
-                        } else if w == 1 {
-                            buf[(x, y)]
-                                .set_symbol(raw_sym)
-                                .set_style(style)
-                                .set_skip(false);
-                            buf[(x + 1, y)]
-                                .set_symbol(" ")
-                                .set_style(style)
-                                .set_skip(false);
-                        } else {
-                            buf[(x, y)].set_symbol(" ").set_style(style).set_skip(false);
-                            buf[(x + 1, y)]
-                                .set_symbol(" ")
-                                .set_style(style)
-                                .set_skip(false);
-                        }
-                        skip_cols = 1;
-                    }
-                } else {
-                    let mut stripped_owned: Option<String> = None;
-                    let mut w = Span::raw(raw_sym).width();
-                    if w > 1 && raw_sym.contains('\u{fe0f}') {
-                        let cleaned: String =
-                            raw_sym.chars().filter(|&ch| ch != '\u{fe0f}').collect();
-                        w = Span::raw(cleaned.as_str()).width();
-                        stripped_owned = Some(cleaned);
-                    }
-                    let sym = stripped_owned.as_deref().unwrap_or(raw_sym);
-                    if w == 0 || w > vt_width || w > remaining {
-                        buf[(x, y)].set_symbol(" ").set_style(style).set_skip(false);
-                    } else {
-                        buf[(x, y)].set_symbol(sym).set_style(style).set_skip(false);
-                    }
-                }
-            }
-        }
-
-        if selection_active {
-            if let Some(ref sel) = state.pane_selection {
-                if sel.pane == SelectionPane::Terminal && sel.matches_thread(display_thread_id) {
-                    let (sel_bg, sel_fg) =
-                        right_pane_selection_colors(state, FocusedPane::Terminal);
-                    apply_selection_highlight(buf, inner, 0, sel, sel_bg, sel_fg);
-                }
-            }
-        }
-
-        if terminal_focused
-            && !is_preview
-            && snap.scrollback_offset == 0
-            && !snap.hide_cursor
-            && !snap.exited
-            && !state.has_active_modal()
-            && !state.transcript_search.editing
-        {
-            let cursor_x = inner.x + snap.cursor_col.min(inner.width.saturating_sub(1));
-            let cursor_y = inner.y + snap.cursor_row.min(inner.height.saturating_sub(1));
-            f.set_cursor_position(Position::new(cursor_x, cursor_y));
-        }
-    } else {
-        let msg = if state.terminal_exit_code(display_thread_id).is_some() {
-            "Terminal process exited"
-        } else {
-            "Starting terminal..."
-        };
-        f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                msg,
-                Style::default().fg(theme.muted),
-            ))),
-            inner,
-        );
-    }
-
-    Some(inner)
-}
+pub(super) use super::terminal_pane::{render_terminal_pane, render_terminal_pane_opts};
 
 pub(super) fn render_worktree_diff_pane(
     f: &mut Frame,
     area: Rect,
     state: &AppState,
+    theme: &ThemePalette,
     capture_lines: bool,
+    home_dir: Option<&str>,
 ) -> WorktreeDiffRenderResult {
-    let borders = if state.sidebar_hidden {
+    let borders = if state.ui_prefs.sidebar_hidden {
         Borders::TOP | Borders::BOTTOM
     } else {
         Borders::ALL
     };
-    render_worktree_diff_pane_opts(f, area, state, capture_lines, borders, true, None)
+    render_worktree_diff_pane_opts(
+        f,
+        area,
+        state,
+        theme,
+        capture_lines,
+        borders,
+        true,
+        None,
+        home_dir,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_worktree_diff_pane_opts(
     f: &mut Frame,
     area: Rect,
     state: &AppState,
+    theme: &ThemePalette,
     capture_lines: bool,
     borders: Borders,
     selection_active: bool,
     slot_id: Option<SlotId>,
+    home_dir: Option<&str>,
 ) -> WorktreeDiffRenderResult {
     if area.width == 0 || area.height == 0 {
         return WorktreeDiffRenderResult {
@@ -352,7 +88,6 @@ pub(super) fn render_worktree_diff_pane_opts(
             meta: Arc::new(Vec::new()),
         };
     }
-    let theme = &state.theme_palette;
     let selected = state.selected_worktree_entry();
     let (title, right_badge_line, mut raw_lines) = if let Some(entry) = selected {
         let label = worktree_display_label(&entry);
@@ -405,12 +140,12 @@ pub(super) fn render_worktree_diff_pane_opts(
                             .iter()
                             .map(|tid| {
                                 let raw_title = state
-                                    .threads
+                                    .thread_store.threads
                                     .iter()
                                     .find(|t| t.id == *tid)
                                     .map(|t| t.title.as_str())
                                     .unwrap_or(tid.as_str());
-                                state.display_title_for(tid, raw_title)
+                                state.display_title_for_with_home(tid, raw_title, home_dir)
                             })
                             .collect::<Vec<_>>()
                             .join(", ")
@@ -420,20 +155,20 @@ pub(super) fn render_worktree_diff_pane_opts(
             ]),
             Line::raw(""),
         ];
-        if state.worktree_diff_in_flight.as_deref() == Some(entry.path.as_str())
-            && state.worktree_diff_preview.is_empty()
+        if state.worktree_panel.worktree_diff_in_flight.as_deref() == Some(entry.path.as_str())
+            && state.worktree_panel.worktree_diff_preview.is_empty()
         {
             lines.push(Line::from(Span::styled(
                 " Loading git diff preview...",
                 Style::default().fg(theme.muted),
             )));
-        } else if state.worktree_diff_preview.trim().is_empty() {
+        } else if state.worktree_panel.worktree_diff_preview.trim().is_empty() {
             lines.push(Line::from(Span::styled(
                 " Clean working tree (no uncommitted changes)",
                 Style::default().fg(theme.muted),
             )));
         } else {
-            for diff_line in state.worktree_diff_preview.lines() {
+            for diff_line in state.worktree_panel.worktree_diff_preview.lines() {
                 let style = if diff_line.starts_with("diff ")
                     || diff_line.starts_with("index ")
                     || diff_line.starts_with("+++")
@@ -459,7 +194,7 @@ pub(super) fn render_worktree_diff_pane_opts(
         (
             " ⎇ Worktree Preview ".to_string(),
             Line::from(Span::styled(
-                format!(" {} worktrees ", state.worktrees.len()),
+                format!(" {} worktrees ", state.worktree_panel.worktrees.len()),
                 Style::default()
                     .fg(theme.muted)
                     .add_modifier(Modifier::BOLD),
@@ -482,6 +217,7 @@ pub(super) fn render_worktree_diff_pane_opts(
         .borders(borders)
         .border_style(right_pane_border_style_for_slot(
             state,
+            theme,
             FocusedPane::Transcript,
             slot_id,
             false,
@@ -509,7 +245,7 @@ pub(super) fn render_worktree_diff_pane_opts(
         .len()
         .saturating_sub(inner.height as usize)
         .min(u16::MAX as usize) as u16;
-    let scroll_y = state.worktree_diff_scroll.min(max_scroll);
+    let scroll_y = state.worktree_panel.worktree_diff_scroll.min(max_scroll);
     let start = (scroll_y as usize).min(wrapped.len());
     let end = start
         .saturating_add(inner.height as usize)
@@ -527,9 +263,10 @@ pub(super) fn render_worktree_diff_pane_opts(
     };
     f.render_widget(Paragraph::new(visible_lines).scroll((0, 0)), inner);
     if selection_active {
-        if let Some(ref sel) = state.pane_selection {
+        if let Some(ref sel) = state.interaction.pane_selection {
             if sel.pane == SelectionPane::WorktreeDiff {
-                let (sel_bg, sel_fg) = right_pane_selection_colors(state, FocusedPane::Transcript);
+                let (sel_bg, sel_fg) =
+                    right_pane_selection_colors(state, theme, FocusedPane::Transcript);
                 apply_selection_highlight(
                     f.buffer_mut(),
                     inner,
@@ -552,29 +289,39 @@ pub(super) fn render_worktree_diff_pane_opts(
 
 pub(super) fn cached_transcript_wrapped_lines_with_meta(
     state: &AppState,
+    theme: &ThemePalette,
     display_thread_id: &str,
     inner_width: usize,
     truecolor: bool,
     cache: Option<&mut TranscriptRenderCache>,
 ) -> (TranscriptCacheKey, Arc<Vec<Line<'static>>>, Arc<Vec<LineMeta>>) {
-    let key = compute_transcript_cache_key(
+    let key = compute_transcript_cache_key_with_theme(
         state,
+        theme,
         display_thread_id,
         inner_width,
         truecolor,
-        crate::runner::now_epoch_ms(),
+        crate::status::now_epoch_ms(),
     );
     if let Some(c) = cache {
         if let Some((lines, meta)) = c.get_base(&key) {
             return (key, lines, meta);
         }
-        let (lines, meta) =
-            build_transcript_wrapped_lines_with_meta(state, display_thread_id, inner_width);
+        let (lines, meta) = build_transcript_wrapped_lines_with_meta_theme(
+            state,
+            theme,
+            display_thread_id,
+            inner_width,
+        );
         let (lines_arc, meta_arc) = c.insert_base(key.clone(), lines, meta);
         return (key, lines_arc, meta_arc);
     }
-    let (lines, meta) =
-        build_transcript_wrapped_lines_with_meta(state, display_thread_id, inner_width);
+    let (lines, meta) = build_transcript_wrapped_lines_with_meta_theme(
+        state,
+        theme,
+        display_thread_id,
+        inner_width,
+    );
     (key, Arc::new(lines), Arc::new(meta))
 }
 
@@ -593,12 +340,26 @@ pub fn build_transcript_wrapped_lines_with_meta(
     display_thread_id: &str,
     inner_width: usize,
 ) -> (Vec<Line<'static>>, Vec<LineMeta>) {
+    build_transcript_wrapped_lines_with_meta_theme(
+        state,
+        &state.ui_prefs.theme_palette,
+        display_thread_id,
+        inner_width,
+    )
+}
+
+pub(super) fn build_transcript_wrapped_lines_with_meta_theme(
+    state: &AppState,
+    theme: &ThemePalette,
+    display_thread_id: &str,
+    inner_width: usize,
+) -> (Vec<Line<'static>>, Vec<LineMeta>) {
     let active_id = state.active_thread_id();
     let display_md: &str = if display_thread_id == active_id {
-        &state.active_transcript_md
+        &state.thread_store.active_transcript_md
     } else {
         state
-            .thread_transcripts
+            .thread_store.thread_transcripts
             .get(display_thread_id)
             .map(String::as_str)
             .unwrap_or("")
@@ -606,16 +367,16 @@ pub fn build_transcript_wrapped_lines_with_meta(
     let use_blocks = state.has_synchronized_blocks(display_thread_id, display_md);
 
     let mut transcript_lines: Vec<WrappableLine> = Vec::new();
-    if let Some(meta) = state.thread_meta.get(display_thread_id) {
+    if let Some(meta) = state.thread_store.thread_meta.get(display_thread_id) {
         if meta.kind != grein_core::ThreadKind::Group {
             if let Some(ref parent_id) = meta.parent_thread_id {
                 let parent_is_group = state
-                    .thread_meta
+                    .thread_store.thread_meta
                     .get(parent_id)
                     .is_some_and(|pm| pm.kind == grein_core::ThreadKind::Group);
                 if !parent_is_group {
                     let parent_title = state
-                        .threads
+                        .thread_store.threads
                         .iter()
                         .find(|t| t.id == *parent_id)
                         .map(|t| t.title.as_str())
@@ -626,11 +387,11 @@ pub fn build_transcript_wrapped_lines_with_meta(
                     );
                     transcript_lines.push(WrappableLine::plain(Line::from(Span::styled(
                         banner,
-                        Style::default().fg(state.theme_palette.muted),
+                        Style::default().fg(theme.muted),
                     ))));
                     let has_body = if use_blocks {
                         state
-                            .thread_blocks
+                            .thread_store.thread_blocks
                             .get(display_thread_id)
                             .is_some_and(|b| !b.is_empty())
                     } else {
@@ -645,11 +406,11 @@ pub fn build_transcript_wrapped_lines_with_meta(
     }
 
     if use_blocks {
-        if let Some(blocks) = state.thread_blocks.get(display_thread_id) {
+        if let Some(blocks) = state.thread_store.thread_blocks.get(display_thread_id) {
             transcript_lines.extend(blocks.render_tagged_lines_with_options(
                 inner_width,
-                &state.theme_palette,
-                state.chrome_visibility.show_turn_receipts,
+                theme,
+                state.ui_prefs.chrome_visibility.show_turn_receipts,
             ));
         }
     } else {
@@ -657,7 +418,7 @@ pub fn build_transcript_wrapped_lines_with_meta(
             crate::markdown::render_markdown_tagged_with_width_and_theme(
                 display_md,
                 inner_width,
-                &state.theme_palette,
+                theme,
             ),
         );
     }
@@ -671,14 +432,14 @@ pub(super) fn recompute_search_for_render(
     lines: &[Line<'static>],
     inner_height: u16,
 ) -> Option<TranscriptSearchState> {
-    if !state.transcript_search.is_visible() || state.transcript_search.query.is_empty() {
+    if !state.interaction.transcript_search.is_visible() || state.interaction.transcript_search.query.is_empty() {
         return None;
     }
-    let mut fresh = state.transcript_search.clone();
+    let mut fresh = state.interaction.transcript_search.clone();
     let prev_active = state
-        .transcript_search
+        .interaction.transcript_search
         .current_index
-        .and_then(|i| state.transcript_search.matches.get(i))
+        .and_then(|i| state.interaction.transcript_search.matches.get(i))
         .cloned();
     let vp = state.transcript_viewport(display_thread_id);
     let anchor = match fresh.direction {
@@ -693,13 +454,13 @@ pub(super) fn recompute_search_for_render(
         }
     };
     fresh.recompute_matches(lines, anchor);
-    if fresh.matches == state.transcript_search.matches {
-        fresh.current_index = state.transcript_search.current_index;
+    if fresh.matches == state.interaction.transcript_search.matches {
+        fresh.current_index = state.interaction.transcript_search.current_index;
     } else if let Some(prev_m) = prev_active {
         if let Some(pos) = fresh.matches.iter().position(|m| *m == prev_m) {
             fresh.current_index = Some(pos);
         } else if let (Some(old_idx), false) = (
-            state.transcript_search.current_index,
+            state.interaction.transcript_search.current_index,
             fresh.matches.is_empty(),
         ) {
             fresh.current_index = Some(old_idx.min(fresh.matches.len() - 1));
@@ -713,6 +474,7 @@ pub(super) fn render_agent_transcript_pane(
     f: &mut Frame,
     area: Rect,
     state: &AppState,
+    theme: &ThemePalette,
     display_thread_id: &str,
     is_preview: bool,
     is_pinned: bool,
@@ -723,12 +485,15 @@ pub(super) fn render_agent_transcript_pane(
     show_footer: bool,
     capture_lines: bool,
     truecolor: bool,
+    home_dir: Option<&str>,
+    initial_cwd: Option<&str>,
     cache: Option<&mut TranscriptRenderCache>,
 ) -> TranscriptPaneRenderResult {
     render_agent_transcript_pane_for_slot(
         f,
         area,
         state,
+        theme,
         display_thread_id,
         is_preview,
         is_pinned,
@@ -740,6 +505,8 @@ pub(super) fn render_agent_transcript_pane(
         show_footer,
         capture_lines,
         truecolor,
+        home_dir,
+        initial_cwd,
         cache,
     )
 }
@@ -749,6 +516,7 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     f: &mut Frame,
     area: Rect,
     state: &AppState,
+    theme: &ThemePalette,
     display_thread_id: &str,
     is_preview: bool,
     is_pinned: bool,
@@ -760,6 +528,8 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     show_footer: bool,
     capture_lines: bool,
     truecolor: bool,
+    home_dir: Option<&str>,
+    initial_cwd: Option<&str>,
     mut cache: Option<&mut TranscriptRenderCache>,
 ) -> TranscriptPaneRenderResult {
     if area.width == 0 || area.height == 0 {
@@ -773,7 +543,6 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         };
     }
 
-    let theme = &state.theme_palette;
     let transcript_inner_width = if borders.contains(Borders::LEFT | Borders::RIGHT) {
         area.width.saturating_sub(2)
     } else {
@@ -783,6 +552,7 @@ pub(super) fn render_agent_transcript_pane_for_slot(
 
     let (base_key, base_lines, base_meta) = cached_transcript_wrapped_lines_with_meta(
         state,
+        theme,
         display_thread_id,
         transcript_inner_width as usize,
         truecolor,
@@ -790,14 +560,14 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     );
 
     let mut updated_search = None;
-    if allow_search && state.transcript_search.is_visible() && !state.transcript_search.query.is_empty()
+    if allow_search && state.interaction.transcript_search.is_visible() && !state.interaction.transcript_search.query.is_empty()
     {
         let search_already_fresh = cache.as_deref().is_some_and(|c| {
             c.has_fresh_search(
                 &base_key,
-                &state.transcript_search.query,
-                state.transcript_search.direction,
-                state.transcript_search.matches.len(),
+                &state.interaction.transcript_search.query,
+                state.interaction.transcript_search.direction,
+                state.interaction.transcript_search.matches.len(),
             )
         });
         if !search_already_fresh {
@@ -810,18 +580,18 @@ pub(super) fn render_agent_transcript_pane_for_slot(
             if let Some(ref mut c) = cache {
                 let count = updated_search
                     .as_ref()
-                    .map_or(state.transcript_search.matches.len(), |s| s.matches.len());
+                    .map_or(state.interaction.transcript_search.matches.len(), |s| s.matches.len());
                 c.record_search_computed(
                     base_key.clone(),
-                    state.transcript_search.query.clone(),
-                    state.transcript_search.direction,
+                    state.interaction.transcript_search.query.clone(),
+                    state.interaction.transcript_search.direction,
                     count,
                 );
             }
         }
     }
 
-    let effective_for_hl = updated_search.as_ref().unwrap_or(&state.transcript_search);
+    let effective_for_hl = updated_search.as_ref().unwrap_or(&state.interaction.transcript_search);
     let display_lines: Arc<Vec<Line<'static>>> =
         if allow_search && effective_for_hl.is_visible() && !effective_for_hl.matches.is_empty() {
             let hl_key = SearchHighlightCacheKey {
@@ -862,18 +632,23 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         (vp.scroll_offset() as u16).min(max_scroll) as usize
     };
 
-    let title = format_agent_pane_title_with_pin(state, display_thread_id, is_preview, is_pinned);
+    let title = format_agent_pane_title_with_pin(
+        state,
+        theme,
+        display_thread_id,
+        is_preview,
+        is_pinned,
+        home_dir,
+        initial_cwd,
+    );
     let transcript_border_style = right_pane_border_style_for_slot(
         state,
+        theme,
         FocusedPane::Transcript,
         slot_id,
         pane_focused,
     );
-    let mut block = Block::default()
-        .title(title)
-        .borders(borders)
-        .border_type(BorderType::Rounded)
-        .border_style(transcript_border_style);
+    let mut block = rounded_block_styled(theme, borders, transcript_border_style).title(title);
     if show_footer {
         if let Some(footer_line) = super::pane_telemetry::format_agent_footer_line(
             state,
@@ -883,19 +658,6 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         ) {
             block = block.title_bottom(footer_line.right_aligned());
         }
-    }
-    let mut block_style = Style::default();
-    let mut has_block_style = false;
-    if theme.panel_bg != Color::Reset {
-        block_style = block_style.bg(theme.panel_bg);
-        has_block_style = true;
-    }
-    if theme.text != Color::Reset {
-        block_style = block_style.fg(theme.text);
-        has_block_style = true;
-    }
-    if has_block_style {
-        block = block.style(block_style);
     }
 
     let inner = block.inner(area);
@@ -919,10 +681,10 @@ pub(super) fn render_agent_transcript_pane_for_slot(
     f.render_widget(Paragraph::new(visible_lines).block(block).scroll((0, 0)), area);
     if selection_active {
         if let Some(inner) = inner_rect {
-            if let Some(ref sel) = state.pane_selection {
+            if let Some(ref sel) = state.interaction.pane_selection {
                 if sel.pane == SelectionPane::Transcript && sel.matches_thread(display_thread_id) {
                     let (sel_bg, sel_fg) =
-                        right_pane_selection_colors(state, FocusedPane::Transcript);
+                        right_pane_selection_colors(state, theme, FocusedPane::Transcript);
                     apply_selection_highlight(f.buffer_mut(), inner, scroll_y, sel, sel_bg, sel_fg);
                 }
             }

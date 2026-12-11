@@ -1526,7 +1526,7 @@ async fn test_event_resize_updates_frame_area_and_queues_pty_resize_for_terminal
     let mut agent_app = App::new();
     apply_hydrated_session(&mut agent_app, &single_thread_session("t-agent", "Agent"));
     assert!(!handle_event(&mut agent_app, Event::Resize(130, 38)).unwrap());
-    assert_eq!(agent_app.last_frame_area, Some(Rect::new(0, 0, 130, 38)));
+    assert_eq!(agent_app.interaction.last_frame_area, Some(Rect::new(0, 0, 130, 38)));
     assert!(
         agent_app.pending_actions.is_empty(),
         "Resize on non-terminal thread must not queue PtyResize"
@@ -1547,8 +1547,8 @@ async fn test_event_resize_updates_frame_area_and_queues_pty_resize_for_terminal
     term_app.pending_actions.clear();
 
     assert!(!handle_event(&mut term_app, Event::Resize(140, 42)).unwrap());
-    assert_eq!(term_app.last_frame_area, Some(Rect::new(0, 0, 140, 42)));
-    assert!(term_app.terminal_pane_size.0 >= 1 && term_app.terminal_pane_size.1 >= 1);
+    assert_eq!(term_app.interaction.last_frame_area, Some(Rect::new(0, 0, 140, 42)));
+    assert!(term_app.interaction.terminal_pane_size.0 >= 1 && term_app.interaction.terminal_pane_size.1 >= 1);
     let first_resize = term_app.pending_actions.pop_front();
     assert!(matches!(
         first_resize,
@@ -1623,7 +1623,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             ],
         },
     );
-    app.config_picker = Some(ConfigPickerModal {
+    app.modals.active = Some(grein_tui::app::OverlayModal::ConfigPicker(ConfigPickerModal {
         thread_id: "t-1".to_string(),
         config_id: "model".to_string(),
         title: "Model".to_string(),
@@ -1635,7 +1635,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
         }],
         selected_index: 0,
         set_default: false,
-    });
+    }));
 
     // Deleting unrelated thread keeps modal open
     apply_engine_event(
@@ -1645,7 +1645,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             next_active_thread_id: "t-1".to_string(),
         },
     );
-    assert!(app.config_picker.is_some());
+    assert!(app.config_picker().is_some());
 
     // Deleting target thread closes modal
     apply_engine_event(
@@ -1655,12 +1655,12 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             next_active_thread_id: String::new(),
         },
     );
-    assert!(app.config_picker.is_none());
+    assert!(app.config_picker().is_none());
 
     // 2. AgentConfigUpdated live-refreshes open ConfigPickerModal and clamps selected_index
     let mut modal_app = App::new();
     apply_hydrated_session(&mut modal_app, &single_thread_session("t-1", "One"));
-    modal_app.config_picker = Some(ConfigPickerModal {
+    modal_app.modals.active = Some(grein_tui::app::OverlayModal::ConfigPicker(ConfigPickerModal {
         thread_id: "t-1".to_string(),
         config_id: "model".to_string(),
         title: "Model".to_string(),
@@ -1684,7 +1684,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
         ],
         selected_index: 2,
         set_default: false,
-    });
+    }));
 
     // Update for different thread does not touch modal
     apply_engine_event(
@@ -1704,7 +1704,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             }],
         },
     );
-    assert_eq!(modal_app.config_picker.as_ref().unwrap().current_value, "m1");
+    assert_eq!(modal_app.config_picker().unwrap().current_value, "m1");
 
     // Update for t-1 with fewer choices updates current_value, options, and clamps selected_index
     apply_engine_event(
@@ -1731,7 +1731,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             }],
         },
     );
-    let refreshed = modal_app.config_picker.as_ref().unwrap();
+    let refreshed = modal_app.config_picker().unwrap();
     assert_eq!(refreshed.current_value, "n2");
     assert_eq!(refreshed.options.len(), 2);
     assert_eq!(refreshed.selected_index, 1);
@@ -1750,7 +1750,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             }],
         },
     );
-    let after_empty = modal_app.config_picker.as_ref().unwrap();
+    let after_empty = modal_app.config_picker().unwrap();
     assert_eq!(after_empty.current_value, "n1");
     assert_eq!(after_empty.options.len(), 2);
 
@@ -1864,12 +1864,12 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             diff_stats: None,
         },
     );
-    assert!(merge_app.thread_meta.get("t-1").is_some_and(|m| m.merged));
+    assert!(merge_app.thread_store.thread_meta.get("t-1").is_some_and(|m| m.merged));
     assert_eq!(
-        merge_app.status_notice.as_deref(),
+        merge_app.interaction.status_notice.as_deref(),
         Some("Joined Alpha to Shared Context")
     );
-    assert!(merge_app.active_transcript_md.is_empty());
+    assert!(merge_app.thread_store.active_transcript_md.is_empty());
 
     apply_engine_event(
         &mut merge_app,
@@ -1882,13 +1882,13 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
             diff_stats: None,
         },
     );
-    assert!(merge_app.thread_meta.get("t-2").is_some_and(|m| m.merged));
+    assert!(merge_app.thread_store.thread_meta.get("t-2").is_some_and(|m| m.merged));
     assert_eq!(
-        merge_app.status_notice.as_deref(),
+        merge_app.interaction.status_notice.as_deref(),
         Some("Joined Beta to Shared Context")
     );
     assert!(merge_app
-        .thread_transcripts
+        .thread_store.thread_transcripts
         .get("t-2")
         .is_some_and(String::is_empty));
 }

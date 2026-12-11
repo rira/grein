@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use crate::engine::{
-    AgentTurnPort, AutocompleteContextPort, EngineError, EngineEvent, EngineEventPort,
-    PermissionDecisionPayload, SessionSnapshot, ShellCommandResult, ShellUseCasePort,
-    TerminalPtyUseCasePort, ThreadSummary, ThreadUseCasePort, TranscriptEntry,
-    TurnDispatchResult, WorktreeUseCasePort,
+    AgentSessionPort, AgentTurnPort, AutocompleteContextPort, EngineError, EngineEvent,
+    EngineEventPort, PermissionDecisionPayload, ProfileUseCasePort, ServerInfoPort,
+    SessionSnapshot, ShellCommandResult, ShellUseCasePort, TerminalPtyUseCasePort, ThreadSummary,
+    ThreadUseCasePort, TranscriptEntry, TurnDispatchResult, WorktreeUseCasePort,
 };
 use grein_core::port::dto::EngineStreamEvent;
 use grein_tui::engine_port::{TuiEngineEvent, TuiEnginePort};
@@ -38,6 +38,9 @@ impl AgentTurnPort for StreamOnlyEngine {
 impl ShellUseCasePort for StreamOnlyEngine {
     async fn run_shell_command(&self, _: &str, _: &str) -> Result<ShellCommandResult, EngineError> { unreachable!() }
 }
+impl ProfileUseCasePort for StreamOnlyEngine {}
+impl ServerInfoPort for StreamOnlyEngine {}
+impl AgentSessionPort for StreamOnlyEngine {}
 impl TerminalPtyUseCasePort for StreamOnlyEngine {}
 impl WorktreeUseCasePort for StreamOnlyEngine {}
 impl AutocompleteContextPort for StreamOnlyEngine {}

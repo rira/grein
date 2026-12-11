@@ -20,7 +20,11 @@ use grein_core::port::{
     PermissionDecisionScope as ReexportedPermissionDecisionScope,
     PermissionOption as ReexportedPermissionOption,
 };
-use grein_core::port::outbound::{PreferenceRepository, SessionRepository, SettingsCodec};
+use grein_core::port::outbound::{
+    AnchorRepository, BlackboardRepository, KvPreferenceStore, LegacyMigrationPort, NodeRepository,
+    PreferenceRepository, ProfileRepository, SessionRepository, SettingsCodec, SettingsTransferPort,
+    ThreadRepository,
+};
 use grein_core::prefs::codec_for;
 use grein_core::storage::SqliteStorage;
 use grein_core::sync::ContextCompiler;
@@ -39,7 +43,15 @@ fn outbound_ports_and_concrete_adapters_are_send_sync() {
     assert_send_sync::<TomlSettingsCodec>();
     assert_send_sync::<JsonSettingsCodec>();
     assert_send_sync::<Arc<dyn DagStorage>>();
+    assert_send_sync::<Arc<dyn NodeRepository>>();
+    assert_send_sync::<Arc<dyn AnchorRepository>>();
+    assert_send_sync::<Arc<dyn ThreadRepository>>();
+    assert_send_sync::<Arc<dyn BlackboardRepository>>();
+    assert_send_sync::<Arc<dyn LegacyMigrationPort>>();
     assert_send_sync::<Arc<dyn SessionRepository>>();
+    assert_send_sync::<Arc<dyn KvPreferenceStore>>();
+    assert_send_sync::<Arc<dyn ProfileRepository>>();
+    assert_send_sync::<Arc<dyn SettingsTransferPort>>();
     assert_send_sync::<Arc<dyn PreferenceRepository>>();
     assert_send_sync::<Arc<dyn SettingsCodec>>();
 }
@@ -1144,6 +1156,68 @@ fn permission_dtos_and_tool_approval_policy_snapshot_backcompat_and_roundtrip(
     let custom_prefs_json = serde_json::to_string(&custom_prefs)?;
     let custom_prefs_rt: UserPreferencesSnapshot = serde_json::from_str(&custom_prefs_json)?;
     assert_eq!(custom_prefs_rt, custom_prefs);
+
+    Ok(())
+}
+
+#[test]
+fn narrow_port_traits_blanket_impls_and_standalone_impls_work() -> grein_core::Result<()> {
+    let storage = Arc::new(SqliteStorage::in_memory()?);
+    let nodes: Arc<dyn NodeRepository> = storage.clone();
+    let anchors: Arc<dyn AnchorRepository> = storage.clone();
+    let threads: Arc<dyn ThreadRepository> = storage.clone();
+    let blackboard: Arc<dyn BlackboardRepository> = storage.clone();
+    let _migration: Arc<dyn LegacyMigrationPort> = storage;
+
+    let root = ConversationNode::new_root(AuthorRole::System, "init");
+    nodes.insert_node(&root)?;
+    assert_eq!(nodes.list_root_nodes()?.len(), 1);
+
+    let anchor_id = AnchorId::new_v7();
+    let anchor = Anchor {
+        level: 2,
+        title: "Segregated".into(),
+        slug: "segregated".into(),
+        line_number: 1,
+    };
+    anchors.insert_anchor(&anchor_id.0, &anchor)?;
+    assert_eq!(anchors.list_anchors()?.len(), 1);
+
+    let tid = threads.create_thread_with_title(root.id, anchor_id, "Segregated")?;
+    assert_eq!(threads.get_thread_state(&tid)?, ThreadStatus::Idle);
+
+    let entry = BlackboardEntry::new("port", "narrow", BlackboardEntryKind::Decision);
+    blackboard.insert_blackboard_entry(&entry)?;
+    assert_eq!(blackboard.list_blackboard_entries()?.len(), 1);
+
+    let prefs = Arc::new(UserPrefsStore::in_memory()?);
+    let kv: Arc<dyn KvPreferenceStore> = prefs.clone();
+    let profiles: Arc<dyn ProfileRepository> = prefs.clone();
+    let transfer: Arc<dyn SettingsTransferPort> = prefs;
+
+    kv.set_ui_pref("density", "compact")?;
+    assert_eq!(kv.get("ui", "density")?.as_deref(), Some("compact"));
+    assert_eq!(profiles.default_profile()?, "default");
+    assert_eq!(transfer.export_snapshot(None)?.preferences.len(), 1);
+
+    // Standalone implementation of a narrow port without implementing SessionRepository.
+    struct StandaloneBlackboard;
+    impl BlackboardRepository for StandaloneBlackboard {
+        fn insert_blackboard_entry(&self, _entry: &BlackboardEntry) -> grein_core::Result<()> {
+            Ok(())
+        }
+        fn get_blackboard_entry(&self, _key: &str) -> grein_core::Result<Option<BlackboardEntry>> {
+            Ok(None)
+        }
+        fn list_blackboard_entries(&self) -> grein_core::Result<Vec<BlackboardEntry>> {
+            Ok(Vec::new())
+        }
+        fn delete_blackboard_entry(&self, _key: &str) -> grein_core::Result<bool> {
+            Ok(false)
+        }
+    }
+    let standalone: Arc<dyn grein_core::BlackboardRepository> = Arc::new(StandaloneBlackboard);
+    assert!(standalone.list_blackboard_entries()?.is_empty());
 
     Ok(())
 }

@@ -1,0 +1,489 @@
+use std::io::{self, Read, Write};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use wait_timeout::ChildExt;
+
+use grein_core::ImageAttachment;
+
+pub(super) trait ClipboardPayloadCodec {
+    fn encode(&self, input: &[u8]) -> String;
+    fn decode(&self, input: &str) -> Result<Vec<u8>, String>;
+}
+
+pub(super) struct StandardBase64Codec;
+
+impl ClipboardPayloadCodec for StandardBase64Codec {
+    fn encode(&self, input: &[u8]) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(input)
+    }
+
+    fn decode(&self, input: &str) -> Result<Vec<u8>, String> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(input)
+            .map_err(|err| format!("invalid clipboard base64: {err}"))
+    }
+}
+
+pub(super) fn encode_base64_payload(input: &[u8]) -> String {
+    StandardBase64Codec.encode(input)
+}
+
+pub(super) fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    StandardBase64Codec.decode(input)
+}
+
+pub const MAX_CLIPBOARD_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(3);
+const POWERSHELL_COMMAND_TIMEOUT: Duration = Duration::from_secs(6);
+pub(super) const WSL_POWERSHELL_FALLBACK: &str =
+    "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+
+const PREFERRED_IMAGE_MIME_TYPES: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/webp",
+    "image/gif",
+    "image/bmp",
+    "image/x-bmp",
+    "image/x-ms-bmp",
+    "image/tiff",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    pub status_success: bool,
+    pub exit_code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+pub trait CommandRunner: Send + Sync {
+    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String>;
+}
+
+#[derive(Debug, Default)]
+pub struct SystemCommandRunner;
+
+fn command_timeout_for(program: &str) -> Duration {
+    if program.to_ascii_lowercase().ends_with("powershell.exe") {
+        POWERSHELL_COMMAND_TIMEOUT
+    } else {
+        DEFAULT_COMMAND_TIMEOUT
+    }
+}
+
+fn spawn_stdin_writer(
+    stdin: Option<ChildStdin>,
+    stdin_bytes: Option<&[u8]>,
+) -> Option<mpsc::Receiver<io::Result<()>>> {
+    let bytes = stdin_bytes?.to_vec();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = if let Some(mut pipe) = stdin {
+            pipe.write_all(&bytes).and_then(|()| pipe.flush())
+        } else {
+            Ok(())
+        };
+        let _ = tx.send(result);
+    });
+    Some(rx)
+}
+
+fn spawn_pipe_reader<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut reader) = pipe {
+            let _ = reader.read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    rx
+}
+
+fn recv_pipe_until(rx: mpsc::Receiver<Vec<u8>>, deadline: Instant) -> Vec<u8> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return rx.try_recv().unwrap_or_default();
+    }
+    rx.recv_timeout(remaining).unwrap_or_default()
+}
+
+fn wait_child_until(child: &mut Child, timeout: Duration) -> io::Result<ExitStatus> {
+    match child.wait_timeout(timeout)? {
+        Some(status) => Ok(status),
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("timed out after {}s", timeout.as_secs()),
+            ))
+        }
+    }
+}
+
+fn check_stdin_result(
+    stdin_rx: Option<mpsc::Receiver<io::Result<()>>>,
+    status: ExitStatus,
+) -> io::Result<()> {
+    if !status.success() {
+        return Ok(());
+    }
+    if let Some(rx) = stdin_rx {
+        if let Ok(Err(err)) = rx.recv_timeout(Duration::from_millis(50)) {
+            if err.kind() != io::ErrorKind::BrokenPipe {
+                return Err(err);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_write_command_with_timeout(
+    program: &str,
+    args: &[&str],
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+) -> io::Result<ExitStatus> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    let mut child = cmd.spawn()?;
+    let stdin_rx = spawn_stdin_writer(child.stdin.take(), stdin_bytes);
+    let status = wait_child_until(&mut child, timeout)?;
+    check_stdin_result(stdin_rx, status)?;
+    Ok(status)
+}
+
+pub(crate) fn run_command_with_timeout(
+    program: &str,
+    args: &[&str],
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<CommandOutput, io::Error> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn()?;
+    let stdin_rx = spawn_stdin_writer(child.stdin.take(), stdin_bytes);
+    let stdout_rx = spawn_pipe_reader(child.stdout.take());
+    let stderr_rx = spawn_pipe_reader(child.stderr.take());
+
+    let status = wait_child_until(&mut child, timeout)?;
+    check_stdin_result(stdin_rx, status)?;
+
+    let drain_deadline = Instant::now() + Duration::from_millis(100);
+    let stdout = recv_pipe_until(stdout_rx, drain_deadline);
+    let stderr = recv_pipe_until(stderr_rx, drain_deadline);
+
+    Ok(CommandOutput {
+        status_success: status.success(),
+        exit_code: status.code(),
+        stdout,
+        stderr,
+    })
+}
+
+impl CommandRunner for SystemCommandRunner {
+    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
+        run_command_with_timeout(program, args, None, command_timeout_for(program))
+            .map_err(|err| format!("{program}: {err}"))
+    }
+}
+
+pub trait ClipboardImageReaderBackend: Send + Sync {
+    fn name(&self) -> &str;
+    fn read_image(&self) -> Result<Option<ImageAttachment>, String>;
+    fn stops_fallback_on_empty(&self) -> bool {
+        false
+    }
+}
+
+pub fn normalize_image_mime_type(mime: &str) -> String {
+    let base = mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    match base.as_str() {
+        "image/x-bmp" | "image/x-ms-bmp" => "image/bmp".to_string(),
+        "image/jpg" => "image/jpeg".to_string(),
+        _ => base,
+    }
+}
+
+pub fn detect_image_mime_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"BM") {
+        Some("image/bmp")
+    } else if bytes.starts_with(b"II*\x00") || bytes.starts_with(b"MM\x00*") {
+        Some("image/tiff")
+    } else {
+        None
+    }
+}
+
+pub fn encode_image_attachment(bytes: &[u8]) -> Result<Option<ImageAttachment>, String> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    if bytes.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+        return Err(format!(
+            "clipboard image exceeds 10 MiB limit ({} bytes)",
+            bytes.len()
+        ));
+    }
+    let Some(mime_type) = detect_image_mime_type(bytes) else {
+        return Err("unsupported or invalid clipboard image bytes".to_string());
+    };
+    Ok(Some(ImageAttachment {
+        mime_type: mime_type.to_string(),
+        data_base64: encode_base64_payload(bytes),
+        label: None,
+    }))
+}
+
+
+pub use super::image_backends::{
+    MacOsOsascriptBackend, MacOsPngpasteBackend, WaylandImageReaderBackend,
+    WslPowershellImageReaderBackend, X11ImageReaderBackend,
+};
+
+pub fn is_wsl_from_env(distro: Option<&str>, interop: Option<&str>) -> bool {
+    distro.is_some_and(|v| !v.is_empty()) || interop.is_some_and(|v| !v.is_empty())
+}
+
+pub fn is_wsl_from_env_and_kernel(
+    distro: Option<&str>,
+    interop: Option<&str>,
+    kernel_release: Option<&str>,
+) -> bool {
+    is_wsl_from_env(distro, interop)
+        || kernel_release.is_some_and(|release| {
+            let lower = release.to_ascii_lowercase();
+            lower.contains("microsoft") || lower.contains("wsl")
+        })
+}
+
+pub fn is_wsl_env() -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let distro = std::env::var("WSL_DISTRO_NAME").ok();
+    let interop = std::env::var("WSL_INTEROP").ok();
+    if is_wsl_from_env(distro.as_deref(), interop.as_deref()) {
+        return true;
+    }
+    let kernel_release = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .or_else(|_| std::fs::read_to_string("/proc/version"))
+        .ok();
+    is_wsl_from_env_and_kernel(
+        distro.as_deref(),
+        interop.as_deref(),
+        kernel_release.as_deref(),
+    )
+}
+
+pub fn native_image_readers(
+    is_macos: bool,
+    has_wayland: bool,
+) -> Vec<Arc<dyn ClipboardImageReaderBackend>> {
+    native_image_readers_for_env(is_macos, has_wayland, false)
+}
+
+pub fn native_image_readers_for_env(
+    is_macos: bool,
+    has_wayland: bool,
+    is_wsl: bool,
+) -> Vec<Arc<dyn ClipboardImageReaderBackend>> {
+    if is_macos {
+        vec![
+            Arc::new(MacOsPngpasteBackend::new()),
+            Arc::new(MacOsOsascriptBackend::new()),
+        ]
+    } else {
+        let mut readers: Vec<Arc<dyn ClipboardImageReaderBackend>> = if has_wayland {
+            vec![
+                Arc::new(WaylandImageReaderBackend::new()),
+                Arc::new(X11ImageReaderBackend::new()),
+            ]
+        } else {
+            vec![Arc::new(X11ImageReaderBackend::new())]
+        };
+        if is_wsl {
+            readers.push(Arc::new(WslPowershellImageReaderBackend::new()));
+        }
+        readers
+    }
+}
+
+pub fn read_image_with_backends(
+    readers: &[Arc<dyn ClipboardImageReaderBackend>],
+) -> Result<Option<ImageAttachment>, String> {
+    let mut errors = Vec::new();
+    let mut saw_no_image = false;
+    let mut saw_wsl_no_image = false;
+
+    for (idx, reader) in readers.iter().enumerate() {
+        match reader.read_image() {
+            Ok(Some(attachment)) => return Ok(Some(attachment)),
+            Ok(None) => {
+                if reader.name() == "powershell.exe" {
+                    saw_wsl_no_image = true;
+                }
+                let has_wsl_fallback_ahead = readers[idx + 1..]
+                    .iter()
+                    .any(|next| next.name() == "powershell.exe");
+                if !has_wsl_fallback_ahead
+                    && (reader.stops_fallback_on_empty() || reader.name() == "wl-paste")
+                    && errors.is_empty()
+                {
+                    return Ok(None);
+                }
+                saw_no_image = true;
+            }
+            Err(err) if is_image_validation_error(&err) => return Err(err),
+            Err(err) => errors.push(err),
+        }
+    }
+
+    if saw_wsl_no_image {
+        return Ok(None);
+    }
+
+    let has_real_error = errors.iter().any(|e| !is_missing_binary_error(e));
+    if !errors.is_empty() && (!saw_no_image || has_real_error) {
+        Err(errors.join("; "))
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) fn is_missing_binary_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("no such file or directory")
+        || lower.contains("not found")
+        || lower.contains("os error 2")
+}
+
+pub(crate) fn is_image_validation_error(err: &str) -> bool {
+    err.starts_with("clipboard image exceeds 10 MiB limit")
+        || err == "unsupported or invalid clipboard image bytes"
+        || err.starts_with("invalid clipboard base64")
+}
+
+pub(super) fn read_mime_typed_clipboard_image<'a, F>(
+    runner: &dyn CommandRunner,
+    program: &str,
+    list_args: &[&str],
+    build_read_args: F,
+    empty_stderr_markers: &[&str],
+) -> Result<Option<ImageAttachment>, String>
+where
+    F: FnOnce(&'a str) -> Vec<&'a str>,
+{
+    let list_output = runner.run(program, list_args)?;
+    if !list_output.status_success {
+        return handle_non_zero_exit(program, &list_output, empty_stderr_markers);
+    }
+
+    let advertised = String::from_utf8_lossy(&list_output.stdout);
+    let Some(chosen_mime) = select_preferred_image_mime(&advertised) else {
+        return Ok(None);
+    };
+
+    let read_args = build_read_args(chosen_mime);
+    let data_output = runner.run(program, &read_args)?;
+    if !data_output.status_success {
+        return handle_non_zero_exit(program, &data_output, empty_stderr_markers);
+    }
+
+    encode_image_attachment(&data_output.stdout)
+}
+
+pub(super) fn run_direct_image_command(
+    runner: &dyn CommandRunner,
+    program: &str,
+    args: &[&str],
+    empty_stderr_markers: &[&str],
+) -> Result<Option<ImageAttachment>, String> {
+    let output = runner.run(program, args)?;
+    if !output.status_success {
+        return handle_non_zero_exit(program, &output, empty_stderr_markers);
+    }
+
+    encode_image_attachment(&output.stdout)
+}
+
+pub(super) fn handle_non_zero_exit(
+    program: &str,
+    output: &CommandOutput,
+    empty_stderr_markers: &[&str],
+) -> Result<Option<ImageAttachment>, String> {
+    let stderr_raw = String::from_utf8_lossy(&output.stderr);
+    let stderr_trimmed = stderr_raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let stderr_lower = stderr_trimmed.to_ascii_lowercase();
+    if empty_stderr_markers
+        .iter()
+        .any(|marker| stderr_lower.contains(marker))
+    {
+        return Ok(None);
+    }
+    let status = output
+        .exit_code
+        .map_or_else(|| "signal".to_string(), |code| format!("exit status: {code}"));
+    if stderr_trimmed.is_empty() {
+        Err(format!("{program} exited with {status}"))
+    } else {
+        let snippet: String = stderr_trimmed.chars().take(200).collect();
+        Err(format!("{program} exited with {status}: {snippet}"))
+    }
+}
+
+fn select_preferred_image_mime(advertised_types: &str) -> Option<&'static str> {
+    let available: Vec<String> = advertised_types
+        .lines()
+        .map(|line| {
+            line.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|mime| !mime.is_empty())
+        .collect();
+
+    PREFERRED_IMAGE_MIME_TYPES
+        .iter()
+        .copied()
+        .find(|candidate| available.iter().any(|item| item == candidate))
+}
+

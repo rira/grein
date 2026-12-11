@@ -1,10 +1,9 @@
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 
-use crate::pty_session::csi_compat::apply_parser_effect;
-use crate::pty_session::reader::did_wrap_scroll;
-use crate::pty_session::scanner::{ScannerEvent, TerminalScanner};
+use crate::pty_session::scanner::TerminalScanner;
 use crate::pty_session::state::capture_screen_row;
+use crate::pty_session::vt_tracker::{ScrollbackSink, TrackedVtParser};
 use crate::pty_session::{PtyCell, PtyColor};
 
 pub(crate) const BANG_PTY_ROWS: u16 = 40;
@@ -35,72 +34,24 @@ impl CellStyle {
     }
 }
 
-pub(crate) struct ShellVtEmulator {
-    parser: vt100::Parser,
-    scanner: TerminalScanner,
-    scroll_top: u16,
-    scroll_bottom: u16,
+struct ShellScrollback {
     completed_scrollback: VecDeque<String>,
     pending_scrollback_cells: Vec<PtyCell>,
     max_scrollback_lines: usize,
 }
 
-impl ShellVtEmulator {
-    #[cfg(test)]
-    pub(crate) fn new(rows: u16, cols: u16) -> Self {
-        Self::with_scrollback_limit(rows, cols, DEFAULT_MAX_SCROLLBACK_LINES)
-    }
-
-    pub(crate) fn with_scrollback_limit(rows: u16, cols: u16, max_scrollback_lines: usize) -> Self {
-        let rows = rows.max(1);
-        let cols = cols.max(1);
+impl ShellScrollback {
+    fn new(max_scrollback_lines: usize) -> Self {
         Self {
-            parser: vt100::Parser::new(rows, cols, 0),
-            scanner: TerminalScanner::default(),
-            scroll_top: 0,
-            scroll_bottom: rows.saturating_sub(1),
             completed_scrollback: VecDeque::new(),
             pending_scrollback_cells: Vec::new(),
             max_scrollback_lines,
         }
     }
+}
 
-    fn scroll_region_active(&self) -> bool {
-        let (rows, _) = self.parser.screen().size();
-        self.scroll_top != 0 || self.scroll_bottom != rows.saturating_sub(1)
-    }
-
-    fn set_scroll_region(&mut self, top: u16, bottom: u16) {
-        let (rows, _) = self.parser.screen().size();
-        let max_row = rows.saturating_sub(1);
-        let top = top.saturating_sub(1);
-        let bottom = if bottom == 0 {
-            max_row
-        } else {
-            (bottom - 1).min(max_row)
-        };
-        if top < bottom {
-            self.scroll_top = top;
-            self.scroll_bottom = bottom;
-        } else {
-            self.scroll_top = 0;
-            self.scroll_bottom = max_row;
-        }
-    }
-
-    fn clear_scrollback(&mut self) {
-        self.completed_scrollback.clear();
-        self.pending_scrollback_cells.clear();
-    }
-
-    fn reset(&mut self) {
-        let (rows, _) = self.parser.screen().size();
-        self.clear_scrollback();
-        self.scroll_top = 0;
-        self.scroll_bottom = rows.saturating_sub(1);
-    }
-
-    fn push_scrollback_row(&mut self, row: Vec<PtyCell>, wrapped: bool) {
+impl ScrollbackSink for ShellScrollback {
+    fn push_row(&mut self, row: Vec<PtyCell>, wrapped: bool) {
         self.pending_scrollback_cells.extend(row);
         if !wrapped {
             let line = render_styled_cells(&self.pending_scrollback_cells);
@@ -114,96 +65,44 @@ impl ShellVtEmulator {
         }
     }
 
-    pub(crate) fn process(&mut self, data: &[u8]) {
-        for &byte in data {
-            let (rows, cols) = self.parser.screen().size();
-            let alt = self.parser.screen().alternate_screen();
-            let can_scroll = !alt && !self.scroll_region_active() && rows > 0 && cols > 0;
-            let prev_pos = self.parser.screen().cursor_position();
+    fn clear(&mut self) {
+        self.completed_scrollback.clear();
+        self.pending_scrollback_cells.clear();
+    }
+}
 
-            let candidate_lf_scroll = can_scroll
-                && self.scanner.executes_c0()
-                && matches!(byte, 0x0a..=0x0c)
-                && prev_pos.0 == rows - 1;
-            let candidate_wrap_scroll = can_scroll
-                && self.scanner.will_print_byte(byte)
-                && prev_pos.0 == rows - 1
-                && prev_pos.1 >= cols.saturating_sub(2);
-            let candidate_row0 = if candidate_lf_scroll || candidate_wrap_scroll {
-                Some((
-                    capture_screen_row(self.parser.screen(), 0, cols),
-                    self.parser.screen().row_wrapped(0),
-                ))
-            } else {
-                None
-            };
+pub(crate) struct ShellVtEmulator {
+    vt: TrackedVtParser,
+    scanner: TerminalScanner,
+    scrollback: ShellScrollback,
+}
 
-            let event = self.scanner.feed_byte(byte);
-            let candidate_su_rows = match event {
-                Some(ScannerEvent::ScrollUp(count)) if can_scroll => {
-                    let actual = count.min(rows);
-                    Some(
-                        (0..actual)
-                            .map(|r| {
-                                (
-                                    capture_screen_row(self.parser.screen(), r, cols),
-                                    self.parser.screen().row_wrapped(r),
-                                )
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                }
-                _ => None,
-            };
+impl ShellVtEmulator {
+    #[cfg(test)]
+    pub(crate) fn new(rows: u16, cols: u16) -> Self {
+        Self::with_scrollback_limit(rows, cols, DEFAULT_MAX_SCROLLBACK_LINES)
+    }
 
-            self.parser.process(std::slice::from_ref(&byte));
-
-            if let Some((row0, row0_wrapped)) = candidate_row0 {
-                let scrolled = candidate_lf_scroll
-                    || did_wrap_scroll(self.parser.screen(), rows, cols, prev_pos.1);
-                if scrolled {
-                    self.push_scrollback_row(row0, row0_wrapped);
-                }
-            }
-            if let Some(su_rows) = candidate_su_rows {
-                for (row, wrapped) in su_rows {
-                    self.push_scrollback_row(row, wrapped);
-                }
-            }
-            if let Some(ev) = event {
-                match ev {
-                    ScannerEvent::ScrollRegion { top, bottom } => {
-                        self.set_scroll_region(top, bottom);
-                    }
-                    ScannerEvent::Reset => self.reset(),
-                    ScannerEvent::Compat(effect) => {
-                        let mut cleared = false;
-                        apply_parser_effect(
-                            &effect,
-                            &mut self.parser,
-                            &mut || cleared = true,
-                            &mut |_| {},
-                        );
-                        if cleared {
-                            self.clear_scrollback();
-                        }
-                    }
-                    ScannerEvent::DeviceStatus
-                    | ScannerEvent::CursorPosition
-                    | ScannerEvent::DecCursorPosition
-                    | ScannerEvent::PrimaryDeviceAttributes
-                    | ScannerEvent::SecondaryDeviceAttributes
-                    | ScannerEvent::OscForegroundColorQuery
-                    | ScannerEvent::OscBackgroundColorQuery
-                    | ScannerEvent::OscCwd(_)
-                    | ScannerEvent::ScrollUp(_) => {}
-                }
-            }
+    pub(crate) fn with_scrollback_limit(rows: u16, cols: u16, max_scrollback_lines: usize) -> Self {
+        Self {
+            vt: TrackedVtParser::new(rows, cols),
+            scanner: TerminalScanner::default(),
+            scrollback: ShellScrollback::new(max_scrollback_lines),
         }
     }
 
+    pub(crate) fn process(&mut self, data: &[u8]) {
+        self.vt.process_bytes(
+            data,
+            &mut self.scanner,
+            &mut self.scrollback,
+            &mut |_, _| {},
+            &mut |_| {},
+        );
+    }
+
     pub(crate) fn render(&self) -> String {
-        let screen = self.parser.screen();
+        let screen = self.vt.screen();
         let (rows, cols) = screen.size();
         let (cursor_row, _) = screen.cursor_position();
         let alt = screen.alternate_screen();
@@ -211,14 +110,14 @@ impl ShellVtEmulator {
         let mut lines: Vec<String> = if alt {
             Vec::new()
         } else {
-            self.completed_scrollback.iter().cloned().collect()
+            self.scrollback.completed_scrollback.iter().cloned().collect()
         };
         let has_non_empty_scrollback = !alt && lines.iter().any(|l| !l.is_empty());
 
         let mut current_cells = if alt {
             Vec::new()
         } else {
-            self.pending_scrollback_cells.clone()
+            self.scrollback.pending_scrollback_cells.clone()
         };
         let mut last_non_empty_visible_row: Option<u16> = None;
 
@@ -489,11 +388,11 @@ mod tests {
         let mut cap = ShellVtCapture::new(4096);
         let flood = "line\r\n".repeat(3000);
         cap.push(flood.as_bytes());
-        assert_eq!(cap.emulator.completed_scrollback.len(), 1024);
+        assert_eq!(cap.emulator.scrollback.completed_scrollback.len(), 1024);
 
         let mut large_cap = ShellVtCapture::new(8192);
         let large_flood = "x\r\n".repeat(4000);
         large_cap.push(large_flood.as_bytes());
-        assert_eq!(large_cap.emulator.completed_scrollback.len(), 2048);
+        assert_eq!(large_cap.emulator.scrollback.completed_scrollback.len(), 2048);
     }
 }

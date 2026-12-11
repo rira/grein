@@ -655,21 +655,31 @@ fn session_repository_migrate_legacy_workspace_for_cwd_imports_both_and_is_idemp
     Ok(())
 }
 
+fn collect_rs_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
+    let entries = fs::read_dir(dir).expect("read dir");
+    for entry in entries {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            collect_rs_files_recursive(&path, out);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
 #[test]
 fn pure_domain_and_ports_have_no_rusqlite_references() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let src_dir = manifest_dir.join("src");
-    let pure_files = [
+    let mut pure_files = vec![
         src_dir.join("model.rs"),
         src_dir.join("dag.rs"),
         src_dir.join("sync.rs"),
         src_dir.join("anchor.rs"),
         src_dir.join("blackboard.rs"),
         src_dir.join("error.rs"),
-        src_dir.join("port/mod.rs"),
-        src_dir.join("port/dto.rs"),
-        src_dir.join("port/outbound.rs"),
     ];
+    collect_rs_files_recursive(&src_dir.join("port"), &mut pure_files);
     for file in pure_files {
         let contents = fs::read_to_string(&file).expect("read pure file");
         assert!(

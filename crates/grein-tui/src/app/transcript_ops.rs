@@ -48,56 +48,56 @@ fn extract_last_assistant_md(md: &str) -> Option<String> {
 
 impl App {
     pub fn transcript_viewport(&self, thread_id: &str) -> TranscriptViewport {
-        self.thread_viewports
+        self.thread_store.thread_viewports
             .get(thread_id)
             .copied()
             .unwrap_or_default()
     }
 
     pub fn transcript_viewport_mut(&mut self, thread_id: &str) -> &mut TranscriptViewport {
-        self.thread_viewports
+        self.thread_store.thread_viewports
             .entry(thread_id.to_string())
             .or_default()
     }
 
     pub fn active_transcript_scroll_offset(&self) -> usize {
-        self.transcript_viewport(&self.active_thread_id)
+        self.transcript_viewport(&self.thread_store.active_thread_id)
             .scroll_offset()
     }
 
     pub(super) fn transcript_scroll_target_id(&self) -> String {
-        if self.focused_pane == FocusedPane::Tree && self.sidebar_view == SidebarView::Grein {
+        if self.interaction.focused_pane == FocusedPane::Tree && self.worktree_panel.sidebar_view == SidebarView::Grein {
             self.selected_tree_thread_info().0
         } else {
-            self.active_thread_id.clone()
+            self.thread_store.active_thread_id.clone()
         }
     }
 
     pub(super) fn half_page_scroll_lines(&self) -> usize {
-        if self.transcript_viewport_height > 0 {
-            (self.transcript_viewport_height as usize / 2).max(1)
+        if self.interaction.transcript_viewport_height > 0 {
+            (self.interaction.transcript_viewport_height as usize / 2).max(1)
         } else {
             10
         }
     }
 
     pub(super) fn full_page_scroll_lines(&self) -> usize {
-        if self.transcript_viewport_height > 0 {
-            self.transcript_viewport_height as usize
+        if self.interaction.transcript_viewport_height > 0 {
+            self.interaction.transcript_viewport_height as usize
         } else {
             20
         }
     }
 
     pub(super) fn scroll_manage_preview(&mut self, forward: bool, lines: usize) {
-        if self.sidebar_view == SidebarView::Worktrees {
+        if self.worktree_panel.sidebar_view == SidebarView::Worktrees {
             if forward {
-                self.worktree_diff_scroll = self
-                    .worktree_diff_scroll
+                self.worktree_panel.worktree_diff_scroll = self
+                    .worktree_panel.worktree_diff_scroll
                     .saturating_add(lines as u16)
-                    .min(self.worktree_diff_max_scroll);
+                    .min(self.worktree_panel.worktree_diff_max_scroll);
             } else {
-                self.worktree_diff_scroll = self.worktree_diff_scroll.saturating_sub(lines as u16);
+                self.worktree_panel.worktree_diff_scroll = self.worktree_panel.worktree_diff_scroll.saturating_sub(lines as u16);
             }
             return;
         }
@@ -123,11 +123,11 @@ impl App {
     }
 
     pub(crate) fn has_synchronized_blocks(&self, thread_id: &str, display_md: &str) -> bool {
-        match self.thread_blocks.get(thread_id) {
+        match self.thread_store.thread_blocks.get(thread_id) {
             Some(blocks) if !blocks.is_empty() => {
                 display_md.is_empty()
                     || self
-                        .thread_blocks_synced_md
+                        .thread_store.thread_blocks_synced_md
                         .get(thread_id)
                         .is_some_and(|synced| synced == display_md)
             }
@@ -138,11 +138,11 @@ impl App {
     pub fn toggle_transcript_cards(&mut self) {
         let target_id = self.transcript_scroll_target_id();
         if self.is_group_thread(&target_id) {
-            self.status_notice = Some("Group folders have no collapsible cards".to_string());
+            self.interaction.status_notice = Some("Group folders have no collapsible cards".to_string());
             return;
         }
         let mut cards_action: Option<bool> = None;
-        if let Some(blocks) = self.thread_blocks.get_mut(&target_id) {
+        if let Some(blocks) = self.thread_store.thread_blocks.get_mut(&target_id) {
             let expanded = blocks.toggle_all_collapsible();
             if expanded {
                 cards_action = Some(true);
@@ -162,13 +162,13 @@ impl App {
             }
         }
 
-        let plan_id = self.active_thread_id.clone();
+        let plan_id = self.thread_store.active_thread_id.clone();
         let plan_expanded = if self
-            .thread_plans
+            .thread_store.thread_plans
             .get(&plan_id)
             .is_some_and(|entries| !entries.is_empty())
         {
-            let collapsed = self.thread_plan_collapsed.entry(plan_id).or_insert(false);
+            let collapsed = self.thread_store.thread_plan_collapsed.entry(plan_id).or_insert(false);
             *collapsed = !*collapsed;
             Some(!*collapsed)
         } else {
@@ -185,14 +185,16 @@ impl App {
     }
 
     pub fn toggle_sidebar_zoom(&mut self) {
-        self.sidebar_unhidden_by_manage = false;
+        self.ui_prefs.sidebar_unhidden_by_manage = false;
         self.clear_pane_selection();
-        self.sidebar_hidden = !self.sidebar_hidden;
-        if self.sidebar_hidden && self.focused_pane == FocusedPane::Tree {
-            self.palette_active = false;
-            self.rename_prompt = None;
-            self.worktree_filter_active = false;
-            self.focused_pane = if self.active_is_group() {
+        self.ui_prefs.sidebar_hidden = !self.ui_prefs.sidebar_hidden;
+        if self.ui_prefs.sidebar_hidden && self.interaction.focused_pane == FocusedPane::Tree {
+            if self.modals.is_palette_active() {
+                self.modals.active = None;
+            }
+            self.interaction.rename_prompt = None;
+            self.worktree_panel.worktree_filter_active = false;
+            self.interaction.focused_pane = if self.active_is_group() {
                 FocusedPane::Tree
             } else if self.active_is_terminal() {
                 FocusedPane::Terminal
@@ -201,7 +203,7 @@ impl App {
             };
             self.sync_focus_out();
         }
-        self.set_positive_toast(if self.sidebar_hidden {
+        self.set_positive_toast(if self.ui_prefs.sidebar_hidden {
             "Sidebar hidden (copy zoom)"
         } else {
             "Sidebar shown"
@@ -210,8 +212,8 @@ impl App {
     }
 
     pub(crate) fn toggle_manage_zoom_from_z(&mut self) {
-        if self.sidebar_unhidden_by_manage {
-            self.sidebar_unhidden_by_manage = false;
+        if self.ui_prefs.sidebar_unhidden_by_manage {
+            self.ui_prefs.sidebar_unhidden_by_manage = false;
             self.toggle_composer_tree_focus();
             self.set_positive_toast("Sidebar shown");
         } else {
@@ -222,27 +224,27 @@ impl App {
     pub(crate) fn copy_transcript_content(&mut self, mode: CopyMode) {
         let target_id = self.transcript_scroll_target_id();
         if self.is_group_thread(&target_id) {
-            self.status_notice = Some("Nothing to copy (group folder selected)".to_string());
+            self.interaction.status_notice = Some("Nothing to copy (group folder selected)".to_string());
             return;
         }
         if self.is_terminal_thread(&target_id) {
             let text_opt = self
-                .pty_screens
+                .thread_store.pty_screens
                 .get(&target_id)
                 .map(PtyScreenSnapshot::plain_text)
                 .filter(|s| !s.trim().is_empty());
             let Some(text) = text_opt else {
-                self.status_notice =
+                self.interaction.status_notice =
                     Some("Nothing to copy (terminal screen is empty)".to_string());
                 return;
             };
             self.finish_copy_to_clipboard("terminal screen", text);
             return;
         }
-        let display_md = if target_id == self.active_thread_id {
-            self.active_transcript_md.as_str()
+        let display_md = if target_id == self.thread_store.active_thread_id {
+            self.thread_store.active_transcript_md.as_str()
         } else {
-            self.thread_transcripts
+            self.thread_store.thread_transcripts
                 .get(&target_id)
                 .map(String::as_str)
                 .unwrap_or("")
@@ -252,7 +254,7 @@ impl App {
         let extracted = match mode {
             CopyMode::LastReply => {
                 if use_blocks {
-                    self.thread_blocks
+                    self.thread_store.thread_blocks
                         .get(&target_id)
                         .and_then(ThreadTranscript::latest_assistant_text)
                 } else {
@@ -261,7 +263,7 @@ impl App {
             }
             CopyMode::CodeBlock => {
                 if use_blocks {
-                    self.thread_blocks
+                    self.thread_store.thread_blocks
                         .get(&target_id)
                         .and_then(ThreadTranscript::latest_code_block)
                 } else {
@@ -272,7 +274,7 @@ impl App {
             }
             CopyMode::All => {
                 if use_blocks {
-                    self.thread_blocks
+                    self.thread_store.thread_blocks
                         .get(&target_id)
                         .map(ThreadTranscript::full_plain_text)
                         .filter(|s| !s.trim().is_empty())
@@ -284,7 +286,7 @@ impl App {
         };
 
         let Some(text) = extracted else {
-            self.status_notice = Some(match mode {
+            self.interaction.status_notice = Some(match mode {
                 CopyMode::LastReply => "Nothing to copy (no assistant reply yet)".to_string(),
                 CopyMode::CodeBlock => "Nothing to copy (no code block found)".to_string(),
                 CopyMode::All => "Nothing to copy (transcript is empty)".to_string(),
@@ -301,7 +303,7 @@ impl App {
     }
 
     pub fn has_copyable_selection(&self) -> bool {
-        self.pane_selection.as_ref().is_some_and(|s| !s.dragging)
+        self.interaction.pane_selection.as_ref().is_some_and(|s| !s.dragging)
     }
 
     fn extract_live_selection_fallback(
@@ -315,7 +317,7 @@ impl App {
                     .thread_id
                     .as_deref()
                     .or(sel.thread_id.as_deref())
-                    .unwrap_or(&self.active_thread_id);
+                    .unwrap_or(&self.thread_store.active_thread_id);
                 return self.extract_selection_text_with_lines(
                     sel,
                     tid,
@@ -335,13 +337,13 @@ impl App {
         self.extract_selection_text_with_lines(
             sel,
             tid,
-            &self.last_rendered_lines,
-            &self.last_rendered_meta,
+            &self.interaction.last_rendered_lines,
+            &self.interaction.last_rendered_meta,
         )
     }
 
     pub fn copy_active_selection(&mut self) -> bool {
-        let Some(sel) = self.pane_selection.as_ref().filter(|s| !s.dragging).cloned() else {
+        let Some(sel) = self.interaction.pane_selection.as_ref().filter(|s| !s.dragging).cloned() else {
             return false;
         };
         let slot_id = if self.split.is_split() {
@@ -369,8 +371,8 @@ impl App {
 
     pub(super) fn finish_copy_to_clipboard(&mut self, kind: &str, text: String) {
         let char_count = text.chars().count();
-        self.last_copied_text = Some(text.clone());
-        let flash_pane = match self.pane_selection.as_ref().map(|s| s.pane) {
+        self.interaction.last_copied_text = Some(text.clone());
+        let flash_pane = match self.interaction.pane_selection.as_ref().map(|s| s.pane) {
             Some(crate::selection::SelectionPane::Terminal) => FocusedPane::Terminal,
             Some(
                 crate::selection::SelectionPane::Transcript
@@ -385,14 +387,14 @@ impl App {
                 }
             }
         };
-        let border_only = self.pane_selection.is_none() || kind != "selection";
+        let border_only = self.interaction.pane_selection.is_none() || kind != "selection";
         self.trigger_copy_flash(flash_pane, border_only);
         let osc52_supported = self
             .services
             .terminal
             .capabilities(&crate::terminal::TerminalEnv::from_env())
             .osc52_clipboard;
-        if self.async_clipboard {
+        if self.ui_prefs.async_clipboard {
             let osc52_copied = osc52_supported && self.services.clipboard.copy_osc52_only(&text);
             if osc52_copied {
                 self.set_positive_toast(format!("Copied {kind} ({char_count} chars) via osc52"));
@@ -424,14 +426,14 @@ impl App {
     }
 
     pub fn current_transcript_inner_width(&self) -> usize {
-        if let Some(area) = self.last_frame_area {
+        if let Some(area) = self.interaction.last_frame_area {
             let sub_count = self
-                .thread_subagents
-                .get(&self.active_thread_id)
+                .thread_store.thread_subagents
+                .get(&self.thread_store.active_thread_id)
                 .map_or(0, Vec::len);
             let strip_h = crate::layout::subagent_strip_height(sub_count);
             let layout = crate::render::compute_app_layout(self, area, strip_h, false);
-            let w = if self.sidebar_hidden {
+            let w = if self.ui_prefs.sidebar_hidden {
                 layout.transcript_area.width
             } else {
                 layout.transcript_area.width.saturating_sub(2)
@@ -445,11 +447,11 @@ impl App {
 
     fn search_anchor_for(&self, target_id: &str, total_lines: usize) -> Option<usize> {
         let vp = self.transcript_viewport(target_id);
-        match self.transcript_search.direction {
+        match self.interaction.transcript_search.direction {
             SearchDirection::Forward => Some(vp.scroll_offset()),
             SearchDirection::Reverse => {
-                let vp_h = if self.transcript_viewport_height > 0 {
-                    self.transcript_viewport_height as usize
+                let vp_h = if self.interaction.transcript_viewport_height > 0 {
+                    self.interaction.transcript_viewport_height as usize
                 } else {
                     total_lines.max(1)
                 };
@@ -463,13 +465,13 @@ impl App {
     }
 
     fn scroll_transcript_to_line(&mut self, target_id: &str, line_idx: usize, total_lines: usize) {
-        let vp_h = if self.transcript_viewport_height > 0 {
-            self.transcript_viewport_height as usize
+        let vp_h = if self.interaction.transcript_viewport_height > 0 {
+            self.interaction.transcript_viewport_height as usize
         } else {
             20
         };
         let max_scroll = total_lines.saturating_sub(vp_h);
-        let has_vp_height = self.transcript_viewport_height > 0;
+        let has_vp_height = self.interaction.transcript_viewport_height > 0;
         let vp = self.transcript_viewport_mut(target_id);
         if has_vp_height || vp.max_scroll == 0 {
             vp.max_scroll = max_scroll;
@@ -493,14 +495,14 @@ impl App {
     pub(super) fn recompute_transcript_search_and_scroll(&mut self) {
         let target_id = self.transcript_scroll_target_id();
         if self.is_terminal_thread(&target_id) || self.is_group_thread(&target_id) {
-            self.transcript_search.recompute_matches(&[], None);
+            self.interaction.transcript_search.recompute_matches(&[], None);
             return;
         }
         let width = self.current_transcript_inner_width();
         let lines = crate::render::build_transcript_wrapped_lines(self, &target_id, width);
         let anchor = self.search_anchor_for(&target_id, lines.len());
-        self.transcript_search.recompute_matches(&lines, anchor);
-        if let Some(line_idx) = self.transcript_search.active_line_index() {
+        self.interaction.transcript_search.recompute_matches(&lines, anchor);
+        if let Some(line_idx) = self.interaction.transcript_search.active_line_index() {
             self.scroll_transcript_to_line(&target_id, line_idx, lines.len());
         }
     }
@@ -512,44 +514,44 @@ impl App {
         }
         let width = self.current_transcript_inner_width();
         let lines = crate::render::build_transcript_wrapped_lines(self, &target_id, width);
-        if !self.transcript_search.query.is_empty() {
-            let old_matches = std::mem::take(&mut self.transcript_search.matches);
-            let old_idx = self.transcript_search.current_index;
+        if !self.interaction.transcript_search.query.is_empty() {
+            let old_matches = std::mem::take(&mut self.interaction.transcript_search.matches);
+            let old_idx = self.interaction.transcript_search.current_index;
             let prev_active = old_idx.and_then(|i| old_matches.get(i)).cloned();
             let anchor = self.search_anchor_for(&target_id, lines.len());
-            self.transcript_search.recompute_matches(&lines, anchor);
-            if self.transcript_search.matches == old_matches {
-                self.transcript_search.current_index = old_idx;
+            self.interaction.transcript_search.recompute_matches(&lines, anchor);
+            if self.interaction.transcript_search.matches == old_matches {
+                self.interaction.transcript_search.current_index = old_idx;
             } else if let Some(prev_m) = prev_active {
                 if let Some(pos) = self
-                    .transcript_search
+                    .interaction.transcript_search
                     .matches
                     .iter()
                     .position(|m| *m == prev_m)
                 {
-                    self.transcript_search.current_index = Some(pos);
-                } else if let (Some(oi), false) = (old_idx, self.transcript_search.matches.is_empty())
+                    self.interaction.transcript_search.current_index = Some(pos);
+                } else if let (Some(oi), false) = (old_idx, self.interaction.transcript_search.matches.is_empty())
                 {
-                    self.transcript_search.current_index =
-                        Some(oi.min(self.transcript_search.matches.len() - 1));
+                    self.interaction.transcript_search.current_index =
+                        Some(oi.min(self.interaction.transcript_search.matches.len() - 1));
                 }
             }
         }
         let moved = if next {
-            self.transcript_search.next_match().is_some()
+            self.interaction.transcript_search.next_match().is_some()
         } else {
-            self.transcript_search.prev_match().is_some()
+            self.interaction.transcript_search.prev_match().is_some()
         };
         if moved {
-            if let Some(line_idx) = self.transcript_search.active_line_index() {
+            if let Some(line_idx) = self.interaction.transcript_search.active_line_index() {
                 self.scroll_transcript_to_line(&target_id, line_idx, lines.len());
             }
         }
     }
 
     pub(super) fn open_transcript_search(&mut self, direction: SearchDirection) {
-        self.transcript_search.open(direction);
-        self.pending_g_prefix = false;
+        self.interaction.transcript_search.open(direction);
+        self.interaction.pending_g_prefix = false;
     }
 
     pub(super) fn scroll_target_transcript(&mut self, action: TranscriptScroll) {

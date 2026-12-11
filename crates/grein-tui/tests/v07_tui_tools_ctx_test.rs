@@ -246,9 +246,9 @@ fn engine_tool_events_do_not_dump_raw_stdout_into_active_transcript_md_and_prese
     );
 
     assert!(
-        !app.active_transcript_md.contains("RAW_STDOUT_SECRET_LINE_1"),
+        !app.thread_store.active_transcript_md.contains("RAW_STDOUT_SECRET_LINE_1"),
         "raw tool stdout must not be dumped into active_transcript_md: {}",
-        app.active_transcript_md
+        app.thread_store.active_transcript_md
     );
 
     let (lines, meta) = build_transcript_wrapped_lines_with_meta(&app, "t-1", 60);
@@ -270,15 +270,15 @@ fn engine_tool_events_do_not_dump_raw_stdout_into_active_transcript_md_and_prese
 fn context_usage_gauge_colors_usage_command_and_cleanup() {
     let mut app = seed_agent_app();
     let palette = ThemePalette::from_preset(ThemePreset::TokyoNight);
-    app.theme_palette = palette.clone();
+    app.ui_prefs.theme_palette = palette.clone();
 
     // Before any usage reported: /usage and /context report "No context usage reported yet"
     app.submit_composer_prompt("/:usage");
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("No context usage reported yet")
     );
-    assert!(app.thread_blocks["t-1"]
+    assert!(app.thread_store.thread_blocks["t-1"]
         .full_plain_text()
         .contains("No context usage reported yet"));
 
@@ -306,7 +306,7 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     // /context command displays stats
     app.submit_composer_prompt("/:context");
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|s| s.contains("42k") && s.contains("200k") && s.contains("21%")));
 
@@ -344,7 +344,7 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     assert!(buf[(col, footer_row)].modifier.contains(Modifier::BOLD));
 
     // Narrow/medium terminal prioritizes "· N subagents" when subagent_count > 0
-    app.status_notice = None;
+    app.interaction.status_notice = None;
     apply_engine_event(
         &mut app,
         TuiEngineEvent::SubagentUpdated {
@@ -376,7 +376,7 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
             usage: ContextUsage::new(10_000, 100_000),
         },
     );
-    assert!(app.thread_context_usage.contains_key("t-2"));
+    assert!(app.thread_store.thread_context_usage.contains_key("t-2"));
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ThreadDeleted {
@@ -384,7 +384,7 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
             next_active_thread_id: "t-1".to_string(),
         },
     );
-    assert!(!app.thread_context_usage.contains_key("t-2"));
+    assert!(!app.thread_store.thread_context_usage.contains_key("t-2"));
 }
 
 #[test]
@@ -430,7 +430,7 @@ fn status_bar_omits_default_placeholders_handles_groups_and_no_live_badge() {
     );
 
     // Group thread: clean GROUP status and no fork banner
-    app.threads.push(grein_tui::app::ThreadItem {
+    app.thread_store.threads.push(grein_tui::app::ThreadItem {
         id: "t-group".to_string(),
         title: "Backend".to_string(),
         custom_name: None,
@@ -460,7 +460,7 @@ fn status_bar_omits_default_placeholders_handles_groups_and_no_live_badge() {
             ],
         },
     );
-    app.threads.push(grein_tui::app::ThreadItem {
+    app.thread_store.threads.push(grein_tui::app::ThreadItem {
         id: "t-term".to_string(),
         title: "Terminal".to_string(),
         custom_name: None,
@@ -525,14 +525,14 @@ fn slash_commands_term_root_color_and_setting_aliases() {
 
     assert!(app.execute_slash_command("/color", false));
     assert_eq!(
-        app.theme_picker.as_ref().unwrap().active_tab,
+        app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Colors
     );
-    app.theme_picker = None;
+    app.modals.active = None;
 
     assert!(app.execute_slash_command("/setting", false));
     assert_eq!(
-        app.theme_picker.as_ref().unwrap().active_tab,
+        app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Settings
     );
 }
@@ -618,7 +618,7 @@ fn pty_wide_char_vs16_and_vs15_render_cleanly_without_corruption() {
         },
     );
 
-    app.sidebar_hidden = true; // inner starts at (0, 1)
+    app.ui_prefs.sidebar_hidden = true; // inner starts at (0, 1)
     app.set_focus(FocusedPane::Terminal);
     let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
     terminal

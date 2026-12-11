@@ -1,9 +1,6 @@
-use std::path::{Path, PathBuf};
-
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::clipboard::is_image_validation_error;
-
+use super::paste::try_attach_image_from_pasted_path;
 use super::transcript_ops::TranscriptScroll;
 use super::types::{ActiveModal, App, AppAction, FocusedPane, SidebarView};
 
@@ -97,302 +94,13 @@ pub fn next_word_boundary(buf: &str, pos: usize) -> usize {
     idx
 }
 
-fn attachment_size_kb(att: &grein_core::ImageAttachment) -> usize {
-    let raw = att
-        .data_base64
-        .split_once(";base64,")
-        .map_or(att.data_base64.as_str(), |(_, b)| b)
-        .trim();
-    if raw.is_empty() {
-        return 0;
-    }
-    let padding = raw.bytes().rev().take(2).filter(|&b| b == b'=').count();
-    let decoded = (raw.len() * 3 / 4).saturating_sub(padding);
-    if decoded == 0 {
-        0
-    } else {
-        decoded.div_ceil(1024).max(1)
-    }
-}
-
-fn decode_percent_encoded_path(raw: &str) -> Option<String> {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hi = (bytes[i + 1] as char).to_digit(16);
-            let lo = (bytes[i + 2] as char).to_digit(16);
-            if let (Some(h), Some(l)) = (hi, lo) {
-                out.push(((h << 4) | l) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).ok()
-}
-
-fn decode_file_uri(uri: &str) -> Option<String> {
-    let rest = uri.get(7..)?;
-    let path_part = if rest
-        .get(..10)
-        .is_some_and(|p| p.eq_ignore_ascii_case("localhost/"))
-    {
-        &rest[9..]
-    } else if rest.starts_with('/') {
-        rest
-    } else {
-        return None;
-    };
-    decode_percent_encoded_path(path_part)
-}
-
-fn unescape_double_quoted(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if let Some(next) = chars.next() {
-                if matches!(next, '"' | '\\' | '$' | '`') {
-                    out.push(next);
-                } else {
-                    out.push('\\');
-                    out.push(next);
-                }
-            } else {
-                out.push('\\');
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-fn unescape_shell_path(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if let Some(next) = chars.next() {
-                out.push(next);
-            } else {
-                out.push('\\');
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-fn expand_home_prefix(candidate: &str) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
-    crate::autocomplete::provider::shell_path::expand_tilde_with_home(candidate, home.as_deref())
-}
-
-fn has_supported_image_extension(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif"
-    )
-}
-
-fn parse_local_image_path_candidate(text: &str) -> Option<PathBuf> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
-        return None;
-    }
-    let decoded = if trimmed.len() >= 2 && trimmed.starts_with('\'') && trimmed.ends_with('\'') {
-        trimmed[1..trimmed.len() - 1].replace("'\\''", "'")
-    } else if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
-        unescape_double_quoted(&trimmed[1..trimmed.len() - 1])
-    } else if trimmed
-        .get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
-    {
-        decode_file_uri(trimmed)?
-    } else {
-        unescape_shell_path(trimmed)
-    };
-    expand_home_prefix(&decoded)
-}
-
-fn try_attach_image_from_pasted_path(
-    text: &str,
-) -> Result<Option<grein_core::ImageAttachment>, String> {
-    let Some(path) = parse_local_image_path_candidate(text) else {
-        return Ok(None);
-    };
-    if !has_supported_image_extension(&path) {
-        return Ok(None);
-    }
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return Ok(None);
-    };
-    if !meta.is_file() {
-        return Ok(None);
-    }
-    if meta.len() > crate::clipboard::MAX_CLIPBOARD_IMAGE_BYTES as u64 {
-        return Err(format!(
-            "clipboard image exceeds 10 MiB limit ({} bytes)",
-            meta.len()
-        ));
-    }
-    let Ok(bytes) = std::fs::read(&path) else {
-        return Ok(None);
-    };
-    if crate::clipboard::detect_image_mime_type(&bytes).is_none() {
-        return Ok(None);
-    }
-    let mut attachment = match crate::clipboard::encode_image_attachment(&bytes)? {
-        Some(att) => att,
-        None => return Ok(None),
-    };
-    attachment.label = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(str::to_string);
-    Ok(Some(attachment))
-}
-
 impl App {
-    fn can_attach_image_in_composer(&self) -> bool {
-        !self.has_active_modal()
-            && !self.transcript_search.editing
-            && self.focused_pane == FocusedPane::Composer
-            && !self.active_is_group()
-            && !self.active_is_terminal()
-    }
-
-    fn push_attached_image(&mut self, att: grein_core::ImageAttachment) {
-        let kb = attachment_size_kb(&att);
-        let mime = att.mime_type.clone();
-        self.pending_attachments.push(att);
-        self.status_notice = Some(format!("Attached {mime} ({kb} KB)"));
-        self.sync_focus_out();
-    }
-
-    fn try_paste_clipboard_image(&mut self) -> Option<Result<(), String>> {
-        match self.services.clipboard.read_image() {
-            Ok(Some(att)) => {
-                self.push_attached_image(att);
-                Some(Ok(()))
-            }
-            Ok(None) => None,
-            Err(err) => Some(Err(err)),
-        }
-    }
-
-    pub(super) fn paste_from_clipboard(&mut self) -> bool {
-        if self.async_clipboard {
-            let prefer_image = self.can_attach_image_in_composer();
-            self.pending_actions.push_back(AppAction::PasteClipboard {
-                prefer_image,
-                primary: false,
-            });
-            return true;
-        }
-        if self.can_attach_image_in_composer() {
-            match self.try_paste_clipboard_image() {
-                Some(Ok(())) => return true,
-                Some(Err(img_err)) => {
-                    if is_image_validation_error(&img_err) {
-                        self.status_notice = Some(format!("Paste failed: {img_err}"));
-                        return false;
-                    }
-                    return match self.services.clipboard.read_clipboard() {
-                        Ok(text) if !text.is_empty() => self.handle_paste_event(&text),
-                        Ok(_) | Err(_) => {
-                            self.status_notice = Some(format!("Paste failed: {img_err}"));
-                            false
-                        }
-                    };
-                }
-                None => {}
-            }
-        }
-        match self.services.clipboard.read_clipboard() {
-            Ok(text) if !text.is_empty() => self.handle_paste_event(&text),
-            Ok(_) => {
-                self.status_notice = Some("Clipboard is empty".to_string());
-                false
-            }
-            Err(err) => {
-                self.status_notice = Some(format!("Paste failed: {err}"));
-                false
-            }
-        }
-    }
-
-    pub(super) fn paste_primary_or_clipboard(&mut self) -> bool {
-        if self.async_clipboard {
-            self.pending_actions.push_back(AppAction::PasteClipboard {
-                prefer_image: false,
-                primary: true,
-            });
-            return true;
-        }
-        match self.read_primary_or_clipboard() {
-            Ok(text) if !text.is_empty() => self.handle_paste_event(&text),
-            Ok(_) => true,
-            Err(err) => {
-                self.status_notice = Some(format!("Paste failed: {err}"));
-                false
-            }
-        }
-    }
-
-    pub fn apply_clipboard_pasted(
-        &mut self,
-        prefer_image: bool,
-        primary: bool,
-        image: Option<grein_core::ImageAttachment>,
-        text: Option<String>,
-        err: Option<String>,
-    ) -> bool {
-        if let Some(att) = image {
-            if self.can_attach_image_in_composer() {
-                self.push_attached_image(att);
-                return true;
-            }
-            return false;
-        }
-        if let Some(err_msg) = err {
-            self.status_notice = Some(format!("Paste failed: {err_msg}"));
-            return false;
-        }
-        match text {
-            Some(t) if !t.is_empty() => self.handle_paste_event(&t),
-            Some(_) => {
-                if !primary {
-                    self.status_notice = Some("Clipboard is empty".to_string());
-                }
-                false
-            }
-            None => {
-                if prefer_image && !primary {
-                    self.status_notice = Some("Clipboard is empty".to_string());
-                }
-                false
-            }
-        }
-    }
-
     pub fn handle_paste_event(&mut self, text: &str) -> bool {
         self.sync_focus_in();
         if let Some(modal) = self.top_modal() {
             let handled = match modal {
                 ActiveModal::Settings => {
-                    if let Some(ref mut picker) = self.theme_picker {
+                    if let Some(picker) = self.modals.settings_mut() {
                         if picker.active_tab == crate::theme::SettingsModalTab::Colors {
                             if let Some(ref mut buf) = picker.color_input {
                                 let clean = sanitize_color_paste(text);
@@ -413,25 +121,31 @@ impl App {
                     }
                 }
                 ActiveModal::Palette => {
-                    let single_line: String =
-                        text.chars().filter(|&c| c != '\r' && c != '\n').collect();
-                    let pos = clamp_char_boundary(&self.palette_input, self.palette_cursor);
-                    self.palette_input.insert_str(pos, &single_line);
-                    self.palette_cursor = pos + single_line.len();
-                    self.palette_match_idx = 0;
-                    true
+                    if let Some(p) = self.modals.palette_mut() {
+                        if p.input.insert_single_line(text) {
+                            p.match_idx = 0;
+                        }
+                        true
+                    } else {
+                        false
+                    }
                 }
                 ActiveModal::SessionPicker => self.paste_into_session_picker(text),
                 ActiveModal::QuickSwitcher => self.paste_into_quick_switcher(text),
                 ActiveModal::Help => {
-                    if self.help_filter_active {
-                        let single_line: String =
-                            text.chars().filter(|&c| c != '\r' && c != '\n').collect();
-                        if !single_line.is_empty() {
-                            self.help_filter_query.push_str(&single_line);
-                            self.help_scroll_offset = 0;
+                    if let Some(help) = self.modals.help_mut() {
+                        if help.filter_active {
+                            let single_line: String =
+                                text.chars().filter(|&c| c != '\r' && c != '\n').collect();
+                            if !single_line.is_empty() {
+                                help.filter_input.buffer.push_str(&single_line);
+                                help.filter_input.cursor = help.filter_input.buffer.len();
+                                help.scroll_offset = 0;
+                            }
+                            true
+                        } else {
+                            false
                         }
-                        true
                     } else {
                         false
                     }
@@ -451,59 +165,59 @@ impl App {
             }
             return handled;
         }
-        if self.focused_pane == FocusedPane::Terminal && !self.active_is_group() {
-            if text.is_empty() || self.is_terminal_exited(&self.active_thread_id) {
+        if self.interaction.focused_pane == FocusedPane::Terminal && !self.active_is_group() {
+            if text.is_empty() || self.is_terminal_exited(&self.thread_store.active_thread_id) {
                 return false;
             }
             let bracketed = self
-                .pty_screens
-                .get(&self.active_thread_id)
+                .thread_store.pty_screens
+                .get(&self.thread_store.active_thread_id)
                 .is_some_and(|s| s.bracketed_paste);
             let bytes = crate::vt_input::encode_paste(text, bracketed);
             if !bytes.is_empty() {
                 self.pending_actions.push_back(AppAction::PtyWrite {
-                    thread_id: self.active_thread_id.clone(),
+                    thread_id: self.thread_store.active_thread_id.clone(),
                     bytes,
                 });
             }
             self.sync_focus_out();
             return true;
         }
-        if self.focused_pane == FocusedPane::Tree {
+        if self.interaction.focused_pane == FocusedPane::Tree {
             let single_line: String = text.chars().filter(|&c| c != '\r' && c != '\n').collect();
-            if let Some(ref mut prompt) = self.rename_prompt {
+            if let Some(ref mut prompt) = self.interaction.rename_prompt {
                 let pos = clamp_char_boundary(&prompt.buffer, prompt.cursor);
                 prompt.buffer.insert_str(pos, &single_line);
                 prompt.cursor = pos + single_line.len();
                 self.sync_focus_out();
                 return true;
             }
-            if self.sidebar_view == SidebarView::Worktrees && self.worktree_filter_active {
-                self.worktree_filter_query.push_str(&single_line);
+            if self.worktree_panel.sidebar_view == SidebarView::Worktrees && self.worktree_panel.worktree_filter_active {
+                self.worktree_panel.worktree_filter_query.push_str(&single_line);
                 self.clamp_worktree_selection();
                 self.maybe_fetch_selected_worktree_diff(false);
                 self.sync_focus_out();
                 return true;
             }
-            if self.transcript_search.editing {
-                self.transcript_search.query.push_str(&single_line);
+            if self.interaction.transcript_search.editing {
+                self.interaction.transcript_search.query.push_str(&single_line);
                 self.recompute_transcript_search_and_scroll();
                 self.sync_focus_out();
                 return true;
             }
             return false;
         }
-        if self.transcript_search.editing {
+        if self.interaction.transcript_search.editing {
             let single_line: String = text.chars().filter(|&c| c != '\r' && c != '\n').collect();
-            self.transcript_search.query.push_str(&single_line);
+            self.interaction.transcript_search.query.push_str(&single_line);
             self.recompute_transcript_search_and_scroll();
             self.sync_focus_out();
             return true;
         }
-        if self.focused_pane == FocusedPane::Composer && !self.active_is_group() {
+        if self.interaction.focused_pane == FocusedPane::Composer && !self.active_is_group() {
             if text.is_empty() {
                 if self.can_attach_image_in_composer() {
-                    if self.async_clipboard {
+                    if self.ui_prefs.async_clipboard {
                         self.pending_actions.push_back(AppAction::PasteClipboard {
                             prefer_image: true,
                             primary: false,
@@ -513,11 +227,11 @@ impl App {
                     return match self.try_paste_clipboard_image() {
                         Some(Ok(())) => true,
                         Some(Err(err)) => {
-                            self.status_notice = Some(format!("Paste failed: {err}"));
+                            self.interaction.status_notice = Some(format!("Paste failed: {err}"));
                             false
                         }
                         None => {
-                            self.status_notice = Some("Clipboard is empty".to_string());
+                            self.interaction.status_notice = Some("Clipboard is empty".to_string());
                             false
                         }
                     };
@@ -531,22 +245,22 @@ impl App {
                         return true;
                     }
                     Err(err) => {
-                        self.status_notice = Some(format!("Paste failed: {err}"));
+                        self.interaction.status_notice = Some(format!("Paste failed: {err}"));
                         return false;
                     }
                     Ok(None) => {}
                 }
             }
             let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-            let pos = clamp_char_boundary(&self.input_buffer, self.cursor_position);
-            self.input_buffer.insert_str(pos, &normalized);
-            self.cursor_position = pos + normalized.len();
-            self.status_notice = None;
-            self.composer_history.reset_navigation();
-            self.composer_desired_col = None;
-            self.composer_completion_dismissed = false;
-            self.slash_popup_dismissed = false;
-            self.slash_popup_idx = 0;
+            let pos = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
+            self.composer.input_buffer.insert_str(pos, &normalized);
+            self.composer.cursor_position = pos + normalized.len();
+            self.interaction.status_notice = None;
+            self.composer.composer_history.reset_navigation();
+            self.composer.composer_desired_col = None;
+            self.composer.composer_completion_dismissed = false;
+            self.composer.slash_popup_dismissed = false;
+            self.composer.slash_popup_idx = 0;
             self.sync_worktree_autocomplete(true);
             self.sync_composer_completion();
             self.sync_focus_out();
@@ -556,20 +270,20 @@ impl App {
     }
 
     pub fn composer_input(&self) -> &str {
-        &self.input_buffer
+        &self.composer.input_buffer
     }
 
     pub fn composer_content(&self) -> &str {
-        &self.input_buffer
+        &self.composer.input_buffer
     }
 
     pub fn composer_line_count(&self) -> u16 {
-        self.input_buffer.split('\n').count().max(1) as u16
+        self.composer.input_buffer.split('\n').count().max(1) as u16
     }
 
     pub fn composer_cursor_2d(&self) -> (u16, u16) {
-        let clamped_pos = clamp_char_boundary(&self.input_buffer, self.cursor_position);
-        let prefix = &self.input_buffer[..clamped_pos];
+        let clamped_pos = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
+        let prefix = &self.composer.input_buffer[..clamped_pos];
         let row = prefix.bytes().filter(|&b| b == b'\n').count() as u16;
         let col = match prefix.rfind('\n') {
             Some(idx) => prefix[idx + 1..].chars().count() as u16,
@@ -579,24 +293,24 @@ impl App {
     }
 
     pub fn last_submitted_prompt(&self) -> Option<String> {
-        self.last_submitted_prompt.clone()
+        self.composer.last_submitted_prompt.clone()
     }
 
     fn kill_range(&mut self, start: usize, end: usize) {
-        let start = clamp_char_boundary(&self.input_buffer, start);
-        let end = clamp_char_boundary(&self.input_buffer, end);
+        let start = clamp_char_boundary(&self.composer.input_buffer, start);
+        let end = clamp_char_boundary(&self.composer.input_buffer, end);
         if end > start {
-            self.kill_ring = self.input_buffer.drain(start..end).collect();
+            self.composer.kill_ring = self.composer.input_buffer.drain(start..end).collect();
         }
-        self.cursor_position = start;
+        self.composer.cursor_position = start;
     }
 
     fn move_composer_cursor_vertical(&mut self, delta: isize) -> bool {
-        let max_width = (self.last_composer_inner_width > 0)
-            .then_some(self.last_composer_inner_width as usize);
+        let max_width = (self.composer.last_composer_inner_width > 0)
+            .then_some(self.composer.last_composer_inner_width as usize);
         let layout = crate::render::layout_composer_visual_rows(
-            &self.input_buffer,
-            self.cursor_position,
+            &self.composer.input_buffer,
+            self.composer.cursor_position,
             max_width,
         );
         if layout.rows.is_empty() {
@@ -608,7 +322,7 @@ impl App {
             return false;
         }
         let desired_col = *self
-            .composer_desired_col
+            .composer.composer_desired_col
             .get_or_insert(layout.cursor_col as usize);
         let target_row = &layout.rows[target_row_isize as usize];
         let best_byte = target_row
@@ -617,18 +331,18 @@ impl App {
             .copied()
             .min_by_key(|&(_, col)| (col.abs_diff(desired_col), usize::from(col > desired_col)))
             .map(|(byte, _)| byte)
-            .unwrap_or(self.cursor_position);
-        self.cursor_position = clamp_char_boundary(&self.input_buffer, best_byte);
+            .unwrap_or(self.composer.cursor_position);
+        self.composer.cursor_position = clamp_char_boundary(&self.composer.input_buffer, best_byte);
         true
     }
 
     pub(super) fn handle_key_composer(&mut self, key: KeyEvent) -> bool {
-        let prev_buf = self.input_buffer.clone();
+        let prev_buf = self.composer.input_buffer.clone();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let is_vertical = matches!(key.code, KeyCode::Up | KeyCode::Down) && !ctrl && !alt && !shift;
-        let pos = clamp_char_boundary(&self.input_buffer, self.cursor_position);
+        let pos = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
         let mut history_recalled = false;
 
         let handled = match (key.code, ctrl, alt) {
@@ -637,56 +351,56 @@ impl App {
                     .modifiers
                     .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT)
                 {
-                    self.input_buffer.insert(pos, '\n');
-                    self.cursor_position = pos + 1;
+                    self.composer.input_buffer.insert(pos, '\n');
+                    self.composer.cursor_position = pos + 1;
                 } else {
-                    let prompt = std::mem::take(&mut self.input_buffer);
-                    self.cursor_position = 0;
+                    let prompt = std::mem::take(&mut self.composer.input_buffer);
+                    self.composer.cursor_position = 0;
                     self.submit_composer_prompt(prompt);
                 }
                 true
             }
             (KeyCode::Char('j' | 'J'), true, false) => {
-                self.input_buffer.insert(pos, '\n');
-                self.cursor_position = pos + 1;
+                self.composer.input_buffer.insert(pos, '\n');
+                self.composer.cursor_position = pos + 1;
                 true
             }
             (KeyCode::Char('a' | 'A'), true, false) | (KeyCode::Home, false, false) => {
-                self.cursor_position = line_start(&self.input_buffer, pos);
+                self.composer.cursor_position = line_start(&self.composer.input_buffer, pos);
                 true
             }
             (KeyCode::Char('e' | 'E'), true, false) | (KeyCode::End, false, false) => {
-                self.cursor_position = line_end(&self.input_buffer, pos);
+                self.composer.cursor_position = line_end(&self.composer.input_buffer, pos);
                 true
             }
             (KeyCode::Char('b' | 'B'), true, false) => {
-                if let Some((idx, _)) = self.input_buffer[..pos].char_indices().next_back() {
-                    self.cursor_position = idx;
+                if let Some((idx, _)) = self.composer.input_buffer[..pos].char_indices().next_back() {
+                    self.composer.cursor_position = idx;
                 } else {
-                    self.cursor_position = 0;
+                    self.composer.cursor_position = 0;
                 }
                 true
             }
             (KeyCode::Char('f' | 'F'), true, false) => {
-                if let Some(ch) = self.input_buffer[pos..].chars().next() {
-                    self.cursor_position = pos + ch.len_utf8();
+                if let Some(ch) = self.composer.input_buffer[pos..].chars().next() {
+                    self.composer.cursor_position = pos + ch.len_utf8();
                 } else {
-                    self.cursor_position = self.input_buffer.len();
+                    self.composer.cursor_position = self.composer.input_buffer.len();
                 }
                 true
             }
             (KeyCode::Char('d' | 'D'), true, false) => {
-                self.cursor_position = pos;
-                if pos < self.input_buffer.len() {
-                    self.input_buffer.remove(pos);
+                self.composer.cursor_position = pos;
+                if pos < self.composer.input_buffer.len() {
+                    self.composer.input_buffer.remove(pos);
                 }
                 true
             }
             (KeyCode::Char('k' | 'K'), true, false) => {
-                let end = line_end(&self.input_buffer, pos);
+                let end = line_end(&self.composer.input_buffer, pos);
                 let kill_end = if pos < end {
                     end
-                } else if pos < self.input_buffer.len() {
+                } else if pos < self.composer.input_buffer.len() {
                     pos + 1
                 } else {
                     pos
@@ -695,11 +409,11 @@ impl App {
                 true
             }
             (KeyCode::Char('u' | 'U'), true, false) => {
-                if self.input_buffer.is_empty() && !self.pending_attachments.is_empty() {
-                    self.pending_attachments.clear();
-                    self.status_notice = Some("Cleared attachments".to_string());
+                if self.composer.input_buffer.is_empty() && !self.composer.pending_attachments.is_empty() {
+                    self.composer.pending_attachments.clear();
+                    self.interaction.status_notice = Some("Cleared attachments".to_string());
                 } else {
-                    let start = line_start(&self.input_buffer, pos);
+                    let start = line_start(&self.composer.input_buffer, pos);
                     let kill_start = if pos > start {
                         start
                     } else if pos > 0 {
@@ -712,14 +426,14 @@ impl App {
                 true
             }
             (KeyCode::Char('w' | 'W'), true, false) | (KeyCode::Backspace, false, true) => {
-                let start = prev_word_boundary(&self.input_buffer, pos);
+                let start = prev_word_boundary(&self.composer.input_buffer, pos);
                 self.kill_range(start, pos);
                 true
             }
             (KeyCode::Char('d' | 'D'), false, true)
             | (KeyCode::Delete, true, false)
             | (KeyCode::Delete, false, true) => {
-                let end = next_word_boundary(&self.input_buffer, pos);
+                let end = next_word_boundary(&self.composer.input_buffer, pos);
                 self.kill_range(pos, end);
                 true
             }
@@ -728,7 +442,7 @@ impl App {
             | (KeyCode::Char('b' | 'B'), false, true)
                 if !shift || matches!(key.code, KeyCode::Char(_)) =>
             {
-                self.cursor_position = prev_word_boundary(&self.input_buffer, pos);
+                self.composer.cursor_position = prev_word_boundary(&self.composer.input_buffer, pos);
                 true
             }
             (KeyCode::Right, true, false)
@@ -736,15 +450,15 @@ impl App {
             | (KeyCode::Char('f' | 'F'), false, true)
                 if !shift || matches!(key.code, KeyCode::Char(_)) =>
             {
-                self.cursor_position = next_word_boundary(&self.input_buffer, pos);
+                self.composer.cursor_position = next_word_boundary(&self.composer.input_buffer, pos);
                 true
             }
             (KeyCode::Char('y' | 'Y'), true, false) => {
-                if !self.kill_ring.is_empty() {
-                    self.input_buffer.insert_str(pos, &self.kill_ring);
-                    self.cursor_position = pos + self.kill_ring.len();
+                if !self.composer.kill_ring.is_empty() {
+                    self.composer.input_buffer.insert_str(pos, &self.composer.kill_ring);
+                    self.composer.cursor_position = pos + self.composer.kill_ring.len();
                 } else {
-                    self.cursor_position = pos;
+                    self.composer.cursor_position = pos;
                 }
                 true
             }
@@ -753,18 +467,18 @@ impl App {
                 true
             }
             (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
-                self.input_buffer.insert(pos, c);
-                self.cursor_position = pos + c.len_utf8();
+                self.composer.input_buffer.insert(pos, c);
+                self.composer.cursor_position = pos + c.len_utf8();
                 true
             }
             (KeyCode::Backspace, false, false)
                 if pos == 0
-                    && self.input_buffer.is_empty()
-                    && !self.pending_attachments.is_empty() =>
+                    && self.composer.input_buffer.is_empty()
+                    && !self.composer.pending_attachments.is_empty() =>
             {
-                self.pending_attachments.pop();
-                let remaining = self.pending_attachments.len();
-                self.status_notice = Some(if remaining == 0 {
+                self.composer.pending_attachments.pop();
+                let remaining = self.composer.pending_attachments.len();
+                self.interaction.status_notice = Some(if remaining == 0 {
                     "Removed attachment".to_string()
                 } else {
                     format!("Removed attachment ({remaining} remaining)")
@@ -772,30 +486,30 @@ impl App {
                 true
             }
             (KeyCode::Backspace, false, false) if pos > 0 => {
-                if let Some((idx, _)) = self.input_buffer[..pos].char_indices().next_back() {
-                    self.input_buffer.remove(idx);
-                    self.cursor_position = idx;
+                if let Some((idx, _)) = self.composer.input_buffer[..pos].char_indices().next_back() {
+                    self.composer.input_buffer.remove(idx);
+                    self.composer.cursor_position = idx;
                     true
                 } else {
                     false
                 }
             }
-            (KeyCode::Delete, false, false) if pos < self.input_buffer.len() => {
-                self.input_buffer.remove(pos);
-                self.cursor_position = pos;
+            (KeyCode::Delete, false, false) if pos < self.composer.input_buffer.len() => {
+                self.composer.input_buffer.remove(pos);
+                self.composer.cursor_position = pos;
                 true
             }
             (KeyCode::Left, false, false) if !shift && pos > 0 => {
-                if let Some((idx, _)) = self.input_buffer[..pos].char_indices().next_back() {
-                    self.cursor_position = idx;
+                if let Some((idx, _)) = self.composer.input_buffer[..pos].char_indices().next_back() {
+                    self.composer.cursor_position = idx;
                     true
                 } else {
                     false
                 }
             }
-            (KeyCode::Right, false, false) if !shift && pos < self.input_buffer.len() => {
-                if let Some(ch) = self.input_buffer[pos..].chars().next() {
-                    self.cursor_position = pos + ch.len_utf8();
+            (KeyCode::Right, false, false) if !shift && pos < self.composer.input_buffer.len() => {
+                if let Some(ch) = self.composer.input_buffer[pos..].chars().next() {
+                    self.composer.cursor_position = pos + ch.len_utf8();
                     true
                 } else {
                     false
@@ -831,30 +545,30 @@ impl App {
             }
             _ => false,
         };
-        if (!is_vertical && (handled || self.input_buffer != prev_buf)) || history_recalled {
-            self.composer_desired_col = None;
+        if (!is_vertical && (handled || self.composer.input_buffer != prev_buf)) || history_recalled {
+            self.composer.composer_desired_col = None;
         }
         if history_recalled {
             if !matches!(key.code, KeyCode::Enter) {
-                self.status_notice = None;
+                self.interaction.status_notice = None;
             }
-            self.worktree_autocomplete_open = false;
-            self.worktree_autocomplete_idx = 0;
-            self.composer_completion = None;
-            self.composer_completion_dismissed = true;
-            self.slash_popup_dismissed = true;
-            self.slash_popup_idx = 0;
-        } else if handled && self.input_buffer != prev_buf {
-            self.composer_history.reset_navigation();
+            self.worktree_panel.worktree_autocomplete_open = false;
+            self.worktree_panel.worktree_autocomplete_idx = 0;
+            self.composer.composer_completion = None;
+            self.composer.composer_completion_dismissed = true;
+            self.composer.slash_popup_dismissed = true;
+            self.composer.slash_popup_idx = 0;
+        } else if handled && self.composer.input_buffer != prev_buf {
+            self.composer.composer_history.reset_navigation();
             if !matches!(key.code, KeyCode::Enter) {
-                self.status_notice = None;
+                self.interaction.status_notice = None;
             }
-            self.composer_completion_dismissed = false;
-            self.slash_popup_dismissed = false;
-            self.slash_popup_idx = 0;
+            self.composer.composer_completion_dismissed = false;
+            self.composer.slash_popup_dismissed = false;
+            self.composer.slash_popup_idx = 0;
             self.sync_worktree_autocomplete(true);
             self.sync_composer_completion();
-        } else if handled && !self.composer_completion_dismissed {
+        } else if handled && !self.composer.composer_completion_dismissed {
             self.sync_composer_completion();
         }
         handled

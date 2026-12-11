@@ -1,18 +1,15 @@
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::{Duration, Instant};
 
-use super::session_ops::InFlightTurnGuard;
-use crate::engine::{
-    truncate_chars_with_ellipsis, EngineError, GreinEngine, PermissionDecisionPayload,
-    ThreadSummary,
-};
+use super::stream_bridge::spawn_event_bridge;
+use super::turn_error_dedup::{dispatch_turn_via_guard, TurnErrorDedup};
+use crate::engine::{EngineError, GreinEngine, PermissionDecisionPayload};
 use grein_core::port::outbound::PreferenceRepository;
 use grein_tui::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, HydratedSession,
-    HydratedThread, HydratedTurn, ProfileSummary, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent,
-    TuiEnginePort, UserPreferencesSnapshot, WorktreeEntry,
+    HydratedThread, ProfileSummary, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort,
+    UserPreferencesSnapshot, WorktreeEntry,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -26,13 +23,11 @@ pub enum InitialSessionMode {
 pub struct EngineClientPort<E> {
     pub(super) client: E,
     pub(super) prefs: Arc<dyn PreferenceRepository>,
-    initial_mode: InitialSessionMode,
-    events_tx: mpsc::UnboundedSender<TuiEngineEvent>,
+    pub(super) initial_mode: InitialSessionMode,
+    pub(super) events_tx: mpsc::UnboundedSender<TuiEngineEvent>,
     pub(super) events_rx: Mutex<Option<mpsc::UnboundedReceiver<TuiEngineEvent>>>,
     pub(super) has_live_stream: AtomicBool,
-    pub(super) in_flight_turns: Arc<AtomicUsize>,
-    buffered_sync_errors: Arc<StdMutex<Vec<String>>>,
-    pub(super) suppressed_sync_errors: Arc<StdMutex<Vec<(String, Instant)>>>,
+    pub(super) turn_dedup: Arc<TurnErrorDedup>,
     pub(super) initial_active_thread_id: StdMutex<Option<String>>,
     pub(super) initial_cwd: StdMutex<Option<String>>,
 }
@@ -64,9 +59,7 @@ impl<E> EngineClientPort<E> {
             events_tx,
             events_rx: Mutex::new(Some(events_rx)),
             has_live_stream: AtomicBool::new(false),
-            in_flight_turns: Arc::new(AtomicUsize::new(0)),
-            buffered_sync_errors: Arc::new(StdMutex::new(Vec::new())),
-            suppressed_sync_errors: Arc::new(StdMutex::new(Vec::new())),
+            turn_dedup: Arc::new(TurnErrorDedup::default()),
             initial_active_thread_id: StdMutex::new(None),
             initial_cwd: StdMutex::new(None),
         }
@@ -78,57 +71,6 @@ impl<E> EngineClientPort<E> {
 }
 
 impl<E: GreinEngine> EngineClientPort<E> {
-    pub(super) async fn load_hydrated_turns(&self, thread_id: &str) -> io::Result<Vec<HydratedTurn>> {
-        let entries = self
-            .client
-            .get_thread_transcript(thread_id)
-            .await
-            .map_err(to_io)?;
-        Ok(entries
-            .into_iter()
-            .map(|entry| HydratedTurn {
-                id: entry.node_id,
-                role: entry.role,
-                content: entry.content,
-            })
-            .collect())
-    }
-
-    pub(super) async fn hydrate_summaries(
-        &self,
-        summaries: Vec<ThreadSummary>,
-    ) -> io::Result<Vec<HydratedThread>> {
-        let mut threads = Vec::with_capacity(summaries.len());
-        for summary in summaries {
-            let turns = self.load_hydrated_turns(&summary.thread_id).await?;
-            threads.push(HydratedThread {
-                id: summary.thread_id,
-                title: summary.title,
-                custom_name: summary.custom_name,
-                agent_provider: summary.agent_provider,
-                turns,
-            });
-        }
-        Ok(threads)
-    }
-
-    pub(super) async fn fetch_and_emit_thread_metadata(&self) -> Option<Vec<ThreadMeta>> {
-        match self.client.thread_metadata().await {
-            Ok(meta) => {
-                if !meta.is_empty() {
-                    self.emit(TuiEngineEvent::ThreadMetadataUpdated { meta: meta.clone() });
-                }
-                Some(meta)
-            }
-            Err(err) => {
-                self.emit(TuiEngineEvent::Error {
-                    message: err.to_string(),
-                });
-                None
-            }
-        }
-    }
-
     pub async fn create_group(
         &self,
         title: Option<&str>,
@@ -164,85 +106,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<(), EngineError>>,
     {
-        if self.has_live_stream.load(Ordering::SeqCst) {
-            let guard = InFlightTurnGuard::acquire(
-                &self.in_flight_turns,
-                &self.buffered_sync_errors,
-                &self.events_tx,
-            );
-            let res = op().await;
-            if let Err(ref err) = res {
-                let err_msg = err.to_string();
-                let consumed_from_buffer = {
-                    let mut buf = self
-                        .buffered_sync_errors
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
-                    if let Some(pos) = buf.iter().position(|m| error_matches_sync(&err_msg, m)) {
-                        buf.remove(pos);
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if !consumed_from_buffer {
-                    let mut sup = self
-                        .suppressed_sync_errors
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
-                    sup.push((err_msg, Instant::now()));
-                }
-            }
-            drop(guard);
-            res.map_err(to_io)?;
-            return Ok(());
-        }
-
-        self.emit(TuiEngineEvent::ThreadStatusChanged {
-            thread_id: thread_id.to_string(),
-            status: "streaming".to_string(),
-        });
-        op().await.map_err(to_io)?;
-        if let Some(last) = self
-            .client
-            .get_thread_transcript(thread_id)
-            .await
-            .map_err(to_io)?
-            .pop()
-        {
-            if !last.role.eq_ignore_ascii_case("user") {
-                self.emit(TuiEngineEvent::StreamChunk {
-                    thread_id: thread_id.to_string(),
-                    content: last.content,
-                });
-            }
-        }
-        self.emit(TuiEngineEvent::TurnCompleted {
-            thread_id: thread_id.to_string(),
-            billed_tokens: None,
-        });
-        self.emit(TuiEngineEvent::ThreadStatusChanged {
-            thread_id: thread_id.to_string(),
-            status: "idle".to_string(),
-        });
-        Ok(())
-    }
-
-    pub(super) async fn finish_created_root(&self, created: ThreadSummary) -> HydratedThread {
-        let hydrated = HydratedThread {
-            id: created.thread_id,
-            title: created.title,
-            custom_name: created.custom_name,
-            agent_provider: created.agent_provider,
-            turns: Vec::new(),
-        };
-        if !self.has_live_stream.load(Ordering::SeqCst) {
-            self.emit(TuiEngineEvent::ThreadCreated {
-                thread: hydrated.clone(),
-            });
-            let _ = self.fetch_and_emit_thread_metadata().await;
-        }
-        hydrated
+        dispatch_turn_via_guard(self, &self.has_live_stream, thread_id, op).await
     }
 }
 
@@ -261,10 +125,6 @@ pub(super) fn is_unsupported_engine_error(err: &EngineError) -> bool {
     }
 }
 
-fn error_matches_sync(err_msg: &str, event_msg: &str) -> bool {
-    !event_msg.is_empty() && (err_msg == event_msg || err_msg.ends_with(event_msg))
-}
-
 pub(super) fn to_io<E: std::fmt::Display>(err: E) -> io::Error {
     io::Error::other(err.to_string())
 }
@@ -275,94 +135,7 @@ where
     E: GreinEngine + Send + Sync + 'static,
 {
     async fn hydrate_session(&self) -> io::Result<HydratedSession> {
-        let preferred_thread_id = self.take_initial_active_thread_id();
-        let summaries = self.client.list_threads().await.map_err(to_io)?;
-        let (mut active_thread_id, threads) = if !summaries.is_empty() {
-            let threads = self.hydrate_summaries(summaries).await?;
-            let active_thread_id = preferred_thread_id
-                .filter(|id| threads.iter().any(|t| t.id == *id))
-                .or_else(|| threads.first().map(|t| t.id.clone()))
-                .unwrap_or_default();
-            (active_thread_id, threads)
-        } else {
-            match self.initial_mode {
-                InitialSessionMode::Terminal => {
-                    let initial_cwd = self.get_initial_cwd();
-                    let term = self
-                        .client
-                        .create_terminal(None, None, initial_cwd.as_deref(), 24, 80)
-                        .await
-                        .map_err(to_io)?;
-                    let updated = self.client.list_threads().await.map_err(to_io)?;
-                    let threads = if updated.is_empty() {
-                        vec![HydratedThread {
-                            id: term.thread_id.clone(),
-                            title: term.title,
-                            custom_name: term.custom_name,
-                            agent_provider: term.agent_provider,
-                            turns: Vec::new(),
-                        }]
-                    } else {
-                        self.hydrate_summaries(updated).await?
-                    };
-                    (term.thread_id, threads)
-                }
-                InitialSessionMode::Agent => self.hydrate_empty_agent_mode().await?,
-            }
-        };
-        if let Some(meta) = self.fetch_and_emit_thread_metadata().await {
-            let group_ids: std::collections::HashSet<&str> = meta
-                .iter()
-                .filter(|m| m.kind == grein_core::model::ThreadKind::Group)
-                .map(|m| m.thread_id.as_str())
-                .collect();
-            if group_ids.contains(active_thread_id.as_str()) {
-                if let Some(non_group) = threads.iter().find(|t| !group_ids.contains(t.id.as_str()))
-                {
-                    active_thread_id = non_group.id.clone();
-                }
-            }
-        }
-        if let Ok(agent_metas) = self.client.agent_metadata().await {
-            for entry in agent_metas {
-                if entry.model.is_some() || entry.mode.is_some() || entry.effort.is_some() {
-                    self.emit(TuiEngineEvent::AgentMetaUpdated {
-                        thread_id: entry.thread_id.clone(),
-                        model: entry.model,
-                        mode: entry.mode,
-                        effort: entry.effort,
-                    });
-                }
-                if !entry.config_options.is_empty() {
-                    self.emit(TuiEngineEvent::AgentConfigUpdated {
-                        thread_id: entry.thread_id.clone(),
-                        config_options: entry.config_options,
-                    });
-                }
-                if !entry.available_commands.is_empty() {
-                    self.emit(TuiEngineEvent::AgentCommandsUpdated {
-                        thread_id: entry.thread_id.clone(),
-                        commands: entry.available_commands,
-                    });
-                }
-                if let Some(usage) = entry.context_usage.filter(|u| u.window_tokens > 0) {
-                    self.emit(TuiEngineEvent::ContextUsageUpdated {
-                        thread_id: entry.thread_id.clone(),
-                        usage,
-                    });
-                }
-                if !entry.plan_entries.is_empty() {
-                    self.emit(TuiEngineEvent::PlanUpdated {
-                        thread_id: entry.thread_id,
-                        entries: entry.plan_entries,
-                    });
-                }
-            }
-        }
-        Ok(HydratedSession {
-            active_thread_id,
-            threads,
-        })
+        self.hydrate_session_impl().await
     }
 
     async fn send_turn(&self, thread_id: &str, prompt: &str) -> io::Result<()> {
@@ -376,42 +149,7 @@ where
     }
 
     async fn fork_thread(&self, thread_id: &str, anchor_id: &str) -> io::Result<String> {
-        let trimmed_anchor = anchor_id.trim();
-        let (source, title) = if trimmed_anchor.is_empty() {
-            (Some(thread_id), None)
-        } else if trimmed_anchor.len() == 36
-            && trimmed_anchor
-                .as_bytes()
-                .iter()
-                .enumerate()
-                .all(|(i, b)| match i {
-                    8 | 13 | 18 | 23 => *b == b'-',
-                    _ => b.is_ascii_hexdigit(),
-                })
-        {
-            (Some(trimmed_anchor), None)
-        } else {
-            (Some(thread_id), Some(trimmed_anchor))
-        };
-        let forked = self
-            .client
-            .fork_thread_with_title(source, title)
-            .await
-            .map_err(to_io)?;
-        if !self.has_live_stream.load(Ordering::SeqCst) {
-            let turns = self.load_hydrated_turns(&forked.thread_id).await?;
-            self.emit(TuiEngineEvent::ThreadCreated {
-                thread: HydratedThread {
-                    id: forked.thread_id.clone(),
-                    title: forked.title,
-                    custom_name: forked.custom_name,
-                    agent_provider: forked.agent_provider,
-                    turns,
-                },
-            });
-            let _ = self.fetch_and_emit_thread_metadata().await;
-        }
-        Ok(forked.thread_id)
+        self.fork_thread_impl(thread_id, anchor_id).await
     }
 
     async fn fork_branch(
@@ -552,45 +290,8 @@ where
         target_id: &str,
         summary: Option<&str>,
     ) -> io::Result<()> {
-        let target_opt = (!target_id.trim().is_empty()).then_some(target_id.trim());
-        let merged = self
-            .client
-            .merge_thread_with_summary(source_id, target_opt, summary)
+        self.merge_thread_with_summary_impl(source_id, target_id, summary)
             .await
-            .map_err(to_io)?;
-        if !self.has_live_stream.load(Ordering::SeqCst) {
-            let resolved_summary = summary
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|explicit| truncate_chars_with_ellipsis(explicit, 400))
-                .unwrap_or_default();
-            let meta_opt = self.fetch_and_emit_thread_metadata().await;
-            let source_meta = meta_opt
-                .as_ref()
-                .and_then(|meta| meta.iter().find(|m| m.thread_id == merged.thread_id));
-            let resolved_target = target_opt
-                .filter(|t| *t != merged.thread_id)
-                .map(str::to_string)
-                .or_else(|| source_meta.and_then(|m| m.parent_thread_id.clone()))
-                .unwrap_or_default();
-            let source_title = merged
-                .custom_name
-                .clone()
-                .or_else(|| (!merged.title.trim().is_empty()).then_some(merged.title.clone()));
-            let git_branch = source_meta.and_then(|m| m.git_branch.clone());
-            let diff_stats = source_meta
-                .filter(|m| m.git_dirty > 0 && (m.git_added > 0 || m.git_deleted > 0))
-                .map(|m| (m.git_added, m.git_deleted));
-            self.emit(TuiEngineEvent::ThreadMerged {
-                thread_id: merged.thread_id,
-                target_thread_id: resolved_target,
-                summary: resolved_summary,
-                source_title,
-                git_branch,
-                diff_stats,
-            });
-        }
-        Ok(())
     }
 
     async fn resolve_permission(&self, request_id: &str, approved: bool) -> io::Result<()> {
@@ -792,26 +493,19 @@ where
     }
 
     async fn save_theme_preference(&self, theme: &str) -> io::Result<()> {
-        self.prefs.clear_theme_prefs().map_err(to_io)?;
-        self.prefs.set_theme(theme).map_err(to_io)?;
-        Ok(())
+        self.save_theme_preference_impl(theme).await
     }
 
     async fn save_theme_color_override(&self, token: &str, value: Option<&str>) -> io::Result<()> {
-        self.prefs
-            .set_theme_color_override(token, value)
-            .map_err(to_io)?;
-        Ok(())
+        self.save_theme_color_override_impl(token, value).await
     }
 
     async fn save_keybinding_preference(&self, action: &str, binding: &str) -> io::Result<()> {
-        self.prefs.set_keybinding(action, binding).map_err(to_io)?;
-        Ok(())
+        self.save_keybinding_preference_impl(action, binding).await
     }
 
     async fn remove_keybinding_preference(&self, action: &str) -> io::Result<()> {
-        let _ = self.prefs.remove_keybinding(action).map_err(to_io)?;
-        Ok(())
+        self.remove_keybinding_preference_impl(action).await
     }
 
     async fn save_ui_preference(&self, key: &str, value: &str) -> io::Result<()> {
@@ -886,60 +580,9 @@ where
             .await
             .take()
             .ok_or_else(|| io::Error::other("event stream already subscribed"))?;
-        if let Some(mut engine_rx) = self.client.subscribe_events().await.map_err(to_io)? {
+        if let Some(engine_rx) = self.client.subscribe_events().await.map_err(to_io)? {
             self.has_live_stream.store(true, Ordering::SeqCst);
-            let tx = self.events_tx.clone();
-            let in_flight = Arc::clone(&self.in_flight_turns);
-            let buffered = Arc::clone(&self.buffered_sync_errors);
-            let suppressed = Arc::clone(&self.suppressed_sync_errors);
-            tokio::spawn(async move {
-                let mut saw_disconnected = false;
-                let mut receiver_closed = false;
-                while let Some(ev) = engine_rx.recv().await {
-                    match &ev {
-                        TuiEngineEvent::DaemonDisconnected { .. } => {
-                            saw_disconnected = true;
-                        }
-                        TuiEngineEvent::DaemonReconnected => {
-                            saw_disconnected = false;
-                        }
-                        TuiEngineEvent::Error { message } => {
-                            let is_suppressed = {
-                                let mut sup = suppressed.lock().unwrap_or_else(|p| p.into_inner());
-                                let now = Instant::now();
-                                sup.retain(|(_, ts)| now.duration_since(*ts) < Duration::from_secs(5));
-                                if let Some(pos) = sup
-                                    .iter()
-                                    .position(|(err_msg, _)| error_matches_sync(err_msg, message))
-                                {
-                                    sup.remove(pos);
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if is_suppressed {
-                                continue;
-                            }
-                            if in_flight.load(Ordering::SeqCst) > 0 {
-                                let mut buf = buffered.lock().unwrap_or_else(|p| p.into_inner());
-                                buf.push(message.clone());
-                                continue;
-                            }
-                        }
-                        _ => {}
-                    }
-                    if tx.send(ev).is_err() {
-                        receiver_closed = true;
-                        break;
-                    }
-                }
-                if !receiver_closed && !saw_disconnected && !tx.is_closed() {
-                    let _ = tx.send(TuiEngineEvent::DaemonDisconnected {
-                        reason: "event stream closed".to_string(),
-                    });
-                }
-            });
+            spawn_event_bridge(engine_rx, self.events_tx.clone(), Arc::clone(&self.turn_dedup));
         }
         Ok(rx)
     }

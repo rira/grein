@@ -129,12 +129,12 @@ impl App {
             "" => TuiExitReason::Reload,
             "--server" => TuiExitReason::ReloadServer,
             _ => {
-                self.status_notice = Some("Usage: /:reload [--server]".to_string());
+                self.interaction.status_notice = Some("Usage: /:reload [--server]".to_string());
                 return;
             }
         };
         if !self.attached_to_daemon {
-            self.status_notice = Some(
+            self.interaction.status_notice = Some(
                 "Reload requires the background server (sandbox agents/shells would terminate)"
                     .to_string(),
             );
@@ -152,7 +152,7 @@ impl App {
                 profile_id: Some(profile),
             }) => match self.validate_profile_arg(&profile) {
                 Ok(valid_profile) => {
-                    self.status_notice = None;
+                    self.interaction.status_notice = None;
                     self.pending_actions
                         .push_back(AppAction::CreateRootWithProfile {
                             title,
@@ -161,7 +161,7 @@ impl App {
                         });
                 }
                 Err(msg) => {
-                    self.status_notice = Some(msg);
+                    self.interaction.status_notice = Some(msg);
                 }
             },
             Ok(ParsedNewRootArgs {
@@ -169,12 +169,12 @@ impl App {
                 cwd,
                 profile_id: None,
             }) => {
-                self.status_notice = None;
+                self.interaction.status_notice = None;
                 self.pending_actions
                     .push_back(AppAction::CreateRoot { title, cwd });
             }
             Err(usage) => {
-                self.status_notice = Some(usage.to_string());
+                self.interaction.status_notice = Some(usage.to_string());
             }
         }
     }
@@ -182,52 +182,52 @@ impl App {
         let target_id = if from_palette {
             self.selected_or_active_thread_id()
         } else {
-            self.active_thread_id.clone()
+            self.thread_store.active_thread_id.clone()
         };
         if self.is_group_thread(&target_id) {
-            self.status_notice = Some("Group folders do not have a session to clear".to_string());
+            self.interaction.status_notice = Some("Group folders do not have a session to clear".to_string());
             return;
         }
         if self.is_terminal_thread(&target_id) {
-            self.status_notice = Some("Shell terminals do not support /clear".to_string());
+            self.interaction.status_notice = Some("Shell terminals do not support /clear".to_string());
             return;
         }
 
-        if target_id == self.active_thread_id {
+        if target_id == self.thread_store.active_thread_id {
             self.clear_pane_selection();
-            self.active_transcript_md.clear();
-            self.pending_attachments.clear();
+            self.thread_store.active_transcript_md.clear();
+            self.composer.pending_attachments.clear();
         }
-        self.thread_pending_attachments.remove(&target_id);
-        self.thread_transcripts.remove(&target_id);
-        self.thread_blocks.remove(&target_id);
-        self.thread_blocks_synced_md.remove(&target_id);
-        self.thread_plans.remove(&target_id);
-        self.thread_plan_collapsed.remove(&target_id);
-        self.thread_context_usage.remove(&target_id);
-        self.thread_thoughts.remove(&target_id);
-        self.thread_active_tool.remove(&target_id);
-        self.thread_active_tools.remove(&target_id);
-        self.streaming_assistant_threads.remove(&target_id);
-        self.thread_turn_started_ms.remove(&target_id);
+        self.thread_store.thread_pending_attachments.remove(&target_id);
+        self.thread_store.thread_transcripts.remove(&target_id);
+        self.thread_store.thread_blocks.remove(&target_id);
+        self.thread_store.thread_blocks_synced_md.remove(&target_id);
+        self.thread_store.thread_plans.remove(&target_id);
+        self.thread_store.thread_plan_collapsed.remove(&target_id);
+        self.thread_store.thread_context_usage.remove(&target_id);
+        self.thread_store.thread_thoughts.remove(&target_id);
+        self.thread_store.thread_active_tool.remove(&target_id);
+        self.thread_store.thread_active_tools.remove(&target_id);
+        self.thread_store.streaming_assistant_threads.remove(&target_id);
+        self.thread_store.thread_turn_started_ms.remove(&target_id);
         self.dopamine.turn_metrics.clear_thread(&target_id);
-        self.thread_agent_meta.remove(&target_id);
-        self.thread_config_options.remove(&target_id);
-        self.thread_commands.remove(&target_id);
-        self.thread_statuses
+        self.thread_store.thread_agent_meta.remove(&target_id);
+        self.thread_store.thread_config_options.remove(&target_id);
+        self.thread_store.thread_commands.remove(&target_id);
+        self.thread_store.thread_statuses
             .insert(target_id.clone(), "idle".to_string());
         self.transcript_viewport_mut(&target_id).scroll_to_bottom();
 
-        if target_id == self.active_thread_id {
+        if target_id == self.thread_store.active_thread_id {
             self.sync_anchors();
         } else {
-            if let Some(thread) = self.threads.iter_mut().find(|t| t.id == target_id) {
+            if let Some(thread) = self.thread_store.threads.iter_mut().find(|t| t.id == target_id) {
                 thread.anchors.clear();
             }
             crate::runner::rebuild_tree_nodes(self);
         }
 
-        self.status_notice = Some("Cleared session & transcript".to_string());
+        self.interaction.status_notice = Some("Cleared session & transcript".to_string());
         self.pending_actions
             .push_back(AppAction::ResetThreadSession {
                 thread_id: target_id,
@@ -238,30 +238,30 @@ impl App {
         let target_id = if from_palette {
             self.selected_or_active_thread_id()
         } else {
-            self.active_thread_id.clone()
+            self.thread_store.active_thread_id.clone()
         };
         if self.is_group_thread(&target_id) {
-            self.status_notice =
+            self.interaction.status_notice =
                 Some("Group folders do not have a working directory".to_string());
             return;
         }
         let Some(raw_path) = parse_term_cwd(rest) else {
             if let Some(cur) = self
-                .thread_meta
+                .thread_store.thread_meta
                 .get(&target_id)
                 .and_then(|m| m.cwd.as_deref())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                self.status_notice = Some(format!("Current directory: {cur} (usage: /:cd <path>)"));
+                self.interaction.status_notice = Some(format!("Current directory: {cur} (usage: /:cd <path>)"));
             } else {
-                self.status_notice = Some("Usage: /:cd <path> (e.g. /:cd ~/projects)".to_string());
+                self.interaction.status_notice = Some("Usage: /:cd <path> (e.g. /:cd ~/projects)".to_string());
             }
             return;
         };
 
         let path = expand_tilde_path(&raw_path);
-        self.status_notice = Some(format!("Changing directory to {path}..."));
+        self.interaction.status_notice = Some(format!("Changing directory to {path}..."));
         self.pending_actions.push_back(AppAction::SetThreadCwd {
             thread_id: target_id,
             path,
@@ -282,7 +282,7 @@ mod tests {
         assert!(!standalone.should_quit());
         assert_eq!(standalone.exit_reason, TuiExitReason::Quit);
         assert_eq!(
-            standalone.status_notice.as_deref(),
+            standalone.interaction.status_notice.as_deref(),
             Some("Reload requires the background server (sandbox agents/shells would terminate)")
         );
 
@@ -350,7 +350,7 @@ mod tests {
         app.execute_slash_command("/new --profile bogus", false);
         assert!(app.pending_actions.is_empty());
         assert_eq!(
-            app.status_notice.as_deref(),
+            app.interaction.status_notice.as_deref(),
             Some("Unknown profile 'bogus'")
         );
     }

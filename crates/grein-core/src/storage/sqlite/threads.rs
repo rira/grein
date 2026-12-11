@@ -30,7 +30,7 @@ fn thread_from_row(row: &rusqlite::Row<'_>) -> Result<Thread> {
     let parent_node_id = parse_uuid(1, &parent_node_id_str)?;
     let anchor_id = parse_uuid(2, &anchor_id_str)?;
     let active_leaf_id = parse_uuid(3, &active_leaf_id_str)?;
-    let status: ThreadStatus = serde_json::from_str(&format!("\"{}\"", status_str))?;
+    let status: ThreadStatus = status_str.parse()?;
     let parent_thread_id = match parent_thread_id_str {
         Some(s) if !s.trim().is_empty() => Some(ThreadId(parse_uuid(8, s.trim())?)),
         _ => None,
@@ -65,8 +65,6 @@ pub(super) fn insert_thread_with_conn(conn: &Connection, thread: &Thread) -> Res
         ensure_node_exists(conn, &thread.active_leaf_id.0)?;
     }
 
-    let status_str = serde_json::to_string(&thread.status)?;
-    let status_trimmed = status_str.trim_matches('"');
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let parent_thread_str = thread.parent_thread_id.map(|id| id.0.to_string());
 
@@ -78,7 +76,7 @@ pub(super) fn insert_thread_with_conn(conn: &Connection, thread: &Thread) -> Res
             thread.parent_node_id.to_string(),
             thread.anchor_id.to_string(),
             thread.active_leaf_id.to_string(),
-            status_trimmed,
+            thread.status.as_str(),
             now,
             thread.title,
             thread.acp_session_id,
@@ -392,12 +390,10 @@ impl SqliteStorage {
         thread_id: B,
         status: ThreadStatus,
     ) -> Result<()> {
-        let status_str = serde_json::to_string(&status)?;
-        let status_trimmed = status_str.trim_matches('"');
         self.update_thread_field(
             thread_id.borrow(),
             "UPDATE threads SET status = ?1 WHERE id = ?2",
-            status_trimmed,
+            status.as_str(),
         )
     }
 

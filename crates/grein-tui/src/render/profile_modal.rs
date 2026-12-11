@@ -3,10 +3,10 @@ use crate::theme::ThemePalette;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::layout::rounded_block;
+use super::layout::{centered_popup_rect, rounded_block, rounded_popup_block};
 
 pub(crate) fn badge_tone_color(tone: Option<&str>, theme: &ThemePalette) -> Color {
     match tone.map(str::trim).unwrap_or("info").to_ascii_lowercase().as_str() {
@@ -20,6 +20,7 @@ pub(crate) fn badge_tone_color(tone: Option<&str>, theme: &ThemePalette) -> Colo
 pub(super) fn format_root_profile_badge(
     state: &AppState,
     thread: &ThreadItem,
+    theme: &ThemePalette,
 ) -> Option<(String, Color)> {
     if !state.is_depth_zero_thread(&thread.id) || !state.has_named_profiles() {
         return None;
@@ -31,7 +32,7 @@ pub(super) fn format_root_profile_badge(
     let (badge, tone, _) = state.profile_display_meta(&thread.id, &profile);
     Some((
         format!("[{badge}]"),
-        badge_tone_color(tone.as_deref(), &state.theme_palette),
+        badge_tone_color(tone.as_deref(), theme),
     ))
 }
 
@@ -51,13 +52,13 @@ pub(super) fn status_bar_profile_badge(
     Some((format!(" {badge} "), badge_tone_color(tone.as_deref(), theme)))
 }
 
-pub(super) fn status_bar_prefix_extra_width(state: &AppState) -> u16 {
-    let sandbox_w = if state.sandbox_mode || state.services.sandbox_mode {
+pub(super) fn status_bar_prefix_extra_width(state: &AppState, theme: &ThemePalette) -> u16 {
+    let sandbox_w = if state.ui_prefs.sandbox_mode || state.services.sandbox_mode {
         " SANDBOX ".chars().count() as u16 + 1
     } else {
         0
     };
-    let profile_w = status_bar_profile_badge(state, &state.theme_palette)
+    let profile_w = status_bar_profile_badge(state, theme)
         .map_or(0, |(pill, _)| pill.chars().count() as u16 + 1);
     sandbox_w + profile_w
 }
@@ -111,23 +112,10 @@ pub(super) fn render_profile_enter_confirm_modal(
         )),
     ];
     let popup_height = (lines.len() as u16 + 3).max(8).min(area.height.max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let popup_area = centered_popup_rect(area, popup_width, popup_height);
 
     f.render_widget(Clear, popup_area);
-    let mut block = Block::default()
-        .title(" Confirm Profile Switch ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(badge_color)
-                .add_modifier(Modifier::BOLD),
-        );
-    if theme.panel_bg != Color::Reset {
-        block = block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
-    }
+    let block = rounded_popup_block(theme, " Confirm Profile Switch ", badge_color);
     f.render_widget(
         Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
         popup_area,
@@ -139,11 +127,11 @@ pub(super) fn render_profile_picker_modal(
     area: Rect,
     picker: &ProfilePickerModal,
     state: &AppState,
+    theme: &ThemePalette,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let theme = &state.theme_palette;
     let profiles = &picker.profiles;
     let selected_idx = picker.selected_idx.min(profiles.len().saturating_sub(1));
     let selected_profile = profiles.get(selected_idx);
@@ -171,7 +159,7 @@ pub(super) fn render_profile_picker_modal(
         return;
     }
 
-    let active_prof = state.effective_thread_profile(&state.active_thread_id);
+    let active_prof = state.effective_thread_profile(&state.thread_store.active_thread_id);
     let header = Line::from(vec![
         Span::styled(" Active: ", Style::default().fg(theme.muted)),
         Span::styled(

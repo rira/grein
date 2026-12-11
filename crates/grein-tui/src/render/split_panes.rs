@@ -1,22 +1,23 @@
 use std::sync::Arc;
 
 use ratatui::layout::{Alignment, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::Line;
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::app::{AppState, FocusedPane, SidebarView, TranscriptRenderCache};
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
 use crate::split::{SlotId, SplitPaneHit, SplitPaneKind};
+use crate::theme::ThemePalette;
 
-use super::checklist::{plan_strip_height, render_plan_strip};
+use super::checklist::{plan_strip_height, render_plan_strip_with_theme};
 use super::composer::{
     composer_text_width, layout_composer_visual_rows_styled, render_composer_pane,
 };
-use super::group_pane::render_group_pane_with_borders;
-use super::layout::themed_border_style;
+use super::group_pane::{render_group_pane_with_borders, GroupPaneOptions};
+use super::layout::rounded_block;
 use super::panes::{
     render_agent_transcript_pane_for_slot, render_terminal_pane_opts, render_worktree_diff_pane_opts,
 };
@@ -43,31 +44,13 @@ pub(super) struct SplitRenderOutput {
 fn render_empty_stage_pane(
     f: &mut Frame,
     area: Rect,
-    state: &AppState,
+    theme: &ThemePalette,
     pane_focused: bool,
 ) -> Option<Rect> {
     if area.width == 0 || area.height == 0 {
         return None;
     }
-    let theme = &state.theme_palette;
-    let mut block = Block::default()
-        .title(" Stage ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(themed_border_style(theme, pane_focused));
-    let mut style = Style::default();
-    let mut has_style = false;
-    if theme.panel_bg != Color::Reset {
-        style = style.bg(theme.panel_bg);
-        has_style = true;
-    }
-    if theme.text != Color::Reset {
-        style = style.fg(theme.text);
-        has_style = true;
-    }
-    if has_style {
-        block = block.style(style);
-    }
+    let block = rounded_block(theme, pane_focused).title(" Stage ");
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {
@@ -111,16 +94,19 @@ pub(super) fn render_split_workspace(
     f: &mut Frame,
     main_area: Rect,
     state: &AppState,
+    theme: &ThemePalette,
     tree_focused: bool,
     showing_worktrees_diff: bool,
     preview: Option<(&str, &str)>,
     capture_lines: bool,
     truecolor: bool,
+    home_dir: Option<&str>,
+    initial_cwd: Option<&str>,
     mut cache: Option<&mut TranscriptRenderCache>,
 ) -> SplitRenderOutput {
     let active_id = state.active_thread_id();
     let focused_slot = effective_focused_slot(state, tree_focused);
-    let search_target_id = if tree_focused && !state.sidebar_hidden && state.sidebar_view == SidebarView::Grein {
+    let search_target_id = if tree_focused && !state.ui_prefs.sidebar_hidden && state.worktree_panel.sidebar_view == SidebarView::Grein {
         preview.map(|(id, _)| id).unwrap_or(active_id)
     } else {
         active_id
@@ -136,29 +122,31 @@ pub(super) fn render_split_workspace(
     let mut primary_scroll_y = 0usize;
     let mut primary_lines = Arc::new(Vec::new());
     let mut primary_meta = Arc::new(Vec::new());
-    let mut composer_scroll_y = state.composer_scroll_y;
+    let mut composer_scroll_y = state.composer.composer_scroll_y;
     let mut composer_inner_width = 0u16;
     let mut composer_inner = None;
     let mut right_inner_fallback = None;
-    let mut worktree_diff_scroll = state.worktree_diff_scroll;
-    let mut worktree_diff_max_scroll = state.worktree_diff_max_scroll;
+    let mut worktree_diff_scroll = state.worktree_panel.worktree_diff_scroll;
+    let mut worktree_diff_max_scroll = state.worktree_panel.worktree_diff_max_scroll;
     let mut updated_search = None;
 
     for slot in slots {
         let pane_focused = focused_slot == Some(slot.slot_id);
         let is_stage = !slot.is_pinned;
         let selection_active =
-            state.pane_selection.is_some() && state.split.selection_slot == Some(slot.slot_id);
+            state.interaction.pane_selection.is_some() && state.split.selection_slot == Some(slot.slot_id);
 
         if is_stage && showing_worktrees_diff {
             let diff_res = render_worktree_diff_pane_opts(
                 f,
                 slot.rect,
                 state,
+                theme,
                 capture_lines,
                 Borders::ALL,
                 selection_active,
                 Some(slot.slot_id),
+                home_dir,
             );
             worktree_diff_scroll = diff_res.scroll_y;
             worktree_diff_max_scroll = diff_res.max_scroll;
@@ -193,7 +181,7 @@ pub(super) fn render_split_workspace(
         };
 
         let Some(tid) = effective_tid else {
-            let inner = render_empty_stage_pane(f, slot.rect, state, pane_focused);
+            let inner = render_empty_stage_pane(f, slot.rect, theme, pane_focused);
             if pane_focused && right_inner_fallback.is_none() {
                 right_inner_fallback = inner;
             }
@@ -219,10 +207,14 @@ pub(super) fn render_split_workspace(
                 f,
                 slot.rect,
                 state,
-                tid,
-                is_preview,
-                pane_focused,
-                Borders::ALL,
+                theme,
+                GroupPaneOptions {
+                    group_id: tid,
+                    is_preview,
+                    focused: pane_focused,
+                    borders: Borders::ALL,
+                    home_dir,
+                },
             );
             if pane_focused || right_inner_fallback.is_none() {
                 right_inner_fallback = inner;
@@ -250,6 +242,7 @@ pub(super) fn render_split_workspace(
                 f,
                 slot.rect,
                 state,
+                theme,
                 tid,
                 is_preview,
                 terminal_focused,
@@ -257,6 +250,7 @@ pub(super) fn render_split_workspace(
                 slot.is_pinned,
                 selection_active,
                 Some(slot.slot_id),
+                home_dir,
             );
             if !is_preview {
                 if let Some(r) = inner {
@@ -290,17 +284,17 @@ pub(super) fn render_split_workspace(
                     && !state.active_is_terminal()
                     && !state.active_is_group()));
 
-        let (transcript_area, plan_area, composer_area, composer_layout_opt, visual_line_count) =
+        let (transcript_area, plan_area, composer_area, composer_layout_opt) =
             if owns_composer && slot.rect.height >= 6 {
                 let text_w = composer_text_width(slot.rect.width);
                 composer_inner_width = text_w;
                 let comp_layout = layout_composer_visual_rows_styled(
-                    &state.input_buffer,
-                    state.cursor_position,
+                    &state.composer.input_buffer,
+                    state.composer.cursor_position,
                     Some(text_w as usize),
-                    Some(&state.theme_palette),
+                    Some(theme),
                 );
-                let chip_rows = u16::from(!state.pending_attachments.is_empty());
+                let chip_rows = u16::from(!state.composer.pending_attachments.is_empty());
                 let vlines = comp_layout.lines.len().max(1) as u16;
                 let desired_comp_h = (vlines + chip_rows + 2).clamp(3, 10);
                 let min_transcript = 3u16.min(slot.rect.height);
@@ -329,9 +323,9 @@ pub(super) fn render_split_workspace(
                         comp_h,
                     )
                 });
-                (t_rect, p_rect, c_rect, Some(comp_layout), vlines)
+                (t_rect, p_rect, c_rect, Some(comp_layout))
             } else {
-                (slot.rect, None, None, None, 0)
+                (slot.rect, None, None, None)
             };
 
         let allow_search = !is_preview && tid == search_target_id;
@@ -340,6 +334,7 @@ pub(super) fn render_split_workspace(
             f,
             transcript_area,
             state,
+            theme,
             tid,
             is_preview,
             slot.is_pinned,
@@ -351,6 +346,8 @@ pub(super) fn render_split_workspace(
             show_transcript_footer,
             capture_lines,
             truecolor,
+            home_dir,
+            initial_cwd,
             cache.as_deref_mut(),
         );
         agent_max_scrolls.push((tid.to_string(), t_res.max_scroll));
@@ -359,7 +356,7 @@ pub(super) fn render_split_workspace(
         }
 
         if let Some(p_area) = plan_area {
-            render_plan_strip(f, p_area, state);
+            render_plan_strip_with_theme(f, p_area, state, theme);
         }
 
         let slot_composer_inner = if let (Some(c_area), Some(c_layout)) =
@@ -370,10 +367,10 @@ pub(super) fn render_split_workspace(
                 f,
                 c_area,
                 state,
+                theme,
                 tid,
                 composer_focused,
                 c_layout,
-                visual_line_count,
             );
             composer_scroll_y = c_scroll;
             composer_inner = c_inner;

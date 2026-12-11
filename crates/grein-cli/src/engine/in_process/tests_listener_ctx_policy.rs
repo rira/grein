@@ -13,6 +13,7 @@ use grein_core::storage::sqlite::SqliteStorage;
 use serde_json::json;
 use tokio::sync::mpsc;
 
+use super::super::ports::ThreadUseCasePort;
 use super::super::types::parse_typed_id;
 use super::listener::spawn_session_listener;
 use super::{ActiveAcpSession, EngineDependencies, InProcessEngine, SessionListenerCmd};

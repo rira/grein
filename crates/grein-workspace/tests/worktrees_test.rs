@@ -760,7 +760,8 @@ fn prune_worktrees_removes_stale_registrations_and_handles_clean_and_invalid_rep
 
 #[test]
 fn thread_id_validation_and_teardown_edge_cases() {
-    use grein_workspace::port::{GitWorktreeDriver, WorkspaceIsolationPort};
+    use grein_workspace::driver::GitWorktreeDriver;
+    use grein_workspace::port::WorkspaceIsolationPort;
     use grein_workspace::teardown::{TeardownAction, TeardownOutcome};
 
     let repo = init_repo_with_branch("main");

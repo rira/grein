@@ -1,0 +1,409 @@
+use grein_core::model::{ThreadId, ThreadKind};
+use grein_core::port::dto::{AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo, EngineStreamEvent};
+
+use super::super::types::{
+    is_effort_key, is_effort_option, is_mode_option, is_model_option, parse_typed_id, storage_err,
+    EngineError,
+};
+use super::acp_session::AppliedConfigUpdate;
+use super::agent_turn_service::AgentTurnService;
+use super::{ConfigTarget, EngineRuntime};
+
+impl AgentTurnService {
+    pub(super) async fn agent_metadata(&self) -> Result<Vec<AgentMetaEntry>, EngineError> {
+        let state = self.runtime.lock()?;
+        Ok(state
+            .active_acp_sessions
+            .iter()
+            .map(|(thread_id, s)| AgentMetaEntry {
+                thread_id: thread_id.clone(),
+                model: s.model.clone(),
+                mode: s.mode.clone(),
+                effort: s.effort.clone(),
+                config_options: s.config_options.clone(),
+                available_commands: s.available_commands.clone(),
+                plan_entries: s.plan_entries.clone(),
+                context_usage: s.context_usage,
+            })
+            .collect())
+    }
+
+    pub(super) async fn agent_options(
+        &self,
+        thread_id: &str,
+    ) -> Result<AgentOptionsSnapshot, EngineError> {
+        let tid: ThreadId = parse_typed_id(thread_id)
+            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let thread = self
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        if thread.kind != ThreadKind::Agent {
+            return Ok(AgentOptionsSnapshot {
+                thread_id: thread_id.to_string(),
+                config_options: Vec::new(),
+                available_commands: Vec::new(),
+            });
+        }
+
+        let provider_opt = self
+            .runtime
+            .driver_registry
+            .resolve_runtime_for_thread(&thread, self.runtime.prefs.as_ref())?
+            .filter(|provider| provider.acp_config(&self.runtime.cwd).is_some());
+        let Some(provider) = provider_opt else {
+            return self.runtime.agent_options_snapshot(thread_id);
+        };
+
+        let driver_scope_key = self.runtime.driver_scope_key_for_thread(&thread);
+        if let Some((_, current_gen)) = provider
+            .current_driver_if_running(&driver_scope_key, &self.runtime.state)
+            .await
+        {
+            let state = self.runtime.lock()?;
+            if let Some(s) = state.active_acp_sessions.get(thread_id) {
+                if s.provider_id == provider.id
+                    && s.driver_scope_key == driver_scope_key
+                    && s.driver_gen == current_gen
+                    && !s.cmd_tx.is_closed()
+                {
+                    return Ok(AgentOptionsSnapshot {
+                        thread_id: thread_id.to_string(),
+                        config_options: s.config_options.clone(),
+                        available_commands: s.available_commands.clone(),
+                    });
+                }
+            }
+        }
+
+        let Some(_turn_guard) = self.runtime.thread_locks.try_acquire(thread_id)? else {
+            return self.runtime.agent_options_snapshot(thread_id);
+        };
+        let fresh_thread = self
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let Some((fresh_provider, fresh_cfg)) = self
+            .runtime
+            .driver_registry
+            .resolve_runtime_for_thread(&fresh_thread, self.runtime.prefs.as_ref())?
+            .and_then(|p| p.acp_config(&self.runtime.cwd).map(|c| (p, c)))
+        else {
+            return self.runtime.agent_options_snapshot(thread_id);
+        };
+        let (fresh_scope_key, prepared) = self
+            .runtime
+            .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)
+            .await?;
+
+        self.runtime
+            .ensure_acp_session_for_thread(
+                &fresh_provider,
+                &fresh_cfg,
+                &fresh_scope_key,
+                &prepared,
+                tid,
+                thread_id,
+                fresh_thread.active_leaf_id,
+                None,
+                true,
+            )
+            .await?;
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
+        loop {
+            let done = {
+                let state = self.runtime.lock()?;
+                state
+                    .active_acp_sessions
+                    .get(thread_id)
+                    .is_none_or(|s| !s.available_commands.is_empty() || s.cmd_tx.is_closed())
+            };
+            if done || tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        }
+
+        self.runtime.agent_options_snapshot(thread_id)
+    }
+
+    pub(super) async fn set_agent_config(
+        &self,
+        thread_id: &str,
+        config_id: &str,
+        value: &str,
+        set_default: bool,
+    ) -> Result<AgentOptionsSnapshot, EngineError> {
+        if config_id.trim().is_empty() || value.trim().is_empty() {
+            return Err(EngineError::InvalidParams(
+                "config_id and value must not be empty".to_string(),
+            ));
+        }
+
+        let tid: ThreadId = parse_typed_id(thread_id)
+            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let thread = self
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        if thread.kind != ThreadKind::Agent {
+            return Err(EngineError::InvalidParams(format!(
+                "cannot set agent config on a {} thread",
+                thread.kind
+            )));
+        }
+
+        let provider = self
+            .runtime
+            .driver_registry
+            .resolve_runtime_for_thread(&thread, self.runtime.prefs.as_ref())?
+            .filter(|p| p.acp_config(&self.runtime.cwd).is_some())
+            .ok_or_else(|| EngineError::Transport("no ACP agent configured".to_string()))?;
+
+        let driver_scope_key = self.runtime.driver_scope_key_for_thread(&thread);
+        let existing = if let Some((driver, current_gen)) = provider
+            .current_driver_if_running(&driver_scope_key, &self.runtime.state)
+            .await
+        {
+            let state = self.runtime.lock()?;
+            state
+                .active_acp_sessions
+                .get(thread_id)
+                .filter(|s| {
+                    s.provider_id == provider.id
+                        && s.driver_scope_key == driver_scope_key
+                        && s.driver_gen == current_gen
+                        && !s.cmd_tx.is_closed()
+                })
+                .map(|s| {
+                    let opt = s.config_options.iter().find(|o| o.id == config_id);
+                    (
+                        provider.id.clone(),
+                        driver,
+                        s.session_id.clone(),
+                        opt.is_some_and(is_model_option),
+                        opt.is_some_and(is_mode_option),
+                        opt.is_some_and(is_effort_option) || is_effort_key(config_id),
+                    )
+                })
+        } else {
+            None
+        };
+
+        let (
+            resolved_provider_id,
+            driver,
+            session_id,
+            is_model_hint,
+            is_mode_hint,
+            is_effort_hint,
+        ) = match existing {
+            Some(found) => found,
+            None => {
+                let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
+                let fresh_thread = self
+                    .runtime
+                    .storage
+                    .get_thread(&tid)
+                    .map_err(storage_err)?
+                    .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+                let (fresh_provider, fresh_cfg) = self
+                    .runtime
+                    .driver_registry
+                    .resolve_runtime_for_thread(&fresh_thread, self.runtime.prefs.as_ref())?
+                    .and_then(|p| p.acp_config(&self.runtime.cwd).map(|c| (p, c)))
+                    .ok_or_else(|| {
+                        EngineError::Transport("no ACP agent configured".to_string())
+                    })?;
+                let (fresh_scope_key, prepared) = self
+                    .runtime
+                    .prepare_profile_spawn_for_thread(&fresh_thread, &fresh_cfg)
+                    .await?;
+                let (driver, handle) = self
+                    .runtime
+                    .ensure_acp_session_for_thread(
+                        &fresh_provider,
+                        &fresh_cfg,
+                        &fresh_scope_key,
+                        &prepared,
+                        tid,
+                        thread_id,
+                        fresh_thread.active_leaf_id,
+                        None,
+                        true,
+                    )
+                    .await?;
+                let state = self.runtime.lock()?;
+                let opt = state
+                    .active_acp_sessions
+                    .get(thread_id)
+                    .and_then(|s| s.config_options.iter().find(|o| o.id == config_id));
+                (
+                    fresh_provider.id.clone(),
+                    driver,
+                    handle.session_id,
+                    opt.is_some_and(is_model_option),
+                    opt.is_some_and(is_mode_option),
+                    opt.is_some_and(is_effort_option) || is_effort_key(config_id),
+                )
+            }
+        };
+
+        let target = ConfigTarget {
+            config_id,
+            value,
+            is_model_hint,
+            is_mode_hint,
+            is_effort_hint,
+        };
+        let updated_opts =
+            EngineRuntime::apply_config_to_driver(driver.as_ref(), &session_id, &target).await?;
+
+        let AppliedConfigUpdate {
+            snapshot,
+            model,
+            mode,
+            effort,
+        } = self.runtime.apply_config_update_to_state(
+            thread_id,
+            &session_id,
+            &target,
+            updated_opts,
+        )?;
+
+        {
+            let mut state = self.runtime.lock()?;
+            state
+                .pending_thread_config
+                .entry(thread_id.to_string())
+                .or_default()
+                .insert(config_id.to_string(), value.to_string());
+            if set_default {
+                state
+                    .default_config
+                    .entry(resolved_provider_id)
+                    .or_default()
+                    .insert(config_id.to_string(), value.to_string());
+            }
+        }
+
+        self.runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
+            thread_id: thread_id.to_string(),
+            config_options: snapshot.config_options.clone(),
+        });
+        self.runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
+            thread_id: thread_id.to_string(),
+            model,
+            mode,
+            effort,
+        });
+
+        Ok(snapshot)
+    }
+
+    pub(super) async fn list_agent_providers(&self) -> Result<Vec<AgentProviderInfo>, EngineError> {
+        let default_id = self
+            .runtime
+            .driver_registry
+            .effective_display_default_id(self.runtime.prefs.as_ref());
+        let mut out: Vec<AgentProviderInfo> = self
+            .runtime
+            .driver_registry
+            .provider_order
+            .iter()
+            .filter_map(|id| self.runtime.driver_registry.get(id))
+            .map(|p| {
+                let is_default = default_id.as_deref() == Some(p.id.as_str());
+                p.to_info(is_default)
+            })
+            .collect();
+        out.sort_by_key(|p| !p.is_default);
+        Ok(out)
+    }
+
+    pub(super) async fn switch_thread_provider(
+        &self,
+        thread_id: &str,
+        provider: &str,
+    ) -> Result<String, EngineError> {
+        let tid: ThreadId = parse_typed_id(thread_id)
+            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        let initial_thread = self
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+        if initial_thread.kind != ThreadKind::Agent {
+            return Err(EngineError::InvalidParams(format!(
+                "cannot switch agent provider on a {} thread",
+                initial_thread.kind
+            )));
+        }
+
+        let target = self
+            .runtime
+            .driver_registry
+            .require_available_provider(provider)?;
+        let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
+        let fresh_thread = self
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .map_err(storage_err)?
+            .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
+
+        let provider_changed = fresh_thread.agent_provider.as_deref() != Some(target.id.as_str());
+        let active_mismatched = {
+            let state = self.runtime.lock()?;
+            state
+                .active_acp_sessions
+                .get(thread_id)
+                .is_some_and(|s| s.provider_id != target.id)
+        };
+
+        self.runtime
+            .storage
+            .update_thread_agent_provider(&tid, Some(&target.id))
+            .map_err(storage_err)?;
+
+        if provider_changed {
+            let mut state = self.runtime.lock()?;
+            state.pending_thread_config.remove(thread_id);
+        }
+
+        if provider_changed || active_mismatched {
+            self.runtime
+                .reset_thread_acp_session(tid, thread_id)
+                .await?;
+            self.runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
+                thread_id: thread_id.to_string(),
+                model: None,
+                mode: None,
+                effort: None,
+            });
+            self.runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
+                thread_id: thread_id.to_string(),
+                config_options: Vec::new(),
+            });
+            self.runtime
+                .emit_tui(EngineStreamEvent::AgentCommandsUpdated {
+                    thread_id: thread_id.to_string(),
+                    commands: Vec::new(),
+                });
+        }
+
+        let meta = self.runtime.compute_thread_metadata_async().await?;
+        self.runtime
+            .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
+
+        Ok(target.id.clone())
+    }
+}

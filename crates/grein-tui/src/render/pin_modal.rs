@@ -1,14 +1,14 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::split::{PinSlotOption, PinSlotPickerModal};
 use crate::theme::ThemePalette;
 
 use super::chrome::truncate_single_line;
-use super::layout::{rounded_block, themed_border_style};
+use super::layout::rounded_block;
 
 fn style_ascii_preview_line(line: &str, selected: bool, theme: &ThemePalette) -> Line<'static> {
     let base_fg = if selected { theme.text } else { theme.muted };
@@ -64,13 +64,7 @@ fn render_option_card(
     }
 
     let content_area = if bordered {
-        let mut block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(themed_border_style(theme, selected));
-        if theme.panel_bg != Color::Reset {
-            block = block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
-        }
+        let block = rounded_block(theme, selected);
         let inner = block.inner(area);
         f.render_widget(block, area);
         inner

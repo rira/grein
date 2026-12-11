@@ -152,7 +152,7 @@ fn live_plan_and_tool_activity_render_progress_spinner_elapsed_and_step_rows() {
         },
     );
     let start_ms = now_epoch_ms().saturating_sub(5_000);
-    app.thread_turn_started_ms.insert("t-a".to_string(), start_ms);
+    app.thread_store.thread_turn_started_ms.insert("t-a".to_string(), start_ms);
     apply_engine_event(
         &mut app,
         TuiEngineEvent::ToolInvoked {
@@ -177,15 +177,15 @@ fn live_plan_and_tool_activity_render_progress_spinner_elapsed_and_step_rows() {
     );
 
     // ToolProgress must update without creating duplicate ToolCall blocks.
-    let tool_blocks: Vec<_> = app.thread_blocks["t-a"]
+    let tool_blocks: Vec<_> = app.thread_store.thread_blocks["t-a"]
         .blocks
         .iter()
         .filter(|b| matches!(b, TranscriptBlock::ToolCall { .. }))
         .collect();
     assert_eq!(tool_blocks.len(), 1);
-    assert_eq!(app.thread_active_tools["t-a"].len(), 1);
+    assert_eq!(app.thread_store.thread_active_tools["t-a"].len(), 1);
     assert_eq!(
-        app.thread_active_tools["t-a"][0].summary.as_deref(),
+        app.thread_store.thread_active_tools["t-a"][0].summary.as_deref(),
         Some("scanning layout.rs")
     );
 
@@ -227,8 +227,8 @@ fn live_plan_and_tool_activity_render_progress_spinner_elapsed_and_step_rows() {
             completed_at_ms: Some(end_ms),
         },
     );
-    assert!(!app.thread_active_tools.contains_key("t-a"));
-    match &app.thread_blocks["t-a"].blocks[0] {
+    assert!(!app.thread_store.thread_active_tools.contains_key("t-a"));
+    match &app.thread_store.thread_blocks["t-a"].blocks[0] {
         TranscriptBlock::ToolCall {
             started_at_ms,
             completed_at_ms,
@@ -296,13 +296,13 @@ fn ctrl_o_toggles_checklist_and_turn_completed_collapses_finished_plan() {
         },
     );
     app.set_focus(FocusedPane::Composer);
-    assert!(!app.thread_plan_collapsed["t-a"]);
+    assert!(!app.thread_store.thread_plan_collapsed["t-a"]);
 
     // Collapse with Ctrl+O
     assert!(app.handle_key_event(ctrl('o')));
-    assert!(app.thread_plan_collapsed["t-a"]);
+    assert!(app.thread_store.thread_plan_collapsed["t-a"]);
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Collapsed plan checklist")
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -314,9 +314,9 @@ fn ctrl_o_toggles_checklist_and_turn_completed_collapses_finished_plan() {
 
     // Expand with Ctrl+O
     assert!(app.handle_key_event(ctrl('o')));
-    assert!(!app.thread_plan_collapsed["t-a"]);
+    assert!(!app.thread_store.thread_plan_collapsed["t-a"]);
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Expanded plan checklist")
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
@@ -344,13 +344,13 @@ fn ctrl_o_toggles_checklist_and_turn_completed_collapses_finished_plan() {
             billed_tokens: None,
         },
     );
-    assert!(app.thread_plan_collapsed["t-a"]);
-    assert!(!app.thread_active_tools.contains_key("t-a"));
+    assert!(app.thread_store.thread_plan_collapsed["t-a"]);
+    assert!(!app.thread_store.thread_active_tools.contains_key("t-a"));
     assert_eq!(plan_strip_height(&app, false), 1);
 
     // Ctrl+O can still expand the completed summary checklist to inspect steps
     assert!(app.handle_key_event(ctrl('o')));
-    assert!(!app.thread_plan_collapsed["t-a"]);
+    assert!(!app.thread_store.thread_plan_collapsed["t-a"]);
     assert_eq!(plan_strip_height(&app, false), 5);
 }
 
@@ -446,15 +446,15 @@ fn multiline_composer_auto_grow_shifts_plan_strip_and_keeps_transcript_min_heigh
     );
 
     // Type 6 lines into Composer so Composer grows upward.
-    app.input_buffer = "l1\nl2\nl3\nl4\nl5\nl6".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "l1\nl2\nl3\nl4\nl5\nl6".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
 
     // Transcript must still retain >= 3 rows (inner >= 1), and plan strip + Composer must both be visible.
     let plan_summary_row = find_row(&screen, "1/4 steps · Implement renderer").unwrap();
-    let composer_inner = app.pane_rects.composer_inner.unwrap();
+    let composer_inner = app.interaction.pane_rects.composer_inner.unwrap();
     let composer_title_row = (composer_inner.y - 1) as usize;
     assert!(plan_summary_row >= 3, "transcript must keep >= 3 rows");
     assert!(composer_title_row > plan_summary_row);
@@ -524,17 +524,17 @@ fn failed_skipped_empty_plan_cleanup_and_cards_plus_plan_ctrl_o() {
     app.set_focus(FocusedPane::Composer);
     assert!(app.handle_key_event(ctrl('o')));
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Expanded tool/shell cards")
     );
-    assert!(app.thread_plan_collapsed["t-a"]);
+    assert!(app.thread_store.thread_plan_collapsed["t-a"]);
 
     assert!(app.handle_key_event(ctrl('o')));
     assert_eq!(
-        app.status_notice.as_deref(),
+        app.interaction.status_notice.as_deref(),
         Some("Collapsed tool/shell cards")
     );
-    assert!(!app.thread_plan_collapsed["t-a"]);
+    assert!(!app.thread_store.thread_plan_collapsed["t-a"]);
 
     // Empty PlanUpdated removes plan state.
     apply_engine_event(
@@ -544,8 +544,8 @@ fn failed_skipped_empty_plan_cleanup_and_cards_plus_plan_ctrl_o() {
             entries: Vec::new(),
         },
     );
-    assert!(!app.thread_plans.contains_key("t-a"));
-    assert!(!app.thread_plan_collapsed.contains_key("t-a"));
+    assert!(!app.thread_store.thread_plans.contains_key("t-a"));
+    assert!(!app.thread_store.thread_plan_collapsed.contains_key("t-a"));
 
     // ThreadDeleted cleans up thread_plans, thread_plan_collapsed, and thread_active_tools.
     apply_engine_event(
@@ -577,7 +577,7 @@ fn failed_skipped_empty_plan_cleanup_and_cards_plus_plan_ctrl_o() {
             next_active_thread_id: "t-a".to_string(),
         },
     );
-    assert!(!app.thread_plans.contains_key("t-b"));
-    assert!(!app.thread_plan_collapsed.contains_key("t-b"));
-    assert!(!app.thread_active_tools.contains_key("t-b"));
+    assert!(!app.thread_store.thread_plans.contains_key("t-b"));
+    assert!(!app.thread_store.thread_plan_collapsed.contains_key("t-b"));
+    assert!(!app.thread_store.thread_active_tools.contains_key("t-b"));
 }

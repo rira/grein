@@ -1,8 +1,10 @@
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
+
+use super::layout::{centered_popup_rect, rounded_popup_block};
 
 use crate::app::PendingPermission;
 use crate::theme::ThemePalette;
@@ -197,22 +199,9 @@ pub(super) fn render_permission_modal(
     let popup_height = ((ideal_inner_h + 2) as u16)
         .max(5)
         .min(max_popup_height);
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let popup_area = centered_popup_rect(area, popup_width, popup_height);
 
-    let mut popup_block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(theme.warning)
-                .add_modifier(Modifier::BOLD),
-        );
-    if theme.panel_bg != Color::Reset {
-        popup_block = popup_block.style(Style::default().bg(theme.panel_bg).fg(theme.text));
-    }
+    let mut popup_block = rounded_popup_block(theme, title, theme.warning);
 
     let inner = popup_block.inner(popup_area);
     if inner.width == 0 || inner.height == 0 {

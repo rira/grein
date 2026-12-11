@@ -12,8 +12,9 @@ use tokio::sync::mpsc;
 
 use super::in_process::InProcessEngine;
 use super::ports::{
-    AgentTurnPort, AutocompleteContextPort, EngineEventPort, GreinEngine, ShellUseCasePort,
-    TerminalPtyUseCasePort, ThreadUseCasePort, WorktreeUseCasePort,
+    AgentSessionPort, AgentTurnPort, AutocompleteContextPort, EngineEventPort, GreinEngine,
+    ProfileUseCasePort, ServerInfoPort, ShellUseCasePort, TerminalPtyUseCasePort,
+    ThreadUseCasePort, WorktreeUseCasePort,
 };
 use super::socket_client::UnixSocketEngineClient;
 use super::types::{
@@ -219,15 +220,27 @@ impl ThreadUseCasePort for EngineClient {
             .focus_or_create_workspace_for_mode_and_profile(cwd, kind, profile_id)
             .await
     }
+}
+
+#[async_trait]
+impl ProfileUseCasePort for EngineClient {
     async fn list_profiles(&self) -> Result<Vec<ProfileSummary>, EngineError> {
         self.inner.list_profiles().await
     }
     async fn set_default_profile(&self, name: &str) -> Result<(), EngineError> {
         self.inner.set_default_profile(name).await
     }
+}
+
+#[async_trait]
+impl ServerInfoPort for EngineClient {
     async fn server_info(&self) -> Result<Option<ServerInfo>, EngineError> {
         self.inner.server_info().await
     }
+}
+
+#[async_trait]
+impl AgentSessionPort for EngineClient {
     async fn list_agent_sessions(
         &self,
         thread_id: &str,

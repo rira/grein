@@ -10,7 +10,9 @@ use tokio::time::timeout;
 
 use super::super::rpc::rpc_error;
 use super::super::{
-    dispatch_json_rpc, AcpBackendConfig, InProcessEngine, UnixSocketEngineClient,
+    dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, AutocompleteContextPort, EngineEventPort,
+    InProcessEngine, TerminalPtyUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
+    WorktreeUseCasePort,
 };
 use super::write_executable_script;
 use crate::client::connect_to_daemon;

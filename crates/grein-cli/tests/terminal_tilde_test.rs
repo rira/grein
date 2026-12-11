@@ -1,7 +1,9 @@
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
-use grein_cli::engine::{DaemonEngine, EngineError, InProcessEngine};
+use grein_cli::engine::{
+    DaemonEngine, EngineError, InProcessEngine, TerminalPtyUseCasePort, ThreadUseCasePort,
+};
 use grein_tui::engine_port::PtyScreenSnapshot;
 
 struct HomeEnvGuard {

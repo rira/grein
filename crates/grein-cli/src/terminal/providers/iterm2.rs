@@ -75,15 +75,21 @@ impl TerminalSetupProvider for ITerm2SetupProvider {
         "iTerm2"
     }
 
+    fn matches_active(&self, env: &TerminalEnv) -> Option<u8> {
+        env.term_program
+            .as_deref()
+            .is_some_and(|tp| {
+                tp.eq_ignore_ascii_case("iTerm.app") || tp.eq_ignore_ascii_case("iTerm2")
+            })
+            .then_some(73)
+    }
+
     fn detect_status(
         &self,
         env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<TerminalStatusEntry, TerminalSetupError> {
-        let active_detected = env
-            .term_program
-            .as_deref()
-            .is_some_and(|tp| tp.eq_ignore_ascii_case("iTerm.app") || tp.eq_ignore_ascii_case("iTerm2"));
+        let active_detected = self.matches_active(env).is_some();
 
         if fs.os_family() != OsFamily::MacOs {
             return Ok(TerminalStatusEntry {

@@ -22,7 +22,7 @@ impl App {
             for cmd in ["/clear", "/resume", "/conversation", "/conversations"] {
                 slash_commands.push(cmd.to_string());
             }
-            if let Some(cmds) = self.thread_commands.get(&self.active_thread_id) {
+            if let Some(cmds) = self.thread_store.thread_commands.get(&self.thread_store.active_thread_id) {
                 for cmd in cmds {
                     let name = cmd.name.trim();
                     if !name.is_empty() {
@@ -43,14 +43,14 @@ impl App {
 
     fn build_git_branches_for_completion(&self) -> Vec<String> {
         let mut git_branches: Vec<String> = self
-            .worktrees
+            .worktree_panel.worktrees
             .iter()
             .filter_map(|w| w.branch.clone())
             .filter(|b| !b.trim().is_empty())
             .collect();
         if let Some(branch) = self
-            .thread_meta
-            .get(&self.active_thread_id)
+            .thread_store.thread_meta
+            .get(&self.thread_store.active_thread_id)
             .and_then(|m| m.git_branch.as_deref())
             .map(str::trim)
             .filter(|b| !b.is_empty())
@@ -64,17 +64,17 @@ impl App {
 
     #[allow(dead_code)]
     pub(crate) fn build_autocomplete_context(&self) -> AutocompleteContext {
-        let cursor = clamp_char_boundary(&self.input_buffer, self.cursor_position);
-        let before_cursor = &self.input_buffer[..cursor];
-        let trimmed_input = self.input_buffer.trim_start();
+        let cursor = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
+        let before_cursor = &self.composer.input_buffer[..cursor];
+        let trimmed_input = self.composer.input_buffer.trim_start();
         let slash_commands = self.build_slash_commands_for_input(trimmed_input);
         let git_branches = self.build_git_branches_for_completion();
 
-        let transcript_text = if !self.active_transcript_md.is_empty() {
-            self.active_transcript_md.as_str()
+        let transcript_text = if !self.thread_store.active_transcript_md.is_empty() {
+            self.thread_store.active_transcript_md.as_str()
         } else {
-            self.thread_transcripts
-                .get(&self.active_thread_id)
+            self.thread_store.thread_transcripts
+                .get(&self.thread_store.active_thread_id)
                 .map(String::as_str)
                 .unwrap_or("")
         };
@@ -94,7 +94,7 @@ impl App {
         };
 
         let chronological_prompts: Vec<String> = self
-            .autocomplete_recent_prompts
+            .composer.autocomplete_recent_prompts
             .iter()
             .rev()
             .cloned()
@@ -105,44 +105,44 @@ impl App {
         AutocompleteContext {
             slash_commands,
             command_arg_candidates,
-            workspace_files: self.autocomplete_workspace_files.clone(),
+            workspace_files: self.composer.autocomplete_workspace_files.clone(),
             git_branches,
             transcript_tokens,
-            recent_prompts: self.autocomplete_recent_prompts.clone(),
+            recent_prompts: self.composer.autocomplete_recent_prompts.clone(),
             history_words,
         }
     }
 
     pub(crate) fn has_visible_completion(&self) -> bool {
-        self.worktree_autocomplete_open
+        self.worktree_panel.worktree_autocomplete_open
             || self.has_visible_slash_popup()
             || self
-                .composer_completion
+                .composer.composer_completion
                 .as_ref()
                 .and_then(|c| c.active())
                 .is_some()
     }
 
     pub fn sync_composer_completion(&mut self) {
-        if !self.composer_autocomplete_enabled
-            || self.composer_completion_dismissed
-            || self.worktree_autocomplete_open
-            || self.focused_pane != FocusedPane::Composer
+        if !self.composer.composer_autocomplete_enabled
+            || self.composer.composer_completion_dismissed
+            || self.worktree_panel.worktree_autocomplete_open
+            || self.interaction.focused_pane != FocusedPane::Composer
             || self.has_active_modal()
-            || self.input_buffer.is_empty()
+            || self.composer.input_buffer.is_empty()
         {
-            self.composer_completion = None;
+            self.composer.composer_completion = None;
             return;
         }
 
-        let cursor = clamp_char_boundary(&self.input_buffer, self.cursor_position);
-        let trimmed_input = self.input_buffer.trim_start();
-        if let Some(next_ch) = self.input_buffer[cursor..].chars().next() {
+        let cursor = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
+        let trimmed_input = self.composer.input_buffer.trim_start();
+        if let Some(next_ch) = self.composer.input_buffer[cursor..].chars().next() {
             if is_token_char(next_ch)
                 && !trimmed_input.starts_with('/')
                 && !trimmed_input.starts_with('!')
             {
-                self.composer_completion = None;
+                self.composer.composer_completion = None;
                 return;
             }
         }
@@ -155,7 +155,7 @@ impl App {
             CompletionMode::LlmPlusShell
         };
 
-        let before_cursor = &self.input_buffer[..cursor];
+        let before_cursor = &self.composer.input_buffer[..cursor];
         let slash_commands = if matches!(mode, CompletionMode::GreinCommand)
             || trimmed_input.starts_with('/')
         {
@@ -176,7 +176,7 @@ impl App {
         };
 
         let cwd = self
-            .effective_thread_cwd(&self.active_thread_id)
+            .effective_thread_cwd(&self.thread_store.active_thread_id)
             .map(PathBuf::from);
         let home = std::env::var_os("HOME")
             .filter(|v| !v.is_empty())
@@ -191,21 +191,21 @@ impl App {
         let need_transcript =
             mode == CompletionMode::LlmPlusShell && !trimmed_input.starts_with('/');
 
-        self.composer_completion = if need_transcript {
-            let active_thread_id = &self.active_thread_id;
-            let transcript_text = if !self.active_transcript_md.is_empty() {
-                self.active_transcript_md.as_str()
+        self.composer.composer_completion = if need_transcript {
+            let active_thread_id = &self.thread_store.active_thread_id;
+            let transcript_text = if !self.thread_store.active_transcript_md.is_empty() {
+                self.thread_store.active_transcript_md.as_str()
             } else {
-                self.thread_transcripts
+                self.thread_store.thread_transcripts
                     .get(active_thread_id)
                     .map(String::as_str)
                     .unwrap_or("")
             };
-            let input_buffer = &self.input_buffer;
-            let workspace_files = &self.autocomplete_workspace_files;
-            let recent_prompts = &self.autocomplete_recent_prompts;
+            let input_buffer = &self.composer.input_buffer;
+            let workspace_files = &self.composer.autocomplete_workspace_files;
+            let recent_prompts = &self.composer.autocomplete_recent_prompts;
 
-            self.autocomplete_cache.transcript_tokens_with(
+            self.composer.autocomplete_cache.transcript_tokens_with(
                 active_thread_id,
                 transcript_text,
                 |transcript_tokens| {
@@ -231,7 +231,7 @@ impl App {
         } else {
             host.complete(
                 mode,
-                &self.input_buffer,
+                &self.composer.input_buffer,
                 cursor,
                 BorrowedAutocompleteContext {
                     cwd: cwd.as_deref(),
@@ -239,10 +239,10 @@ impl App {
                     path_env: path_env.as_deref(),
                     slash_commands: &slash_commands,
                     command_arg_candidates: &command_arg_candidates,
-                    workspace_files: &self.autocomplete_workspace_files,
+                    workspace_files: &self.composer.autocomplete_workspace_files,
                     git_branches: &git_branches,
                     transcript_tokens: &[],
-                    recent_prompts: &self.autocomplete_recent_prompts,
+                    recent_prompts: &self.composer.autocomplete_recent_prompts,
                     history_words: &[],
                 },
             )
@@ -251,7 +251,7 @@ impl App {
 
     pub fn accept_composer_completion(&mut self) -> bool {
         let Some((token_start, prefix, full_text, suffix, is_full_line)) = self
-            .composer_completion
+            .composer.composer_completion
             .as_ref()
             .and_then(|ac| {
                 ac.active().map(|s| {
@@ -267,19 +267,19 @@ impl App {
         else {
             return false;
         };
-        let pos = clamp_char_boundary(&self.input_buffer, self.cursor_position);
+        let pos = clamp_char_boundary(&self.composer.input_buffer, self.composer.cursor_position);
         if !is_full_line && !full_text.starts_with(&prefix) && prefix.starts_with(['~', '.', '/']) {
-            let start = clamp_char_boundary(&self.input_buffer, token_start);
-            self.input_buffer.replace_range(start..pos, &full_text);
-            self.cursor_position = start + full_text.len();
+            let start = clamp_char_boundary(&self.composer.input_buffer, token_start);
+            self.composer.input_buffer.replace_range(start..pos, &full_text);
+            self.composer.cursor_position = start + full_text.len();
         } else {
-            self.input_buffer.insert_str(pos, &suffix);
-            self.cursor_position = pos + suffix.len();
+            self.composer.input_buffer.insert_str(pos, &suffix);
+            self.composer.cursor_position = pos + suffix.len();
         }
-        self.composer_history.reset_navigation();
-        self.composer_desired_col = None;
-        self.composer_completion_dismissed = false;
-        self.status_notice = None;
+        self.composer.composer_history.reset_navigation();
+        self.composer.composer_desired_col = None;
+        self.composer.composer_completion_dismissed = false;
+        self.interaction.status_notice = None;
         self.sync_worktree_autocomplete(true);
         self.sync_composer_completion();
         true
@@ -288,37 +288,37 @@ impl App {
     pub(super) fn execute_autocomplete_command(&mut self, rest: &str) {
         let arg = rest.trim().to_ascii_lowercase();
         let target = match arg.as_str() {
-            "" => Some(!self.composer_autocomplete_enabled),
+            "" => Some(!self.composer.composer_autocomplete_enabled),
             "status" => {
-                let state = if self.composer_autocomplete_enabled {
+                let state = if self.composer.composer_autocomplete_enabled {
                     "on"
                 } else {
                     "off"
                 };
-                self.status_notice = Some(format!("Composer autocomplete: {state}"));
+                self.interaction.status_notice = Some(format!("Composer autocomplete: {state}"));
                 None
             }
             "on" | "true" | "1" | "yes" => Some(true),
             "off" | "false" | "0" | "no" => Some(false),
             _ => {
-                self.status_notice = Some("Usage: /:autocomplete [on|off|status]".to_string());
+                self.interaction.status_notice = Some("Usage: /:autocomplete [on|off|status]".to_string());
                 None
             }
         };
         if let Some(enabled) = target {
-            self.composer_autocomplete_enabled = enabled;
+            self.composer.composer_autocomplete_enabled = enabled;
             if enabled {
-                self.composer_completion_dismissed = false;
+                self.composer.composer_completion_dismissed = false;
                 self.sync_composer_completion();
             } else {
-                self.composer_completion = None;
+                self.composer.composer_completion = None;
             }
             let val = if enabled { "on" } else { "off" };
             self.pending_actions.push_back(AppAction::SaveUiPreference {
                 key: "composer_autocomplete".to_string(),
                 value: val.to_string(),
             });
-            self.status_notice = Some(format!("Composer autocomplete: {val}"));
+            self.interaction.status_notice = Some(format!("Composer autocomplete: {val}"));
         }
     }
 }

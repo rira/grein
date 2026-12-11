@@ -105,7 +105,7 @@ fn build_diet_app() -> App {
             ],
         },
     );
-    app.worktrees = vec![WorktreeEntry {
+    app.worktree_panel.worktrees = vec![WorktreeEntry {
         path: "/repos/a-wt".to_string(),
         repo_root: "/repos/a".to_string(),
         repo_name: "a".to_string(),
@@ -186,25 +186,25 @@ fn alt_globals_and_alt_digits_no_longer_intercept_by_default() {
             "Alt+{digit} must not intercept in Composer"
         );
     }
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert_eq!(app.active_thread_id(), "r1");
     assert_eq!(app.transcript_viewport("r1").scroll_offset(), 100);
     assert!(app.composer_input().is_empty());
 
     // Composer readline Alt+B/F/D still work cleanly
-    app.input_buffer = "hello world".to_string();
-    app.cursor_position = app.input_buffer.len();
+    app.composer.input_buffer = "hello world".to_string();
+    app.composer.cursor_position = app.composer.input_buffer.len();
     assert!(app.handle_key_event(alt('b')));
-    assert_eq!(app.cursor_position, 6);
+    assert_eq!(app.composer.cursor_position, 6);
     assert!(app.handle_key_event(alt('d')));
-    assert_eq!(app.input_buffer, "hello ");
+    assert_eq!(app.composer.input_buffer, "hello ");
 
     // WRITE Terminal: Alt+Z/K/J/H/L and Alt+1..9 pass through to PtyWrite rather than intercepting
     app.switch_thread("t1");
-    app.pty_screens.insert("t1".to_string(), PtyScreenSnapshot::default());
+    app.thread_store.pty_screens.insert("t1".to_string(), PtyScreenSnapshot::default());
     app.pending_actions.clear();
     assert!(app.handle_key_event(alt('z')));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::PtyWrite {
@@ -228,7 +228,7 @@ fn alt_globals_and_alt_digits_no_longer_intercept_by_default() {
     assert!(app.handle_key_event(alt('2')));
     assert_eq!(app.active_thread_id(), "r1");
     assert!(app.handle_key_event(alt('z')));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
 }
 
 #[test]
@@ -236,8 +236,8 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
     let mut app = build_diet_app();
     app.set_focus(FocusedPane::Tree);
     app.pending_actions.clear();
-    app.status_notice = None;
-    app.last_copied_text = None;
+    app.interaction.status_notice = None;
+    app.interaction.last_copied_text = None;
 
     // Retired MANAGE keys in Grein view: A, c, n (no active search), S, y, P
     for ev in [
@@ -250,21 +250,21 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
     ] {
         assert!(app.handle_key_event(ev));
         assert!(app.pending_actions.is_empty(), "retired {ev:?} queued action");
-        assert!(app.agent_picker.is_none(), "retired {ev:?} opened agent_picker");
-        assert!(app.profile_picker.is_none(), "retired {ev:?} opened profile_picker");
-        assert_eq!(app.status_notice, None, "retired {ev:?} set status_notice");
-        assert_eq!(app.last_copied_text, None, "retired {ev:?} copied text");
+        assert!(app.agent_picker().is_none(), "retired {ev:?} opened agent_picker");
+        assert!(app.profile_picker().is_none(), "retired {ev:?} opened profile_picker");
+        assert_eq!(app.interaction.status_notice, None, "retired {ev:?} set status_notice");
+        assert_eq!(app.interaction.last_copied_text, None, "retired {ev:?} copied text");
     }
 
     // Retired Worktrees keys: S, w, y; and 'p' opens Command Palette instead of pruning
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     app.pending_actions.clear();
-    app.worktree_selected_idx = 1;
+    app.worktree_panel.worktree_selected_idx = 1;
     for ev in [shift_char('S'), key(KeyCode::Char('w')), key(KeyCode::Char('y'))] {
         assert!(app.handle_key_event(ev));
         assert!(app.pending_actions.is_empty(), "retired WT {ev:?} queued action");
-        assert_eq!(app.last_copied_text, None);
+        assert_eq!(app.interaction.last_copied_text, None);
     }
 
     // AgentPickerModal: 'd'/'D' no longer changes default, and footer omits 'd Default'
@@ -278,8 +278,8 @@ fn retired_manage_keys_and_agent_picker_d_do_not_trigger_legacy_actions() {
     app.handle_key_event(key(KeyCode::Char('j'))); // Beta
     app.handle_key_event(key(KeyCode::Char('d')));
     app.handle_key_event(shift_char('D'));
-    assert!(app.agent_providers[0].is_default);
-    assert!(!app.agent_providers[1].is_default);
+    assert!(app.ui_prefs.agent_providers[0].is_default);
+    assert!(!app.ui_prefs.agent_providers[1].is_default);
     assert!(app.pending_actions.is_empty());
 }
 
@@ -290,10 +290,10 @@ fn ctrl_shift_p_and_ctrl_g_p_open_command_palette_from_write_and_manage() {
     // 1. From WRITE Composer: Ctrl+Shift+P opens centered Command Palette without stealing focus
     app.set_focus(FocusedPane::Composer);
     assert!(app.handle_key_event(ctrl_shift_p()));
-    assert!(app.palette_active);
+    assert!(app.is_palette_active());
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
     app.handle_key_event(key(KeyCode::Esc));
-    assert!(!app.palette_active);
+    assert!(!app.is_palette_active());
     assert_eq!(app.focused_pane(), FocusedPane::Composer);
 
     // 2. From WRITE Terminal: Ctrl+Shift+P opens Command Palette (does not send to PTY)
@@ -302,7 +302,7 @@ fn ctrl_shift_p_and_ctrl_g_p_open_command_palette_from_write_and_manage() {
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
     app.pending_actions.clear();
     assert!(app.handle_key_event(ctrl_shift_p()));
-    assert!(app.palette_active);
+    assert!(app.is_palette_active());
     assert!(app.pending_actions.is_empty());
     app.handle_key_event(key(KeyCode::Esc));
 
@@ -313,32 +313,32 @@ fn ctrl_shift_p_and_ctrl_g_p_open_command_palette_from_write_and_manage() {
     assert!(app.handle_key_event(ctrl('g')));
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(app.handle_key_event(key(KeyCode::Char(':'))));
-    assert!(app.palette_active);
+    assert!(app.is_palette_active());
     assert!(app.pending_actions.is_empty());
     app.handle_key_event(key(KeyCode::Esc));
 
     // 4. Ctrl+G p (plain 'p' in Worktrees view) opens Command Palette instead of pruning
     app.handle_key_event(key(KeyCode::Tab));
-    assert_eq!(app.sidebar_view, SidebarView::Worktrees);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Worktrees);
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('p'))));
-    assert!(app.palette_active);
+    assert!(app.is_palette_active());
     assert!(app.pending_actions.is_empty());
     app.handle_key_event(key(KeyCode::Esc));
 
     // 5. Ctrl+Shift+P in MANAGE opens Command Palette; even if CommandPalette is rebound to 'none',
     // Ctrl+Shift+P never falls into manual Ctrl+P sibling stepping
     assert!(app.handle_key_event(key(KeyCode::Tab)));
-    assert_eq!(app.sidebar_view, SidebarView::Grein);
+    assert_eq!(app.worktree_panel.sidebar_view, SidebarView::Grein);
     assert!(app.handle_key_event(ctrl_shift_p()));
-    assert!(app.palette_active);
+    assert!(app.is_palette_active());
     app.handle_key_event(key(KeyCode::Esc));
 
-    app.keymap.bind(BindableAction::CommandPalette, "none").unwrap();
+    app.ui_prefs.keymap.bind(BindableAction::CommandPalette, "none").unwrap();
     app.switch_thread("c1");
     app.set_focus(FocusedPane::Tree);
     assert!(app.handle_key_event(ctrl_shift_p()));
-    assert!(!app.palette_active);
+    assert!(!app.is_palette_active());
     assert_eq!(app.active_thread_id(), "c1");
 }
 
@@ -356,9 +356,9 @@ fn custom_bind_can_rebind_dieted_actions_and_help_modal_fits_110x30() {
     app.set_focus(FocusedPane::Composer);
 
     assert!(app.handle_key_event(alt('z')));
-    assert!(app.sidebar_hidden);
+    assert!(app.ui_prefs.sidebar_hidden);
     assert!(app.handle_key_event(alt('z')));
-    assert!(!app.sidebar_hidden);
+    assert!(!app.ui_prefs.sidebar_hidden);
 
     assert!(app.handle_key_event(alt('k')));
     assert_eq!(app.transcript_viewport("r1").scroll_offset(), 90);
@@ -374,11 +374,11 @@ fn custom_bind_can_rebind_dieted_actions_and_help_modal_fits_110x30() {
     // Default Help Modal at 110x30 fits with max_scroll == 0 and accurate hints
     let mut default_app = build_diet_app();
     for preset in [KeymapPreset::Standard, KeymapPreset::MacOs] {
-        default_app.keymap.preset = preset;
-        default_app.show_help_modal = true;
+        default_app.ui_prefs.keymap.preset = preset;
+        default_app.modals.active = Some(grein_tui::app::OverlayModal::Help(Default::default()));
         let help_screen = render_screen(&mut default_app, 110, 30);
         assert_eq!(
-            default_app.help_max_scroll, 0,
+            default_app.modals.help().map_or(0, |h| h.max_scroll), 0,
             "Help modal must fit 110x30 for {preset:?}:\n{help_screen}"
         );
         assert!(help_screen.contains("Ctrl+Shift+P"), "{help_screen}");
@@ -391,7 +391,7 @@ fn custom_bind_can_rebind_dieted_actions_and_help_modal_fits_110x30() {
     }
 
     // Group Overview renders updated quick keys without [a] or [c]
-    default_app.show_help_modal = false;
+    if default_app.is_help_active() { default_app.modals.active = None; }
     default_app.switch_thread("g1");
     default_app.set_focus(FocusedPane::Tree);
     let group_screen = render_screen(&mut default_app, 120, 26);

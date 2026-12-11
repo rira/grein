@@ -21,7 +21,7 @@ fn node_from_row(row: &rusqlite::Row<'_>) -> Result<ConversationNode> {
         Some(s) => Some(NodeId(parse_uuid(1, &s)?)),
         None => None,
     };
-    let role: AuthorRole = serde_json::from_str(&format!("\"{}\"", role_str))?;
+    let role: AuthorRole = role_str.parse()?;
 
     Ok(ConversationNode {
         id: NodeId(node_id),
@@ -73,8 +73,6 @@ pub(super) fn insert_node_with_conn(conn: &Connection, node: &ConversationNode) 
         ensure_node_exists(conn, &parent_id.0)?;
     }
 
-    let role_str = serde_json::to_string(&node.role)?;
-    let role_trimmed = role_str.trim_matches('"');
     let parent_str = node.parent_id.map(|p| p.to_string());
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
 
@@ -84,7 +82,7 @@ pub(super) fn insert_node_with_conn(conn: &Connection, node: &ConversationNode) 
         params![
             node.id.to_string(),
             parent_str,
-            role_trimmed,
+            node.role.as_str(),
             node.content,
             now,
         ],

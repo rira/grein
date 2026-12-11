@@ -202,7 +202,7 @@ fn build_color_lines(
     for (idx, &(token, desc)) in fields.iter().enumerate() {
         let is_selected = idx == selected;
         let color = theme.color_for_field(token).unwrap_or(Color::Reset);
-        let override_val = state.theme_overrides.get(token);
+        let override_val = state.ui_prefs.theme_overrides.get(token);
         let is_custom = override_val.is_some();
         let val_label = override_val
             .cloned()
@@ -408,12 +408,11 @@ pub(super) fn render_settings_modal(
     area: Rect,
     picker: &ThemePickerModal,
     state: &AppState,
+    theme: &ThemePalette,
 ) -> Option<SettingsModalHitMap> {
     if area.width == 0 || area.height == 0 {
         return None;
     }
-
-    let theme = &state.theme_palette;
     let popup_width = area.width.saturating_sub(6).clamp(32, 72).min(area.width);
     let popup_height = 20u16
         .min(area.height.saturating_sub(2).max(7))

@@ -5,7 +5,9 @@ use grein_core::port::dto::TuiEngineEvent;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
-use super::super::{AcpBackendConfig, InProcessEngine, PermissionDecisionPayload};
+use super::super::{
+    AcpBackendConfig, AgentTurnPort, InProcessEngine, PermissionDecisionPayload, ThreadUseCasePort,
+};
 use super::write_executable_script;
 
 #[test]

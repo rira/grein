@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 use grein_tui::terminal::{TerminalEnv, TerminalKind};
 
 use crate::terminal::port::{
-    ChangeAction, ConfigFsPort, InstallStatus, PlannedChange, RevertReceipt, SetupPlan,
-    SetupReceipt, TerminalSetupError, TerminalSetupProvider, TerminalStatusEntry,
+    ConfigFsPort, RevertReceipt, SetupPlan, SetupReceipt, TerminalSetupError,
+    TerminalSetupProvider, TerminalStatusEntry,
 };
 use crate::terminal::providers::{
-    ensure_backup_if_needed, has_marked_block, home_dir, revert_main_file_and_snippet,
-    strip_marked_block, xdg_config_dir,
+    apply_two_file_setup, detect_two_file_status, has_marked_block, home_dir, plan_two_file_setup,
+    revert_two_file_setup, strip_marked_block, xdg_config_dir, MainConfigHook, MainPlanChange,
+    MainUpdateResult, TwoFileIncludeSpec,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -121,6 +122,57 @@ return config\n"
     (out, warning)
 }
 
+struct WezTermBlockHook {
+    snippet_path: PathBuf,
+}
+
+impl MainConfigHook for WezTermBlockHook {
+    fn is_configured(&self, content: &str) -> bool {
+        has_marked_block(content, BEGIN_MARKER, END_MARKER)
+    }
+
+    fn plan_change(&self, existing: Option<&str>) -> Result<MainPlanChange, TerminalSetupError> {
+        let (updated, warning) = build_updated_wezterm_lua(existing, &self.snippet_path);
+        Ok(MainPlanChange {
+            summary: "Insert marked Grein loader block into wezterm.lua".to_string(),
+            snippet: updated,
+            warning,
+        })
+    }
+
+    fn apply_update(&self, existing: Option<&str>) -> Result<MainUpdateResult, TerminalSetupError> {
+        let (content, warning) = build_updated_wezterm_lua(existing, &self.snippet_path);
+        Ok(MainUpdateResult { content, warning })
+    }
+
+    fn strip(&self, content: &str) -> String {
+        strip_marked_block(content, BEGIN_MARKER, END_MARKER)
+    }
+}
+
+fn build_spec(fs: &dyn ConfigFsPort) -> Result<TwoFileIncludeSpec, TerminalSetupError> {
+    let (main_config_path, snippet_path) = resolve_paths(fs)?;
+    let hook = WezTermBlockHook {
+        snippet_path: snippet_path.clone(),
+    };
+    Ok(TwoFileIncludeSpec {
+        kind: TerminalKind::WezTerm,
+        display_name: "WezTerm",
+        main_config_path,
+        snippet_path,
+        snippet_content: GREIN_LUA_SNIPPET.to_string(),
+        snippet_plan_summary:
+            "Write WezTerm Lua snippet with enable_kitty_keyboard = true".to_string(),
+        plan_manual_steps: vec![
+            "Reload WezTerm config (Ctrl+Shift+R or automatic reload).".to_string(),
+        ],
+        apply_manual_steps: vec![
+            "Reload WezTerm configuration if hot-reload is disabled.".to_string(),
+        ],
+        main_hook: Box::new(hook),
+    })
+}
+
 impl TerminalSetupProvider for WezTermSetupProvider {
     fn kind(&self) -> TerminalKind {
         TerminalKind::WezTerm
@@ -130,138 +182,45 @@ impl TerminalSetupProvider for WezTermSetupProvider {
         "WezTerm"
     }
 
+    fn matches_active(&self, env: &TerminalEnv) -> Option<u8> {
+        if env.wezterm_executable.is_some() {
+            Some(80)
+        } else if env
+            .term_program
+            .as_deref()
+            .is_some_and(|tp| tp.eq_ignore_ascii_case("WezTerm"))
+        {
+            Some(69)
+        } else {
+            None
+        }
+    }
+
     fn detect_status(
         &self,
         env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<TerminalStatusEntry, TerminalSetupError> {
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        let snippet_ok = fs
-            .read_to_string(&snippet_path)?
-            .is_some_and(|c| c == GREIN_LUA_SNIPPET);
-        let main_ok = fs
-            .read_to_string(&main_path)?
-            .is_some_and(|c| has_marked_block(&c, BEGIN_MARKER, END_MARKER));
-
-        let install_status = if snippet_ok && main_ok {
-            InstallStatus::Configured
-        } else if snippet_ok || main_ok || fs.exists(&snippet_path) {
-            InstallStatus::Partial
-        } else {
-            InstallStatus::NotConfigured
-        };
-
-        let active_detected = env.wezterm_executable.is_some()
-            || env
-                .term_program
-                .as_deref()
-                .is_some_and(|tp| tp.eq_ignore_ascii_case("WezTerm"));
-
-        Ok(TerminalStatusEntry {
-            kind: self.kind(),
-            display_name: self.display_name().to_string(),
-            active_detected,
-            install_status,
-            config_paths: vec![main_path, snippet_path],
-            notes: Vec::new(),
-        })
+        let spec = build_spec(fs)?;
+        detect_two_file_status(&spec, self.matches_active(env).is_some(), fs)
     }
 
     fn plan_setup(
         &self,
-        env: &TerminalEnv,
+        _env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<SetupPlan, TerminalSetupError> {
-        let status = self.detect_status(env, fs)?;
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        let mut changes = Vec::new();
-        let mut warnings = Vec::new();
-
-        let existing_snippet = fs.read_to_string(&snippet_path)?;
-        if existing_snippet.as_deref() != Some(GREIN_LUA_SNIPPET) {
-            changes.push(PlannedChange {
-                path: snippet_path.clone(),
-                action: if existing_snippet.is_some() {
-                    ChangeAction::Update
-                } else {
-                    ChangeAction::Create
-                },
-                summary: "Write WezTerm Lua snippet with enable_kitty_keyboard = true".to_string(),
-                snippet: GREIN_LUA_SNIPPET.to_string(),
-            });
-        }
-
-        let existing_main = fs.read_to_string(&main_path)?;
-        let main_ok = existing_main
-            .as_deref()
-            .is_some_and(|c| has_marked_block(c, BEGIN_MARKER, END_MARKER));
-        if !main_ok {
-            let (updated, warn) = build_updated_wezterm_lua(existing_main.as_deref(), &snippet_path);
-            if let Some(w) = warn {
-                warnings.push(w);
-            }
-            changes.push(PlannedChange {
-                path: main_path,
-                action: if existing_main.is_some() {
-                    ChangeAction::Update
-                } else {
-                    ChangeAction::Create
-                },
-                summary: "Insert marked Grein loader block into wezterm.lua".to_string(),
-                snippet: updated,
-            });
-        }
-
-        Ok(SetupPlan {
-            terminal: self.kind(),
-            dry_run: true,
-            status_before: status.install_status,
-            changes,
-            warnings,
-            manual_steps: vec!["Reload WezTerm config (Ctrl+Shift+R or automatic reload).".to_string()],
-        })
+        let spec = build_spec(fs)?;
+        plan_two_file_setup(&spec, fs)
     }
 
     fn apply_setup(
         &self,
-        env: &TerminalEnv,
+        _env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<SetupReceipt, TerminalSetupError> {
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        let mut changed_paths = Vec::new();
-        let mut backup_paths = Vec::new();
-        let mut warnings = Vec::new();
-
-        let existing_snippet = fs.read_to_string(&snippet_path)?;
-        if existing_snippet.as_deref() != Some(GREIN_LUA_SNIPPET) {
-            ensure_backup_if_needed(fs, &snippet_path, &mut backup_paths)?;
-            fs.write_atomic(&snippet_path, GREIN_LUA_SNIPPET)?;
-            changed_paths.push(snippet_path.clone());
-        }
-
-        let existing_main = fs.read_to_string(&main_path)?;
-        let main_ok = existing_main
-            .as_deref()
-            .is_some_and(|c| has_marked_block(c, BEGIN_MARKER, END_MARKER));
-        if !main_ok {
-            ensure_backup_if_needed(fs, &main_path, &mut backup_paths)?;
-            let (updated, warn) = build_updated_wezterm_lua(existing_main.as_deref(), &snippet_path);
-            if let Some(w) = warn {
-                warnings.push(w);
-            }
-            fs.write_atomic(&main_path, &updated)?;
-            changed_paths.push(main_path);
-        }
-
-        Ok(SetupReceipt {
-            terminal: self.kind(),
-            applied: !changed_paths.is_empty(),
-            status_after: self.detect_status(env, fs)?.install_status,
-            changed_paths,
-            backup_paths,
-            warnings,
-            manual_steps: vec!["Reload WezTerm configuration if hot-reload is disabled.".to_string()],
-        })
+        let spec = build_spec(fs)?;
+        apply_two_file_setup(&spec, fs)
     }
 
     fn revert_setup(
@@ -269,13 +228,7 @@ impl TerminalSetupProvider for WezTermSetupProvider {
         _env: &TerminalEnv,
         fs: &dyn ConfigFsPort,
     ) -> Result<RevertReceipt, TerminalSetupError> {
-        let (main_path, snippet_path) = resolve_paths(fs)?;
-        revert_main_file_and_snippet(
-            self.kind(),
-            &main_path,
-            &snippet_path,
-            fs,
-            |content| strip_marked_block(content, BEGIN_MARKER, END_MARKER),
-        )
+        let spec = build_spec(fs)?;
+        revert_two_file_setup(&spec, fs)
     }
 }

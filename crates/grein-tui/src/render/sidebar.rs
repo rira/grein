@@ -1,20 +1,18 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use crate::app::{
-    compute_root_agent_sidebar_labels, is_generic_agent_placeholder, worktree_display_label,
-    AppState, PaneFocus, SidebarView, ThreadDisplayParts, ThreadItem, WorktreeRow,
+    compute_root_agent_sidebar_labels, is_generic_agent_placeholder,
+    AppState, PaneFocus, SidebarView, ThreadDisplayParts, ThreadItem,
 };
-use crate::runner::{compute_ordered_thread_entries_with_folds, compute_ordered_thread_indices};
 use crate::theme::ThemePalette;
 use crate::ui::tree::{compute_tree_scroll_offset, TreeNode};
+use crate::ui::{compute_ordered_thread_entries_with_folds, compute_ordered_thread_indices};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::search::clamp_char_boundary;
-use super::chrome::truncate_single_line;
 use super::layout::rounded_block;
 
 fn thread_status_glyph(
@@ -31,20 +29,20 @@ fn thread_status_glyph(
 }
 
 pub(super) fn selected_tree_thread(state: &AppState) -> Option<(&str, &str)> {
-    let idx = state.tree.selected_index()?;
-    if !state.tree.nodes.is_empty() {
-        match state.tree.nodes.get(idx)? {
+    let idx = state.thread_store.tree.selected_index()?;
+    if !state.thread_store.tree.nodes.is_empty() {
+        match state.thread_store.tree.nodes.get(idx)? {
             TreeNode::Thread(t) => Some((t.id.as_str(), t.title.as_str())),
             TreeNode::Anchor(a) => state
-                .threads
+                .thread_store.threads
                 .iter()
                 .find(|t| t.id == a.thread_id)
                 .map(|t| (t.id.as_str(), t.title.as_str())),
         }
     } else {
-        let ordered = compute_ordered_thread_indices(&state.threads, &state.thread_meta);
+        let ordered = compute_ordered_thread_indices(&state.thread_store.threads, &state.thread_store.thread_meta);
         let &(thread_idx, _) = ordered.get(idx)?;
-        let t = state.threads.get(thread_idx)?;
+        let t = state.thread_store.threads.get(thread_idx)?;
         Some((t.id.as_str(), t.title.as_str()))
     }
 }
@@ -65,7 +63,7 @@ fn push_thread_label_spans(
     if !is_terminal && !is_group && depth == 0 {
         let labels = compute_root_agent_sidebar_labels(
             &parts,
-            state.thread_meta.get(id),
+            state.thread_store.thread_meta.get(id),
             depth,
             home_dir,
         );
@@ -98,12 +96,12 @@ fn render_thread_row(
     is_selected: bool,
     elide_sidebar: bool,
     home_dir: Option<&str>,
+    theme: &ThemePalette,
     state: &AppState,
 ) -> Line<'static> {
-    let theme = &state.theme_palette;
-    let is_active = id == state.active_thread_id;
+    let is_active = id == state.thread_store.active_thread_id;
     let is_group = state.is_group_thread(id);
-    let is_merged = !is_group && state.thread_meta.get(id).is_some_and(|m| m.merged);
+    let is_merged = !is_group && state.thread_store.thread_meta.get(id).is_some_and(|m| m.merged);
     let is_terminal = !is_group && state.is_terminal_thread(id);
     let exit_code_opt = state.terminal_exit_code(id);
     let parts = match thread_item {
@@ -118,7 +116,7 @@ fn render_thread_row(
         None
     };
     let glyph_opt = if is_group {
-        let arrow = if state.collapsed_threads.contains(id) {
+        let arrow = if state.thread_store.collapsed_threads.contains(id) {
             "▸"
         } else {
             "▾"
@@ -134,7 +132,7 @@ fn render_thread_row(
     } else {
         thread_status_glyph(
             theme,
-            state.thread_statuses.get(id).map(String::as_str),
+            state.thread_store.thread_statuses.get(id).map(String::as_str),
             depth,
         )
     };
@@ -155,7 +153,7 @@ fn render_thread_row(
     let provider_badge = (!is_terminal && !is_group)
         .then(|| {
             state
-                .thread_meta
+                .thread_store.thread_meta
                 .get(id)
                 .and_then(|m| m.agent_provider.as_deref())
                 .map(str::trim)
@@ -165,7 +163,7 @@ fn render_thread_row(
         .flatten();
     let profile_badge = (depth == 0)
         .then(|| {
-            thread_item.and_then(|t| super::profile_modal::format_root_profile_badge(state, t))
+            thread_item.and_then(|t| super::profile_modal::format_root_profile_badge(state, t, theme))
         })
         .flatten();
     let is_pinned = state.split.is_pinned(id);
@@ -308,408 +306,11 @@ fn render_thread_row(
     }
 }
 
-fn render_sidebar_title(state: &AppState) -> Line<'static> {
-    let theme = &state.theme_palette;
-    let active_style = Style::default()
-        .fg(theme.accent)
-        .add_modifier(Modifier::BOLD);
-    let dim_style = Style::default().fg(theme.muted);
-    let (grein_style, wt_style) = match state.sidebar_view {
-        SidebarView::Grein => (active_style, dim_style),
-        SidebarView::Worktrees => (dim_style, active_style),
-    };
-    let mut spans = vec![
-        Span::raw(" "),
-        Span::styled("ᛇ Grein", grein_style),
-        Span::styled(" │ ", dim_style),
-        Span::styled("⎇ Worktrees", wt_style),
-    ];
-    if state.sidebar_view == SidebarView::Worktrees && !state.worktree_filter_query.is_empty() {
-        spans.push(Span::styled(
-            format!(" /{}", state.worktree_filter_query),
-            Style::default().fg(theme.warning),
-        ));
-    }
-    spans.push(Span::raw(" "));
-    Line::from(spans)
-}
 
-fn render_worktree_row(
-    row: &WorktreeRow,
-    is_selected: bool,
-    active_worktree_path: Option<&str>,
-    theme: &ThemePalette,
-) -> Line<'static> {
-    match row {
-        WorktreeRow::RepoHeader {
-            repo_name,
-            count,
-            collapsed,
-            ..
-        } => {
-            let arrow = if *collapsed { "▸" } else { "▾" };
-            let text = format!("{arrow} {repo_name} ({count})");
-            if is_selected {
-                Line::from(vec![
-                    Span::styled(
-                        "▌",
-                        Style::default()
-                            .fg(theme.selection_bar)
-                            .bg(theme.selection_bg),
-                    ),
-                    Span::styled(
-                        text,
-                        Style::default()
-                            .fg(theme.selection_fg)
-                            .bg(theme.selection_bg)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                ])
-            } else {
-                Line::from(vec![
-                    Span::raw(" "),
-                    Span::styled(
-                        text,
-                        Style::default()
-                            .fg(theme.text)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                ])
-            }
-        }
-        WorktreeRow::Entry(entry) => {
-            let is_active = active_worktree_path == Some(entry.path.as_str());
-            let label = worktree_display_label(entry);
-            if is_selected {
-                let bg = theme.selection_bg;
-                let sel_style = Style::default()
-                    .fg(theme.selection_fg)
-                    .bg(bg)
-                    .add_modifier(Modifier::BOLD);
-                let mut spans = vec![
-                    Span::styled("▌", Style::default().fg(theme.selection_bar).bg(bg)),
-                    Span::styled(" ", Style::default().bg(bg)),
-                ];
-                if is_active {
-                    spans.push(Span::styled(
-                        "● ",
-                        Style::default()
-                            .fg(theme.success)
-                            .bg(bg)
-                            .add_modifier(Modifier::BOLD),
-                    ));
-                } else {
-                    spans.push(Span::styled("  ", Style::default().bg(bg)));
-                }
-                spans.push(Span::styled(label, sel_style));
-                if entry.is_primary {
-                    spans.push(Span::styled(
-                        " (primary)",
-                        Style::default().fg(theme.muted).bg(bg),
-                    ));
-                }
-                if entry.dirty_count > 0 {
-                    spans.push(Span::styled(
-                        format!(" *{}", entry.dirty_count),
-                        Style::default().fg(theme.dirty).bg(bg),
-                    ));
-                }
-                super::group_pane::push_diff_stat_spans(
-                    &mut spans,
-                    " ",
-                    entry.added_lines,
-                    entry.deleted_lines,
-                    Some(bg),
-                    false,
-                    theme,
-                );
-                if !entry.attached_thread_ids.is_empty() {
-                    spans.push(Span::styled(
-                        format!(" [{}]", entry.attached_thread_ids.len()),
-                        Style::default().fg(theme.muted).bg(bg),
-                    ));
-                }
-                Line::from(spans)
-            } else {
-                let label_style = if is_active {
-                    Style::default()
-                        .fg(theme.user_accent)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(theme.text)
-                };
-                let mut spans = vec![Span::raw("  ")];
-                if is_active {
-                    spans.push(Span::styled(
-                        "● ",
-                        Style::default()
-                            .fg(theme.success)
-                            .add_modifier(Modifier::BOLD),
-                    ));
-                } else {
-                    spans.push(Span::raw("  "));
-                }
-                spans.push(Span::styled(label, label_style));
-                if entry.is_primary {
-                    spans.push(Span::styled(" (primary)", Style::default().fg(theme.muted)));
-                }
-                if entry.dirty_count > 0 {
-                    spans.push(Span::styled(
-                        format!(" *{}", entry.dirty_count),
-                        Style::default().fg(theme.dirty),
-                    ));
-                }
-                super::group_pane::push_diff_stat_spans(
-                    &mut spans,
-                    " ",
-                    entry.added_lines,
-                    entry.deleted_lines,
-                    None,
-                    false,
-                    theme,
-                );
-                if !entry.attached_thread_ids.is_empty() {
-                    spans.push(Span::styled(
-                        format!(" [{}]", entry.attached_thread_ids.len()),
-                        Style::default().fg(theme.muted),
-                    ));
-                }
-                Line::from(spans)
-            }
-        }
-    }
-}
+use super::sidebar_worktrees::{
+    render_sidebar_bottom_panel, render_sidebar_title, render_worktrees_view,
+};
 
-fn render_sidebar_bottom_panel(
-    f: &mut Frame,
-    inner: Rect,
-    state: &AppState,
-    tree_focused: bool,
-    home_dir: Option<&str>,
-) -> (u16, Option<Position>) {
-    let theme = &state.theme_palette;
-    if inner.height < 2 || inner.width == 0 {
-        return (0, None);
-    }
-
-    if let Some(ref rename) = state.rename_prompt {
-        let prompt_rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
-        let prompt_line = Line::from(vec![
-            Span::styled(
-                "Rename: ",
-                Style::default()
-                    .fg(theme.accent)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(rename.buffer.clone(), Style::default().fg(theme.text)),
-        ]);
-        let prompt_bg = if theme.status_bar_bg != Color::Reset {
-            theme.status_bar_bg
-        } else {
-            theme.selection_bg
-        };
-        f.render_widget(
-            Paragraph::new(prompt_line).style(Style::default().bg(prompt_bg)),
-            prompt_rect,
-        );
-        let cursor_pos = if tree_focused && !state.has_active_modal() {
-            let prefix = &rename.buffer[..clamp_char_boundary(&rename.buffer, rename.cursor)];
-            let cw = Span::raw(prefix).width() as u16;
-            Some(Position::new(
-                prompt_rect.x + (8 + cw).min(inner.width.saturating_sub(1)),
-                prompt_rect.y,
-            ))
-        } else {
-            None
-        };
-        return (1, cursor_pos);
-    }
-
-    let footer_text = match state.sidebar_view {
-        SidebarView::Grein => {
-            let text = super::group_pane::format_grein_sidebar_footer(state);
-            truncate_single_line(&text, inner.width as usize)
-        }
-        SidebarView::Worktrees => {
-            let repos: BTreeSet<&str> = state
-                .worktrees
-                .iter()
-                .map(|w| w.repo_root.as_str())
-                .collect();
-            let target_id = state.active_thread_id();
-            let raw_title = state
-                .threads
-                .iter()
-                .find(|t| t.id == target_id)
-                .map(|t| t.title.as_str())
-                .unwrap_or(target_id);
-            let target_title = state.display_title_for_with_home(target_id, raw_title, home_dir);
-            let counts = format!(" · {} repos · {} wt", repos.len(), state.worktrees.len());
-            let max_title = (inner.width as usize)
-                .saturating_sub(8 + counts.chars().count())
-                .max(6);
-            let short_title = truncate_single_line(&target_title, max_title);
-            let text = format!("Target: {short_title}{counts}");
-            truncate_single_line(&text, inner.width as usize)
-        }
-    };
-    let footer_rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
-    f.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            footer_text,
-            Style::default().fg(theme.muted),
-        ))),
-        footer_rect,
-    );
-    (1, None)
-}
-
-fn render_worktrees_view(
-    f: &mut Frame,
-    area: Rect,
-    state: &AppState,
-    tree_focused: bool,
-    home_dir: Option<&str>,
-) -> TreeRenderResult {
-    let theme = &state.theme_palette;
-    let block = rounded_block(theme, tree_focused).title(render_sidebar_title(state));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-
-    if inner.width == 0 || inner.height == 0 {
-        return TreeRenderResult {
-            tree_scroll: state.tree.scroll_offset,
-            worktree_scroll: state.worktree_scroll_offset,
-            cursor_pos: None,
-            overflow_line: None,
-            tree_inner: None,
-        };
-    }
-
-    let show_filter_bar = state.worktree_filter_active || !state.worktree_filter_query.is_empty();
-    let filter_h = u16::from(show_filter_bar && inner.height >= 2);
-    let mut cursor_pos = None;
-
-    if filter_h == 1 {
-        let hint = if state.worktree_filter_active {
-            " (Enter/Esc)"
-        } else {
-            " (Esc clear)"
-        };
-        let filter_line = Line::from(vec![
-            Span::styled(
-                "/",
-                Style::default()
-                    .fg(theme.accent)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                state.worktree_filter_query.clone(),
-                Style::default().fg(theme.text),
-            ),
-            Span::styled(hint, Style::default().fg(theme.muted)),
-        ]);
-        f.render_widget(
-            Paragraph::new(filter_line),
-            Rect::new(inner.x, inner.y, inner.width, 1),
-        );
-        if state.worktree_filter_active
-            && tree_focused
-            && !state.has_active_modal()
-            && !state.transcript_search.editing
-        {
-            let q_w = Span::raw(&state.worktree_filter_query).width() as u16;
-            let cursor_x = inner.x + (1 + q_w).min(inner.width.saturating_sub(1));
-            cursor_pos = Some(Position::new(cursor_x, inner.y));
-        }
-    }
-
-    let avail_for_bottom = inner.height.saturating_sub(filter_h);
-    let bottom_area = Rect::new(inner.x, inner.y + filter_h, inner.width, avail_for_bottom);
-    let (bottom_h, prompt_cursor) =
-        render_sidebar_bottom_panel(f, bottom_area, state, tree_focused, home_dir);
-    if let Some(pc) = prompt_cursor {
-        cursor_pos = Some(pc);
-    }
-
-    let list_area = Rect::new(
-        inner.x,
-        inner.y + filter_h,
-        inner.width,
-        avail_for_bottom.saturating_sub(bottom_h),
-    );
-    if list_area.height == 0 {
-        return TreeRenderResult {
-            tree_scroll: state.tree.scroll_offset,
-            worktree_scroll: state.worktree_scroll_offset,
-            cursor_pos,
-            overflow_line: None,
-            tree_inner: None,
-        };
-    }
-
-    let rows = state.visible_worktree_rows();
-    let active_path = state.active_worktree_path();
-    let (lines, selected_line_idx) = if rows.is_empty() {
-        let msg = if state.worktree_list_in_flight {
-            "  Loading worktrees..."
-        } else if !state.worktree_filter_query.is_empty() {
-            "  No matching worktrees"
-        } else {
-            "  No git worktrees found"
-        };
-        (
-            vec![Line::from(Span::styled(
-                msg,
-                Style::default().fg(theme.muted),
-            ))],
-            None,
-        )
-    } else {
-        let sel = state.worktree_selected_idx.min(rows.len() - 1);
-        let built: Vec<Line<'static>> = rows
-            .iter()
-            .enumerate()
-            .map(|(idx, row)| render_worktree_row(row, idx == sel, active_path.as_deref(), theme))
-            .collect();
-        (built, Some(sel))
-    };
-
-    let scroll_offset = compute_tree_scroll_offset(
-        state.worktree_scroll_offset.min(u16::MAX as usize) as u16,
-        selected_line_idx,
-        lines.len(),
-        list_area.height,
-    );
-    let overflow_line = if state.sidebar_layout.overflow {
-        selected_line_idx.and_then(|sel_idx| {
-            if sel_idx < scroll_offset as usize {
-                return None;
-            }
-            let rel_y = (sel_idx - scroll_offset as usize) as u16;
-            if rel_y >= list_area.height {
-                return None;
-            }
-            let line = lines.get(sel_idx)?;
-            (line.width() > list_area.width as usize)
-                .then(|| (list_area.x, list_area.y + rel_y, line.clone()))
-        })
-    } else {
-        None
-    };
-
-    f.render_widget(
-        Paragraph::new(lines).scroll((scroll_offset, 0)),
-        list_area,
-    );
-    TreeRenderResult {
-        tree_scroll: state.tree.scroll_offset,
-        worktree_scroll: scroll_offset as usize,
-        cursor_pos,
-        overflow_line,
-        tree_inner: (list_area.width > 0 && list_area.height > 0).then_some(list_area),
-    }
-}
 
 pub fn render_tree_view(f: &mut Frame, area: Rect, state: &AppState) {
     let _ = render_tree_view_inner(f, area, state);
@@ -737,11 +338,12 @@ fn push_thread_row(
     hidden_descendants: usize,
     is_selected: bool,
     home_dir: Option<&str>,
+    theme: &ThemePalette,
     state: &AppState,
 ) {
     if is_selected {
         *selected_line_idx = Some(lines.len());
-        if state.sidebar_layout.overflow {
+        if state.ui_prefs.sidebar_layout.overflow {
             *selected_full_line = Some(render_thread_row(
                 id,
                 title,
@@ -753,6 +355,7 @@ fn push_thread_row(
                 true,
                 false,
                 home_dir,
+                theme,
                 state,
             ));
         }
@@ -768,6 +371,7 @@ fn push_thread_row(
         is_selected,
         true,
         home_dir,
+        theme,
         state,
     ));
 }
@@ -777,49 +381,51 @@ pub(super) fn render_tree_view_inner(
     area: Rect,
     state: &AppState,
 ) -> TreeRenderResult {
-    let home_os = std::env::var_os("HOME");
-    let home_dir = home_os.as_deref().and_then(|s| s.to_str());
-    render_tree_view_inner_with_home(f, area, state, home_dir)
+    render_tree_view_inner_with_theme(
+        f,
+        area,
+        state,
+        &state.ui_prefs.theme_palette,
+        state.cached_home_dir(),
+    )
 }
 
-pub(super) fn render_tree_view_inner_with_home(
+pub(super) fn render_tree_view_inner_with_theme(
     f: &mut Frame,
     area: Rect,
     state: &AppState,
+    theme: &ThemePalette,
     home_dir: Option<&str>,
 ) -> TreeRenderResult {
-    let tree_focused = state.active_focus == PaneFocus::Tree
-        || state.focused_pane == PaneFocus::Tree
-        || state.focus == PaneFocus::Tree;
-    let theme = &state.theme_palette;
+    let tree_focused = state.interaction.focused_pane == PaneFocus::Tree;
 
-    if state.sidebar_view == SidebarView::Worktrees {
-        return render_worktrees_view(f, area, state, tree_focused, home_dir);
+    if state.worktree_panel.sidebar_view == SidebarView::Worktrees {
+        return render_worktrees_view(f, area, state, tree_focused, home_dir, theme);
     }
 
     let mut lines = Vec::new();
-    let selected = state.tree.selected_index();
+    let selected = state.thread_store.tree.selected_index();
     let mut selected_line_idx: Option<usize> = None;
     let mut selected_full_line: Option<Line<'static>> = None;
     let thread_by_id: HashMap<&str, &ThreadItem> = state
-        .threads
+        .thread_store.threads
         .iter()
         .map(|t| (t.id.as_str(), t))
         .collect();
 
-    if !state.tree.nodes.is_empty() {
+    if !state.thread_store.tree.nodes.is_empty() {
         let fallback_layout: Option<HashMap<&str, (usize, String, usize)>> =
-            if state.tree.prefixes.is_empty() && !state.threads.is_empty() {
+            if state.thread_store.tree.prefixes.is_empty() && !state.thread_store.threads.is_empty() {
                 Some(
                     compute_ordered_thread_entries_with_folds(
-                        &state.threads,
-                        &state.thread_meta,
-                        &state.collapsed_threads,
+                        &state.thread_store.threads,
+                        &state.thread_store.thread_meta,
+                        &state.thread_store.collapsed_threads,
                     )
                     .into_iter()
                     .map(|e| {
                         (
-                            state.threads[e.index].id.as_str(),
+                            state.thread_store.threads[e.index].id.as_str(),
                             (e.depth, e.prefix, e.hidden_descendants),
                         )
                     })
@@ -830,22 +436,22 @@ pub(super) fn render_tree_view_inner_with_home(
             };
 
         let mut root_count = 0usize;
-        for (node_idx, node) in state.tree.nodes.iter().enumerate() {
+        for (node_idx, node) in state.thread_store.tree.nodes.iter().enumerate() {
             if let TreeNode::Thread(t) = node {
                 let is_selected = selected == Some(node_idx);
                 let (depth, prefix, hidden_descendants) = if let Some(ref map) = fallback_layout {
                     map.get(t.id.as_str())
                         .map(|(d, p, h)| (*d, p.as_str(), *h))
                         .unwrap_or((
-                            state.tree.depth_for(&t.id),
-                            state.tree.prefix_for(&t.id),
-                            state.tree_hidden_counts.get(&t.id).copied().unwrap_or(0),
+                            state.thread_store.tree.depth_for(&t.id),
+                            state.thread_store.tree.prefix_for(&t.id),
+                            state.thread_store.tree_hidden_counts.get(&t.id).copied().unwrap_or(0),
                         ))
                 } else {
                     (
-                        state.tree.depth_for(&t.id),
-                        state.tree.prefix_for(&t.id),
-                        state.tree_hidden_counts.get(&t.id).copied().unwrap_or(0),
+                        state.thread_store.tree.depth_for(&t.id),
+                        state.thread_store.tree.prefix_for(&t.id),
+                        state.thread_store.tree_hidden_counts.get(&t.id).copied().unwrap_or(0),
                     )
                 };
                 let root_number = if depth == 0 {
@@ -868,19 +474,20 @@ pub(super) fn render_tree_view_inner_with_home(
                     hidden_descendants,
                     is_selected,
                     home_dir,
+                    theme,
                     state,
                 );
             }
         }
-    } else if !state.threads.is_empty() {
+    } else if !state.thread_store.threads.is_empty() {
         let ordered = compute_ordered_thread_entries_with_folds(
-            &state.threads,
-            &state.thread_meta,
-            &state.collapsed_threads,
+            &state.thread_store.threads,
+            &state.thread_store.thread_meta,
+            &state.thread_store.collapsed_threads,
         );
         let mut root_count = 0usize;
         for (row_idx, entry) in ordered.into_iter().enumerate() {
-            let thread = &state.threads[entry.index];
+            let thread = &state.thread_store.threads[entry.index];
             let is_selected = selected == Some(row_idx);
             let root_number = if entry.depth == 0 {
                 root_count += 1;
@@ -901,19 +508,20 @@ pub(super) fn render_tree_view_inner_with_home(
                 entry.hidden_descendants,
                 is_selected,
                 home_dir,
+                theme,
                 state,
             );
         }
     }
 
-    let block = rounded_block(theme, tree_focused).title(render_sidebar_title(state));
+    let block = rounded_block(theme, tree_focused).title(render_sidebar_title(state, theme));
     let inner = block.inner(area);
     f.render_widget(block, area);
 
     if inner.width == 0 || inner.height == 0 {
         return TreeRenderResult {
-            tree_scroll: state.tree.scroll_offset,
-            worktree_scroll: state.worktree_scroll_offset,
+            tree_scroll: state.thread_store.tree.scroll_offset,
+            worktree_scroll: state.worktree_panel.worktree_scroll_offset,
             cursor_pos: None,
             overflow_line: None,
             tree_inner: None,
@@ -921,7 +529,7 @@ pub(super) fn render_tree_view_inner_with_home(
     }
 
     let (bottom_h, cursor_pos) =
-        render_sidebar_bottom_panel(f, inner, state, tree_focused, home_dir);
+        render_sidebar_bottom_panel(f, inner, state, tree_focused, home_dir, theme);
     let list_area = Rect::new(
         inner.x,
         inner.y,
@@ -929,12 +537,12 @@ pub(super) fn render_tree_view_inner_with_home(
         inner.height.saturating_sub(bottom_h),
     );
     let scroll_offset = compute_tree_scroll_offset(
-        state.tree.scroll_offset,
+        state.thread_store.tree.scroll_offset,
         selected_line_idx,
         lines.len(),
         list_area.height,
     );
-    let overflow_line = if state.sidebar_layout.overflow {
+    let overflow_line = if state.ui_prefs.sidebar_layout.overflow {
         selected_line_idx.and_then(|sel_idx| {
             if sel_idx < scroll_offset as usize {
                 return None;
@@ -956,7 +564,7 @@ pub(super) fn render_tree_view_inner_with_home(
     }
     TreeRenderResult {
         tree_scroll: scroll_offset,
-        worktree_scroll: state.worktree_scroll_offset,
+        worktree_scroll: state.worktree_panel.worktree_scroll_offset,
         cursor_pos,
         overflow_line,
         tree_inner: (list_area.width > 0 && list_area.height > 0).then_some(list_area),

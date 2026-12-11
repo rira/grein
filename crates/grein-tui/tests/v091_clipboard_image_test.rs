@@ -497,18 +497,18 @@ fn paste_from_clipboard_prefers_image_over_text_and_surfaces_empty_or_error_noti
     app.set_focus(FocusedPane::Composer);
 
     assert!(app.handle_key_event(ctrl('v')));
-    assert_eq!(app.pending_attachments, vec![png_att.clone()]);
+    assert_eq!(app.composer.pending_attachments, vec![png_att.clone()]);
     assert!(app.composer_input().is_empty(), "text must not be pasted when image attached");
     assert!(!both_clip.read_clipboard_called.load(Ordering::SeqCst));
 
     assert!(app.handle_key_event(alt('v')));
-    assert_eq!(app.pending_attachments, vec![png_att.clone(), png_att]);
+    assert_eq!(app.composer.pending_attachments, vec![png_att.clone(), png_att]);
     assert!(app.composer_input().is_empty(), "Alt+V must not insert literal 'v'");
 
     let empty_clip = Arc::new(BothTextAndImageClipboard::new(Ok(String::new()), Ok(None)));
     app.services = TuiServices::default().with_clipboard(empty_clip);
     assert!(app.handle_key_event(ctrl('v')));
-    assert_eq!(app.status_notice.as_deref(), Some("Clipboard is empty"));
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Clipboard is empty"));
 
     let err_clip = Arc::new(BothTextAndImageClipboard::new(
         Err("xclip failed".to_string()),
@@ -517,7 +517,7 @@ fn paste_from_clipboard_prefers_image_over_text_and_surfaces_empty_or_error_noti
     app.services = TuiServices::default().with_clipboard(err_clip);
     assert!(app.handle_key_event(ctrl('v')));
     assert!(app
-        .status_notice
+        .interaction.status_notice
         .as_deref()
         .is_some_and(|n| n.contains("Paste failed:") && n.contains("Connection refused")));
 }
@@ -554,61 +554,61 @@ fn handle_paste_event_attaches_local_image_paths_and_leaves_text_and_non_images_
 
     let single_quoted = format!("'{}'", png_path.display());
     assert!(app.handle_paste_event(&single_quoted));
-    assert_eq!(app.pending_attachments.len(), 1);
-    assert_eq!(app.pending_attachments[0].mime_type, "image/png");
+    assert_eq!(app.composer.pending_attachments.len(), 1);
+    assert_eq!(app.composer.pending_attachments[0].mime_type, "image/png");
     assert!(app.composer_input().is_empty());
 
     let double_quoted = format!("\"{}\"", jpg_path.display());
     assert!(app.handle_paste_event(&double_quoted));
-    assert_eq!(app.pending_attachments.len(), 2);
-    assert_eq!(app.pending_attachments[1].mime_type, "image/jpeg");
+    assert_eq!(app.composer.pending_attachments.len(), 2);
+    assert_eq!(app.composer.pending_attachments[1].mime_type, "image/jpeg");
 
     let escaped = webp_path.display().to_string().replace(' ', "\\ ");
     assert!(app.handle_paste_event(&escaped));
-    assert_eq!(app.pending_attachments.len(), 3);
-    assert_eq!(app.pending_attachments[2].mime_type, "image/webp");
+    assert_eq!(app.composer.pending_attachments.len(), 3);
+    assert_eq!(app.composer.pending_attachments[2].mime_type, "image/webp");
 
     let file_uri = format!(
         "file://{}",
         bmp_path.display().to_string().replace(' ', "%20")
     );
     assert!(app.handle_paste_event(&file_uri));
-    assert_eq!(app.pending_attachments.len(), 4);
-    assert_eq!(app.pending_attachments[3].mime_type, "image/bmp");
+    assert_eq!(app.composer.pending_attachments.len(), 4);
+    assert_eq!(app.composer.pending_attachments[3].mime_type, "image/bmp");
 
     let localhost_uri = format!(
         "file://localhost{}",
         tiff_path.display().to_string().replace(' ', "%20")
     );
     assert!(app.handle_paste_event(&localhost_uri));
-    assert_eq!(app.pending_attachments.len(), 5);
-    assert_eq!(app.pending_attachments[4].mime_type, "image/tiff");
+    assert_eq!(app.composer.pending_attachments.len(), 5);
+    assert_eq!(app.composer.pending_attachments[4].mime_type, "image/tiff");
 
     {
         let _home_guard = HomeEnvGuard::set(&tmp.path);
         assert!(app.handle_paste_event("~/home_shot.png"));
     }
-    assert_eq!(app.pending_attachments.len(), 6);
-    assert_eq!(app.pending_attachments[5].mime_type, "image/png");
+    assert_eq!(app.composer.pending_attachments.len(), 6);
+    assert_eq!(app.composer.pending_attachments[5].mime_type, "image/png");
     assert!(app.composer_input().is_empty());
 
     let txt_str = txt_path.display().to_string();
     assert!(app.handle_paste_event(&txt_str));
-    assert_eq!(app.pending_attachments.len(), 6);
+    assert_eq!(app.composer.pending_attachments.len(), 6);
     assert_eq!(app.composer_input(), txt_str);
 
     let mut app_text = App::new();
     app_text.set_focus(FocusedPane::Composer);
     let fake_str = fake_png_path.display().to_string();
     assert!(app_text.handle_paste_event(&fake_str));
-    assert!(app_text.pending_attachments.is_empty());
+    assert!(app_text.composer.pending_attachments.is_empty());
     assert_eq!(app_text.composer_input(), fake_str);
 
     let mut app_multi = App::new();
     app_multi.set_focus(FocusedPane::Composer);
     let multi = format!("{}\n{}", png_path.display(), jpg_path.display());
     assert!(app_multi.handle_paste_event(&multi));
-    assert!(app_multi.pending_attachments.is_empty());
+    assert!(app_multi.composer.pending_attachments.is_empty());
     assert_eq!(app_multi.composer_input(), multi);
 }
 
@@ -747,14 +747,14 @@ fn async_clipboard_flag_queues_actions_without_blocking_while_default_stays_sync
     let blocked = Arc::new(BlockingCopyClipboard::new(rx));
     let mut async_app =
         App::with_services(TuiServices::default().with_clipboard(Arc::clone(&blocked) as Arc<dyn ClipboardPort>));
-    async_app.async_clipboard = true;
-    async_app.active_transcript_md = "## Assistant\nhello async".to_string();
+    async_app.ui_prefs.async_clipboard = true;
+    async_app.thread_store.active_transcript_md = "## Assistant\nhello async".to_string();
 
     let start = Instant::now();
     async_app.submit_composer_prompt("/:copy");
     assert!(start.elapsed() < Duration::from_millis(100));
     assert!(!blocked.copy_called.load(Ordering::SeqCst));
-    assert_eq!(async_app.last_copied_text.as_deref(), Some("hello async"));
+    assert_eq!(async_app.interaction.last_copied_text.as_deref(), Some("hello async"));
     assert!(async_app
         .pending_actions
         .iter()
@@ -783,12 +783,12 @@ fn async_clipboard_flag_queues_actions_without_blocking_while_default_stays_sync
     let sync_clip = Arc::new(BlockingCopyClipboard::new(sync_rx));
     let mut sync_app =
         App::with_services(TuiServices::default().with_clipboard(Arc::clone(&sync_clip) as Arc<dyn ClipboardPort>));
-    assert!(!sync_app.async_clipboard);
-    sync_app.active_transcript_md = "## Assistant\nhello sync".to_string();
+    assert!(!sync_app.ui_prefs.async_clipboard);
+    sync_app.thread_store.active_transcript_md = "## Assistant\nhello sync".to_string();
     sync_app.submit_composer_prompt("/:copy");
     assert!(sync_clip.copy_called.load(Ordering::SeqCst));
     assert_eq!(
-        sync_app.status_notice.as_deref(),
+        sync_app.interaction.status_notice.as_deref(),
         Some("Copied last reply (10 chars) via blocking-mock")
     );
     assert!(!sync_app
