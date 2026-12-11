@@ -41,39 +41,55 @@ pub fn detect_terminal_truecolor() -> bool {
     })
 }
 
-fn sq_dist(r1: u8, g1: u8, b1: u8, r2: u8, g2: u8, b2: u8) -> u32 {
-    let dr = i32::from(r1) - i32::from(r2);
-    let dg = i32::from(g1) - i32::from(g2);
-    let db = i32::from(b1) - i32::from(b2);
-    (dr * dr + dg * dg + db * db) as u32
+fn perceptual_color_dist(r1: u8, g1: u8, b1: u8, r2: u8, g2: u8, b2: u8) -> u64 {
+    let r_mean = (i64::from(r1) + i64::from(r2)) / 2;
+    let dr = i64::from(r1) - i64::from(r2);
+    let dg = i64::from(g1) - i64::from(g2);
+    let db = i64::from(b1) - i64::from(b2);
+    let wr = 512 + r_mean;
+    let wg = 1024;
+    let wb = 767 - r_mean;
+    (wr * dr * dr + wg * dg * dg + wb * db * db) as u64
 }
 
-pub fn rgb_to_xterm256(r: u8, g: u8, b: u8) -> u8 {
+pub fn rgb_to_xterm256_excluding(r: u8, g: u8, b: u8, excluded: &[u8]) -> u8 {
     let mut best_idx = 16u8;
-    let mut best_dist = u32::MAX;
+    let mut best_dist = u64::MAX;
 
     for (ri, &cr) in CUBE_LEVELS.iter().enumerate() {
         for (gi, &cg) in CUBE_LEVELS.iter().enumerate() {
             for (bi, &cb) in CUBE_LEVELS.iter().enumerate() {
-                let dist = sq_dist(r, g, b, cr, cg, cb);
+                let idx = 16 + (ri as u8) * 36 + (gi as u8) * 6 + (bi as u8);
+                if excluded.contains(&idx) {
+                    continue;
+                }
+                let dist = perceptual_color_dist(r, g, b, cr, cg, cb);
                 if dist < best_dist {
                     best_dist = dist;
-                    best_idx = 16 + (ri as u8) * 36 + (gi as u8) * 6 + (bi as u8);
+                    best_idx = idx;
                 }
             }
         }
     }
 
     for i in 0u8..24 {
+        let idx = 232 + i;
+        if excluded.contains(&idx) {
+            continue;
+        }
         let v = 8 + 10 * i;
-        let dist = sq_dist(r, g, b, v, v, v);
+        let dist = perceptual_color_dist(r, g, b, v, v, v);
         if dist < best_dist {
             best_dist = dist;
-            best_idx = 232 + i;
+            best_idx = idx;
         }
     }
 
     best_idx
+}
+
+pub fn rgb_to_xterm256(r: u8, g: u8, b: u8) -> u8 {
+    rgb_to_xterm256_excluding(r, g, b, &[])
 }
 
 #[cfg(test)]

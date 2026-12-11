@@ -18,10 +18,58 @@ pub type CachedTranscriptPair = (Arc<Vec<Line<'static>>>, Arc<Vec<LineMeta>>);
 
 pub const DEFAULT_TOAST_TTL: Duration = Duration::from_secs(2);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StatusNoticeKind {
+    #[default]
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+impl StatusNoticeKind {
+    pub fn from_legacy_message(msg: &str) -> Self {
+        if msg.starts_with("✓ ")
+            || msg.starts_with("Copied ")
+            || msg.starts_with("Joined ")
+            || msg.starts_with("Resumed:")
+            || msg.starts_with("Expanded ")
+            || msg.starts_with("Collapsed ")
+            || msg.starts_with("Sidebar ")
+            || msg.starts_with("Switched ")
+            || msg.starts_with("Worktree ready:")
+            || msg.starts_with("Deleted worktree:")
+            || msg.starts_with("Set ")
+            || msg.starts_with("Reconnected ")
+            || msg == "Mouse capture ON"
+        {
+            Self::Success
+        } else if msg.starts_with("Error:")
+            || msg.starts_with("✖ ")
+            || msg.contains("failed")
+            || msg.starts_with("Unknown ")
+            || msg.starts_with("Cannot ")
+            || msg.starts_with("Invalid ")
+        {
+            Self::Error
+        } else {
+            Self::Warning
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusNotice {
+    pub kind: StatusNoticeKind,
+    pub text: String,
+    pub expires_at: Option<Instant>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToastState {
     pub expires_at: Option<Instant>,
     pub toast_text: Option<String>,
+    pub notice: Option<StatusNotice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -426,27 +474,63 @@ pub(crate) fn ring_terminal_bell_if_tty() {
 }
 
 impl App {
-    pub fn set_toast_notice(&mut self, message: impl Into<String>, ttl: Duration) {
+    pub fn set_typed_notice(
+        &mut self,
+        kind: StatusNoticeKind,
+        message: impl Into<String>,
+        ttl: Option<Duration>,
+    ) {
         let msg = message.into();
-        self.toast.expires_at = Some(Instant::now() + ttl);
-        self.toast.toast_text = Some(msg.clone());
+        let expires_at = ttl.map(|d| Instant::now() + d);
+        self.toast.expires_at = expires_at;
+        self.toast.toast_text = ttl.map(|_| msg.clone());
+        self.toast.notice = Some(StatusNotice {
+            kind,
+            text: msg.clone(),
+            expires_at,
+        });
         self.interaction.status_notice = Some(msg);
     }
 
+    pub fn set_error_notice(&mut self, message: impl Into<String>) {
+        self.set_typed_notice(StatusNoticeKind::Error, message, None);
+    }
+
+    pub fn set_toast_notice(&mut self, message: impl Into<String>, ttl: Duration) {
+        let msg = message.into();
+        let kind = StatusNoticeKind::from_legacy_message(&msg);
+        self.set_typed_notice(kind, msg, Some(ttl));
+    }
+
     pub fn set_positive_toast(&mut self, message: impl Into<String>) {
-        self.set_toast_notice(message, DEFAULT_TOAST_TTL);
+        self.set_typed_notice(StatusNoticeKind::Success, message, Some(DEFAULT_TOAST_TTL));
     }
 
     pub fn set_persistent_notice(&mut self, message: impl Into<String>) {
-        self.toast.expires_at = None;
-        self.toast.toast_text = None;
-        self.interaction.status_notice = Some(message.into());
+        let msg = message.into();
+        let kind = StatusNoticeKind::from_legacy_message(&msg);
+        self.set_typed_notice(kind, msg, None);
     }
 
     pub fn clear_status_notice(&mut self) {
         self.toast.expires_at = None;
         self.toast.toast_text = None;
+        self.toast.notice = None;
         self.interaction.status_notice = None;
+    }
+
+    pub fn status_notice(&self) -> Option<StatusNotice> {
+        let text = self.interaction.status_notice.as_ref()?;
+        if let Some(ref typed) = self.toast.notice {
+            if &typed.text == text {
+                return Some(typed.clone());
+            }
+        }
+        Some(StatusNotice {
+            kind: StatusNoticeKind::from_legacy_message(text),
+            text: text.clone(),
+            expires_at: self.toast.expires_at,
+        })
     }
 
     pub fn expire_toast_if_needed(&mut self, now: Instant) -> bool {
@@ -458,7 +542,10 @@ impl App {
         }
         self.toast.expires_at = None;
         let expected = self.toast.toast_text.take();
-        if self.interaction.status_notice.as_ref() == expected.as_ref() && self.interaction.status_notice.is_some() {
+        if self.interaction.status_notice.as_ref() == expected.as_ref()
+            && self.interaction.status_notice.is_some()
+        {
+            self.toast.notice = None;
             self.interaction.status_notice = None;
             true
         } else {

@@ -129,14 +129,13 @@ impl App {
             "" => TuiExitReason::Reload,
             "--server" => TuiExitReason::ReloadServer,
             _ => {
-                self.interaction.status_notice = Some("Usage: /:reload [--server]".to_string());
+                self.set_error_notice("Usage: /:reload [--server]");
                 return;
             }
         };
         if !self.attached_to_daemon {
-            self.interaction.status_notice = Some(
-                "Reload requires the background server (sandbox agents/shells would terminate)"
-                    .to_string(),
+            self.set_error_notice(
+                "Reload requires the background server (sandbox agents/shells would terminate)",
             );
             return;
         }
@@ -152,7 +151,7 @@ impl App {
                 profile_id: Some(profile),
             }) => match self.validate_profile_arg(&profile) {
                 Ok(valid_profile) => {
-                    self.interaction.status_notice = None;
+                    self.clear_status_notice();
                     self.pending_actions
                         .push_back(AppAction::CreateRootWithProfile {
                             title,
@@ -161,7 +160,7 @@ impl App {
                         });
                 }
                 Err(msg) => {
-                    self.interaction.status_notice = Some(msg);
+                    self.set_error_notice(msg);
                 }
             },
             Ok(ParsedNewRootArgs {
@@ -169,12 +168,12 @@ impl App {
                 cwd,
                 profile_id: None,
             }) => {
-                self.interaction.status_notice = None;
+                self.clear_status_notice();
                 self.pending_actions
                     .push_back(AppAction::CreateRoot { title, cwd });
             }
             Err(usage) => {
-                self.interaction.status_notice = Some(usage.to_string());
+                self.set_error_notice(usage);
             }
         }
     }
@@ -185,11 +184,11 @@ impl App {
             self.thread_store.active_thread_id.clone()
         };
         if self.is_group_thread(&target_id) {
-            self.interaction.status_notice = Some("Group folders do not have a session to clear".to_string());
+            self.set_error_notice("Group folders do not have a session to clear");
             return;
         }
         if self.is_terminal_thread(&target_id) {
-            self.interaction.status_notice = Some("Shell terminals do not support /clear".to_string());
+            self.set_error_notice("Shell terminals do not support /clear");
             return;
         }
 
@@ -229,7 +228,7 @@ impl App {
             crate::runner::rebuild_tree_nodes(self);
         }
 
-        self.interaction.status_notice = Some("Cleared session & transcript".to_string());
+        self.set_positive_toast("Cleared session & transcript");
         self.bump_paste_context_generation();
         self.pending_actions
             .push_back(AppAction::ResetThreadSession {
@@ -244,8 +243,7 @@ impl App {
             self.thread_store.active_thread_id.clone()
         };
         if self.is_group_thread(&target_id) {
-            self.interaction.status_notice =
-                Some("Group folders do not have a working directory".to_string());
+            self.set_error_notice("Group folders do not have a working directory");
             return;
         }
         let Some(raw_path) = parse_term_cwd(rest) else {
@@ -256,15 +254,27 @@ impl App {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                self.interaction.status_notice = Some(format!("Current directory: {cur} (usage: /:cd <path>)"));
+                self.set_typed_notice(
+                    super::super::render_cache::StatusNoticeKind::Info,
+                    format!("Current directory: {cur} (usage: /:cd <path>)"),
+                    None,
+                );
             } else {
-                self.interaction.status_notice = Some("Usage: /:cd <path> (e.g. /:cd ~/projects)".to_string());
+                self.set_typed_notice(
+                    super::super::render_cache::StatusNoticeKind::Info,
+                    "Usage: /:cd <path> (e.g. /:cd ~/projects)",
+                    None,
+                );
             }
             return;
         };
 
         let path = expand_tilde_path(&raw_path);
-        self.interaction.status_notice = Some(format!("Changing directory to {path}..."));
+        self.set_typed_notice(
+            super::super::render_cache::StatusNoticeKind::Info,
+            format!("Changing directory to {path}..."),
+            None,
+        );
         self.pending_actions.push_back(AppAction::SetThreadCwd {
             thread_id: target_id,
             path,

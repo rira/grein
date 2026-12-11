@@ -251,7 +251,7 @@ fn hoisted_fence_lang_renders_rust_and_ansi_fences_identically() {
 }
 
 #[test]
-fn dynamic_sidebar_width_matches_borrowed_worktree_calculation() {
+fn dynamic_sidebar_width_uses_active_view_content_only() {
     let mut app = App::new();
     app.ui_prefs.sidebar_layout.mode = SidebarMode::Dynamic;
     app.thread_store.threads.push(ThreadItem {
@@ -278,8 +278,8 @@ fn dynamic_sidebar_width_matches_borrowed_worktree_calculation() {
     let w_grein = compute_sidebar_width(&app, 120);
     app.worktree_panel.sidebar_view = SidebarView::Worktrees;
     let w_wt = compute_sidebar_width(&app, 120);
-    assert_eq!(w_grein, w_wt);
     assert!(w_grein >= 24);
+    assert!(w_wt > w_grein);
 }
 
 #[test]

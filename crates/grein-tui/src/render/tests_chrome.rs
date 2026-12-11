@@ -116,14 +116,14 @@ fn test_active_selection_status_hint_presets_clearing_and_error_precedence() {
     app.interaction.pane_selection = make_sel();
     let std_line = render_bar(&app);
     assert!(
-        std_line.contains("Selection active · Ctrl+Shift+C / Ctrl+C copy · Esc clear"),
+        std_line.contains("Selection active · Ctrl+Shift+C / Right-click copy · Esc clear"),
         "{std_line}"
     );
 
     app.ui_prefs.keymap.preset = KeymapPreset::MacOs;
     let mac_line = render_bar(&app);
     assert!(
-        mac_line.contains("Selection active · Ctrl+C copy · Esc clear"),
+        mac_line.contains("Selection active · Cmd+C / Right-click copy · Esc clear"),
         "{mac_line}"
     );
     assert!(!mac_line.contains("Ctrl+Shift+C"), "{mac_line}");

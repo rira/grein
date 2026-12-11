@@ -712,15 +712,16 @@ async fn test_e2e_preferences_load_palette_diff_preview_and_prune() {
 }
 
 #[test]
-fn test_sidebar_width_stays_identical_across_grein_and_worktrees_tabs() {
+fn test_sidebar_width_tracks_only_active_grein_or_worktrees_view() {
     let mut app = App::new();
     seed_agent_and_terminal(&mut app);
 
     app.worktree_panel.sidebar_view = SidebarView::Grein;
-    let width_grein_empty = compute_sidebar_width(&app, 120);
+    let width_grein_empty = compute_sidebar_width(&app, 200);
     app.worktree_panel.sidebar_view = SidebarView::Worktrees;
-    let width_wt_empty = compute_sidebar_width(&app, 120);
-    assert_eq!(width_grein_empty, width_wt_empty);
+    let width_wt_empty = compute_sidebar_width(&app, 200);
+    assert!(width_grein_empty >= 24);
+    assert!(width_wt_empty >= 24);
 
     app.worktree_panel.worktrees = vec![WorktreeEntry {
         repo_root: "/repos/example".to_string(),
@@ -738,8 +739,10 @@ fn test_sidebar_width_stays_identical_across_grein_and_worktrees_tabs() {
     }];
 
     app.worktree_panel.sidebar_view = SidebarView::Grein;
-    let width_grein_populated = compute_sidebar_width(&app, 120);
+    let width_grein_populated = compute_sidebar_width(&app, 200);
     app.worktree_panel.sidebar_view = SidebarView::Worktrees;
-    let width_wt_populated = compute_sidebar_width(&app, 120);
-    assert_eq!(width_grein_populated, width_wt_populated);
+    let width_wt_populated = compute_sidebar_width(&app, 200);
+    assert_eq!(width_grein_populated, width_grein_empty);
+    assert!(width_wt_populated > width_wt_empty);
+    assert_ne!(width_grein_empty, width_wt_empty);
 }
