@@ -16,16 +16,18 @@ use super::thread_service::ThreadService;
 use super::SessionListenerCmd;
 
 fn expand_tilde_against_home(raw: &str) -> Result<PathBuf, EngineError> {
-    if raw == "~" || raw.starts_with("~/") {
+    if raw == "~" {
         let home = std::env::var_os("HOME")
             .filter(|h| !h.is_empty())
             .map(PathBuf::from)
             .ok_or_else(|| EngineError::InvalidParams("HOME is not set".to_string()))?;
-        if raw == "~" {
-            Ok(home)
-        } else {
-            Ok(home.join(raw.trim_start_matches("~/")))
-        }
+        Ok(home)
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        let home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from)
+            .ok_or_else(|| EngineError::InvalidParams("HOME is not set".to_string()))?;
+        Ok(home.join(rest))
     } else {
         Ok(PathBuf::from(raw))
     }
@@ -116,6 +118,7 @@ impl ThreadService {
         {
             let mut state = self.runtime.lock()?;
             state.last_node = Some(reset_leaf_id);
+            state.pending_thread_config.remove(thread_id);
         }
 
         self.runtime.emit_tui(EngineStreamEvent::PlanUpdated {
@@ -427,12 +430,19 @@ impl ThreadService {
             .storage
             .update_thread_leaf(&fresh_target.id, &landmark_node.id)
             .map_err(storage_err)?;
-        {
+        let active_cmd_tx = {
             let mut state = self.runtime.lock()?;
             state.last_node = Some(landmark_node.id);
-            if let Some(entry) = state.active_acp_sessions.get_mut(&target_id_str) {
-                entry.pending_landmarks.push(landmark_node.content.clone());
-            }
+            state
+                .active_acp_sessions
+                .get_mut(&target_id_str)
+                .map(|entry| {
+                    entry.pending_landmarks.push(landmark_node.content.clone());
+                    entry.cmd_tx.clone()
+                })
+        };
+        if let Some(cmd_tx) = active_cmd_tx {
+            let _ = cmd_tx.send(SessionListenerCmd::SyncLeaf(landmark_node.id));
         }
 
         self.runtime
@@ -459,5 +469,49 @@ impl ThreadService {
             .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });
 
         Ok(thread_to_summary(&updated, source_is_first))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_tilde_against_home_only_strips_single_leading_prefix() {
+        let home = std::env::var_os("HOME").filter(|h| !h.is_empty());
+        if let Some(home) = home {
+            let expected = PathBuf::from(home).join("~/sub");
+            assert_eq!(
+                expand_tilde_against_home("~/~/sub").expect("expand"),
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn reset_thread_session_clears_pending_thread_config() {
+        use crate::engine::{InProcessEngine, ThreadUseCasePort};
+
+        let engine = InProcessEngine::in_memory().expect("in_memory");
+        let main = engine.ensure_main_thread().await.expect("main");
+        {
+            let mut state = engine.runtime.lock().unwrap();
+            state
+                .pending_thread_config
+                .entry(main.thread_id.clone())
+                .or_default()
+                .insert("model".to_string(), "claude-sonnet".to_string());
+        }
+
+        engine
+            .reset_thread_session(&main.thread_id)
+            .await
+            .expect("reset_thread_session");
+
+        let state = engine.runtime.lock().unwrap();
+        assert!(
+            !state.pending_thread_config.contains_key(&main.thread_id),
+            "reset_thread_session must clear pending_thread_config"
+        );
     }
 }

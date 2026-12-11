@@ -243,6 +243,7 @@ fn convert_mcp_env(env: Vec<(String, String)>) -> Vec<AcpEnvVar> {
 
 pub struct HostIsolatedConfigProvider {
     container_runtime: Arc<dyn ContainerRuntimePort>,
+    mcp_paths: Mutex<HashMap<String, Vec<PathBuf>>>,
 }
 
 impl Default for HostIsolatedConfigProvider {
@@ -255,11 +256,15 @@ impl HostIsolatedConfigProvider {
     pub fn new() -> Self {
         Self {
             container_runtime: Arc::new(PodmanCliRuntime::new()),
+            mcp_paths: Mutex::new(HashMap::new()),
         }
     }
 
     pub fn with_container_runtime(container_runtime: Arc<dyn ContainerRuntimePort>) -> Self {
-        Self { container_runtime }
+        Self {
+            container_runtime,
+            mcp_paths: Mutex::new(HashMap::new()),
+        }
     }
 }
 
@@ -335,13 +340,33 @@ impl AgentIsolationPort for HostIsolatedConfigProvider {
                 "GREIN_MCP_CONFIG",
                 &mcp_json_path.to_string_lossy(),
             );
+            if let Ok(mut paths) = self.mcp_paths.lock() {
+                let entry = paths.entry(scope_key.to_string()).or_default();
+                if !entry.contains(&mcp_json_path) {
+                    entry.push(mcp_json_path);
+                }
+            }
         }
 
         Ok(PreparedSpawn {
             spawn_config: base_spawn,
             mcp_servers,
             pod_name: None,
+            session_cwd: None,
         })
+    }
+
+    fn teardown_scope(&self, scope_key: &str) -> Result<(), String> {
+        let paths = self
+            .mcp_paths
+            .lock()
+            .map_err(|_| "host mcp paths lock poisoned".to_string())?
+            .remove(scope_key)
+            .unwrap_or_default();
+        for path in paths {
+            remove_mcp_json_and_empty_dir(&path);
+        }
+        Ok(())
     }
 }
 
@@ -357,6 +382,7 @@ struct PodSpawnRollbackGuard<'a> {
     scope_key: String,
     pod_name: String,
     mcp_json_path: Option<PathBuf>,
+    created_by_us: bool,
     armed: bool,
 }
 
@@ -368,7 +394,7 @@ impl<'a> PodSpawnRollbackGuard<'a> {
 
 impl Drop for PodSpawnRollbackGuard<'_> {
     fn drop(&mut self) {
-        if !self.armed {
+        if !self.armed || !self.created_by_us {
             return;
         }
         if let Ok(mut pods) = self.managed_pods.lock() {
@@ -384,6 +410,7 @@ impl Drop for PodSpawnRollbackGuard<'_> {
 pub struct PodmanPodIsolationProvider {
     runtime: Arc<dyn ContainerRuntimePort>,
     managed_pods: Mutex<HashMap<String, ManagedPodScope>>,
+    scope_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl Default for PodmanPodIsolationProvider {
@@ -397,7 +424,20 @@ impl PodmanPodIsolationProvider {
         Self {
             runtime,
             managed_pods: Mutex::new(HashMap::new()),
+            scope_locks: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn scope_lock(&self, scope_key: &str) -> Result<Arc<Mutex<()>>, String> {
+        let mut locks = self
+            .scope_locks
+            .lock()
+            .map_err(|_| "podman scope locks poisoned".to_string())?;
+        Ok(Arc::clone(
+            locks
+                .entry(scope_key.to_string())
+                .or_insert_with(|| Arc::new(Mutex::new(()))),
+        ))
     }
 
     pub fn pod_name_for_scope(&self, scope_key: &str) -> Option<String> {
@@ -432,6 +472,22 @@ impl AgentIsolationPort for PodmanPodIsolationProvider {
             )
         })?;
         let pod_name = sanitize_pod_name(&profile.name, scope_key);
+        let scope_lock = self.scope_lock(scope_key)?;
+        let _scope_guard = scope_lock
+            .lock()
+            .map_err(|_| "podman scope lock poisoned".to_string())?;
+
+        let already_managed = self
+            .managed_pods
+            .lock()
+            .map_err(|_| "managed pods lock poisoned".to_string())?
+            .contains_key(scope_key);
+        let existed_in_runtime = self
+            .runtime
+            .list_managed_pods()
+            .ok()
+            .is_some_and(|pods| pods.iter().any(|p| p.name == pod_name));
+        let created_by_us = !already_managed && !existed_in_runtime;
 
         let mut labels = BTreeMap::new();
         labels.insert("grein.profile".to_string(), profile.name.clone());
@@ -451,17 +507,20 @@ impl AgentIsolationPort for PodmanPodIsolationProvider {
             scope_key: scope_key.to_string(),
             pod_name: pod_name.clone(),
             mcp_json_path: Some(mcp_json_path.clone()),
+            created_by_us,
             armed: true,
         };
 
-        if let Ok(mut pods) = self.managed_pods.lock() {
-            pods.insert(
-                scope_key.to_string(),
-                ManagedPodScope {
-                    pod_name: pod_name.clone(),
-                    mcp_json_path: Some(mcp_json_path.clone()),
-                },
-            );
+        if created_by_us {
+            if let Ok(mut pods) = self.managed_pods.lock() {
+                pods.insert(
+                    scope_key.to_string(),
+                    ManagedPodScope {
+                        pod_name: pod_name.clone(),
+                        mcp_json_path: Some(mcp_json_path.clone()),
+                    },
+                );
+            }
         }
 
         let host_env = process_host_env();
@@ -587,6 +646,7 @@ impl AgentIsolationPort for PodmanPodIsolationProvider {
             spawn_config: base_spawn,
             mcp_servers,
             pod_name: Some(pod_name),
+            session_cwd: Some(PathBuf::from("/workspace")),
         })
     }
 
@@ -629,5 +689,181 @@ mod tests {
         assert!(name.len() <= 63, "len {} > 63: {name}", name.len());
         assert_eq!(name, name.to_ascii_lowercase());
         assert!(name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn podman_rollback_does_not_remove_existing_sibling_pod_on_failure() {
+        use grein_core::profiles::{IsolationConfig, PodmanProfileConfig};
+        use grein_workspace::{ContainerError, ContainerExecSpec, ContainerRuntimeStatus, PodInfo};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct SiblingFailRuntime {
+            sidecar_calls: AtomicUsize,
+            removed: Mutex<Vec<String>>,
+        }
+
+        impl ContainerRuntimePort for SiblingFailRuntime {
+            fn runtime_name(&self) -> &str {
+                "podman-stub"
+            }
+            fn check_availability(&self) -> ContainerRuntimeStatus {
+                unreachable!()
+            }
+            fn ensure_pod(&self, spec: &PodSpec) -> Result<String, ContainerError> {
+                Ok(spec.name.clone())
+            }
+            fn start_sidecar(&self, spec: &ContainerRunSpec) -> Result<String, ContainerError> {
+                let n = self.sidecar_calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    Ok(spec
+                        .container_name
+                        .clone()
+                        .unwrap_or_else(|| "sidecar-0".into()))
+                } else {
+                    Err(ContainerError::CommandFailed {
+                        command: "podman run".into(),
+                        code: 125,
+                        stderr: "second thread sidecar failed".into(),
+                    })
+                }
+            }
+            fn build_stdio_command(
+                &self,
+                spec: &ContainerRunSpec,
+            ) -> Result<(String, Vec<String>), ContainerError> {
+                Ok(("podman".into(), spec.command.clone()))
+            }
+            fn build_exec_command(
+                &self,
+                _spec: &ContainerExecSpec,
+            ) -> Result<(String, Vec<String>), ContainerError> {
+                unreachable!()
+            }
+            fn remove_pod(&self, pod_name: &str, _force: bool) -> Result<(), ContainerError> {
+                self.removed.lock().unwrap().push(pod_name.to_string());
+                Ok(())
+            }
+            fn list_managed_pods(&self) -> Result<Vec<PodInfo>, ContainerError> {
+                Ok(Vec::new())
+            }
+        }
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let rt = Arc::new(SiblingFailRuntime {
+            sidecar_calls: AtomicUsize::new(0),
+            removed: Mutex::new(Vec::new()),
+        });
+        let provider = PodmanPodIsolationProvider::new(Arc::clone(&rt) as Arc<dyn ContainerRuntimePort>);
+
+        let mut prof = ProfileConfig::builtin_default();
+        prof.name = "sibling-pod".to_string();
+        prof.isolation = IsolationConfig {
+            backend: grein_core::profiles::IsolationBackend::Podman,
+            isolate_host_config: true,
+            podman: Some(PodmanProfileConfig {
+                image: "ghcr.io/grein/dev:1".into(),
+                network: "none".into(),
+                workspace_mount: WorkspaceMountMode::ReadOnly,
+                encapsulate_shell: false,
+                auth_mounts: Vec::new(),
+                extra_args: Vec::new(),
+            }),
+        };
+        prof.mcp_servers.push(McpServerConfig {
+            name: "sidecar".into(),
+            transport: McpTransport::Container,
+            command: None,
+            args: Vec::new(),
+            url: Some("http://127.0.0.1:8080".into()),
+            headers: BTreeMap::new(),
+            env: BTreeMap::new(),
+            env_from_host: Vec::new(),
+            image: Some("ghcr.io/grein/sidecar:1".into()),
+            network: Some("none".into()),
+            mounts: Vec::new(),
+            read_only_root: true,
+        });
+
+        let state_dir = temp.path().join("state");
+        let prepared1 = provider
+            .prepare_spawn(
+                &prof,
+                "shared-root",
+                temp.path(),
+                AcpSpawnConfig::new("claude", Vec::<String>::new()),
+                &state_dir,
+            )
+            .expect("first sibling succeeds");
+        assert_eq!(
+            prepared1.session_cwd.as_deref(),
+            Some(Path::new("/workspace"))
+        );
+
+        let err = provider
+            .prepare_spawn(
+                &prof,
+                "shared-root",
+                temp.path(),
+                AcpSpawnConfig::new("claude", Vec::<String>::new()),
+                &state_dir,
+            )
+            .expect_err("second sibling fails");
+        assert!(err.contains("second thread sidecar failed"));
+        assert!(
+            rt.removed.lock().unwrap().is_empty(),
+            "second thread rollback must NOT remove sibling thread's live pod"
+        );
+        assert!(
+            provider.pod_name_for_scope("shared-root").is_some(),
+            "first sibling pod scope must stay tracked"
+        );
+    }
+
+    #[test]
+    fn host_isolated_teardown_scope_removes_mcp_json_secrets() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let provider = HostIsolatedConfigProvider::new();
+        let mut prof = ProfileConfig::builtin_default();
+        prof.name = "secret-host".to_string();
+        prof.isolation.isolate_host_config = true;
+        prof.mcp_servers.push(McpServerConfig {
+            name: "api".into(),
+            transport: McpTransport::Stdio,
+            command: Some("mcp-bin".into()),
+            args: Vec::new(),
+            url: None,
+            headers: BTreeMap::new(),
+            env: BTreeMap::from([("SECRET_KEY".into(), "top-secret".into())]),
+            env_from_host: Vec::new(),
+            image: None,
+            network: None,
+            mounts: Vec::new(),
+            read_only_root: false,
+        });
+
+        let state_dir = temp.path().join("state");
+        provider
+            .prepare_spawn(
+                &prof,
+                "root-host-1",
+                temp.path(),
+                AcpSpawnConfig::new("claude", Vec::<String>::new()),
+                &state_dir,
+            )
+            .expect("prepare_spawn");
+        let mcp_json = state_dir
+            .join("profiles")
+            .join("secret-host")
+            .join("root-host-1")
+            .join("mcp.json");
+        assert!(mcp_json.exists(), "mcp.json must be created");
+
+        provider
+            .teardown_scope("root-host-1")
+            .expect("teardown_scope");
+        assert!(
+            !mcp_json.exists(),
+            "teardown_scope must remove mcp.json secrets"
+        );
     }
 }

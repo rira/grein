@@ -117,7 +117,7 @@ pub(super) async fn run_daemon_session<S>(
 where
     S: std::future::Future<Output = ()>,
 {
-    let prefs = super::build_prefs_repository(config);
+    let prefs = super::build_prefs_repository(config)?;
     run_daemon_session_with_prefs(socket, None, config, registry, prefs, shutdown_signal).await
 }
 

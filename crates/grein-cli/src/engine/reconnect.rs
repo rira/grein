@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use grein_core::port::dto::EngineStreamEvent;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
@@ -167,10 +167,17 @@ pub(super) async fn connect_event_stream_with_timeout(
 
     let mut reader = BufReader::new(read);
     let mut ack = String::new();
-    let n = tokio::time::timeout(attempt_timeout, reader.read_line(&mut ack))
-        .await
-        .map_err(|_| EngineError::Transport("event stream subscribe ack timed out".to_string()))?
-        .map_err(|e| EngineError::Transport(e.to_string()))?;
+    let n = tokio::time::timeout(
+        attempt_timeout,
+        crate::daemon::read_bounded_line(
+            &mut reader,
+            &mut ack,
+            crate::daemon::MAX_NDJSON_FRAME_BYTES,
+        ),
+    )
+    .await
+    .map_err(|_| EngineError::Transport("event stream subscribe ack timed out".to_string()))?
+    .map_err(|e| EngineError::Transport(e.to_string()))?;
     if n == 0 {
         return Ok(None);
     }
@@ -212,7 +219,11 @@ pub(super) fn spawn_event_stream_with_reconnect_backoff(
                 line.clear();
                 let read_res = tokio::select! {
                     _ = tx.closed() => return,
-                    res = reader.read_line(&mut line) => res,
+                    res = crate::daemon::read_bounded_line(
+                        &mut reader,
+                        &mut line,
+                        crate::daemon::MAX_NDJSON_FRAME_BYTES,
+                    ) => res,
                 };
                 match read_res {
                     Ok(0) => break "daemon closed event stream".to_string(),
@@ -222,9 +233,17 @@ pub(super) fn spawn_event_stream_with_reconnect_backoff(
                         if trimmed.is_empty() {
                             continue;
                         }
-                        if let Ok(event) = serde_json::from_str::<EngineStreamEvent>(trimmed) {
-                            if tx.send(event).is_err() {
-                                return;
+                        match serde_json::from_str::<EngineStreamEvent>(trimmed) {
+                            Ok(event) => {
+                                if tx.send(event).is_err() {
+                                    return;
+                                }
+                            }
+                            Err(err) => {
+                                tracing::warn!(
+                                    error = %err,
+                                    "ignoring malformed event from daemon stream"
+                                );
                             }
                         }
                     }

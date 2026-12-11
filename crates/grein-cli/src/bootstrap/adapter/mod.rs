@@ -90,11 +90,14 @@ impl LazyPrefsRepository {
         self.open_cached(&path).map(Some)
     }
 
-    fn store_for_write(&self) -> CoreResult<Option<Arc<UserPrefsStore>>> {
-        let Some(path) = self.resolve_path() else {
-            return Ok(None);
-        };
-        self.open_cached(&path).map(Some)
+    fn store_for_write(&self) -> CoreResult<Arc<UserPrefsStore>> {
+        let path = self.resolve_path().ok_or_else(|| {
+            grein_core::error::CoreError::Storage(
+                "preferences database path is unavailable; set GREIN_CONFIG_DB, XDG_CONFIG_HOME, or HOME"
+                    .to_string(),
+            )
+        })?;
+        self.open_cached(&path)
     }
 }
 
@@ -107,17 +110,11 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set(&self, namespace: &str, key: &str, value: &str) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.set(namespace, key, value)?;
-        }
-        Ok(())
+        self.store_for_write()?.set(namespace, key, value)
     }
 
     fn delete(&self, namespace: &str, key: &str) -> CoreResult<bool> {
-        match self.store_for_write()? {
-            Some(store) => store.delete(namespace, key),
-            None => Ok(false),
-        }
+        self.store_for_write()?.delete(namespace, key)
     }
 
     fn list_namespace(&self, namespace: &str) -> CoreResult<BTreeMap<String, String>> {
@@ -135,24 +132,15 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set_keybinding(&self, action: &str, binding: &str) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.set_keybinding(action, binding)?;
-        }
-        Ok(())
+        self.store_for_write()?.set_keybinding(action, binding)
     }
 
     fn remove_keybinding(&self, action: &str) -> CoreResult<bool> {
-        match self.store_for_write()? {
-            Some(store) => store.remove_keybinding(action),
-            None => Ok(false),
-        }
+        self.store_for_write()?.remove_keybinding(action)
     }
 
     fn clear_keybindings(&self) -> CoreResult<usize> {
-        match self.store_for_write()? {
-            Some(store) => store.clear_keybindings(),
-            None => Ok(0),
-        }
+        self.store_for_write()?.clear_keybindings()
     }
 
     fn theme(&self) -> CoreResult<Option<String>> {
@@ -163,10 +151,7 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set_theme(&self, name: &str) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.set_theme(name)?;
-        }
-        Ok(())
+        self.store_for_write()?.set_theme(name)
     }
 
     fn theme_prefs(&self) -> CoreResult<BTreeMap<String, String>> {
@@ -177,21 +162,23 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set_theme_pref(&self, key: &str, value: &str) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.set_theme_pref(key, value)?;
-        }
-        Ok(())
+        self.store_for_write()?.set_theme_pref(key, value)
     }
 
     fn set_theme_color_override(&self, token: &str, value: Option<&str>) -> CoreResult<()> {
         let (normalized_token, normalized_value) = validate_theme_color_override(token, value)?;
         match normalized_value {
             Some(trimmed) => {
-                if let Some(store) = self.store_for_write()? {
-                    store.set_theme_color_override(normalized_token, Some(trimmed))?;
-                }
+                self.store_for_write()?
+                    .set_theme_color_override(normalized_token, Some(trimmed))?;
             }
             None => {
+                if self.resolve_path().is_none() {
+                    return Err(grein_core::error::CoreError::Storage(
+                        "preferences database path is unavailable; set GREIN_CONFIG_DB, XDG_CONFIG_HOME, or HOME"
+                            .to_string(),
+                    ));
+                }
                 if let Some(store) = self.store_if_exists()? {
                     store.set_theme_color_override(normalized_token, None)?;
                 }
@@ -201,10 +188,7 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn clear_theme_prefs(&self) -> CoreResult<usize> {
-        match self.store_for_write()? {
-            Some(store) => store.clear_theme_prefs(),
-            None => Ok(0),
-        }
+        self.store_for_write()?.clear_theme_prefs()
     }
 
     fn ui_prefs(&self) -> CoreResult<BTreeMap<String, String>> {
@@ -215,17 +199,11 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set_ui_pref(&self, key: &str, value: &str) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.set_ui_pref(key, value)?;
-        }
-        Ok(())
+        self.store_for_write()?.set_ui_pref(key, value)
     }
 
     fn clear_ui_prefs(&self) -> CoreResult<usize> {
-        match self.store_for_write()? {
-            Some(store) => store.clear_ui_prefs(),
-            None => Ok(0),
-        }
+        self.store_for_write()?.clear_ui_prefs()
     }
 
     fn chrome_visibility(&self) -> CoreResult<ChromeVisibilityPrefs> {
@@ -236,17 +214,11 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set_chrome_visibility(&self, prefs: &ChromeVisibilityPrefs) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.set_chrome_visibility(prefs)?;
-        }
-        Ok(())
+        self.store_for_write()?.set_chrome_visibility(prefs)
     }
 
     fn clear_chrome_visibility(&self) -> CoreResult<usize> {
-        match self.store_for_write()? {
-            Some(store) => store.clear_chrome_visibility(),
-            None => Ok(0),
-        }
+        self.store_for_write()?.clear_chrome_visibility()
     }
 
     fn keymap_profile(&self) -> CoreResult<Option<String>> {
@@ -257,10 +229,7 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set_keymap_profile(&self, profile: Option<&str>) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.set_keymap_profile(profile)?;
-        }
-        Ok(())
+        self.store_for_write()?.set_keymap_profile(profile)
     }
 
     fn bang_interactive_shell(&self) -> CoreResult<bool> {
@@ -271,10 +240,7 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set_bang_interactive_shell(&self, interactive: bool) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.set_bang_interactive_shell(interactive)?;
-        }
-        Ok(())
+        self.store_for_write()?.set_bang_interactive_shell(interactive)
     }
 
     fn bang_shell_rc(&self) -> CoreResult<Option<String>> {
@@ -285,10 +251,7 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set_bang_shell_rc(&self, rc_path: Option<&str>) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.set_bang_shell_rc(rc_path)?;
-        }
-        Ok(())
+        self.store_for_write()?.set_bang_shell_rc(rc_path)
     }
 
     fn tool_approval_policy(&self) -> CoreResult<String> {
@@ -300,10 +263,7 @@ impl PreferenceRepository for LazyPrefsRepository {
 
     fn set_tool_approval_policy(&self, policy: &str) -> CoreResult<()> {
         let normalized = validate_tool_approval_policy(policy)?;
-        if let Some(store) = self.store_for_write()? {
-            store.set_tool_approval_policy(normalized)?;
-        }
-        Ok(())
+        self.store_for_write()?.set_tool_approval_policy(normalized)
     }
 
     fn list_profiles(&self) -> CoreResult<Vec<ProfileConfig>> {
@@ -335,17 +295,11 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn upsert_profile(&self, profile: &ProfileConfig) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.upsert_profile(profile)?;
-        }
-        Ok(())
+        self.store_for_write()?.upsert_profile(profile)
     }
 
     fn delete_profile(&self, name: &str) -> CoreResult<bool> {
-        match self.store_for_write()? {
-            Some(store) => store.delete_profile(name),
-            None => Ok(false),
-        }
+        self.store_for_write()?.delete_profile(name)
     }
 
     fn default_profile(&self) -> CoreResult<String> {
@@ -356,10 +310,7 @@ impl PreferenceRepository for LazyPrefsRepository {
     }
 
     fn set_default_profile(&self, name: &str) -> CoreResult<()> {
-        if let Some(store) = self.store_for_write()? {
-            store.set_default_profile(name)?;
-        }
-        Ok(())
+        self.store_for_write()?.set_default_profile(name)
     }
 
     fn export_snapshot(&self, only_sections: Option<&[String]>) -> CoreResult<SettingsSnapshot> {
@@ -386,10 +337,8 @@ impl PreferenceRepository for LazyPrefsRepository {
         only_sections: Option<&[String]>,
         replace_all: bool,
     ) -> CoreResult<ImportReport> {
-        match self.store_for_write()? {
-            Some(store) => store.import_patch(patch, only_sections, replace_all),
-            None => Ok(ImportReport::default()),
-        }
+        self.store_for_write()?
+            .import_patch(patch, only_sections, replace_all)
     }
 
     fn import_str(
@@ -399,10 +348,8 @@ impl PreferenceRepository for LazyPrefsRepository {
         only_sections: Option<&[String]>,
         replace_all: bool,
     ) -> CoreResult<ImportReport> {
-        match self.store_for_write()? {
-            Some(store) => store.import_str(raw, format, only_sections, replace_all),
-            None => Ok(ImportReport::default()),
-        }
+        self.store_for_write()?
+            .import_str(raw, format, only_sections, replace_all)
     }
 
     fn import_theme_str(
@@ -411,10 +358,8 @@ impl PreferenceRepository for LazyPrefsRepository {
         format: Option<SettingsFormat>,
         replace_theme: bool,
     ) -> CoreResult<ImportReport> {
-        match self.store_for_write()? {
-            Some(store) => store.import_theme_str(raw, format, replace_theme),
-            None => Ok(ImportReport::default()),
-        }
+        self.store_for_write()?
+            .import_theme_str(raw, format, replace_theme)
     }
 }
 

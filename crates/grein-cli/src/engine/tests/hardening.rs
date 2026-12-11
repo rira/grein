@@ -260,7 +260,7 @@ async fn test_rpc_unprefixed_aliases_and_optional_null_defaults() {
         .await,
     )
     .unwrap();
-    assert_eq!(perm_res["result"]["request_id"], "req-1");
+    assert_eq!(perm_res["error"]["code"], -32004);
 
     // Unprefixed PTY aliases with null defaults
     let term: Value = serde_json::from_str(
@@ -403,14 +403,11 @@ async fn exercise_engine_client_methods(client: &EngineClient, repo_path: &str) 
         .expect("merge_thread_with_summary");
     assert!(merged2.merged);
 
-    let perm = client
+    let perm_err = client
         .resolve_permission(PermissionDecisionPayload::simple("none", true))
         .await
-        .expect("resolve_permission");
-    assert!(matches!(
-        perm,
-        super::super::EngineEvent::PermissionResolved { .. }
-    ));
+        .expect_err("unknown permission request_id must return NotFound");
+    assert!(matches!(perm_err, EngineError::NotFound(_)));
     client.cancel_turn(&main.thread_id).await.expect("cancel_turn");
 
     let shell = client
@@ -669,7 +666,7 @@ async fn test_unix_socket_client_error_eof_and_malformed_responses() {
     ));
     assert!(matches!(
         client.agent_metadata().await,
-        Err(EngineError::Protocol(msg)) if msg.contains("unknown rpc error")
+        Err(EngineError::Transport(msg)) if msg.contains("unknown rpc error")
     ));
     assert!(matches!(
         client.delete_thread("t-1").await,

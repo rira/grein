@@ -30,9 +30,89 @@ fn resolve_paths(fs: &dyn ConfigFsPort) -> Result<(PathBuf, PathBuf), TerminalSe
 
 struct ZellijBlockHook;
 
+fn strip_kdl_comments_in_line(line: &str, in_block_comment: &mut bool) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        if *in_block_comment {
+            if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                *in_block_comment = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if in_string {
+            let ch = line[i..].chars().next().unwrap();
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            break;
+        }
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            *in_block_comment = true;
+            i += 2;
+            continue;
+        }
+        let ch = line[i..].chars().next().unwrap();
+        if ch == '"' {
+            in_string = true;
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn has_active_kdl_setting(content: &str) -> bool {
+    let mut saw_begin = false;
+    let mut inside = false;
+    let mut has_setting_in_block = false;
+    let mut in_block_comment = false;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed == BEGIN_MARKER {
+            saw_begin = true;
+            inside = true;
+            in_block_comment = false;
+            continue;
+        }
+        if inside && trimmed == END_MARKER {
+            if has_setting_in_block {
+                return true;
+            }
+            inside = false;
+            continue;
+        }
+        if inside {
+            let uncommented = strip_kdl_comments_in_line(line, &mut in_block_comment);
+            let normalized: String = uncommented.split_whitespace().collect::<Vec<_>>().join(" ");
+            if normalized == KDL_SETTING {
+                has_setting_in_block = true;
+            }
+        }
+    }
+    let _ = saw_begin;
+    false
+}
+
 impl MainConfigHook for ZellijBlockHook {
     fn is_configured(&self, content: &str) -> bool {
-        has_marked_block(content, BEGIN_MARKER, END_MARKER) && content.contains(KDL_SETTING)
+        has_marked_block(content, BEGIN_MARKER, END_MARKER) && has_active_kdl_setting(content)
     }
 
     fn plan_change(&self, _existing: Option<&str>) -> Result<MainPlanChange, TerminalSetupError> {
@@ -51,8 +131,8 @@ impl MainConfigHook for ZellijBlockHook {
         })
     }
 
-    fn strip(&self, content: &str) -> String {
-        strip_marked_block(content, BEGIN_MARKER, END_MARKER)
+    fn strip(&self, content: &str) -> Result<String, TerminalSetupError> {
+        Ok(strip_marked_block(content, BEGIN_MARKER, END_MARKER))
     }
 }
 

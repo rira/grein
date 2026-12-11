@@ -77,7 +77,7 @@ pub fn spawn_lock_path_for_socket(socket_path: &Path) -> PathBuf {
     parent.join(format!("{stem}.spawn.lock"))
 }
 
-struct SpawnLockGuard {
+pub(crate) struct SpawnLockGuard {
     file: File,
 }
 
@@ -96,43 +96,25 @@ enum LockOutcome {
 }
 
 fn open_spawn_lock_file(lock_path: &Path) -> io::Result<File> {
-    match fs::symlink_metadata(lock_path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("refusing symlink spawn lock {}", lock_path.display()),
-                ));
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                let expected_uid = crate::daemon::current_euid();
-                if meta.uid() != expected_uid {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        format!(
-                            "spawn lock {} is owned by uid {}, expected {}",
-                            lock_path.display(),
-                            meta.uid(),
-                            expected_uid
-                        ),
-                    ));
-                }
-            }
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => return Err(err),
-    }
-
     let mut opts = OpenOptions::new();
     opts.read(true).write(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
+        opts.custom_flags(libc::O_NOFOLLOW);
     }
-    let file = opts.open(lock_path)?;
+    let file = match opts.open(lock_path) {
+        Ok(f) => f,
+        #[cfg(unix)]
+        Err(err) if err.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("refusing symlink spawn lock {}", lock_path.display()),
+            ));
+        }
+        Err(err) => return Err(err),
+    };
 
     #[cfg(unix)]
     {
@@ -162,6 +144,27 @@ fn open_spawn_lock_file(lock_path: &Path) -> io::Result<File> {
     }
 
     Ok(file)
+}
+
+pub(crate) fn acquire_spawn_lock_for_direct_start(
+    socket_path: &Path,
+) -> io::Result<SpawnLockGuard> {
+    crate::daemon::ensure_secure_socket_parent(socket_path)?;
+    let lock_path = spawn_lock_path_for_socket(socket_path);
+    let file = open_spawn_lock_file(&lock_path)?;
+    let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
+    loop {
+        if try_flock_exclusive(&file)? {
+            return Ok(SpawnLockGuard { file });
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("timed out waiting for spawn lock {}", lock_path.display()),
+            ));
+        }
+        std::thread::sleep(SPAWN_POLL_INTERVAL);
+    }
 }
 
 fn try_flock_exclusive(file: &File) -> io::Result<bool> {
@@ -204,12 +207,24 @@ fn open_log_stdio(log_path: &Path) -> (Stdio, Stdio) {
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
+        opts.custom_flags(libc::O_NOFOLLOW);
     }
     match opts.open(log_path) {
-        Ok(file) => match file.try_clone() {
-            Ok(err_file) => (Stdio::from(file), Stdio::from(err_file)),
-            Err(_) => (Stdio::from(file), Stdio::null()),
-        },
+        Ok(file) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if let Ok(meta) = file.metadata() {
+                    if !meta.is_file() || meta.uid() != crate::daemon::current_euid() {
+                        return (Stdio::null(), Stdio::null());
+                    }
+                }
+            }
+            match file.try_clone() {
+                Ok(err_file) => (Stdio::from(file), Stdio::from(err_file)),
+                Err(_) => (Stdio::from(file), Stdio::null()),
+            }
+        }
         Err(_) => (Stdio::null(), Stdio::null()),
     }
 }
@@ -272,6 +287,22 @@ pub(crate) fn ensure_background_daemon_running_with_exe(
     db_path: &Path,
     log_path: &Path,
 ) -> io::Result<()> {
+    ensure_background_daemon_running_with_timeout(
+        exe,
+        socket_path,
+        db_path,
+        log_path,
+        SPAWN_READY_TIMEOUT,
+    )
+}
+
+pub(crate) fn ensure_background_daemon_running_with_timeout(
+    exe: &Path,
+    socket_path: &Path,
+    db_path: &Path,
+    log_path: &Path,
+    ready_timeout: Duration,
+) -> io::Result<()> {
     if fs::symlink_metadata(socket_path).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -298,7 +329,11 @@ pub(crate) fn ensure_background_daemon_running_with_exe(
     cmd.args(["daemon", "start", "--socket"])
         .arg(socket_path)
         .arg("--db")
-        .arg(db_path);
+        .arg(db_path)
+        .env(
+            crate::daemon::SPAWN_LOCK_PPID_ENV,
+            std::process::id().to_string(),
+        );
     cmd.stdin(Stdio::null())
         .stdout(stdout_stdio)
         .stderr(stderr_stdio);
@@ -313,7 +348,7 @@ pub(crate) fn ensure_background_daemon_running_with_exe(
     }
 
     let mut child = spawn_with_etxtbsy_retry(&mut cmd)?;
-    let deadline = Instant::now() + SPAWN_READY_TIMEOUT;
+    let deadline = Instant::now() + ready_timeout;
     loop {
         if UnixStream::connect(socket_path).is_ok() {
             let _ = std::thread::Builder::new()
@@ -338,6 +373,8 @@ pub(crate) fn ensure_background_daemon_running_with_exe(
             )));
         }
         if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
             let tail = read_log_tail(log_path);
             let detail = if tail.is_empty() {
                 String::new()
@@ -670,5 +707,40 @@ mod tests {
             Some(canon_a.to_string_lossy().as_ref())
         );
         assert!(threads.iter().any(|t| t.id == tid_dot));
+    }
+
+    #[test]
+    fn spawn_timeout_kills_and_reaps_child_process() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let socket_path = temp.path().join("never_binds.sock");
+        let db_path = temp.path().join("session.db");
+        let log_path = temp.path().join("daemon.log");
+        let pid_file = temp.path().join("child.pid");
+
+        let script = temp.path().join("hang_daemon.sh");
+        let body = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$$\" > \"{}\"\nsleep 30\n",
+            pid_file.display()
+        );
+        crate::test_env::write_executable_script(&script, &body);
+
+        let err = ensure_background_daemon_running_with_timeout(
+            &script,
+            &socket_path,
+            &db_path,
+            &log_path,
+            Duration::from_millis(200),
+        )
+        .expect_err("spawn that never binds must time out");
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+
+        if let Ok(raw) = fs::read_to_string(&pid_file) {
+            if let Ok(child_pid) = raw.trim().parse::<u32>() {
+                assert!(
+                    !crate::daemon_ctl::is_pid_alive(child_pid),
+                    "timed-out daemon child pid {child_pid} must be killed and reaped"
+                );
+            }
+        }
     }
 }

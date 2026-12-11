@@ -1,7 +1,7 @@
 mod arc_impls;
 
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
@@ -38,6 +38,7 @@ pub struct PreparedSpawn {
     pub spawn_config: AcpSpawnConfig,
     pub mcp_servers: Vec<AcpMcpServer>,
     pub pod_name: Option<String>,
+    pub session_cwd: Option<PathBuf>,
 }
 
 pub trait AgentIsolationPort: Send + Sync {

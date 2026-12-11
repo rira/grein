@@ -394,6 +394,12 @@ async fn test_engine_client_port_save_theme_color_override_persists_and_resets()
         InitialSessionMode::Agent,
         Arc::new(LazyPrefsRepository::for_path(None)),
     );
-    none_port.save_theme_color_override("accent", Some("#88c0d0")).await.expect("None path set");
-    none_port.save_theme_color_override("accent", None).await.expect("None path reset");
+    none_port
+        .save_theme_color_override("accent", Some("#88c0d0"))
+        .await
+        .expect_err("None path set must error");
+    none_port
+        .save_theme_color_override("accent", None)
+        .await
+        .expect_err("None path reset must error");
 }

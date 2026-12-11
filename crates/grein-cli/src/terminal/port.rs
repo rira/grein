@@ -128,6 +128,32 @@ pub enum TerminalSetupError {
     InvalidConfig { path: PathBuf, message: String },
 }
 
+pub struct TempConfigPath {
+    path: PathBuf,
+    _dir_guard: Option<tempfile::TempDir>,
+}
+
+impl TempConfigPath {
+    pub fn virtual_path(path: PathBuf) -> Self {
+        Self {
+            path,
+            _dir_guard: None,
+        }
+    }
+
+    pub fn from_temp_dir(dir: tempfile::TempDir, filename: &str) -> Self {
+        let path = dir.path().join(filename);
+        Self {
+            path,
+            _dir_guard: Some(dir),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 pub trait ConfigFsPort: Send + Sync {
     fn home_dir(&self) -> Option<PathBuf>;
     fn xdg_config_home(&self) -> Option<PathBuf>;
@@ -141,6 +167,18 @@ pub trait ConfigFsPort: Send + Sync {
     fn remove_file(&self, path: &Path) -> Result<(), TerminalSetupError>;
     fn is_process_running(&self, name: &str) -> bool;
     fn run_command(&self, program: &str, args: &[&str]) -> Result<String, TerminalSetupError>;
+    fn create_temp_path(
+        &self,
+        label: &str,
+        filename: &str,
+    ) -> Result<TempConfigPath, TerminalSetupError> {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let base = self.home_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
+        Ok(TempConfigPath::virtual_path(
+            base.join(format!(".grein-{label}-{id}")).join(filename),
+        ))
+    }
 }
 
 pub trait TerminalSetupProvider: Send + Sync {

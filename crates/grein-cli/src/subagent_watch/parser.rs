@@ -1,12 +1,15 @@
-use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use grein_core::port::dto::SubagentStatus;
 use serde_json::Value;
 
 use super::TrackedEntry;
+
+pub(super) const MAX_TRANSCRIPT_READ_BYTES: usize = 2 * 1024 * 1024;
+const MAX_FULL_TRANSCRIPT_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(super) fn subagent_key(thread_id: &str, subagent_id: &str) -> String {
     format!("{thread_id}::{subagent_id}")
@@ -20,28 +23,67 @@ pub(super) fn child_transcript_path(brain_root: &Path, conversation_id: &str) ->
         .join("transcript.jsonl")
 }
 
-pub(super) fn resolve_truncated_line(transcript_path: &Path, val: &Value) -> Option<Value> {
-    let has_truncated = val
-        .get("truncated_fields")
+pub(super) fn has_truncated_fields(val: &Value) -> bool {
+    val.get("truncated_fields")
         .and_then(Value::as_array)
-        .is_some_and(|arr| !arr.is_empty());
-    if !has_truncated {
-        return None;
+        .is_some_and(|arr| !arr.is_empty())
+}
+
+pub(super) fn index_truncated_steps(
+    transcript_path: &Path,
+    needed_steps: &HashSet<u64>,
+) -> HashMap<u64, Value> {
+    let mut resolved = HashMap::new();
+    if needed_steps.is_empty() {
+        return resolved;
     }
-    let step_idx = val.get("step_index").and_then(Value::as_u64)?;
     let full_path = transcript_path.with_file_name("transcript_full.jsonl");
-    let content = fs::read_to_string(full_path).ok()?;
-    for line in content.lines() {
-        if let Ok(full_val) = serde_json::from_str::<Value>(line) {
-            if full_val.get("step_index").and_then(Value::as_u64) == Some(step_idx) {
-                return Some(full_val);
+    let Ok(file) = File::open(full_path) else {
+        return resolved;
+    };
+    let mut reader = BufReader::new(file.take(MAX_FULL_TRANSCRIPT_BYTES));
+    let mut line_buf = Vec::new();
+    while resolved.len() < needed_steps.len() {
+        line_buf.clear();
+        let Ok(n) = reader.read_until(b'\n', &mut line_buf) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        if let Ok(full_val) = serde_json::from_slice::<Value>(&line_buf) {
+            if let Some(step_idx) = full_val.get("step_index").and_then(Value::as_u64) {
+                if needed_steps.contains(&step_idx) {
+                    resolved.insert(step_idx, full_val);
+                }
             }
         }
     }
-    None
+    resolved
+}
+
+#[cfg(test)]
+pub(super) fn resolve_truncated_line(transcript_path: &Path, val: &Value) -> Option<Value> {
+    if !has_truncated_fields(val) {
+        return None;
+    }
+    let step_idx = val.get("step_index").and_then(Value::as_u64)?;
+    let needed = HashSet::from([step_idx]);
+    index_truncated_steps(transcript_path, &needed).remove(&step_idx)
 }
 
 pub(super) fn read_complete_lines_from(path: &Path, prev_offset: u64) -> (u64, Vec<String>) {
+    read_complete_lines_from_bounded(path, prev_offset, MAX_TRANSCRIPT_READ_BYTES)
+}
+
+pub(super) fn read_complete_lines_from_bounded(
+    path: &Path,
+    prev_offset: u64,
+    max_bytes: usize,
+) -> (u64, Vec<String>) {
+    if max_bytes == 0 {
+        return (prev_offset, Vec::new());
+    }
     let Ok(mut file) = File::open(path) else {
         return (prev_offset, Vec::new());
     };
@@ -56,12 +98,29 @@ pub(super) fn read_complete_lines_from(path: &Path, prev_offset: u64) -> (u64, V
     if file.seek(SeekFrom::Start(start)).is_err() {
         return (start, Vec::new());
     }
-    let mut buf = Vec::with_capacity((len - start) as usize);
-    if file.read_to_end(&mut buf).is_err() {
+    let cap = (len - start).min(max_bytes as u64) as usize;
+    let mut buf = Vec::with_capacity(cap);
+    if (&file).take(max_bytes as u64).read_to_end(&mut buf).is_err() {
         return (start, Vec::new());
     }
     let Some(last_nl) = buf.iter().rposition(|&b| b == b'\n') else {
-        return (start, Vec::new());
+        if buf.len() < max_bytes {
+            return (start, Vec::new());
+        }
+        let mut skipped = buf.len() as u64;
+        let mut discard = [0_u8; 8192];
+        loop {
+            match file.read(&mut discard) {
+                Ok(0) | Err(_) => return (start + skipped, Vec::new()),
+                Ok(n) => {
+                    if let Some(pos) = discard[..n].iter().position(|&b| b == b'\n') {
+                        skipped += (pos as u64) + 1;
+                        return (start + skipped, Vec::new());
+                    }
+                    skipped += n as u64;
+                }
+            }
+        }
     };
     let complete_slice = &buf[..=last_nl];
     let text = String::from_utf8_lossy(complete_slice);

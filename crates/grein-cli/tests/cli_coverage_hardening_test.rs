@@ -620,12 +620,10 @@ async fn test_daemon_legacy_lines_stale_socket_cleanup_and_client_helpers() {
             .unwrap()["result"]["stdout"],
         "ok"
     );
-    assert_eq!(
-        client
-            .permissions_resolve("req-1", false)
-            .await
-            .unwrap()["result"]["allow"],
-        false
+    let perm_resp = client.permissions_resolve("req-1", false).await.unwrap();
+    assert!(
+        perm_resp["error"].is_object(),
+        "unknown request_id should return JSON-RPC error, got: {perm_resp}"
     );
 
     server.abort();

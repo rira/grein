@@ -33,16 +33,6 @@ pub(super) struct PlistInspection {
     pub missing_profiles: Vec<String>,
 }
 
-fn create_temp_plist_dir(label: &str) -> Result<tempfile::TempDir, TerminalSetupError> {
-    tempfile::Builder::new()
-        .prefix(&format!("grein-apple-terminal-{label}-"))
-        .tempdir()
-        .map_err(|err| TerminalSetupError::Io {
-            path: std::env::temp_dir(),
-            message: err.to_string(),
-        })
-}
-
 fn push_unique_profile(profiles: &mut Vec<String>, candidate: &str) {
     let name = candidate.trim();
     if !name.is_empty() && !profiles.iter().any(|existing| existing == name) {
@@ -90,18 +80,18 @@ pub(super) fn read_live_plist_bytes(
     fs: &dyn ConfigFsPort,
     plist: &Path,
 ) -> Result<Option<Vec<u8>>, TerminalSetupError> {
-    let tmp_dir = create_temp_plist_dir("export")?;
-    let tmp_export = tmp_dir.path().join("export.plist");
+    let tmp_export_guard = fs.create_temp_path("apple-terminal-export", "export.plist")?;
+    let tmp_export = tmp_export_guard.path();
     let tmp_export_str = tmp_export.to_string_lossy().to_string();
     let export_ok = fs
         .run_command("defaults", &["export", TERMINAL_DOMAIN, &tmp_export_str])
         .is_ok();
     let exported = if export_ok {
-        fs.read_bytes(&tmp_export)?
+        fs.read_bytes(tmp_export)?
     } else {
         None
     };
-    let _ = fs.remove_file(&tmp_export);
+    let _ = fs.remove_file(tmp_export);
 
     if let Some(bytes) = exported.filter(|b| !b.is_empty()) {
         return Ok(Some(bytes));
@@ -113,12 +103,12 @@ pub(super) fn commit_plist_via_defaults(
     fs: &dyn ConfigFsPort,
     bytes: &[u8],
 ) -> Result<(), TerminalSetupError> {
-    let tmp_dir = create_temp_plist_dir("import")?;
-    let tmp_import = tmp_dir.path().join("import.plist");
+    let tmp_import_guard = fs.create_temp_path("apple-terminal-import", "import.plist")?;
+    let tmp_import = tmp_import_guard.path();
     let tmp_import_str = tmp_import.to_string_lossy().to_string();
-    fs.write_bytes_atomic(&tmp_import, bytes)?;
+    fs.write_bytes_atomic(tmp_import, bytes)?;
     let res = fs.run_command("defaults", &["import", TERMINAL_DOMAIN, &tmp_import_str]);
-    let _ = fs.remove_file(&tmp_import);
+    let _ = fs.remove_file(tmp_import);
     res?;
     Ok(())
 }

@@ -165,10 +165,18 @@ pub async fn collect_status_output_with(args: &StatusArgs, deps: &HeadlessDeps) 
     };
 
     let thread_count = if db_path.exists() {
-        if let Ok(engine) = (deps.open_thread_engine)(&db_path, &deps.cwd) {
-            engine.list_threads().await.map(|t| t.len()).unwrap_or(0)
-        } else {
-            0
+        match (deps.open_thread_engine)(&db_path, &deps.cwd) {
+            Ok(engine) => match engine.list_threads().await {
+                Ok(threads) => threads.len(),
+                Err(err) => {
+                    tracing::warn!(path = %db_path.display(), error = %err, "failed to list threads from session.db");
+                    0
+                }
+            },
+            Err(err) => {
+                tracing::warn!(path = %db_path.display(), error = %err, "failed to open session.db for status");
+                0
+            }
         }
     } else {
         0

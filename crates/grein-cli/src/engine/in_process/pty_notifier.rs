@@ -49,14 +49,6 @@ pub(super) fn is_isolated_worktree_path_with_bases(
     false
 }
 
-pub(super) fn is_isolated_worktree_path(path: &Path) -> bool {
-    is_isolated_worktree_path_with_bases(
-        path,
-        &grein_core::paths::worktrees_base_dir(),
-        &grein_core::paths::shadow_base_dir(),
-    )
-}
-
 pub(super) fn is_worktree_cwd_with_bases(
     cwd: &Path,
     worktrees_base: &Path,
@@ -71,14 +63,6 @@ pub(super) fn is_worktree_cwd_with_bases(
         }
     }
     is_isolated_worktree_path_with_bases(cwd, worktrees_base, shadow_base)
-}
-
-pub(super) fn is_worktree_cwd(cwd: &Path) -> bool {
-    is_worktree_cwd_with_bases(
-        cwd,
-        &grein_core::paths::worktrees_base_dir(),
-        &grein_core::paths::shadow_base_dir(),
-    )
 }
 
 impl EngineRuntime {

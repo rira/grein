@@ -284,9 +284,9 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
 
         if patch_plist(&mut value, &profiles, &plist)? {
             let plist_backup = backup_path_for(&plist);
-            if fs.exists(&plist) && !fs.exists(&plist_backup) {
-                if let Some(orig_bytes) = fs.read_bytes(&plist)? {
-                    fs.write_bytes_atomic(&plist_backup, &orig_bytes)?;
+            if !fs.exists(&plist_backup) {
+                if let Some(orig_bytes) = live_bytes.as_deref().filter(|b| !b.is_empty()) {
+                    fs.write_bytes_atomic(&plist_backup, orig_bytes)?;
                     backup_paths.push(plist_backup);
                 }
             }

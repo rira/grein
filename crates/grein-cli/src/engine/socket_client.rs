@@ -6,7 +6,7 @@ use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::ServerInfo;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::UnixStream;
 use tokio::sync::Mutex as AsyncMutex;
@@ -37,7 +37,12 @@ impl SocketIo {
     }
 
     async fn read_line(&mut self, line: &mut String) -> std::io::Result<usize> {
-        self.reader.read_line(line).await
+        crate::daemon::read_bounded_line(
+            &mut self.reader,
+            line,
+            crate::daemon::MAX_NDJSON_FRAME_BYTES,
+        )
+        .await
     }
 }
 
@@ -90,7 +95,12 @@ impl UnixSocketEngineClient {
                     "running grein daemon is outdated — run /:reload --server to restart (`{method}`: {message})"
                 )));
             }
-            return Err(EngineError::Protocol(message.to_string()));
+            return Err(match code {
+                Some(-32602) => EngineError::InvalidParams(message.to_string()),
+                Some(-32004) => EngineError::NotFound(message.to_string()),
+                Some(-32000) => EngineError::Transport(message.to_string()),
+                _ => EngineError::Protocol(message.to_string()),
+            });
         }
         response
             .get("result")
@@ -201,10 +211,13 @@ impl UnixSocketEngineClient {
             .map_err(|e| EngineError::Transport(e.to_string()))?;
         let mut reader = BufReader::new(read);
         let mut line = String::new();
-        let read_bytes = reader
-            .read_line(&mut line)
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
+        let read_bytes = crate::daemon::read_bounded_line(
+            &mut reader,
+            &mut line,
+            crate::daemon::MAX_NDJSON_FRAME_BYTES,
+        )
+        .await
+        .map_err(|e| EngineError::Transport(e.to_string()))?;
         if read_bytes == 0 {
             return Err(EngineError::Transport("daemon closed connection".into()));
         }
@@ -352,6 +365,7 @@ impl UnixSocketEngineClient {
 mod tests {
     use super::super::ports::{EngineEventPort, TerminalPtyUseCasePort};
     use super::*;
+    use tokio::io::AsyncBufReadExt;
 
     #[test]
     fn parse_rpc_response_flags_missing_v010_methods_as_outdated_daemon() {
@@ -481,5 +495,33 @@ mod tests {
         );
 
         server.abort();
+    }
+
+    #[test]
+    fn parse_rpc_response_maps_error_codes_to_typed_engine_errors() {
+        let invalid_line = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad param"}}"#;
+        let err_invalid = UnixSocketEngineClient::parse_rpc_response("session.ping", invalid_line)
+            .expect_err("must error");
+        assert!(matches!(err_invalid, EngineError::InvalidParams(ref m) if m == "bad param"));
+
+        let not_found_line = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32004,"message":"missing thread"}}"#;
+        let err_not_found = UnixSocketEngineClient::parse_rpc_response("session.ping", not_found_line)
+            .expect_err("must error");
+        assert!(matches!(err_not_found, EngineError::NotFound(ref m) if m == "missing thread"));
+
+        let transport_line = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"backend failed"}}"#;
+        let err_transport = UnixSocketEngineClient::parse_rpc_response("session.ping", transport_line)
+            .expect_err("must error");
+        assert!(matches!(err_transport, EngineError::Transport(ref m) if m == "backend failed"));
+    }
+
+    #[tokio::test]
+    async fn read_bounded_line_rejects_oversized_frame_without_oom() {
+        let mut cursor = BufReader::new(&b"{\"big\":\"0123456789abcdef\"}\n"[..]);
+        let mut line = String::new();
+        let err = crate::daemon::read_bounded_line(&mut cursor, &mut line, 10)
+            .await
+            .expect_err("frame over max length must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     }
 }

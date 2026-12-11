@@ -185,7 +185,7 @@ pub(crate) trait MainConfigHook {
     fn is_configured(&self, content: &str) -> bool;
     fn plan_change(&self, existing: Option<&str>) -> Result<MainPlanChange, TerminalSetupError>;
     fn apply_update(&self, existing: Option<&str>) -> Result<MainUpdateResult, TerminalSetupError>;
-    fn strip(&self, content: &str) -> String;
+    fn strip(&self, content: &str) -> Result<String, TerminalSetupError>;
 }
 
 pub(crate) struct LineIncludeHook {
@@ -231,12 +231,12 @@ impl MainConfigHook for LineIncludeHook {
         })
     }
 
-    fn strip(&self, content: &str) -> String {
+    fn strip(&self, content: &str) -> Result<String, TerminalSetupError> {
         let mut stripped = remove_matching_line(content, &self.include_line);
         for legacy in &self.legacy_lines {
             stripped = remove_matching_line(&stripped, legacy);
         }
-        stripped
+        Ok(stripped)
     }
 }
 
@@ -403,7 +403,7 @@ fn apply_surgical_strip(
     restored_paths: &mut Vec<PathBuf>,
     removed_paths: &mut Vec<PathBuf>,
 ) -> Result<bool, TerminalSetupError> {
-    let stripped = hook.strip(content);
+    let stripped = hook.strip(content)?;
     if stripped == content {
         return Ok(false);
     }
@@ -434,7 +434,7 @@ pub(crate) fn revert_main_file_and_snippet(
         let current_content = fs.read_to_string(main_config_path)?;
         let diverged = match (backup_content.as_deref(), current_content.as_deref()) {
             (Some(backup), Some(current)) => {
-                let stripped_matches_backup = hook.strip(current) == backup;
+                let stripped_matches_backup = hook.strip(current)? == backup;
                 let matches_expected_apply = hook
                     .apply_update(Some(backup))
                     .is_ok_and(|expected| expected.content == current);

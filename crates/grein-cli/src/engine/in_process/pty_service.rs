@@ -9,7 +9,7 @@ use super::super::types::{
     normalize_custom_name, parse_typed_id, storage_err, thread_to_summary, EngineError,
     ThreadSummary, INLINE_PTY_WRITE_MAX_BYTES,
 };
-use super::pty_notifier::is_worktree_cwd;
+use super::pty_notifier::is_worktree_cwd_with_bases;
 use super::EngineRuntime;
 
 impl EngineRuntime {
@@ -172,7 +172,11 @@ impl EngineRuntime {
         let clamped_rows = rows.max(4);
         let clamped_cols = cols.max(10);
         let tid_env = thread_id.to_string();
-        let is_wt = is_worktree_cwd(&cwd);
+        let is_wt = is_worktree_cwd_with_bases(
+            &cwd,
+            &self.effective_worktrees_base(),
+            &self.effective_shadow_base(),
+        );
         let spawner = Arc::clone(&self.pty_spawner);
         let session = tokio::task::spawn_blocking(move || {
             let mut extra_env: Vec<(&str, &str)> = vec![("GREIN_THREAD_ID", &tid_env)];
