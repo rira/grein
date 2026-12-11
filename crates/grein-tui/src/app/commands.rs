@@ -190,7 +190,7 @@ impl App {
                         .map(|t| t.id.clone())
                 };
                 if let Some(id) = target_id {
-                    self.request_delete_thread(id);
+                    self.confirm_delete_thread(id);
                 } else {
                     self.interaction.status_notice = Some(format!("Unknown context: {rest}"));
                 }
@@ -388,6 +388,10 @@ impl App {
             }
             "/reload" => {
                 self.execute_reload_command(rest);
+                true
+            }
+            "/permissions" => {
+                self.open_deferred_permissions();
                 true
             }
             "/quit" | "/q" | "/exit" => {

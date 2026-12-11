@@ -68,6 +68,8 @@ pub use threads::{
 };
 #[allow(unused_imports)]
 pub(crate) use transcript_ops::CopyMode;
+pub use modal_host::{PendingActionConfirm, PendingActionKind};
+pub use permissions::PermissionUiMeta;
 pub use profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
 pub use quick_switcher::{
     QuickSwitcherItem, QuickSwitcherKind, QuickSwitcherMatch, QuickSwitcherModal,
@@ -216,6 +218,11 @@ impl App {
 
     pub fn request_quit_with_confirm(&mut self) {
         if self.attached_to_daemon {
+            self.set_typed_notice(
+                render_cache::StatusNoticeKind::Info,
+                "Detached from background server — sessions continue running",
+                None,
+            );
             self.should_quit = true;
             return;
         }

@@ -94,7 +94,9 @@ pub(super) fn render_slash_popup(
         && !trimmed.starts_with("/:")
         && candidates.iter().any(|c| c.command.starts_with("/:"));
     let title = if is_shell {
-        if popup_area.width >= 54 {
+        if popup_area.width >= 62 {
+            " Shell (↑/↓ · Tab/→ complete · Enter apply & run · Esc hide) "
+        } else if popup_area.width >= 54 {
             " Shell (↑/↓ · Tab/→ complete · Enter run · Esc hide) "
         } else {
             " Shell "

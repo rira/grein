@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use super::super::types::{App, AppAction, TuiExitReason};
+use super::super::modal_host::{PendingActionConfirm, PendingActionKind};
+use super::super::types::{App, AppAction, PendingThreadDelete, TuiExitReason};
 use super::parse_term_cwd;
 
 fn expand_tilde_path(raw: &str) -> String {
@@ -177,6 +178,23 @@ impl App {
             }
         }
     }
+    pub(crate) fn confirm_delete_thread(&mut self, thread_id: impl Into<String>) {
+        if self.thread_store.threads.len() <= 1 {
+            self.interaction.status_notice = Some("Cannot delete the only context".to_string());
+            return;
+        }
+        let tid = thread_id.into();
+        let title = self
+            .thread_store
+            .threads
+            .iter()
+            .find(|t| t.id == tid)
+            .map(|t| t.title.clone())
+            .unwrap_or_default();
+        self.modals
+            .set_thread_delete(PendingThreadDelete { thread_id: tid, title });
+    }
+
     pub(super) fn execute_clear_command(&mut self, from_palette: bool) {
         let target_id = if from_palette {
             self.selected_or_active_thread_id()
@@ -191,6 +209,46 @@ impl App {
             self.set_error_notice("Shell terminals do not support /clear");
             return;
         }
+
+        let transcript = if target_id == self.thread_store.active_thread_id {
+            &self.thread_store.active_transcript_md
+        } else {
+            self.thread_store
+                .thread_transcripts
+                .get(&target_id)
+                .map(String::as_str)
+                .unwrap_or("")
+        };
+        let turn_count = crate::runner::collect_turns(transcript).len();
+        let blocks_count = self
+            .thread_store
+            .thread_blocks
+            .get(&target_id)
+            .map_or(0, |b| b.blocks.len());
+        let has_content = !transcript.trim().is_empty() || turn_count > 0 || blocks_count > 0;
+        if has_content {
+            let label = self.display_title_for(&target_id, &target_id);
+            let impact = if turn_count > 0 {
+                format!("Clear {turn_count} turn(s) and reset session for \"{label}\"?")
+            } else {
+                format!("Clear active transcript ({blocks_count} block(s)) and reset session for \"{label}\"?")
+            };
+            self.modals.set_action_confirm(PendingActionConfirm {
+                kind: PendingActionKind::ClearSession {
+                    thread_id: target_id,
+                    turn_count,
+                },
+                title: " Clear Session ".to_string(),
+                summary: impact,
+                confirm_label: "Clear".to_string(),
+            });
+            return;
+        }
+
+        self.perform_clear_session(target_id);
+    }
+
+    pub(crate) fn perform_clear_session(&mut self, target_id: String) {
 
         if target_id == self.thread_store.active_thread_id {
             self.clear_pane_selection();

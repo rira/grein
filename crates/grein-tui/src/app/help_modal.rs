@@ -1,6 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::editing::is_paste_key;
+use super::modal_host::PendingActionKind;
 use super::types::{ActiveModal, App, AppAction, UrgentModal};
 
 impl App {
@@ -62,6 +63,38 @@ impl App {
                         KeyCode::Char('c' | 'C') if ctrl && !alt => {
                             self.modals.clear_thread_delete();
                             self.interaction.status_notice = Some("Delete cancelled".to_string());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            ActiveModal::ActionConfirm => {
+                if let Some(UrgentModal::ActionConfirm(pending)) =
+                    self.modals.urgent_queue.front().cloned()
+                {
+                    let cancel_msg = match pending.kind {
+                        PendingActionKind::ClearSession { .. } => "Clear cancelled",
+                        PendingActionKind::PruneWorktrees { .. } => "Prune cancelled",
+                    };
+                    match key.code {
+                        KeyCode::Char('y' | 'Y') if no_ctrl_alt => {
+                            self.modals.clear_action_confirm();
+                            match pending.kind {
+                                PendingActionKind::ClearSession { thread_id, .. } => {
+                                    self.perform_clear_session(thread_id);
+                                }
+                                PendingActionKind::PruneWorktrees { .. } => {
+                                    self.perform_prune_worktrees();
+                                }
+                            }
+                        }
+                        KeyCode::Char('n' | 'N') | KeyCode::Esc if no_ctrl_alt => {
+                            self.modals.clear_action_confirm();
+                            self.interaction.status_notice = Some(cancel_msg.to_string());
+                        }
+                        KeyCode::Char('c' | 'C') if ctrl && !alt => {
+                            self.modals.clear_action_confirm();
+                            self.interaction.status_notice = Some(cancel_msg.to_string());
                         }
                         _ => {}
                     }

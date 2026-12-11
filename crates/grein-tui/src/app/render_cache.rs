@@ -555,9 +555,12 @@ impl App {
     }
 
     pub fn has_active_animation(&self) -> bool {
-        self.thread_store.thread_statuses
-            .values()
-            .any(|s| matches!(s.as_str(), "streaming" | "executing" | "thinking"))
+        self.daemon_disconnected.is_some()
+            || self
+                .thread_store
+                .thread_statuses
+                .values()
+                .any(|s| matches!(s.as_str(), "streaming" | "executing" | "thinking"))
             || self.thread_store.thread_active_tool.values().any(Option::is_some)
             || self.thread_store.thread_active_tools.values().any(|v| !v.is_empty())
             || self.thread_store.thread_thoughts.values().any(|t| !t.is_empty())

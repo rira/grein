@@ -71,8 +71,8 @@ use group_pane::render_group_pane;
 use help_modal::render_help_modal;
 use layout::compute_app_layout_with_home;
 use modals::{
-    render_config_picker_modal, render_quit_confirm_modal, render_theme_picker_modal,
-    render_thread_delete_modal, render_worktree_delete_modal,
+    render_action_confirm_modal, render_config_picker_modal, render_quit_confirm_modal,
+    render_theme_picker_modal, render_thread_delete_modal, render_worktree_delete_modal,
 };
 use panes::{render_agent_transcript_pane, render_terminal_pane_with_color_support, render_worktree_diff_pane};
 use permission_modal::render_permission_modal;
@@ -640,6 +640,7 @@ fn render_active_modal_overlay(
                     f,
                     f.area(),
                     perm,
+                    state,
                     extra_count,
                     state.modals.permission_scroll_offset,
                     theme,
@@ -654,7 +655,10 @@ fn render_active_modal_overlay(
                 render_worktree_delete_modal(f, f.area(), pending, theme);
             }
             UrgentModal::ThreadDelete(pending) => {
-                render_thread_delete_modal(f, f.area(), pending, theme);
+                render_thread_delete_modal(f, f.area(), pending, state, theme);
+            }
+            UrgentModal::ActionConfirm(pending) => {
+                render_action_confirm_modal(f, f.area(), pending, theme);
             }
             UrgentModal::QuitConfirm(pending) => {
                 render_quit_confirm_modal(f, f.area(), pending, theme);

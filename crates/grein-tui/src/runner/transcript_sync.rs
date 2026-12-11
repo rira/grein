@@ -1,4 +1,5 @@
 use grein_core::model::{AuthorRole, ThreadId};
+use crate::split::SplitState;
 
 pub use crate::status::now_epoch_ms;
 
@@ -108,6 +109,52 @@ pub fn render_node(role: &AuthorRole, content: &str) -> String {
         }
         _ => format!("{AGENT_HEADER}\n{content}\n\n"),
     }
+}
+
+pub(super) fn prune_split_for_threads(
+    mut split: SplitState,
+    threads: &[ThreadItem],
+    active_thread_id: &str,
+) -> SplitState {
+    if !split.is_split() {
+        return if active_thread_id.is_empty() {
+            SplitState::default()
+        } else {
+            SplitState::with_active_stage(active_thread_id)
+        };
+    }
+    let stale_pins: Vec<String> = split
+        .pinned
+        .iter()
+        .filter(|id| !threads.iter().any(|t| t.id == **id))
+        .cloned()
+        .collect();
+    for id in stale_pins {
+        split.remove_thread(&id);
+    }
+    if split
+        .active_stage
+        .as_deref()
+        .is_some_and(|id| !threads.iter().any(|t| t.id == id))
+    {
+        split.active_stage = (!active_thread_id.is_empty() && !split.is_pinned(active_thread_id))
+            .then(|| active_thread_id.to_string());
+    }
+    if !split.is_split() {
+        return if active_thread_id.is_empty() {
+            SplitState::default()
+        } else {
+            SplitState::with_active_stage(active_thread_id)
+        };
+    }
+    let pane_count = split.pane_count();
+    split.stage_slot = split.stage_slot.min(pane_count.saturating_sub(1));
+    if split.focused_pane.index() >= pane_count {
+        split.focused_pane = split.stage_slot_id();
+    }
+    split.rendered_panes.clear();
+    split.selection_slot = None;
+    split
 }
 
 pub(super) fn ensure_paragraph_break(buf: &mut String) {
@@ -298,6 +345,16 @@ impl App {
         if let Some(rest) = trimmed.strip_prefix('!') {
             let command = rest.trim();
             if !command.is_empty() {
+                if self.daemon_disconnected.is_some() {
+                    if self.composer.input_buffer.is_empty() {
+                        self.composer.input_buffer = prompt;
+                        self.composer.cursor_position = self.composer.input_buffer.len();
+                    }
+                    self.set_error_notice(
+                        "Cannot run command while disconnected from background server",
+                    );
+                    return;
+                }
                 self.composer.composer_history.record(trimmed);
                 let shell_entry = format!("!{command}");
                 self.record_autocomplete_recent_prompt(&shell_entry);
@@ -359,6 +416,17 @@ impl App {
                 let _ = self.execute_slash_command(trimmed, false);
                 return;
             }
+        }
+
+        if self.daemon_disconnected.is_some() {
+            if self.composer.input_buffer.is_empty() {
+                self.composer.input_buffer = prompt;
+                self.composer.cursor_position = self.composer.input_buffer.len();
+            }
+            self.set_error_notice(
+                "Cannot send message while disconnected from background server",
+            );
+            return;
         }
 
         let attachments = std::mem::take(&mut self.composer.pending_attachments);
