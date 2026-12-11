@@ -629,3 +629,260 @@ fn split_view_ansi_pty_interior_with_256color_support_emits_no_rgb_cells() {
     assert_eq!(buf[(inner.x + 1, inner.y)].fg, Color::Reset);
     assert_eq!(buf[(inner.x + 1, inner.y)].bg, Color::Reset);
 }
+
+#[test]
+fn tree_navigator_selected_unfocused_contrast_and_syntax_attribute_wcag_aa() {
+    fn xterm256_to_rgb(idx: u8) -> (u8, u8, u8) {
+        const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
+        match idx {
+            16..=231 => {
+                let n = idx - 16;
+                (
+                    CUBE[(n / 36) as usize],
+                    CUBE[((n % 36) / 6) as usize],
+                    CUBE[(n % 6) as usize],
+                )
+            }
+            232..=255 => {
+                let v = 8 + 10 * (idx - 232);
+                (v, v, v)
+            }
+            _ => panic!("unexpected xterm256 index {idx}"),
+        }
+    }
+    fn rgb_of(color: Color) -> (u8, u8, u8) {
+        match color {
+            Color::Rgb(r, g, b) => (r, g, b),
+            Color::Indexed(i) => xterm256_to_rgb(i),
+            other => panic!("expected Rgb or Indexed, got {other:?}"),
+        }
+    }
+    fn rel_lum(c: Color) -> f64 {
+        let (r, g, b) = rgb_of(c);
+        let ch = |v: u8| {
+            let x = f64::from(v) / 255.0;
+            if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+    }
+    fn contrast(a: Color, b: Color) -> f64 {
+        let (la, lb) = (rel_lum(a), rel_lum(b));
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    // 1. All 15 RGB presets pass 4.5:1 for SyntaxPalette::attribute in truecolor & 256-color modes
+    for &preset in ThemePreset::all() {
+        if preset == ThemePreset::Ansi {
+            continue;
+        }
+        let base = ThemePalette::from_preset(preset);
+        for truecolor in [true, false] {
+            let adapted = base.adapt_for_color_support(truecolor);
+            let syn = SyntaxPalette::from_theme(&adapted);
+            let cr = contrast(syn.attribute, adapted.panel_bg);
+            assert!(
+                cr >= 4.5,
+                "{preset:?} (truecolor={truecolor}) SyntaxPalette::attribute contrast = {cr:.2} < 4.5"
+            );
+        }
+    }
+
+    // 2. TreeNavigator selected+unfocused row has >= 4.0:1 contrast against border_unfocused
+    let latte = ThemePalette::from_preset(ThemePreset::CatppuccinLatte);
+    let nodes = vec![TreeNode::leaf("root", "Root")];
+    let mut nav_state = TreeNavigatorState::new(nodes);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 24, 5));
+    TreeNavigator::new()
+        .title("Nav")
+        .focused(false)
+        .theme(&latte)
+        .render(Rect::new(0, 0, 24, 5), &mut buf, &mut nav_state);
+    assert_eq!(buf[(1, 1)].bg, latte.border_unfocused);
+    assert!(
+        contrast(buf[(1, 1)].fg, latte.border_unfocused) >= 4.0,
+        "selected+unfocused row contrast < 4.0: {:?}",
+        buf[(1, 1)]
+    );
+
+    // 3. Focused terminal title uses theme.text + BOLD and meets >= 4.5:1 on RosePineDawn, CatppuccinLatte, SolarizedDark
+    for preset in [
+        ThemePreset::RosePineDawn,
+        ThemePreset::CatppuccinLatte,
+        ThemePreset::SolarizedDark,
+    ] {
+        let mut app = App::new();
+        app.ui_prefs.theme_preset = preset;
+        app.ui_prefs.theme_palette = ThemePalette::from_preset(preset);
+        apply_hydrated_session(
+            &mut app,
+            &HydratedSession {
+                active_thread_id: "t-term".into(),
+                threads: vec![HydratedThread {
+                    id: "t-term".into(),
+                    title: "ShellBox".into(),
+                    custom_name: Some("ShellBox".into()),
+                    agent_provider: None,
+                    turns: Vec::new(),
+                }],
+            },
+        );
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::ThreadMetadataUpdated {
+                meta: vec![ThreadMeta {
+                    thread_id: "t-term".into(),
+                    kind: ThreadKind::Terminal,
+                    ..ThreadMeta::default()
+                }],
+            },
+        );
+        app.set_focus(FocusedPane::Terminal);
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        draw_frame_mut(&mut terminal, &mut app).unwrap();
+        let buf = terminal.backend().buffer();
+        let top_row: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
+        let byte_idx = top_row.find("[ShellBox]").expect("focused terminal title");
+        let col = top_row[..byte_idx].chars().count() as u16;
+        assert_eq!(buf[(col, 0)].fg, app.ui_prefs.theme_palette.text);
+        assert!(buf[(col, 0)].modifier.contains(Modifier::BOLD));
+        assert!(
+            contrast(buf[(col, 0)].fg, app.ui_prefs.theme_palette.panel_bg) >= 4.5,
+            "{preset:?} focused terminal title contrast < 4.5"
+        );
+    }
+}
+
+#[test]
+fn panel_bg_reset_with_white_text_emits_zero_white_fg_across_group_checklist_and_modals() {
+    use grein_tui::engine_port::{PermissionOption, PlanEntry, PlanEntryStatus};
+    use grein_tui::theme::SettingsModalTab;
+
+    let mut transparent = ThemePalette::from_preset(ThemePreset::Ansi);
+    transparent.text = Color::White;
+    assert_eq!(transparent.panel_bg, Color::Reset);
+
+    let mut app = App::new();
+    app.ui_prefs.theme_preset = ThemePreset::Ansi;
+    app.ui_prefs.theme_palette = transparent;
+    apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "g1".into(),
+            threads: vec![
+                HydratedThread {
+                    id: "g1".into(),
+                    title: "Alpha Group".into(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "a1".into(),
+                    title: "Child Agent".into(),
+                    custom_name: None,
+                    agent_provider: Some("agy".into()),
+                    turns: Vec::new(),
+                },
+            ],
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadMetadataUpdated {
+            meta: vec![
+                ThreadMeta {
+                    thread_id: "g1".into(),
+                    kind: ThreadKind::Group,
+                    ..ThreadMeta::default()
+                },
+                ThreadMeta {
+                    thread_id: "a1".into(),
+                    parent_thread_id: Some("g1".into()),
+                    kind: ThreadKind::Agent,
+                    ..ThreadMeta::default()
+                },
+            ],
+        },
+    );
+
+    let assert_no_white_on_reset_bg = |buf: &Buffer, label: &str| {
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                let cell = &buf[(x, y)];
+                if cell.bg == Color::Reset {
+                    assert_ne!(
+                        cell.fg, Color::White,
+                        "{label}: cell at ({x}, {y}) symbol={:?} leaked Color::White fg",
+                        cell.symbol()
+                    );
+                }
+            }
+        }
+    };
+
+    let mut term = Terminal::new(TestBackend::new(100, 26)).unwrap();
+
+    // 1. Group Overview
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_no_white_on_reset_bg(term.backend().buffer(), "group_pane");
+
+    // 2. Checklist (live plan + shimmer + active tool + thinking)
+    app.request_activate_thread("a1", true);
+    app.thread_store
+        .thread_thoughts
+        .insert("a1".into(), "Thinking about fix".into());
+    app.thread_store.thread_plans.insert(
+        "a1".into(),
+        vec![PlanEntry {
+            content: "Pending step".into(),
+            status: PlanEntryStatus::Pending,
+            priority: None,
+        }],
+    );
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_no_white_on_reset_bg(term.backend().buffer(), "checklist");
+
+    // 3. Settings modal (Settings tab)
+    app.open_theme_picker_on_tab(SettingsModalTab::Settings);
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_no_white_on_reset_bg(term.backend().buffer(), "settings_modal");
+    app.handle_key_event(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Esc,
+        crossterm::event::KeyModifiers::NONE,
+    ));
+
+    // 4. Help modal
+    assert!(app.execute_slash_command("/help", false));
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_no_white_on_reset_bg(term.backend().buffer(), "help_modal");
+    app.handle_key_event(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Esc,
+        crossterm::event::KeyModifiers::NONE,
+    ));
+
+    // 5. Permission modal
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::PermissionRequested {
+            request_id: "p1".into(),
+            description: "Check permission text".into(),
+            thread_id: Some("a1".into()),
+            tool_name: Some("bash".into()),
+            options: vec![
+                PermissionOption {
+                    option_id: "o1".into(),
+                    name: "Allow once".into(),
+                    kind: "allow_once".into(),
+                },
+                PermissionOption {
+                    option_id: "o2".into(),
+                    name: "Deny once".into(),
+                    kind: "reject_once".into(),
+                },
+            ],
+        },
+    );
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_no_white_on_reset_bg(term.backend().buffer(), "permission_modal");
+}

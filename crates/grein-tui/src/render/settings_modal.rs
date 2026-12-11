@@ -10,7 +10,7 @@ use crate::theme::{
     ColorCategory, SettingsModalTab, ThemePalette, ThemePickerModal, ThemePreset,
 };
 
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingsModalHitMap {
@@ -179,7 +179,7 @@ fn build_theme_lines(
                 spans.push(Span::styled(sym, Style::default().fg(color)));
             }
             spans.push(Span::raw(" "));
-            spans.push(Span::styled(name, Style::default().fg(theme.text)));
+            spans.push(Span::styled(name, theme_text_style(theme)));
             if !suffix.is_empty() {
                 spans.push(Span::styled(suffix, Style::default().fg(theme.muted)));
             }
@@ -288,7 +288,7 @@ fn build_color_lines(
                 Span::styled("[", frame_style),
                 Span::styled(swatch_sym, Style::default().fg(swatch_fg)),
                 Span::styled("] ", frame_style),
-                Span::styled(desc.to_string(), Style::default().fg(theme.text)),
+                Span::styled(desc.to_string(), theme_text_style(theme)),
                 Span::raw(" ".repeat(gap)),
                 Span::styled(
                     val_label,
@@ -376,7 +376,7 @@ fn build_settings_lines(
                             .fg(box_color)
                             .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(label.to_string(), Style::default().fg(theme.text)),
+                    Span::styled(label.to_string(), theme_text_style(theme)),
                     Span::raw(" ".repeat(gap)),
                 ];
                 if !tag.is_empty() {
@@ -424,7 +424,7 @@ fn build_settings_lines(
         } else {
             lines.push(Line::from(vec![
                 Span::raw("  "),
-                Span::styled(label.to_string(), Style::default().fg(theme.text)),
+                Span::styled(label.to_string(), theme_text_style(theme)),
                 Span::raw(" ".repeat(gap)),
                 Span::styled(pill, Style::default().fg(pill_color)),
                 Span::raw(" "),
@@ -550,7 +550,7 @@ pub(super) fn render_settings_modal_with_color_support(
                         .fg(theme.accent)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(input_buf.clone(), Style::default().fg(theme.text)),
+                Span::styled(input_buf.clone(), theme_text_style(theme)),
             ]);
             f.render_widget(Paragraph::new(input_line), input_area);
             let cursor_idx =

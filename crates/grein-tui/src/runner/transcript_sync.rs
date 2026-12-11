@@ -123,6 +123,7 @@ pub(super) fn prune_split_for_threads(
             SplitState::with_active_stage(active_thread_id)
         };
     }
+    let stage_was_focused = split.is_stage_focused();
     let stale_pins: Vec<String> = split
         .pinned
         .iter()
@@ -132,11 +133,11 @@ pub(super) fn prune_split_for_threads(
     for id in stale_pins {
         split.remove_thread(&id);
     }
-    if split
+    let active_stage_deleted = split
         .active_stage
         .as_deref()
-        .is_some_and(|id| !threads.iter().any(|t| t.id == id))
-    {
+        .is_some_and(|id| !threads.iter().any(|t| t.id == id));
+    if active_stage_deleted {
         split.active_stage = (!active_thread_id.is_empty() && !split.is_pinned(active_thread_id))
             .then(|| active_thread_id.to_string());
     }
@@ -149,6 +150,11 @@ pub(super) fn prune_split_for_threads(
     }
     let pane_count = split.pane_count();
     split.stage_slot = split.stage_slot.min(pane_count.saturating_sub(1));
+    if active_stage_deleted && (stage_was_focused || split.is_stage_focused()) {
+        if let Some(pinned_slot) = split.pinned_slot_for_thread(active_thread_id) {
+            split.focused_pane = pinned_slot;
+        }
+    }
     if split.focused_pane.index() >= pane_count {
         split.focused_pane = split.stage_slot_id();
     }

@@ -473,6 +473,11 @@ pub(crate) fn ring_terminal_bell_if_tty() {
     }
 }
 
+pub fn is_reconnect_timed_out(reason: &str) -> bool {
+    let lower = reason.to_ascii_lowercase();
+    lower.contains("reconnect timed out") || lower.contains("/:reload to retry")
+}
+
 impl App {
     pub fn set_typed_notice(
         &mut self,
@@ -554,8 +559,14 @@ impl App {
         }
     }
 
+    pub fn is_daemon_reconnecting(&self) -> bool {
+        self.daemon_disconnected
+            .as_deref()
+            .is_some_and(|reason| !is_reconnect_timed_out(reason))
+    }
+
     pub fn has_active_animation(&self) -> bool {
-        self.daemon_disconnected.is_some()
+        self.is_daemon_reconnecting()
             || self
                 .thread_store
                 .thread_statuses

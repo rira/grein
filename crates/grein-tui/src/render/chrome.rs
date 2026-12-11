@@ -12,7 +12,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::help_modal::format_chord_os_aware;
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 
 pub(super) const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -194,7 +194,7 @@ pub(super) fn render_subagent_strip(
             ),
             Span::styled(
                 format!("Agent({}: {})", sa.agent_type, sa.role),
-                Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+                theme_text_style(theme).add_modifier(Modifier::BOLD),
             ),
         ];
         if let Some(ref model) = sa.model {
@@ -207,7 +207,7 @@ pub(super) fn render_subagent_strip(
         }
         spans.push(Span::styled(
             format!("  {activity} · {elapsed}"),
-            Style::default().fg(theme.text),
+            theme_text_style(theme),
         ));
         lines.push(Line::from(spans));
     }
@@ -570,8 +570,10 @@ pub(super) fn render_status_bar_with_theme(
     }
 
     let width = area.width as usize;
-    if state.daemon_disconnected.is_some() {
-        let badge = if width >= 80 {
+    if let Some(ref reason) = state.daemon_disconnected {
+        let badge = if crate::app::render_cache::is_reconnect_timed_out(reason) {
+            " disconnected "
+        } else if width >= 80 {
             " disconnected · reconnecting "
         } else {
             " reconnecting "

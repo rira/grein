@@ -1,4 +1,4 @@
-use crate::render::theme_text_style;
+use crate::render::{contrast_fg_for_bg, theme_text_style};
 use crate::theme::ThemePalette;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -321,13 +321,11 @@ impl StatefulWidget for TreeNavigator<'_> {
                         } else {
                             sel
                         }
+                    } else if theme.border_unfocused != Color::Reset {
+                        let fg = contrast_fg_for_bg(theme.border_unfocused, theme);
+                        Style::default().fg(fg).bg(theme.border_unfocused)
                     } else {
-                        let base = theme_text_style(theme);
-                        if theme.border_unfocused != Color::Reset {
-                            base.bg(theme.border_unfocused)
-                        } else {
-                            base.add_modifier(Modifier::REVERSED)
-                        }
+                        theme_text_style(theme).add_modifier(Modifier::REVERSED)
                     }
                 } else {
                     theme_text_style(theme)

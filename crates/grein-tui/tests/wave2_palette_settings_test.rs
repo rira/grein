@@ -593,3 +593,53 @@ fn colors_tab_is_transactional_live_preview_with_enter_commit_and_esc_revert() {
     }));
     assert_eq!(actions.len(), 2);
 }
+
+#[test]
+fn colors_tab_draft_preserved_when_switching_tabs_through_themes_and_hit_map_invalidated() {
+    let mut app = App::new();
+    app.open_theme_picker_on_tab(SettingsModalTab::Colors);
+
+    // Modify user_text in Colors tab
+    app.handle_key_event(key(KeyCode::Right));
+    let expected_first = color_swatches_for("user_text", ThemeTone::Dark)[1];
+    assert_eq!(
+        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
+        Some(expected_first)
+    );
+    let draft_palette_color = app.ui_prefs.theme_palette.user_text;
+
+    // Switch Colors -> Settings -> Themes (preview another preset) -> Colors
+    app.handle_key_event(key(KeyCode::Tab));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    app.handle_key_event(key(KeyCode::Tab));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
+    app.handle_key_event(key(KeyCode::Down));
+    app.handle_key_event(key(KeyCode::Tab));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
+
+    // Draft override and palette color must be preserved while Themes preview was reverted
+    assert_eq!(app.ui_prefs.theme_preset, ThemePreset::TokyoNight);
+    assert_eq!(
+        app.ui_prefs.theme_overrides.get("user_text").map(String::as_str),
+        Some(expected_first)
+    );
+    assert_eq!(app.ui_prefs.theme_palette.user_text, draft_palette_color);
+
+    // Render to populate hit_map, then verify mouse wheel & Settings row click invalidate hit_map
+    let _ = render_screen(&mut app, 90, 26);
+    let hit_map = app.interaction.settings_modal_hit_map.expect("populated hit map");
+    assert!(app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: hit_map.popup_area.x + 2,
+        row: hit_map.popup_area.y + 2,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert!(app.interaction.settings_modal_hit_map.is_none());
+
+    app.handle_key_event(key(KeyCode::Tab));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    let _ = render_screen(&mut app, 90, 26);
+    let hit_map2 = app.interaction.settings_modal_hit_map.expect("repopulated hit map");
+    assert!(app.handle_mouse_event(mouse_left(hit_map2.list_area.x + 2, hit_map2.list_area.y)));
+    assert!(app.interaction.settings_modal_hit_map.is_none());
+}

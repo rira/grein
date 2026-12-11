@@ -250,6 +250,14 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: None,
     },
     CommandSpec {
+        name: "permissions",
+        aliases: &[],
+        category: "Session",
+        arg_hint: "",
+        description: "Open deferred permission requests",
+        bindable_action: None,
+    },
+    CommandSpec {
         name: "resume",
         aliases: &["conversation", "conversations"],
         category: "Session",

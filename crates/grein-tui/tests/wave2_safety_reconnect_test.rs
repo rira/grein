@@ -470,3 +470,168 @@ fn reconnect_preserves_split_prunes_deleted_threads_and_blocks_disconnected_subm
     assert_eq!(app.split.stage_slot, 0);
     assert_eq!(app.split.focused_pane, SlotId::Slot2);
 }
+
+#[test]
+fn permissions_command_in_registry_palette_slash_popup_and_help_discovery() {
+    use grein_tui::app::palette_command_specs;
+    use grein_tui::render::fuzzy_match_positions;
+
+    assert!(palette_command_specs()
+        .iter()
+        .any(|(cmd, desc)| *cmd == "permissions" && !desc.is_empty()));
+
+    let mut app = seed_two_threads_app();
+    app.set_focus(FocusedPane::Composer);
+    type_str(&mut app, "/:perm");
+    let slash_cands = app.slash_popup_candidates();
+    assert!(
+        slash_cands.iter().any(|c| c.command == "/:permissions"),
+        "expected /:permissions in slash popup, got: {slash_cands:?}"
+    );
+    app.handle_key_event(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+
+    // Command Palette search finds :permissions and executes it
+    app.open_command_palette("");
+    type_str(&mut app, "permissions");
+    let entries = app.palette_entries();
+    assert!(
+        entries.iter().any(|e| e.name == "permissions"),
+        "expected permissions in palette, got: {entries:?}"
+    );
+    app.handle_key_event(key(KeyCode::Enter));
+    assert_eq!(app.top_modal(), None);
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("No deferred permissions")
+    );
+
+    // Help discovery finds permissions when filtering
+    assert!(app.execute_slash_command("/help", false));
+    type_str(&mut app, "/permissions");
+    let help_screen = render_screen(&mut app, 110, 30);
+    assert!(help_screen.contains("1/"), "Help filter should match permissions:\n{help_screen}");
+    let _ = fuzzy_match_positions;
+}
+
+#[test]
+fn thread_deleted_auto_switch_promotes_deferred_permissions_and_updates_split_focus() {
+    let mut app = seed_two_threads_app();
+    app.split
+        .pin_with_assignment(
+            "t-bg",
+            SlotAssignment {
+                layout: SplitLayout::TwoEqual,
+                pin_slot: 0,
+                stage_slot: 1,
+            },
+        )
+        .unwrap();
+    app.split.active_stage = Some("t-main".to_string());
+    app.split.focus_slot(SlotId::Slot2);
+
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::PermissionRequested {
+            request_id: "perm-bg".to_string(),
+            description: "Run tests".to_string(),
+            thread_id: Some("t-bg".to_string()),
+            tool_name: Some("bash".to_string()),
+            options: vec![PermissionOption {
+                option_id: "o-deny".to_string(),
+                name: "Reject".to_string(),
+                kind: "deny".to_string(),
+            }],
+        },
+    );
+    assert!(app.active_permission().is_none());
+
+    // Delete active stage thread -> auto-switches to pinned t-bg and promotes perm-bg
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadDeleted {
+            thread_id: "t-main".to_string(),
+            next_active_thread_id: "t-bg".to_string(),
+        },
+    );
+    assert_eq!(app.thread_store.active_thread_id, "t-bg");
+    assert_eq!(
+        app.active_permission().map(|p| p.request_id.as_str()),
+        Some("perm-bg")
+    );
+    let modal_screen = render_screen(&mut app, 90, 22);
+    assert!(modal_screen.contains("Reject (Deny)"), "{modal_screen}");
+
+    // Also verify reconnect split pruning points focused_pane to pinned fallback slot
+    let mut split_app = seed_two_threads_app();
+    split_app
+        .split
+        .pin_with_assignment(
+            "t-bg",
+            SlotAssignment {
+                layout: SplitLayout::TwoEqual,
+                pin_slot: 0,
+                stage_slot: 1,
+            },
+        )
+        .unwrap();
+    split_app.split.active_stage = Some("t-main".to_string());
+    split_app.split.focus_slot(SlotId::Slot2);
+    split_app.thread_store.active_thread_id = "t-main".to_string();
+    apply_hydrated_session(
+        &mut split_app,
+        &HydratedSession {
+            active_thread_id: "t-bg".to_string(),
+            threads: vec![HydratedThread {
+                id: "t-bg".to_string(),
+                title: "Background Fix".to_string(),
+                custom_name: None,
+                agent_provider: Some("agy".to_string()),
+                turns: Vec::new(),
+            }],
+        },
+    );
+    assert_eq!(split_app.thread_store.active_thread_id, "t-bg");
+    assert_eq!(split_app.split.focused_pane, SlotId::Slot1);
+}
+
+#[test]
+fn disconnect_sanitizes_reason_and_timeout_stops_spinner_and_reconnecting_badge() {
+    let mut app = App::new();
+
+    handle_daemon_disconnected(&mut app, "line1\n\t\x07line2\r\n".to_string());
+    assert_eq!(app.daemon_disconnected.as_deref(), Some("line1 line2"));
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Background server disconnected (line1 line2) — reconnecting...")
+    );
+    assert!(app.has_active_animation());
+    let reconnecting_screen = render_screen(&mut app, 110, 20);
+    assert!(
+        reconnecting_screen.contains(" disconnected · reconnecting "),
+        "{reconnecting_screen}"
+    );
+
+    handle_daemon_disconnected(&mut app, "  \n\x00\t ".to_string());
+    assert_eq!(app.daemon_disconnected.as_deref(), Some("connection lost"));
+
+    handle_daemon_disconnected(&mut app, "reconnect timed out — /:reload to retry".to_string());
+    assert!(!app.has_active_animation());
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Background server disconnected (reconnect timed out — /:reload to retry)")
+    );
+    let timeout_screen = render_screen(&mut app, 110, 20);
+    assert!(timeout_screen.contains(" disconnected "), "{timeout_screen}");
+    assert!(!timeout_screen.contains("reconnecting"), "{timeout_screen}");
+}
+
+#[test]
+fn confirm_delete_thread_uses_display_title_for_custom_names() {
+    let mut app = seed_two_threads_app();
+    if let Some(t) = app.thread_store.threads.iter_mut().find(|t| t.id == "t-bg") {
+        t.custom_name = Some("Custom Label".to_string());
+    }
+    app.submit_composer_prompt("/:delete t-bg");
+    let modal = app.modals.thread_delete().expect("delete modal");
+    assert_eq!(modal.title, "[Custom Label] Background Fix");
+}

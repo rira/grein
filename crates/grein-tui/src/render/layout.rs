@@ -204,6 +204,8 @@ pub(super) fn right_pane_selection_colors(
         let sel_bg = theme.selection_bg;
         let sel_fg = if theme.selection_fg != Color::Reset && theme.selection_fg != sel_bg {
             theme.selection_fg
+        } else if sel_bg == Color::Reset && theme.selection_fg == Color::Reset {
+            Color::Reset
         } else {
             contrast_fg_for_bg(sel_bg, theme)
         };
@@ -634,5 +636,17 @@ mod tests {
         assert_eq!(dark_cell.symbol(), "h");
         assert_eq!(dark_cell.fg, dark.text);
         assert_eq!(dark_cell.bg, dark.panel_bg);
+    }
+
+    #[test]
+    fn right_pane_selection_colors_returns_reset_when_sel_bg_and_fg_are_reset() {
+        let app = AppState::default();
+        let mut theme = ThemePalette::from_preset(ThemePreset::Ansi);
+        theme.selection_bg = Color::Reset;
+        theme.selection_fg = Color::Reset;
+        assert_eq!(
+            right_pane_selection_colors(&app, &theme, FocusedPane::Transcript),
+            (Color::Reset, Color::Reset)
+        );
     }
 }

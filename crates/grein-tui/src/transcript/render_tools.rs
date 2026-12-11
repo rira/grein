@@ -129,7 +129,7 @@ pub(super) fn render_tool_call(
             suffix.push_str(&format!(" · {elapsed}"));
         }
         let head = format!("⚙ {tool_name}");
-        let mut spans = vec![Span::styled(head.clone(), Style::default().fg(theme.warning))];
+        let mut spans = vec![Span::styled(head.clone(), Style::default().fg(theme.accent))];
         if let Some(sum) = summary {
             if width == 0 {
                 spans.push(Span::styled(

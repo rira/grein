@@ -28,34 +28,25 @@ impl App {
 
     pub(crate) fn switch_settings_modal_tab(&mut self, tab: SettingsModalTab) {
         let mut reverted = false;
-        let preset_orig;
-        let overrides_orig;
+        let mut preset_orig = None;
         if let Some(picker) = self.modals.settings_mut() {
             let old_tab = picker.active_tab;
             if old_tab == SettingsModalTab::Themes && tab != SettingsModalTab::Themes {
                 preset_orig = Some(picker.original_preset);
-                overrides_orig = Some(picker.original_overrides.clone());
                 picker.selected_idx = ThemePreset::all()
                     .iter()
                     .position(|&p| p == picker.original_preset)
                     .unwrap_or(0);
                 reverted = true;
-            } else {
-                preset_orig = None;
-                overrides_orig = None;
             }
             picker.active_tab = tab;
             picker.color_input = None;
             picker.color_error = None;
             self.interaction.settings_color_cursor = 0;
-        } else {
-            preset_orig = None;
-            overrides_orig = None;
         }
         if reverted {
-            if let (Some(p), Some(ov)) = (preset_orig, overrides_orig) {
+            if let Some(p) = preset_orig {
                 self.ui_prefs.theme_preset = p;
-                self.ui_prefs.theme_overrides = ov;
             }
             self.recompute_theme_palette();
         }

@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 
 fn provider_display_for_id(providers: &[AgentProviderInfo], id: &str) -> String {
     providers
@@ -92,7 +92,7 @@ pub(super) fn render_agent_picker_modal(
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(" · Default: ", Style::default().fg(theme.muted)),
-        Span::styled(default_label, Style::default().fg(theme.text)),
+        Span::styled(default_label, theme_text_style(theme)),
     ]);
 
     let lines: Vec<Line<'static>> = if providers.is_empty() {
@@ -154,7 +154,7 @@ pub(super) fn render_agent_picker_modal(
                     ])
                 } else {
                     let name_style = if provider.available {
-                        Style::default().fg(theme.text)
+                        theme_text_style(theme)
                     } else {
                         Style::default().fg(theme.muted)
                     };

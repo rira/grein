@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use super::chrome::{
     display_width, format_status_git_branch, tail_single_line, truncate_single_line, SPINNER_FRAMES,
 };
+use super::layout::theme_text_style;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DropTier {
@@ -186,7 +187,7 @@ pub fn format_agent_footer_line(
         {
             segments.push(TelemetrySegment {
                 text: model.to_string(),
-                style: Style::default().fg(theme.text),
+                style: theme_text_style(theme),
                 tier: DropTier::High,
                 compact_fallback: None,
             });

@@ -13,7 +13,7 @@ use ratatui::Frame;
 
 use super::layout::{
     right_pane_border_style_for_slot, right_pane_selection_colors, rounded_block_styled,
-    theme_text_fg,
+    theme_text_fg, theme_text_style,
 };
 
 fn map_pty_color(color: PtyColor, default_color: Color, truecolor: bool) -> Color {
@@ -227,9 +227,7 @@ pub(super) fn render_terminal_pane_opts_with_color_support(
         terminal_focused,
     );
     let title_style = if terminal_focused {
-        Style::default()
-            .fg(theme.border_focused)
-            .add_modifier(Modifier::BOLD)
+        theme_text_style(theme).add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme.muted)
     };

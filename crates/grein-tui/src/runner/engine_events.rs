@@ -584,6 +584,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             rebuild_tree_nodes(app);
             app.select_active_thread_in_tree();
             app.sync_focus_for_active_thread();
+            app.promote_eligible_deferred_permissions();
             app.composer.composer_completion_dismissed = false;
             let prev_cwd = app.composer.last_autocomplete_cwd.clone();
             app.refresh_autocomplete_context_for_active(prev_cwd);

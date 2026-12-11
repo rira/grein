@@ -24,6 +24,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Transactional Settings -> Colors Editing (`grein-tui`):**
   - Switched `SettingsModalTab::Colors` to transactional draft/commit semantics (`Left`/`Right` or `Space` cycles swatches, `e` opens hex color input, `Enter` commits draft or saves and closes modal, `Esc` reverts uncommitted edits) with explicit modal hit-map support.
 
+## [0.13.6] - 2026-12-11
+
 ### Added
 - **Shell-Only Prompt History & Agent-Repo-Scoped `@` Fuzzy File Picker (`grein-cli`, `grein-tui`):**
   - Gated `PromptHistoryProvider` strictly to interactive `WRITE · SHELL` and inline `!cmd` prompts so normal agent prose uses `EnglishDictionaryProvider`, transcript symbols, and `@` files instead of repeating old prompts.

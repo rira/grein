@@ -356,12 +356,12 @@ fn test_render_lines_user_assistant_join_error_and_tool_cards() {
     assert_eq!(asst_line.spans[2].content, "world");
     assert!(asst_line.spans[2].style.add_modifier.contains(Modifier::BOLD));
 
-    // Running ToolCall: yellow ⚙ grep + DarkGray (pattern)
+    // Running ToolCall: cyan ⚙ grep + DarkGray (pattern)
     let running_line = rendered
         .iter()
         .find(|l| line_text(l) == "⚙ grep (pattern)")
         .expect("running tool call missing");
-    assert_eq!(running_line.spans[0].style.fg, Some(Color::Yellow));
+    assert_eq!(running_line.spans[0].style.fg, Some(Color::Cyan));
     assert_eq!(running_line.spans[1].style.fg, Some(Color::DarkGray));
 
     // Collapsed completed ToolCall: ▶ ✓ read_file (src/lib.rs) · 6 lines  [Ctrl+O]

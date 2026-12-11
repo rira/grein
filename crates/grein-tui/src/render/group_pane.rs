@@ -5,7 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph};
 use ratatui::Frame;
 
-use super::layout::{rounded_block_styled, themed_border_style};
+use super::layout::{rounded_block_styled, theme_text_style, themed_border_style};
 
 pub(super) fn push_diff_stat_spans(
     spans: &mut Vec<Span<'static>>,
@@ -153,9 +153,7 @@ pub(super) fn format_agent_pane_title_with_badge(
         })
         .add_modifier(Modifier::BOLD);
     let title_style = if pane_focused {
-        Style::default()
-            .fg(theme.text)
-            .add_modifier(Modifier::BOLD)
+        theme_text_style(theme).add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme.muted)
     };
@@ -275,9 +273,7 @@ pub(super) fn render_group_pane_with_borders(
         })
         .add_modifier(Modifier::BOLD);
     let title_text_style = if focused {
-        Style::default()
-            .fg(theme.text)
-            .add_modifier(Modifier::BOLD)
+        theme_text_style(theme).add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme.muted)
     };
@@ -342,7 +338,7 @@ pub(super) fn render_group_pane_with_borders(
         ]),
         Line::from(vec![
             Span::styled(" Contains: ", Style::default().fg(theme.muted)),
-            Span::styled(summary_text, Style::default().fg(theme.text)),
+            Span::styled(summary_text, theme_text_style(theme)),
         ]),
     ];
     if state.is_depth_zero_thread(group_id)
@@ -378,7 +374,7 @@ pub(super) fn render_group_pane_with_borders(
         });
         prof_spans.push(Span::styled(
             details.join(" · "),
-            Style::default().fg(theme.text),
+            theme_text_style(theme),
         ));
         lines.push(Line::from(prof_spans));
     }
@@ -408,7 +404,7 @@ pub(super) fn render_group_pane_with_borders(
                     Span::styled(format!("   {arrow} "), Style::default().fg(theme.accent)),
                     Span::styled(
                         child_label,
-                        Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
+                        theme_text_style(theme).add_modifier(Modifier::BOLD),
                     ),
                     Span::styled("  [group · Enter]", Style::default().fg(theme.muted)),
                 ]));
@@ -421,7 +417,7 @@ pub(super) fn render_group_pane_with_borders(
                 };
                 lines.push(Line::from(vec![
                     Span::styled("   >_ ", Style::default().fg(theme.accent)),
-                    Span::styled(child_label, Style::default().fg(theme.text)),
+                    Span::styled(child_label, theme_text_style(theme)),
                     Span::styled(format!("  {status_label}"), Style::default().fg(status_color)),
                 ]));
             } else {
@@ -437,7 +433,7 @@ pub(super) fn render_group_pane_with_borders(
                 };
                 let mut spans = vec![
                     Span::styled(format!("   {glyph} "), Style::default().fg(color)),
-                    Span::styled(child_label, Style::default().fg(theme.text)),
+                    Span::styled(child_label, theme_text_style(theme)),
                     Span::styled(format!("  {raw_status}"), Style::default().fg(color)),
                 ];
                 if let Some(provider) = state
@@ -464,7 +460,7 @@ pub(super) fn render_group_pane_with_borders(
     )));
     lines.push(Line::from(Span::styled(
         "   [a] Agent · [s] Shell · [:] Palette",
-        Style::default().fg(theme.text),
+        theme_text_style(theme),
     )));
     lines.push(Line::from(Span::styled(
         "   [r] rename · [d] delete · [Space] fold · [Enter] open/fold · [z] zoom",

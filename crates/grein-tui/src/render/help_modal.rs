@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 
 pub use crate::fuzzy::fuzzy_match_positions;
 use crate::fuzzy::{FuzzyMatcher, UnicodeDpFuzzyMatcher};
@@ -399,7 +399,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             section: CMD_SEC,
             keys: "/:<cmd> /:clear(/clear)".to_string(),
             description: "/:copy /:usage /:commands /:pin /:zoom /:quit".to_string(),
-            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands switch jump go pin unpin unpin-all split zoom hide show quit exit",
+            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit",
         },
     ]);
 
@@ -483,7 +483,7 @@ pub(super) fn compute_help_modal_layout(
     let key_hl_style = Style::default()
         .fg(theme.accent)
         .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-    let desc_base_style = Style::default().fg(theme.text);
+    let desc_base_style = theme_text_style(theme);
     let desc_hl_style = Style::default()
         .fg(theme.accent)
         .add_modifier(Modifier::BOLD);

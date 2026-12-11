@@ -17,7 +17,7 @@ use super::composer::{
     composer_text_width, layout_composer_visual_rows_styled, render_composer_pane,
 };
 use super::group_pane::{render_group_pane_with_borders, GroupPaneOptions};
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 use super::panes::{
     render_agent_transcript_pane_for_slot, render_terminal_pane_opts_with_color_support,
     render_worktree_diff_pane_opts,
@@ -52,9 +52,7 @@ fn render_empty_stage_pane(
         return None;
     }
     let title_style = if pane_focused {
-        Style::default()
-            .fg(theme.text)
-            .add_modifier(Modifier::BOLD)
+        theme_text_style(theme).add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme.muted)
     };

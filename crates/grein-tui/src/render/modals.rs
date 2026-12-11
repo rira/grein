@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::layout::{centered_popup_rect, rounded_block, rounded_popup_block};
+use super::layout::{centered_popup_rect, rounded_block, rounded_popup_block, theme_text_style};
 use super::settings_modal::{render_settings_modal_with_color_support, SettingsModalHitMap};
 
 pub(super) fn render_config_picker_modal(
@@ -141,7 +141,7 @@ pub(super) fn render_config_picker_modal(
             let mut spans = vec![
                 Span::raw(marker),
                 Span::raw("  "),
-                Span::styled(label, Style::default().fg(theme.text)),
+                Span::styled(label, theme_text_style(theme)),
             ];
             if let Some(d) = desc {
                 spans.push(Span::styled(
@@ -218,9 +218,7 @@ pub(super) fn render_worktree_delete_modal(
     } else {
         lines.push(Line::from(Span::styled(
             format!("Delete worktree {}? [y/N]", pending.label),
-            Style::default()
-                .fg(theme.text)
-                .add_modifier(Modifier::BOLD),
+            theme_text_style(theme).add_modifier(Modifier::BOLD),
         )));
     }
     lines.push(Line::from(Span::styled(
@@ -322,9 +320,7 @@ pub(super) fn render_thread_delete_modal(
         Line::raw(""),
         Line::from(Span::styled(
             format!("Delete context \"{display}\"?"),
-            Style::default()
-                .fg(theme.text)
-                .add_modifier(Modifier::BOLD),
+            theme_text_style(theme).add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
             impact_msg,
@@ -367,9 +363,7 @@ pub(super) fn render_action_confirm_modal(
         Line::raw(""),
         Line::from(Span::styled(
             pending.summary.clone(),
-            Style::default()
-                .fg(theme.text)
-                .add_modifier(Modifier::BOLD),
+            theme_text_style(theme).add_modifier(Modifier::BOLD),
         )),
         Line::raw(""),
         Line::from(Span::styled(
@@ -547,7 +541,7 @@ pub(super) fn render_worktree_autocomplete_popup(
                             Span::styled(" │ ", Style::default().fg(theme.muted)),
                             Span::styled(
                                 format!("{branch}{primary_tag}"),
-                                Style::default().fg(theme.text),
+                                theme_text_style(theme),
                             ),
                         ];
                         if entry.dirty_count > 0 {

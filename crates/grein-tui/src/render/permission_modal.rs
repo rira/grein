@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
-use super::layout::{centered_popup_rect, rounded_popup_block};
+use super::layout::{centered_popup_rect, rounded_popup_block, theme_text_style};
 
 use crate::app::{AppState, PendingPermission};
 use crate::theme::ThemePalette;
@@ -22,6 +22,7 @@ fn humanize_permission_kind(kind: &str) -> Cow<'_, str> {
         "allow_session" => Cow::Borrowed("Allow in session"),
         "reject_once" => Cow::Borrowed("Deny once"),
         "reject_always" => Cow::Borrowed("Deny always"),
+        "deny" => Cow::Borrowed("Deny"),
         _ => Cow::Borrowed(trimmed),
     }
 }
@@ -80,7 +81,7 @@ fn build_context_header_line(
             spans.push(Span::styled(" · ", Style::default().fg(theme.muted)));
         }
         spans.push(Span::styled(label, Style::default().fg(theme.muted)));
-        spans.push(Span::styled(value, Style::default().fg(theme.text)));
+        spans.push(Span::styled(value, theme_text_style(theme)));
     };
     if let Some(title) = thread_title {
         push_part("Thread: ", title);
@@ -141,7 +142,7 @@ fn build_wrapped_description(
     }
     let desc_lines: Vec<Line<'static>> = effective
         .lines()
-        .map(|line| Line::from(Span::styled(line.to_string(), Style::default().fg(theme.text))))
+        .map(|line| Line::from(Span::styled(line.to_string(), theme_text_style(theme))))
         .collect();
     if desc_lines.is_empty() {
         return Vec::new();
@@ -202,7 +203,7 @@ fn build_visible_option_lines(
             } else {
                 Line::from(vec![
                     Span::raw("  "),
-                    Span::styled(format!("{num}. {label}"), Style::default().fg(theme.text)),
+                    Span::styled(format!("{num}. {label}"), theme_text_style(theme)),
                     Span::styled(kind_suffix, Style::default().fg(theme.muted)),
                 ])
             }

@@ -184,13 +184,7 @@ impl App {
             return;
         }
         let tid = thread_id.into();
-        let title = self
-            .thread_store
-            .threads
-            .iter()
-            .find(|t| t.id == tid)
-            .map(|t| t.title.clone())
-            .unwrap_or_default();
+        let title = self.display_title_for(&tid, &tid);
         self.modals
             .set_thread_delete(PendingThreadDelete { thread_id: tid, title });
     }

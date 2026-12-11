@@ -9,7 +9,7 @@ use crate::theme::ThemePalette;
 use crate::ui::tree::compute_tree_scroll_offset;
 
 use super::chrome::truncate_single_line;
-use super::layout::rounded_block;
+use super::layout::{rounded_block, theme_text_style};
 
 pub(super) fn format_slash_popup_row(
     cand: &SlashPopupCandidate,
@@ -29,9 +29,12 @@ pub(super) fn format_slash_popup_row(
         Span::raw("  ")
     };
     let cmd_style = with_bg(
-        Style::default()
-            .fg(if is_sel { theme.accent } else { theme.text })
-            .add_modifier(Modifier::BOLD),
+        if is_sel {
+            Style::default().fg(theme.accent)
+        } else {
+            theme_text_style(theme)
+        }
+        .add_modifier(Modifier::BOLD),
     );
     let muted_style = with_bg(Style::default().fg(theme.muted));
 

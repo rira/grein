@@ -634,7 +634,7 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         vp.scroll_offset().min(max_scroll)
     };
 
-    let mut title = format_agent_pane_title_with_badge(
+    let title = format_agent_pane_title_with_badge(
         state,
         theme,
         display_thread_id,
@@ -644,16 +644,6 @@ pub(super) fn render_agent_transcript_pane_for_slot(
         home_dir,
         initial_cwd,
     );
-    let title_style = if pane_focused {
-        Style::default()
-            .fg(theme.border_focused)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(theme.muted)
-    };
-    if let Some(first_span) = title.spans.first_mut() {
-        first_span.style = first_span.style.patch(title_style);
-    }
     let transcript_border_style = right_pane_border_style_for_slot(
         state,
         theme,

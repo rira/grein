@@ -60,12 +60,12 @@ impl SyntaxPalette {
                 diff_meta: theme.warning,
             };
         }
-        let attribute = if theme.border_focused != theme.accent {
-            theme.border_focused
-        } else if theme.diff_hunk != theme.accent {
+        let attribute = if theme.diff_hunk != theme.accent {
             theme.diff_hunk
-        } else {
+        } else if theme.dirty != theme.accent {
             theme.dirty
+        } else {
+            theme.border_focused
         };
         Self {
             keyword: theme.accent_secondary,

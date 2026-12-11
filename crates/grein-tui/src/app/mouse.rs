@@ -584,6 +584,7 @@ impl App {
                                     picker.settings_selected = row;
                                 }
                                 self.toggle_setting_at(row);
+                                self.interaction.settings_modal_hit_map = None;
                             }
                         }
                     }
@@ -605,6 +606,9 @@ impl App {
                 if hit_map.popup_area.contains(pos) =>
             {
                 let is_up = matches!(mouse.kind, MouseEventKind::ScrollUp);
+                if !self.modals.settings().is_some_and(|p| p.color_input.is_some()) {
+                    self.interaction.settings_modal_hit_map = None;
+                }
                 self.step_settings_modal_selection(is_up);
                 true
             }

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use crate::app::render_cache::StatusNoticeKind;
+use crate::app::render_cache::{is_reconnect_timed_out, StatusNoticeKind};
 use crate::app::{App, AppAction};
 use crate::engine_port::{HydratedSession, ThreadMeta, TuiEngineEvent, TuiEnginePort};
 
@@ -11,9 +11,27 @@ use super::engine_events::{apply_engine_event, apply_hydrated_session};
 use super::transcript_sync::prune_split_for_threads;
 use super::tree_order::rebuild_tree_nodes;
 
+fn sanitize_disconnect_reason(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let collapsed: Vec<&str> = cleaned.split_whitespace().collect();
+    if collapsed.is_empty() {
+        "connection lost".to_string()
+    } else {
+        collapsed.join(" ")
+    }
+}
+
 pub fn handle_daemon_disconnected(app: &mut App, reason: String) {
-    let msg = format!("Background server disconnected ({reason}) — reconnecting...");
-    app.daemon_disconnected = Some(reason);
+    let sanitized = sanitize_disconnect_reason(&reason);
+    let msg = if is_reconnect_timed_out(&sanitized) {
+        format!("Background server disconnected ({sanitized})")
+    } else {
+        format!("Background server disconnected ({sanitized}) — reconnecting...")
+    };
+    app.daemon_disconnected = Some(sanitized);
     app.set_typed_notice(StatusNoticeKind::Warning, msg, None);
 }
 
@@ -163,8 +181,6 @@ pub(super) fn apply_reconnected_session(
     let prev_input = app.composer.input_buffer.clone();
     let prev_cursor = app.composer.cursor_position;
     let prev_focused_pane = app.interaction.focused_pane;
-    let prev_focus = app.interaction.focused_pane;
-    let prev_active_focus = app.interaction.focused_pane;
     let prev_sidebar_view = app.worktree_panel.sidebar_view;
     let prev_collapsed_threads = app.thread_store.collapsed_threads.clone();
     let prev_last_visited_child = app.thread_store.last_visited_child.clone();
@@ -220,8 +236,6 @@ pub(super) fn apply_reconnected_session(
             app.composer.cursor_position = prev_cursor.min(app.composer.input_buffer.len());
         }
         app.interaction.focused_pane = prev_focused_pane;
-        app.interaction.focused_pane = prev_focus;
-        app.interaction.focused_pane = prev_active_focus;
         app.sync_focus_for_active_thread();
         rebuild_tree_nodes(app);
         app.select_active_thread_in_tree();
