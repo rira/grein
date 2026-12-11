@@ -384,20 +384,20 @@ fn test_scanner_intermediate_ignore_dcs_overflow_and_utf8_recovery() {
 #[test]
 fn test_pty_state_resize_clamping_eviction_and_cols_one_wrap() {
     let mut state = PtyState::new(10, 20);
-    state.set_scroll_region(3, 8);
-    assert!(state.scroll_region_active());
+    state.vt.set_scroll_region(3, 8);
+    assert!(state.vt.scroll_region_active());
 
     // Invalid region (top >= bottom) resets scroll region
-    state.set_scroll_region(5, 3);
-    assert!(!state.scroll_region_active());
+    state.vt.set_scroll_region(5, 3);
+    assert!(!state.vt.scroll_region_active());
 
     // Bottom=0 means max_row; resizing shrinks scroll_bottom and resets scroll_top when inverted
-    state.set_scroll_region(4, 0);
-    assert!(state.scroll_region_active());
+    state.vt.set_scroll_region(4, 0);
+    assert!(state.vt.scroll_region_active());
     state.resize(6, 20);
-    assert!(state.scroll_region_active());
+    assert!(state.vt.scroll_region_active());
     state.resize(2, 20);
-    assert!(!state.scroll_region_active());
+    assert!(!state.vt.scroll_region_active());
 
     // Eviction past 1000 scrollback rows
     for i in 0..1050usize {
@@ -416,7 +416,7 @@ fn test_pty_state_resize_clamping_eviction_and_cols_one_wrap() {
     // Minimum 2x2 clamping + cols == 2 wrap scroll and cols == 4 / cols == 3 wide-char wrap
     let mut scanner = TerminalScanner::default();
     let mut min_clamped = PtyState::new(1, 1);
-    assert_eq!(min_clamped.parser.screen().size(), (2, 2));
+    assert_eq!(min_clamped.vt.screen().size(), (2, 2));
     let mut responses = Vec::new();
     process_pty_bytes(b"abcd\xf0\x9f\x93\xa6\r\n", &mut scanner, &mut min_clamped, &mut responses);
 
@@ -542,7 +542,7 @@ fn test_csi_compat_homebrew_progress_overwrite_and_no_duplicate_scrollback() {
 
     process_pty_bytes(&stream, &mut scanner, &mut state, &mut responses);
 
-    let contents = state.parser.screen().contents();
+    let contents = state.vt.screen().contents();
     assert!(
         contents.contains("Downloading 10%"),
         "expected final tick on screen: {contents:?}"
@@ -582,12 +582,12 @@ fn test_csi_compat_pending_wrap_on_cpl_and_cuu() {
         &mut state,
         &mut responses,
     );
-    assert_eq!(state.parser.screen().cursor_position(), (2, 10));
+    assert_eq!(state.vt.screen().cursor_position(), (2, 10));
 
     // CSI 2 F must clear pending-wrap via CR and move up 2 rows to (0, 0).
     process_pty_bytes(b"\x1b[2FNEW", &mut scanner, &mut state, &mut responses);
     let row0: String = (0..5)
-        .map(|c| state.parser.screen().cell(0, c).unwrap().contents())
+        .map(|c| state.vt.screen().cell(0, c).unwrap().contents())
         .collect();
     assert_eq!(row0, "NEWe0");
     assert!(state.scrollback.is_empty());
@@ -599,7 +599,7 @@ fn test_csi_compat_pending_wrap_on_cpl_and_cuu() {
         &mut state,
         &mut responses,
     );
-    assert_eq!(state.parser.screen().cell(1, 9).unwrap().contents(), "Z");
+    assert_eq!(state.vt.screen().cell(1, 9).unwrap().contents(), "Z");
 }
 
 #[test]
@@ -615,7 +615,7 @@ fn test_csi_compat_save_restore_hvp_hpa_hpr_vpr_altscreen_and_clear_scrollback()
         &mut state,
         &mut responses,
     );
-    assert_eq!(state.parser.screen().cell(1, 2).unwrap().contents(), "Z");
+    assert_eq!(state.vt.screen().cell(1, 2).unwrap().contents(), "Z");
 
     // CSI ?1048h / ?1048l
     process_pty_bytes(
@@ -624,13 +624,13 @@ fn test_csi_compat_save_restore_hvp_hpa_hpr_vpr_altscreen_and_clear_scrollback()
         &mut state,
         &mut responses,
     );
-    assert_eq!(state.parser.screen().cell(2, 3).unwrap().contents(), "W");
+    assert_eq!(state.vt.screen().cell(2, 3).unwrap().contents(), "W");
 
     // Resize smaller after saving cursor, then CSI u / ESC 8 must clamp safely without panicking.
     process_pty_bytes(b"\x1b[6;18H\x1b[s", &mut scanner, &mut state, &mut responses);
     state.resize(3, 8);
     process_pty_bytes(b"\x1b[uA\x1b8B", &mut scanner, &mut state, &mut responses);
-    let (r, c) = state.parser.screen().cursor_position();
+    let (r, c) = state.vt.screen().cursor_position();
     assert!(r < 3 && c <= 8, "cursor out of bounds after restore: ({r}, {c})");
 
     // Reset back to 6x20 for remaining checks
@@ -644,26 +644,26 @@ fn test_csi_compat_save_restore_hvp_hpa_hpr_vpr_altscreen_and_clear_scrollback()
         &mut state,
         &mut responses,
     );
-    assert_eq!(state.parser.screen().cell(2, 3).unwrap().contents(), "A");
-    assert_eq!(state.parser.screen().cell(0, 0).unwrap().contents(), "B");
-    assert_eq!(state.parser.screen().cell(0, 6).unwrap().contents(), "C");
-    assert_eq!(state.parser.screen().cell(0, 9).unwrap().contents(), "D");
-    assert_eq!(state.parser.screen().cell(2, 10).unwrap().contents(), "E");
-    assert_eq!(state.parser.screen().cell(3, 0).unwrap().contents(), "F");
+    assert_eq!(state.vt.screen().cell(2, 3).unwrap().contents(), "A");
+    assert_eq!(state.vt.screen().cell(0, 0).unwrap().contents(), "B");
+    assert_eq!(state.vt.screen().cell(0, 6).unwrap().contents(), "C");
+    assert_eq!(state.vt.screen().cell(0, 9).unwrap().contents(), "D");
+    assert_eq!(state.vt.screen().cell(2, 10).unwrap().contents(), "E");
+    assert_eq!(state.vt.screen().cell(3, 0).unwrap().contents(), "F");
 
     // CSI E at bottom row must not push spurious scrollback
     let sb_before_cnl = state.scrollback.len();
     process_pty_bytes(b"\x1b[6;5H\x1b[2EG", &mut scanner, &mut state, &mut responses);
     assert_eq!(state.scrollback.len(), sb_before_cnl);
-    assert_eq!(state.parser.screen().cell(5, 0).unwrap().contents(), "G");
+    assert_eq!(state.vt.screen().cell(5, 0).unwrap().contents(), "G");
 
     // CSI ?1047h / ?1047l
     process_pty_bytes(b"\x1b[?1047hALT", &mut scanner, &mut state, &mut responses);
-    assert!(state.parser.screen().alternate_screen());
-    assert!(state.parser.screen().contents().contains("ALT"));
+    assert!(state.vt.screen().alternate_screen());
+    assert!(state.vt.screen().contents().contains("ALT"));
     process_pty_bytes(b"\x1b[?1047l", &mut scanner, &mut state, &mut responses);
-    assert!(!state.parser.screen().alternate_screen());
-    assert_eq!(state.parser.screen().cell(5, 0).unwrap().contents(), "G");
+    assert!(!state.vt.screen().alternate_screen());
+    assert_eq!(state.vt.screen().cell(5, 0).unwrap().contents(), "G");
 
     // Push lines into scrollback, then CSI 3 J clears scrollback & resets offset without clearing screen.
     for i in 0..10 {
@@ -680,7 +680,7 @@ fn test_csi_compat_save_restore_hvp_hpa_hpr_vpr_altscreen_and_clear_scrollback()
     process_pty_bytes(b"\x1b[3J", &mut scanner, &mut state, &mut responses);
     assert!(state.scrollback.is_empty());
     assert_eq!(state.scrollback_offset, 0);
-    assert!(state.parser.screen().contents().contains("row9"));
+    assert!(state.vt.screen().contents().contains("row9"));
 }
 
 #[test]
@@ -715,7 +715,7 @@ fn test_sync_output_2026_batches_updates_and_expires_after_timeout() {
         &on_update,
         t0,
     );
-    assert!(state.parser.screen().contents().contains("Frame1"));
+    assert!(state.vt.screen().contents().contains("Frame1"));
     assert_eq!(updates.load(Ordering::SeqCst), 0);
 
     // End sync output: flushes on_update.
@@ -728,7 +728,7 @@ fn test_sync_output_2026_batches_updates_and_expires_after_timeout() {
         &on_update,
         t0 + Duration::from_millis(10),
     );
-    assert!(state.parser.screen().contents().contains("Frame1-done"));
+    assert!(state.vt.screen().contents().contains("Frame1-done"));
     assert_eq!(updates.load(Ordering::SeqCst), 1);
 
     // Both ?2026l and ?2026h in the same batch: flushes once for the completed frame,

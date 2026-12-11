@@ -4,18 +4,44 @@ pub use grein_core::port::dto::{
     PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
 };
 
+use super::vt_tracker::{ScrollbackSink, TrackedVtParser};
+
 const DEFAULT_SCROLLBACK_LEN: usize = 1000;
 
 pub(super) struct PtyState {
-    pub(super) parser: vt100::Parser,
+    pub(super) vt: TrackedVtParser,
     pub(super) scrollback: VecDeque<(Vec<PtyCell>, bool)>,
     pub(super) scrollback_offset: usize,
-    scroll_top: u16,
-    scroll_bottom: u16,
     pub(super) current_cwd: Option<String>,
     pub(super) last_os_cwd: Option<String>,
     pub(super) exited: bool,
     pub(super) exit_code: Option<i32>,
+}
+
+pub(super) struct PtyScrollbackSink<'a> {
+    scrollback: &'a mut VecDeque<(Vec<PtyCell>, bool)>,
+    scrollback_offset: &'a mut usize,
+}
+
+impl ScrollbackSink for PtyScrollbackSink<'_> {
+    fn push_row(&mut self, row: Vec<PtyCell>, wrapped: bool) {
+        if self.scrollback.len() >= DEFAULT_SCROLLBACK_LEN {
+            self.scrollback.pop_front();
+        }
+        self.scrollback.push_back((row, wrapped));
+        if *self.scrollback_offset > 0 {
+            *self.scrollback_offset = self.scrollback.len().min(*self.scrollback_offset + 1);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.scrollback.clear();
+        *self.scrollback_offset = 0;
+    }
+
+    fn on_alternate_screen(&mut self) {
+        *self.scrollback_offset = 0;
+    }
 }
 
 impl PtyState {
@@ -23,11 +49,9 @@ impl PtyState {
         let rows = rows.max(super::MIN_PTY_ROWS);
         let cols = cols.max(super::MIN_PTY_COLS);
         Self {
-            parser: vt100::Parser::new(rows, cols, 0),
+            vt: TrackedVtParser::new(rows, cols),
             scrollback: VecDeque::new(),
             scrollback_offset: 0,
-            scroll_top: 0,
-            scroll_bottom: rows.saturating_sub(1),
             current_cwd: None,
             last_os_cwd: None,
             exited: false,
@@ -35,66 +59,31 @@ impl PtyState {
         }
     }
 
-    pub(super) fn scroll_region_active(&self) -> bool {
-        let (rows, _) = self.parser.screen().size();
-        self.scroll_top != 0 || self.scroll_bottom != rows.saturating_sub(1)
+    pub(super) fn scrollback_sink(&mut self) -> (&mut TrackedVtParser, PtyScrollbackSink<'_>) {
+        (
+            &mut self.vt,
+            PtyScrollbackSink {
+                scrollback: &mut self.scrollback,
+                scrollback_offset: &mut self.scrollback_offset,
+            },
+        )
     }
 
+    #[cfg(test)]
     pub(super) fn push_scrollback_row(&mut self, row: Vec<PtyCell>, wrapped: bool) {
-        if self.scrollback.len() >= DEFAULT_SCROLLBACK_LEN {
-            self.scrollback.pop_front();
-        }
-        self.scrollback.push_back((row, wrapped));
-        if self.scrollback_offset > 0 {
-            self.scrollback_offset = self.scrollback.len().min(self.scrollback_offset + 1);
-        }
-    }
-
-    pub(super) fn set_scroll_region(&mut self, top: u16, bottom: u16) {
-        let (rows, _) = self.parser.screen().size();
-        let max_row = rows.saturating_sub(1);
-        let top = top.saturating_sub(1);
-        let bottom = if bottom == 0 {
-            max_row
-        } else {
-            (bottom - 1).min(max_row)
-        };
-        if top < bottom {
-            self.scroll_top = top;
-            self.scroll_bottom = bottom;
-        } else {
-            self.scroll_top = 0;
-            self.scroll_bottom = max_row;
-        }
+        let (_, mut sink) = self.scrollback_sink();
+        sink.push_row(row, wrapped);
     }
 
     pub(super) fn resize(&mut self, rows: u16, cols: u16) {
         let rows = rows.max(super::MIN_PTY_ROWS);
         let cols = cols.max(super::MIN_PTY_COLS);
-        let (old_rows, _) = self.parser.screen().size();
-        if self.scroll_bottom == old_rows.saturating_sub(1) {
-            self.scroll_bottom = rows.saturating_sub(1);
-        }
-        if self.scroll_bottom >= rows {
-            self.scroll_bottom = rows.saturating_sub(1);
-        }
-        if self.scroll_bottom < self.scroll_top {
-            self.scroll_top = 0;
-        }
-        self.parser.set_size(rows, cols);
+        self.vt.set_size(rows, cols);
         self.clamp_scrollback_offset(self.scrollback_offset);
     }
 
-    pub(super) fn reset(&mut self) {
-        let (rows, _) = self.parser.screen().size();
-        self.scrollback.clear();
-        self.scrollback_offset = 0;
-        self.scroll_top = 0;
-        self.scroll_bottom = rows.saturating_sub(1);
-    }
-
     pub(super) fn clamp_scrollback_offset(&mut self, target: usize) -> usize {
-        if self.parser.screen().alternate_screen() {
+        if self.vt.screen().alternate_screen() {
             self.scrollback_offset = 0;
         } else {
             self.scrollback_offset = target.min(self.scrollback.len());
@@ -103,7 +92,7 @@ impl PtyState {
     }
 
     pub(super) fn snapshot(&self) -> PtyScreenSnapshot {
-        let screen = self.parser.screen();
+        let screen = self.vt.screen();
         let (rows, cols) = screen.size();
         let (cursor_row, cursor_col) = screen.cursor_position();
         let alternate_screen = screen.alternate_screen();

@@ -1,3 +1,18 @@
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::dialect::{
+    build_pty_shell_script, build_pty_shell_script_with_options, is_posix_shell,
+    posix_single_quote, resolve_default_shellrc_path_from_env, shell_command_args,
+    should_auto_enable_interactive, ShellQuoter, ShlexQuoter,
+};
+use super::exec::{
+    run_pipe_command, run_pipe_command_with_config, run_shell_command_with_color_pipes,
+    PipeCommandConfig,
+};
 use super::*;
 
 #[test]
@@ -484,30 +499,16 @@ fn test_resolve_default_shellrc_path_from_env_precedence() {
 #[cfg(unix)]
 #[test]
 fn test_pty_and_pipe_scrub_terminal_env_vars_isolated() {
-    const FLAG: &str = "GREIN_SHELL_ENV_SUBPROCESS";
-    if std::env::var_os(FLAG).is_none() {
-        let exe = std::env::current_exe().expect("test binary");
-        let mut cmd = Command::new(exe);
-        cmd.arg("--exact")
-            .arg("shell::tests::test_pty_and_pipe_scrub_terminal_env_vars_isolated")
-            .arg("--nocapture")
-            .env(FLAG, "1")
-            .env("CLICOLOR_FORCE", "1")
-            .env("GREIN_KEEP_TEST", "yes");
-        for &var in crate::pty_session::unix::SCRUBBED_TERMINAL_ENV_VARS {
-            cmd.env(var, format!("outer_{var}"));
-        }
-        let out = cmd.output().expect("run isolated test");
-        assert!(
-            out.status.success(),
-            "isolated test failed: {}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        return;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut env = ShellExecEnv::default();
+    env.set("CLICOLOR_FORCE", "1")
+        .set("GREIN_KEEP_TEST", "yes")
+        .remove("XDG_CONFIG_HOME")
+        .set("HOME", dir.path().to_string_lossy().as_ref());
+    for &var in crate::pty_session::unix::SCRUBBED_TERMINAL_ENV_VARS {
+        env.set(var, format!("outer_{var}"));
     }
 
-    let dir = tempfile::tempdir().expect("tempdir");
     let mut script = String::new();
     for &var in crate::pty_session::unix::SCRUBBED_TERMINAL_ENV_VARS {
         script.push_str(&format!(
@@ -518,21 +519,27 @@ fn test_pty_and_pipe_scrub_terminal_env_vars_isolated() {
         "printf 'KEEP=%s|TERM=%s|COLORTERM=%s|GREIN=%s|CF=%s\\n' \"$GREIN_KEEP_TEST\" \"$TERM\" \"$COLORTERM\" \"$GREIN\" \"${CLICOLOR_FORCE:-UNSET}\"",
     );
 
-    let pty_out = run_shell_command_with_pty_and_shell_blocking(
+    let pty_out = run_shell_command_with_pty_and_env_blocking(
         dir.path(),
         &script,
         Duration::from_secs(5),
         8192,
         Some("/bin/sh"),
+        &ShellExecOptions::default(),
+        &env,
     )
     .expect("pty env check");
-    let pipe_out = run_pipe_command(
+    let pipe_out = run_pipe_command_with_config(
         dir.path(),
         &script,
         Duration::from_secs(5),
         8192,
-        Some("/bin/sh"),
-        true,
+        &PipeCommandConfig {
+            shell_override: Some("/bin/sh"),
+            with_color_env: true,
+            options: None,
+            env: &env,
+        },
     )
     .expect("pipe env check");
 
@@ -696,56 +703,39 @@ fn test_pty_zsh_interactive_zshrc_collision_and_xdg_shellrc_isolated() {
         return;
     };
 
-    const FLAG: &str = "GREIN_ZSH_RC_SUBPROCESS";
     let dir = tempfile::tempdir().expect("tempdir");
-    if std::env::var_os(FLAG).is_none() {
-        let zdotdir = dir.path().join("zdot");
-        let xdg_cfg = dir.path().join("xdg_config");
-        std::fs::create_dir_all(&zdotdir).expect("mkdir zdot");
-        std::fs::create_dir_all(xdg_cfg.join("grein")).expect("mkdir xdg");
-        std::fs::write(
-            zdotdir.join(".zshrc"),
-            "alias ls='printf \"ZSHRC_LS:%s\\n\"'\nalias grep='printf \"ZSHRC_GREP:%s\\n\"'\nalias zsh_only='printf \"FROM_ZSHRC:%s\\n\" \"$GREIN_BANG\"'\n",
-        )
-        .expect("write .zshrc");
-        std::fs::write(
-            xdg_cfg.join("grein/shellrc"),
-            "alias rc_alias='printf \"FROM_SHELLRC:%s\\n\" \"$GREIN_BANG\"'\nrc_fn() { printf 'SHELLRC_FN:%s\\n' \"$1\"; }\n",
-        )
-        .expect("write shellrc");
+    let zdotdir = dir.path().join("zdot");
+    let xdg_cfg = dir.path().join("xdg_config");
+    std::fs::create_dir_all(&zdotdir).expect("mkdir zdot");
+    std::fs::create_dir_all(xdg_cfg.join("grein")).expect("mkdir xdg");
+    std::fs::write(
+        zdotdir.join(".zshrc"),
+        "alias ls='printf \"ZSHRC_LS:%s\\n\"'\nalias grep='printf \"ZSHRC_GREP:%s\\n\"'\nalias zsh_only='printf \"FROM_ZSHRC:%s\\n\" \"$GREIN_BANG\"'\n",
+    )
+    .expect("write .zshrc");
+    std::fs::write(
+        xdg_cfg.join("grein/shellrc"),
+        "alias rc_alias='printf \"FROM_SHELLRC:%s\\n\" \"$GREIN_BANG\"'\nrc_fn() { printf 'SHELLRC_FN:%s\\n' \"$1\"; }\n",
+    )
+    .expect("write shellrc");
 
-        let exe = std::env::current_exe().expect("test binary");
-        let out = Command::new(exe)
-            .arg("--exact")
-            .arg("shell::tests::test_pty_zsh_interactive_zshrc_collision_and_xdg_shellrc_isolated")
-            .arg("--nocapture")
-            .env(FLAG, zsh_bin)
-            .env("ZDOTDIR", &zdotdir)
-            .env("XDG_CONFIG_HOME", &xdg_cfg)
-            .env("HOME", dir.path())
-            .output()
-            .expect("run isolated zsh test");
-        assert!(
-            out.status.success(),
-            "isolated zsh test failed: {}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        return;
-    }
+    let mut env = ShellExecEnv::default();
+    env.set("ZDOTDIR", zdotdir.to_string_lossy().as_ref())
+        .set("XDG_CONFIG_HOME", xdg_cfg.to_string_lossy().as_ref())
+        .set("HOME", dir.path().to_string_lossy().as_ref());
 
-    let zsh_path = std::env::var(FLAG).expect("zsh path");
     let interactive_opts = ShellExecOptions {
         interactive: true,
         rc_file: None,
     };
-    let out = run_shell_command_with_pty_and_options_blocking(
+    let out = run_shell_command_with_pty_and_env_blocking(
         dir.path(),
         "zsh_only && rc_alias && rc_fn arg1 && ls item && grep pat",
         Duration::from_secs(5),
         4096,
-        Some(&zsh_path),
+        Some(zsh_bin),
         &interactive_opts,
+        &env,
     )
     .expect("interactive zsh runs");
     assert_eq!(out.exit_code, 0, "stderr: {}", out.stderr);
@@ -766,13 +756,14 @@ fn test_pty_zsh_interactive_zshrc_collision_and_xdg_shellrc_isolated() {
     assert!(out.stdout.contains("ZSHRC_GREP:pat"), "stdout: {:?}", out.stdout);
 
     let non_interactive_opts = ShellExecOptions::default();
-    let non_int_out = run_shell_command_with_pty_and_options_blocking(
+    let non_int_out = run_shell_command_with_pty_and_env_blocking(
         dir.path(),
         "rc_alias && printf 'BANG=%s\\n' \"$GREIN_BANG\"",
         Duration::from_secs(5),
         4096,
-        Some(&zsh_path),
+        Some(zsh_bin),
         &non_interactive_opts,
+        &env,
     )
     .expect("non-interactive zsh with shellrc runs");
     assert_eq!(non_int_out.exit_code, 0, "stderr: {}", non_int_out.stderr);
@@ -783,43 +774,27 @@ fn test_pty_zsh_interactive_zshrc_collision_and_xdg_shellrc_isolated() {
 #[cfg(unix)]
 #[test]
 fn test_pty_home_config_shellrc_and_relative_rc_file_isolated() {
-    const FLAG: &str = "GREIN_HOME_SHELLRC_SUBPROCESS";
     let dir = tempfile::tempdir().expect("tempdir");
-    if std::env::var_os(FLAG).is_none() {
-        let home_dir = dir.path().join("home");
-        std::fs::create_dir_all(home_dir.join(".config/grein")).expect("mkdir .config/grein");
-        std::fs::write(
-            home_dir.join(".config/grein/shellrc"),
-            "home_rc_fn() { printf 'HOME_RC:%s\\n' \"$GREIN_BANG\"; }\n",
-        )
-        .expect("write home shellrc");
+    let home_dir = dir.path().join("home");
+    std::fs::create_dir_all(home_dir.join(".config/grein")).expect("mkdir .config/grein");
+    std::fs::write(
+        home_dir.join(".config/grein/shellrc"),
+        "home_rc_fn() { printf 'HOME_RC:%s\\n' \"$GREIN_BANG\"; }\n",
+    )
+    .expect("write home shellrc");
 
-        let exe = std::env::current_exe().expect("test binary");
-        let out = Command::new(exe)
-            .arg("--exact")
-            .arg("shell::tests::test_pty_home_config_shellrc_and_relative_rc_file_isolated")
-            .arg("--nocapture")
-            .env(FLAG, "1")
-            .env_remove("XDG_CONFIG_HOME")
-            .env("HOME", &home_dir)
-            .output()
-            .expect("run isolated home shellrc test");
-        assert!(
-            out.status.success(),
-            "isolated home shellrc test failed: {}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        return;
-    }
+    let mut env = ShellExecEnv::default();
+    env.remove("XDG_CONFIG_HOME")
+        .set("HOME", home_dir.to_string_lossy().as_ref());
 
-    let home_out = run_shell_command_with_pty_and_options_blocking(
+    let home_out = run_shell_command_with_pty_and_env_blocking(
         dir.path(),
         "home_rc_fn",
         Duration::from_secs(5),
         4096,
         Some("/bin/sh"),
         &ShellExecOptions::default(),
+        &env,
     )
     .expect("home shellrc runs");
     assert_eq!(home_out.exit_code, 0, "stderr: {}", home_out.stderr);
@@ -834,13 +809,14 @@ fn test_pty_home_config_shellrc_and_relative_rc_file_isolated() {
         interactive: false,
         rc_file: Some(PathBuf::from("rel.rc")),
     };
-    let rel_out = run_shell_command_with_pty_and_options_blocking(
+    let rel_out = run_shell_command_with_pty_and_env_blocking(
         dir.path(),
         "rel_fn",
         Duration::from_secs(5),
         4096,
         Some("/bin/sh"),
         &rel_opts,
+        &env,
     )
     .expect("relative rc runs");
     assert_eq!(rel_out.exit_code, 0, "stderr: {}", rel_out.stderr);
@@ -963,25 +939,51 @@ fn test_bash_auto_interactive_pipe_mode_isolated() {
     else {
         return;
     };
-    const FLAG: &str = "GREIN_BASH_AUTO_PIPE_SUBPROCESS";
+    let bash_path = bash_bin.to_string_lossy().into_owned();
     let dir = tempfile::tempdir().expect("tempdir");
-    if std::env::var_os(FLAG).is_none() {
-        let home_dir = dir.path().join("home");
-        std::fs::create_dir_all(&home_dir).expect("mkdir home");
-        std::fs::write(home_dir.join(".bashrc"), "case $- in *i*) ;; *) return;; esac\nalias g='echo GIT_OK'\nalias ls='echo BASHRC_LS'\n").expect("write .bashrc");
-        let out = Command::new(std::env::current_exe().expect("test binary"))
-            .args(["--exact", "shell::tests::test_bash_auto_interactive_pipe_mode_isolated", "--nocapture"])
-            .env(FLAG, &bash_bin).env("HOME", &home_dir).env_remove("XDG_CONFIG_HOME").env_remove("BASH_ENV")
-            .output().expect("run isolated bash pipe test");
-        assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        return;
-    }
-    let bash_path = std::env::var(FLAG).expect("bash path");
+    let home_dir = dir.path().join("home");
+    std::fs::create_dir_all(&home_dir).expect("mkdir home");
+    std::fs::write(
+        home_dir.join(".bashrc"),
+        "case $- in *i*) ;; *) return;; esac\nalias g='echo GIT_OK'\nalias ls='echo BASHRC_LS'\n",
+    )
+    .expect("write .bashrc");
+
+    let mut env = ShellExecEnv::default();
+    env.set("HOME", home_dir.to_string_lossy().as_ref())
+        .remove("XDG_CONFIG_HOME")
+        .remove("BASH_ENV");
+
     let opts = ShellExecOptions::default();
-    let pipe_out = run_pipe_command_with_options(dir.path(), "g update", Duration::from_secs(5), 4096, Some(&bash_path), true, Some(&opts)).expect("pipe bash alias runs");
+    let pipe_out = run_pipe_command_with_config(
+        dir.path(),
+        "g update",
+        Duration::from_secs(5),
+        4096,
+        &PipeCommandConfig {
+            shell_override: Some(&bash_path),
+            with_color_env: true,
+            options: Some(&opts),
+            env: &env,
+        },
+    )
+    .expect("pipe bash alias runs");
     assert_eq!(pipe_out.exit_code, 0, "pipe stderr: {}", pipe_out.stderr);
     assert_eq!(pipe_out.stdout.trim(), "GIT_OK update");
     assert!(pipe_out.stderr.trim().is_empty(), "pipe stderr: {:?}", pipe_out.stderr);
-    let unknown = run_pipe_command_with_options(dir.path(), "grein_unknown_cmd_no_such_alias_9876", Duration::from_secs(5), 4096, Some(&bash_path), true, Some(&opts)).expect("unknown command runs");
+
+    let unknown = run_pipe_command_with_config(
+        dir.path(),
+        "grein_unknown_cmd_no_such_alias_9876",
+        Duration::from_secs(5),
+        4096,
+        &PipeCommandConfig {
+            shell_override: Some(&bash_path),
+            with_color_env: true,
+            options: Some(&opts),
+            env: &env,
+        },
+    )
+    .expect("unknown command runs");
     assert_eq!(unknown.exit_code, 127, "stderr: {}", unknown.stderr);
 }

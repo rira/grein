@@ -170,28 +170,50 @@ fn push_exclude_path(excludes: &mut Vec<PathBuf>, path: &Path) {
     }
 }
 
+pub(crate) fn build_copy_exclude_paths_with_cache_base(
+    primary_canon: &Path,
+    shadow_base: &Path,
+    shadow_path: &Path,
+    cache_base: &Path,
+) -> Vec<PathBuf> {
+    let mut excludes = Vec::with_capacity(6);
+    push_exclude_path(&mut excludes, shadow_path);
+    push_exclude_path(&mut excludes, shadow_base);
+    let cache_canon = fs::canonicalize(cache_base).unwrap_or_else(|_| cache_base.to_path_buf());
+    if !primary_canon.starts_with(&cache_canon) {
+        push_exclude_path(&mut excludes, cache_base);
+    }
+    excludes
+}
+
 pub(crate) fn build_copy_exclude_paths(
     primary_canon: &Path,
     shadow_base: &Path,
     shadow_path: &Path,
 ) -> Vec<PathBuf> {
-    let mut excludes = Vec::with_capacity(6);
-    push_exclude_path(&mut excludes, shadow_path);
-    push_exclude_path(&mut excludes, shadow_base);
-    let cache_base = grein_core::paths::cache_base_dir();
-    let cache_canon = fs::canonicalize(&cache_base).unwrap_or_else(|_| cache_base.clone());
-    if !primary_canon.starts_with(&cache_canon) {
-        push_exclude_path(&mut excludes, &cache_base);
-    }
-    excludes
+    build_copy_exclude_paths_with_cache_base(
+        primary_canon,
+        shadow_base,
+        shadow_path,
+        &grein_core::paths::cache_base_dir(),
+    )
 }
 
-pub(crate) fn build_diff_exclude_paths(primary_root: &Path, shadow_root: &Path) -> Vec<PathBuf> {
+pub(crate) fn build_diff_exclude_paths_with_cache_base(
+    primary_root: &Path,
+    shadow_root: &Path,
+    cache_base: &Path,
+) -> Vec<PathBuf> {
     let primary_canon =
         fs::canonicalize(primary_root).unwrap_or_else(|_| primary_root.to_path_buf());
     let shadow_canon = fs::canonicalize(shadow_root).unwrap_or_else(|_| shadow_root.to_path_buf());
     if let Some(shadow_base) = shadow_canon.parent() {
-        let mut excludes = build_copy_exclude_paths(&primary_canon, shadow_base, &shadow_canon);
+        let mut excludes = build_copy_exclude_paths_with_cache_base(
+            &primary_canon,
+            shadow_base,
+            &shadow_canon,
+            cache_base,
+        );
         if shadow_root != shadow_canon {
             push_exclude_path(&mut excludes, shadow_root);
         }
@@ -204,10 +226,9 @@ pub(crate) fn build_diff_exclude_paths(primary_root: &Path, shadow_root: &Path) 
     } else {
         let mut excludes = Vec::with_capacity(4);
         push_exclude_path(&mut excludes, shadow_root);
-        let cache_base = grein_core::paths::cache_base_dir();
-        let cache_canon = fs::canonicalize(&cache_base).unwrap_or_else(|_| cache_base.clone());
+        let cache_canon = fs::canonicalize(cache_base).unwrap_or_else(|_| cache_base.to_path_buf());
         if !primary_canon.starts_with(&cache_canon) {
-            push_exclude_path(&mut excludes, &cache_base);
+            push_exclude_path(&mut excludes, cache_base);
         }
         excludes
     }

@@ -3,9 +3,10 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use crate::git::{run_git_readonly, GitRepository, MergeResult};
+use crate::process_runner::{self, ProcessError, ProcessOutput, ProcessRunOptions};
 use crate::teardown::{TeardownAction, TeardownOutcome};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -202,16 +203,21 @@ impl WorktreeSession {
         &self.worktree_dir
     }
 
-    fn git_command(dir: &Path) -> Command {
+    fn git_output(dir: &Path, args: &[&str]) -> Result<ProcessOutput, WorkspaceError> {
         let mut cmd = Command::new("git");
         cmd.current_dir(dir)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null());
-        cmd
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0");
+        process_runner::run_command(cmd, &ProcessRunOptions::default()).map_err(|err| match err {
+            ProcessError::Spawn(io_err)
+            | ProcessError::Wait(io_err)
+            | ProcessError::PipeRead(io_err) => WorkspaceError::Io(io_err),
+            other => WorkspaceError::GitError(other.to_string()),
+        })
     }
 
     fn stage_all(&self, dir: &Path) -> Result<(), WorkspaceError> {
-        let add_output = Self::git_command(dir).args(["add", "-A"]).output()?;
+        let add_output = Self::git_output(dir, &["add", "-A"])?;
 
         if !add_output.status.success() {
             let stderr = String::from_utf8_lossy(&add_output.stderr).to_string();
@@ -227,13 +233,15 @@ impl WorktreeSession {
             .to_str()
             .ok_or(WorkspaceError::InvalidPath)?;
 
-        let _ = Self::git_command(self.repo.root())
-            .args(["worktree", "remove", "--force", "--", worktree_path_str])
-            .output();
+        let _ = Self::git_output(
+            self.repo.root(),
+            &["worktree", "remove", "--force", "--", worktree_path_str],
+        );
 
-        let _ = Self::git_command(self.repo.root())
-            .args(["branch", "-D", "--", self.branch_name.as_str()])
-            .output();
+        let _ = Self::git_output(
+            self.repo.root(),
+            &["branch", "-D", "--", self.branch_name.as_str()],
+        );
 
         if fs::symlink_metadata(&self.worktree_dir).is_ok() {
             let _ = fs::remove_dir_all(&self.worktree_dir);
@@ -255,8 +263,9 @@ impl WorktreeSession {
             .to_str()
             .ok_or(WorkspaceError::InvalidPath)?;
 
-        let output = Self::git_command(self.repo.root())
-            .args([
+        let output = Self::git_output(
+            self.repo.root(),
+            &[
                 "worktree",
                 "add",
                 "-B",
@@ -264,8 +273,8 @@ impl WorktreeSession {
                 "--",
                 worktree_path_str,
                 "HEAD",
-            ])
-            .output()?;
+            ],
+        )?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -281,9 +290,7 @@ impl WorktreeSession {
 
         self.stage_all(dir)?;
 
-        let commit_output = Self::git_command(dir)
-            .args(["commit", "-m", message])
-            .output()?;
+        let commit_output = Self::git_output(dir, &["commit", "-m", message])?;
 
         if !commit_output.status.success() {
             let stderr = String::from_utf8_lossy(&commit_output.stderr).to_string();
@@ -294,16 +301,15 @@ impl WorktreeSession {
     }
 
     pub fn merge_to_primary(&self) -> Result<MergeResult, WorkspaceError> {
-        let output = Self::git_command(self.repo.root())
-            .args(["merge", "--", self.branch_name.as_str()])
-            .output()?;
+        let output = Self::git_output(self.repo.root(), &["merge", "--", self.branch_name.as_str()])?;
 
         if output.status.success() {
             Ok(MergeResult::Success)
         } else {
-            let diff_output = Self::git_command(self.repo.root())
-                .args(["diff", "--name-only", "--diff-filter=U"])
-                .output()?;
+            let diff_output = Self::git_output(
+                self.repo.root(),
+                &["diff", "--name-only", "--diff-filter=U"],
+            )?;
 
             let files_str = String::from_utf8_lossy(&diff_output.stdout);
             let conflicting_files: Vec<String> = files_str
@@ -312,9 +318,7 @@ impl WorktreeSession {
                 .filter(|line| !line.is_empty())
                 .collect();
 
-            let _ = Self::git_command(self.repo.root())
-                .args(["merge", "--abort"])
-                .output();
+            let _ = Self::git_output(self.repo.root(), &["merge", "--abort"]);
 
             Ok(MergeResult::Conflict { conflicting_files })
         }
@@ -324,9 +328,7 @@ impl WorktreeSession {
         match action {
             TeardownAction::AutoPruneClean => {
                 if self.mode == WorktreeMode::IsolatedWorktree {
-                    let status_output = Self::git_command(&self.worktree_dir)
-                        .args(["status", "--porcelain"])
-                        .output()?;
+                    let status_output = Self::git_output(&self.worktree_dir, &["status", "--porcelain"])?;
 
                     if !status_output.status.success() {
                         let stderr = String::from_utf8_lossy(&status_output.stderr)

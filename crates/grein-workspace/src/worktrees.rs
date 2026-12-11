@@ -2,11 +2,12 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use crate::allocator::WorkspaceError;
 use crate::git::run_git_readonly;
 use crate::git_status::inspect_git_status;
+use crate::process_runner::{self, ProcessError, ProcessOutput, ProcessRunOptions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredWorktree {
@@ -178,6 +179,14 @@ pub fn list_worktrees_across_paths(
     paths: &[PathBuf],
     preferred_repo_hint: Option<&Path>,
 ) -> Vec<DiscoveredWorktree> {
+    list_worktrees_across_paths_with(paths, preferred_repo_hint, |_| None)
+}
+
+pub(crate) fn list_worktrees_across_paths_with(
+    paths: &[PathBuf],
+    preferred_repo_hint: Option<&Path>,
+    resolve_worktrees_dir: impl Fn(&Path) -> Option<PathBuf>,
+) -> Vec<DiscoveredWorktree> {
     let preferred_root = preferred_repo_hint.and_then(resolve_primary_repo_root);
 
     let mut seen_roots = HashSet::new();
@@ -189,7 +198,10 @@ pub fn list_worktrees_across_paths(
 
     let mut all_worktrees: Vec<DiscoveredWorktree> = seen_roots
         .into_iter()
-        .flat_map(|root| list_repo_worktrees(&root))
+        .flat_map(|root| {
+            let override_dir = resolve_worktrees_dir(&root);
+            list_repo_worktrees_with_base(&root, override_dir.as_deref())
+        })
         .collect();
 
     all_worktrees.sort_by(|a, b| {
@@ -416,14 +428,21 @@ fn run_git_mutating(repo_root: &Path, args: &[&OsStr]) -> Result<(), WorkspaceEr
 fn run_git_mutating_output(
     repo_root: &Path,
     args: &[&OsStr],
-) -> Result<std::process::Output, WorkspaceError> {
-    let output = Command::new("git")
-        .arg("-C")
+) -> Result<ProcessOutput, WorkspaceError> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
         .arg(repo_root)
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .output()?;
+        .env("GIT_TERMINAL_PROMPT", "0");
+
+    let output = process_runner::run_command(cmd, &ProcessRunOptions::default()).map_err(|err| {
+        match err {
+            ProcessError::Spawn(io_err) | ProcessError::Wait(io_err) | ProcessError::PipeRead(io_err) => {
+                WorkspaceError::Io(io_err)
+            }
+            other => WorkspaceError::GitError(other.to_string()),
+        }
+    })?;
 
     if output.status.success() {
         return Ok(output);
