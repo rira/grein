@@ -18,7 +18,7 @@ use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::prefs::{default_prefs_db_path, JsonSettingsCodec, TomlSettingsCodec, UserPrefsStore};
 use grein_core::profiles::IsolationBackend;
 use grein_core::storage::sqlite::SqliteStorage;
-use grein_workspace::port::{GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner};
+use grein_workspace::driver::{GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner};
 
 use crate::args::Cli;
 use crate::daemon::{default_db_path, default_socket_path, default_state_dir};

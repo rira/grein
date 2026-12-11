@@ -86,13 +86,13 @@ impl TerminalSetupProvider for ZellijSetupProvider {
 
     fn matches_active(&self, env: &TerminalEnv) -> Option<u8> {
         if env.zellij.is_some() || env.zellij_session_name.is_some() {
-            Some(88)
+            Some(95)
         } else if env
             .term_program
             .as_deref()
             .is_some_and(|tp| tp.eq_ignore_ascii_case("zellij"))
         {
-            Some(85)
+            Some(61)
         } else {
             None
         }

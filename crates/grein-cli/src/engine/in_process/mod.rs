@@ -10,9 +10,12 @@ use grein_core::port::dto::EngineStreamEvent;
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::profiles::DEFAULT_PROFILE_NAME;
 use grein_core::storage::sqlite::SqliteStorage;
+use grein_workspace::driver::{
+    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner,
+};
 use grein_workspace::port::{
-    GitCliInspector, GitInspectorPort, GitWorktreeDriver, PtyShellExecutor, PtySpawnerPort,
-    ShellExecutorPort, TerminalPtyHandle, UnixPtySpawner, WorkspaceIsolationPort,
+    GitInspectorPort, PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle,
+    WorkspaceIsolationPort,
 };
 use tokio::sync::{mpsc, OwnedMutexGuard};
 
@@ -62,6 +65,7 @@ use agent_session_service::AgentSessionService;
 use agent_turn_service::AgentTurnService;
 use event_bus::EventBus;
 use profile_service::ProfileService;
+pub(crate) use profile_spawn::{profile_policy_patch, DefaultPolicyResolver};
 use pty_service::PtyTerminalService;
 use registries::{DriverRegistry, ThreadLockRegistry};
 use shell_service::ShellService;

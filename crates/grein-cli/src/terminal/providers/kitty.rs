@@ -49,13 +49,13 @@ impl TerminalSetupProvider for KittySetupProvider {
                 .as_deref()
                 .is_some_and(|t| t.eq_ignore_ascii_case("xterm-kitty"))
         {
-            Some(75)
+            Some(90)
         } else if env
             .term_program
             .as_deref()
             .is_some_and(|tp| tp.eq_ignore_ascii_case("kitty"))
         {
-            Some(70)
+            Some(65)
         } else {
             None
         }

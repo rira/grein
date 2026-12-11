@@ -79,13 +79,13 @@ impl TerminalSetupProvider for TmuxSetupProvider {
 
     fn matches_active(&self, env: &TerminalEnv) -> Option<u8> {
         if env.tmux.is_some() {
-            Some(95)
+            Some(100)
         } else if env
             .term_program
             .as_deref()
             .is_some_and(|tp| tp.eq_ignore_ascii_case("tmux"))
         {
-            Some(90)
+            Some(63)
         } else {
             None
         }

@@ -13,6 +13,7 @@ mod tests;
 mod tests_types;
 
 pub use client::EngineClient;
+pub(crate) use in_process::{profile_policy_patch, DefaultPolicyResolver};
 pub use in_process::{EngineDependencies, InProcessEngine};
 pub use ports::{
     AgentIsolationPort, AgentSessionPort, AgentTurnPort, AutocompleteContextPort, DaemonEngine,

@@ -71,13 +71,13 @@ impl TerminalSetupProvider for GhosttySetupProvider {
                 .as_deref()
                 .is_some_and(|t| t.eq_ignore_ascii_case("xterm-ghostty"))
         {
-            Some(75)
+            Some(85)
         } else if env
             .term_program
             .as_deref()
             .is_some_and(|tp| tp.eq_ignore_ascii_case("ghostty"))
         {
-            Some(70)
+            Some(71)
         } else {
             None
         }

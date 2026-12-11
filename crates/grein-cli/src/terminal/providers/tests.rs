@@ -143,8 +143,12 @@ fn revert_preserves_post_apply_user_edits_and_keeps_backup_for_line_include() {
     let revert = KittySetupProvider.revert_setup(&env, &fs).expect("revert");
     assert!(revert.reverted);
     assert!(
-        !revert.warnings.is_empty(),
-        "expected warning when main config diverged"
+        revert
+            .warnings
+            .iter()
+            .any(|w| w.contains("surgically stripped Grein changes")),
+        "expected surgical strip warning, got {:?}",
+        revert.warnings
     );
     assert_eq!(
         fs.read("/home/alice/.config/kitty/kitty.conf").as_deref(),
@@ -240,7 +244,15 @@ fn revert_does_not_clobber_user_edits_when_grein_line_already_removed() {
 
     let revert = KittySetupProvider.revert_setup(&env, &fs).expect("revert");
     assert!(revert.reverted);
-    assert!(!revert.warnings.is_empty());
+    assert!(
+        revert
+            .warnings
+            .iter()
+            .any(|w| w.contains("no Grein changes remained to strip")
+                && !w.contains("surgically stripped")),
+        "expected accurate no-strip warning, got {:?}",
+        revert.warnings
+    );
     assert_eq!(
         fs.read("/home/alice/.config/kitty/kitty.conf").as_deref(),
         Some("font_size 16.0\n")
@@ -306,4 +318,47 @@ fn host_detects_active_terminal_from_providers_without_registry() {
         ..TerminalEnv::default()
     };
     assert_eq!(host.active_terminal(&plain), TerminalKind::GenericXterm);
+}
+
+#[test]
+fn host_active_terminal_matches_origin_main_precedence() {
+    let fs = Arc::new(MemoryConfigFs::new("/home/alice", OsFamily::Linux));
+    let host = TerminalSetupHost::new(default_providers(), fs);
+
+    let wezterm_over_apple_tp = TerminalEnv {
+        wezterm_executable: Some("/usr/bin/wezterm".to_string()),
+        term_program: Some("Apple_Terminal".to_string()),
+        ..TerminalEnv::default()
+    };
+    assert_eq!(
+        host.active_terminal(&wezterm_over_apple_tp),
+        TerminalKind::WezTerm
+    );
+
+    let kitty_over_zellij_tp = TerminalEnv {
+        kitty_window_id: Some("1".to_string()),
+        term_program: Some("zellij".to_string()),
+        ..TerminalEnv::default()
+    };
+    assert_eq!(
+        host.active_terminal(&kitty_over_zellij_tp),
+        TerminalKind::Kitty
+    );
+
+    let kitty_over_ghostty_env = TerminalEnv {
+        kitty_window_id: Some("1".to_string()),
+        ghostty_resources_dir: Some("/usr/share/ghostty".to_string()),
+        ..TerminalEnv::default()
+    };
+    assert_eq!(
+        host.active_terminal(&kitty_over_ghostty_env),
+        TerminalKind::Kitty
+    );
+
+    let tmux_over_zellij_tp = TerminalEnv {
+        tmux: Some("/tmp/tmux-1000/default,1,0".to_string()),
+        term_program: Some("zellij".to_string()),
+        ..TerminalEnv::default()
+    };
+    assert_eq!(host.active_terminal(&tmux_over_zellij_tp), TerminalKind::Tmux);
 }

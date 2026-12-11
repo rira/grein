@@ -9,9 +9,8 @@ use std::time::Duration;
 use grein_core::model::ThreadId;
 use grein_core::port::dto::{PtyScreenSnapshot, ShellCommandResult, TuiEngineEvent};
 use grein_core::storage::sqlite::SqliteStorage;
-use grein_workspace::port::{
-    PtySpawnerPort, ShadowCopyIsolator, ShellExecutorPort, TerminalPtyHandle,
-};
+use grein_workspace::driver::ShadowCopyIsolator;
+use grein_workspace::port::{PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle};
 use tokio::time::timeout;
 
 use super::super::types::parse_typed_id;

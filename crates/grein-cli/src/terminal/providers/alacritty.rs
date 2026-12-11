@@ -296,13 +296,13 @@ impl TerminalSetupProvider for AlacrittySetupProvider {
             .as_deref()
             .is_some_and(|tp| tp.eq_ignore_ascii_case("Alacritty"))
         {
-            Some(65)
+            Some(67)
         } else if env
             .term
             .as_deref()
             .is_some_and(|t| t.to_ascii_lowercase().contains("alacritty"))
         {
-            Some(60)
+            Some(50)
         } else {
             None
         }

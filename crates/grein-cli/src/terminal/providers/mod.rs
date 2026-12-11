@@ -402,18 +402,19 @@ fn apply_surgical_strip(
     fs: &dyn ConfigFsPort,
     restored_paths: &mut Vec<PathBuf>,
     removed_paths: &mut Vec<PathBuf>,
-) -> Result<(), TerminalSetupError> {
+) -> Result<bool, TerminalSetupError> {
     let stripped = hook.strip(content);
-    if stripped != content {
-        if stripped.trim().is_empty() {
-            fs.remove_file(main_config_path)?;
-            removed_paths.push(main_config_path.to_path_buf());
-        } else {
-            fs.write_atomic(main_config_path, &stripped)?;
-            restored_paths.push(main_config_path.to_path_buf());
-        }
+    if stripped == content {
+        return Ok(false);
     }
-    Ok(())
+    if stripped.trim().is_empty() {
+        fs.remove_file(main_config_path)?;
+        removed_paths.push(main_config_path.to_path_buf());
+    } else {
+        fs.write_atomic(main_config_path, &stripped)?;
+        restored_paths.push(main_config_path.to_path_buf());
+    }
+    Ok(true)
 }
 
 pub(crate) fn revert_main_file_and_snippet(
@@ -444,7 +445,7 @@ pub(crate) fn revert_main_file_and_snippet(
         };
 
         if diverged {
-            if let Some(current) = current_content.as_deref() {
+            let stripped_any = if let Some(current) = current_content.as_deref() {
                 apply_surgical_strip(
                     main_config_path,
                     current,
@@ -452,13 +453,24 @@ pub(crate) fn revert_main_file_and_snippet(
                     fs,
                     &mut restored_paths,
                     &mut removed_paths,
-                )?;
-            }
-            warnings.push(format!(
-                "{} was modified after --apply; surgically stripped Grein changes and preserved backup at {}",
-                main_config_path.display(),
-                main_backup.display()
-            ));
+                )?
+            } else {
+                false
+            };
+            let msg = if stripped_any {
+                format!(
+                    "{} was modified after --apply; surgically stripped Grein changes and preserved backup at {}",
+                    main_config_path.display(),
+                    main_backup.display()
+                )
+            } else {
+                format!(
+                    "{} was modified after --apply (no Grein changes remained to strip); preserved backup at {}",
+                    main_config_path.display(),
+                    main_backup.display()
+                )
+            };
+            warnings.push(msg);
         } else {
             fs.copy_file(&main_backup, main_config_path)?;
             fs.remove_file(&main_backup)?;

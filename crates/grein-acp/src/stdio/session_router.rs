@@ -101,12 +101,8 @@ impl SessionRouter {
         let mut state = lock(&self.persistent_state);
         remove_sink_from_map_if_same(&mut state.sinks, session_id, &tx);
         drop(tx);
-        let queue = state
-            .early_events
-            .entry(session_id.to_string())
-            .or_default();
         while let Ok(ev) = rx.try_recv() {
-            queue.push_back(ev);
+            buffer_early_event(&mut state, session_id, ev);
         }
     }
 
@@ -225,5 +221,47 @@ impl SessionRouter {
                 message: message.clone(),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finish_temp_load_sink_bounds_buffered_early_events() {
+        let router = SessionRouter::new();
+        let temp = router.register_temp_load_sink("s1").expect("temp sink");
+        let total = MAX_EARLY_EVENTS_PER_SESSION + 10;
+        for i in 0..total {
+            router.dispatch_to_persistent(
+                "s1",
+                DriverEvent::Error {
+                    session_id: Some("s1".to_string()),
+                    message: format!("ev-{i}"),
+                },
+            );
+        }
+
+        router.finish_temp_load_sink("s1", Some(temp));
+
+        let (sender_tx, sender_rx) = mpsc::channel(1);
+        let sender_lock = Mutex::new(Some(sender_tx));
+        let mut sub_rx = router.subscribe_session("s1", &sender_lock);
+        drop(sender_rx);
+
+        let mut received = Vec::new();
+        while let Ok(ev) = sub_rx.try_recv() {
+            if let DriverEvent::Error { message, .. } = ev {
+                received.push(message);
+            }
+        }
+
+        assert_eq!(received.len(), MAX_EARLY_EVENTS_PER_SESSION);
+        assert_eq!(received.first().map(String::as_str), Some("ev-10"));
+        assert_eq!(
+            received.last().map(String::as_str),
+            Some(format!("ev-{}", total - 1).as_str())
+        );
     }
 }

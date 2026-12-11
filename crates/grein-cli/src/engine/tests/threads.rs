@@ -7,7 +7,8 @@ use grein_core::model::{AnchorId, AuthorRole, ConversationNode, NodeId, ThreadId
 use grein_core::port::dto::TuiEngineEvent;
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::git_status::RepoGitStatus;
-use grein_workspace::port::{GitCliInspector, GitInspectorPort};
+use grein_workspace::driver::GitCliInspector;
+use grein_workspace::port::GitInspectorPort;
 
 use super::super::types::parse_typed_id;
 use super::super::{

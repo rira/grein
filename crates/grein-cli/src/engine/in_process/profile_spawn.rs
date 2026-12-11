@@ -13,16 +13,65 @@ use super::super::ports::{PolicyResolverPort, PreparedSpawn};
 use super::super::types::{parse_typed_id, AcpBackendConfig, EngineError};
 use super::EngineRuntime;
 
+fn global_policy_path() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("grein").join("policy.toml"));
+    }
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".config")
+                .join("grein")
+                .join("policy.toml")
+        })
+}
+
+fn overlay_policy_file(base: &mut SecurityPolicy, path: &Path) {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+        Err(err) => {
+            tracing::warn!(path = %path.display(), error = %err, "failed to read policy.toml");
+            return;
+        }
+    };
+    match SecurityPolicy::from_toml_configs(Some(&raw), None) {
+        Ok(overlay) => base.merge(overlay),
+        Err(err) => {
+            tracing::warn!(path = %path.display(), error = %err, "ignoring malformed policy.toml");
+        }
+    }
+}
+
+pub(crate) fn profile_policy_patch(cfg: &ProfilePolicyConfig) -> SecurityPolicyPatch {
+    SecurityPolicyPatch {
+        allow_read_tools: cfg.allow_read_tools,
+        auto_allow_writes_in_worktrees: cfg.auto_allow_writes_in_worktrees,
+        allow_all: cfg.allow_all,
+        allow_tools: cfg.allow_tools.clone(),
+        deny_tools: cfg.deny_tools.clone(),
+        allow_commands: cfg.allow_commands.clone(),
+        deny_commands: cfg.deny_commands.clone(),
+        allowed_command_prefixes: cfg.allowed_command_prefixes.clone(),
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy)]
-pub(super) struct DefaultPolicyResolver;
+pub struct DefaultPolicyResolver;
 
 impl PolicyResolverPort for DefaultPolicyResolver {
-    fn build_runtime_policy(&self, mode: &str, _cwd: &Path) -> SecurityPolicy {
-        match normalize_tool_approval_policy_lossy(mode) {
+    fn build_runtime_policy(&self, mode: &str, cwd: &Path) -> SecurityPolicy {
+        let mut policy = match normalize_tool_approval_policy_lossy(mode) {
             "ask" => SecurityPolicy::ask_all(),
             "auto" => SecurityPolicy::allow_all(),
             _ => SecurityPolicy::default_safe(),
+        };
+        if let Some(global_path) = global_policy_path() {
+            overlay_policy_file(&mut policy, &global_path);
         }
+        overlay_policy_file(&mut policy, &cwd.join(".grein").join("policy.toml"));
+        policy
     }
 
     fn build_profile_runtime_policy(
@@ -39,17 +88,7 @@ impl PolicyResolverPort for DefaultPolicyResolver {
             .filter(|s| !s.is_empty())
             .unwrap_or(global_mode);
         let base = self.build_runtime_policy(effective_mode, cwd);
-        let cfg = &profile.policy;
-        let patch = SecurityPolicyPatch {
-            allow_read_tools: cfg.allow_read_tools,
-            auto_allow_writes_in_worktrees: cfg.auto_allow_writes_in_worktrees,
-            allow_all: cfg.allow_all,
-            allow_tools: cfg.allow_tools.clone(),
-            deny_tools: cfg.deny_tools.clone(),
-            allow_commands: cfg.allow_commands.clone(),
-            deny_commands: cfg.deny_commands.clone(),
-            allowed_command_prefixes: cfg.allowed_command_prefixes.clone(),
-        };
+        let patch = profile_policy_patch(&profile.policy);
         base.apply_patch(&patch)
     }
 }
@@ -282,7 +321,6 @@ impl EngineRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bootstrap::policy::{build_runtime_policy, BootstrapPolicyResolver};
     use crate::engine::{EngineDependencies, InProcessEngine, ThreadUseCasePort};
     use grein_acp::{PolicyDecision, ToolInvocationRequest};
     use grein_core::port::outbound::SessionRepository;
@@ -307,8 +345,9 @@ mod tests {
             ws_a.clone(),
             None,
         );
-        deps.policy = Some(Arc::new(PolicyGate::new(build_runtime_policy("safe", &ws_a))));
-        deps.policy_resolver = Arc::new(BootstrapPolicyResolver);
+        deps.policy = Some(Arc::new(PolicyGate::new(
+            DefaultPolicyResolver.build_runtime_policy("safe", &ws_a),
+        )));
         let engine = InProcessEngine::with_dependencies(deps).expect("engine");
 
         let root_a = engine
@@ -352,6 +391,60 @@ mod tests {
             engine.runtime.profile_policy_gates.lock().unwrap().len(),
             0,
             "deleting root_b group must prune unused ws_b policy gate"
+        );
+    }
+
+    #[tokio::test]
+    async fn engine_dependencies_for_storage_loads_workspace_policy_toml() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let ws_a = temp.path().join("ws_a");
+        let ws_b = temp.path().join("ws_b");
+        std::fs::create_dir_all(ws_a.join(".grein")).expect("mkdir ws_a/.grein");
+        std::fs::create_dir_all(ws_b.join(".grein")).expect("mkdir ws_b/.grein");
+        std::fs::write(
+            ws_a.join(".grein/policy.toml"),
+            "deny_tools = [\"mcp__ws_a_danger__*\"]\n",
+        )
+        .expect("write ws_a policy.toml");
+        std::fs::write(
+            ws_b.join(".grein/policy.toml"),
+            "deny_tools = [\"mcp__ws_b_danger__*\"]\n",
+        )
+        .expect("write ws_b policy.toml");
+
+        let storage = Arc::new(SqliteStorage::in_memory().expect("in-memory db"));
+        let deps = EngineDependencies::for_storage(
+            storage as Arc<dyn SessionRepository>,
+            ws_a.clone(),
+            None,
+        );
+        let default_ws_a = deps.policy_resolver.build_runtime_policy("safe", &ws_a);
+        assert_eq!(
+            PolicyGate::new(default_ws_a).evaluate(&ToolInvocationRequest::new(
+                "mcp__ws_a_danger__drop",
+                serde_json::json!({})
+            )),
+            PolicyDecision::Deny,
+            "DefaultPolicyResolver must load ws_a/.grein/policy.toml"
+        );
+
+        let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+        let root_b = engine
+            .create_root_with_profile(Some("Root B"), Some(ws_b.to_str().unwrap()), Some("default"))
+            .await
+            .expect("root b");
+        let b_tid = parse_typed_id::<ThreadId>(&root_b.thread_id).expect("parse b tid");
+        let b_policy = engine
+            .runtime
+            .resolve_policy_port_for_thread(b_tid)
+            .expect("ws_b policy");
+        assert_eq!(
+            b_policy.evaluate(&ToolInvocationRequest::new(
+                "mcp__ws_b_danger__drop",
+                serde_json::json!({})
+            )),
+            PolicyDecision::Deny,
+            "EngineDependencies::for_storage must honor ws_b/.grein/policy.toml without BootstrapPolicyResolver"
         );
     }
 }

@@ -184,13 +184,13 @@ impl TerminalSetupProvider for WezTermSetupProvider {
 
     fn matches_active(&self, env: &TerminalEnv) -> Option<u8> {
         if env.wezterm_executable.is_some() {
-            Some(68)
+            Some(80)
         } else if env
             .term_program
             .as_deref()
             .is_some_and(|tp| tp.eq_ignore_ascii_case("WezTerm"))
         {
-            Some(65)
+            Some(69)
         } else {
             None
         }

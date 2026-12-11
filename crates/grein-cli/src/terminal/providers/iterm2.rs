@@ -81,7 +81,7 @@ impl TerminalSetupProvider for ITerm2SetupProvider {
             .is_some_and(|tp| {
                 tp.eq_ignore_ascii_case("iTerm.app") || tp.eq_ignore_ascii_case("iTerm2")
             })
-            .then_some(70)
+            .then_some(73)
     }
 
     fn detect_status(

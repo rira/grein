@@ -257,7 +257,7 @@ mod tests {
     use std::sync::Mutex;
 
     use grein_acp::StdioAgentDriverFactory;
-    use grein_workspace::port::{GitCliInspector, GitWorktreeDriver};
+    use grein_workspace::driver::{GitCliInspector, GitWorktreeDriver};
 
     use super::*;
     use crate::subagent_watch::NoopSubagentObserver;

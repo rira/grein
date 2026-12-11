@@ -87,7 +87,7 @@ impl TerminalSetupProvider for AppleTerminalSetupProvider {
         env.term_program
             .as_deref()
             .is_some_and(|tp| tp.eq_ignore_ascii_case("Apple_Terminal"))
-            .then_some(70)
+            .then_some(75)
     }
 
     fn detect_status(

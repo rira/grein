@@ -4,10 +4,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use grein_acp::{AgentDriverFactory, StdioAgentDriverFactory};
 use grein_workspace::environment::{EnvironmentDetector, WorkspaceEnvironment};
-use grein_workspace::port::{
-    GitCliInspector, GitInspectorPort, GitWorktreeDriver, WorkspaceIsolationPort,
-};
-use grein_workspace::{RoutingWorkspaceIsolator, ShadowCopyIsolator};
+use grein_workspace::driver::{GitCliInspector, GitWorktreeDriver, ShadowCopyIsolator};
+use grein_workspace::port::{GitInspectorPort, WorkspaceIsolationPort};
+use grein_workspace::RoutingWorkspaceIsolator;
 
 use super::registry::{AgentPlugin, LifecyclePlugin, RegistryError, WorkspacePlugin};
 use crate::discovery::{
