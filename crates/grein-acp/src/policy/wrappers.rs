@@ -53,7 +53,12 @@ fn join_payload_with_tail(payload: &str, tail: &[String]) -> String {
         payload.to_string()
     } else {
         let quoted_tail: Vec<_> = tail.iter().map(|arg| shell_words::quote(arg)).collect();
-        format!("{payload} {}", quoted_tail.join(" "))
+        let tail_str = quoted_tail.join(" ");
+        if payload.is_empty() {
+            tail_str
+        } else {
+            format!("{payload} {tail_str}")
+        }
     }
 }
 
@@ -178,38 +183,67 @@ fn parse_short_env_bundle(tok: &str) -> Option<ShortEnvAction<'_>> {
     Some(ShortEnvAction::FlagOnly)
 }
 
-fn strip_nested_split_next_arg(input: &str, after_flag_pos: usize, depth: usize) -> Option<String> {
+fn strip_env_tail(tail: &[String], depth: usize) -> Option<String> {
+    if tail.is_empty() {
+        Some(String::new())
+    } else {
+        strip_env_split_options(&join_payload_with_tail("", tail), &[], depth)
+    }
+}
+
+fn consume_next_env_arg(input: &str, pos: &mut usize, tail: &mut &[String]) -> bool {
+    if let ShellWordSpan::Word(_, after_val) = next_shell_word_span(input, *pos) {
+        *pos = after_val;
+        return true;
+    }
+    if let Some((_, rest_tail)) = tail.split_first() {
+        *tail = rest_tail;
+        return true;
+    }
+    false
+}
+
+fn strip_nested_split_next_arg(
+    input: &str,
+    after_flag_pos: usize,
+    tail: &[String],
+    depth: usize,
+) -> Option<String> {
     match next_shell_word_span(input, after_flag_pos) {
         ShellWordSpan::Word(payload, after_val) => {
             let combined = format!("{payload}{}", &input[after_val..]);
-            strip_env_split_options(&combined, depth + 1)
+            strip_env_split_options(&combined, tail, depth + 1)
         }
-        ShellWordSpan::Eof => Some(String::new()),
+        ShellWordSpan::Eof => match tail.split_first() {
+            Some((payload, rest_tail)) => strip_env_split_options(payload, rest_tail, depth + 1),
+            None => Some(String::new()),
+        },
         ShellWordSpan::Unclosed => None,
     }
 }
 
-fn strip_env_split_options(input: &str, depth: usize) -> Option<String> {
+fn strip_env_split_options(input: &str, mut tail: &[String], depth: usize) -> Option<String> {
     if depth > MAX_SPLIT_DEPTH {
         return None;
     }
     let mut pos = 0usize;
     while let ShellWordSpan::Word(tok, next_pos) = next_shell_word_span(input, pos) {
+        if tok.starts_with('#') {
+            return strip_env_tail(tail, depth);
+        }
         if tok == "--" {
-            pos = next_pos;
-            break;
+            return Some(join_payload_with_tail(input[next_pos..].trim_start(), tail));
         }
         if tok == "--split-string" {
-            return strip_nested_split_next_arg(input, next_pos, depth);
+            return strip_nested_split_next_arg(input, next_pos, tail, depth);
         }
         if let Some(payload) = tok.strip_prefix("--split-string=") {
             let combined = format!("{payload}{}", &input[next_pos..]);
-            return strip_env_split_options(&combined, depth + 1);
+            return strip_env_split_options(&combined, tail, depth + 1);
         }
         if matches!(tok.as_str(), "--unset" | "--chdir" | "--argv0") {
             pos = next_pos;
-            if let ShellWordSpan::Word(_, after_val) = next_shell_word_span(input, pos) {
-                pos = after_val;
+            if consume_next_env_arg(input, &mut pos, &mut tail) {
                 continue;
             }
             break;
@@ -226,18 +260,17 @@ fn strip_env_split_options(input: &str, depth: usize) -> Option<String> {
                 }
                 ShortEnvAction::TakeNextArg => {
                     pos = next_pos;
-                    if let ShellWordSpan::Word(_, after_val) = next_shell_word_span(input, pos) {
-                        pos = after_val;
+                    if consume_next_env_arg(input, &mut pos, &mut tail) {
                         continue;
                     }
                     break;
                 }
                 ShortEnvAction::SplitInline(payload) => {
                     let combined = format!("{payload}{}", &input[next_pos..]);
-                    return strip_env_split_options(&combined, depth + 1);
+                    return strip_env_split_options(&combined, tail, depth + 1);
                 }
                 ShortEnvAction::SplitNextArg => {
-                    return strip_nested_split_next_arg(input, next_pos, depth);
+                    return strip_nested_split_next_arg(input, next_pos, tail, depth);
                 }
             }
         }
@@ -245,14 +278,18 @@ fn strip_env_split_options(input: &str, depth: usize) -> Option<String> {
             pos = next_pos;
             continue;
         }
-        break;
+        return Some(join_payload_with_tail(input[pos..].trim_start(), tail));
     }
-    Some(input[pos..].trim_start().to_string())
+    let rest = input[pos..].trim_start();
+    if rest.is_empty() && !tail.is_empty() {
+        strip_env_tail(tail, depth)
+    } else {
+        Some(join_payload_with_tail(rest, tail))
+    }
 }
 
 fn env_split_reparse(payload: &str, tail: &[String]) -> WrapperUnwrap {
-    let joined = join_payload_with_tail(payload, tail);
-    match strip_env_split_options(&joined, 0) {
+    match strip_env_split_options(payload, tail, 0) {
         Some(stripped) => WrapperUnwrap::Reparse(stripped),
         None => WrapperUnwrap::FailClosed,
     }
@@ -377,6 +414,27 @@ impl WrapperUnwrapper for EvalUnwrapper {
     }
 }
 
+fn is_single_dash_bash_long_flag(tok: &str) -> bool {
+    tok.starts_with("-rcfile=")
+        || tok.starts_with("-init-file=")
+        || matches!(
+            tok,
+            "-norc"
+                | "-noprofile"
+                | "-posix"
+                | "-login"
+                | "-restricted"
+                | "-noediting"
+                | "-debugger"
+                | "-dump-strings"
+                | "-dump-po-strings"
+                | "-verbose"
+                | "-version"
+                | "-help"
+                | "-pretty-print"
+        )
+}
+
 struct ShellDashCUnwrapper;
 
 impl WrapperUnwrapper for ShellDashCUnwrapper {
@@ -389,19 +447,20 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
         let mut saw_dash_c = false;
         while cur < words.len() {
             let tok = words[cur].as_str();
-            if tok == "--" {
+            if tok == "--" || tok == "-" {
                 cur += 1;
                 break;
             }
-            if tok == "-" || tok == "+" {
-                break;
+            if tok == "+" {
+                cur += 1;
+                continue;
             }
-            if tok.starts_with("--") {
-                cur += if matches!(tok, "--rcfile" | "--init-file") {
-                    2
-                } else {
-                    1
-                };
+            if matches!(tok, "--rcfile" | "--init-file" | "-rcfile" | "-init-file") {
+                cur += 2;
+                continue;
+            }
+            if tok.starts_with("--") || is_single_dash_bash_long_flag(tok) {
+                cur += 1;
                 continue;
             }
             if let Some((is_dash, flags)) = tok

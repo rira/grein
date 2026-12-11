@@ -744,3 +744,77 @@ fn env_left_to_right_bundles_and_nested_split_string_are_unwrapped() {
         );
     }
 }
+
+#[test]
+fn dash_c_standalone_dash_plus_and_single_dash_bash_long_options() {
+    let policy = SecurityPolicy::builder()
+        .allow_all(true)
+        .deny_commands(vec!["rm -rf*".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    for denied in [
+        r#"bash -c - "rm -rf /""#,
+        r#"sh -c - "rm -rf /""#,
+        r#"zsh -c - "rm -rf /""#,
+        r#"bash -c + "rm -rf /""#,
+        r#"bash + -c "rm -rf /""#,
+        r#"bash -rcfile /dev/null -c "rm -rf /""#,
+        r#"bash -init-file /dev/null -c "rm -rf /""#,
+        r#"bash -rcfile=/dev/null -c "rm -rf /""#,
+        r#"bash -init-file=/dev/null -c "rm -rf /""#,
+        r#"bash -norc -c "rm -rf /""#,
+        r#"bash -restricted -c "rm -rf /""#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(denied)),
+            PolicyDecision::Deny,
+            "expected Deny for {denied:?}"
+        );
+    }
+
+    for allowed in [
+        r#"bash -norc /tmp/script"#,
+        r#"bash -restricted /tmp/script"#,
+        r#"bash -c - "echo ok""#,
+        r#"bash -c + "echo ok""#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(allowed)),
+            PolicyDecision::Allow,
+            "expected Allow for {allowed:?}"
+        );
+    }
+}
+
+#[test]
+fn env_split_string_stops_at_comment_and_reparses_trailing_args() {
+    let policy = SecurityPolicy::builder()
+        .allow_all(true)
+        .deny_commands(vec!["rm -rf*".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    for denied in [
+        r#"env -S "-i # comment" rm -rf /"#,
+        r#"env -S "-i # comment" sh -c "rm -rf /""#,
+        r#"env -S "-i -S" "rm -rf /""#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(denied)),
+            PolicyDecision::Deny,
+            "expected Deny for {denied:?}"
+        );
+    }
+
+    for allowed in [
+        r#"env -S "-i # comment""#,
+        r#"env -S "-i # comment" echo ok"#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(allowed)),
+            PolicyDecision::Allow,
+            "expected Allow for {allowed:?}"
+        );
+    }
+}
