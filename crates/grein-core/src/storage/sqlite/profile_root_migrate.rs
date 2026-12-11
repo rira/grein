@@ -213,7 +213,7 @@ impl SqliteStorage {
             tx.execute(
                 "WITH RECURSIVE desc(id) AS (
                     SELECT id FROM threads WHERE parent_thread_id = ?1
-                    UNION ALL
+                    UNION
                     SELECT t.id FROM threads t JOIN desc d ON t.parent_thread_id = d.id
                  )
                  UPDATE threads

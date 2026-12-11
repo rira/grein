@@ -4,7 +4,7 @@ use rusqlite::{params, TransactionBehavior};
 
 use crate::error::Result;
 use crate::prefs::helpers::{detect_format, list_distinct_namespaces, section_matches_filter};
-use crate::prefs::policy::PreferencePolicyRegistry;
+use crate::prefs::policy::{PreferencePolicyRegistry, PreferenceWriteAction};
 use crate::prefs::{
     codec_for, ImportReport, SectionPatch, SettingsFormat, SettingsPatch, SettingsSnapshot,
     SETTINGS_VERSION, THEME_NAMESPACE,
@@ -75,6 +75,7 @@ impl UserPrefsStore {
         only_sections: Option<&[String]>,
         replace_all: bool,
     ) -> Result<ImportReport> {
+        self.ensure_writable()?;
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
@@ -123,8 +124,11 @@ impl UserPrefsStore {
                                 report.reset_keys += 1;
                             }
                             Some(value) => {
-                                PreferencePolicyRegistry::apply_write(&tx, section, key, value)?;
-                                report.updated += 1;
+                                match PreferencePolicyRegistry::apply_write(&tx, section, key, value)?
+                                {
+                                    PreferenceWriteAction::Upsert(_) => report.updated += 1,
+                                    PreferenceWriteAction::Delete => report.reset_keys += 1,
+                                }
                             }
                         }
                     }

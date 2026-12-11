@@ -689,3 +689,86 @@ fn pure_domain_and_ports_have_no_rusqlite_references() {
         );
     }
 }
+
+#[test]
+fn migrate_legacy_workspace_db_handles_deep_reverse_chain_and_cycles(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = unique_temp_dir("reverse-chain");
+    let legacy_db = dir.join("legacy.db");
+    let count = 5_000usize;
+    let mut node_ids = Vec::with_capacity(count);
+    for _ in 0..count {
+        node_ids.push(NodeId::new_v7());
+    }
+    let anchor_id = AnchorId::new_v7();
+    let tid = ThreadId::new_v7();
+
+    {
+        let conn = Connection::open(&legacy_db)?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TABLE nodes (
+                id TEXT PRIMARY KEY NOT NULL,
+                parent_id TEXT,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+             );
+             CREATE TABLE threads (
+                id TEXT PRIMARY KEY NOT NULL,
+                parent_node_id TEXT NOT NULL,
+                anchor_id TEXT NOT NULL,
+                active_leaf_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                cwd TEXT
+             );",
+        )?;
+        let tx = conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO nodes (id, parent_id, role, content, created_at) VALUES (?1, ?2, 'user', ?3, ?4)",
+            )?;
+            // Insert in reverse order (leaf to root) to stress topological sorting.
+            for idx in (0..count).rev() {
+                let parent = if idx == 0 {
+                    None
+                } else {
+                    Some(node_ids[idx - 1].to_string())
+                };
+                stmt.execute(params![
+                    node_ids[idx].to_string(),
+                    parent,
+                    format!("n-{idx}"),
+                    (count - idx) as i64
+                ])?;
+            }
+            // Also insert a 2-node orphan cycle that must be skipped cleanly.
+            let cyc_a = NodeId::new_v7();
+            let cyc_b = NodeId::new_v7();
+            stmt.execute(params![cyc_a.to_string(), cyc_b.to_string(), "cyc-a", 999999i64])?;
+            stmt.execute(params![cyc_b.to_string(), cyc_a.to_string(), "cyc-b", 999998i64])?;
+        }
+        tx.execute(
+            "INSERT INTO threads (id, parent_node_id, anchor_id, active_leaf_id, status, created_at, title, cwd)
+             VALUES (?1, ?2, ?3, ?4, 'idle', 1, 'Chain', '/repo/chain')",
+            params![
+                tid.to_string(),
+                node_ids[0].to_string(),
+                anchor_id.to_string(),
+                node_ids[count - 1].to_string(),
+            ],
+        )?;
+        tx.commit()?;
+    }
+
+    let global = SqliteStorage::in_memory()?;
+    let imported = global.migrate_legacy_workspace_db(&legacy_db, Some("/repo/chain"), "chain")?;
+    assert_eq!(imported, count + 1);
+    assert_eq!(global.list_nodes()?.len(), count);
+    assert!(global.get_thread(tid)?.is_some());
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

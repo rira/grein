@@ -56,9 +56,9 @@ impl SqliteStorage {
     pub fn new(mut conn: Connection) -> Result<Self> {
         // Pragmas must be applied outside of a transaction and before migrations.
         conn.execute_batch(
-            "PRAGMA foreign_keys = ON;
-             PRAGMA journal_mode = WAL;
-             PRAGMA busy_timeout = 5000;",
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = WAL;",
         )?;
         Self::apply_migrations(&mut conn)?;
         Ok(Self {
@@ -108,6 +108,7 @@ impl SqliteStorage {
                 FOREIGN KEY (parent_id) REFERENCES nodes(id) ON DELETE RESTRICT
             );
             CREATE INDEX IF NOT EXISTS idx_nodes_parent_id ON nodes(parent_id);
+            CREATE INDEX IF NOT EXISTS idx_nodes_role ON nodes(role);
 
             CREATE TABLE IF NOT EXISTS threads (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -219,6 +220,10 @@ impl SqliteStorage {
                 tx.execute(ddl, [])?;
             }
         }
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_threads_parent_thread ON threads(parent_thread_id)",
+            [],
+        )?;
 
         tx.commit()?;
         Ok(())

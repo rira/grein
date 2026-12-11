@@ -80,6 +80,11 @@ impl AnchorParser {
                 let fence_char = trimmed.chars().next().unwrap_or('`');
                 let count = trimmed.chars().take_while(|&c| c == fence_char).count();
                 if count >= 3 {
+                    if fence_char == '`' && trimmed[count..].contains('`') {
+                        current_byte += line_len;
+                        line_offset += 1;
+                        continue;
+                    }
                     active_fence = Some((fence_char, count));
                     current_byte += line_len;
                     line_offset += 1;

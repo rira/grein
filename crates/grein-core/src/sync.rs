@@ -1,7 +1,7 @@
 use crate::blackboard::{DecisionLandmark, KnowledgeImport};
 use crate::dag::DagStorage;
 use crate::error::CoreError;
-use crate::model::{ConversationNode, NodeId, ThreadId};
+use crate::model::{AuthorRole, ConversationNode, NodeId, ThreadId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -257,9 +257,6 @@ pub fn build_context_prompt(thread_id: ThreadId) -> Result<ContextPayload, CoreE
     })
 }
 
-/// Marker identifying decision landmark turns committed back to Trunk.
-const DECISION_LANDMARK_MARKER: &str = "Decision Landmark";
-
 /// Compiler service for building context prompts strictly from the conversation DAG.
 #[derive(Debug, Clone, Default)]
 pub struct ContextCompiler {
@@ -325,7 +322,9 @@ impl ContextCompiler {
         let decision_landmarks: Vec<String> = trunk_path
             .iter()
             .chain(branch_turns.iter())
-            .filter(|node| node.content.contains(DECISION_LANDMARK_MARKER))
+            .filter(|node| {
+                node.role == AuthorRole::System && DecisionLandmark::parse(&node.content).is_some()
+            })
             .map(|node| node.content.clone())
             .collect();
 

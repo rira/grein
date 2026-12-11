@@ -215,13 +215,21 @@ fn unique_sentinel(raw: &str, prefix: &str) -> String {
     candidate
 }
 
+fn advance_escaped(s: &str, backslash_idx: usize) -> usize {
+    let next = backslash_idx + 1;
+    match s.get(next..).and_then(|tail| tail.chars().next()) {
+        Some(ch) => next + ch.len_utf8(),
+        None => s.len(),
+    }
+}
+
 fn consume_multiline(line: &str, mut i: usize, kind: &mut Option<MultilineKind>) -> usize {
     let bytes = line.as_bytes();
     while i < bytes.len() {
         match kind {
             Some(MultilineKind::Basic) => {
                 if bytes[i] == b'\\' {
-                    i = (i + 2).min(bytes.len());
+                    i = advance_escaped(line, i);
                     continue;
                 }
                 if bytes[i..].starts_with(b"\"\"\"") {
@@ -277,7 +285,7 @@ fn scan_code_until(
                 i += 1;
                 while i < bytes.len() {
                     if bytes[i] == b'\\' {
-                        i = (i + 2).min(bytes.len());
+                        i = advance_escaped(line, i);
                     } else if bytes[i] == b'"' {
                         i += 1;
                         break;
@@ -302,6 +310,128 @@ fn scan_code_until(
         Some(bytes.len())
     } else {
         None
+    }
+}
+
+fn rewrite_null_resets(raw: &str, null_sentinel: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut last_flushed = 0usize;
+    let mut i = 0usize;
+    let mut inline_depth = 0usize;
+    let mut multiline: Option<MultilineKind> = None;
+
+    while i < bytes.len() {
+        if let Some(kind) = multiline {
+            match kind {
+                MultilineKind::Basic => {
+                    if bytes[i] == b'\\' {
+                        i = advance_escaped(raw, i);
+                        continue;
+                    }
+                    if bytes[i..].starts_with(b"\"\"\"") {
+                        i += 3;
+                        while i < bytes.len() && bytes[i] == b'"' {
+                            i += 1;
+                        }
+                        multiline = None;
+                        continue;
+                    }
+                }
+                MultilineKind::Literal => {
+                    if bytes[i..].starts_with(b"'''") {
+                        i += 3;
+                        while i < bytes.len() && bytes[i] == b'\'' {
+                            i += 1;
+                        }
+                        multiline = None;
+                        continue;
+                    }
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        match bytes[i] {
+            b'#' => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'"' if bytes[i..].starts_with(b"\"\"\"") => {
+                multiline = Some(MultilineKind::Basic);
+                i += 3;
+            }
+            b'\'' if bytes[i..].starts_with(b"'''") => {
+                multiline = Some(MultilineKind::Literal);
+                i += 3;
+            }
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    if bytes[i] == b'\\' {
+                        i = advance_escaped(raw, i);
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'\'' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'\'' && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                if i < bytes.len() && bytes[i] == b'\'' {
+                    i += 1;
+                }
+            }
+            b'{' => {
+                inline_depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                inline_depth = inline_depth.saturating_sub(1);
+                i += 1;
+            }
+            b'=' => {
+                let mut j = i + 1;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                    j += 1;
+                }
+                if bytes[j..].starts_with(b"null") {
+                    let after_null = j + 4;
+                    let mut k = after_null;
+                    while k < bytes.len() && matches!(bytes[k], b' ' | b'\t') {
+                        k += 1;
+                    }
+                    let valid_delim = k == bytes.len()
+                        || matches!(bytes[k], b'\n' | b'\r' | b'#')
+                        || (inline_depth > 0 && matches!(bytes[k], b',' | b'}'));
+                    if valid_delim {
+                        out.push_str(&raw[last_flushed..j]);
+                        out.push('"');
+                        out.push_str(null_sentinel);
+                        out.push('"');
+                        last_flushed = after_null;
+                        i = after_null;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+
+    if last_flushed == 0 {
+        raw.to_string()
+    } else {
+        out.push_str(&raw[last_flushed..]);
+        out
     }
 }
 
@@ -378,9 +508,7 @@ fn parse_toml_document(raw: &str) -> Result<ParsedToml, CoreError> {
     let null_sentinel = unique_sentinel(raw, "__GREIN_NULL_RESET");
     let num_sentinel = unique_sentinel(raw, "__GREIN_NUM_RAW");
 
-    let (null_rewritten, _) = rewrite_assignments(raw, |_, val| {
-        (val == "null").then(|| format!("\"{null_sentinel}\""))
-    });
+    let null_rewritten = rewrite_null_resets(raw, &null_sentinel);
     let table: toml::Table = toml::from_str(&null_rewritten)
         .map_err(|e| CoreError::SyncError(format!("invalid settings TOML: {e}")))?;
 

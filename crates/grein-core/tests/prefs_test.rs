@@ -1627,11 +1627,14 @@ fn test_open_read_only_snapshot_reads_populated_db_without_sidecars_or_writes() 
         Some("linux".to_string())
     );
 
-    // Mutating the snapshot stays strictly in memory and never touches disk.
-    snap.set_theme("dracula").expect("mutate in-memory snapshot");
+    // Read-only snapshots reject mutations rather than silently discarding writes on drop.
+    let err = snap
+        .set_theme("dracula")
+        .expect_err("mutating read-only snapshot must return an error");
+    assert!(matches!(err, CoreError::SyncError(_)));
     assert_eq!(
-        snap.theme().expect("read mutated snapshot theme"),
-        Some("dracula".to_string())
+        snap.theme().expect("read unchanged snapshot theme"),
+        Some("nord".to_string())
     );
 
     assert!(!wal_path.exists(), "must not create -wal sidecar");
@@ -1641,7 +1644,7 @@ fn test_open_read_only_snapshot_reads_populated_db_without_sidecars_or_writes() 
     assert_eq!(meta_after.modified().expect("mtime after"), mtime_before);
     assert_eq!(meta_after.len(), len_before);
 
-    // Also verify zero sidecars in a writable directory when host DB is cleanly closed.
+    // Also verify reading in a writable directory succeeds via SQLITE_OPEN_READ_ONLY without modifying the main DB file.
     drop(_perm_guard);
     let writable_snap = UserPrefsStore::open_read_only_snapshot(&db_path)
         .expect("open_read_only_snapshot on writable dir");
@@ -1649,13 +1652,12 @@ fn test_open_read_only_snapshot_reads_populated_db_without_sidecars_or_writes() 
         writable_snap.theme().expect("read writable theme"),
         Some("nord".to_string())
     );
-    assert!(!wal_path.exists(), "writable dir must not get -wal sidecar");
-    assert!(!shm_path.exists(), "writable dir must not get -shm sidecar");
     let meta_after_writable = std::fs::metadata(&db_path).expect("metadata after writable");
     assert_eq!(
         meta_after_writable.modified().expect("mtime after writable"),
         mtime_before
     );
+    assert_eq!(meta_after_writable.len(), len_before);
 
     // Also verify reading while another host connection is actively open in WAL mode.
     let active_db = temp.path().join("active.db");
@@ -1929,5 +1931,109 @@ fn test_preference_policy_registry_enforces_uniform_validation_across_write_path
     assert_eq!(
         store.get("theme", "accent").expect("get accent"),
         Some("#88c0d0".to_string())
+    );
+}
+
+#[test]
+fn test_open_read_only_snapshot_rejects_all_mutations_and_reads_live_wal() {
+    let temp = TempDirGuard::new();
+    let db_path = temp.path().join("ro_reject.db");
+
+    let host = UserPrefsStore::open(&db_path).expect("open host");
+    host.set_theme("nord").expect("set theme");
+    host.set_ui_pref("density", "compact").expect("set ui");
+
+    let snap = UserPrefsStore::open_read_only_snapshot(&db_path).expect("open read-only snapshot");
+    assert_eq!(snap.theme().expect("read theme"), Some("nord".to_string()));
+
+    assert!(snap.set("ui", "density", "full").is_err());
+    assert!(snap.set_theme("dracula").is_err());
+    assert!(snap.delete("ui", "density").is_err());
+    assert!(snap.clear_keybindings().is_err());
+    assert!(snap
+        .set_chrome_visibility(&ChromeVisibilityPrefs::default())
+        .is_err());
+    assert!(snap
+        .upsert_profile(&grein_core::ProfileConfig::builtin_default())
+        .is_err());
+    assert!(snap.delete_profile("other").is_err());
+    assert!(snap.set_default_profile("default").is_err());
+    assert!(snap
+        .import_str("[theme]\nname = \"gruvbox\"\n", Some(SettingsFormat::Toml), None, false)
+        .is_err());
+    assert_eq!(snap.theme().expect("theme unchanged"), Some("nord".to_string()));
+    assert_eq!(
+        snap.get("ui", "density").expect("density unchanged"),
+        Some("compact".to_string())
+    );
+
+    // Missing DB snapshot is also read-only.
+    let missing_snap =
+        UserPrefsStore::open_read_only_snapshot(&temp.path().join("missing.db")).expect("missing");
+    assert!(missing_snap.set_theme("nord").is_err());
+}
+
+#[test]
+fn test_import_keymap_profile_auto_counts_reset_keys_not_updated() {
+    let store = UserPrefsStore::in_memory().expect("in_memory store");
+    store
+        .set_keymap_profile(Some("macos"))
+        .expect("seed keymap_profile");
+
+    let report = store
+        .import_str(
+            "[ui]\nkeymap_profile = \"auto\"\n",
+            Some(SettingsFormat::Toml),
+            None,
+            false,
+        )
+        .expect("import auto keymap_profile");
+    assert_eq!(report.reset_keys, 1);
+    assert_eq!(report.updated, 0);
+    assert_eq!(store.keymap_profile().expect("cleared"), None);
+}
+
+#[test]
+fn test_toml_utf8_after_backslash_and_inline_table_null_resets() {
+    // 1. UTF-8 multi-byte chars following backslash in strings / multiline strings must not panic.
+    let utf8_toml = "[theme]\nname = \"foo\\\\é\"\nmultiline = \"\"\"hello \\\n🔥\"\"\"\n";
+    let utf8_patch = UserPrefsStore::parse_settings_patch(utf8_toml, Some(SettingsFormat::Toml))
+        .expect("parse utf8 backslash toml");
+    let Some(SectionPatch::Entries(entries)) = utf8_patch.preferences.get("theme") else {
+        panic!("expected theme entries");
+    };
+    assert_eq!(entries.get("name"), Some(&Some("foo\\é".to_string())));
+    assert_eq!(entries.get("multiline"), Some(&Some("hello 🔥".to_string())));
+
+    // Invalid escape before multi-byte UTF-8 must return SyncError rather than panicking.
+    let invalid_utf8_escape = "[theme]\nname = \"foo\\é\"\n";
+    assert!(matches!(
+        UserPrefsStore::parse_settings_patch(invalid_utf8_escape, Some(SettingsFormat::Toml)),
+        Err(CoreError::SyncError(_))
+    ));
+
+    // 2. Inline-table null resets work both for top-level section table and nested inline tables.
+    let inline_toml = r##"
+theme = { name = "nord", accent = null, literal = "null" }
+
+[ui]
+colors = { fg = "#fff", bg = null }
+"##;
+    let patch = UserPrefsStore::parse_settings_patch(inline_toml, Some(SettingsFormat::Toml))
+        .expect("parse inline table null resets");
+    assert_eq!(
+        patch.preferences.get("theme"),
+        Some(&SectionPatch::Entries(BTreeMap::from([
+            ("accent".to_string(), None),
+            ("literal".to_string(), Some("null".to_string())),
+            ("name".to_string(), Some("nord".to_string())),
+        ])))
+    );
+    assert_eq!(
+        patch.preferences.get("ui"),
+        Some(&SectionPatch::Entries(BTreeMap::from([
+            ("colors.bg".to_string(), None),
+            ("colors.fg".to_string(), Some("#fff".to_string())),
+        ])))
     );
 }

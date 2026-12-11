@@ -294,3 +294,12 @@ All invariants verified successfully.
     assert!(anchors.iter().all(|a| !a.title.contains("cargo check")));
     assert!(anchors.iter().all(|a| !a.title.contains("cargo test")));
 }
+
+#[test]
+fn test_single_line_triple_backtick_does_not_open_multiline_fence() {
+    let markdown = "# Before\n\n```foo```\n\n```rust inline_code()```\n\n## After Inline Code\n";
+    let anchors = parse_anchors(markdown);
+    assert_eq!(anchors.len(), 2);
+    assert_eq!(anchors[0].title, "Before");
+    assert_eq!(anchors[1].title, "After Inline Code");
+}

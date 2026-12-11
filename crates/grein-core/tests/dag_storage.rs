@@ -1402,3 +1402,93 @@ fn test_replace_thread_root_atomic_swap_and_rollback() -> Result<(), Box<dyn std
 
     Ok(())
 }
+
+#[test]
+fn test_sqlite_schema_indexes_and_concurrent_wal_writes() -> Result<(), Box<dyn std::error::Error>> {
+    let storage = SqliteDagStorage::in_memory()?;
+    let tables_and_indexes: Vec<String> = {
+        // Verify required indexes exist via a fresh legacy DB migration too.
+        let dir = std::env::temp_dir().join(format!("grein-idx-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let db_path = dir.join("wal_concurrent.db");
+        {
+            let raw = rusqlite::Connection::open(&db_path)?;
+            raw.execute_batch(
+                "CREATE TABLE nodes (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    parent_id TEXT,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+                CREATE TABLE threads (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    parent_node_id TEXT NOT NULL,
+                    anchor_id TEXT NOT NULL,
+                    active_leaf_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );",
+            )?;
+        }
+
+        let file_storage = SqliteDagStorage::open(&db_path)?;
+        let root = ConversationNode::new_root(AuthorRole::System, "root");
+        file_storage.insert_node(&root)?;
+
+        let check_conn = rusqlite::Connection::open(&db_path)?;
+        let mut stmt =
+            check_conn.prepare("SELECT name FROM sqlite_master WHERE type='index' ORDER BY name")?;
+        let indexes: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        assert!(
+            indexes.contains(&"idx_nodes_role".to_string()),
+            "missing idx_nodes_role: {indexes:?}"
+        );
+        assert!(
+            indexes.contains(&"idx_threads_parent_thread".to_string()),
+            "missing idx_threads_parent_thread: {indexes:?}"
+        );
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let mut handles = Vec::new();
+        for worker in 0..4 {
+            let db_p = db_path.clone();
+            let b = std::sync::Arc::clone(&barrier);
+            let root_id = root.id;
+            handles.push(std::thread::spawn(move || -> grein_core::Result<()> {
+                let s = SqliteDagStorage::open(&db_p)?;
+                b.wait();
+                for i in 0..15 {
+                    let node = ConversationNode::new(
+                        NodeId::new_v7(),
+                        Some(root_id),
+                        AuthorRole::User,
+                        format!("w{worker}-{i}"),
+                    );
+                    s.insert_node(&node)?;
+                    let tid = ThreadId::new_v7();
+                    let t = Thread::new(
+                        tid,
+                        node.id,
+                        AnchorId::new_v7(),
+                        node.id,
+                        grein_core::model::ThreadStatus::Idle,
+                    );
+                    s.insert_thread(&t)?;
+                }
+                Ok(())
+            }));
+        }
+        for h in handles {
+            h.join().expect("worker join")?;
+        }
+        assert_eq!(file_storage.list_nodes()?.len(), 1 + 4 * 15);
+        assert_eq!(file_storage.list_threads()?.len(), 4 * 15);
+        let _ = std::fs::remove_dir_all(&dir);
+        indexes
+    };
+    let _ = (storage, tables_and_indexes);
+    Ok(())
+}

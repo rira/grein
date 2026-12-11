@@ -163,6 +163,9 @@ pub fn resolve_runtime_base_from_env(
 pub fn runtime_base_dir() -> PathBuf {
     let grein_runtime = std::env::var("GREIN_RUNTIME_DIR").ok();
     let xdg_runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+    #[cfg(unix)]
+    let uid_or_user = Some(current_effective_uid().to_string());
+    #[cfg(not(unix))]
     let uid_or_user = std::env::var("UID")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -182,6 +185,62 @@ fn current_effective_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+#[cfg(unix)]
+fn trim_trailing_slashes_unix(dir: &Path) -> &Path {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let mut bytes = dir.as_os_str().as_bytes();
+    while bytes.len() > 1 && bytes.last() == Some(&b'/') {
+        bytes = &bytes[..bytes.len() - 1];
+    }
+    Path::new(OsStr::from_bytes(bytes))
+}
+
+#[cfg(unix)]
+fn open_dir_nofollow(dir: &Path) -> io::Result<std::os::unix::io::OwnedFd> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::{FromRawFd, OwnedFd};
+
+    let c_path = CString::new(dir.as_os_str().as_bytes()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "runtime directory path contains interior nul byte",
+        )
+    })?;
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC;
+    // SAFETY: `c_path` is a valid NUL-terminated string and `open` does not retain the pointer.
+    let fd = unsafe { libc::open(c_path.as_ptr(), flags) };
+    if fd >= 0 {
+        // SAFETY: `fd` is a newly opened directory file descriptor owned exclusively here.
+        return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
+    }
+    let err = io::Error::last_os_error();
+    match err.raw_os_error() {
+        Some(libc::ELOOP) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("refusing symlink runtime directory: {}", dir.display()),
+        )),
+        Some(libc::ENOTDIR) => {
+            if fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("refusing symlink runtime directory: {}", dir.display()),
+                ))
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!(
+                        "runtime directory path exists and is not a directory: {}",
+                        dir.display()
+                    ),
+                ))
+            }
+        }
+        _ => Err(err),
+    }
+}
+
 /// Ensures `dir` exists as a non-symlink directory owned by the current user with `0o700` permissions.
 pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     if dir.as_os_str().is_empty() {
@@ -191,63 +250,99 @@ pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
         ));
     }
 
-    match fs::symlink_metadata(dir) {
-        Ok(_) => {}
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            let mut builder = fs::DirBuilder::new();
-            builder.recursive(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            match builder.create(dir) {
-                Ok(()) => {}
-                Err(create_err) if create_err.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(create_err) => return Err(create_err),
-            }
-        }
-        Err(err) => return Err(err),
-    }
-
-    let meta = fs::symlink_metadata(dir)?;
-    if meta.file_type().is_symlink() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("refusing symlink runtime directory: {}", dir.display()),
-        ));
-    }
-    if !meta.file_type().is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!(
-                "runtime directory path exists and is not a directory: {}",
-                dir.display()
-            ),
-        ));
-    }
-
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::io::AsRawFd;
+
+        let target = trim_trailing_slashes_unix(dir);
+        let fd = match open_dir_nofollow(target) {
+            Ok(fd) => fd,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let mut builder = fs::DirBuilder::new();
+                builder.recursive(true);
+                builder.mode(0o700);
+                match builder.create(target) {
+                    Ok(()) => {}
+                    Err(create_err) if create_err.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(create_err) => return Err(create_err),
+                }
+                open_dir_nofollow(target)?
+            }
+            Err(err) => return Err(err),
+        };
+
+        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: `fd` is a valid open directory descriptor and `st` points to writable stack memory.
+        if unsafe { libc::fstat(fd.as_raw_fd(), st.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `fstat` succeeded and initialized `st`.
+        let st = unsafe { st.assume_init() };
+        if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "runtime directory path exists and is not a directory: {}",
+                    dir.display()
+                ),
+            ));
+        }
         let expected_uid = current_effective_uid();
-        if meta.uid() != expected_uid {
+        if st.st_uid != expected_uid {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
                     "runtime directory {} is owned by uid {}, expected {}",
                     dir.display(),
-                    meta.uid(),
+                    st.st_uid,
                     expected_uid
                 ),
             ));
         }
-        if (meta.permissions().mode() & 0o777) != 0o700 {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        if (st.st_mode & 0o777) != 0o700 {
+            // SAFETY: `fd` is a verified user-owned non-symlink directory descriptor.
+            if unsafe { libc::fchmod(fd.as_raw_fd(), 0o700) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
         }
+        Ok(())
     }
 
-    Ok(())
+    #[cfg(not(unix))]
+    {
+        match fs::symlink_metadata(dir) {
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let mut builder = fs::DirBuilder::new();
+                builder.recursive(true);
+                match builder.create(dir) {
+                    Ok(()) => {}
+                    Err(create_err) if create_err.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(create_err) => return Err(create_err),
+                }
+            }
+            Err(err) => return Err(err),
+        }
+
+        let meta = fs::symlink_metadata(dir)?;
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("refusing symlink runtime directory: {}", dir.display()),
+            ));
+        }
+        if !meta.file_type().is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "runtime directory path exists and is not a directory: {}",
+                    dir.display()
+                ),
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub fn resolve_data_base_from_env(
@@ -501,390 +596,6 @@ pub fn extract_worktree_slug_and_subpath(path_str: &str) -> Option<(String, &str
     extract_worktree_slug_and_subpath_with_base(path_str, Some(&base))
 }
 
+#[path = "tests_paths.rs"]
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn unique_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "grein-paths-test-{label}-{}-{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).expect("create temp dir");
-        dir
-    }
-
-    #[test]
-    fn fnv1a64_matches_standard_test_vectors() {
-        assert_eq!(fnv1a64_hex(""), "cbf29ce484222325");
-        assert_eq!(fnv1a64_hex("a"), "af63dc4c8601ec8c");
-        assert_eq!(fnv1a64_hex("foobar"), "85944171f73967e8");
-    }
-
-    #[test]
-    fn workspace_key_sanitizes_slug_and_hashes_canonical_path() {
-        let root = unique_temp_dir("ws-key");
-        let repo = root.join("My App (v2)!!___very-long-repository-name-exceeding-limit");
-        fs::create_dir_all(&repo).expect("create repo dir");
-
-        let key = WorkspaceKey::from_anchor(&repo);
-        assert!(key.slug.len() <= 32);
-        assert_eq!(key.slug, "my-app-v2-___very-long-repositor");
-        assert!(!key.slug.starts_with('-'));
-        assert!(!key.slug.ends_with('-'));
-        assert!(!key.slug.ends_with('.'));
-        assert_eq!(key.hash.len(), 16);
-        assert!(key
-            .hash
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
-        assert_eq!(key.dir_name(), format!("{}-{}", key.slug, key.hash));
-
-        let dot_path = repo.join(".");
-        let key_from_dot = WorkspaceKey::from_anchor(&dot_path);
-        assert_eq!(key_from_dot, key);
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn workspace_key_falls_back_to_workspace_when_slug_empty() {
-        let key = WorkspaceKey::from_anchor(Path::new("/"));
-        assert_eq!(key.slug, "workspace");
-        assert_eq!(key.hash, fnv1a64_hex("/"));
-
-        let punct = WorkspaceKey::from_anchor(Path::new("/nonexistent-dir-check/...---..."));
-        assert_eq!(punct.slug, "workspace");
-
-        let unicode = WorkspaceKey::from_anchor(Path::new("/nonexistent-dir-check/café repo"));
-        assert_eq!(unicode.slug, "caf-repo");
-    }
-
-    #[test]
-    fn resolves_state_data_and_cache_precedence_and_filters_blank_values() {
-        let state_override = resolve_state_base_from_env(
-            Some(" /custom/state "),
-            Some("/xdg/state"),
-            Some("/home/user"),
-        );
-        assert_eq!(state_override, PathBuf::from("/custom/state"));
-
-        let state_xdg =
-            resolve_state_base_from_env(Some("   "), Some("/xdg/state"), Some("/home/user"));
-        assert_eq!(state_xdg, PathBuf::from("/xdg/state/grein"));
-
-        let state_home = resolve_state_base_from_env(None, Some(""), Some("/home/user"));
-        assert_eq!(state_home, PathBuf::from("/home/user/.local/state/grein"));
-
-        let state_tmp = resolve_state_base_from_env(None, None, Some("  "));
-        assert_eq!(state_tmp, std::env::temp_dir().join("grein-state"));
-
-        assert_eq!(
-            resolve_data_base_from_env(Some("/custom/data"), Some("/xdg/data"), Some("/home/u")),
-            PathBuf::from("/custom/data")
-        );
-        assert_eq!(
-            resolve_data_base_from_env(None, Some("/xdg/data"), Some("/home/u")),
-            PathBuf::from("/xdg/data/grein")
-        );
-        assert_eq!(
-            resolve_data_base_from_env(None, None, Some("/home/u")),
-            PathBuf::from("/home/u/.local/share/grein")
-        );
-        assert_eq!(
-            resolve_data_base_from_env(None, None, None),
-            std::env::temp_dir().join("grein-data")
-        );
-
-        assert_eq!(
-            resolve_cache_base_from_env(Some("/custom/cache"), Some("/xdg/cache"), Some("/home/u")),
-            PathBuf::from("/custom/cache")
-        );
-        assert_eq!(
-            resolve_cache_base_from_env(None, Some("/xdg/cache"), Some("/home/u")),
-            PathBuf::from("/xdg/cache/grein")
-        );
-        assert_eq!(
-            resolve_cache_base_from_env(None, None, Some("/home/u")),
-            PathBuf::from("/home/u/.cache/grein")
-        );
-        assert_eq!(
-            resolve_cache_base_from_env(None, None, None),
-            std::env::temp_dir().join("grein-cache")
-        );
-    }
-
-    #[test]
-    fn resolves_runtime_base_precedence_and_short_temp_tags() {
-        assert_eq!(
-            resolve_runtime_base_from_env(
-                Some("/custom/run"),
-                Some("/run/user/1000"),
-                Some("1000"),
-                Some("/home/u"),
-            ),
-            PathBuf::from("/custom/run")
-        );
-        assert_eq!(
-            resolve_runtime_base_from_env(
-                None,
-                Some("/run/user/1000"),
-                Some("1000"),
-                Some("/home/u"),
-            ),
-            PathBuf::from("/run/user/1000/grein")
-        );
-        assert_eq!(
-            resolve_runtime_base_from_env(
-                None,
-                Some(" "),
-                Some("Alice_VeryLongUserName"),
-                Some("/home/u"),
-            ),
-            std::env::temp_dir().join("grein-alice_verylo")
-        );
-
-        let home_hashed = resolve_runtime_base_from_env(None, None, None, Some("/home/alice"));
-        let expected_hash = &fnv1a64_hex("/home/alice")[..8];
-        assert_eq!(
-            home_hashed,
-            std::env::temp_dir().join(format!("grein-{expected_hash}"))
-        );
-
-        assert_eq!(
-            resolve_runtime_base_from_env(None, None, Some("---"), None),
-            std::env::temp_dir().join("grein-user")
-        );
-    }
-
-    #[test]
-    fn builds_workspace_state_db_socket_worktree_and_shadow_paths() {
-        let anchor = Path::new("/nonexistent/repo-alpha");
-        let key = WorkspaceKey::from_anchor(anchor);
-
-        let state_base = Path::new("/tmp/grein-state-root");
-        let runtime_base = Path::new("/tmp/grein-run");
-        let worktrees_base = Path::new("/tmp/grein-data/worktrees");
-        let shadow_base = Path::new("/tmp/grein-cache/shadow");
-
-        assert_eq!(
-            workspace_state_dir_with_base(state_base, anchor),
-            state_base.join("workspaces").join(key.dir_name())
-        );
-        assert_eq!(
-            workspace_db_path_with_base(state_base, anchor),
-            state_base
-                .join("workspaces")
-                .join(key.dir_name())
-                .join("session.db")
-        );
-        let sock = workspace_socket_path_with_base(runtime_base, anchor);
-        assert_eq!(sock, runtime_base.join(format!("{}.sock", key.hash)));
-        assert!(sock.to_string_lossy().len() < 104);
-
-        assert_eq!(
-            worktrees_dir_for_repo_with_base(worktrees_base, anchor),
-            worktrees_base.join(key.dir_name())
-        );
-        assert_eq!(
-            shadow_dir_for_workspace_with_base(shadow_base, anchor),
-            shadow_base.join(key.dir_name())
-        );
-    }
-
-    #[test]
-    fn extracts_worktree_slug_and_subpath_for_unix_windows_and_custom_base() {
-        assert_eq!(
-            extract_worktree_slug_and_subpath_with_base(
-                "/home/u/.local/share/grein/worktrees/myrepo-0123456789abcdef/feat-x",
-                None,
-            ),
-            Some(("feat-x".to_string(), ""))
-        );
-        assert_eq!(
-            extract_worktree_slug_and_subpath_with_base(
-                "/home/u/.local/share/grein/worktrees/myrepo-0123456789abcdef/feat-x/crates/grein-tui/",
-                None,
-            ),
-            Some(("feat-x".to_string(), "crates/grein-tui"))
-        );
-        assert_eq!(
-            extract_worktree_slug_and_subpath_with_base(
-                r"C:\Users\u\AppData\Local\grein\worktrees\myrepo-0123456789abcdef\feat-win\src\lib.rs",
-                None,
-            ),
-            Some(("feat-win".to_string(), r"src\lib.rs"))
-        );
-        assert_eq!(
-            extract_worktree_slug_and_subpath_with_base(
-                "grein/worktrees/myrepo-0123456789abcdef/feat-rel/src",
-                None,
-            ),
-            Some(("feat-rel".to_string(), "src"))
-        );
-        assert_eq!(
-            extract_worktree_slug_and_subpath_with_base(
-                "/custom/data/worktrees/myrepo-0123456789abcdef/feat-custom/crates/grein-core",
-                Some(Path::new("/custom/data/worktrees")),
-            ),
-            Some(("feat-custom".to_string(), "crates/grein-core"))
-        );
-        assert_eq!(
-            extract_worktree_slug_and_subpath_with_base(
-                "/custom/data/worktrees/myrepo-0123456789abcdef",
-                Some(Path::new("/custom/data/worktrees")),
-            ),
-            None
-        );
-        assert_eq!(
-            extract_worktree_slug_and_subpath_with_base(
-                "/custom/data/worktrees-other/myrepo-0123456789abcdef/feat-x",
-                Some(Path::new("/custom/data/worktrees")),
-            ),
-            None
-        );
-        assert_eq!(
-            extract_worktree_slug_and_subpath_with_base("/home/u/projects/grein", None),
-            None
-        );
-    }
-
-    #[test]
-    fn builds_global_state_db_log_socket_and_legacy_workspaces_paths() {
-        let state_base = resolve_state_base_from_env(
-            Some("/custom/state"),
-            Some("/xdg/state"),
-            Some("/home/alice"),
-        );
-        assert_eq!(state_base, PathBuf::from("/custom/state"));
-        assert_eq!(
-            global_session_db_path_with_base(&state_base),
-            PathBuf::from("/custom/state/session.db")
-        );
-        assert_eq!(
-            global_daemon_log_path_with_base(&state_base),
-            PathBuf::from("/custom/state/daemon.log")
-        );
-        assert_eq!(
-            legacy_workspaces_dir_with_base(&state_base),
-            PathBuf::from("/custom/state/workspaces")
-        );
-
-        let xdg_state = resolve_state_base_from_env(None, Some("/xdg/state"), Some("/home/alice"));
-        assert_eq!(
-            global_session_db_path_with_base(&xdg_state),
-            PathBuf::from("/xdg/state/grein/session.db")
-        );
-
-        let home_state = resolve_state_base_from_env(None, None, Some("/home/alice"));
-        assert_eq!(
-            global_session_db_path_with_base(&home_state),
-            PathBuf::from("/home/alice/.local/state/grein/session.db")
-        );
-
-        let runtime_override = resolve_runtime_base_from_env(
-            Some("/custom/run"),
-            Some("/xdg/run"),
-            Some("1000"),
-            Some("/home/alice"),
-        );
-        assert_eq!(
-            global_daemon_socket_path_with_base(&runtime_override),
-            PathBuf::from("/custom/run/daemon.sock")
-        );
-
-        let runtime_xdg = resolve_runtime_base_from_env(
-            None,
-            Some("/run/user/1000"),
-            Some("1000"),
-            Some("/home/alice"),
-        );
-        assert_eq!(
-            global_daemon_socket_path_with_base(&runtime_xdg),
-            PathBuf::from("/run/user/1000/grein/daemon.sock")
-        );
-
-        let runtime_fallback = resolve_runtime_base_from_env(
-            None,
-            None,
-            Some("Alice_VeryLongUserName"),
-            Some("/home/alice"),
-        );
-        let fallback_sock = global_daemon_socket_path_with_base(&runtime_fallback);
-        assert_eq!(
-            fallback_sock,
-            std::env::temp_dir()
-                .join("grein-alice_verylo")
-                .join("daemon.sock")
-        );
-        assert!(
-            fallback_sock.to_string_lossy().len() < 104,
-            "socket path {} must stay < 104 bytes",
-            fallback_sock.display()
-        );
-
-        assert_eq!(
-            global_session_db_path(),
-            global_state_dir().join("session.db")
-        );
-        assert_eq!(
-            global_daemon_log_path(),
-            global_state_dir().join("daemon.log")
-        );
-        assert_eq!(
-            legacy_workspaces_dir(),
-            state_base_dir().join("workspaces")
-        );
-        assert_eq!(
-            global_daemon_socket_path(),
-            runtime_base_dir().join("daemon.sock")
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn ensure_private_dir_enforces_0700_and_rejects_symlinks_and_files() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = unique_temp_dir("private-dir");
-        let nested = root.join("nested").join("run");
-        ensure_private_dir(&nested).expect("create private dir");
-
-        let meta = fs::symlink_metadata(&nested).expect("metadata");
-        assert!(meta.file_type().is_dir());
-        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
-
-        fs::set_permissions(&nested, fs::Permissions::from_mode(0o755)).expect("loosen mode");
-        ensure_private_dir(&nested).expect("tighten existing dir");
-        let tightened = fs::symlink_metadata(&nested).expect("tightened metadata");
-        assert_eq!(tightened.permissions().mode() & 0o777, 0o700);
-
-        let target = root.join("target-dir");
-        fs::create_dir_all(&target).expect("target dir");
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).expect("target mode");
-        let sym = root.join("sym-run");
-        std::os::unix::fs::symlink(&target, &sym).expect("symlink");
-        let sym_err = ensure_private_dir(&sym).expect_err("must reject symlink");
-        assert_eq!(sym_err.kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(
-            fs::symlink_metadata(&target)
-                .expect("target intact")
-                .permissions()
-                .mode()
-                & 0o777,
-            0o755
-        );
-
-        let file_path = root.join("not-a-dir");
-        fs::write(&file_path, b"x").expect("write file");
-        assert!(ensure_private_dir(&file_path).is_err());
-        assert!(ensure_private_dir(Path::new("")).is_err());
-
-        let _ = fs::remove_dir_all(&root);
-    }
-}
+mod tests_paths;

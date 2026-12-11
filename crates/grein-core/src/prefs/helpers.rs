@@ -1,15 +1,9 @@
 use super::SettingsFormat;
 use crate::error::{CoreError, Result};
 use rusqlite::{params, Connection, ErrorCode, OpenFlags};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(super) type PrefsSnapshotRows = (Vec<(String, String, String)>, Vec<(String, String, String)>);
-
-pub(super) fn wal_sidecar_path(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push("-wal");
-    PathBuf::from(os)
-}
 
 fn encode_sqlite_uri_path(path: &Path) -> String {
     let raw = path.to_string_lossy();

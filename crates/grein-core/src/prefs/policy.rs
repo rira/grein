@@ -136,18 +136,19 @@ impl PreferencePolicyRegistry {
         namespace: &str,
         key: &str,
         value: &str,
-    ) -> Result<()> {
-        match Self::resolve_write(conn, namespace, key, value)? {
+    ) -> Result<PreferenceWriteAction> {
+        let action = Self::resolve_write(conn, namespace, key, value)?;
+        match &action {
             PreferenceWriteAction::Upsert(normalized) => {
-                upsert_preference(conn, namespace, key, &normalized)
+                upsert_preference(conn, namespace, key, normalized)?;
             }
             PreferenceWriteAction::Delete => {
                 conn.execute(
                     "DELETE FROM preferences WHERE namespace = ?1 AND key = ?2",
                     params![namespace, key],
                 )?;
-                Ok(())
             }
         }
+        Ok(action)
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -105,16 +105,20 @@ fn table_columns(conn: &Connection, table: &str) -> rusqlite::Result<HashSet<Str
 
 fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<LegacySnapshot>> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(legacy_db_path, flags)?;
-    let tables = list_table_names(&conn)?;
+    let mut conn = Connection::open_with_flags(legacy_db_path, flags)?;
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    let tx = conn.transaction()?;
+    let tables = list_table_names(&tx)?;
     if !tables.contains("nodes") || !tables.contains("threads") {
+        tx.commit()?;
         return Ok(None);
     }
 
-    let node_cols = table_columns(&conn, "nodes")?;
-    let thread_cols = table_columns(&conn, "threads")?;
+    let node_cols = table_columns(&tx, "nodes")?;
+    let thread_cols = table_columns(&tx, "threads")?;
     for req in ["id", "parent_id", "role", "content", "created_at"] {
         if !node_cols.contains(req) {
+            tx.commit()?;
             return Ok(None);
         }
     }
@@ -127,28 +131,32 @@ fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<Legacy
         "created_at",
     ] {
         if !thread_cols.contains(req) {
+            tx.commit()?;
             return Ok(None);
         }
     }
 
-    let mut nodes_stmt = conn.prepare(
-        "SELECT id, parent_id, role, content, created_at
-         FROM nodes ORDER BY created_at ASC, rowid ASC",
-    )?;
-    let nodes = nodes_stmt
-        .query_map([], |row| {
-            Ok(LegacyNodeRow {
-                id: row.get(0)?,
-                parent_id: row.get(1)?,
-                role: row.get(2)?,
-                content: row.get(3)?,
-                created_at: row.get(4)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let nodes = {
+        let mut nodes_stmt = tx.prepare(
+            "SELECT id, parent_id, role, content, created_at
+             FROM nodes ORDER BY created_at ASC, rowid ASC",
+        )?;
+        let rows = nodes_stmt
+            .query_map([], |row| {
+                Ok(LegacyNodeRow {
+                    id: row.get(0)?,
+                    parent_id: row.get(1)?,
+                    role: row.get(2)?,
+                    content: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
 
     let anchors = if tables.contains("anchors") {
-        let mut stmt = conn.prepare(
+        let mut stmt = tx.prepare(
             "SELECT id, level, title, slug, line_number, created_at
              FROM anchors ORDER BY created_at ASC, rowid ASC",
         )?;
@@ -170,7 +178,7 @@ fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<Legacy
     };
 
     let node_anchors = if tables.contains("node_anchors") {
-        let mut stmt = conn.prepare("SELECT node_id, anchor_id FROM node_anchors")?;
+        let mut stmt = tx.prepare("SELECT node_id, anchor_id FROM node_anchors")?;
         let rows = stmt
             .query_map([], |row| {
                 Ok(LegacyNodeAnchorRow {
@@ -198,34 +206,37 @@ fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<Legacy
         col_or_default(&thread_cols, "workspace_root", "NULL"),
         col_or_default(&thread_cols, "profile_id", "NULL"),
     );
-    let mut threads_stmt = conn.prepare(&threads_sql)?;
-    let threads = threads_stmt
-        .query_map([], |row| {
-            Ok(LegacyThreadRow {
-                id: row.get(0)?,
-                parent_node_id: row.get(1)?,
-                anchor_id: row.get(2)?,
-                active_leaf_id: row.get(3)?,
-                status: row.get(4)?,
-                created_at: row.get(5)?,
-                title: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
-                acp_session_id: row.get(7)?,
-                merged: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
-                parent_thread_id: row.get(9)?,
-                kind: row
-                    .get::<_, Option<String>>(10)?
-                    .unwrap_or_else(|| "agent".to_string()),
-                cwd: row.get(11)?,
-                custom_name: row.get(12)?,
-                agent_provider: row.get(13)?,
-                workspace_root: row.get(14)?,
-                profile_id: row.get(15)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let threads = {
+        let mut threads_stmt = tx.prepare(&threads_sql)?;
+        let rows = threads_stmt
+            .query_map([], |row| {
+                Ok(LegacyThreadRow {
+                    id: row.get(0)?,
+                    parent_node_id: row.get(1)?,
+                    anchor_id: row.get(2)?,
+                    active_leaf_id: row.get(3)?,
+                    status: row.get(4)?,
+                    created_at: row.get(5)?,
+                    title: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    acp_session_id: row.get(7)?,
+                    merged: row.get::<_, Option<i64>>(8)?.unwrap_or(0),
+                    parent_thread_id: row.get(9)?,
+                    kind: row
+                        .get::<_, Option<String>>(10)?
+                        .unwrap_or_else(|| "agent".to_string()),
+                    cwd: row.get(11)?,
+                    custom_name: row.get(12)?,
+                    agent_provider: row.get(13)?,
+                    workspace_root: row.get(14)?,
+                    profile_id: row.get(15)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
 
     let blackboard_entries = if tables.contains("blackboard_entries") {
-        let mut stmt = conn.prepare(
+        let mut stmt = tx.prepare(
             "SELECT id, key, value, kind, created_at
              FROM blackboard_entries ORDER BY created_at ASC, rowid ASC",
         )?;
@@ -245,6 +256,7 @@ fn read_legacy_snapshot(legacy_db_path: &Path) -> rusqlite::Result<Option<Legacy
         Vec::new()
     };
 
+    tx.commit()?;
     Ok(Some(LegacySnapshot {
         nodes,
         anchors,
@@ -409,36 +421,47 @@ impl SqliteStorage {
         };
 
         let mut valid_snapshot_nodes = Vec::with_capacity(snapshot.nodes.len());
-        let mut remaining_nodes: Vec<&LegacyNodeRow> = snapshot.nodes.iter().collect();
-        loop {
-            let mut progressed = false;
-            let mut next_remaining = Vec::new();
-            for node in remaining_nodes {
-                let parent_ok = node
-                    .parent_id
-                    .as_deref()
-                    .is_none_or(|pid| valid_nodes.contains(pid));
-                if parent_ok {
-                    valid_nodes.insert(node.id.clone());
-                    valid_snapshot_nodes.push(node);
-                    progressed = true;
-                } else {
-                    next_remaining.push(node);
-                }
-            }
-            remaining_nodes = next_remaining;
-            if !progressed || remaining_nodes.is_empty() {
-                break;
+        let mut queue = VecDeque::new();
+        let mut children_by_parent: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut enqueued = vec![false; snapshot.nodes.len()];
+
+        for (idx, node) in snapshot.nodes.iter().enumerate() {
+            let parent_ready = node
+                .parent_id
+                .as_deref()
+                .is_none_or(|pid| valid_nodes.contains(pid));
+            if parent_ready {
+                enqueued[idx] = true;
+                queue.push_back(idx);
+            } else if let Some(pid) = node.parent_id.as_deref() {
+                children_by_parent.entry(pid).or_default().push(idx);
             }
         }
+
+        while let Some(idx) = queue.pop_front() {
+            let node = &snapshot.nodes[idx];
+            valid_nodes.insert(node.id.clone());
+            valid_snapshot_nodes.push(node);
+            if let Some(children) = children_by_parent.remove(node.id.as_str()) {
+                for child_idx in children {
+                    if !enqueued[child_idx] {
+                        enqueued[child_idx] = true;
+                        queue.push_back(child_idx);
+                    }
+                }
+            }
+        }
+
         let mut skipped_orphans = 0usize;
-        for orphan in &remaining_nodes {
-            skipped_orphans += 1;
-            tracing::warn!(
-                node_id = %orphan.id,
-                parent_id = ?orphan.parent_id,
-                "skipping orphan legacy node with missing parent"
-            );
+        for (idx, orphan) in snapshot.nodes.iter().enumerate() {
+            if !enqueued[idx] {
+                skipped_orphans += 1;
+                tracing::warn!(
+                    node_id = %orphan.id,
+                    parent_id = ?orphan.parent_id,
+                    "skipping orphan legacy node with missing parent"
+                );
+            }
         }
 
         tx.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
