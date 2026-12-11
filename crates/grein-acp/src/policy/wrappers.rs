@@ -68,7 +68,7 @@ enum ShellWordSpan {
     Unclosed,
 }
 
-fn next_shell_word_span(s: &str, mut pos: usize) -> ShellWordSpan {
+fn skip_ws(s: &str, mut pos: usize) -> usize {
     while let Some(ch) = s[pos..].chars().next() {
         if ch.is_whitespace() {
             pos += ch.len_utf8();
@@ -76,6 +76,11 @@ fn next_shell_word_span(s: &str, mut pos: usize) -> ShellWordSpan {
             break;
         }
     }
+    pos
+}
+
+fn next_shell_word_span(s: &str, pos: usize) -> ShellWordSpan {
+    let mut pos = skip_ws(s, pos);
     if pos >= s.len() {
         return ShellWordSpan::Eof;
     }
@@ -183,11 +188,36 @@ fn parse_short_env_bundle(tok: &str) -> Option<ShortEnvAction<'_>> {
     Some(ShortEnvAction::FlagOnly)
 }
 
+fn truncate_env_split_comment(s: &str) -> Option<&str> {
+    let mut pos = 0usize;
+    loop {
+        let word_start = skip_ws(s, pos);
+        if s[word_start..].starts_with('#') {
+            return Some(&s[..word_start]);
+        }
+        match next_shell_word_span(s, word_start) {
+            ShellWordSpan::Word(_, next_pos) => pos = next_pos,
+            ShellWordSpan::Eof => return Some(s),
+            ShellWordSpan::Unclosed => return None,
+        }
+    }
+}
+
+fn join_split_segments(first: &str, second: &str) -> String {
+    let a = first.trim_end();
+    let b = second.trim_start();
+    match (a.is_empty(), b.is_empty()) {
+        (true, _) => b.to_string(),
+        (_, true) => a.to_string(),
+        (false, false) => format!("{a} {b}"),
+    }
+}
+
 fn strip_env_tail(tail: &[String], depth: usize) -> Option<String> {
     if tail.is_empty() {
         Some(String::new())
     } else {
-        strip_env_split_options(&join_payload_with_tail("", tail), &[], depth)
+        strip_env_split_options(&join_payload_with_tail("", tail), &[], depth, false)
     }
 }
 
@@ -211,26 +241,39 @@ fn strip_nested_split_next_arg(
 ) -> Option<String> {
     match next_shell_word_span(input, after_flag_pos) {
         ShellWordSpan::Word(payload, after_val) => {
-            let combined = format!("{payload}{}", &input[after_val..]);
-            strip_env_split_options(&combined, tail, depth + 1)
+            let clean_inner = truncate_env_split_comment(&payload)?;
+            let combined = join_split_segments(clean_inner, &input[after_val..]);
+            strip_env_split_options(&combined, tail, depth + 1, true)
         }
         ShellWordSpan::Eof => match tail.split_first() {
-            Some((payload, rest_tail)) => strip_env_split_options(payload, rest_tail, depth + 1),
+            Some((payload, rest_tail)) => {
+                let clean_inner = truncate_env_split_comment(payload)?;
+                strip_env_split_options(clean_inner, rest_tail, depth + 1, true)
+            }
             None => Some(String::new()),
         },
         ShellWordSpan::Unclosed => None,
     }
 }
 
-fn strip_env_split_options(input: &str, mut tail: &[String], depth: usize) -> Option<String> {
+fn strip_env_split_options(
+    input: &str,
+    mut tail: &[String],
+    depth: usize,
+    allow_hash_comments: bool,
+) -> Option<String> {
     if depth > MAX_SPLIT_DEPTH {
         return None;
     }
     let mut pos = 0usize;
-    while let ShellWordSpan::Word(tok, next_pos) = next_shell_word_span(input, pos) {
-        if tok.starts_with('#') {
+    loop {
+        let word_start = skip_ws(input, pos);
+        if allow_hash_comments && input[word_start..].starts_with('#') {
             return strip_env_tail(tail, depth);
         }
+        let ShellWordSpan::Word(tok, next_pos) = next_shell_word_span(input, word_start) else {
+            break;
+        };
         if tok == "--" {
             return Some(join_payload_with_tail(input[next_pos..].trim_start(), tail));
         }
@@ -238,8 +281,9 @@ fn strip_env_split_options(input: &str, mut tail: &[String], depth: usize) -> Op
             return strip_nested_split_next_arg(input, next_pos, tail, depth);
         }
         if let Some(payload) = tok.strip_prefix("--split-string=") {
-            let combined = format!("{payload}{}", &input[next_pos..]);
-            return strip_env_split_options(&combined, tail, depth + 1);
+            let clean_inner = truncate_env_split_comment(payload)?;
+            let combined = join_split_segments(clean_inner, &input[next_pos..]);
+            return strip_env_split_options(&combined, tail, depth + 1, true);
         }
         if matches!(tok.as_str(), "--unset" | "--chdir" | "--argv0") {
             pos = next_pos;
@@ -266,8 +310,9 @@ fn strip_env_split_options(input: &str, mut tail: &[String], depth: usize) -> Op
                     break;
                 }
                 ShortEnvAction::SplitInline(payload) => {
-                    let combined = format!("{payload}{}", &input[next_pos..]);
-                    return strip_env_split_options(&combined, tail, depth + 1);
+                    let clean_inner = truncate_env_split_comment(payload)?;
+                    let combined = join_split_segments(clean_inner, &input[next_pos..]);
+                    return strip_env_split_options(&combined, tail, depth + 1, true);
                 }
                 ShortEnvAction::SplitNextArg => {
                     return strip_nested_split_next_arg(input, next_pos, tail, depth);
@@ -289,7 +334,7 @@ fn strip_env_split_options(input: &str, mut tail: &[String], depth: usize) -> Op
 }
 
 fn env_split_reparse(payload: &str, tail: &[String]) -> WrapperUnwrap {
-    match strip_env_split_options(payload, tail, 0) {
+    match strip_env_split_options(payload, tail, 0, true) {
         Some(stripped) => WrapperUnwrap::Reparse(stripped),
         None => WrapperUnwrap::FailClosed,
     }

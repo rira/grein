@@ -817,4 +817,16 @@ fn env_split_string_stops_at_comment_and_reparses_trailing_args() {
             "expected Allow for {allowed:?}"
         );
     }
+
+    for nested_comment_denied in [
+        r#"env -S '-S "-i # comment" rm -rf /'"#,
+        r#"env -S '--split-string="-i # comment" rm -rf /'"#,
+        r#"env -S '-S"-i # comment" rm -rf /'"#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(nested_comment_denied)),
+            PolicyDecision::Deny,
+            "expected Deny for nested # comment {nested_comment_denied:?}"
+        );
+    }
 }
