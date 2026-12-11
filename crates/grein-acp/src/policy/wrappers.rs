@@ -140,34 +140,73 @@ fn next_shell_word_span(s: &str, mut pos: usize) -> ShellWordSpan {
     ShellWordSpan::Word(word, pos)
 }
 
-fn short_env_flag_takes_next_arg(tok: &str) -> bool {
-    let Some(flags) = tok.strip_prefix('-') else {
-        return false;
-    };
+const MAX_SPLIT_DEPTH: usize = 8;
+
+enum ShortEnvAction<'a> {
+    FlagOnly,
+    TakeNextArg,
+    SplitInline(&'a str),
+    SplitNextArg,
+}
+
+fn parse_short_env_bundle(tok: &str) -> Option<ShortEnvAction<'_>> {
+    let flags = tok.strip_prefix('-')?;
     if flags.is_empty() || flags.starts_with('-') {
-        return false;
+        return None;
     }
     let mut chars = flags.chars();
     while let Some(ch) = chars.next() {
-        if matches!(ch, 'u' | 'C' | 'a') {
-            return chars.as_str().is_empty();
+        match ch {
+            'u' | 'C' | 'a' => {
+                return Some(if chars.as_str().is_empty() {
+                    ShortEnvAction::TakeNextArg
+                } else {
+                    ShortEnvAction::FlagOnly
+                });
+            }
+            'S' => {
+                let rest = chars.as_str();
+                return Some(if rest.is_empty() {
+                    ShortEnvAction::SplitNextArg
+                } else {
+                    ShortEnvAction::SplitInline(rest)
+                });
+            }
+            _ => {}
         }
     }
-    false
+    Some(ShortEnvAction::FlagOnly)
 }
 
-fn strip_env_split_options(input: &str) -> String {
+fn strip_nested_split_next_arg(input: &str, after_flag_pos: usize, depth: usize) -> Option<String> {
+    match next_shell_word_span(input, after_flag_pos) {
+        ShellWordSpan::Word(payload, after_val) => {
+            let combined = format!("{payload}{}", &input[after_val..]);
+            strip_env_split_options(&combined, depth + 1)
+        }
+        ShellWordSpan::Eof => Some(String::new()),
+        ShellWordSpan::Unclosed => None,
+    }
+}
+
+fn strip_env_split_options(input: &str, depth: usize) -> Option<String> {
+    if depth > MAX_SPLIT_DEPTH {
+        return None;
+    }
     let mut pos = 0usize;
     while let ShellWordSpan::Word(tok, next_pos) = next_shell_word_span(input, pos) {
         if tok == "--" {
             pos = next_pos;
             break;
         }
-        if matches!(
-            tok.as_str(),
-            "-u" | "-C" | "-a" | "--unset" | "--chdir" | "--argv0"
-        ) || short_env_flag_takes_next_arg(&tok)
-        {
+        if tok == "--split-string" {
+            return strip_nested_split_next_arg(input, next_pos, depth);
+        }
+        if let Some(payload) = tok.strip_prefix("--split-string=") {
+            let combined = format!("{payload}{}", &input[next_pos..]);
+            return strip_env_split_options(&combined, depth + 1);
+        }
+        if matches!(tok.as_str(), "--unset" | "--chdir" | "--argv0") {
             pos = next_pos;
             if let ShellWordSpan::Word(_, after_val) = next_shell_word_span(input, pos) {
                 pos = after_val;
@@ -175,23 +214,54 @@ fn strip_env_split_options(input: &str) -> String {
             }
             break;
         }
+        if tok.starts_with("--") {
+            pos = next_pos;
+            continue;
+        }
+        if let Some(action) = parse_short_env_bundle(&tok) {
+            match action {
+                ShortEnvAction::FlagOnly => {
+                    pos = next_pos;
+                    continue;
+                }
+                ShortEnvAction::TakeNextArg => {
+                    pos = next_pos;
+                    if let ShellWordSpan::Word(_, after_val) = next_shell_word_span(input, pos) {
+                        pos = after_val;
+                        continue;
+                    }
+                    break;
+                }
+                ShortEnvAction::SplitInline(payload) => {
+                    let combined = format!("{payload}{}", &input[next_pos..]);
+                    return strip_env_split_options(&combined, depth + 1);
+                }
+                ShortEnvAction::SplitNextArg => {
+                    return strip_nested_split_next_arg(input, next_pos, depth);
+                }
+            }
+        }
         if tok.starts_with('-') || is_env_assignment(&tok) {
             pos = next_pos;
             continue;
         }
         break;
     }
-    input[pos..].trim_start().to_string()
+    Some(input[pos..].trim_start().to_string())
 }
 
 fn env_split_reparse(payload: &str, tail: &[String]) -> WrapperUnwrap {
     let joined = join_payload_with_tail(payload, tail);
-    WrapperUnwrap::Reparse(strip_env_split_options(&joined))
+    match strip_env_split_options(&joined, 0) {
+        Some(stripped) => WrapperUnwrap::Reparse(stripped),
+        None => WrapperUnwrap::FailClosed,
+    }
 }
 
 enum WrapperUnwrap {
     Advance(usize),
     Reparse(String),
+    FailClosed,
 }
 
 trait WrapperUnwrapper: Send + Sync {
@@ -227,7 +297,7 @@ impl WrapperUnwrapper for EnvCommandUnwrapper {
             if tok == "--" {
                 return Some(WrapperUnwrap::Advance(cur + 1));
             }
-            if matches!(tok, "-S" | "--split-string") {
+            if tok == "--split-string" {
                 return Some(match words.get(cur + 1) {
                     Some(payload) => env_split_reparse(payload, &words[cur + 2..]),
                     None => WrapperUnwrap::Advance(cur + 1),
@@ -236,25 +306,34 @@ impl WrapperUnwrapper for EnvCommandUnwrapper {
             if let Some(payload) = tok.strip_prefix("--split-string=") {
                 return Some(env_split_reparse(payload, &words[cur + 1..]));
             }
-            if tok.starts_with('-') && !tok.starts_with("--") {
-                if let Some((_, after_s)) = tok.split_once('S') {
-                    return Some(if after_s.is_empty() {
-                        match words.get(cur + 1) {
-                            Some(payload) => env_split_reparse(payload, &words[cur + 2..]),
-                            None => WrapperUnwrap::Advance(cur + 1),
-                        }
-                    } else {
-                        env_split_reparse(after_s, &words[cur + 1..])
-                    });
-                }
-            }
-            if matches!(
-                tok,
-                "-u" | "-C" | "-a" | "--unset" | "--chdir" | "--argv0"
-            ) || short_env_flag_takes_next_arg(tok)
-            {
+            if matches!(tok, "--unset" | "--chdir" | "--argv0") {
                 cur += 2;
                 continue;
+            }
+            if tok.starts_with("--") {
+                cur += 1;
+                continue;
+            }
+            if let Some(action) = parse_short_env_bundle(tok) {
+                match action {
+                    ShortEnvAction::FlagOnly => {
+                        cur += 1;
+                        continue;
+                    }
+                    ShortEnvAction::TakeNextArg => {
+                        cur += 2;
+                        continue;
+                    }
+                    ShortEnvAction::SplitInline(payload) => {
+                        return Some(env_split_reparse(payload, &words[cur + 1..]));
+                    }
+                    ShortEnvAction::SplitNextArg => {
+                        return Some(match words.get(cur + 1) {
+                            Some(payload) => env_split_reparse(payload, &words[cur + 2..]),
+                            None => WrapperUnwrap::Advance(cur + 1),
+                        });
+                    }
+                }
             }
             if tok.starts_with('-') || is_env_assignment(tok) {
                 cur += 1;
@@ -314,21 +393,35 @@ impl WrapperUnwrapper for ShellDashCUnwrapper {
                 cur += 1;
                 break;
             }
-            if matches!(
-                tok,
-                "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file"
-            ) {
-                cur += 2;
+            if tok == "-" || tok == "+" {
+                break;
+            }
+            if tok.starts_with("--") {
+                cur += if matches!(tok, "--rcfile" | "--init-file") {
+                    2
+                } else {
+                    1
+                };
                 continue;
             }
-            if tok == "-c" || (tok.starts_with('-') && !tok.starts_with("--") && tok.contains('c'))
+            if let Some((is_dash, flags)) = tok
+                .strip_prefix('-')
+                .map(|s| (true, s))
+                .or_else(|| tok.strip_prefix('+').map(|s| (false, s)))
             {
-                saw_dash_c = true;
-                cur += 1;
-                continue;
-            }
-            if tok.starts_with('-') || tok.starts_with('+') {
-                cur += 1;
+                let mut chars = flags.chars();
+                let mut consumed_next = false;
+                while let Some(ch) = chars.next() {
+                    if is_dash && ch == 'c' {
+                        saw_dash_c = true;
+                    } else if matches!(ch, 'o' | 'O') {
+                        if chars.as_str().is_empty() {
+                            consumed_next = true;
+                        }
+                        break;
+                    }
+                }
+                cur += if consumed_next { 2 } else { 1 };
                 continue;
             }
             break;
@@ -445,6 +538,7 @@ fn collect_candidates_for_segment(
                 }
                 break;
             }
+            WrapperUnwrap::FailClosed => return None,
         }
     }
 

@@ -669,3 +669,78 @@ fn nested_dollar_paren_inside_double_quotes_does_not_false_deny_and_catches_nest
         "nested denied command inside double-quoted subshell must still be denied"
     );
 }
+
+#[test]
+fn dash_c_bundled_o_and_long_rcfile_flags_still_unwrap_script() {
+    let policy = SecurityPolicy::builder()
+        .allow_all(true)
+        .deny_commands(vec!["rm -rf*".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    for denied in [
+        r#"bash -co errexit "rm -rf /""#,
+        r#"sh -co errexit "rm -rf /""#,
+        r#"bash -cO extglob "rm -rf /""#,
+        r#"bash -eo errexit -c "rm -rf /""#,
+        r#"bash +o errexit -c "rm -rf /""#,
+        r#"bash -coerrexit "rm -rf /""#,
+        r#"bash --rcfile=/dev/null -c "rm -rf /""#,
+        r#"bash --init-file=/dev/null -c "rm -rf /""#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(denied)),
+            PolicyDecision::Deny,
+            "expected Deny for {denied:?}"
+        );
+    }
+
+    for allowed in [
+        r#"bash -co errexit "echo ok""#,
+        r#"bash +o errexit -c "echo ok""#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(allowed)),
+            PolicyDecision::Allow,
+            "expected Allow for {allowed:?}"
+        );
+    }
+}
+
+#[test]
+fn env_left_to_right_bundles_and_nested_split_string_are_unwrapped() {
+    let policy = SecurityPolicy::builder()
+        .allow_all(true)
+        .deny_commands(vec!["rm -rf*".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    for denied in [
+        r#"env -S '-S"rm -rf /"'"#,
+        r#"env -S '--split-string="rm -rf /"'"#,
+        r#"env -S '-Srm -rf /'"#,
+        r#"env -S '-S "sudo rm -rf /"'"#,
+        r#"env -uS rm -rf /"#,
+        r#"env -S '--split-string "rm -rf /"'"#,
+        r#"env -S '-uS rm -rf /'"#,
+        r#"env -iS"rm -rf /""#,
+        r#"env -S '-S-S-S-S-S-S-S-S-S-Secho ok'"#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(denied)),
+            PolicyDecision::Deny,
+            "expected Deny for {denied:?}"
+        );
+    }
+
+    for allowed in [
+        r#"env -S '-S "echo ok"'"#,
+        r#"env -uS echo ok"#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(allowed)),
+            PolicyDecision::Allow,
+            "expected Allow for {allowed:?}"
+        );
+    }
+}
