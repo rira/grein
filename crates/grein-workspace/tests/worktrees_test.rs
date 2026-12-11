@@ -897,3 +897,74 @@ fn is_grein_managed_requires_grein_worktrees_base_dir_and_auto_named_bounds_retr
         .expect_err("must fail after 1000 exhausted candidates");
     assert!(matches!(err, WorkspaceError::GitError(_)));
 }
+
+#[test]
+fn open_session_auto_named_from_linked_worktree_branches_from_primary_head() {
+    let repo = init_repo_with_branch("main");
+    let primary_head = run_git(repo.path(), &["rev-parse", "HEAD"]);
+    let wt_base = TempDir::new().expect("create wt base");
+
+    let linked_dir = wt_base.path().join("seed-linked");
+    run_git(
+        repo.path(),
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "topic/ahead",
+            linked_dir.to_str().expect("utf8 path"),
+        ],
+    );
+    fs::write(linked_dir.join("linked_only.txt"), "ahead\n").expect("write linked");
+    run_git(&linked_dir, &["add", "."]);
+    run_git(&linked_dir, &["commit", "-m", "Linked ahead commit"]);
+    let linked_head = run_git(&linked_dir, &["rev-parse", "HEAD"]);
+    assert_ne!(linked_head, primary_head);
+
+    let allocator = WorktreeAllocator::with_worktrees_base(
+        GitRepository::new(&linked_dir),
+        wt_base.path().to_path_buf(),
+    );
+    let mut session = allocator
+        .open_session_auto_named(ThreadId::from("ignored"))
+        .expect("open session");
+    session
+        .transition_to_isolated_worktree()
+        .expect("transition");
+
+    let new_head = run_git(session.working_directory(), &["rev-parse", "HEAD"]);
+    assert_eq!(
+        new_head, primary_head,
+        "auto-named worktree opened from linked worktree must branch from primary_root HEAD"
+    );
+}
+
+#[test]
+fn remove_worktree_handles_dash_prefixed_worktree_dir_name() {
+    let xdg_data = TempDir::new().expect("create xdg data dir");
+    let _env_guard = EnvVarGuard::set("GREIN_DATA_DIR", xdg_data.path());
+
+    let repo = init_repo_with_branch("main");
+    let canonical_primary = fs::canonicalize(repo.path()).expect("canonicalize primary");
+    let wt_base = grein_core::paths::worktrees_dir_for_repo(&canonical_primary);
+    fs::create_dir_all(&wt_base).expect("create wt_base");
+
+    let dash_dir = wt_base.join("-dash-prefixed-wt");
+    run_git(
+        repo.path(),
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "dash-wt-branch",
+            "--",
+            dash_dir.to_str().expect("utf8"),
+        ],
+    );
+
+    let deleted = remove_worktree(repo.path(), &dash_dir, false, true)
+        .expect("remove_worktree must pass -- before paths starting with -");
+    assert_eq!(deleted.as_deref(), Some("dash-wt-branch"));
+    assert!(!dash_dir.exists());
+    assert!(!branch_exists(repo.path(), "dash-wt-branch"));
+}

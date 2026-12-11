@@ -34,6 +34,15 @@ impl SystemContainerCommandRunner {
 
 impl ContainerCommandRunner for SystemContainerCommandRunner {
     fn run(&self, program: &str, args: &[String]) -> Result<ContainerCommandOutput, ContainerError> {
+        self.run_with_env(program, args, &[])
+    }
+
+    fn run_with_env(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(String, String)],
+    ) -> Result<ContainerCommandOutput, ContainerError> {
         if program.trim().is_empty() {
             return Err(ContainerError::InvalidSpec(
                 "container program must not be empty".to_string(),
@@ -42,6 +51,9 @@ impl ContainerCommandRunner for SystemContainerCommandRunner {
 
         let mut cmd = Command::new(program);
         cmd.args(args);
+        for (key, value) in env {
+            cmd.env(key, value);
+        }
 
         let options = ProcessRunOptions {
             timeout: Some(self.timeout),

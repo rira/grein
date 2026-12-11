@@ -1,11 +1,11 @@
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use crate::git::run_git_readonly;
 
 pub const SHADOW_META_FILE: &str = ".grein-workspace.json";
+pub(crate) const SHADOW_STAGING_PREFIX: &str = ".grein-staging-";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ShadowWorkspaceMeta {
@@ -70,8 +70,7 @@ impl ShadowSnapshot {
         let shadow_base = shadow_base.as_ref().to_path_buf();
         let shadow_path = shadow_base.join(thread_id);
 
-        remove_path_if_present(&shadow_path)?;
-        fs::create_dir_all(&shadow_path)?;
+        fs::create_dir_all(&shadow_base)?;
 
         let meta = ShadowWorkspaceMeta {
             primary_root: primary_canon.clone(),
@@ -79,9 +78,21 @@ impl ShadowSnapshot {
         let meta_bytes = serde_json::to_vec_pretty(&meta).map_err(std::io::Error::other)?;
         write_meta_atomic(&shadow_base.join(SHADOW_META_FILE), &meta_bytes)?;
 
-        let exclude_paths = build_copy_exclude_paths(&primary_canon, &shadow_base, &shadow_path);
+        let staging_dir = tempfile::Builder::new()
+            .prefix(&format!("{SHADOW_STAGING_PREFIX}{thread_id}-"))
+            .tempdir_in(&shadow_base)?;
+
+        let mut exclude_paths = build_copy_exclude_paths(&primary_canon, &shadow_base, &shadow_path);
+        push_exclude_path(&mut exclude_paths, staging_dir.path());
         let same_fs = is_same_filesystem(&primary_canon, &shadow_base);
-        copy_directory_recursive(&primary_canon, &shadow_path, &exclude_paths, same_fs)?;
+        copy_directory_recursive(&primary_canon, staging_dir.path(), &exclude_paths, same_fs)?;
+
+        remove_path_if_present(&shadow_path)?;
+        let staging_path = staging_dir.keep();
+        if let Err(err) = fs::rename(&staging_path, &shadow_path) {
+            let _ = fs::remove_dir_all(&staging_path);
+            return Err(err);
+        }
 
         Ok(Self {
             primary_path,
@@ -158,7 +169,9 @@ fn write_meta_atomic(meta_path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 fn is_protected_name(name: &std::ffi::OsStr) -> bool {
-    name == ".git" || name == SHADOW_META_FILE
+    name == ".git"
+        || name == SHADOW_META_FILE
+        || name.to_string_lossy().starts_with(SHADOW_STAGING_PREFIX)
 }
 
 fn push_exclude_path(excludes: &mut Vec<PathBuf>, path: &Path) {
@@ -235,18 +248,9 @@ pub(crate) fn build_diff_exclude_paths_with_cache_base(
 }
 
 pub(crate) fn is_excluded(path: &Path, exclude_paths: &[PathBuf]) -> bool {
-    if exclude_paths
+    exclude_paths
         .iter()
         .any(|ex| path == ex || path.starts_with(ex))
-    {
-        return true;
-    }
-    if let Ok(canon) = fs::canonicalize(path) {
-        return exclude_paths
-            .iter()
-            .any(|ex| canon == *ex || canon.starts_with(ex));
-    }
-    false
 }
 
 fn is_same_filesystem(a: &Path, b: &Path) -> bool {
@@ -300,14 +304,43 @@ fn remove_deleted_entries(
                 Ok(rel) => rel,
                 Err(_) => continue,
             };
-            if fs::symlink_metadata(shadow_root.join(rel)).is_err() {
-                fs::remove_file(&path)?;
-                removed_any = true;
+            match fs::symlink_metadata(shadow_root.join(rel)) {
+                Ok(_) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    fs::remove_file(&path)?;
+                    removed_any = true;
+                }
+                Err(err) => return Err(err),
             }
         }
     }
 
     Ok(removed_any)
+}
+
+#[cfg(target_os = "linux")]
+fn try_ficlone(src: &Path, dst: &Path) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+
+    let src_file = fs::File::open(src)?;
+    let src_meta = src_file.metadata()?;
+    let dst_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dst)?;
+    let rc = unsafe { libc::ioctl(dst_file.as_raw_fd(), libc::FICLONE as _, src_file.as_raw_fd()) };
+    if rc == 0 {
+        dst_file.set_permissions(src_meta.permissions())?;
+        return Ok(true);
+    }
+    drop(dst_file);
+    let _ = fs::remove_file(dst);
+    Ok(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn try_ficlone(_src: &Path, _dst: &Path) -> io::Result<bool> {
+    Ok(false)
 }
 
 /// Copies a single file, attempting a copy-on-write reflink clone on Linux when
@@ -326,23 +359,8 @@ fn copy_file_cow(src: &Path, dst: &Path, same_fs: bool) -> std::io::Result<()> {
         Err(e) => return Err(e),
     }
 
-    if cfg!(target_os = "linux") && same_fs {
-        let cloned = Command::new("cp")
-            .args(["--reflink=auto", "--preserve=mode", "--"])
-            .arg(src)
-            .arg(dst)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if cloned {
-            return Ok(());
-        }
-        if fs::symlink_metadata(dst).is_ok() {
-            let _ = fs::remove_file(dst);
-        }
+    if cfg!(target_os = "linux") && same_fs && try_ficlone(src, dst)? {
+        return Ok(());
     }
 
     fs::copy(src, dst).map(|_| ())

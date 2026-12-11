@@ -181,14 +181,17 @@ impl TerminalScanner {
 
     pub(crate) fn feed_byte(&mut self, byte: u8) -> Option<ScannerEvent> {
         if let ScanState::Utf8 { remaining } = self.state {
-            if (0x80..=0xbf).contains(&byte) && remaining > 1 {
-                self.state = ScanState::Utf8 {
-                    remaining: remaining - 1,
-                };
-            } else {
-                self.state = ScanState::Ground;
+            if (0x80..=0xbf).contains(&byte) {
+                if remaining > 1 {
+                    self.state = ScanState::Utf8 {
+                        remaining: remaining - 1,
+                    };
+                } else {
+                    self.state = ScanState::Ground;
+                }
+                return None;
             }
-            return None;
+            self.state = ScanState::Ground;
         }
 
         match self.state {

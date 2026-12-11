@@ -212,6 +212,52 @@ pub(crate) fn list_worktrees_across_paths_with(
     all_worktrees
 }
 
+struct RemovalCandidate {
+    path: PathBuf,
+    branch: Option<String>,
+    is_primary: bool,
+    is_grein_managed: bool,
+}
+
+fn find_worktree_for_removal(
+    primary_root: &Path,
+    canonical_target: &Path,
+) -> Option<RemovalCandidate> {
+    let stdout = run_git_readonly(primary_root, &["worktree", "list", "--porcelain"])?;
+    let blocks = parse_porcelain_blocks(&stdout);
+    let primary_block_path = blocks.first().and_then(|block| block.path.as_deref())?;
+    let repo_root = fs::canonicalize(primary_block_path).ok()?;
+    let raw_grein_worktrees_dir = grein_core::paths::worktrees_dir_for_repo(&repo_root);
+    let grein_worktrees_dir =
+        fs::canonicalize(&raw_grein_worktrees_dir).unwrap_or(raw_grein_worktrees_dir);
+
+    for (idx, block) in blocks.into_iter().enumerate() {
+        let Some(entry_path) = block.path else {
+            continue;
+        };
+        if block.is_prunable || !entry_path.is_dir() {
+            continue;
+        }
+        let Ok(canonical_path) = fs::canonicalize(&entry_path) else {
+            continue;
+        };
+        if canonical_path != canonical_target {
+            continue;
+        }
+        let is_primary = idx == 0 || (!block.is_bare && canonical_path.join(".git").is_dir());
+        let is_grein_managed = !is_primary
+            && canonical_path != grein_worktrees_dir
+            && canonical_path.starts_with(&grein_worktrees_dir);
+        return Some(RemovalCandidate {
+            path: canonical_path,
+            branch: block.branch,
+            is_primary,
+            is_grein_managed,
+        });
+    }
+    None
+}
+
 pub fn remove_worktree(
     repo_root: &Path,
     target_path: &Path,
@@ -229,16 +275,13 @@ pub fn remove_worktree(
         ))
     })?;
 
-    let entry = list_repo_worktrees(&primary_root)
-        .into_iter()
-        .find(|wt| wt.path == canonical_target)
-        .ok_or_else(|| {
-            WorkspaceError::GitError(format!(
-                "Path is not a registered worktree of {}: {}",
-                primary_root.display(),
-                canonical_target.display()
-            ))
-        })?;
+    let entry = find_worktree_for_removal(&primary_root, &canonical_target).ok_or_else(|| {
+        WorkspaceError::GitError(format!(
+            "Path is not a registered worktree of {}: {}",
+            primary_root.display(),
+            canonical_target.display()
+        ))
+    })?;
 
     if entry.is_primary {
         return Err(WorkspaceError::GitError(
@@ -250,6 +293,7 @@ pub fn remove_worktree(
     if force {
         remove_args.push(OsStr::new("--force"));
     }
+    remove_args.push(OsStr::new("--"));
     remove_args.push(entry.path.as_os_str());
     run_git_mutating(&primary_root, &remove_args)?;
 
@@ -258,6 +302,7 @@ pub fn remove_worktree(
             let delete_args = [
                 OsStr::new("branch"),
                 OsStr::new("-D"),
+                OsStr::new("--"),
                 OsStr::new(branch_name.as_str()),
             ];
             run_git_mutating(&primary_root, &delete_args)?;
@@ -433,6 +478,7 @@ fn run_git_mutating_output(
     cmd.arg("-C")
         .arg(repo_root)
         .args(args)
+        .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0");
 
     let output = process_runner::run_command(cmd, &ProcessRunOptions::default()).map_err(|err| {

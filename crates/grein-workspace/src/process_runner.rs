@@ -2,14 +2,15 @@ use std::io::{self, Read};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wait_timeout::ChildExt;
 
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_KILL_REAP_TIMEOUT: Duration = Duration::from_millis(500);
+const DEFAULT_PIPE_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 const DEFAULT_TIMEOUT_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone)]
@@ -31,8 +32,8 @@ impl Default for ProcessRunOptions {
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
             isolate_process_group: false,
             kill_reap_timeout: DEFAULT_KILL_REAP_TIMEOUT,
-            stdout_drain_timeout: None,
-            stderr_drain_timeout: None,
+            stdout_drain_timeout: Some(DEFAULT_PIPE_DRAIN_TIMEOUT),
+            stderr_drain_timeout: Some(DEFAULT_PIPE_DRAIN_TIMEOUT),
             timeout_drain_timeout: DEFAULT_TIMEOUT_DRAIN_TIMEOUT,
             collect_stdout_on_failure: true,
         }
@@ -52,7 +53,6 @@ pub(crate) enum ProcessError {
     Wait(io::Error),
     Timeout(Duration),
     PipeRead(io::Error),
-    PipeDrainTimeout(Duration),
 }
 
 impl std::fmt::Display for ProcessError {
@@ -62,27 +62,24 @@ impl std::fmt::Display for ProcessError {
             Self::Timeout(duration) => {
                 write!(f, "timed out after {}ms", duration.as_millis())
             }
-            Self::PipeDrainTimeout(duration) => {
-                write!(
-                    f,
-                    "timed out draining command output after {}ms",
-                    duration.as_millis()
-                )
-            }
         }
     }
 }
 
-fn read_bounded<R: Read>(reader: &mut R, max_bytes: usize) -> io::Result<Vec<u8>> {
-    let mut out = Vec::new();
+fn read_bounded<R: Read>(
+    reader: &mut R,
+    max_bytes: usize,
+    out: &Mutex<Vec<u8>>,
+) -> io::Result<()> {
     let mut buf = [0u8; 8192];
     loop {
         match reader.read(&mut buf) {
-            Ok(0) => return Ok(out),
+            Ok(0) => return Ok(()),
             Ok(n) => {
-                if out.len() < max_bytes {
-                    let take = (max_bytes - out.len()).min(n);
-                    out.extend_from_slice(&buf[..take]);
+                let mut guard = out.lock().unwrap_or_else(PoisonError::into_inner);
+                if guard.len() < max_bytes {
+                    let take = (max_bytes - guard.len()).min(n);
+                    guard.extend_from_slice(&buf[..take]);
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
@@ -93,7 +90,8 @@ fn read_bounded<R: Read>(reader: &mut R, max_bytes: usize) -> io::Result<Vec<u8>
 
 struct PipeReaderHandle {
     handle: JoinHandle<()>,
-    rx: mpsc::Receiver<io::Result<Vec<u8>>>,
+    rx: mpsc::Receiver<io::Result<()>>,
+    captured: Arc<Mutex<Vec<u8>>>,
 }
 
 fn spawn_pipe_reader<R: Read + Send + 'static>(
@@ -102,41 +100,55 @@ fn spawn_pipe_reader<R: Read + Send + 'static>(
 ) -> Option<PipeReaderHandle> {
     let mut reader = pipe?;
     let (tx, rx) = mpsc::sync_channel(1);
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let captured_ref = Arc::clone(&captured);
     let handle = thread::spawn(move || {
-        let res = read_bounded(&mut reader, max_bytes);
+        let res = read_bounded(&mut reader, max_bytes, &captured_ref);
         let _ = tx.send(res);
     });
-    Some(PipeReaderHandle { handle, rx })
+    Some(PipeReaderHandle {
+        handle,
+        rx,
+        captured,
+    })
 }
 
 fn collect_pipe(
     reader: Option<PipeReaderHandle>,
     timeout: Option<Duration>,
 ) -> Result<Vec<u8>, ProcessError> {
-    let Some(PipeReaderHandle { handle, rx }) = reader else {
+    let Some(PipeReaderHandle {
+        handle,
+        rx,
+        captured,
+    }) = reader
+    else {
         return Ok(Vec::new());
     };
-    let res = match timeout {
-        Some(limit) => match rx.recv_timeout(limit) {
-            Ok(res) => res,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                return Err(ProcessError::PipeDrainTimeout(limit));
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(Vec::new()),
-        },
-        None => {
-            let res = match rx.recv() {
-                Ok(res) => res,
-                Err(_) => Ok(Vec::new()),
-            };
-            let _ = handle.join();
-            return res.map_err(ProcessError::PipeRead);
-        }
+    let take_captured = || {
+        let mut guard = captured.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *guard)
     };
-    if res.is_ok() {
-        let _ = handle.join();
+    match timeout {
+        Some(limit) => match rx.recv_timeout(limit) {
+            Ok(Ok(())) => {
+                let _ = handle.join();
+                Ok(take_captured())
+            }
+            Ok(Err(err)) => Err(ProcessError::PipeRead(err)),
+            Err(mpsc::RecvTimeoutError::Timeout) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Ok(take_captured())
+            }
+        },
+        None => match rx.recv() {
+            Ok(Ok(())) => {
+                let _ = handle.join();
+                Ok(take_captured())
+            }
+            Ok(Err(err)) => Err(ProcessError::PipeRead(err)),
+            Err(_) => Ok(take_captured()),
+        },
     }
-    res.map_err(ProcessError::PipeRead)
 }
 
 fn terminate_and_drain_bounded(
@@ -230,6 +242,7 @@ pub(crate) fn run_command(
         },
     };
 
+    let drain_started = Instant::now();
     let stderr = collect_pipe(stderr_reader, options.stderr_drain_timeout).unwrap_or_default();
     if !status.success() && !options.collect_stdout_on_failure {
         return Ok(ProcessOutput {
@@ -239,10 +252,49 @@ pub(crate) fn run_command(
         });
     }
 
-    let stdout = collect_pipe(stdout_reader, options.stdout_drain_timeout)?;
+    let remaining_stdout_timeout = options
+        .stdout_drain_timeout
+        .map(|limit| limit.saturating_sub(drain_started.elapsed()));
+    let stdout = collect_pipe(stdout_reader, remaining_stdout_timeout)?;
     Ok(ProcessOutput {
         status,
         stdout,
         stderr,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{run_command, ProcessRunOptions};
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    #[cfg(unix)]
+    #[test]
+    fn default_options_bound_pipe_drain_on_normal_exit_with_orphan_fd() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 5 & echo ORPHAN_OK; echo PID=$!; exit 0"]);
+
+        let started = Instant::now();
+        let out = run_command(cmd, &ProcessRunOptions::default())
+            .expect("default options must bound pipe drain and return captured stdout");
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "default ProcessRunOptions hung waiting on orphan pipe FD: {elapsed:?}"
+        );
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("ORPHAN_OK"), "stdout missing child output: {stdout:?}");
+        if let Some(pid) = stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("PID="))
+            .and_then(|s| s.trim().parse::<libc::pid_t>().ok())
+        {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+    }
 }

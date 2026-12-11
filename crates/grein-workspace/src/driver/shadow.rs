@@ -184,10 +184,20 @@ impl WorkspaceIsolationPort for ShadowCopyIsolator {
             let shadow_base = self.shadow_dir_for_workspace(&repo_root);
             if let Ok(read_dir) = fs::read_dir(&shadow_base) {
                 for entry in read_dir.flatten() {
-                    let path = entry.path();
-                    if !path.is_dir() {
+                    let Ok(ft) = entry.file_type() else {
+                        continue;
+                    };
+                    if !ft.is_dir() {
                         continue;
                     }
+                    if entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(crate::shadow::SHADOW_STAGING_PREFIX)
+                    {
+                        continue;
+                    }
+                    let path = entry.path();
                     let Ok(canon_path) = fs::canonicalize(&path) else {
                         continue;
                     };

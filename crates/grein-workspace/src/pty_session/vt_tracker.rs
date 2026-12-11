@@ -39,8 +39,9 @@ impl TrackedVtParser {
         if self.scroll_bottom >= rows {
             self.scroll_bottom = rows.saturating_sub(1);
         }
-        if self.scroll_bottom < self.scroll_top {
+        if self.scroll_bottom <= self.scroll_top {
             self.scroll_top = 0;
+            self.scroll_bottom = rows.saturating_sub(1);
         }
         self.parser.set_size(rows, cols);
     }
