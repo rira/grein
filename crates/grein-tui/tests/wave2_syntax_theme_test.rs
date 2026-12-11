@@ -12,7 +12,7 @@ use grein_tui::markdown::{
 };
 use grein_tui::pager::PagerRunner;
 use grein_tui::render::{
-    render_app_mut, render_with_color_support, theme_text_fg,
+    render_app_mut, render_app_mut_with_color_support, render_with_color_support, theme_text_fg,
 };
 use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_mut};
 use grein_tui::search::{highlight_lines_with_matches_themed, SearchDirection, TranscriptSearchState};
@@ -472,7 +472,7 @@ fn plain_fences_have_dim_weight_parity_and_split_titles_and_borders_show_focus_c
         .modifier
         .contains(Modifier::DIM));
 
-    // Focused title uses border_focused + BOLD, unfocused title uses muted
+    // Focused title uses text + BOLD, unfocused title uses muted
     let find_col_in_row = |y: u16, x_start: u16, width: u16, needle: &str| -> u16 {
         let row: String = (x_start..x_start + width)
             .map(|x| buf[(x, y)].symbol())
@@ -492,7 +492,7 @@ fn plain_fences_have_dim_weight_parity_and_split_titles_and_borders_show_focus_c
         left_hit.outer_rect.width,
         "Beta",
     );
-    assert_eq!(buf[(focused_title_x, right_hit.outer_rect.y)].fg, tokyo.border_focused);
+    assert_eq!(buf[(focused_title_x, right_hit.outer_rect.y)].fg, tokyo.text);
     assert!(buf[(focused_title_x, right_hit.outer_rect.y)]
         .modifier
         .contains(Modifier::BOLD));
@@ -503,4 +503,129 @@ fn plain_fences_have_dim_weight_parity_and_split_titles_and_borders_show_focus_c
 
     let _ = Arc::new(0);
     let _ = render_app_mut;
+}
+
+#[test]
+fn split_view_ansi_pty_interior_with_256color_support_emits_no_rgb_cells() {
+    let mut app = App::new();
+    app.ui_prefs.theme_preset = ThemePreset::Ansi;
+    app.ui_prefs.theme_palette = ThemePalette::from_preset(ThemePreset::Ansi);
+    app.ui_prefs.sidebar_hidden = true;
+    apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "t-agent".into(),
+            threads: vec![
+                HydratedThread {
+                    id: "t-agent".into(),
+                    title: "Agent".into(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "t-term".into(),
+                    title: "Shell".into(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+            ],
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadMetadataUpdated {
+            meta: vec![
+                ThreadMeta {
+                    thread_id: "t-agent".into(),
+                    kind: ThreadKind::Agent,
+                    ..ThreadMeta::default()
+                },
+                ThreadMeta {
+                    thread_id: "t-term".into(),
+                    kind: ThreadKind::Terminal,
+                    ..ThreadMeta::default()
+                },
+            ],
+        },
+    );
+
+    let mut row = vec![PtyCell::default(); 30];
+    row[0] = PtyCell {
+        contents: "S".into(),
+        fg: PtyColor::Rgb(200, 100, 50),
+        bg: PtyColor::Rgb(10, 20, 30),
+        ..PtyCell::default()
+    };
+    row[1] = PtyCell {
+        contents: "D".into(),
+        fg: PtyColor::Default,
+        bg: PtyColor::Default,
+        ..PtyCell::default()
+    };
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::PtyScreenUpdated {
+            thread_id: "t-term".into(),
+            snapshot: PtyScreenSnapshot {
+                rows: 4,
+                cols: 30,
+                cells: vec![row],
+                ..PtyScreenSnapshot::default()
+            },
+        },
+    );
+
+    app.split
+        .pin_with_assignment(
+            "t-term",
+            SlotAssignment {
+                layout: SplitLayout::TwoEqual,
+                pin_slot: 0,
+                stage_slot: 1,
+            },
+        )
+        .unwrap();
+    app.request_activate_thread("t-agent", true);
+
+    let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+    terminal
+        .draw(|f| render_app_mut_with_color_support(f, &mut app, false))
+        .unwrap();
+
+    let term_hit = app
+        .split
+        .hit_for_slot(grein_tui::split::SlotId::Slot1)
+        .expect("pinned split terminal hit")
+        .clone();
+    let inner = term_hit.content_inner.expect("split PTY interior rect");
+    let buf = terminal.backend().buffer();
+
+    for y in inner.y..inner.y + inner.height {
+        for x in inner.x..inner.x + inner.width {
+            let cell = &buf[(x, y)];
+            assert!(
+                !matches!(cell.fg, Color::Rgb(..)),
+                "split PTY interior leaked Color::Rgb fg at ({x}, {y}): {:?}",
+                cell.fg
+            );
+            assert!(
+                !matches!(cell.bg, Color::Rgb(..)),
+                "split PTY interior leaked Color::Rgb bg at ({x}, {y}): {:?}",
+                cell.bg
+            );
+        }
+    }
+    assert_eq!(buf[(inner.x, inner.y)].symbol(), "S");
+    assert_eq!(
+        buf[(inner.x, inner.y)].fg,
+        Color::Indexed(rgb_to_xterm256(200, 100, 50))
+    );
+    assert_eq!(
+        buf[(inner.x, inner.y)].bg,
+        Color::Indexed(rgb_to_xterm256(10, 20, 30))
+    );
+    assert_eq!(buf[(inner.x + 1, inner.y)].fg, Color::Reset);
+    assert_eq!(buf[(inner.x + 1, inner.y)].bg, Color::Reset);
 }

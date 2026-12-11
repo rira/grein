@@ -336,12 +336,18 @@ fn test_branch_deletion_key_command_and_sole_thread_guard() {
 
     app.set_focus(FocusedPane::Composer);
     app.submit_composer_prompt("/:delete");
+    assert!(app.modals.thread_delete().is_some());
+    assert!(app.pending_actions.is_empty());
+    app.handle_key_event(key(KeyCode::Char('y')));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::DeleteThread("t-2".to_string()))
     );
 
     app.submit_composer_prompt("/:close");
+    assert!(app.modals.thread_delete().is_some());
+    assert!(app.pending_actions.is_empty());
+    app.handle_key_event(key(KeyCode::Char('y')));
     assert_eq!(
         app.pending_actions.pop_front(),
         Some(AppAction::DeleteThread("t-2".to_string()))
@@ -478,6 +484,12 @@ async fn test_engine_port_delete_thread_and_thread_metadata_roundtrip() {
     }
     key_tx
         .send(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .unwrap();
+    key_tx
+        .send(Event::Key(KeyEvent::new(
+            KeyCode::Char('y'),
+            KeyModifiers::NONE,
+        )))
         .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(60)).await;
     key_tx

@@ -638,6 +638,7 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
 
     // Permission modal overlay remains handleable & Ctrl+G still escapes cleanly without forwarding \x07
     app.push_permission(PendingPermission::simple("perm-term", "Allow write?"));
+    app.expire_active_permission_grace_for_test();
     app.handle_key_event(key(KeyCode::Char('y')));
     assert_eq!(
         app.pending_actions.pop_front(),
@@ -657,6 +658,7 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
     app.handle_key_event(ctrl('g'));
     assert_eq!(app.focused_pane(), FocusedPane::Terminal);
     assert!(app.pending_actions.is_empty());
+    app.expire_active_permission_grace_for_test();
     app.handle_key_event(key(KeyCode::Char('n')));
     assert_eq!(
         app.pending_actions.pop_front(),

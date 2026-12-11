@@ -898,6 +898,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
 
     // Priority: pending_permission captures keys before config_picker; config_picker captures before help/composer
     modal_app.push_permission(PendingPermission::simple("p1", "Allow tool?"));
+    modal_app.expire_active_permission_grace_for_test();
     modal_app.handle_key_event(key(KeyCode::Char('n')));
     assert!(modal_app.active_permission().is_none());
     assert!(modal_app.config_picker().is_some());

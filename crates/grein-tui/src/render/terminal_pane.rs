@@ -113,7 +113,7 @@ pub(super) fn render_terminal_pane_with_color_support(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(super) fn render_terminal_pane_opts(
     f: &mut Frame,
     area: Rect,

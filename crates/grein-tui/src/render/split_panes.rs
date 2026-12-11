@@ -19,7 +19,8 @@ use super::composer::{
 use super::group_pane::{render_group_pane_with_borders, GroupPaneOptions};
 use super::layout::rounded_block;
 use super::panes::{
-    render_agent_transcript_pane_for_slot, render_terminal_pane_opts, render_worktree_diff_pane_opts,
+    render_agent_transcript_pane_for_slot, render_terminal_pane_opts_with_color_support,
+    render_worktree_diff_pane_opts,
 };
 
 pub(super) struct SplitRenderOutput {
@@ -256,7 +257,7 @@ pub(super) fn render_split_workspace(
 
         if state.is_terminal_thread(tid) {
             let terminal_focused = pane_focused && !tree_focused;
-            let inner = render_terminal_pane_opts(
+            let inner = render_terminal_pane_opts_with_color_support(
                 f,
                 slot.rect,
                 state,
@@ -269,6 +270,7 @@ pub(super) fn render_split_workspace(
                 selection_active,
                 Some(slot.slot_id),
                 Some(slot.label.as_str()),
+                truecolor,
                 home_dir,
             );
             if !is_preview {

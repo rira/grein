@@ -543,7 +543,7 @@ async fn test_e2e_run_with_engine_full_interactive_workflow() {
     .await;
     tokio::time::sleep(Duration::from_millis(40)).await;
 
-    // 5. PermissionRequested popup -> 'y' approves, second popup -> 'n' denies
+    // 5. PermissionRequested popup -> 'y' approves after 400ms grace, second popup -> 'n' denies after 400ms grace
     engine.emit(TuiEngineEvent::PermissionRequested {
         request_id: "perm-1".to_string(),
         description: "Allow run_command: echo ok?".to_string(),
@@ -551,7 +551,7 @@ async fn test_e2e_run_with_engine_full_interactive_workflow() {
         tool_name: None,
         options: Vec::new(),
     });
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    tokio::time::sleep(Duration::from_millis(450)).await;
     send_key(&key_tx, KeyCode::Char('y'), KeyModifiers::NONE);
     wait_for("perm-1 approved", || {
         engine
@@ -567,7 +567,7 @@ async fn test_e2e_run_with_engine_full_interactive_workflow() {
         tool_name: None,
         options: Vec::new(),
     });
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    tokio::time::sleep(Duration::from_millis(450)).await;
     send_key(&key_tx, KeyCode::Char('n'), KeyModifiers::NONE);
     wait_for("perm-2 denied", || {
         engine
@@ -912,6 +912,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
     assert!(popup_screen.contains("Run tool echo ok?"));
     assert!(popup_screen.contains("[y] Allow once · [a] Always · [t] Thread · [n] Deny"));
 
+    app.expire_active_permission_grace_for_test();
     handle_event(
         &mut app,
         Event::Key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)),
@@ -940,6 +941,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
             options: Vec::new(),
         },
     );
+    app.expire_active_permission_grace_for_test();
     handle_event(
         &mut app,
         Event::Key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE)),
@@ -1366,9 +1368,10 @@ async fn test_e2e_fork_grein_close_delete_tree_x_d_and_sole_thread_guard() {
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
 
-    // 3. Close/delete forks via Composer /close and /delete
+    // 3. Close/delete forks via Composer /close and /delete (+ 'y' confirmation)
     send_text(&key_tx, "/:close");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
+    send_key(&key_tx, KeyCode::Char('y'), KeyModifiers::NONE);
     wait_for("/close deleted t-branch-4", || {
         engine.deleted_threads().contains(&"t-branch-4".to_string())
     })
@@ -1377,6 +1380,7 @@ async fn test_e2e_fork_grein_close_delete_tree_x_d_and_sole_thread_guard() {
 
     send_text(&key_tx, "/:delete");
     send_key(&key_tx, KeyCode::Enter, KeyModifiers::NONE);
+    send_key(&key_tx, KeyCode::Char('y'), KeyModifiers::NONE);
     wait_for("/delete deleted t-branch-3", || {
         engine.deleted_threads().contains(&"t-branch-3".to_string())
     })

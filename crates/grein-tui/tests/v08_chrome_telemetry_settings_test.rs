@@ -237,7 +237,7 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
     assert!(footer_line.contains("Plan · Gemini 4 Neon · high"), "{footer_line}");
     assert!(footer_line.contains("ctx 12k/100k (12%)"), "{footer_line}");
 
-    // Verify mode=warning, model=text, effort=muted colors on Composer bottom border
+    // Verify mode=accent_secondary, model=text, effort=muted colors on Composer bottom border
     let buf = terminal.backend().buffer();
     let find_col = |needle: &str| -> u16 {
         let byte_idx = footer_line
@@ -246,7 +246,7 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
         footer_line[..byte_idx].chars().count() as u16
     };
     let palette = &app.ui_prefs.theme_palette;
-    assert_eq!(buf[(find_col("Plan"), y)].fg, palette.warning);
+    assert_eq!(buf[(find_col("Plan"), y)].fg, palette.accent_secondary);
     assert_eq!(buf[(find_col("Gemini 4 Neon"), y)].fg, palette.text);
     assert_eq!(buf[(find_col("high"), y)].fg, palette.muted);
 

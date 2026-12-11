@@ -269,11 +269,17 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
         .modifier
         .contains(Modifier::BOLD));
 
-    // Resolving active permission for t-bg clears unread badge for t-bg
+    // Background permission does not steal modal; reviewing via :permissions and resolving clears unread badge for t-bg
+    assert!(app.active_permission().is_none());
+    app.open_deferred_permissions();
+    assert_eq!(
+        app.active_permission().map(|p| p.request_id.as_str()),
+        Some("perm-bg-1")
+    );
     app.resolve_active_permission(true);
     assert_eq!(app.effective_unread_badge("t-bg"), None);
 
-    // Pending permission queued in pending_permissions also triggers Attention even if unread_badges is empty
+    // Pending permission queued in deferred_permissions also triggers Attention even if unread_badges is empty
     app.push_permission(PendingPermission {
         request_id: "perm-active".to_string(),
         description: "First".to_string(),
@@ -295,6 +301,7 @@ fn unread_badges_set_prioritize_render_and_clear_across_lifecycle() {
         Some(UnreadBadge::Attention)
     );
     app.resolve_active_permission(true);
+    app.open_deferred_permissions();
     app.resolve_active_permission(true);
     assert_eq!(app.effective_unread_badge("t-bg"), None);
 

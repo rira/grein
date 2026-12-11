@@ -237,8 +237,8 @@ fn settings_modal_colors_input_supports_ctrl_v_and_bracketed_paste() {
     // Without color_input open, bracketed paste is ignored while modal is open
     assert!(!app.handle_paste_event("#ff00aa"));
 
-    // Open color_input on row 0 (user_text), clear existing value with Ctrl+U, then Ctrl+V paste
-    app.handle_key_event(key(KeyCode::Enter));
+    // Open color_input on row 0 (user_text) via 'e', clear existing value with Ctrl+U, then Ctrl+V paste
+    app.handle_key_event(key(KeyCode::Char('e')));
     app.handle_key_event(ctrl('u'));
     assert_eq!(
         app.theme_picker()
@@ -261,9 +261,9 @@ fn settings_modal_colors_input_supports_ctrl_v_and_bracketed_paste() {
         Color::Rgb(0x12, 0xab, 0xef)
     );
 
-    // Move to inline_code, open color_input, clear, and paste via Event::Paste
+    // Move to inline_code, open color_input via 'e', clear, and paste via Event::Paste
     app.handle_key_event(key(KeyCode::Down));
-    app.handle_key_event(key(KeyCode::Enter));
+    app.handle_key_event(key(KeyCode::Char('e')));
     app.handle_key_event(ctrl('u'));
     handle_event(&mut app, Event::Paste("  #ff00aa\n".to_string())).unwrap();
     assert_eq!(

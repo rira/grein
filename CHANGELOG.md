@@ -6,7 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [0.13.6] - 2026-12-11
+## [0.13.7] - 2026-12-11
+
+### Added
+- **Non-Stealing Deferred Permissions, Grace Window & Destructive Action Confirmations (`grein-tui`):**
+  - Added a 400ms permission-prompt input grace window preventing accidental approval/denial from in-flight typing, remapped `Esc` to defer permission prompts instead of denying (`/:permissions` or thread switch resurfaces deferred requests), suppressed modal stealing for background threads (`UnreadBadge::Attention` + `StatusNoticeKind::Warning`) and active non-empty Composer drafts, added thread/profile/branch context headers, and humanized option kind labels (`Deny once`, `Deny always`, `Allow in thread`).
+  - Added impact-summarizing confirmation modals (`PendingThreadDelete` / `PendingActionConfirm`) across `/:delete` / `/:close` (showing descendant reparent/delete counts), `/clear` (when transcript/blocks are non-empty, showing turn/block counts), `:prune` (showing tracked and dirty worktree counts), dirty worktree deletion, and non-daemon quit with live agents or shells (preserving instant detach on daemon-attached sessions).
+- **Split-View 256-Color PTY Adaptation & Reconnect State Preservation (`grein-tui`):**
+  - Wired runtime `truecolor` detection through `render_split_workspace` -> `render_terminal_pane_opts_with_color_support` so split-view `ThemePreset::Ansi` and 256-color terminals emit zero `Color::Rgb` cells in PTY interiors.
+  - Preserved active thread Composer drafts, image attachments, pane focus, sidebar view, split layout, pinned slots, and Active Stage across daemon reconnect while pruning deleted threads and clearing stale state for removed threads.
+
+### Changed
+- **WCAG AA Palette Tuning & Semantic Color Hierarchy (`grein-tui`):**
+  - Tuned all 15 RGB theme presets (both truecolor and xterm-256 adaptations) to meet WCAG AA (>= 4.5:1) contrast across surfaces and selection highlights, switched `ThemePreset::Ansi` `inline_code` to `Color::Magenta` for light- and dark-terminal legibility, and reserved `theme.warning` strictly for caution/warning indicators (moving `mode` telemetry to `theme.accent_secondary`, focused pane titles to `theme.text` + `BOLD`, active search highlights to `theme.accent`, and `[stderr]` to `theme.error`).
+- **Syntax, Search, `DiffCard`, PTY Interior & `panel_bg` Decoupling (`grein-tui`):**
+  - Routed code syntax highlighting (`SyntaxPalette::from_theme`), transcript search match highlights (`highlight_lines_with_matches_themed`), `DiffCard`, `TreeNavigator`, and plain code fences through the active `ThemePalette`, themed default PTY cells, and decoupled `panel_bg == Color::Reset` text rendering via `theme_text_fg` so transparent terminal backgrounds preserve native foreground colors.
+- **Transactional Settings -> Colors Editing (`grein-tui`):**
+  - Switched `SettingsModalTab::Colors` to transactional draft/commit semantics (`Left`/`Right` or `Space` cycles swatches, `e` opens hex color input, `Enter` commits draft or saves and closes modal, `Esc` reverts uncommitted edits) with explicit modal hit-map support.
 
 ### Added
 - **Shell-Only Prompt History & Agent-Repo-Scoped `@` Fuzzy File Picker (`grein-cli`, `grein-tui`):**

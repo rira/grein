@@ -40,7 +40,7 @@ pub(super) struct WorktreeDiffRenderResult {
 }
 
 pub(super) use super::terminal_pane::{
-    render_terminal_pane_opts, render_terminal_pane_with_color_support,
+    render_terminal_pane_opts_with_color_support, render_terminal_pane_with_color_support,
 };
 
 pub(super) fn render_worktree_diff_pane(

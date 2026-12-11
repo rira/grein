@@ -151,7 +151,7 @@ fn test_style_composer_markdown_and_stops_invariance() {
     let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
     let ansi_styles = style_composer_markdown("hi `code`", &ansi);
     let ansi_code_idx = "hi `code`".find("code").unwrap();
-    assert_eq!(ansi_styles[ansi_code_idx].fg, Some(Color::White));
+    assert_eq!(ansi_styles[ansi_code_idx].fg, Some(Color::Magenta));
     assert_eq!(ansi_styles[ansi_code_idx].bg, None);
 
     for width in [None, Some(12), Some(20), Some(40)] {
