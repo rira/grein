@@ -803,7 +803,7 @@ fn test_try_write_bytes_nonblocking_and_would_block_when_contended() {
     .expect("spawn sh");
 
     assert_eq!(session.try_write_bytes(b"").expect("empty"), 0);
-    let cmd = b"stty -echo; printf 'INLINE_OK\\n'; exec sleep 30\n";
+    let cmd = b"stty -echo; printf '\\nINLINE_OK\\n'; exec sleep 30\n";
     let written = session.try_write_bytes(cmd).expect("inline write");
     assert_eq!(written, cmd.len());
 
@@ -819,13 +819,10 @@ fn test_try_write_bytes_nonblocking_and_would_block_when_contended() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    let text = session.snapshot().plain_text();
     assert!(
-        session
-            .snapshot()
-            .plain_text()
-            .lines()
-            .any(|l| l.trim() == "INLINE_OK"),
-        "expected INLINE_OK before lock contention test"
+        text.lines().any(|l| l.trim() == "INLINE_OK"),
+        "expected INLINE_OK before lock contention test; plain_text:\n{text}"
     );
 
     let mut prev_updates = updates.load(Ordering::SeqCst);
