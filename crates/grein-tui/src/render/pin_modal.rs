@@ -1,5 +1,5 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
@@ -7,8 +7,84 @@ use ratatui::Frame;
 use crate::split::{PinSlotOption, PinSlotPickerModal};
 use crate::theme::ThemePalette;
 
-use super::chrome::truncate_single_line;
+use super::chrome::{display_width, truncate_single_line};
 use super::layout::rounded_block;
+use super::quick_switcher_modal::{centered_modal_rect, PinModalGeometry};
+
+pub(crate) fn pin_slot_picker_layout(
+    area: Rect,
+    modal: &PinSlotPickerModal,
+) -> Option<(PinModalGeometry, bool)> {
+    if area.width < 12 || area.height < 8 || modal.options.is_empty() {
+        return None;
+    }
+    let rows_count = modal.options.len().div_ceil(2) as u16;
+    let max_preview_lines = modal
+        .options
+        .iter()
+        .map(|o| o.ascii_preview.len() as u16)
+        .max()
+        .unwrap_or(3);
+
+    let bordered_card_h = max_preview_lines + 3;
+    let compact_card_h = max_preview_lines + 1;
+    let needed_bordered_h = 2 + 1 + rows_count * bordered_card_h + 2;
+    let use_card_borders = needed_bordered_h <= area.height.saturating_sub(2);
+    let card_h = if use_card_borders {
+        bordered_card_h
+    } else {
+        compact_card_h
+    };
+
+    let popup_width = area.width.saturating_sub(4).clamp(38, 74).min(area.width);
+    let ideal_height = 2 + 1 + rows_count * card_h + 2;
+    let popup_height = ideal_height.min(area.height.saturating_sub(1).max(1));
+    let popup_area = centered_modal_rect(area, popup_width, popup_height);
+
+    let mut card_rects = Vec::with_capacity(modal.options.len());
+    if popup_area.width > 2 && popup_area.height > 2 {
+        let inner = Rect::new(
+            popup_area.x + 1,
+            popup_area.y + 1,
+            popup_area.width - 2,
+            popup_area.height - 2,
+        );
+        if inner.height >= 3 {
+            let footer_rows = if inner.height >= 5 { 2 } else { 1 };
+            let grid_y = inner.y + 1;
+            let grid_h = inner.height.saturating_sub(1 + footer_rows);
+            if grid_h > 0 {
+                let grid_area = Rect::new(inner.x, grid_y, inner.width, grid_h);
+                let row_constraints =
+                    vec![Constraint::Ratio(1, rows_count as u32); rows_count as usize];
+                let row_rects = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints(row_constraints)
+                    .split(grid_area);
+                for (r_idx, row_rect) in row_rects.iter().enumerate() {
+                    let col_rects = Layout::default()
+                        .direction(Direction::Horizontal)
+                        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                        .split(*row_rect);
+                    for (c_idx, col_rect) in col_rects.iter().enumerate() {
+                        let opt_idx = r_idx * 2 + c_idx;
+                        if opt_idx < modal.options.len() {
+                            card_rects.push(*col_rect);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Some((
+        PinModalGeometry {
+            popup_area,
+            card_rects,
+        },
+        use_card_borders,
+    ))
+}
 
 fn style_ascii_preview_line(line: &str, selected: bool, theme: &ThemePalette) -> Line<'static> {
     let base_fg = if selected { theme.text } else { theme.muted };
@@ -76,21 +152,67 @@ fn render_option_card(
         return;
     }
 
-    let marker = if selected { "▸ " } else { "  " };
-    let header_text = truncate_single_line(
-        &format!("{marker}[{}] {}", opt.digit, opt.title),
-        content_area.width as usize,
-    );
-    let header_style = if selected {
+    let bg = if selected {
+        theme.selection_bg
+    } else {
+        Color::Reset
+    };
+    let with_bg = |s: Style| if selected { s.bg(bg) } else { s };
+    let width = content_area.width as usize;
+
+    let marker_span = if selected {
+        Span::styled("▌ ", with_bg(Style::default().fg(theme.selection_bar)))
+    } else {
+        Span::raw("  ")
+    };
+    let pin_badge = opt.pin_badge();
+    let pin_badge_w = display_width(&pin_badge);
+    let stage_badge = "Stage";
+    let stage_badge_w = display_width(stage_badge);
+
+    let title_budget = width.saturating_sub(2 + pin_badge_w + 1);
+    let title_text = truncate_single_line(opt.concise_title(), title_budget);
+    let title_w = display_width(&title_text);
+    let used = 2 + pin_badge_w + 1 + title_w;
+
+    let title_style = with_bg(if selected {
         Style::default()
             .fg(theme.selection_fg)
-            .bg(theme.selection_bg)
             .add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme.text)
-    };
+    });
+    let pin_style = with_bg(
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD),
+    );
+    let stage_style = with_bg(
+        Style::default()
+            .fg(theme.user_accent)
+            .add_modifier(Modifier::BOLD),
+    );
 
-    let mut lines = vec![Line::from(Span::styled(header_text, header_style))];
+    let mut header_spans = vec![
+        marker_span,
+        Span::styled(pin_badge, pin_style),
+        Span::styled(" ", with_bg(Style::default())),
+        Span::styled(title_text, title_style),
+    ];
+    if width > used + stage_badge_w {
+        let gap = width.saturating_sub(used + stage_badge_w);
+        if gap > 0 {
+            header_spans.push(Span::styled(" ".repeat(gap), with_bg(Style::default())));
+        }
+        header_spans.push(Span::styled(stage_badge, stage_style));
+    } else if selected && width > used {
+        header_spans.push(Span::styled(
+            " ".repeat(width - used),
+            with_bg(Style::default()),
+        ));
+    }
+
+    let mut lines = vec![Line::from(header_spans)];
     let max_preview = content_area.height.saturating_sub(1) as usize;
     for raw in opt.ascii_preview.iter().take(max_preview) {
         lines.push(style_ascii_preview_line(raw, selected, theme));
@@ -105,34 +227,10 @@ pub(super) fn render_pin_slot_picker_modal(
     modal: &PinSlotPickerModal,
     theme: &ThemePalette,
 ) {
-    if area.width < 12 || area.height < 8 || modal.options.is_empty() {
+    let Some((geom, use_card_borders)) = pin_slot_picker_layout(area, modal) else {
         return;
-    }
-
-    let rows_count = modal.options.len().div_ceil(2) as u16;
-    let max_preview_lines = modal
-        .options
-        .iter()
-        .map(|o| o.ascii_preview.len() as u16)
-        .max()
-        .unwrap_or(3);
-
-    let bordered_card_h = max_preview_lines + 3;
-    let compact_card_h = max_preview_lines + 1;
-    let needed_bordered_h = 2 + 1 + rows_count * bordered_card_h + 2;
-    let use_card_borders = needed_bordered_h <= area.height.saturating_sub(2);
-    let card_h = if use_card_borders {
-        bordered_card_h
-    } else {
-        compact_card_h
     };
-
-    let popup_width = area.width.saturating_sub(4).clamp(38, 74).min(area.width);
-    let ideal_height = 2 + 1 + rows_count * card_h + 2;
-    let popup_height = ideal_height.min(area.height.saturating_sub(1).max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let popup_area = geom.popup_area;
 
     f.render_widget(Clear, popup_area);
     let block = rounded_block(theme, true).title(" 📌 Pin Pane Layout ");
@@ -164,34 +262,16 @@ pub(super) fn render_pin_slot_picker_modal(
     }
 
     let footer_rows = if inner.height >= 5 { 2 } else { 1 };
-    let grid_y = inner.y + 1;
-    let grid_h = inner.height.saturating_sub(1 + footer_rows);
-    if grid_h > 0 {
-        let grid_area = Rect::new(inner.x, grid_y, inner.width, grid_h);
-        let row_constraints = vec![Constraint::Ratio(1, rows_count as u32); rows_count as usize];
-        let row_rects = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints(row_constraints)
-            .split(grid_area);
-
-        for (r_idx, row_rect) in row_rects.iter().enumerate() {
-            let col_rects = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-                .split(*row_rect);
-            for (c_idx, col_rect) in col_rects.iter().enumerate() {
-                let opt_idx = r_idx * 2 + c_idx;
-                if let Some(opt) = modal.options.get(opt_idx) {
-                    render_option_card(
-                        f,
-                        *col_rect,
-                        opt,
-                        opt_idx == modal.selected_index,
-                        use_card_borders,
-                        theme,
-                    );
-                }
-            }
+    for (opt_idx, card_rect) in geom.card_rects.iter().enumerate() {
+        if let Some(opt) = modal.options.get(opt_idx) {
+            render_option_card(
+                f,
+                *card_rect,
+                opt,
+                opt_idx == modal.selected_index,
+                use_card_borders,
+                theme,
+            );
         }
     }
 

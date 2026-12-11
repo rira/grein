@@ -11,6 +11,28 @@ pub struct PinSlotOption {
     pub existing_pin_order: Vec<usize>,
 }
 
+impl PinSlotOption {
+    pub fn pin_badge(&self) -> String {
+        format!("📌 #{}", self.digit)
+    }
+
+    pub fn concise_title(&self) -> &str {
+        match self.title.as_str() {
+            "Left (Pin | Stage)" => "Left",
+            "Right (Stage | Pin)" => "Right",
+            "1+2 · Top-Right" => "1+2 Top-R",
+            "1+2 · Bottom-Right" => "1+2 Bot-R",
+            "2+1 · Top-Left" => "2+1 Top-L",
+            "2+1 · Bottom-Left" => "2+1 Bot-L",
+            "2×2 · Top-Left" => "2×2 TL",
+            "2×2 · Top-Right" => "2×2 TR",
+            "2×2 · Bottom-Left" => "2×2 BL",
+            "2×2 · Bottom-Right" => "2×2 BR",
+            other => other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GridCell {
     New,

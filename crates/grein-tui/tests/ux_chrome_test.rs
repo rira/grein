@@ -851,8 +851,10 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     app.composer.input_buffer.clear();
     app.composer.cursor_position = 0;
 
-    // Submit /? and /help in Composer -> opens modal; dismiss with q, ?, Enter
+    // Submit /? and /help in Composer -> opens modal; dismiss with q, ? (bare Enter stays open)
     app.submit_composer_prompt("/:? ");
+    assert!(app.is_help_active());
+    app.handle_key_event(key(KeyCode::Enter));
     assert!(app.is_help_active());
     app.handle_key_event(key(KeyCode::Char('q')));
     assert!(!app.is_help_active());
@@ -864,7 +866,7 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     assert!(!app.is_help_active());
     assert_eq!(app.composer_input(), "");
 
-    // In MANAGE (Tree): '?' opens Help modal and Enter closes, '/' opens Forward Search
+    // In MANAGE (Tree): '?' opens Help modal, '/' opens Forward Search
     app.set_focus(FocusedPane::Tree);
     app.handle_key_event(key(KeyCode::Char('/')));
     assert!(!app.is_help_active());
@@ -879,6 +881,8 @@ fn test_help_modal_triggers_rendering_and_dismissal() {
     app.handle_key_event(key(KeyCode::Char('?')));
     assert!(app.is_help_active());
     app.handle_key_event(key(KeyCode::Enter));
+    assert!(app.is_help_active());
+    app.handle_key_event(key(KeyCode::Esc));
     assert!(!app.is_help_active());
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
 

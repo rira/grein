@@ -246,7 +246,7 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
     assert!(dir_screen.contains("Fix OAuth Flow"), "{dir_screen}");
     assert!(!dir_screen.contains("Other Repo Task"), "{dir_screen}");
 
-    // Tab toggles to [all dirs], Ctrl+A toggles back to [this dir]
+    // Tab toggles to [all dirs] and back to [this dir]; Ctrl+A moves cursor to start without toggling scope
     app.handle_key_event(key(KeyCode::Tab));
     assert!(!app.session_picker().unwrap().only_this_dir);
     assert_eq!(
@@ -254,6 +254,8 @@ fn session_picker_filtering_dir_auto_fallback_toggle_unsupported_and_navigation(
         3
     );
     app.handle_key_event(ctrl('a'));
+    assert!(!app.session_picker().unwrap().only_this_dir);
+    app.handle_key_event(key(KeyCode::Tab));
     assert!(app.session_picker().unwrap().only_this_dir);
     assert_eq!(
         app.session_picker().unwrap().filtered_sessions().len(),

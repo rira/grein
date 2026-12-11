@@ -246,6 +246,35 @@ impl App {
         }
     }
 
+    pub(super) fn confirm_agent_picker_selection(&mut self) {
+        let Some(idx) = self.modals.agent_picker().map(|p| p.selected_idx) else {
+            return;
+        };
+        let Some(provider) = self
+            .ui_prefs
+            .agent_providers
+            .get(idx)
+            .or_else(|| self.ui_prefs.agent_providers.first())
+            .cloned()
+        else {
+            self.interaction.status_notice = Some("No agent providers available".to_string());
+            return;
+        };
+        if !provider.available {
+            self.interaction.status_notice = Some(unavailable_provider_notice(&provider));
+            return;
+        }
+        let Some(OverlayModal::AgentPicker(picker)) = self.modals.active.take() else {
+            return;
+        };
+        let target_id = if picker.target_thread_id.is_empty() {
+            self.thread_store.active_thread_id.clone()
+        } else {
+            picker.target_thread_id
+        };
+        self.spawn_sibling_with_provider(&target_id, &provider, None);
+    }
+
     pub(super) fn handle_key_agent_picker(&mut self, key: crossterm::event::KeyEvent) {
         use crossterm::event::{KeyCode, KeyModifiers};
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -260,10 +289,34 @@ impl App {
                     picker.selected_idx = picker.selected_idx.saturating_sub(1);
                 }
             }
+            (KeyCode::Char('p' | 'P'), _) if ctrl && !alt => {
+                if let Some(picker) = self.modals.agent_picker_mut() {
+                    picker.selected_idx = picker.selected_idx.saturating_sub(1);
+                }
+            }
             (KeyCode::Down, false) | (KeyCode::Char('j' | 'J'), _) if no_ctrl_alt => {
                 if let Some(picker) = self.modals.agent_picker_mut() {
                     if count > 0 {
                         picker.selected_idx = (picker.selected_idx + 1).min(count - 1);
+                    }
+                }
+            }
+            (KeyCode::Char('n' | 'N'), _) if ctrl && !alt => {
+                if let Some(picker) = self.modals.agent_picker_mut() {
+                    if count > 0 {
+                        picker.selected_idx = (picker.selected_idx + 1).min(count - 1);
+                    }
+                }
+            }
+            (KeyCode::PageUp, false) if no_ctrl_alt => {
+                if let Some(picker) = self.modals.agent_picker_mut() {
+                    picker.selected_idx = picker.selected_idx.saturating_sub(10);
+                }
+            }
+            (KeyCode::PageDown, false) if no_ctrl_alt => {
+                if let Some(picker) = self.modals.agent_picker_mut() {
+                    if count > 0 {
+                        picker.selected_idx = (picker.selected_idx + 10).min(count - 1);
                     }
                 }
             }
@@ -280,32 +333,7 @@ impl App {
                 }
             }
             (KeyCode::Enter, _) if no_ctrl_alt => {
-                let Some(idx) = self.modals.agent_picker().map(|p| p.selected_idx) else {
-                    return;
-                };
-                let Some(provider) = self
-                    .ui_prefs
-                    .agent_providers
-                    .get(idx)
-                    .or_else(|| self.ui_prefs.agent_providers.first())
-                    .cloned()
-                else {
-                    self.interaction.status_notice = Some("No agent providers available".to_string());
-                    return;
-                };
-                if !provider.available {
-                    self.interaction.status_notice = Some(unavailable_provider_notice(&provider));
-                    return;
-                }
-                let Some(OverlayModal::AgentPicker(picker)) = self.modals.active.take() else {
-                    return;
-                };
-                let target_id = if picker.target_thread_id.is_empty() {
-                    self.thread_store.active_thread_id.clone()
-                } else {
-                    picker.target_thread_id
-                };
-                self.spawn_sibling_with_provider(&target_id, &provider, None);
+                self.confirm_agent_picker_selection();
             }
             (KeyCode::Char('s' | 'S'), _) if no_ctrl_alt => {
                 let Some(idx) = self.modals.agent_picker().map(|p| p.selected_idx) else {

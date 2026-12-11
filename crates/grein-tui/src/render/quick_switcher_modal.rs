@@ -5,8 +5,11 @@ use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::app::{
-    AppState, QuickSwitcherKind, QuickSwitcherMatch, QuickSwitcherModal, UnreadBadge,
+    AgentPickerModal, AppState, ConfigPickerModal, ProfilePickerModal, QuickSwitcherKind,
+    QuickSwitcherMatch, QuickSwitcherModal, SessionPickerModal, UnreadBadge,
 };
+use crate::fuzzy::{FuzzyMatcher, UnicodeDpFuzzyMatcher};
+use crate::split::PinSlotPickerModal;
 use crate::theme::ThemePalette;
 
 use super::agent_picker::palette_window_bounds;
@@ -14,6 +17,407 @@ use super::chrome::{truncate_single_line, TextDisplayMetrics, UnicodeTextDisplay
 use super::help_modal::highlight_spans;
 use super::layout::rounded_block;
 use super::palette_modal::visible_input_window;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModalListGeometry {
+    pub popup_area: Rect,
+    pub inner_area: Rect,
+    pub list_area: Rect,
+    pub scroll_offset: usize,
+    pub item_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinModalGeometry {
+    pub popup_area: Rect,
+    pub card_rects: Vec<Rect>,
+}
+
+pub(crate) fn centered_modal_rect(area: Rect, width: u16, height: u16) -> Rect {
+    let x = area.x + area.width.saturating_sub(width) / 2;
+    let y = area.y + area.height.saturating_sub(height) / 2;
+    Rect::new(x, y, width, height)
+}
+
+fn inset_border_rect(rect: Rect) -> Rect {
+    if rect.width <= 2 || rect.height <= 2 {
+        Rect::default()
+    } else {
+        Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2)
+    }
+}
+
+pub(crate) fn compute_modal_scroll_offset(
+    selected: usize,
+    total: usize,
+    visible_rows: usize,
+) -> usize {
+    if visible_rows == 0 || total <= visible_rows {
+        0
+    } else {
+        let max_s = total - visible_rows;
+        if selected >= visible_rows {
+            (selected + 1 - visible_rows).min(max_s)
+        } else {
+            0
+        }
+    }
+}
+
+pub(crate) fn palette_modal_geometry(
+    area: Rect,
+    state: &AppState,
+) -> Option<(ModalListGeometry, bool)> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let entries = state.palette_entries();
+    let arg_cands = state.palette_arg_candidates();
+    let raw_count = arg_cands
+        .as_ref()
+        .map_or(entries.len(), |(_, _, _, cands)| cands.len());
+    let sizing_count = raw_count.max(1);
+    let header_extra = usize::from(arg_cands.is_some() && !entries.is_empty());
+    let desired_list = sizing_count.min(12) + header_extra;
+    let content_rows = 1 + desired_list + 1;
+
+    let popup_width = area.width.saturating_sub(6).clamp(38, 86).min(area.width);
+    let popup_height = (content_rows as u16 + 2)
+        .min(area.height.saturating_sub(2).max(7))
+        .min(area.height.max(1));
+    let popup_area = centered_modal_rect(area, popup_width, popup_height);
+    let inner_area = inset_border_rect(popup_area);
+    let footer_rows = u16::from(inner_area.height >= 2);
+    let list_area_h = inner_area.height.saturating_sub(1 + footer_rows) as usize;
+    let match_idx = state.modals.palette().map_or(0, |p| p.match_idx);
+
+    let (list_area, scroll_offset) = if arg_cands.is_some() {
+        let offset_y = u16::from(list_area_h >= 2 && !entries.is_empty());
+        let cand_h = list_area_h.saturating_sub(offset_y as usize);
+        let (win_start, _) = palette_window_bounds(raw_count, match_idx, cand_h);
+        let rect = if inner_area.width > 0 && cand_h > 0 {
+            Rect::new(
+                inner_area.x,
+                inner_area.y + 1 + offset_y,
+                inner_area.width,
+                cand_h as u16,
+            )
+        } else {
+            Rect::default()
+        };
+        (rect, win_start)
+    } else {
+        let (win_start, _) = palette_window_bounds(raw_count, match_idx, list_area_h);
+        let rect = if inner_area.width > 0 && list_area_h > 0 {
+            Rect::new(
+                inner_area.x,
+                inner_area.y + 1,
+                inner_area.width,
+                list_area_h as u16,
+            )
+        } else {
+            Rect::default()
+        };
+        (rect, win_start)
+    };
+
+    Some((
+        ModalListGeometry {
+            popup_area,
+            inner_area,
+            list_area,
+            scroll_offset,
+            item_count: raw_count,
+        },
+        arg_cands.is_some(),
+    ))
+}
+
+pub(crate) fn profile_picker_geometry(
+    area: Rect,
+    picker: &ProfilePickerModal,
+) -> Option<ModalListGeometry> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let profiles = &picker.profiles;
+    let selected_idx = picker.selected_idx.min(profiles.len().saturating_sub(1));
+    let show_desc = profiles
+        .get(selected_idx)
+        .and_then(|p| p.description.as_deref())
+        .map(str::trim)
+        .is_some_and(|d| !d.is_empty());
+
+    let popup_width = area.width.saturating_sub(6).clamp(38, 78).min(area.width);
+    let content_rows = 1 + profiles.len().max(1) + usize::from(show_desc) + 1;
+    let popup_height = (content_rows as u16 + 2)
+        .min(area.height.saturating_sub(2).max(7))
+        .min(area.height.max(1));
+    let popup_area = centered_modal_rect(area, popup_width, popup_height);
+    let inner_area = inset_border_rect(popup_area);
+    let footer_rows = u16::from(inner_area.height >= 2);
+    let desc_rows = u16::from(show_desc && inner_area.height >= 4);
+    let list_h = inner_area
+        .height
+        .saturating_sub(1 + footer_rows + desc_rows) as usize;
+    let scroll_offset = compute_modal_scroll_offset(selected_idx, profiles.len(), list_h);
+    let list_area = if inner_area.width > 0 && list_h > 0 {
+        Rect::new(inner_area.x, inner_area.y + 1, inner_area.width, list_h as u16)
+    } else {
+        Rect::default()
+    };
+
+    Some(ModalListGeometry {
+        popup_area,
+        inner_area,
+        list_area,
+        scroll_offset,
+        item_count: profiles.len(),
+    })
+}
+
+pub(crate) fn agent_picker_geometry(
+    area: Rect,
+    picker: &AgentPickerModal,
+    state: &AppState,
+) -> Option<ModalListGeometry> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let providers = &state.ui_prefs.agent_providers;
+    let selected_idx = picker.selected_idx.min(providers.len().saturating_sub(1));
+    let show_hint = providers.get(selected_idx).is_some_and(|p| !p.available);
+
+    let popup_width = area.width.saturating_sub(6).clamp(36, 76).min(area.width);
+    let content_rows = 1 + providers.len().max(1) + usize::from(show_hint) + 1 + 1;
+    let popup_height = (content_rows as u16 + 2)
+        .min(area.height.saturating_sub(2).max(7))
+        .min(area.height.max(1));
+    let popup_area = centered_modal_rect(area, popup_width, popup_height);
+    let inner_area = inset_border_rect(popup_area);
+    let footer_rows = u16::from(inner_area.height >= 2);
+    let hint_rows = u16::from(show_hint && inner_area.height >= 4);
+    let list_h = inner_area
+        .height
+        .saturating_sub(1 + footer_rows + hint_rows) as usize;
+    let scroll_offset = compute_modal_scroll_offset(selected_idx, providers.len(), list_h);
+    let list_area = if inner_area.width > 0 && list_h > 0 {
+        Rect::new(inner_area.x, inner_area.y + 1, inner_area.width, list_h as u16)
+    } else {
+        Rect::default()
+    };
+
+    Some(ModalListGeometry {
+        popup_area,
+        inner_area,
+        list_area,
+        scroll_offset,
+        item_count: providers.len(),
+    })
+}
+
+pub(crate) fn config_picker_geometry(
+    area: Rect,
+    picker: &ConfigPickerModal,
+) -> Option<(ModalListGeometry, Rect)> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let popup_width = area.width.saturating_sub(6).clamp(32, 74).min(area.width);
+    let content_rows = picker.options.len() + 3;
+    let popup_height = (content_rows as u16 + 2)
+        .min(area.height.saturating_sub(2).max(7))
+        .min(area.height.max(1));
+    let popup_area = centered_modal_rect(area, popup_width, popup_height);
+    let inner_area = inset_border_rect(popup_area);
+    let opt_height = inner_area.height.saturating_sub(2) as usize;
+    let scroll_offset =
+        compute_modal_scroll_offset(picker.selected_index, picker.options.len(), opt_height);
+    let scope_rect = if inner_area.width > 0 && inner_area.height > 0 {
+        Rect::new(inner_area.x, inner_area.y, inner_area.width, 1)
+    } else {
+        Rect::default()
+    };
+    let list_area = if inner_area.width > 0 && opt_height > 0 {
+        Rect::new(
+            inner_area.x,
+            inner_area.y + 1,
+            inner_area.width,
+            opt_height as u16,
+        )
+    } else {
+        Rect::default()
+    };
+
+    Some((
+        ModalListGeometry {
+            popup_area,
+            inner_area,
+            list_area,
+            scroll_offset,
+            item_count: picker.options.len(),
+        },
+        scope_rect,
+    ))
+}
+
+pub(crate) fn session_picker_geometry(
+    area: Rect,
+    modal: &SessionPickerModal,
+) -> Option<(ModalListGeometry, Rect)> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let filtered_len = modal.filtered_sessions().len();
+    let desired_rows = if modal.loading || modal.error.is_some() || !modal.supported {
+        3usize
+    } else {
+        filtered_len.clamp(1, 12)
+    };
+    let content_rows = 2 + desired_rows + 1;
+    let popup_width = area.width.saturating_sub(6).clamp(40, 92).min(area.width);
+    let popup_height = (content_rows as u16 + 2)
+        .min(area.height.saturating_sub(2).max(8))
+        .min(area.height.max(1));
+    let popup_area = centered_modal_rect(area, popup_width, popup_height);
+    let inner_area = inset_border_rect(popup_area);
+    let scope_rect = if inner_area.width > 0 && inner_area.height >= 2 {
+        Rect::new(inner_area.x, inner_area.y + 1, inner_area.width, 1)
+    } else {
+        Rect::default()
+    };
+    let footer_rows = u16::from(inner_area.height >= 3);
+    let header_rows = 2u16.min(inner_area.height);
+    let list_h = inner_area.height.saturating_sub(header_rows + footer_rows) as usize;
+    let clickable_count = if modal.loading || modal.error.is_some() || !modal.supported {
+        0
+    } else {
+        filtered_len
+    };
+    let (scroll_offset, _) = palette_window_bounds(clickable_count, modal.selected_idx, list_h);
+    let list_area = if inner_area.width > 0 && list_h > 0 {
+        Rect::new(
+            inner_area.x,
+            inner_area.y + header_rows,
+            inner_area.width,
+            list_h as u16,
+        )
+    } else {
+        Rect::default()
+    };
+
+    Some((
+        ModalListGeometry {
+            popup_area,
+            inner_area,
+            list_area,
+            scroll_offset,
+            item_count: clickable_count,
+        },
+        scope_rect,
+    ))
+}
+
+pub(crate) fn quick_switcher_geometry(
+    area: Rect,
+    modal: &QuickSwitcherModal,
+) -> Option<ModalListGeometry> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let matched_count = modal.filtered_matches().len();
+    let desired_list = matched_count.clamp(12, 18);
+    let content_rows = 1 + desired_list + 1;
+    let popup_width = area.width.saturating_sub(6).clamp(40, 84).min(area.width);
+    let popup_height = (content_rows as u16 + 2)
+        .min(area.height.saturating_sub(2).max(7))
+        .min(area.height.max(1));
+    let popup_area = centered_modal_rect(area, popup_width, popup_height);
+    let inner_area = inset_border_rect(popup_area);
+    let footer_rows = u16::from(inner_area.height >= 2);
+    let list_h = inner_area.height.saturating_sub(1 + footer_rows) as usize;
+    let (scroll_offset, _) = palette_window_bounds(matched_count, modal.selected_idx, list_h);
+    let list_area = if inner_area.width > 0 && list_h > 0 {
+        Rect::new(inner_area.x, inner_area.y + 1, inner_area.width, list_h as u16)
+    } else {
+        Rect::default()
+    };
+
+    Some(ModalListGeometry {
+        popup_area,
+        inner_area,
+        list_area,
+        scroll_offset,
+        item_count: matched_count,
+    })
+}
+
+pub(crate) fn help_modal_popup_area(area: Rect, state: &AppState) -> Option<Rect> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let help_state = state.modals.help();
+    let query = help_state.map_or("", |h| h.filter_input.buffer.as_str());
+    let help_filter_active = help_state.is_some_and(|h| h.filter_active);
+    let entries = super::help_modal::build_help_entries(state);
+    let tokens: Vec<&str> = query.split_whitespace().collect();
+    let matcher = UnicodeDpFuzzyMatcher;
+
+    let mut raw_body: Vec<Line<'static>> = Vec::new();
+    let mut current_section: Option<&'static str> = None;
+    for entry in &entries {
+        let matches = tokens.is_empty()
+            || tokens.iter().all(|tok| {
+                matcher.match_text(&entry.keys, tok).is_some()
+                    || matcher.match_text(&entry.description, tok).is_some()
+                    || matcher.match_text(entry.section, tok).is_some()
+                    || matcher.match_text(entry.keywords, tok).is_some()
+            });
+        if !matches {
+            continue;
+        }
+        if current_section != Some(entry.section) {
+            current_section = Some(entry.section);
+            raw_body.push(Line::raw(format!(" {}", entry.section)));
+        }
+        let key_chars = entry.keys.chars().count();
+        let pad = 28usize.saturating_sub(key_chars) + 1;
+        raw_body.push(Line::raw(format!(
+            " {}{}{}",
+            entry.keys,
+            " ".repeat(pad),
+            entry.description
+        )));
+    }
+    if raw_body.is_empty() {
+        raw_body.push(Line::raw(format!(" No bindings matching '{}'", query.trim())));
+    }
+
+    let filter_bar_h = u16::from(help_filter_active || !query.is_empty());
+    let popup_width = area.width.saturating_sub(6).clamp(30, 84).min(area.width);
+    let inner_width = popup_width.saturating_sub(2) as usize;
+    let wrapped_body = crate::markdown::wrap_styled_lines(raw_body, inner_width);
+    let popup_height = (wrapped_body.len() as u16 + 3 + filter_bar_h).min(area.height.max(1));
+    Some(centered_modal_rect(area, popup_width, popup_height))
+}
+
+pub(crate) fn pin_slot_picker_geometry(
+    area: Rect,
+    modal: &PinSlotPickerModal,
+) -> Option<PinModalGeometry> {
+    super::pin_modal::pin_slot_picker_layout(area, modal).map(|(geom, _)| geom)
+}
+
+pub(crate) fn settings_modal_popup_area(area: Rect) -> Option<Rect> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let popup_width = area.width.saturating_sub(6).clamp(32, 72).min(area.width);
+    let popup_height = 20u16
+        .min(area.height.saturating_sub(2).max(7))
+        .min(area.height.max(1));
+    Some(centered_modal_rect(area, popup_width, popup_height))
+}
 
 fn truncate_chars_with_positions(
     text: &str,
@@ -288,22 +692,13 @@ pub(super) fn render_quick_switcher_modal(
     _state: &AppState,
     theme: &ThemePalette,
 ) {
-    if area.width == 0 || area.height == 0 {
+    let Some(geom) = quick_switcher_geometry(area, modal) else {
         return;
-    }
+    };
     let matches = modal.filtered_matches();
     let total_count = modal.items.len();
     let matched_count = matches.len();
-
-    let desired_list = matched_count.clamp(12, 18);
-    let content_rows = 1 + desired_list + 1;
-    let popup_width = area.width.saturating_sub(6).clamp(40, 84).min(area.width);
-    let popup_height = (content_rows as u16 + 2)
-        .min(area.height.saturating_sub(2).max(7))
-        .min(area.height.max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let popup_area = geom.popup_area;
 
     f.render_widget(Clear, popup_area);
     let counter_text = format!(" {matched_count}/{total_count} ");

@@ -20,6 +20,7 @@ pub struct TranscriptSearchState {
     pub editing: bool,
     pub direction: SearchDirection,
     pub query: String,
+    pub cursor: usize,
     pub matches: Vec<SearchMatch>,
     pub current_index: Option<usize>,
 }
@@ -29,12 +30,14 @@ impl TranscriptSearchState {
         self.editing = true;
         self.direction = direction;
         self.query.clear();
+        self.cursor = 0;
         self.matches.clear();
         self.current_index = None;
     }
 
     pub fn confirm(&mut self) {
         self.editing = false;
+        self.cursor = self.query.len();
         if self.query.is_empty() {
             self.matches.clear();
             self.current_index = None;

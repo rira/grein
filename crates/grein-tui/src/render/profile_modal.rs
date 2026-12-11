@@ -118,9 +118,9 @@ pub(super) fn render_profile_picker_modal(
     state: &AppState,
     theme: &ThemePalette,
 ) {
-    if area.width == 0 || area.height == 0 {
+    let Some(geom) = super::quick_switcher_modal::profile_picker_geometry(area, picker) else {
         return;
-    }
+    };
     let profiles = &picker.profiles;
     let selected_idx = picker.selected_idx.min(profiles.len().saturating_sub(1));
     let selected_profile = profiles.get(selected_idx);
@@ -128,16 +128,7 @@ pub(super) fn render_profile_picker_modal(
         .and_then(|p| p.description.as_deref())
         .map(str::trim)
         .is_some_and(|d| !d.is_empty());
-
-    let popup_width = area.width.saturating_sub(6).clamp(38, 78).min(area.width);
-    let item_rows = profiles.len().max(1);
-    let content_rows = 1 + item_rows + usize::from(show_desc) + 1;
-    let popup_height = (content_rows as u16 + 2)
-        .min(area.height.saturating_sub(2).max(7))
-        .min(area.height.max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let popup_area = geom.popup_area;
 
     f.render_widget(Clear, popup_area);
     let block = rounded_block(theme, true).title(" Select Profile ");

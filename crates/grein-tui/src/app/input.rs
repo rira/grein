@@ -3,7 +3,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crate::keymap::{BindableAction, UNSUPPORTED_KEY_MODIFIERS};
 use crate::search::SearchDirection;
 
-use super::editing::{is_altgr_char, is_paste_key};
+use super::editing::is_paste_key;
 use super::transcript_ops::TranscriptScroll;
 use super::types::{
     ActiveModal, App, AppAction, FocusedPane, SidebarView,
@@ -372,41 +372,7 @@ impl App {
             }
             if self.worktree_panel.sidebar_view == SidebarView::Worktrees && self.worktree_panel.worktree_filter_active {
                 self.ui_prefs.sidebar_unhidden_by_manage = false;
-                match (key.code, ctrl, alt) {
-                    (KeyCode::Esc, false, false) => {
-                        self.worktree_panel.worktree_filter_active = false;
-                        self.worktree_panel.worktree_filter_query.clear();
-                        self.clamp_worktree_selection();
-                        self.maybe_fetch_selected_worktree_diff(false);
-                    }
-                    (KeyCode::Char('c' | 'C'), true, false) => {
-                        self.worktree_panel.worktree_filter_active = false;
-                        self.worktree_panel.worktree_filter_query.clear();
-                        self.clamp_worktree_selection();
-                        self.maybe_fetch_selected_worktree_diff(false);
-                    }
-                    (KeyCode::Enter | KeyCode::Down | KeyCode::Up, false, false)
-                        if !shift || key.code == KeyCode::Enter =>
-                    {
-                        self.worktree_panel.worktree_filter_active = false;
-                        self.clamp_worktree_selection();
-                        self.maybe_fetch_selected_worktree_diff(false);
-                    }
-                    (KeyCode::Backspace, false, false) => {
-                        self.worktree_panel.worktree_filter_query.pop();
-                        self.clamp_worktree_selection();
-                        self.maybe_fetch_selected_worktree_diff(false);
-                    }
-                    _ if is_paste_key(key) => {
-                        self.paste_from_clipboard();
-                    }
-                    (KeyCode::Char(c), _, _) if is_altgr_char(c, ctrl, alt) => {
-                        self.worktree_panel.worktree_filter_query.push(c);
-                        self.clamp_worktree_selection();
-                        self.maybe_fetch_selected_worktree_diff(false);
-                    }
-                    _ => {}
-                }
+                self.handle_key_worktree_filter(key);
                 self.sync_focus_out();
                 return true;
             }
@@ -561,6 +527,8 @@ impl App {
             if self.worktree_panel.sidebar_view == SidebarView::Worktrees {
                 if no_ctrl_alt && key.code == KeyCode::Char('/') {
                     self.worktree_panel.worktree_filter_active = true;
+                    self.worktree_panel.worktree_filter_cursor =
+                        self.worktree_panel.worktree_filter_query.len();
                     self.sync_focus_out();
                     return true;
                 }
@@ -569,8 +537,11 @@ impl App {
                         self.clear_pane_selection();
                     } else if !self.worktree_panel.worktree_filter_query.is_empty() {
                         self.worktree_panel.worktree_filter_query.clear();
+                        self.worktree_panel.worktree_filter_cursor = 0;
                         self.clamp_worktree_selection();
                         self.maybe_fetch_selected_worktree_diff(false);
+                    } else if self.ui_prefs.sidebar_hidden {
+                        self.focus_tree();
                     } else {
                         self.toggle_composer_tree_focus();
                     }

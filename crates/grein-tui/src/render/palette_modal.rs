@@ -226,27 +226,12 @@ pub(super) fn render_palette_modal(
     state: &AppState,
     theme: &ThemePalette,
 ) {
-    if area.width == 0 || area.height == 0 {
+    let Some((geom, _)) = super::quick_switcher_modal::palette_modal_geometry(area, state) else {
         return;
-    }
+    };
     let entries = state.palette_entries();
     let arg_cands = state.palette_arg_candidates();
-
-    let item_count = arg_cands
-        .as_ref()
-        .map_or(entries.len(), |(_, _, _, cands)| cands.len())
-        .max(1);
-    let header_extra = usize::from(arg_cands.is_some() && !entries.is_empty());
-    let desired_list = item_count.min(12) + header_extra;
-    let content_rows = 1 + desired_list + 1;
-
-    let popup_width = area.width.saturating_sub(6).clamp(38, 86).min(area.width);
-    let popup_height = (content_rows as u16 + 2)
-        .min(area.height.saturating_sub(2).max(7))
-        .min(area.height.max(1));
-    let popup_x = area.x + area.width.saturating_sub(popup_width) / 2;
-    let popup_y = area.y + area.height.saturating_sub(popup_height) / 2;
-    let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
+    let popup_area = geom.popup_area;
 
     f.render_widget(Clear, popup_area);
     let block = rounded_block(theme, true).title(" Command Palette ");
