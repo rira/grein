@@ -8,8 +8,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::lock;
 use super::protocol::{
-    JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, StdioRunnerError,
-    JSONRPC_VERSION,
+    JsonRpcError, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse,
+    StdioRunnerError, JSONRPC_VERSION,
 };
 
 const STDERR_WAIT_TIMEOUT: Duration = Duration::from_millis(150);
@@ -22,7 +22,7 @@ const MAX_STDERR_SNIPPET_CHARS: usize = 300;
 pub trait JsonRpcTransport: Send + Sync {
     fn sender(&self) -> Option<mpsc::Sender<JsonRpcMessage>>;
 
-    fn take_incoming(&mut self) -> Option<mpsc::UnboundedReceiver<JsonRpcMessage>>;
+    fn take_incoming(&mut self) -> Option<mpsc::Receiver<JsonRpcMessage>>;
 
     fn is_running(&self) -> bool;
 
@@ -236,6 +236,27 @@ impl RpcClient {
         });
         sender
             .send(response)
+            .await
+            .map_err(|_| StdioRunnerError::CommunicationError("agent input channel closed".into()))
+    }
+
+    pub(super) async fn send_error(
+        &self,
+        id: serde_json::Value,
+        code: i64,
+        message: &str,
+    ) -> Result<(), StdioRunnerError> {
+        let sender = self.current_sender().await?;
+        let err_msg = JsonRpcMessage::Error(JsonRpcError {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id: Some(id),
+            error: serde_json::json!({
+                "code": code,
+                "message": message,
+            }),
+        });
+        sender
+            .send(err_msg)
             .await
             .map_err(|_| StdioRunnerError::CommunicationError("agent input channel closed".into()))
     }

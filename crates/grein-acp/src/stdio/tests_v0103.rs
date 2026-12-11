@@ -284,3 +284,39 @@ done
 
     driver.shutdown().await.expect("shutdown");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn load_session_rpc_error_discards_partial_replay_events() {
+    let script = r#"
+while IFS= read -r line; do
+    rest=${line#*\"id\":}
+    id=${rest%%,*}
+    id=${id%%\}*}
+    case "$line" in
+        *'"method":"session/load"'*)
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-fail","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"stale-replay"}}}}\n'
+            printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"load failed"}}\n' "$id"
+            ;;
+    esac
+done
+"#;
+    let factory = StdioAgentDriverFactory::new();
+    let cfg = AcpSpawnConfig::new("/bin/sh", ["-c", script]);
+    let driver = factory.spawn(&cfg).await.expect("spawn");
+
+    let err = driver
+        .load_session("sess-fail", Path::new("/tmp"), &[])
+        .await
+        .expect_err("load_session must fail on JSON-RPC error");
+    assert!(err.to_string().contains("load failed"));
+
+    let mut rx = driver.subscribe_session("sess-fail");
+    assert_eq!(
+        rx.try_recv().ok(),
+        None,
+        "partial replay events from failed load_session must be discarded"
+    );
+
+    driver.shutdown().await.expect("shutdown");
+}

@@ -18,7 +18,7 @@ use super::{AcpStdioDriver, JsonRpcTransport};
 
 struct InMemoryJsonRpcTransport {
     outgoing_tx: Mutex<Option<mpsc::Sender<JsonRpcMessage>>>,
-    incoming_rx: Mutex<Option<mpsc::UnboundedReceiver<JsonRpcMessage>>>,
+    incoming_rx: Mutex<Option<mpsc::Receiver<JsonRpcMessage>>>,
     running: Arc<AtomicBool>,
 }
 
@@ -26,10 +26,10 @@ impl InMemoryJsonRpcTransport {
     fn channel_pair() -> (
         Self,
         mpsc::Receiver<JsonRpcMessage>,
-        mpsc::UnboundedSender<JsonRpcMessage>,
+        mpsc::Sender<JsonRpcMessage>,
     ) {
         let (out_tx, out_rx) = mpsc::channel(32);
-        let (in_tx, in_rx) = mpsc::unbounded_channel();
+        let (in_tx, in_rx) = mpsc::channel(32);
         let transport = Self {
             outgoing_tx: Mutex::new(Some(out_tx)),
             incoming_rx: Mutex::new(Some(in_rx)),
@@ -45,7 +45,7 @@ impl JsonRpcTransport for InMemoryJsonRpcTransport {
         lock(&self.outgoing_tx).clone()
     }
 
-    fn take_incoming(&mut self) -> Option<mpsc::UnboundedReceiver<JsonRpcMessage>> {
+    fn take_incoming(&mut self) -> Option<mpsc::Receiver<JsonRpcMessage>> {
         lock(&self.incoming_rx).take()
     }
 
@@ -70,46 +70,56 @@ async fn acp_stdio_driver_works_over_in_memory_json_rpc_transport() {
             if let JsonRpcMessage::Request(req) = msg {
                 match req.method.as_str() {
                     "initialize" => {
-                        let _ = server_tx.send(JsonRpcMessage::Response(JsonRpcResponse {
-                            jsonrpc: JSONRPC_VERSION.into(),
-                            id: req.id,
-                            result: json!({
-                                "protocolVersion": 1,
-                                "agentInfo": { "name": "mem-agent", "version": "0.1" },
-                            }),
-                        }));
+                        let _ = server_tx
+                            .send(JsonRpcMessage::Response(JsonRpcResponse {
+                                jsonrpc: JSONRPC_VERSION.into(),
+                                id: req.id,
+                                result: json!({
+                                    "protocolVersion": 1,
+                                    "agentInfo": { "name": "mem-agent", "version": "0.1" },
+                                }),
+                            }))
+                            .await;
                     }
                     "session/new" => {
-                        let _ = server_tx.send(JsonRpcMessage::Response(JsonRpcResponse {
-                            jsonrpc: JSONRPC_VERSION.into(),
-                            id: req.id,
-                            result: json!({ "sessionId": "mem-sess-1" }),
-                        }));
+                        let _ = server_tx
+                            .send(JsonRpcMessage::Response(JsonRpcResponse {
+                                jsonrpc: JSONRPC_VERSION.into(),
+                                id: req.id,
+                                result: json!({ "sessionId": "mem-sess-1" }),
+                            }))
+                            .await;
                     }
                     "session/prompt" => {
-                        let _ = server_tx.send(JsonRpcMessage::Notification(JsonRpcNotification {
-                            jsonrpc: JSONRPC_VERSION.into(),
-                            method: "session/update".into(),
-                            params: Some(json!({
-                                "sessionId": "mem-sess-1",
-                                "update": {
-                                    "sessionUpdate": "agent_message_chunk",
-                                    "content": { "text": "hello from memory" }
-                                }
-                            })),
-                        }));
-                        let _ = server_tx.send(JsonRpcMessage::Response(JsonRpcResponse {
-                            jsonrpc: JSONRPC_VERSION.into(),
-                            id: req.id,
-                            result: json!({ "stopReason": "end_turn" }),
-                        }));
+                        let _ = server_tx
+                            .send(JsonRpcMessage::Notification(JsonRpcNotification {
+                                jsonrpc: JSONRPC_VERSION.into(),
+                                method: "session/update".into(),
+                                params: Some(json!({
+                                    "sessionId": "mem-sess-1",
+                                    "update": {
+                                        "sessionUpdate": "agent_message_chunk",
+                                        "content": { "text": "hello from memory" }
+                                    }
+                                })),
+                            }))
+                            .await;
+                        let _ = server_tx
+                            .send(JsonRpcMessage::Response(JsonRpcResponse {
+                                jsonrpc: JSONRPC_VERSION.into(),
+                                id: req.id,
+                                result: json!({ "stopReason": "end_turn" }),
+                            }))
+                            .await;
                     }
                     "session/set_model" => {
-                        let _ = server_tx.send(JsonRpcMessage::Response(JsonRpcResponse {
-                            jsonrpc: JSONRPC_VERSION.into(),
-                            id: req.id,
-                            result: json!({}),
-                        }));
+                        let _ = server_tx
+                            .send(JsonRpcMessage::Response(JsonRpcResponse {
+                                jsonrpc: JSONRPC_VERSION.into(),
+                                id: req.id,
+                                result: json!({}),
+                            }))
+                            .await;
                     }
                     _ => {}
                 }
@@ -172,4 +182,38 @@ async fn acp_stdio_driver_works_over_in_memory_json_rpc_transport() {
     lifecycle.shutdown().await.expect("shutdown");
     assert!(!lifecycle.is_running());
     let _ = server_task.await;
+}
+
+#[tokio::test]
+async fn unsupported_server_request_replies_with_jsonrpc_method_not_found() {
+    use super::protocol::JsonRpcRequest;
+    use tokio::time::timeout;
+
+    let (transport, mut server_rx, server_tx) = InMemoryJsonRpcTransport::channel_pair();
+    let driver = AcpStdioDriver::from_transport(transport);
+
+    server_tx
+        .send(JsonRpcMessage::Request(JsonRpcRequest {
+            jsonrpc: JSONRPC_VERSION.into(),
+            id: json!(77),
+            method: "fs/read_text_file".into(),
+            params: Some(json!({ "path": "/etc/passwd" })),
+        }))
+        .await
+        .expect("send server request");
+
+    let reply = timeout(Duration::from_secs(2), server_rx.recv())
+        .await
+        .expect("timed out waiting for JSON-RPC error reply (would deadlock server)")
+        .expect("expected error reply");
+    match reply {
+        JsonRpcMessage::Error(err) => {
+            assert_eq!(err.id, Some(json!(77)));
+            assert_eq!(err.error.get("code"), Some(&json!(-32601)));
+            assert_eq!(err.error.get("message"), Some(&json!("Method not found")));
+        }
+        other => panic!("expected JsonRpcMessage::Error(-32601), got {other:?}"),
+    }
+
+    driver.shutdown().await.expect("shutdown");
 }

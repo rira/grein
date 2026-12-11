@@ -293,3 +293,231 @@ fn is_write_or_edit_tool_recognizes_write_kinds_and_aliases() {
         .with_kind("read");
     assert!(!read_tool.is_write_or_edit_tool());
 }
+
+#[test]
+fn escaped_quote_pipe_splitting_bypass_is_blocked_and_not_collapsed() {
+    let safe_gate = PolicyGate::new(SecurityPolicy::default_safe());
+    let payload = r"echo \' | touch /tmp/pwn \'";
+    assert_ne!(
+        safe_gate.evaluate(&cmd_req(payload)),
+        PolicyDecision::Allow,
+        "escaped single-quote pipe bypass must never be auto-allowed"
+    );
+    assert_ne!(
+        safe_gate.evaluate(&cmd_req(r#"echo \" | touch /tmp/pwn \""#)),
+        PolicyDecision::Allow,
+        "escaped double-quote pipe bypass must never be auto-allowed"
+    );
+    assert_ne!(
+        safe_gate.evaluate(&cmd_req(r"echo \\| touch /tmp/pwn")),
+        PolicyDecision::Allow,
+        "double-backslash before pipe must still split pipe"
+    );
+    assert_eq!(
+        safe_gate.evaluate(&cmd_req(r"echo \| literal")),
+        PolicyDecision::Allow,
+        "escaped pipe is literal argument, not shell pipe"
+    );
+
+    let deny_gate = PolicyGate::new(
+        SecurityPolicy::builder()
+            .allow_all(true)
+            .deny_commands(vec!["touch *".into()])
+            .build(),
+    );
+    assert_eq!(deny_gate.evaluate(&cmd_req(payload)), PolicyDecision::Deny);
+
+    let scoped_gate = PolicyGate::new(SecurityPolicy::ask_all());
+    let s1 = SessionId::new("s1");
+    let t1 = ThreadId::new("t1");
+    scoped_gate.record_decision(&s1, &t1, &cmd_req("echo hello"), PermissionDecision::AlwaysSession);
+    assert_eq!(
+        scoped_gate.evaluate_scoped(&s1, &t1, &cmd_req(payload)),
+        PolicyDecision::PromptUser,
+        "request_key for piped bypass must not collapse to run_command:echo"
+    );
+}
+
+#[test]
+fn deny_commands_catches_env_split_brace_negation_redirs_wrappers_and_shell_c() {
+    let policy = SecurityPolicy::builder()
+        .allow_all(true)
+        .deny_commands(vec!["rm -rf*".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    for denied in [
+        // env -S / --split-string bypasses
+        r#"env -S "rm -rf /""#,
+        r#"env -S 'FOO=1 /bin/rm -rf /'"#,
+        r#"env --split-string="rm -rf /""#,
+        r#"env -S "rm -rf" /"#,
+        r#"sudo env -S "rm -rf /""#,
+        r#"env -S "sh -c 'rm -rf /'""#,
+        // brace groups, negation, leading redirections
+        "{ rm -rf /; }",
+        "{ echo ok; rm -rf /; }",
+        "{ { rm -rf /; }; }",
+        "! rm -rf /",
+        "! { rm -rf /; }",
+        ">/dev/null rm -rf /",
+        "> /dev/null rm -rf /",
+        "2>&1 >/dev/null rm -rf /",
+        "</dev/null rm -rf /",
+        ">$(rm -rf /) true",
+        // extended wrappers
+        "command rm -rf /",
+        "command -p rm -rf /",
+        "exec -a fake rm -rf /",
+        "nohup rm -rf /",
+        "nice -n 10 rm -rf /",
+        "nice -10 rm -rf /",
+        "time -p rm -rf /",
+        "timeout 5 rm -rf /",
+        "timeout -s KILL 5s rm -rf /",
+        "timeout --signal=9 --kill-after=2s 10 rm -rf /",
+        "stdbuf -oL rm -rf /",
+        "stdbuf -o 0 rm -rf /",
+        r#"eval "rm -rf /""#,
+        r#"eval "echo ok && rm -rf /""#,
+        // shell -c payloads
+        r#"sh -c "rm -rf /""#,
+        r#"bash -lc "echo ok && rm -rf /""#,
+        r#"zsh -c "sudo rm -rf /""#,
+        r#"dash -c "rm -rf /""#,
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(denied)),
+            PolicyDecision::Deny,
+            "expected Deny under allow_all=true for {denied:?}"
+        );
+    }
+
+    // Ensure `{}` in find -exec is not treated as a shell brace group
+    let safe_gate = PolicyGate::new(SecurityPolicy::default_safe());
+    assert_eq!(
+        safe_gate.evaluate(&cmd_req("find . -name '*.rs' -exec echo {} +")),
+        PolicyDecision::PromptUser
+    );
+}
+
+#[test]
+fn git_log_blocks_unsafe_output_ext_diff_and_textconv_flags() {
+    let gate = PolicyGate::new(SecurityPolicy::default_safe());
+
+    for unsafe_cmd in [
+        "git log --output=/tmp/out",
+        "git log --output /tmp/out",
+        "git log --ext-diff -p",
+        "git log --textconv -p",
+        "git diff --textconv",
+        "git show --textconv HEAD",
+    ] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(unsafe_cmd)),
+            PolicyDecision::PromptUser,
+            "expected PromptUser for unsafe {unsafe_cmd:?}"
+        );
+    }
+
+    for safe_cmd in ["git log -n 5", "git log --oneline"] {
+        assert_eq!(
+            gate.evaluate(&cmd_req(safe_cmd)),
+            PolicyDecision::Allow,
+            "expected Allow for safe {safe_cmd:?}"
+        );
+    }
+}
+
+#[test]
+fn scoped_approval_prevents_subcommand_path_and_pre_flag_escalation() {
+    let gate = PolicyGate::new(SecurityPolicy::ask_all());
+    let s1 = SessionId::new("s1");
+    let t1 = ThreadId::new("t1");
+
+    // Full path binary for subcommand tool must not collapse to bare `git`
+    gate.record_decision(
+        &s1,
+        &t1,
+        &cmd_req("/usr/bin/git status"),
+        PermissionDecision::AlwaysSession,
+    );
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &cmd_req("/usr/bin/git push --force")),
+        PolicyDecision::PromptUser
+    );
+    assert_eq!(
+        gate.evaluate_scoped(&s1, &t1, &cmd_req("git push --force")),
+        PolicyDecision::PromptUser
+    );
+
+    // Pre-subcommand flags must preserve full normalized command, not collapse to bare tool
+    for (approved, escalated) in [
+        ("git -C /repo status", "git push --force"),
+        ("git -C /repo status", "git status"),
+        ("git -C /repo status", "git -C /other status"),
+        ("git -c core.sshCommand=evil status", "git status"),
+        ("docker -H tcp://evil:2375 ps", "docker run alpine"),
+        ("docker -H tcp://evil:2375 ps", "docker ps"),
+    ] {
+        let s = SessionId::new(format!("sess-{approved}"));
+        gate.record_decision(&s, &t1, &cmd_req(approved), PermissionDecision::AlwaysSession);
+        assert_eq!(
+            gate.evaluate_scoped(&s, &t1, &cmd_req(escalated)),
+            PolicyDecision::PromptUser,
+            "AlwaysSession for {approved:?} must NOT allow {escalated:?}"
+        );
+    }
+}
+
+#[test]
+fn non_command_prose_title_apostrophe_is_not_denied_and_path_aliases_work() {
+    let policy = SecurityPolicy::builder()
+        .allow_read_tools(true)
+        .deny_commands(vec!["rm -rf*".into()])
+        .build();
+    let gate = PolicyGate::new(policy);
+
+    let read_req = ToolInvocationRequest::new(
+        "read_file",
+        serde_json::json!({ "file_path": "/etc/config" }),
+    )
+    .with_kind("read")
+    .with_title("Read user's config");
+    assert_eq!(read_req.path(), Some("/etc/config"));
+    assert_eq!(
+        gate.evaluate(&read_req),
+        PolicyDecision::Allow,
+        "prose apostrophe in non-command title must not fail-closed to Deny"
+    );
+
+    let camel_req = ToolInvocationRequest::new(
+        "write_file",
+        serde_json::json!({ "filePath": "src/main.rs" }),
+    );
+    assert_eq!(camel_req.path(), Some("src/main.rs"));
+
+    // Command tool with unclosed quote still fails closed
+    let cmd_unclosed_title = ToolInvocationRequest::new("Bash", serde_json::json!({}))
+        .with_kind("execute")
+        .with_title("echo 'unclosed");
+    assert_eq!(gate.evaluate(&cmd_unclosed_title), PolicyDecision::Deny);
+}
+
+#[test]
+fn toml_rejects_unknown_keys_typos_and_unknown_or_nested_sections() {
+    for bad_toml in [
+        "unrecognized_key = \"ignored\"",
+        "denny_commands = [\"rm -rf*\"]",
+        "[unrelated]\nallow_all = true",
+        "[permissions.nested]\nallow_all = true",
+        "[permissions]\ntypo_flag = true",
+    ] {
+        let err = SecurityPolicy::from_toml_configs(Some(bad_toml), None)
+            .expect_err(&format!("expected ParseError for:\n{bad_toml}"));
+        assert!(
+            matches!(err, PolicyError::ParseError(_)),
+            "expected ParseError for {bad_toml:?}, got {err:?}"
+        );
+    }
+}

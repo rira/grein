@@ -50,11 +50,11 @@ pub struct AcpUsage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpPermissionOption {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub option_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub kind: String,
 }
 

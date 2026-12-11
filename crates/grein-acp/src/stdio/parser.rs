@@ -253,14 +253,23 @@ fn extract_tool_call_update_output(update: &serde_json::Value) -> String {
             return s.to_string();
         }
     }
-    if let Some(s) = update
-        .pointer("/content/0/content/text")
-        .and_then(|v| v.as_str())
-    {
-        return s.to_string();
-    }
-    if let Some(s) = update.pointer("/content/0/text").and_then(|v| v.as_str()) {
-        return s.to_string();
+    if let Some(arr) = update.get("content").and_then(|v| v.as_array()) {
+        let mut out = String::new();
+        for item in arr {
+            let text = item
+                .pointer("/content/text")
+                .and_then(|v| v.as_str())
+                .or_else(|| item.get("text").and_then(|v| v.as_str()));
+            if let Some(t) = text.filter(|s| !s.is_empty()) {
+                if !out.is_empty() && !out.ends_with('\n') && !t.starts_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(t);
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
     }
     if let Some(v) = update.pointer("/rawOutput/output") {
         if let Some(s) = v.as_str() {
@@ -383,29 +392,29 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
         },
         "session_info_update" => DriverEvent::SessionInfoUpdate {
             session_id: session_id.clone(),
-            title: str_field(update, "title"),
+            title: non_empty_str(update.get("title"))?,
         },
         "current_mode_update" => DriverEvent::CurrentModeUpdate {
             session_id: session_id.clone(),
-            current_mode_id: update
-                .get("currentModeId")
-                .and_then(|v| v.as_str())
-                .or_else(|| update.get("modeId").and_then(|v| v.as_str()))
-                .or_else(|| update.get("current_mode_id").and_then(|v| v.as_str()))
-                .or_else(|| update.get("mode_id").and_then(|v| v.as_str()))
-                .unwrap_or_default()
-                .to_string(),
+            current_mode_id: [
+                update.get("currentModeId"),
+                update.get("modeId"),
+                update.get("current_mode_id"),
+                update.get("mode_id"),
+            ]
+            .into_iter()
+            .find_map(trimmed_non_empty_str)?,
         },
         "current_model_update" => DriverEvent::CurrentModelUpdate {
             session_id: session_id.clone(),
-            model_id: update
-                .get("currentModelId")
-                .and_then(|v| v.as_str())
-                .or_else(|| update.get("modelId").and_then(|v| v.as_str()))
-                .or_else(|| update.get("current_model_id").and_then(|v| v.as_str()))
-                .or_else(|| update.get("model_id").and_then(|v| v.as_str()))
-                .unwrap_or_default()
-                .to_string(),
+            model_id: [
+                update.get("currentModelId"),
+                update.get("modelId"),
+                update.get("current_model_id"),
+                update.get("model_id"),
+            ]
+            .into_iter()
+            .find_map(trimmed_non_empty_str)?,
         },
         "config_option_update" | "config_options_update" => DriverEvent::ConfigOptionUpdate {
             session_id: session_id.clone(),
@@ -474,10 +483,10 @@ pub(super) fn parse_permission_request(req: &JsonRpcRequest) -> Option<(String, 
         .or_else(|| non_empty_str(params.get("kind")));
     let claude_tool_name =
         extract_claude_tool_name(params, tool_call.unwrap_or(&serde_json::Value::Null));
-    let options = params
-        .get("options")
-        .and_then(|v| serde_json::from_value::<Vec<AcpPermissionOption>>(v.clone()).ok())
-        .unwrap_or_default();
+    let options: Vec<AcpPermissionOption> = parse_json_vec::<AcpPermissionOption>(params.get("options"))
+        .into_iter()
+        .filter(|opt| !opt.option_id.trim().is_empty())
+        .collect();
 
     Some((
         session_id.clone(),

@@ -101,9 +101,33 @@ impl SessionRouter {
         let mut state = lock(&self.persistent_state);
         remove_sink_from_map_if_same(&mut state.sinks, session_id, &tx);
         drop(tx);
+        let mut active_tx = state.sinks.get(session_id).cloned();
         while let Ok(ev) = rx.try_recv() {
-            buffer_early_event(&mut state, session_id, ev);
+            if let Some(ref sink) = active_tx {
+                if let Err(err) = sink.send(ev) {
+                    remove_sink_from_map_if_same(&mut state.sinks, session_id, sink);
+                    active_tx = None;
+                    buffer_early_event(&mut state, session_id, err.0);
+                }
+            } else {
+                buffer_early_event(&mut state, session_id, ev);
+            }
         }
+    }
+
+    pub(super) fn discard_temp_load_sink(
+        &self,
+        session_id: &str,
+        temp: Option<(
+            mpsc::UnboundedSender<DriverEvent>,
+            mpsc::UnboundedReceiver<DriverEvent>,
+        )>,
+    ) {
+        let Some((tx, _rx)) = temp else {
+            return;
+        };
+        let mut state = lock(&self.persistent_state);
+        remove_sink_from_map_if_same(&mut state.sinks, session_id, &tx);
     }
 
     pub(super) fn subscribe_session(
@@ -112,25 +136,18 @@ impl SessionRouter {
         sender: &Mutex<Option<mpsc::Sender<JsonRpcMessage>>>,
     ) -> mpsc::UnboundedReceiver<DriverEvent> {
         let (tx, rx) = mpsc::unbounded_channel();
-        loop {
-            let buffered = {
-                let sender_guard = lock(sender);
-                if sender_guard.is_none() {
-                    return rx;
-                }
-                let mut state = lock(&self.persistent_state);
-                match state.early_events.remove(session_id) {
-                    Some(events) if !events.is_empty() => events,
-                    _ => {
-                        state.sinks.insert(session_id.to_string(), tx);
-                        return rx;
-                    }
-                }
-            };
-            for event in buffered {
+        let sender_guard = lock(sender);
+        if sender_guard.is_none() {
+            return rx;
+        }
+        let mut state = lock(&self.persistent_state);
+        if let Some(events) = state.early_events.remove(session_id) {
+            for event in events {
                 let _ = tx.send(event);
             }
         }
+        state.sinks.insert(session_id.to_string(), tx);
+        rx
     }
 
     pub(super) fn remove_session(&self, session_id: &str) {
@@ -263,5 +280,39 @@ mod tests {
             received.last().map(String::as_str),
             Some(format!("ev-{}", total - 1).as_str())
         );
+    }
+
+    #[test]
+    fn finish_temp_load_sink_forwards_buffered_events_to_concurrent_subscriber() {
+        let router = SessionRouter::new();
+        let temp = router.register_temp_load_sink("s1").expect("temp sink");
+        router.dispatch_to_persistent(
+            "s1",
+            DriverEvent::StreamChunk {
+                session_id: "s1".to_string(),
+                text: "replay-1".to_string(),
+            },
+        );
+        router.dispatch_to_persistent(
+            "s1",
+            DriverEvent::StreamChunk {
+                session_id: "s1".to_string(),
+                text: "replay-2".to_string(),
+            },
+        );
+
+        let (sender_tx, _sender_rx) = mpsc::channel(1);
+        let sender_lock = Mutex::new(Some(sender_tx));
+        let mut sub_rx = router.subscribe_session("s1", &sender_lock);
+
+        router.finish_temp_load_sink("s1", Some(temp));
+
+        let mut received = Vec::new();
+        while let Ok(ev) = sub_rx.try_recv() {
+            if let DriverEvent::StreamChunk { text, .. } = ev {
+                received.push(text);
+            }
+        }
+        assert_eq!(received, vec!["replay-1", "replay-2"]);
     }
 }

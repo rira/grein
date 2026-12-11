@@ -1,3 +1,7 @@
+use super::shell::{
+    collect_subcommands, has_forbidden_shell_operator, shell_words_checked, split_top_level_pipes,
+    subcommand_candidates,
+};
 use super::SecurityPolicy;
 
 pub(super) const DEFAULT_SAFE_COMMAND_PREFIXES: &[&str] = &[
@@ -25,7 +29,8 @@ pub(super) const DEFAULT_SAFE_COMMAND_PREFIXES: &[&str] = &[
 
 const INTERPRETER_OR_WRAPPER_BINS: &[&str] = &[
     "sh", "bash", "zsh", "dash", "fish", "python", "python3", "node", "perl", "ruby", "sudo",
-    "env", "xargs", "find",
+    "env", "xargs", "find", "command", "exec", "nohup", "nice", "time", "timeout", "stdbuf",
+    "eval",
 ];
 
 fn wildcard_matches_with(pattern: &str, candidate: &str, eq: fn(char, char) -> bool) -> bool {
@@ -95,411 +100,22 @@ pub(super) fn extract_base_command(cmd: &str) -> String {
         "rustup",
         "systemctl",
     ];
-    if SUBCOMMAND_TOOLS.contains(&first_lower.as_str()) {
+    if SUBCOMMAND_TOOLS.contains(&first_base) {
         if let Some(second) = parts.next() {
-            if !second.starts_with('-') {
-                return format!("{first_lower} {}", second.to_ascii_lowercase());
+            if second.starts_with('-') {
+                return normalized;
             }
+            return format!("{first_base} {}", second.to_ascii_lowercase());
         }
     }
     first_lower
 }
 
-pub(super) fn has_forbidden_shell_operator(cmd: &str) -> bool {
-    cmd.contains("&&")
-        || cmd.contains("||")
-        || cmd.contains([';', '&', '>', '<', '`', '\n', '\r'])
-        || cmd.contains("$(")
-}
-
-#[derive(Default)]
-struct PipeQuoteState {
-    in_double: bool,
-    in_single: bool,
-    escaped: bool,
-}
-
-impl PipeQuoteState {
-    fn step_is_unquoted(&mut self, ch: char) -> bool {
-        if self.in_double {
-            if self.escaped {
-                self.escaped = false;
-            } else if ch == '\\' {
-                self.escaped = true;
-            } else if ch == '"' {
-                self.in_double = false;
-            }
-            false
-        } else if self.in_single {
-            if ch == '\'' {
-                self.in_single = false;
-            }
-            false
-        } else {
-            match ch {
-                '"' => {
-                    self.in_double = true;
-                    false
-                }
-                '\'' => {
-                    self.in_single = true;
-                    false
-                }
-                _ => true,
-            }
-        }
-    }
-}
-
-pub(super) fn split_top_level_pipes(cmd: &str) -> Option<Vec<&str>> {
-    let mut state = PipeQuoteState::default();
-    let mut segments = Vec::new();
-    let mut start = 0;
-
-    for (idx, ch) in cmd.char_indices() {
-        if state.step_is_unquoted(ch) && ch == '|' {
-            let seg = cmd[start..idx].trim();
-            if seg.is_empty() {
-                return None;
-            }
-            segments.push(seg);
-            start = idx + 1;
-        }
-    }
-
-    if state.in_single || state.in_double || state.escaped {
-        return None;
-    }
-
-    let tail = cmd[start..].trim();
-    if tail.is_empty() {
-        return None;
-    }
-    segments.push(tail);
-    Some(segments)
-}
-
-fn extract_dollar_paren(s: &str, start_after_open: usize) -> Option<(&str, usize)> {
-    let mut depth = 1usize;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-
-    for (rel_idx, ch) in s[start_after_open..].char_indices() {
-        let abs_idx = start_after_open + rel_idx;
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if in_single {
-            if ch == '\'' {
-                in_single = false;
-            }
-            continue;
-        }
-        if in_double {
-            if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_double = false;
-            }
-            continue;
-        }
-        match ch {
-            '\\' => escaped = true,
-            '\'' => in_single = true,
-            '"' => in_double = true,
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((&s[start_after_open..abs_idx], abs_idx + 1));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn extract_backtick(s: &str, start_after_tick: usize) -> Option<(&str, usize)> {
-    let mut escaped = false;
-    for (rel_idx, ch) in s[start_after_tick..].char_indices() {
-        let abs_idx = start_after_tick + rel_idx;
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if ch == '`' {
-            return Some((&s[start_after_tick..abs_idx], abs_idx + 1));
-        }
-    }
-    None
-}
-
-fn collect_subcommands(input: &str, out: &mut Vec<String>) -> Option<()> {
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    let mut current = String::new();
-    let mut idx = 0usize;
-
-    while idx < input.len() {
-        let rest = &input[idx..];
-        let ch = rest.chars().next()?;
-        let ch_len = ch.len_utf8();
-
-        if escaped {
-            current.push(ch);
-            escaped = false;
-            idx += ch_len;
-            continue;
-        }
-        if in_single {
-            if ch == '\'' {
-                in_single = false;
-            }
-            current.push(ch);
-            idx += ch_len;
-            continue;
-        }
-        if in_double {
-            if ch == '\\' {
-                escaped = true;
-                current.push(ch);
-                idx += ch_len;
-            } else if ch == '"' {
-                in_double = false;
-                current.push(ch);
-                idx += ch_len;
-            } else if rest.starts_with("$(") {
-                let (inner, next_idx) = extract_dollar_paren(input, idx + 2)?;
-                current.push_str(&input[idx..next_idx]);
-                collect_subcommands(inner, out)?;
-                idx = next_idx;
-            } else if ch == '`' {
-                let (inner, next_idx) = extract_backtick(input, idx + 1)?;
-                current.push_str(&input[idx..next_idx]);
-                collect_subcommands(inner, out)?;
-                idx = next_idx;
-            } else {
-                current.push(ch);
-                idx += ch_len;
-            }
-            continue;
-        }
-
-        if rest.starts_with("$(") {
-            let (inner, next_idx) = extract_dollar_paren(input, idx + 2)?;
-            current.push_str(&input[idx..next_idx]);
-            collect_subcommands(inner, out)?;
-            idx = next_idx;
-            continue;
-        }
-        if ch == '`' {
-            let (inner, next_idx) = extract_backtick(input, idx + 1)?;
-            current.push_str(&input[idx..next_idx]);
-            collect_subcommands(inner, out)?;
-            idx = next_idx;
-            continue;
-        }
-
-        match ch {
-            '\\' => {
-                escaped = true;
-                current.push(ch);
-                idx += ch_len;
-            }
-            '\'' => {
-                in_single = true;
-                current.push(ch);
-                idx += ch_len;
-            }
-            '"' => {
-                in_double = true;
-                current.push(ch);
-                idx += ch_len;
-            }
-            '&' | '|' => {
-                let trimmed = current.trim();
-                if !trimmed.is_empty() {
-                    out.push(trimmed.to_string());
-                }
-                current.clear();
-                idx += if rest.starts_with("&&") || rest.starts_with("||") {
-                    2
-                } else {
-                    1
-                };
-            }
-            ';' | '\n' | '\r' | '(' | ')' => {
-                let trimmed = current.trim();
-                if !trimmed.is_empty() {
-                    out.push(trimmed.to_string());
-                }
-                current.clear();
-                idx += ch_len;
-            }
-            _ => {
-                current.push(ch);
-                idx += ch_len;
-            }
-        }
-    }
-
-    if in_single || in_double || escaped {
-        return None;
-    }
-    let tail = current.trim();
-    if !tail.is_empty() {
-        out.push(tail.to_string());
-    }
-    Some(())
-}
-
-fn is_env_assignment(token: &str) -> bool {
-    let Some((name, _)) = token.split_once('=') else {
-        return false;
-    };
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-fn push_basename_candidate(words: &[String], out: &mut Vec<String>) {
-    let Some(head) = words.first() else {
-        return;
-    };
-    if let Some(base) = head.rsplit('/').next().filter(|b| !b.is_empty() && *b != head) {
-        let mut rebuilt = Vec::with_capacity(words.len());
-        rebuilt.push(base.to_string());
-        rebuilt.extend(words[1..].iter().cloned());
-        out.push(rebuilt.join(" "));
-    }
-}
-
-fn skip_env_wrapper(words: &[String], mut idx: usize) -> usize {
-    idx += 1;
-    while idx < words.len() {
-        let tok = words[idx].as_str();
-        if tok == "--" {
-            return idx + 1;
-        }
-        if matches!(tok, "-u" | "-C" | "-S" | "--unset" | "--chdir") {
-            idx += 2;
-            continue;
-        }
-        if tok.starts_with('-') || is_env_assignment(tok) {
-            idx += 1;
-            continue;
-        }
-        break;
-    }
-    idx
-}
-
-fn skip_sudo_wrapper(words: &[String], mut idx: usize) -> usize {
-    idx += 1;
-    while idx < words.len() {
-        let tok = words[idx].as_str();
-        if tok == "--" {
-            return idx + 1;
-        }
-        if matches!(
-            tok,
-            "-u" | "-g" | "-p" | "-C" | "-D" | "-h" | "-r" | "-t" | "-U" | "-T"
-        ) {
-            idx += 2;
-            continue;
-        }
-        if tok.starts_with('-') {
-            idx += 1;
-            continue;
-        }
-        break;
-    }
-    idx
-}
-
-trait WrapperUnwrapper: Send + Sync {
-    fn unwrap_next_index(&self, words: &[String], idx: usize) -> Option<usize>;
-}
-
-struct EnvAssignmentUnwrapper;
-
-impl WrapperUnwrapper for EnvAssignmentUnwrapper {
-    fn unwrap_next_index(&self, words: &[String], idx: usize) -> Option<usize> {
-        is_env_assignment(words[idx].as_str()).then_some(idx + 1)
-    }
-}
-
-struct EnvCommandUnwrapper;
-
-impl WrapperUnwrapper for EnvCommandUnwrapper {
-    fn unwrap_next_index(&self, words: &[String], idx: usize) -> Option<usize> {
-        let head = words[idx].as_str();
-        let base = head.rsplit('/').next().unwrap_or(head);
-        (base == "env").then(|| skip_env_wrapper(words, idx))
-    }
-}
-
-struct SudoCommandUnwrapper;
-
-impl WrapperUnwrapper for SudoCommandUnwrapper {
-    fn unwrap_next_index(&self, words: &[String], idx: usize) -> Option<usize> {
-        let head = words[idx].as_str();
-        let base = head.rsplit('/').next().unwrap_or(head);
-        (base == "sudo").then(|| skip_sudo_wrapper(words, idx))
-    }
-}
-
-static WRAPPER_UNWRAPPERS: &[&dyn WrapperUnwrapper] = &[
-    &EnvAssignmentUnwrapper,
-    &EnvCommandUnwrapper,
-    &SudoCommandUnwrapper,
-];
-
-fn subcommand_candidates(seg: &str) -> Option<Vec<String>> {
-    let words = shell_words_checked(seg)?;
-    let mut candidates = Vec::new();
-    let collapsed_raw = seg.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !collapsed_raw.is_empty() {
-        candidates.push(collapsed_raw);
-    }
-    if words.is_empty() {
-        return Some(candidates);
-    }
-    candidates.push(words.join(" "));
-    push_basename_candidate(&words, &mut candidates);
-
-    let mut idx = 0usize;
-    while idx < words.len() {
-        let Some(next_idx) = WRAPPER_UNWRAPPERS
-            .iter()
-            .find_map(|unwrapper| unwrapper.unwrap_next_index(&words, idx))
-        else {
-            break;
-        };
-        if next_idx <= idx || next_idx >= words.len() {
-            break;
-        }
-        idx = next_idx;
-        let tail = &words[idx..];
-        candidates.push(tail.join(" "));
-        push_basename_candidate(tail, &mut candidates);
-    }
-
-    Some(candidates)
-}
-
-pub(super) fn is_command_denied(deny_patterns: &[String], cmd: &str) -> bool {
+pub(super) fn is_command_denied(
+    deny_patterns: &[String],
+    cmd: &str,
+    fail_closed_on_parse_error: bool,
+) -> bool {
     if deny_patterns.is_empty() {
         return false;
     }
@@ -513,12 +129,12 @@ pub(super) fn is_command_denied(deny_patterns: &[String], cmd: &str) -> bool {
 
     let mut subcommands = Vec::new();
     if collect_subcommands(cmd, &mut subcommands).is_none() {
-        return true;
+        return fail_closed_on_parse_error;
     }
 
     for seg in subcommands {
         let Some(candidates) = subcommand_candidates(&seg) else {
-            return true;
+            return fail_closed_on_parse_error;
         };
         if candidates.iter().any(|cand| {
             deny_patterns
@@ -584,12 +200,23 @@ struct GitDiffShowSafetyRule;
 
 impl CommandSafetyRule for GitDiffShowSafetyRule {
     fn is_unsafe(&self, pattern: &str, seg: &str, words: &[String]) -> bool {
-        (command_matches("git diff", seg) || command_matches("git show", seg))
-            && !pattern.contains("--output")
-            && !pattern.contains("--ext-diff")
-            && words
-                .iter()
-                .any(|tok| tok == "--output" || tok == "--ext-diff" || tok.starts_with("--output="))
+        let is_git_read = command_matches("git diff", seg)
+            || command_matches("git show", seg)
+            || command_matches("git log", seg);
+        if !is_git_read {
+            return false;
+        }
+        words.iter().any(|tok| {
+            if tok == "--output" || tok.starts_with("--output=") {
+                !pattern.contains("--output")
+            } else if tok == "--ext-diff" {
+                !pattern.contains("--ext-diff")
+            } else if tok == "--textconv" {
+                !pattern.contains("--textconv")
+            } else {
+                false
+            }
+        })
     }
 }
 
@@ -669,10 +296,6 @@ fn is_unsafe_git_branch(pattern: &str, words: &[String]) -> bool {
         }
     }
     false
-}
-
-fn shell_words_checked(input: &str) -> Option<Vec<String>> {
-    shell_words::split(input).ok()
 }
 
 /// Matches a command against a pattern. Supports `*` wildcards (internal or trailing);

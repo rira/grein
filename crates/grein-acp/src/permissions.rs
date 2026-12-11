@@ -169,6 +169,8 @@ impl ToolInvocationRequest {
         self.parameters
             .get("Path")
             .or_else(|| self.parameters.get("path"))
+            .or_else(|| self.parameters.get("file_path"))
+            .or_else(|| self.parameters.get("filePath"))
             .and_then(Value::as_str)
     }
 }
