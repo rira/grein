@@ -124,9 +124,7 @@ fn alias_candidates(norm: &str) -> (&str, Option<&str>) {
         "jsx" => ("jsx", None),
         "js" | "javascript" => ("js", None),
         "py" | "python" => ("py", None),
-        "sh" | "bash" | "zsh" | "shell" | "shellscript" | "ksh" | "console" | "shellsession" => {
-            ("sh", None)
-        }
+        "sh" | "bash" | "zsh" | "shell" | "shellscript" | "ksh" => ("sh", None),
         "fish" => ("fish", Some("sh")),
         "json" | "jsonc" | "json5" | "jsonl" => ("json", None),
         "toml" => ("toml", None),
@@ -180,7 +178,12 @@ pub(super) struct SyntectCodeHighlighter;
 impl SyntectCodeHighlighter {
     fn resolve_syntax<'a>(ss: &'a SyntaxSet, lang_tag: &str) -> Option<&'a SyntaxReference> {
         let norm = normalize_lang_tag(lang_tag);
-        if norm.is_empty() || matches!(norm.as_str(), "markdown" | "md" | "text" | "txt" | "plain") {
+        if norm.is_empty()
+            || matches!(
+                norm.as_str(),
+                "markdown" | "md" | "text" | "txt" | "plain" | "console" | "shellsession"
+            )
+        {
             return None;
         }
         let (primary, fallback) = alias_candidates(&norm);

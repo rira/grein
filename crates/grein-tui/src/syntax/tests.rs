@@ -125,8 +125,6 @@ fn test_info_string_normalization_and_aliases() {
         "shellscript",
         "fish",
         "ksh",
-        "console",
-        "shellsession",
         "objective-c",
         "objc",
         "json5",
