@@ -155,8 +155,8 @@ pub(super) fn prune_split_for_threads(
             split.focused_pane = pinned_slot;
         }
     }
-    if split.focused_pane.index() >= pane_count {
-        split.focused_pane = split.stage_slot_id();
+    if split.focused_pane.index() >= pane_count || split.focused_thread_id().is_none() {
+        split.align_focus_with_active((!active_thread_id.is_empty()).then_some(active_thread_id));
     }
     split.rendered_panes.clear();
     split.selection_slot = None;

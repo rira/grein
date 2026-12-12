@@ -546,6 +546,7 @@ async fn test_listener_prompt_completed_reemits_cached_agent_options_and_command
         entry.available_commands = vec![AgentSlashCommand {
             name: "cost".into(),
             description: "Show session cost".into(),
+            arg_hint: None,
         }];
     }
 

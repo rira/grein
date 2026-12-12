@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.8] - 2026-12-12
+
+### Added
+- **Read-Only `SideQuestion` Overlay Modal (`/btw` & `/ask`) (`grein-acp`, `grein-core`, `grein-cli`, `grein-tui`):**
+  - Added `SideQuestion` overlay modal for fast ephemeral side queries without blocking an active turn or mutating SQLite/DAG thread transcripts.
+  - `/btw` inherits the active thread's context (preferring ACP `session/fork` when advertised via `sessionCapabilities.fork`, falling back to `ContextCompiler::compile_thread_context` on an ephemeral session with `mcp_servers: &[]`).
+  - `/ask` opens a fresh context-free ephemeral ACP session in the active thread's working directory with `mcp_servers: &[]`, auto-denies any `PermissionRequested` events, supports multi-turn follow-ups in the same ephemeral session, copies answers, and runs `cancel_session` + `close_session` on `Esc`/dismiss.
+- **Per-Pane Split Subagent Rendering & Tight-Height Badges (`grein-tui`):**
+  - Rendered subagent strips inside every visible split Agent slot (even while focus is on `MANAGE`, a Group overview, a Terminal, or another Agent pane) with compact footer badges when pane height is tight and `visible_split_subagent_count` status aggregation.
+
+### Fixed
+- **Split Layout Sync, Focus Synchronization & Concurrent Subagent Isolation (`grein-cli`, `grein-tui`):**
+  - Synced outer split geometry (`subagent_rows = 0`), PTY resize rows, and mouse hit-testing with per-pane subagent strips, fixed Stage-preview vs focused-slot routing, and fixed `current_transcript_inner_width` in split mode.
+  - Synchronized `split.focused_pane` with `active_thread_id` only after thread activation succeeds (`align_focus_with_active`, Tree exit resync, and clean unpinning without Stage).
+  - Enforced strict parent/child transcript correlation in `SubagentWatcher` so concurrent threads never cross-contaminate subagent state, prevented premature finalization of concurrent/cancelled sibling subagents, cleaned up active subagents on stream error/close, and scoped background turn failures to `ThreadError { thread_id, message }`.
+- **Slash-Command Popup & ACP Command Metadata Fixes (`grein-acp`, `grein-cli`, `grein-tui`):**
+  - Fixed slash popup `Enter` hijack on unrecognized `/<cmd>` inputs so plain `/...` prompts forward cleanly instead of rewriting to unrelated `/:<grein>` or substring matches.
+  - Parsed and surfaced ACP `AvailableCommand.input.hint` (`arg_hint`), retried `agent_options` / `available_commands` queries after busy turns, extracted `<local-command-stdout>`/`<local-command-stderr>` from live `UserMessageChunk`, and surfaced a notice when a forwarded slash command completes an empty turn.
+
 ## [0.13.7] - 2026-12-11
 
 ### Added

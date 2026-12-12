@@ -285,26 +285,7 @@ fn render_app_inner(
         .unwrap_or(&[]);
 
     if state.split.is_split() {
-        let split_focus_tid = if !tree_focused {
-            state
-                .split
-                .focused_thread_id()
-                .filter(|tid| !state.is_terminal_thread(tid) && !state.is_group_thread(tid))
-                .or_else(|| {
-                    (!active_id.is_empty()
-                        && !state.is_terminal_thread(active_id)
-                        && !state.is_group_thread(active_id))
-                    .then_some(active_id)
-                })
-        } else {
-            None
-        };
-        let split_subagents: &[SubagentSnapshot] = split_focus_tid
-            .and_then(|tid| state.thread_store.thread_subagents.get(tid))
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        let split_strip_h = subagent_strip_height(split_subagents.len());
-        let layout = compute_app_layout_with_home(state, f.area(), split_strip_h, true, home_dir);
+        let layout = compute_app_layout_with_home(state, f.area(), 0, true, home_dir);
         let tree_result = if state.ui_prefs.sidebar_hidden || layout.tree_area.width == 0 {
             TreeRenderResult {
                 tree_scroll: state.thread_store.tree.scroll_offset,
@@ -331,9 +312,7 @@ fn render_app_inner(
             cache,
         );
         render_sidebar_overflow_overlay(f, state, tree_focused, &tree_result, theme);
-        if let Some(strip_area) = layout.subagent_strip_area {
-            render_subagent_strip(f, strip_area, split_subagents, theme);
-        }
+        let visible_sa_count = split_panes::visible_split_subagent_count(state);
         let effective_search = split_out
             .updated_search
             .as_ref()
@@ -342,7 +321,7 @@ fn render_app_inner(
             f,
             layout.status_bar_area,
             state,
-            split_subagents.len(),
+            visible_sa_count,
             &tree_result,
             effective_search,
             theme,

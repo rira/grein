@@ -97,7 +97,11 @@ async fn test_listener_eof_during_solicited_vs_unsolicited_buffered_text() {
     }
     assert!(events
         .iter()
-        .any(|e| matches!(e, TuiEngineEvent::Error { message } if message.contains("ACP stream closed"))));
+        .any(|e| matches!(
+            e,
+            TuiEngineEvent::ThreadError { thread_id, message }
+                if thread_id == &main.thread_id && message.contains("ACP stream closed")
+        )));
     assert!(events
         .iter()
         .any(|e| matches!(e, TuiEngineEvent::TurnCompleted { .. })));
@@ -293,10 +297,18 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
     )));
     assert!(events
         .iter()
-        .any(|e| matches!(e, TuiEngineEvent::Error { message } if message == "unsolicited err")));
+        .any(|e| matches!(
+            e,
+            TuiEngineEvent::ThreadError { thread_id, message }
+                if thread_id == &main.thread_id && message == "unsolicited err"
+        )));
     assert!(events
         .iter()
-        .any(|e| matches!(e, TuiEngineEvent::Error { message } if message == "solicited boom")));
+        .any(|e| matches!(
+            e,
+            TuiEngineEvent::ThreadError { thread_id, message }
+                if thread_id == &main.thread_id && message == "solicited boom"
+        )));
 
     let _ = driver.shutdown().await;
 }

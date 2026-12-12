@@ -27,7 +27,6 @@ use super::panes::{
 };
 use super::sidebar::selected_tree_thread;
 
-#[allow(dead_code)] // Wired into render/mod.rs status bar during cross-stream integration.
 pub fn visible_split_subagent_count(state: &AppState) -> usize {
     if !state.split.is_split() {
         return state.active_subagent_count();
