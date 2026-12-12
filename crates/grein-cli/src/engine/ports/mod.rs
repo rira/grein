@@ -8,7 +8,8 @@ use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    ProfileSummary, PtyScreenSnapshot, ServerInfo, ThreadMeta, WorktreeEntry,
+    ProfileSummary, PtyScreenSnapshot, ServerInfo, SideQuestionContextMode,
+    SideQuestionDispatchResult, ThreadMeta, WorktreeEntry,
 };
 use grein_core::profiles::{IsolationBackend, ProfileConfig, DEFAULT_PROFILE_NAME};
 use tokio::sync::mpsc;
@@ -317,6 +318,27 @@ pub trait AgentTurnPort: Send + Sync {
     ) -> Result<String, EngineError> {
         Err(EngineError::Protocol(
             "switch_thread_provider not supported".to_string(),
+        ))
+    }
+    async fn submit_side_question(
+        &self,
+        _thread_id: Option<&str>,
+        _question_id: Option<&str>,
+        _prompt: &str,
+        _mode: SideQuestionContextMode,
+        _acp_session_id: Option<&str>,
+    ) -> Result<SideQuestionDispatchResult, EngineError> {
+        Err(EngineError::Protocol(
+            "submit_side_question not supported".to_string(),
+        ))
+    }
+    async fn close_side_question(
+        &self,
+        _thread_id: Option<&str>,
+        _acp_session_id: &str,
+    ) -> Result<(), EngineError> {
+        Err(EngineError::Protocol(
+            "close_side_question not supported".to_string(),
         ))
     }
 }

@@ -332,8 +332,8 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
         translate_session_update(&make_notif(json!({
             "sessionUpdate": "available_commands_update",
             "availableCommands": [
-                { "name": "compact", "description": "Compact context" },
-                { "name": "help", "description": null },
+                { "name": "compact", "description": "Compact context", "input": { "hint": "[focus]" } },
+                { "name": "help", "description": null, "input": { "hint": "   " } },
                 { "name": "clear" }
             ]
         }))),
@@ -345,14 +345,17 @@ fn translates_all_session_update_variants_and_ignores_unknown() {
                     AcpSlashCommand {
                         name: "compact".into(),
                         description: "Compact context".into(),
+                        arg_hint: Some("[focus]".into()),
                     },
                     AcpSlashCommand {
                         name: "help".into(),
                         description: String::new(),
+                        arg_hint: None,
                     },
                     AcpSlashCommand {
                         name: "clear".into(),
                         description: String::new(),
+                        arg_hint: None,
                     },
                 ],
             }
@@ -760,6 +763,10 @@ async fn default_agent_driver_trait_methods_covered() {
         driver.submit_prompt("s1", "hi").await,
         Err(AgentDriverError::Unsupported(msg)) if msg.contains("submit_prompt")
     ));
+    assert!(matches!(
+        driver.fork_session("s1", Path::new("/tmp"), &[]).await,
+        Err(AgentDriverError::Unsupported(msg)) if msg.contains("fork_session")
+    ));
 }
 
 #[test]
@@ -927,4 +934,49 @@ async fn dropping_acp_stdio_driver_without_shutdown_kills_child_and_closes_strea
         is_pid_dead(pid),
         "child process {pid} leaked after AcpStdioDriver drop"
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stdio_driver_fork_session_roundtrip_and_capability_parse() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir_path = std::env::temp_dir().join(format!("grein-acp-fork-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir_path).expect("create temp test dir");
+    let capture = dir_path.join("capture.jsonl");
+    let script = dir_path.join("acp_fork.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nwhile IFS= read -r line; do\nprintf '%s\\n' \"$line\" >> \"{}\"\n\
+            rest=${{line#*\\\"id\\\":}}; id=${{rest%%,*}}; id=${{id%%\\}}*}}\n\
+            case \"$line\" in\n\
+            *'\"method\":\"initialize\"'*) printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{\"mcpCapabilities\":{{\"http\":false,\"sse\":false}},\"sessionCapabilities\":{{\"fork\":{{}}}}}}}}}}\\n' \"$id\" ;;\n\
+            *'\"method\":\"session/fork\"'*) printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"sessionId\":\"sess-fork-1\",\"models\":{{\"currentModelId\":\"sonnet\"}}}}}}\\n' \"$id\" ;;\n\
+            esac\ndone\n",
+            capture.display()
+        ),
+    )
+    .expect("write script");
+
+    let cfg = AcpSpawnConfig::new("/bin/sh", [script.to_string_lossy().into_owned()]);
+    let driver = StdioAgentDriverFactory::new().spawn(&cfg).await.expect("spawn");
+    assert!(driver.initialize().await.expect("init").session_capabilities.fork);
+
+    let mcp = vec![crate::mcp::AcpMcpServer::Http {
+        name: "remote".into(),
+        url: "https://example.com".into(),
+        headers: vec![],
+    }];
+    let forked = driver.fork_session("sess-parent", &dir_path, &mcp).await.expect("fork_session");
+    assert_eq!(forked.session_id, "sess-fork-1");
+    assert_eq!(forked.current_model_id.as_deref(), Some("sonnet"));
+
+    let logged = std::fs::read_to_string(&capture).expect("read capture");
+    assert!(logged.contains("\"method\":\"session/fork\"") && logged.contains("\"sessionId\":\"sess-parent\""));
+    assert!(!logged.contains("remote"), "unsupported MCP must be filtered");
+
+    driver.shutdown().await.expect("shutdown");
+    let _ = std::fs::remove_dir_all(&dir_path);
 }

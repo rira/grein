@@ -140,7 +140,10 @@ async fn test_send_turn_for_thread_without_acp_persists_user_and_errors_cleanly(
         TuiEngineEvent::ThreadStatusChanged { thread_id, status }
             if thread_id == &main.thread_id && status == "error"
     )));
-    assert!(seen.iter().any(|e| matches!(e, TuiEngineEvent::Error { .. })));
+    assert!(seen.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::ThreadError { thread_id, .. } if thread_id == &main.thread_id
+    )));
 }
 
 #[tokio::test]

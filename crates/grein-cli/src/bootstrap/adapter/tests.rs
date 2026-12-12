@@ -522,6 +522,7 @@ async fn test_engine_client_port_hydrates_cached_options_commands_and_config_rpc
                 available_commands: vec![AgentSlashCommand {
                     name: "compact".into(),
                     description: "Compact context".into(),
+                    arg_hint: None,
                 }],
                 plan_entries: Vec::new(),
                 context_usage: None,

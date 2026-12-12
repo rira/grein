@@ -1,3 +1,4 @@
+use grein_core::port::dto::SideQuestionContextMode;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -66,6 +67,26 @@ struct SetApprovalModeParams {
     mode: Option<String>,
     #[serde(default)]
     policy: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SideQuestionParams {
+    #[serde(default)]
+    thread_id: Option<String>,
+    #[serde(default)]
+    question_id: Option<String>,
+    prompt: String,
+    #[serde(default)]
+    context_mode: Option<SideQuestionContextMode>,
+    #[serde(default)]
+    acp_session_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CloseSideQuestionParams {
+    #[serde(default)]
+    thread_id: Option<String>,
+    acp_session_id: String,
 }
 
 fn parse_permission_decision(params: &Value) -> Result<PermissionDecisionPayload, EngineError> {
@@ -180,6 +201,28 @@ pub(super) async fn route(
             let args: ThreadIdParams = parse_params(params)?;
             engine.cancel_turn(&args.thread_id).await?;
             json!({"cancelled": true})
+        }
+        "session.side_question" => {
+            let args: SideQuestionParams = parse_params(params)?;
+            let mode = args.context_mode.unwrap_or(SideQuestionContextMode::Btw);
+            to_json(
+                &engine
+                    .submit_side_question(
+                        args.thread_id.as_deref(),
+                        args.question_id.as_deref(),
+                        &args.prompt,
+                        mode,
+                        args.acp_session_id.as_deref(),
+                    )
+                    .await?,
+            )?
+        }
+        "session.close_side_question" => {
+            let args: CloseSideQuestionParams = parse_params(params)?;
+            engine
+                .close_side_question(args.thread_id.as_deref(), &args.acp_session_id)
+                .await?;
+            json!({"closed": true})
         }
         _ => return Ok(None),
     };

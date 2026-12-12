@@ -590,6 +590,10 @@ impl App {
                 .modals
                 .session_picker()
                 .is_some_and(|p| p.loading)
+            || self
+                .modals
+                .side_question()
+                .is_some_and(|sq| sq.streaming)
             || self.thread_store.thread_blocks.get(&self.thread_store.active_thread_id).is_some_and(|b| {
                 b.blocks.iter().rev().any(|blk| {
                     matches!(

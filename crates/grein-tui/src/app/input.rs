@@ -27,6 +27,7 @@ impl App {
             let in_quick_switcher = self.top_modal() == Some(ActiveModal::QuickSwitcher);
             let in_help_filter = self.top_modal() == Some(ActiveModal::Help)
                 && self.modals.help().is_some_and(|h| h.filter_active);
+            let in_side_question = self.top_modal() == Some(ActiveModal::SideQuestion);
             let in_search = !self.has_active_modal() && self.interaction.transcript_search.editing;
             let in_rename = !self.has_active_modal()
                 && self.interaction.focused_pane == FocusedPane::Tree
@@ -49,6 +50,7 @@ impl App {
                 || in_session_picker
                 || in_quick_switcher
                 || in_help_filter
+                || in_side_question
                 || in_search
                 || in_rename
                 || in_wt_filter

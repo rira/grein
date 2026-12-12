@@ -469,10 +469,12 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
             AgentSlashCommand {
                 name: "/compact".to_string(),
                 description: "Compact context".to_string(),
+                arg_hint: None,
             },
             AgentSlashCommand {
                 name: "review".to_string(),
                 description: "Review diff".to_string(),
+                arg_hint: None,
             },
         ],
     );

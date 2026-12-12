@@ -620,6 +620,43 @@ pub(super) fn dispatch_action(
         AppAction::HydrateSession => {
             super::reconnect::dispatch_hydrate_session(engine, local_ev_tx);
         }
+        AppAction::SubmitSideQuestion {
+            thread_id,
+            question_id,
+            prompt,
+            context_mode,
+            acp_session_id,
+        } => {
+            tokio::spawn(async move {
+                if let Err(err) = engine
+                    .submit_side_question(
+                        thread_id.as_deref(),
+                        Some(&question_id),
+                        &prompt,
+                        context_mode,
+                        acp_session_id.as_deref(),
+                    )
+                    .await
+                {
+                    let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
+                        TuiEngineEvent::SideQuestionError {
+                            question_id,
+                            message: err.to_string(),
+                        },
+                    ));
+                }
+            });
+        }
+        AppAction::CloseSideQuestion {
+            thread_id,
+            acp_session_id,
+        } => {
+            tokio::spawn(async move {
+                let _ = engine
+                    .close_side_question(thread_id.as_deref(), &acp_session_id)
+                    .await;
+            });
+        }
         AppAction::CreateTerminal { .. }
         | AppAction::PtyWrite { .. }
         | AppAction::PtyResize { .. }

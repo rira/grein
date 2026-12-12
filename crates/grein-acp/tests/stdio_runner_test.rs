@@ -412,10 +412,12 @@ sleep 1
                     AcpSlashCommand {
                         name: "compact".into(),
                         description: "Compact context".into(),
+                        arg_hint: None,
                     },
                     AcpSlashCommand {
                         name: "help".into(),
                         description: String::new(),
+                        arg_hint: None,
                     },
                 ],
             },
@@ -1388,6 +1390,7 @@ done
             commands: vec![AcpSlashCommand {
                 name: "plan".into(),
                 description: "Switch to plan".into(),
+                arg_hint: None,
             }],
         }
     );

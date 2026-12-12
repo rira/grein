@@ -167,3 +167,50 @@ fn utc_rfc3339_epoch_and_known_timestamp_format_cleanly() {
         "2023-11-14T22:13:20Z"
     );
 }
+
+#[tokio::test]
+async fn side_question_rpcs_validate_params_and_close_idempotently() {
+    let engine = InProcessEngine::in_memory().expect("in-memory engine");
+
+    let invalid_cases = [
+        ("session.side_question", json!({"prompt": "   "})),
+        ("session.side_question", json!({"prompt": 123})),
+        (
+            "session.side_question",
+            json!({"prompt": "hi", "context_mode": "invalid"}),
+        ),
+        (
+            "session.side_question",
+            json!({"prompt": "hi", "thread_id": 123}),
+        ),
+        (
+            "session.close_side_question",
+            json!({"acp_session_id": "   "}),
+        ),
+        (
+            "session.close_side_question",
+            json!({"acp_session_id": 42}),
+        ),
+    ];
+
+    for (method, params) in invalid_cases {
+        let req =
+            json!({"jsonrpc": "2.0", "id": 99, "method": method, "params": params}).to_string();
+        let resp: Value =
+            serde_json::from_str(&dispatch_json_rpc(&engine, &req).await).expect("json");
+        assert_eq!(
+            resp["error"]["code"], -32602,
+            "{method} with {params} must return -32602, got: {resp}"
+        );
+    }
+
+    let close_resp: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            &engine,
+            r#"{"jsonrpc":"2.0","id":101,"method":"session.close_side_question","params":{"acp_session_id":"missing-sid"}}"#,
+        )
+        .await,
+    )
+    .expect("json");
+    assert_eq!(close_resp["result"]["closed"], true);
+}

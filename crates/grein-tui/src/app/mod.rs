@@ -14,6 +14,7 @@ mod input;
 mod input_tree;
 mod interaction;
 mod modal_host;
+mod modal_mouse;
 mod mouse;
 mod mouse_selection;
 mod navigation;
@@ -27,6 +28,7 @@ pub mod render_cache;
 mod session_picker;
 mod settings_modal;
 mod settings_rows;
+mod side_question;
 mod slash_popup;
 mod split_mouse;
 mod split_ops;
@@ -81,6 +83,7 @@ pub use render_cache::{
     TranscriptCacheKey, TranscriptRenderCache, DEFAULT_TOAST_TTL,
 };
 pub use session_picker::SessionPickerModal;
+pub use side_question::{SideQuestionExchange, SideQuestionModal};
 pub use slash_popup::SlashPopupCandidate;
 pub use crate::split::{
     PinSlotOption, PinSlotPickerModal, SlotAssignment, SlotId, SlotTarget, SplitLayout,
@@ -161,6 +164,7 @@ impl App {
         self.interaction.pending_g_prefix = false;
         self.interaction.rename_prompt = None;
         self.worktree_panel.worktree_filter_active = false;
+        self.close_side_question_modal();
         self.close_settings_modal_reverting();
         self.modals.prepare_for_overlay();
     }

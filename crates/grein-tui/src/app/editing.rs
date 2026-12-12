@@ -146,6 +146,13 @@ impl App {
                         false
                     }
                 }
+                ActiveModal::SideQuestion => {
+                    if let Some(sq) = self.modals.side_question_mut() {
+                        sq.input.insert_single_line(text)
+                    } else {
+                        false
+                    }
+                }
                 ActiveModal::Permission
                 | ActiveModal::ProfileEnterConfirm
                 | ActiveModal::WorktreeDelete

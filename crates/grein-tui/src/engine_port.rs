@@ -7,9 +7,9 @@ pub use grein_core::port::dto::{
     AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, HydratedSession,
     HydratedThread, HydratedTurn, ImageAttachment, PermissionDecisionPayload,
     PermissionDecisionScope, PermissionOption, PlanEntry, PlanEntryStatus, ProfileSummary,
-    PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SubagentSnapshot,
-    SubagentStatus, ThreadMeta, ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot,
-    WorktreeEntry,
+    PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SideQuestionContextMode,
+    SideQuestionDispatchResult, SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadStatus,
+    TuiEngineEvent, UserPreferencesSnapshot, WorktreeEntry,
 };
 
 /// Service provider interface for loading and persisting user preferences.
@@ -376,6 +376,28 @@ pub trait TuiEnginePort: Send + Sync {
             io::ErrorKind::Unsupported,
             "send_turn_with_attachments not supported",
         ))
+    }
+
+    async fn submit_side_question(
+        &self,
+        _thread_id: Option<&str>,
+        _question_id: Option<&str>,
+        _prompt: &str,
+        _mode: SideQuestionContextMode,
+        _acp_session_id: Option<&str>,
+    ) -> io::Result<SideQuestionDispatchResult> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "submit_side_question not supported",
+        ))
+    }
+
+    async fn close_side_question(
+        &self,
+        _thread_id: Option<&str>,
+        _acp_session_id: &str,
+    ) -> io::Result<()> {
+        Ok(())
     }
 }
 

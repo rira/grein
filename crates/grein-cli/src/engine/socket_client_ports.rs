@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    ProfileSummary, PtyScreenSnapshot, ThreadMeta, WorktreeEntry,
+    ProfileSummary, PtyScreenSnapshot, SideQuestionContextMode, SideQuestionDispatchResult,
+    ThreadMeta, WorktreeEntry,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -442,6 +443,45 @@ impl AgentTurnPort for UnixSocketEngineClient {
             .and_then(Value::as_str)
             .map(str::to_string)
             .ok_or_else(|| EngineError::Protocol("response missing provider".into()))
+    }
+
+    async fn submit_side_question(
+        &self,
+        thread_id: Option<&str>,
+        question_id: Option<&str>,
+        prompt: &str,
+        mode: SideQuestionContextMode,
+        acp_session_id: Option<&str>,
+    ) -> Result<SideQuestionDispatchResult, EngineError> {
+        let mut params = serde_json::Map::new();
+        params.insert("prompt".to_string(), json!(prompt));
+        params.insert("context_mode".to_string(), to_json(&mode)?);
+        if let Some(tid) = thread_id {
+            params.insert("thread_id".to_string(), json!(tid));
+        }
+        if let Some(qid) = question_id {
+            params.insert("question_id".to_string(), json!(qid));
+        }
+        if let Some(sid) = acp_session_id {
+            params.insert("acp_session_id".to_string(), json!(sid));
+        }
+        self.call_dedicated_typed("session.side_question", Value::Object(params))
+            .await
+    }
+
+    async fn close_side_question(
+        &self,
+        thread_id: Option<&str>,
+        acp_session_id: &str,
+    ) -> Result<(), EngineError> {
+        let mut params = serde_json::Map::new();
+        params.insert("acp_session_id".to_string(), json!(acp_session_id));
+        if let Some(tid) = thread_id {
+            params.insert("thread_id".to_string(), json!(tid));
+        }
+        self.call_dedicated("session.close_side_question", Value::Object(params))
+            .await
+            .map(|_| ())
     }
 }
 

@@ -4,7 +4,9 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::clipboard::{ChainedClipboardDriver, ClipboardPort};
-use crate::engine_port::{PermissionDecisionPayload, PreferencesPort, UserPreferencesSnapshot};
+use crate::engine_port::{
+    PermissionDecisionPayload, PreferencesPort, SideQuestionContextMode, UserPreferencesSnapshot,
+};
 use crate::pager::{DefaultPagerRunner, PagerRunner};
 use crate::terminal::{TerminalAdapter, TerminalEnv};
 
@@ -383,5 +385,16 @@ pub enum AppAction {
     PasteClipboard {
         prefer_image: bool,
         primary: bool,
+    },
+    SubmitSideQuestion {
+        thread_id: Option<String>,
+        question_id: String,
+        prompt: String,
+        context_mode: SideQuestionContextMode,
+        acp_session_id: Option<String>,
+    },
+    CloseSideQuestion {
+        thread_id: Option<String>,
+        acp_session_id: String,
     },
 }
