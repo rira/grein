@@ -1,10 +1,12 @@
 use grein_tui::app::App;
 use grein_tui::engine_port::TuiEngineEvent;
 use grein_tui::markdown::{
-    parse_inline_spans, render_markdown_lines, render_markdown_lines_with_width, wrap_styled_lines,
+    parse_inline_spans, render_markdown_lines, render_markdown_lines_with_width,
+    render_markdown_lines_with_width_and_theme, wrap_styled_lines,
 };
 use grein_tui::render::{render_app, render_markdown_lines as render_mod_markdown_lines};
 use grein_tui::runner::apply_engine_event;
+use grein_tui::theme::{ThemePalette, ThemePreset};
 use ratatui::backend::TestBackend;
 use ratatui::style::{Color, Modifier};
 use ratatui::text::Line;
@@ -966,4 +968,178 @@ fn test_ratatui_test_backend_shell_ansi_colors_and_runner_dedup() {
     assert_eq!(plain_fg, app.ui_prefs.theme_palette.text);
     let (stderr_fg, _) = find_cell("[stderr]");
     assert_eq!(stderr_fg, app.ui_prefs.theme_palette.error);
+}
+
+#[test]
+fn test_markdown_fences_unlock_extended_two_face_languages_without_plain_dim_fallback() {
+    let tokyo = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    let cases = [
+        (
+            "java",
+            "```java\n// note\npublic class App {\n  String s = \"hi\";\n}\n```",
+            "public",
+        ),
+        (
+            "html",
+            "```html\n<!-- note -->\n<div class=\"box\">hi</div>\n```",
+            "div",
+        ),
+        (
+            "css",
+            "```css\n/* note */\nbody { color: #fff; }\n```",
+            "color",
+        ),
+        (
+            "ruby",
+            "```ruby\n# note\ndef greet(name)\n  puts \"hi\"\nend\n```",
+            "def",
+        ),
+        (
+            "dockerfile",
+            "```dockerfile\n# note\nFROM alpine:3.19\nRUN echo \"ok\"\n```",
+            "FROM",
+        ),
+        (
+            "hcl",
+            "```hcl\n# note\nresource \"aws_s3_bucket\" \"b\" {\n  acl = \"private\"\n}\n```",
+            "resource",
+        ),
+    ];
+
+    for (lang, md, token) in cases {
+        let lines = render_markdown_lines_with_width_and_theme(md, 80, &tokyo);
+        let texts = lines_text(&lines);
+        assert_eq!(texts[0], format!("╭─ {lang} ─"), "header for {lang}");
+        assert_eq!(texts.last().map(String::as_str), Some("╰───"), "footer for {lang}");
+        let body = &lines[1..lines.len() - 1];
+        assert!(
+            !body.iter().any(|l| line_text(l).starts_with("│ ")),
+            "{lang} should syntax-highlight instead of plain dim gutter: {texts:?}"
+        );
+        let has_colored_syntax = body.iter().any(|l| {
+            l.spans.iter().any(|s| {
+                s.content.contains(token)
+                    || s.style.fg == Some(tokyo.accent_secondary)
+                    || s.style.fg == Some(tokyo.success)
+                    || s.style.fg == Some(tokyo.code_comment)
+                    || s.style.fg == Some(tokyo.accent)
+            })
+        });
+        assert!(has_colored_syntax, "{lang} lacked syntax-highlighted spans: {body:?}");
+    }
+}
+
+#[test]
+fn test_markdown_fences_follow_active_theme_palette_colors() {
+    let md = "```java\n// comment\npublic class App {\n  String s = \"ok\";\n  int val = 1;\n}\n```";
+    for preset in [
+        ThemePreset::TokyoNight,
+        ThemePreset::CatppuccinLatte,
+        ThemePreset::GruvboxDark,
+        ThemePreset::Ansi,
+    ] {
+        let theme = ThemePalette::from_preset(preset);
+        let lines = render_markdown_lines_with_width_and_theme(md, 80, &theme);
+        assert!(
+            lines[1]
+                .spans
+                .iter()
+                .any(|s| s.content.contains("// comment") && s.style.fg == Some(theme.code_comment)),
+            "{preset:?} comment fg mismatch: {:?}",
+            lines[1]
+        );
+        assert!(
+            lines[2]
+                .spans
+                .iter()
+                .any(|s| s.content.contains("public") && s.style.fg == Some(theme.accent_secondary)),
+            "{preset:?} keyword fg mismatch: {:?}",
+            lines[2]
+        );
+        assert!(
+            lines[3]
+                .spans
+                .iter()
+                .any(|s| s.content.contains("\"ok\"") && s.style.fg == Some(theme.success)),
+            "{preset:?} string fg mismatch: {:?}",
+            lines[3]
+        );
+        if theme.text != Color::Reset && theme.panel_bg != Color::Reset {
+            assert!(
+                lines[4]
+                    .spans
+                    .iter()
+                    .any(|s| s.content.contains("val") && s.style.fg == Some(theme.text)),
+                "{preset:?} unstyled token fg should remap to theme.text: {:?}",
+                lines[4]
+            );
+        }
+    }
+}
+
+#[test]
+fn test_markdown_fences_normalize_info_strings_list_nesting_and_unclosed_streaming() {
+    let tokyo = ThemePalette::from_preset(ThemePreset::TokyoNight);
+
+    for (md, expected_lang, token) in [
+        ("```rust,no_run\nlet x = 1;\n```", "rust", "let"),
+        ("```ts:src/app.ts\nconst n = 1;\n```", "ts", "const"),
+        ("```python{hl=1}\ndef f():\n    return 1\n```", "python", "def"),
+        ("```java;meta\npublic class A {}\n```", "java", "public"),
+    ] {
+        let lines = render_markdown_lines_with_width_and_theme(md, 80, &tokyo);
+        let texts = lines_text(&lines);
+        assert_eq!(texts[0], format!("╭─ {expected_lang} ─"), "{texts:?}");
+        assert!(!texts[1].starts_with("│ "), "{texts:?}");
+        assert!(
+            lines[1]
+                .spans
+                .iter()
+                .any(|s| s.content.contains(token) && s.style.fg == Some(tokyo.accent_secondary)),
+            "expected highlighted {token} in {expected_lang}: {:?}",
+            lines[1]
+        );
+    }
+
+    let list_nested = "\
+- outer item
+  ```java
+  public class Nested {
+      String msg = \"ok\";
+  }
+  ```";
+    let nested_lines = render_markdown_lines_with_width_and_theme(list_nested, 80, &tokyo);
+    let nested_texts = lines_text(&nested_lines);
+    assert_eq!(
+        nested_texts,
+        vec![
+            "• outer item",
+            "╭─ java ─",
+            "public class Nested {",
+            "    String msg = \"ok\";",
+            "}",
+            "╰───",
+        ]
+    );
+    assert!(nested_lines[2]
+        .spans
+        .iter()
+        .any(|s| s.content.contains("public") && s.style.fg == Some(tokyo.accent_secondary)));
+    assert!(nested_lines[3]
+        .spans
+        .iter()
+        .any(|s| s.content.contains("\"ok\"") && s.style.fg == Some(tokyo.success)));
+
+    let unclosed = "```java\npublic class Stream {\n  String s = \"open\";";
+    let stream_lines = render_markdown_lines_with_width_and_theme(unclosed, 80, &tokyo);
+    let stream_texts = lines_text(&stream_lines);
+    assert_eq!(
+        stream_texts,
+        vec!["╭─ java ─", "public class Stream {", "  String s = \"open\";"]
+    );
+    assert!(!stream_texts.iter().any(|l| l == "╰───"));
+    assert!(stream_lines[1]
+        .spans
+        .iter()
+        .any(|s| s.content.contains("public") && s.style.fg == Some(tokyo.accent_secondary)));
 }

@@ -5,7 +5,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::syntax::{CodeSyntaxHighlighter, Lang, SyntaxPalette};
+use crate::syntax::{CodeSyntaxHighlighter, SyntaxPalette};
 use crate::theme::ThemePalette;
 
 use super::ansi::AnsiLineRenderer;
@@ -14,8 +14,9 @@ use super::table::{render_table, try_parse_table};
 use super::table_meta::{shift_inline_code_ranges, InlineCodeRange};
 use super::wrap::{str_display_width, WrappableLine};
 use super::{
-    is_closing_fence_for, open_fence_header, parse_opening_fence, parse_shell_header_line,
-    render_plain_fence_line, strip_blockquote_prefix, strip_heading_prefix, MarkdownDocumentParser,
+    is_closing_fence_for, normalize_fence_tag, open_fence_header, parse_opening_fence,
+    parse_shell_header_line, render_plain_fence_line, strip_blockquote_prefix,
+    strip_heading_prefix, MarkdownDocumentParser,
 };
 
 pub(super) struct PulldownMarkdownParser;
@@ -210,7 +211,7 @@ fn process_block_event(
                 CodeBlockKind::Fenced(info) => {
                     ctx.emit_gap_if_blank(range.start);
                     ctx.flush_accent();
-                    render_fenced_block(info.as_ref(), &ctx.src[range.clone()], ctx);
+                    render_fenced_block(info.as_ref(), range.clone(), ctx);
                     ctx.mark_end(range.end);
                 }
                 CodeBlockKind::Indented => {
@@ -372,7 +373,80 @@ fn find_matching_end(events: &[(Event<'_>, Range<usize>)], start_idx: usize) -> 
     events.len().saturating_sub(1)
 }
 
-fn render_fenced_block(info: &str, block_slice: &str, ctx: &mut RenderCtx<'_>) {
+fn leading_indent_cols(line: &str) -> usize {
+    let mut cols = 0usize;
+    for ch in line.chars() {
+        match ch {
+            ' ' => cols += 1,
+            '\t' => cols += 4 - (cols % 4),
+            _ => break,
+        }
+    }
+    cols
+}
+
+fn strip_leading_indent(line: &str, max_cols: usize) -> &str {
+    if max_cols == 0 {
+        return line;
+    }
+    let mut cols = 0usize;
+    let mut idx = 0usize;
+    for (i, ch) in line.char_indices() {
+        let w = match ch {
+            ' ' => 1,
+            '\t' => 4 - (cols % 4),
+            _ => break,
+        };
+        if cols + w > max_cols {
+            break;
+        }
+        cols += w;
+        idx = i + ch.len_utf8();
+        if cols == max_cols {
+            break;
+        }
+    }
+    &line[idx..]
+}
+
+fn fenced_block_indent(
+    src: &str,
+    block_start: usize,
+    first_line: &str,
+    closing_line: Option<&str>,
+    body_lines: &[&str],
+) -> usize {
+    let first_indent = leading_indent_cols(first_line);
+    if first_indent > 0 {
+        return first_indent;
+    }
+    let line_start = src[..block_start].rfind('\n').map_or(0, |p| p + 1);
+    let prefix = &src[line_start..block_start];
+    if prefix.is_empty() {
+        return 0;
+    }
+    if let Some(close) = closing_line {
+        let close_indent = leading_indent_cols(close);
+        if close_indent > 0 {
+            return close_indent;
+        }
+    }
+    let common_body_indent = body_lines
+        .iter()
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .filter(|l| !l.trim().is_empty())
+        .map(leading_indent_cols)
+        .min()
+        .unwrap_or(0);
+    if prefix.trim().is_empty() {
+        leading_indent_cols(prefix)
+    } else {
+        str_display_width(prefix).min(common_body_indent)
+    }
+}
+
+fn render_fenced_block(info: &str, range: Range<usize>, ctx: &mut RenderCtx<'_>) {
+    let block_slice = &ctx.src[range.clone()];
     let mut lines: Vec<&str> = block_slice.split('\n').collect();
     if lines.last().is_some_and(|l| l.is_empty()) && block_slice.ends_with('\n') {
         lines.pop();
@@ -380,14 +454,12 @@ fn render_fenced_block(info: &str, block_slice: &str, ctx: &mut RenderCtx<'_>) {
     let Some(first_line) = lines.first().copied() else {
         return;
     };
-    let (fence_char, fence_len, parsed_tag) = parse_opening_fence(first_line).unwrap_or_else(|| {
-        let lang = info.split_whitespace().next().unwrap_or("").to_string();
-        ('`', 3, lang)
-    });
+    let (fence_char, fence_len, parsed_tag) = parse_opening_fence(first_line)
+        .unwrap_or_else(|| ('`', 3, normalize_fence_tag(info).to_string()));
     let lang = if !parsed_tag.is_empty() {
         parsed_tag
     } else {
-        info.split_whitespace().next().unwrap_or("").to_string()
+        normalize_fence_tag(info).to_string()
     };
 
     let mut body_end = lines.len();
@@ -397,6 +469,13 @@ fn render_fenced_block(info: &str, block_slice: &str, ctx: &mut RenderCtx<'_>) {
         is_closed = true;
     }
     let body_lines = &lines[1..body_end];
+    let indent_cols = fenced_block_indent(
+        ctx.src,
+        range.start,
+        first_line,
+        is_closed.then(|| lines[body_end]),
+        body_lines,
+    );
 
     let is_ansi = lang.eq_ignore_ascii_case("ansi");
     if !is_ansi {
@@ -406,7 +485,7 @@ fn render_fenced_block(info: &str, block_slice: &str, ctx: &mut RenderCtx<'_>) {
     if is_ansi {
         let mut ansi_style = Style::default();
         for &line in body_lines {
-            let line = line.strip_suffix('\r').unwrap_or(line);
+            let line = strip_leading_indent(line.strip_suffix('\r').unwrap_or(line), indent_cols);
             push_plain(
                 &mut ctx.out,
                 ctx.ansi_renderer.render_ansi_line_with_stderr_color(
@@ -416,15 +495,15 @@ fn render_fenced_block(info: &str, block_slice: &str, ctx: &mut RenderCtx<'_>) {
                 ),
             );
         }
-    } else if Lang::from_fence_tag(&lang) == Lang::Plain {
+    } else if !ctx.highlighter.supports_language(&lang) {
         for &line in body_lines {
-            let line = line.strip_suffix('\r').unwrap_or(line);
+            let line = strip_leading_indent(line.strip_suffix('\r').unwrap_or(line), indent_cols);
             push_plain(&mut ctx.out, render_plain_fence_line(line, ctx.theme));
         }
     } else if !body_lines.is_empty() {
         let body_joined = body_lines
             .iter()
-            .map(|l| l.strip_suffix('\r').unwrap_or(l))
+            .map(|l| strip_leading_indent(l.strip_suffix('\r').unwrap_or(l), indent_cols))
             .collect::<Vec<_>>()
             .join("\n");
         let syntax_palette = SyntaxPalette::from_theme(ctx.theme);
@@ -434,14 +513,16 @@ fn render_fenced_block(info: &str, block_slice: &str, ctx: &mut RenderCtx<'_>) {
         for mut code_line in highlighted {
             if let Some(base_fg) = ctx.base_style.fg {
                 for span in &mut code_line.spans {
-                    if span.style.fg == Some(Color::Reset) {
+                    if span.style.fg.is_none() || span.style.fg == Some(Color::Reset) {
                         span.style.fg = Some(base_fg);
                     }
                 }
             }
             push_plain(&mut ctx.out, code_line);
         }
-        if body_lines.last().is_some_and(|l| l.trim_end_matches('\r').is_empty()) {
+        if body_lines.last().is_some_and(|l| {
+            strip_leading_indent(l.strip_suffix('\r').unwrap_or(l), indent_cols).is_empty()
+        }) {
             push_plain(
                 &mut ctx.out,
                 Line::from(Span::styled(String::new(), ctx.base_style)),

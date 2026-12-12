@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.9] - 2026-12-12
+
+### Added
+- **Theme-Derived 8-Role `SyntaxPalette` & 150+ Language Coverage (`grein-tui`):**
+  - Expanded `SyntaxPalette` (`function`, `operator`, plus existing `keyword`, `type_name`, `string`, `number`, `comment`, `attribute`, and diff roles) derived directly from the active `ThemePalette` (`heading` for functions, `muted` for symbolic operators, and non-colliding WCAG `>= 4.5:1` candidate selection for `attribute`) with zero changes to saved theme configs or Settings.
+  - Pre-compiled TextMate scopes (`OnceLock<SyntaxScopes>`), added fence info-string normalization (handling modifiers/filenames like `rust,no_run`, `ts:src/app.ts`, `python{hl=1}`, `.rs`), expanded `two-face` alias lookup across 150+ grammars (`java`, `kotlin`, `ruby`, `html`, `css`, `dockerfile`, `hcl`/`terraform`, `zig`, `swift`, `csharp`, `php`, `lua`, `svelte`, `vue`, `fish`, etc.), and added a bounded per-block LRU cache (128 entries, <= 32 KiB blocks).
+- **Per-Language Highlighting Across Markdown & Live Composer Fences (`grein-tui`):**
+  - Removed the 12-language `Lang::Plain` gate in Markdown fenced code blocks (`render_fenced_block`) and live Composer Markdown (`style_composer_markdown`) so every supported `two-face` language renders full multi-line syntax highlighting matching the active theme, including list-nested/indented blocks and unclosed streaming fences.
+
 ## [0.13.8] - 2026-12-12
 
 ### Added

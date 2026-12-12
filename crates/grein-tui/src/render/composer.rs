@@ -1,10 +1,10 @@
 use crate::markdown::{
     char_display_width, find_closing_backtick_run, find_closing_single_star,
-    find_closing_star_run, find_closing_tilde_run, next_grapheme_len, parse_opening_fence,
-    str_display_width,
+    find_closing_star_run, find_closing_tilde_run, is_closing_fence_for, next_grapheme_len,
+    parse_opening_fence, str_display_width,
 };
 use crate::search::clamp_char_boundary;
-use crate::syntax::{highlight_code_line_with_palette, Lang, SyntaxPalette};
+use crate::syntax::{default_highlighter, SyntaxPalette};
 use crate::theme::ThemePalette;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -63,10 +63,6 @@ pub(crate) struct ComposerVisualLayout {
     pub cursor_row: u16,
 }
 
-fn is_closing_fence_line(trimmed: &str, fence_char: char, min_len: usize) -> bool {
-    let count = trimmed.bytes().take_while(|&b| b == fence_char as u8).count();
-    count >= min_len && trimmed[count..].trim().is_empty()
-}
 
 fn style_inline_markdown(
     text: &str,
@@ -219,52 +215,98 @@ fn style_inline_markdown(
     }
 }
 
+fn apply_fenced_block_styles(
+    input: &str,
+    body_ranges: &[(usize, usize)],
+    tag: &str,
+    theme: &ThemePalette,
+    syntax_palette: &SyntaxPalette,
+    styles: &mut [Style],
+) {
+    if body_ranges.is_empty() {
+        return;
+    }
+    let highlighter = default_highlighter();
+    if tag.eq_ignore_ascii_case("ansi") || !highlighter.supports_language(tag) {
+        let plain_fence_style = Style::default()
+            .fg(theme.inline_code)
+            .add_modifier(Modifier::DIM);
+        for &(ls, le) in body_ranges {
+            styles[ls..le].fill(plain_fence_style);
+        }
+        return;
+    }
+
+    let mut block_body = String::new();
+    for (idx, &(ls, le)) in body_ranges.iter().enumerate() {
+        if idx > 0 {
+            block_body.push('\n');
+        }
+        let line = &input[ls..le];
+        block_body.push_str(line.strip_suffix('\r').unwrap_or(line));
+    }
+
+    let text_fg = super::layout::theme_text_fg(theme);
+    let highlighted = highlighter.highlight_block_with_palette(tag, &block_body, syntax_palette);
+    for (&(ls, le), hl_line) in body_ranges.iter().zip(highlighted) {
+        let line_len = le - ls;
+        let mut offset = 0usize;
+        for span in hl_line.spans {
+            let span_len = span.content.len();
+            let mut st = span.style;
+            if st.fg.is_none() || st.fg == Some(Color::Reset) {
+                if let Some(fg) = text_fg {
+                    st.fg = Some(fg);
+                }
+            }
+            let end = (offset + span_len).min(line_len);
+            styles[ls + offset..ls + end].fill(st);
+            offset = end;
+        }
+    }
+}
+
+struct ActiveComposerFence {
+    fence_char: char,
+    fence_len: usize,
+    tag: String,
+    body_ranges: Vec<(usize, usize)>,
+}
+
 pub(crate) fn style_composer_markdown(input: &str, theme: &ThemePalette) -> Vec<Style> {
     let base = Style::default().fg(theme.user_text);
     let syntax_palette = SyntaxPalette::from_theme(theme);
     let mut styles = vec![base; input.len()];
-    let mut active_fence: Option<(char, usize, Lang, bool)> = None;
+    let mut active_fence: Option<ActiveComposerFence> = None;
     let mut line_start = 0usize;
 
     for line in input.split('\n') {
         let line_end = line_start + line.len();
         let trimmed = line.trim();
 
-        if let Some((fence_char, fence_len, lang, ref mut in_block_comment)) = active_fence {
-            if is_closing_fence_line(trimmed, fence_char, fence_len) {
+        if let Some(ref mut fence) = active_fence {
+            if is_closing_fence_for(trimmed, fence.fence_char, fence.fence_len) {
                 styles[line_start..line_end].fill(Style::default().fg(theme.muted));
-                active_fence = None;
-            } else if lang == Lang::Plain {
-                styles[line_start..line_end].fill(
-                    Style::default()
-                        .fg(theme.inline_code)
-                        .add_modifier(Modifier::DIM),
+                let closed = active_fence.take().unwrap();
+                apply_fenced_block_styles(
+                    input,
+                    &closed.body_ranges,
+                    &closed.tag,
+                    theme,
+                    &syntax_palette,
+                    &mut styles,
                 );
             } else {
-                let hl = highlight_code_line_with_palette(
-                    lang,
-                    line,
-                    in_block_comment,
-                    &syntax_palette,
-                );
-                let mut offset = 0usize;
-                let text_fg = super::layout::theme_text_fg(theme);
-                for span in hl.spans {
-                    let span_len = span.content.len();
-                    let mut st = span.style;
-                    if st.fg == Some(Color::Reset) {
-                        if let Some(fg) = text_fg {
-                            st.fg = Some(fg);
-                        }
-                    }
-                    let end = (offset + span_len).min(line.len());
-                    styles[line_start + offset..line_start + end].fill(st);
-                    offset = end;
-                }
+                fence.body_ranges.push((line_start, line_end));
             }
         } else if let Some((fence_char, fence_len, tag)) = parse_opening_fence(line) {
             styles[line_start..line_end].fill(Style::default().fg(theme.muted));
-            active_fence = Some((fence_char, fence_len, Lang::from_fence_tag(&tag), false));
+            active_fence = Some(ActiveComposerFence {
+                fence_char,
+                fence_len,
+                tag,
+                body_ranges: Vec::new(),
+            });
         } else {
             style_inline_markdown(
                 line,
@@ -277,6 +319,17 @@ pub(crate) fn style_composer_markdown(input: &str, theme: &ThemePalette) -> Vec<
         }
 
         line_start = line_end + 1;
+    }
+
+    if let Some(open) = active_fence {
+        apply_fenced_block_styles(
+            input,
+            &open.body_ranges,
+            &open.tag,
+            theme,
+            &syntax_palette,
+            &mut styles,
+        );
     }
 
     debug_assert_eq!(styles.len(), input.len());
