@@ -334,7 +334,7 @@ fn split_badges_bottom_scroll_anchor_and_split_subagent_strip() {
     vp.set_max_scroll(30); // grows back -> stays at 30!
     assert_eq!(vp.scroll_offset(), 30);
 
-    // Split subagent strip appears when focused split pane (a1) has active subagents, hides on a2
+    // Split subagent strip renders inside a1's pane even after focusing a2 (strictly scoped to a1)
     apply_engine_event(
         &mut app,
         TuiEngineEvent::SubagentUpdated {
@@ -357,8 +357,12 @@ fn split_badges_bottom_scroll_anchor_and_split_subagent_strip() {
 
     app.focus_split_slot(a2_slot); // a2 has 0 subagents
     draw_frame_mut(&mut term, &mut app).unwrap();
-    let split_without_sa = render_full(&term);
-    assert!(!split_without_sa.contains("SplitWorker"), "{split_without_sa}");
+    let a1_after_focus = app.split.hit_for_slot(a1_slot).unwrap().clone();
+    let a2_after_focus = app.split.hit_for_slot(a2_slot).unwrap().clone();
+    let a1_pane = render_rect(&term, a1_after_focus.outer_rect);
+    let a2_pane = render_rect(&term, a2_after_focus.outer_rect);
+    assert!(a1_pane.contains("SplitWorker"), "{a1_pane}");
+    assert!(!a2_pane.contains("SplitWorker"), "{a2_pane}");
 }
 
 #[test]

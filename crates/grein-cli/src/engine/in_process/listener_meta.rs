@@ -77,6 +77,7 @@ impl ListenerContext {
             .map(|c| AgentSlashCommand {
                 name: c.name,
                 description: c.description,
+                arg_hint: c.arg_hint,
             })
             .collect();
         let mut updated = false;

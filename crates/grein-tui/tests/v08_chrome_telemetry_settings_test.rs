@@ -605,6 +605,7 @@ fn agent_commands_updated_syncs_composer_completion_immediately() {
             commands: vec![AgentSlashCommand {
                 name: "review".to_string(),
                 description: "Review changes".to_string(),
+                arg_hint: None,
             }],
         },
     );

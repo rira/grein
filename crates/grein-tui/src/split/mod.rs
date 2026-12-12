@@ -444,7 +444,15 @@ impl SplitState {
                 return;
             }
         }
-        self.focused_pane = self.stage_slot_id();
+        if self.active_stage.is_some() {
+            self.focused_pane = self.stage_slot_id();
+        } else {
+            self.focused_pane = self
+                .pinned
+                .first()
+                .and_then(|id| self.pinned_slot_for_thread(id))
+                .unwrap_or_else(|| self.stage_slot_id());
+        }
     }
 
     pub fn unpin_all(&mut self, fallback_active_thread: Option<&str>) -> usize {
@@ -497,6 +505,24 @@ impl SplitState {
             self.active_stage = Some(tid);
             self.set_focused_pane(self.stage_slot_id());
         }
+    }
+
+    pub fn align_focus_with_active(&mut self, active_thread_id: Option<&str>) {
+        if let Some(tid) = active_thread_id.filter(|s| !s.is_empty()) {
+            if self.focused_thread_id() == Some(tid) {
+                return;
+            }
+            if let Some(slot) = self.slot_for_thread(tid) {
+                self.set_focused_pane(slot);
+                return;
+            }
+        }
+        if self.focused_pane.index() >= self.pane_count() {
+            self.focused_pane = self.stage_slot_id();
+        }
+        self.last_focused_pane = self
+            .last_focused_pane
+            .filter(|s| s.index() < self.pane_count() && *s != self.focused_pane);
     }
 
     pub fn focus_next_pane(&mut self) -> Option<ThreadId> {

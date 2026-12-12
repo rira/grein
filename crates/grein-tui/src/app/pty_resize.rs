@@ -6,17 +6,7 @@ pub(crate) fn visible_split_terminal_sizes(app: &App, area: Rect) -> Vec<(String
     if !app.split.is_split() || area.width == 0 || area.height == 0 {
         return Vec::new();
     }
-    let focused_sub_count = app
-        .split
-        .focused_thread_id()
-        .or_else(|| {
-            (!app.thread_store.active_thread_id.is_empty())
-                .then_some(app.thread_store.active_thread_id.as_str())
-        })
-        .and_then(|tid| app.thread_store.thread_subagents.get(tid))
-        .map_or(0, Vec::len);
-    let strip_h = crate::layout::subagent_strip_height(focused_sub_count);
-    let layout = crate::render::compute_app_layout(app, area, strip_h, true);
+    let layout = crate::render::compute_app_layout(app, area, 0, true);
     let slots = app.split.compute_split_rects(layout.transcript_area);
     let tree_focused = app.interaction.focused_pane == FocusedPane::Tree;
     let showing_worktrees_diff =

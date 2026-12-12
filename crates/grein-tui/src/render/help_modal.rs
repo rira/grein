@@ -386,8 +386,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:agent /:model /:mode".to_string(),
-            description: "/:effort · Switch/spawn agent, model, mode, effort".to_string(),
-            keywords: "agent provider model mode thinking effort reasoning config",
+            description: "/:effort · /btw [q] /ask [q] (side Q)".to_string(),
+            keywords: "agent provider model mode thinking effort reasoning config btw ask /:btw /:ask",
         },
         HelpEntry {
             section: CMD_SEC,

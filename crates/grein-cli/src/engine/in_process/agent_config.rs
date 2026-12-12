@@ -62,23 +62,44 @@ impl AgentTurnService {
             .current_driver_if_running(&driver_scope_key, &self.runtime.state)
             .await
         {
-            let state = self.runtime.lock()?;
-            if let Some(s) = state.active_acp_sessions.get(thread_id) {
-                if s.provider_id == provider.id
-                    && s.driver_scope_key == driver_scope_key
-                    && s.driver_gen == current_gen
-                    && !s.cmd_tx.is_closed()
-                {
-                    return Ok(AgentOptionsSnapshot {
-                        thread_id: thread_id.to_string(),
-                        config_options: s.config_options.clone(),
-                        available_commands: s.available_commands.clone(),
-                    });
-                }
+            let has_live_session = {
+                let state = self.runtime.lock()?;
+                state.active_acp_sessions.get(thread_id).is_some_and(|s| {
+                    s.provider_id == provider.id
+                        && s.driver_scope_key == driver_scope_key
+                        && s.driver_gen == current_gen
+                        && !s.cmd_tx.is_closed()
+                })
+            };
+            if has_live_session {
+                let deadline =
+                    tokio::time::Instant::now() + std::time::Duration::from_millis(200);
+                self.wait_for_available_commands(thread_id, deadline).await?;
+                return self.runtime.agent_options_snapshot(thread_id);
             }
         }
 
         let Some(_turn_guard) = self.runtime.thread_locks.try_acquire(thread_id)? else {
+            // If a concurrent turn just initialized the session, retry briefly for
+            // active_acp_sessions and available_commands without blocking on the turn.
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(250);
+            loop {
+                let has_session = {
+                    let state = self.runtime.lock()?;
+                    state
+                        .active_acp_sessions
+                        .get(thread_id)
+                        .is_some_and(|s| !s.cmd_tx.is_closed())
+                };
+                if has_session {
+                    self.wait_for_available_commands(thread_id, deadline).await?;
+                    break;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
             return self.runtime.agent_options_snapshot(thread_id);
         };
         let fresh_thread = self
@@ -115,6 +136,16 @@ impl AgentTurnService {
             .await?;
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
+        self.wait_for_available_commands(thread_id, deadline).await?;
+
+        self.runtime.agent_options_snapshot(thread_id)
+    }
+
+    async fn wait_for_available_commands(
+        &self,
+        thread_id: &str,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), EngineError> {
         loop {
             let (done, notify_opt) = {
                 let state = self.runtime.lock()?;
@@ -148,8 +179,7 @@ impl AgentTurnService {
                 break;
             }
         }
-
-        self.runtime.agent_options_snapshot(thread_id)
+        Ok(())
     }
 
     pub(super) async fn set_agent_config(

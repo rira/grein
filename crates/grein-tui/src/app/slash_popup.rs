@@ -54,6 +54,7 @@ fn fingerprint_thread_commands(app: &App) -> u64 {
         for cmd in cmds {
             cmd.name.hash(&mut hasher);
             cmd.description.hash(&mut hasher);
+            cmd.arg_hint.hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -116,7 +117,7 @@ impl App {
             let after_slash = &trimmed[1..];
             let query_low = after_slash.to_ascii_lowercase();
             let mut pool: Vec<SlashPopupCandidate> = Vec::new();
-            for name in ["clear", "resume", "conversation", "conversations"] {
+            for name in ["clear", "resume", "conversation", "conversations", "btw", "ask"] {
                 let (arg_hint, desc) = find_spec(name)
                     .map(|s| (s.arg_hint, s.description))
                     .unwrap_or(("", ""));
@@ -275,6 +276,30 @@ impl App {
         } else {
             self.composer.slash_popup_idx.min(len - 1)
         }
+    }
+
+    pub fn slash_popup_candidate_arg_hint<'a>(&'a self, cand: &'a SlashPopupCandidate) -> &'a str {
+        if !cand.arg_hint.is_empty() {
+            return cand.arg_hint;
+        }
+        let cmd_key = cand.command.trim_start_matches('/');
+        if cmd_key.starts_with(':') {
+            return "";
+        }
+        self.thread_store
+            .thread_commands
+            .get(&self.thread_store.active_thread_id)
+            .and_then(|cmds| {
+                cmds.iter().find(|c| {
+                    c.name
+                        .trim()
+                        .trim_start_matches('/')
+                        .eq_ignore_ascii_case(cmd_key)
+                })
+            })
+            .and_then(|c| c.arg_hint.as_deref())
+            .map(str::trim)
+            .unwrap_or("")
     }
 
     fn sync_composer_completion_to_slash_selection(&mut self, chosen_command: &str) {
@@ -437,25 +462,36 @@ impl App {
                         self.submit_composer_prompt(cmd);
                         return true;
                     }
+                    let trimmed = self.composer.input_buffer.trim();
                     let selected = &candidates[idx];
-                    if !self.composer.input_buffer.trim_start().starts_with("/:")
-                        && selected.command.starts_with("/:")
-                        && self
-                            .composer
-                            .input_buffer
-                            .trim()
-                            .eq_ignore_ascii_case(&selected.command.replacen("/:", "/", 1))
+                    if !trimmed.starts_with("/:") && selected.command.starts_with("/:") {
+                        return false;
+                    }
+                    if trimmed.eq_ignore_ascii_case(&selected.command) {
+                        return false;
+                    }
+                    if !trimmed.starts_with("/:")
+                        && candidates
+                            .iter()
+                            .any(|c| c.command.eq_ignore_ascii_case(trimmed))
                     {
                         return false;
                     }
-                    if self
-                        .composer.input_buffer
-                        .trim()
-                        .eq_ignore_ascii_case(&selected.command)
-                    {
-                        return false;
+                    if self.composer.slash_popup_idx == 0 {
+                        let is_prefix = selected
+                            .command
+                            .to_ascii_lowercase()
+                            .starts_with(&trimmed.to_ascii_lowercase());
+                        let allow_unnavigated_accept = if trimmed.starts_with("/:") {
+                            is_prefix || candidates.len() == 1
+                        } else {
+                            is_prefix && candidates.len() == 1
+                        };
+                        if !allow_unnavigated_accept {
+                            return false;
+                        }
                     }
-                    if selected.arg_hint.starts_with('<') {
+                    if self.slash_popup_candidate_arg_hint(selected).starts_with('<') {
                         let cmd = selected.command.clone();
                         self.apply_slash_popup_completion(&cmd, true);
                         return true;

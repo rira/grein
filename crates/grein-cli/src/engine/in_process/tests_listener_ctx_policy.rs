@@ -514,3 +514,79 @@ async fn focus_workspace_emits_thread_deleted_when_root_group_rolls_back() {
         "ThreadDeleted must be emitted for rolled-back root group {gid}; got {deleted_ids:?}"
     );
 }
+
+#[tokio::test]
+async fn test_listener_prompt_completed_reemits_cached_agent_options_and_commands() {
+    use grein_core::port::dto::{AgentConfigChoice, AgentConfigOption, AgentSlashCommand};
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+    let mut rx = engine.subscribe_tui_events();
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    insert_test_acp_session(&engine, &main.thread_id, "s-opts", None, cmd_tx.clone());
+    {
+        let mut state = engine.runtime.lock().unwrap();
+        let entry = state.active_acp_sessions.get_mut(&main.thread_id).unwrap();
+        entry.config_options = vec![AgentConfigOption {
+            id: "mode".into(),
+            name: "Mode".into(),
+            category: Some("mode".into()),
+            current_value: "code".into(),
+            options: vec![AgentConfigChoice {
+                value: "code".into(),
+                name: "Code".into(),
+                description: None,
+            }],
+        }];
+        entry.available_commands = vec![AgentSlashCommand {
+            name: "cost".into(),
+            description: "Show session cost".into(),
+            arg_hint: None,
+        }];
+    }
+
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-opts".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    ev_tx
+        .send(DriverEvent::PromptCompleted {
+            session_id: "s-opts".into(),
+            stop_reason: "end_turn".into(),
+            usage: None,
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        events.push(ev);
+    }
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::AgentConfigUpdated { thread_id, config_options }
+            if thread_id == &main.thread_id && config_options.iter().any(|o| o.id == "mode")
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::AgentCommandsUpdated { thread_id, commands }
+            if thread_id == &main.thread_id && commands.iter().any(|c| c.name == "cost")
+    )));
+
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.unwrap();
+    let _ = driver.shutdown().await;
+}

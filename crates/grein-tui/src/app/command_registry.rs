@@ -266,6 +266,22 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: None,
     },
     CommandSpec {
+        name: "btw",
+        aliases: &[],
+        category: "Session",
+        arg_hint: "[question]",
+        description: "Ask a read-only side question with thread context",
+        bindable_action: None,
+    },
+    CommandSpec {
+        name: "ask",
+        aliases: &[],
+        category: "Session",
+        arg_hint: "[question]",
+        description: "Ask a fresh context-free side question",
+        bindable_action: None,
+    },
+    CommandSpec {
         name: "cd",
         aliases: &[],
         category: "Workspace",

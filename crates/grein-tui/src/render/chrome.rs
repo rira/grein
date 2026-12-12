@@ -173,8 +173,15 @@ pub(super) fn render_subagent_strip(
     theme: &ThemePalette,
 ) {
     let now_ms = now_epoch_ms();
+    let inner_rows = area.height.saturating_sub(2) as usize;
+    let show_overflow = subagents.len() > inner_rows || subagents.len() > 5;
+    let visible_cap = if show_overflow {
+        inner_rows.saturating_sub(1).min(5)
+    } else {
+        subagents.len().min(5)
+    };
     let mut lines: Vec<Line<'static>> = Vec::new();
-    for sa in subagents.iter().take(5) {
+    for sa in subagents.iter().take(visible_cap) {
         let (glyph, color, default_act) = match sa.status {
             SubagentStatus::Running => ("●", theme.accent, "working"),
             SubagentStatus::Completed => ("✓", theme.success, "done"),
@@ -212,8 +219,8 @@ pub(super) fn render_subagent_strip(
         lines.push(Line::from(spans));
     }
 
-    if subagents.len() > 5 {
-        let overflow = subagents.len() - 5;
+    if show_overflow && subagents.len() > visible_cap {
+        let overflow = subagents.len() - visible_cap;
         lines.push(Line::from(Span::styled(
             format!("+{overflow} more"),
             Style::default().fg(theme.muted),
@@ -506,17 +513,33 @@ pub(super) fn render_status_bar_with_theme(
             crate::split::SplitLayout::ThreeLeftTwoRightOne => "split 2+1",
             crate::split::SplitLayout::FourGrid => "split 2×2",
         };
+        let slot_focus_tag = (!tree_focused).then(|| {
+            match state.split.slot_target(state.split.focused_pane.index()) {
+                Some(crate::split::SlotTarget::Stage) => "Stage".to_string(),
+                Some(crate::split::SlotTarget::Pinned(tid)) => {
+                    match state.split.pin_index(&tid) {
+                        Some(idx) => format!("#{}", idx + 1),
+                        None => state.split.focused_pane.short_label().to_string(),
+                    }
+                }
+                None => state.split.focused_pane.short_label().to_string(),
+            }
+        });
+        let (text, compact) = match slot_focus_tag {
+            Some(tag) => (format!("{split_badge} · {tag}"), Some(split_badge.to_string())),
+            None => (split_badge.to_string(), None),
+        };
         right_segments.push(RightTelemetrySegment {
-            text: split_badge.to_string(),
-            compact: None,
+            text,
+            compact,
             style: Style::default().fg(theme.accent).bg(bar_bg),
             priority: 2,
         });
     }
 
-    let show_subagents = !active_is_group
-        && vis.show_subagents
-        && !(vis.hide_zero_subagents && subagent_count == 0);
+    let show_subagents = vis.show_subagents
+        && !(vis.hide_zero_subagents && subagent_count == 0)
+        && (!active_is_group || (state.split.is_split() && subagent_count > 0));
     if active_is_group {
         right_segments.push(RightTelemetrySegment {
             text: "group".to_string(),
@@ -524,7 +547,8 @@ pub(super) fn render_status_bar_with_theme(
             style: muted_style,
             priority: 1,
         });
-    } else if show_subagents {
+    }
+    if show_subagents {
         right_segments.push(RightTelemetrySegment {
             text: sa_label.clone(),
             compact: None,

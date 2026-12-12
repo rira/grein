@@ -188,6 +188,22 @@ impl AcpStdioDriver {
         parse_session_info_with_fallback(&result, Some(session_id))
     }
 
+    pub async fn fork_session(
+        &self,
+        session_id: &str,
+        cwd: impl AsRef<Path>,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, StdioRunnerError> {
+        let filtered_mcp = self.filter_mcp_servers(mcp_servers);
+        let params = serde_json::json!({
+            "sessionId": session_id,
+            "cwd": cwd.as_ref().to_string_lossy(),
+            "mcpServers": filtered_mcp,
+        });
+        let result = self.rpc.call("session/fork", Some(params)).await?;
+        parse_session_info(&result)
+    }
+
     pub fn subscribe_session(&self, session_id: &str) -> mpsc::UnboundedReceiver<DriverEvent> {
         self.router
             .subscribe_session(session_id, self.rpc.sender_handle())
@@ -443,6 +459,15 @@ impl AgentDriver for AcpStdioDriver {
         mcp_servers: &[AcpMcpServer],
     ) -> Result<AcpSessionInfo, AgentDriverError> {
         Ok(AcpStdioDriver::resume_session(self, session_id, cwd, mcp_servers).await?)
+    }
+
+    async fn fork_session(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Ok(AcpStdioDriver::fork_session(self, session_id, cwd, mcp_servers).await?)
     }
 
     async fn send_prompt(

@@ -1,5 +1,7 @@
+use crate::app::render_cache::StatusNoticeKind;
 use crate::app::{write_terminal_escape_if_tty, App, PendingPermission, UnreadBadge};
 use crate::engine_port::{PlanEntryStatus, TuiEngineEvent};
+use crate::transcript::TranscriptBlock;
 
 use crate::runner::transcript_sync::{
     ensure_paragraph_break, now_epoch_ms, parse_anchors_for_transcript, sync_thread_blocks_md,
@@ -13,12 +15,40 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             billed_tokens,
         } => {
+            let had_thoughts = app
+                .thread_store
+                .thread_thoughts
+                .get(&thread_id)
+                .is_some_and(|t| !t.trim().is_empty());
+            let was_cancelling =
+                app.interaction.status_notice.as_deref() == Some("Cancelling active turn...");
             app.thread_store.streaming_assistant_threads.remove(&thread_id);
             app.thread_store.thread_thoughts.remove(&thread_id);
             app.thread_store.thread_active_tool.remove(&thread_id);
             app.thread_store.thread_active_tools.remove(&thread_id);
             let (tool_count, start_ctx_opt, has_assistant_or_tools) =
                 app.dopamine.turn_metrics.finish_turn(&thread_id);
+            if !has_assistant_or_tools && !had_thoughts && !was_cancelling {
+                if let Some(TranscriptBlock::UserTurn { content }) = app
+                    .thread_store
+                    .thread_blocks
+                    .get(&thread_id)
+                    .and_then(|tb| tb.blocks.last())
+                {
+                    let trimmed_user = content.trim();
+                    if trimmed_user.starts_with('/') {
+                        let cmd_head = trimmed_user
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or("/command");
+                        app.set_typed_notice(
+                            StatusNoticeKind::Warning,
+                            format!("{cmd_head} completed with no output (agent may not support it)"),
+                            None,
+                        );
+                    }
+                }
+            }
             let end_ctx = app
                 .thread_store.thread_context_usage
                 .get(&thread_id)
@@ -227,6 +257,49 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
         }
         TuiEngineEvent::DaemonReconnected => {
             crate::runner::handle_daemon_reconnected(app);
+        }
+        TuiEngineEvent::ThreadError { thread_id, message } => {
+            let already_recorded = app
+                .thread_store
+                .thread_statuses
+                .get(&thread_id)
+                .map(String::as_str)
+                == Some("error")
+                && app
+                    .thread_store
+                    .thread_blocks
+                    .get(&thread_id)
+                    .and_then(|tb| tb.blocks.last())
+                    .is_some_and(|blk| {
+                        matches!(blk, TranscriptBlock::ErrorNotice { message: m } if m == &message)
+                    });
+            app.thread_store.streaming_assistant_threads.remove(&thread_id);
+            app.thread_store.thread_thoughts.remove(&thread_id);
+            app.thread_store.thread_active_tool.remove(&thread_id);
+            app.thread_store.thread_active_tools.remove(&thread_id);
+            app.thread_store.thread_turn_started_ms.remove(&thread_id);
+            app.dopamine.turn_metrics.clear_thread(&thread_id);
+            app.thread_store
+                .thread_statuses
+                .insert(thread_id.clone(), "error".to_string());
+            if !already_recorded {
+                with_thread_transcript_mut(app, &thread_id, |buf| {
+                    ensure_paragraph_break(buf);
+                    buf.push_str(&format!("Error: {message}\n\n"));
+                });
+                app.thread_store
+                    .thread_blocks
+                    .entry(thread_id.clone())
+                    .or_default()
+                    .push_error(message.clone());
+                sync_thread_blocks_md(app, &thread_id);
+            }
+            if thread_id == app.thread_store.active_thread_id {
+                app.set_persistent_notice(format!("Error: {message}"));
+                app.sync_anchors();
+            } else {
+                app.mark_unread_badge(&thread_id, UnreadBadge::Attention);
+            }
         }
         TuiEngineEvent::Error { message } => {
             let active = app.thread_store.active_thread_id.clone();
