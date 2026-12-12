@@ -203,6 +203,13 @@ impl App {
         });
     }
 
+    pub fn active_subagent_count(&self) -> usize {
+        self.thread_store
+            .thread_subagents
+            .get(&self.thread_store.active_thread_id)
+            .map_or(0, Vec::len)
+    }
+
     pub fn toggle_sidebar_zoom(&mut self) {
         self.ui_prefs.sidebar_unhidden_by_manage = false;
         self.clear_pane_selection();
@@ -220,6 +227,10 @@ impl App {
             } else {
                 FocusedPane::Composer
             };
+            if self.split.is_split() && !self.active_is_group() {
+                self.split
+                    .align_focus_with_active(Some(&self.thread_store.active_thread_id));
+            }
             self.sync_focus_out();
         }
         self.set_positive_toast(if self.ui_prefs.sidebar_hidden {
@@ -446,22 +457,50 @@ impl App {
 
     pub fn current_transcript_inner_width(&self) -> usize {
         if let Some(area) = self.interaction.last_frame_area {
+            let target_id = self.transcript_scroll_target_id();
             if self.split.is_split() {
+                let stage_slot = self.split.stage_slot_id();
                 if let Some(pane) = self
                     .split
                     .rendered_panes
                     .iter()
-                    .find(|p| p.thread_id.as_deref() == Some(self.thread_store.active_thread_id.as_str()))
+                    .find(|p| p.thread_id.as_deref() == Some(target_id.as_str()))
+                    .or_else(|| {
+                        self.split
+                            .rendered_panes
+                            .iter()
+                            .find(|p| p.slot_id == stage_slot)
+                    })
                 {
-                    let w = pane.outer_rect.width.saturating_sub(2);
+                    let w = pane
+                        .content_inner
+                        .map(|r| r.width)
+                        .unwrap_or_else(|| pane.outer_rect.width.saturating_sub(2));
+                    if w >= 1 {
+                        return w as usize;
+                    }
+                }
+                let layout = crate::render::compute_app_layout(self, area, 0, true);
+                let slots = self.split.compute_split_rects(layout.transcript_area);
+                let target_slot = self
+                    .split
+                    .slot_for_thread(&target_id)
+                    .unwrap_or(stage_slot);
+                if let Some(slot) = slots
+                    .iter()
+                    .find(|s| s.slot_id == target_slot)
+                    .or_else(|| slots.iter().find(|s| s.slot_id == self.split.focused_pane))
+                {
+                    let w = slot.rect.width.saturating_sub(2);
                     if w >= 1 {
                         return w as usize;
                     }
                 }
             }
             let sub_count = self
-                .thread_store.thread_subagents
-                .get(&self.thread_store.active_thread_id)
+                .thread_store
+                .thread_subagents
+                .get(&target_id)
                 .map_or(0, Vec::len);
             let strip_h = crate::layout::subagent_strip_height(sub_count);
             let layout = crate::render::compute_app_layout(self, area, strip_h, false);

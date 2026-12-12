@@ -135,9 +135,15 @@ pub(super) fn format_agent_pane_title_with_badge(
         }
     }
 
+    let split_matches = if state.split.is_split() {
+        state.split.focused_thread_id() == Some(display_thread_id)
+            && display_thread_id == state.active_thread_id()
+    } else {
+        display_thread_id == state.active_thread_id()
+    };
     let pane_focused = !is_preview
         && state.interaction.focused_pane != crate::app::PaneFocus::Tree
-        && display_thread_id == state.active_thread_id();
+        && split_matches;
     let badge_prefix = if let Some(badge) = slot_badge {
         format!("{badge} · ")
     } else if is_pinned {

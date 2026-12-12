@@ -66,6 +66,7 @@ pub(super) struct ListenerContext {
     solicited_turn_seq: u64,
     wakeup_seq: u64,
     phase: TurnPhase,
+    user_chunk_buf: String,
     tool_tracker: ListenerToolTracker,
 }
 
@@ -171,6 +172,7 @@ impl ListenerContext {
             } => {
                 self.solicited_turn_seq += 1;
                 self.current_leaf_id = user_node_id;
+                self.user_chunk_buf.clear();
                 self.tool_tracker.on_start_solicited();
                 self.phase = TurnPhase::Solicited {
                     done_tx: Some(done_tx),
@@ -185,6 +187,16 @@ impl ListenerContext {
                         last_solicited_error_emitted: true
                     }
                 );
+                self.user_chunk_buf.clear();
+                if !already_emitted {
+                    self.tool_tracker.fail_active_subagents(
+                        &self.runtime,
+                        self.subagent_observer.as_ref(),
+                        &self.thread_id,
+                        "turn aborted",
+                        false,
+                    );
+                }
                 self.phase = TurnPhase::idle();
                 let _ = ack_tx.send(already_emitted);
             }
@@ -195,6 +207,7 @@ impl ListenerContext {
     }
 
     fn handle_stream_closed(&mut self) {
+        self.user_chunk_buf.clear();
         if let Ok(mut state) = self.runtime.lock() {
             EngineRuntime::prune_pending_permissions_locked(
                 &mut state,
@@ -212,6 +225,13 @@ impl ListenerContext {
                 let msg = "ACP stream closed before PromptCompleted".to_string();
                 self.runtime
                     .mark_thread_error(self.tid, &self.thread_id, &msg);
+                self.tool_tracker.fail_active_subagents(
+                    &self.runtime,
+                    self.subagent_observer.as_ref(),
+                    &self.thread_id,
+                    &msg,
+                    true,
+                );
                 if let Some(tx) = done_tx.take() {
                     let _ = tx.send(Err(EngineError::Transport(msg)));
                 }
@@ -222,9 +242,61 @@ impl ListenerContext {
                 ..
             } if !accumulated_text.trim().is_empty() || streaming_emitted => {
                 self.finalize_unsolicited_text(accumulated_text);
+                self.tool_tracker.fail_active_subagents(
+                    &self.runtime,
+                    self.subagent_observer.as_ref(),
+                    &self.thread_id,
+                    "ACP stream closed",
+                    true,
+                );
             }
-            TurnPhase::Unsolicited { .. } | TurnPhase::Idle { .. } => {}
+            TurnPhase::Unsolicited { .. } | TurnPhase::Idle { .. } => {
+                self.tool_tracker.fail_active_subagents(
+                    &self.runtime,
+                    self.subagent_observer.as_ref(),
+                    &self.thread_id,
+                    "ACP stream closed",
+                    true,
+                );
+            }
         }
+    }
+
+    fn push_stream_text(&mut self, text: String) {
+        self.record_unsolicited_wakeup();
+        let timeout = self.runtime.quiet_timeout();
+        match &mut self.phase {
+            TurnPhase::Solicited {
+                accumulated_text, ..
+            } => {
+                accumulated_text.push_str(&text);
+            }
+            TurnPhase::Unsolicited {
+                accumulated_text,
+                streaming_emitted,
+                quiet_deadline,
+                ..
+            } => {
+                if !*streaming_emitted {
+                    *streaming_emitted = true;
+                    let _ = self
+                        .runtime
+                        .storage
+                        .update_thread_status(&self.tid, ThreadStatus::Streaming);
+                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                        thread_id: self.thread_id.clone(),
+                        status: "streaming".to_string(),
+                    });
+                }
+                *quiet_deadline = Some(tokio::time::Instant::now() + timeout);
+                accumulated_text.push_str(&text);
+            }
+            TurnPhase::Idle { .. } => {}
+        }
+        self.runtime.emit_tui(EngineStreamEvent::StreamChunk {
+            thread_id: self.thread_id.clone(),
+            content: text,
+        });
     }
 
     fn handle_quiet_timeout(&mut self) {
@@ -244,42 +316,13 @@ impl ListenerContext {
 
     async fn handle_event(&mut self, ev: DriverEvent) {
         match ev {
-            DriverEvent::UserMessageChunk { .. } => {}
-            DriverEvent::StreamChunk { text, .. } => {
-                self.record_unsolicited_wakeup();
-                let timeout = self.runtime.quiet_timeout();
-                match &mut self.phase {
-                    TurnPhase::Solicited {
-                        accumulated_text, ..
-                    } => {
-                        accumulated_text.push_str(&text);
-                    }
-                    TurnPhase::Unsolicited {
-                        accumulated_text,
-                        streaming_emitted,
-                        quiet_deadline,
-                        ..
-                    } => {
-                        if !*streaming_emitted {
-                            *streaming_emitted = true;
-                            let _ = self
-                                .runtime
-                                .storage
-                                .update_thread_status(&self.tid, ThreadStatus::Streaming);
-                            self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                                thread_id: self.thread_id.clone(),
-                                status: "streaming".to_string(),
-                            });
-                        }
-                        *quiet_deadline = Some(tokio::time::Instant::now() + timeout);
-                        accumulated_text.push_str(&text);
-                    }
-                    TurnPhase::Idle { .. } => {}
+            DriverEvent::UserMessageChunk { text, .. } => {
+                if let Some(extracted) = drain_local_command_outputs(&mut self.user_chunk_buf, &text) {
+                    self.push_stream_text(extracted);
                 }
-                self.runtime.emit_tui(EngineStreamEvent::StreamChunk {
-                    thread_id: self.thread_id.clone(),
-                    content: text,
-                });
+            }
+            DriverEvent::StreamChunk { text, .. } => {
+                self.push_stream_text(text);
             }
             DriverEvent::ThoughtChunk { text, .. } => {
                 if !self.phase.is_solicited() {
@@ -553,6 +596,7 @@ impl ListenerContext {
                 });
             }
             DriverEvent::PromptCompleted { usage, .. } => {
+                self.user_chunk_buf.clear();
                 let prev = std::mem::replace(&mut self.phase, TurnPhase::idle());
                 let (mut done_tx, accumulated_text) = match prev {
                     TurnPhase::Solicited {
@@ -607,13 +651,43 @@ impl ListenerContext {
                     self.wakeup_seq,
                     false,
                 );
+                let (cached_opts, cached_cmds) = if let Ok(state) = self.runtime.lock() {
+                    state
+                        .active_acp_sessions
+                        .get(&self.thread_id)
+                        .filter(|e| e.session_id == self.session_id)
+                        .map(|e| (e.config_options.clone(), e.available_commands.clone()))
+                        .unwrap_or_default()
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                if !cached_opts.is_empty() {
+                    self.runtime.emit_tui(EngineStreamEvent::AgentConfigUpdated {
+                        thread_id: self.thread_id.clone(),
+                        config_options: cached_opts,
+                    });
+                }
+                if !cached_cmds.is_empty() {
+                    self.runtime.emit_tui(EngineStreamEvent::AgentCommandsUpdated {
+                        thread_id: self.thread_id.clone(),
+                        commands: cached_cmds,
+                    });
+                }
                 if let Some(tx) = done_tx.take() {
                     let _ = tx.send(Ok(self.current_leaf_id));
                 }
             }
             DriverEvent::Error { message, .. } => {
+                self.user_chunk_buf.clear();
                 self.runtime
                     .mark_thread_error(self.tid, &self.thread_id, &message);
+                self.tool_tracker.fail_active_subagents(
+                    &self.runtime,
+                    self.subagent_observer.as_ref(),
+                    &self.thread_id,
+                    &message,
+                    false,
+                );
                 let prev = std::mem::replace(&mut self.phase, TurnPhase::idle());
                 if let TurnPhase::Solicited {
                     done_tx: Some(tx), ..
@@ -656,6 +730,51 @@ impl ListenerContext {
     }
 }
 
+fn drain_local_command_outputs(buf: &mut String, chunk: &str) -> Option<String> {
+    const TAGS: [(&str, &str); 2] = [
+        ("<local-command-stdout>", "</local-command-stdout>"),
+        ("<local-command-stderr>", "</local-command-stderr>"),
+    ];
+    buf.push_str(chunk);
+    let mut parts = Vec::new();
+    loop {
+        let next = TAGS
+            .iter()
+            .filter_map(|(open, close)| {
+                let s = buf.find(open)?;
+                let after = s + open.len();
+                let e = buf[after..].find(close)? + after;
+                Some((s, after, e, close.len()))
+            })
+            .min_by_key(|(s, _, _, _)| *s);
+        let Some((start, content_start, end, close_len)) = next else {
+            break;
+        };
+        let inner = buf[content_start..end].trim();
+        if !inner.is_empty() {
+            parts.push(inner.to_string());
+        }
+        buf.drain(..end + close_len);
+        let _ = start;
+    }
+
+    let has_open_tag = TAGS.iter().any(|(open, _)| buf.contains(open));
+    if !has_open_tag {
+        if let Some(last_lt) = buf.rfind('<') {
+            let tail = &buf[last_lt..];
+            if TAGS.iter().any(|(open, _)| open.starts_with(tail)) {
+                buf.drain(..last_lt);
+            } else {
+                buf.clear();
+            }
+        } else {
+            buf.clear();
+        }
+    }
+
+    (!parts.is_empty()).then(|| format!("{}\n", parts.join("\n")))
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_session_listener(
@@ -694,6 +813,7 @@ pub(super) fn spawn_session_listener_with_observer(
     mut events: mpsc::UnboundedReceiver<DriverEvent>,
     mut cmd_rx: mpsc::UnboundedReceiver<SessionListenerCmd>,
 ) -> tokio::task::JoinHandle<()> {
+    subagent_observer.bind_thread_session(&thread_id, &session_id, None);
     tokio::spawn(async move {
         let (tool_tracker, _shutdown_guard) = ListenerToolTracker::new();
         let mut ctx = ListenerContext {
@@ -707,6 +827,7 @@ pub(super) fn spawn_session_listener_with_observer(
             solicited_turn_seq: 0,
             wakeup_seq: 0,
             phase: TurnPhase::idle(),
+            user_chunk_buf: String::new(),
             tool_tracker,
         };
 

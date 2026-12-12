@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -16,67 +15,20 @@ mod tests_hardening;
 
 pub use parser::{extract_created_subagent, shorten_model_name, DiscoveredSubagent};
 
+#[cfg(test)]
+use parser::{scan_brain_dir_candidates, MAX_BRAIN_DIR_ENTRIES};
 use parser::{
-    child_transcript_path, detect_child_terminal_state, extract_child_activity,
-    extract_message_senders, find_matching_unlinked_key, has_truncated_fields,
-    index_truncated_steps, read_complete_lines_from, subagent_key,
+    child_conflicts_with_owner, child_transcript_path, detect_child_terminal_state,
+    extract_child_activity, extract_transcript_correlation, find_matching_unlinked_key_for_thread,
+    parse_parent_transcript_lines, read_child_deltas, read_complete_lines_from,
+    resolve_parent_owner_thread, subagent_key, ChildTranscriptDelta, ParentTranscriptDelta,
 };
+#[cfg(not(test))]
+use parser::{scan_brain_dir_candidates, MAX_BRAIN_DIR_ENTRIES};
 
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const DEFAULT_REMOVAL_DELAY: Duration = Duration::from_millis(2500);
 const RECENT_PARENT_WINDOW: Duration = Duration::from_secs(300);
-pub(super) const MAX_BRAIN_DIR_ENTRIES: usize = 512;
-
-struct ParentTranscriptDelta {
-    path: PathBuf,
-    new_offset: u64,
-    invocations: Vec<(Option<String>, Option<String>)>,
-    discoveries: Vec<(DiscoveredSubagent, bool)>,
-    senders: Vec<String>,
-}
-
-struct ChildTranscriptDelta {
-    sub_key: String,
-    child_path: PathBuf,
-    new_offset: u64,
-    lines: Vec<String>,
-}
-
-pub(super) fn scan_brain_dir_candidates(
-    brain_root: &Path,
-    cutoff: SystemTime,
-    max_entries: usize,
-) -> Vec<(String, PathBuf)> {
-    let Ok(dir_entries) = fs::read_dir(brain_root) else {
-        return Vec::new();
-    };
-    let max_inspected = max_entries.saturating_mul(8).max(max_entries);
-    let mut candidates = Vec::new();
-    for (inspected, entry) in dir_entries.flatten().enumerate() {
-        if inspected >= max_inspected || candidates.len() >= max_entries {
-            break;
-        }
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(conv_id) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
-            continue;
-        };
-        let t_path = child_transcript_path(brain_root, &conv_id);
-        let Ok(meta) = fs::metadata(&t_path) else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let modified_recent = meta.modified().map(|mt| mt >= cutoff).unwrap_or(true);
-        if modified_recent {
-            candidates.push((conv_id, t_path));
-        }
-    }
-    candidates
-}
 
 pub type EventEmitter = Arc<dyn Fn(EngineStreamEvent) + Send + Sync>;
 
@@ -101,6 +53,14 @@ pub trait SubagentObserverPort: Send + Sync {
     );
 
     fn clear_thread(&self, thread_id: &str);
+
+    fn bind_thread_session(&self, _thread_id: &str, _session_id: &str, _cwd: Option<&str>) {}
+
+    fn poll_now(&self) {}
+
+    fn subagent_status(&self, _thread_id: &str, _subagent_id: &str) -> Option<SubagentStatus> {
+        None
+    }
 
     fn shutdown(&self);
 }
@@ -153,6 +113,7 @@ pub(super) struct TrackedEntry {
 #[derive(Debug, Default)]
 struct ParentCursor {
     offset: u64,
+    owner_thread_id: Option<String>,
     pending_invocations: Vec<(Option<String>, Option<String>)>,
 }
 
@@ -165,6 +126,9 @@ pub(super) struct WatcherState {
     entries: HashMap<String, TrackedEntry>,
     child_to_subagent: HashMap<String, String>,
     seen_child_ids: HashSet<String>,
+    session_to_thread: HashMap<String, String>,
+    thread_to_session: HashMap<String, String>,
+    cwd_to_threads: HashMap<String, HashSet<String>>,
     parent_cursors: HashMap<PathBuf, ParentCursor>,
     child_cursors: HashMap<PathBuf, ChildCursor>,
     next_gen: u64,
@@ -179,6 +143,9 @@ impl WatcherState {
             entries: HashMap::new(),
             child_to_subagent: HashMap::new(),
             seen_child_ids: HashSet::new(),
+            session_to_thread: HashMap::new(),
+            thread_to_session: HashMap::new(),
+            cwd_to_threads: HashMap::new(),
             parent_cursors: HashMap::new(),
             child_cursors: HashMap::new(),
             next_gen: 1,
@@ -304,7 +271,7 @@ impl WatcherShared {
     }
 
     fn poll_once(self: &Arc<Self>) {
-        let (created_at, skip_conv_ids, parent_offsets, linked_children) = {
+        let (created_at, skip_conv_ids, parent_offsets, linked_children, bound_sessions) = {
             let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if guard.shut_down || !guard.has_running() {
                 return;
@@ -335,7 +302,14 @@ impl WatcherShared {
                         .flatten()
                 })
                 .collect();
-            (guard.created_at, skip, parent_offsets, linked_children)
+            let bound_sessions: Vec<String> = guard.thread_to_session.values().cloned().collect();
+            (
+                guard.created_at,
+                skip,
+                parent_offsets,
+                linked_children,
+                bound_sessions,
+            )
         };
 
         if !self.brain_root.is_dir() {
@@ -349,8 +323,16 @@ impl WatcherShared {
             .checked_sub(Duration::from_secs(30))
             .unwrap_or(SystemTime::UNIX_EPOCH);
 
-        let candidate_transcripts =
+        let mut candidate_transcripts =
             scan_brain_dir_candidates(&self.brain_root, cutoff, MAX_BRAIN_DIR_ENTRIES);
+        for sid in bound_sessions {
+            if !candidate_transcripts.iter().any(|(cid, _)| cid == &sid) {
+                let t_path = child_transcript_path(&self.brain_root, &sid);
+                if t_path.is_file() {
+                    candidate_transcripts.push((sid, t_path));
+                }
+            }
+        }
 
         let mut parent_deltas = Vec::new();
         for (conv_id, t_path) in candidate_transcripts {
@@ -363,68 +345,20 @@ impl WatcherShared {
             {
                 continue;
             }
-            let parsed_vals: Vec<Value> = lines
-                .iter()
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .collect();
-            let needed_steps: HashSet<u64> = parsed_vals
-                .iter()
-                .filter(|val| has_truncated_fields(val))
-                .filter_map(|val| val.get("step_index").and_then(Value::as_u64))
-                .collect();
-            let resolved_steps = index_truncated_steps(&t_path, &needed_steps);
-
-            let mut invocations = Vec::new();
-            let mut discoveries = Vec::new();
-            let mut senders = Vec::new();
-
-            for val in &parsed_vals {
-                let item = val
-                    .get("step_index")
-                    .and_then(Value::as_u64)
-                    .filter(|_| has_truncated_fields(val))
-                    .and_then(|idx| resolved_steps.get(&idx))
-                    .unwrap_or(val);
-
-                if let Some(calls) = item.get("tool_calls").and_then(Value::as_array) {
-                    for tc in calls {
-                        let tc_name = tc.get("name").and_then(Value::as_str).unwrap_or("");
-                        if tc_name.contains("invoke_subagent") {
-                            let args = tc.get("args");
-                            let role = args
-                                .and_then(|a| a.get("Role").or_else(|| a.get("role")))
-                                .and_then(Value::as_str)
-                                .map(|s| s.trim_matches('"').trim().to_string())
-                                .filter(|s| !s.is_empty());
-                            let ty = args
-                                .and_then(|a| a.get("TypeName").or_else(|| a.get("typeName")))
-                                .and_then(Value::as_str)
-                                .map(|s| s.trim_matches('"').trim().to_string())
-                                .filter(|s| !s.is_empty());
-                            invocations.push((role, ty));
-                        }
-                    }
-                }
-
-                if let Some(content) = item.get("content").and_then(Value::as_str) {
-                    if let Some(discovered) = extract_created_subagent(content) {
-                        let child_dir = self.brain_root.join(&discovered.conversation_id);
-                        let child_is_stale = fs::metadata(&child_dir)
-                            .and_then(|m| m.modified())
-                            .map(|mt| mt < stale_child_cutoff)
-                            .unwrap_or(false);
-                        discoveries.push((discovered, child_is_stale));
-                    }
-                    senders.extend(extract_message_senders(content));
-                }
-            }
-
+            let parsed = parse_parent_transcript_lines(
+                &self.brain_root,
+                &t_path,
+                &lines,
+                stale_child_cutoff,
+            );
             parent_deltas.push(ParentTranscriptDelta {
+                conv_id,
                 path: t_path,
                 new_offset,
-                invocations,
-                discoveries,
-                senders,
+                correlation: parsed.correlation,
+                invocations: parsed.invocations,
+                discoveries: parsed.discoveries,
+                senders: parsed.senders,
             });
         }
 
@@ -433,18 +367,43 @@ impl WatcherShared {
         let mut events_to_emit: Vec<EngineStreamEvent> = Vec::new();
         let mut removals_to_schedule: Vec<(String, String, u64)> = Vec::new();
         let mut newly_linked: Vec<(String, String, u64)> = Vec::new();
-        let mut discovered_senders: Vec<String> = Vec::new();
+        let mut discovered_senders: Vec<(Option<String>, String)> = Vec::new();
 
         {
             let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if guard.shut_down {
                 return;
             }
+            let running_threads: HashSet<String> = guard
+                .entries
+                .values()
+                .filter(|e| e.snapshot.status == SubagentStatus::Running)
+                .map(|e| e.thread_id.clone())
+                .collect();
+            let has_unbound_running = running_threads
+                .iter()
+                .any(|t| !guard.thread_to_session.contains_key(t));
 
             for delta in parent_deltas {
                 let mut cursor = guard.parent_cursors.remove(&delta.path).unwrap_or_default();
                 if delta.new_offset > cursor.offset {
                     cursor.offset = delta.new_offset;
+                }
+                let owner_tid = resolve_parent_owner_thread(
+                    &delta.conv_id,
+                    cursor.owner_thread_id.as_deref(),
+                    &delta.correlation,
+                    &guard.session_to_thread,
+                    &guard.thread_to_session,
+                    &guard.cwd_to_threads,
+                    &running_threads,
+                );
+                if owner_tid.is_some() {
+                    cursor.owner_thread_id = owner_tid.clone();
+                }
+                if owner_tid.is_none() && !has_unbound_running {
+                    guard.parent_cursors.insert(delta.path, cursor);
+                    continue;
                 }
                 cursor.pending_invocations.extend(delta.invocations);
 
@@ -466,15 +425,20 @@ impl WatcherShared {
                             }
                         }
                         let cid = discovered.conversation_id.clone();
-                        if let Some(matched_key) = find_matching_unlinked_key(
+                        if let Some(matched_key) = find_matching_unlinked_key_for_thread(
                             &guard.entries,
+                            owner_tid.as_deref(),
                             discovered.role.as_deref(),
                             discovered.agent_type.as_deref(),
+                            Some(&guard.thread_to_session),
                         ) {
                             guard.seen_child_ids.insert(cid.clone());
                             guard.child_to_subagent.insert(cid.clone(), matched_key.clone());
                             if let Some(entry) = guard.entries.get_mut(&matched_key) {
                                 entry.child_conversation_id = Some(cid.clone());
+                                if cursor.owner_thread_id.is_none() {
+                                    cursor.owner_thread_id = Some(entry.thread_id.clone());
+                                }
                             }
                             let c_path = child_transcript_path(&self.brain_root, &cid);
                             let prev = guard
@@ -487,7 +451,9 @@ impl WatcherShared {
                     }
                 }
 
-                discovered_senders.extend(delta.senders);
+                for sender in delta.senders {
+                    discovered_senders.push((owner_tid.clone(), sender));
+                }
                 guard.parent_cursors.insert(delta.path, cursor);
             }
 
@@ -509,6 +475,7 @@ impl WatcherShared {
 
         if !newly_linked.is_empty() {
             let new_child_deltas = read_child_deltas(&self.brain_root, &newly_linked);
+            child_deltas.extend(new_child_deltas);
             let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if guard.shut_down {
                 return;
@@ -516,12 +483,6 @@ impl WatcherShared {
             apply_child_deltas(
                 &mut guard,
                 child_deltas,
-                &mut events_to_emit,
-                &mut removals_to_schedule,
-            );
-            apply_child_deltas(
-                &mut guard,
-                new_child_deltas,
                 &mut events_to_emit,
                 &mut removals_to_schedule,
             );
@@ -542,29 +503,6 @@ impl WatcherShared {
     }
 }
 
-fn read_child_deltas(
-    brain_root: &Path,
-    linked: &[(String, String, u64)],
-) -> Vec<ChildTranscriptDelta> {
-    let mut deltas = Vec::new();
-    for (sub_key, child_id, prev_offset) in linked {
-        let child_path = child_transcript_path(brain_root, child_id);
-        if !child_path.is_file() {
-            continue;
-        }
-        let (new_offset, lines) = read_complete_lines_from(&child_path, *prev_offset);
-        if new_offset != *prev_offset || !lines.is_empty() {
-            deltas.push(ChildTranscriptDelta {
-                sub_key: sub_key.clone(),
-                child_path,
-                new_offset,
-                lines,
-            });
-        }
-    }
-    deltas
-}
-
 fn apply_child_deltas(
     guard: &mut WatcherState,
     deltas: Vec<ChildTranscriptDelta>,
@@ -581,6 +519,18 @@ fn apply_child_deltas(
         if delta.lines.is_empty() {
             continue;
         }
+        let vals: Vec<Value> = delta
+            .lines
+            .iter()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .collect();
+        let conflict = guard.entries.get(&delta.sub_key).is_some_and(|e| {
+            let bound_sid = guard.thread_to_session.get(&e.thread_id).map(String::as_str);
+            child_conflicts_with_owner(&extract_transcript_correlation(&vals), &e.thread_id, bound_sid)
+        });
+        if conflict {
+            continue;
+        }
         let Some(entry) = guard.entries.get_mut(&delta.sub_key) else {
             continue;
         };
@@ -589,10 +539,7 @@ fn apply_child_deltas(
         }
         let mut changed = false;
 
-        for line in delta.lines {
-            let Ok(val) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
+        for val in &vals {
             if let Some(raw_model) = val.get("model").and_then(Value::as_str) {
                 let short = shorten_model_name(raw_model);
                 if !short.is_empty() && entry.snapshot.model.as_deref() != Some(&short) {
@@ -600,13 +547,13 @@ fn apply_child_deltas(
                     changed = true;
                 }
             }
-            if let Some(act) = extract_child_activity(&val) {
+            if let Some(act) = extract_child_activity(val) {
                 if entry.snapshot.activity.as_deref() != Some(&act) {
                     entry.snapshot.activity = Some(act);
                     changed = true;
                 }
             }
-            if let Some((term_status, term_act)) = detect_child_terminal_state(&val) {
+            if let Some((term_status, term_act)) = detect_child_terminal_state(val) {
                 entry.snapshot.status = term_status;
                 entry.snapshot.activity = Some(term_act);
                 changed = true;
@@ -630,13 +577,16 @@ fn apply_child_deltas(
 
 fn apply_discovered_senders(
     guard: &mut WatcherState,
-    discovered_senders: &[String],
+    discovered_senders: &[(Option<String>, String)],
     events_to_emit: &mut Vec<EngineStreamEvent>,
     removals_to_schedule: &mut Vec<(String, String, u64)>,
 ) {
-    for sender_id in discovered_senders {
+    for (owner_tid, sender_id) in discovered_senders {
         if let Some(sub_key) = guard.child_to_subagent.get(sender_id).cloned() {
             if let Some(entry) = guard.entries.get_mut(&sub_key) {
+                if owner_tid.as_deref().is_some_and(|t| t != entry.thread_id) {
+                    continue;
+                }
                 if entry.snapshot.status == SubagentStatus::Running {
                     entry.snapshot.status = SubagentStatus::Completed;
                     entry.snapshot.activity = Some("done".to_string());
@@ -860,6 +810,39 @@ impl SubagentWatcher {
             .schedule_removal(thread_id.to_string(), subagent_id.to_string(), transition.1);
     }
 
+    pub fn bind_thread_session(&self, thread_id: &str, session_id: &str, cwd: Option<&str>) {
+        if thread_id.trim().is_empty() || session_id.trim().is_empty() {
+            return;
+        }
+        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(prev_sid) = guard
+            .thread_to_session
+            .insert(thread_id.to_string(), session_id.to_string())
+        {
+            if prev_sid != session_id
+                && guard.session_to_thread.get(&prev_sid).map(String::as_str) == Some(thread_id)
+            {
+                guard.session_to_thread.remove(&prev_sid);
+            }
+        }
+        guard
+            .session_to_thread
+            .insert(session_id.to_string(), thread_id.to_string());
+        if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+            guard
+                .cwd_to_threads
+                .entry(dir.to_string())
+                .or_default()
+                .insert(thread_id.to_string());
+        }
+    }
+
+    pub fn subagent_status(&self, thread_id: &str, subagent_id: &str) -> Option<SubagentStatus> {
+        let key = subagent_key(thread_id, subagent_id);
+        let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        guard.entries.get(&key).map(|e| e.snapshot.status)
+    }
+
     pub fn clear_thread(&self, thread_id: &str) {
         let removed: Vec<(String, String)> = {
             let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -878,6 +861,15 @@ impl SubagentWatcher {
                     out.push((entry.thread_id, entry.snapshot.id));
                 }
             }
+            if let Some(sid) = guard.thread_to_session.remove(thread_id) {
+                if guard.session_to_thread.get(&sid).map(String::as_str) == Some(thread_id) {
+                    guard.session_to_thread.remove(&sid);
+                }
+            }
+            guard.cwd_to_threads.values_mut().for_each(|set| {
+                set.remove(thread_id);
+            });
+            guard.parent_cursors.retain(|_, c| c.owner_thread_id.as_deref() != Some(thread_id));
             out
         };
         for (tid, sid) in removed {
@@ -895,6 +887,9 @@ impl SubagentWatcher {
             guard.polling_active = false;
             guard.entries.clear();
             guard.child_to_subagent.clear();
+            guard.session_to_thread.clear();
+            guard.thread_to_session.clear();
+            guard.cwd_to_threads.clear();
         }
         self.shared.shutdown_notify.notify_waiters();
         if let Ok(mut handle_guard) = self.shared.poll_handle.lock() {
@@ -905,7 +900,13 @@ impl SubagentWatcher {
     }
 
     pub fn poll_once(&self) {
-        self.shared.poll_once();
+        if tokio::runtime::Handle::try_current()
+            .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+        {
+            tokio::task::block_in_place(|| self.shared.poll_once());
+        } else {
+            self.shared.poll_once();
+        }
     }
 }
 
@@ -942,6 +943,18 @@ impl SubagentObserverPort for SubagentWatcher {
 
     fn clear_thread(&self, thread_id: &str) {
         SubagentWatcher::clear_thread(self, thread_id);
+    }
+
+    fn bind_thread_session(&self, thread_id: &str, session_id: &str, cwd: Option<&str>) {
+        SubagentWatcher::bind_thread_session(self, thread_id, session_id, cwd);
+    }
+
+    fn poll_now(&self) {
+        SubagentWatcher::poll_once(self);
+    }
+
+    fn subagent_status(&self, thread_id: &str, subagent_id: &str) -> Option<SubagentStatus> {
+        SubagentWatcher::subagent_status(self, thread_id, subagent_id)
     }
 
     fn shutdown(&self) {

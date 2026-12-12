@@ -107,7 +107,13 @@ impl App {
     fn sync_focus_from_split_focused_pane(&mut self) {
         match self.split.focused_thread_id().map(str::to_string) {
             Some(focused_id) if focused_id != self.thread_store.active_thread_id => {
-                self.switch_thread(focused_id);
+                if self.thread_store.threads.iter().any(|t| t.id == focused_id) {
+                    self.switch_thread(focused_id);
+                } else {
+                    self.split
+                        .align_focus_with_active(Some(&self.thread_store.active_thread_id));
+                    self.sync_focus_for_active_thread();
+                }
             }
             Some(_) => {
                 self.sync_focus_for_active_thread();
@@ -252,16 +258,23 @@ impl App {
     }
 
     pub fn focus_split_slot(&mut self, slot: SlotId) -> bool {
-        if !self.split.focus_slot(slot) {
+        if slot.index() >= self.split.pane_count() {
             return false;
         }
         if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
+            if !self.thread_store.threads.iter().any(|t| t.id == tid) {
+                return false;
+            }
+            if !self.request_activate_thread(&tid, true) {
+                return false;
+            }
+            self.split.focus_slot(slot);
             self.worktree_panel.sidebar_view = SidebarView::Grein;
             self.ui_prefs.sidebar_unhidden_by_manage = false;
-            if self.thread_store.threads.iter().any(|t| t.id == tid) {
-                let _ = self.request_activate_thread(&tid, true);
-            }
         } else {
+            self.split.focus_slot(slot);
+            self.worktree_panel.sidebar_view = SidebarView::Grein;
+            self.ui_prefs.sidebar_unhidden_by_manage = false;
             self.focus_tree();
             self.interaction.status_notice =
                 Some("Active Stage is empty — select a thread in ᛇ Grein".to_string());
@@ -273,7 +286,7 @@ impl App {
         if !self.split.is_split() {
             return false;
         }
-        let Some(target) = self.split.focus_direction(dir) else {
+        let Some(target) = self.split.neighbor_slot(dir) else {
             return false;
         };
         self.focus_split_slot(target)
@@ -320,13 +333,16 @@ impl App {
             }
             return;
         }
-        if forward {
-            let _ = self.split.focus_next_pane();
+        let total = self.split.pane_count();
+        let cur = self.split.focused_pane.index();
+        let target_idx = if forward {
+            (cur + 1) % total
         } else {
-            let _ = self.split.focus_prev_pane();
+            (cur + total - 1) % total
+        };
+        if let Some(target) = SlotId::from_index(target_idx) {
+            let _ = self.focus_split_slot(target);
         }
-        let target = self.split.focused_pane;
-        let _ = self.focus_split_slot(target);
     }
 
     pub(super) fn execute_pin_command(&mut self, rest: &str, from_palette: bool) {

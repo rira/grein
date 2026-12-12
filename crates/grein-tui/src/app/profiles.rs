@@ -261,6 +261,10 @@ impl App {
         } else {
             self.split.sync_active_selection(target_id);
         }
+        if self.split.is_split() {
+            self.split
+                .align_focus_with_active(Some(&self.thread_store.active_thread_id));
+        }
         self.worktree_panel.sidebar_view = SidebarView::Grein;
         if self.is_group_thread(target_id) {
             self.interaction.focused_pane = FocusedPane::Tree;

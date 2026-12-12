@@ -1,4 +1,5 @@
 use crate::app::AppState;
+use crate::engine_port::SubagentStatus;
 use crate::theme::ThemePalette;
 use crate::transcript::format_compact_tokens;
 use ratatui::style::{Modifier, Style};
@@ -254,6 +255,43 @@ pub fn format_agent_footer_line(
         tier: DropTier::Critical,
         compact_fallback: compact_status,
     });
+
+    if state.split.is_split() && vis.show_subagents {
+        if let Some(subagents) = state
+            .thread_store
+            .thread_subagents
+            .get(thread_id)
+            .filter(|s| !s.is_empty())
+        {
+            let total = subagents.len();
+            let running = subagents
+                .iter()
+                .filter(|s| s.status == SubagentStatus::Running)
+                .count();
+            let failed = subagents
+                .iter()
+                .filter(|s| s.status == SubagentStatus::Failed)
+                .count();
+            let (text, color) = if running > 0 {
+                let label = if running == total {
+                    format!("{spin} {running} sub")
+                } else {
+                    format!("{spin} {running}/{total} sub")
+                };
+                (label, theme.accent)
+            } else if failed > 0 {
+                (format!("✖ {failed} sub"), theme.error)
+            } else {
+                (format!("✓ {total} sub"), theme.success)
+            };
+            segments.push(TelemetrySegment {
+                text,
+                style: Style::default().fg(color),
+                tier: DropTier::Critical,
+                compact_fallback: Some(format!("{total}s")),
+            });
+        }
+    }
 
     if vis.show_context_usage {
         if let Some(usage) = state
