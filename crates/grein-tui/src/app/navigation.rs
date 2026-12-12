@@ -349,8 +349,14 @@ impl App {
                         if !self.request_activate_thread(&thread.id, false) {
                             return None;
                         }
-                    } else if self.thread_has_children(&thread.id) {
-                        self.toggle_tree_fold(&thread.id);
+                    } else {
+                        if self.thread_has_children(&thread.id) {
+                            self.toggle_tree_fold(&thread.id);
+                        }
+                        if self.split.is_split() {
+                            self.split
+                                .align_focus_with_active(Some(&self.thread_store.active_thread_id));
+                        }
                     }
                     self.interaction.focused_pane = FocusedPane::Tree;
                     self.ui_prefs.sidebar_hidden = false;
@@ -394,6 +400,10 @@ impl App {
                 } else {
                     FocusedPane::Composer
                 };
+                if self.split.is_split() && !self.active_is_group() {
+                    self.split
+                        .align_focus_with_active(Some(&self.thread_store.active_thread_id));
+                }
                 self.sync_focus_out();
             } else if self.ui_prefs.sidebar_hidden {
                 self.focus_tree();
@@ -408,10 +418,18 @@ impl App {
         } else if self.active_is_terminal() {
             self.ui_prefs.sidebar_unhidden_by_manage = false;
             self.interaction.focused_pane = FocusedPane::Terminal;
+            if self.split.is_split() {
+                self.split
+                    .align_focus_with_active(Some(&self.thread_store.active_thread_id));
+            }
             self.sync_focus_out();
         } else {
             self.ui_prefs.sidebar_unhidden_by_manage = false;
             self.interaction.focused_pane = FocusedPane::Composer;
+            if self.split.is_split() {
+                self.split
+                    .align_focus_with_active(Some(&self.thread_store.active_thread_id));
+            }
             self.sync_focus_out();
         }
     }

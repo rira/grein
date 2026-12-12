@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use ratatui::layout::{Alignment, Rect};
@@ -6,13 +7,15 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::app::{AppState, FocusedPane, SidebarView, TranscriptRenderCache};
+use crate::app::{AppState, FocusedPane, PaneFocus, SidebarView, TranscriptRenderCache};
+use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
 use crate::split::{SlotId, SplitPaneHit, SplitPaneKind};
 use crate::theme::ThemePalette;
 
 use super::checklist::{plan_strip_height, render_plan_strip_with_theme};
+use super::chrome::render_subagent_strip;
 use super::composer::{
     composer_text_width, layout_composer_visual_rows_styled, render_composer_pane,
 };
@@ -22,6 +25,57 @@ use super::panes::{
     render_agent_transcript_pane_for_slot, render_terminal_pane_opts_with_color_support,
     render_worktree_diff_pane_opts,
 };
+use super::sidebar::selected_tree_thread;
+
+#[allow(dead_code)] // Wired into render/mod.rs status bar during cross-stream integration.
+pub fn visible_split_subagent_count(state: &AppState) -> usize {
+    if !state.split.is_split() {
+        return state.active_subagent_count();
+    }
+    let tree_focused = state.interaction.focused_pane == PaneFocus::Tree;
+    let showing_worktrees_diff = tree_focused
+        && !state.ui_prefs.sidebar_hidden
+        && state.worktree_panel.sidebar_view == SidebarView::Worktrees;
+    let preview_tid = if tree_focused
+        && !state.ui_prefs.sidebar_hidden
+        && state.worktree_panel.sidebar_view == SidebarView::Grein
+    {
+        selected_tree_thread(state)
+            .map(|(sel_id, _)| sel_id)
+            .filter(|sel_id| {
+                !state.split.is_pinned(sel_id)
+                    && state.split.active_stage.as_deref() != Some(*sel_id)
+                    && !(state.split.active_stage.is_none() && state.is_group_thread(sel_id))
+            })
+    } else {
+        None
+    };
+
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut total = 0usize;
+    for tid in &state.split.pinned {
+        let tid = tid.as_str();
+        if !state.is_terminal_thread(tid) && !state.is_group_thread(tid) && seen.insert(tid) {
+            total += state
+                .thread_store
+                .thread_subagents
+                .get(tid)
+                .map_or(0, Vec::len);
+        }
+    }
+    if !showing_worktrees_diff {
+        if let Some(tid) = preview_tid.or(state.split.active_stage.as_deref()) {
+            if !state.is_terminal_thread(tid) && !state.is_group_thread(tid) && seen.insert(tid) {
+                total += state
+                    .thread_store
+                    .thread_subagents
+                    .get(tid)
+                    .map_or(0, Vec::len);
+            }
+        }
+    }
+    total
+}
 
 pub(super) struct SplitRenderOutput {
     pub(super) rendered_panes: Vec<SplitPaneHit>,
@@ -227,13 +281,15 @@ pub(super) fn render_split_workspace(
                 },
             );
             agent_max_scrolls.push((tid.to_string(), g_res.max_scroll));
-            if pane_focused || tid == active_id || right_inner_fallback.is_none() {
-                if pane_focused || tid == active_id {
-                    primary_thread_id = tid.to_string();
-                    primary_max_scroll = g_res.max_scroll;
-                    primary_transcript_inner_height = slot.rect.height.saturating_sub(2);
-                    primary_scroll_y = g_res.scroll_y;
-                }
+            let is_primary_target = pane_focused
+                || (tree_focused && (is_preview || (preview.is_none() && tid == active_id)));
+            if is_primary_target {
+                primary_thread_id = tid.to_string();
+                primary_max_scroll = g_res.max_scroll;
+                primary_transcript_inner_height = slot.rect.height.saturating_sub(2);
+                primary_scroll_y = g_res.scroll_y;
+            }
+            if pane_focused || is_primary_target || right_inner_fallback.is_none() {
                 right_inner_fallback = g_res.inner_rect;
             }
             rendered_panes.push(SplitPaneHit {
@@ -303,7 +359,20 @@ pub(super) fn render_split_workspace(
                     && !state.active_is_terminal()
                     && !state.active_is_group()));
 
-        let (transcript_area, plan_area, composer_area, composer_layout_opt) =
+        let slot_subagents = state
+            .thread_store
+            .thread_subagents
+            .get(tid)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let desired_strip_h = if state.ui_prefs.chrome_visibility.show_subagents {
+            subagent_strip_height(slot_subagents.len())
+        } else {
+            0
+        };
+        let min_transcript = 3u16.min(slot.rect.height);
+
+        let (transcript_area, plan_area, composer_area, subagent_area, composer_layout_opt) =
             if owns_composer && slot.rect.height >= 6 {
                 let text_w = composer_text_width(slot.rect.width);
                 composer_inner_width = text_w;
@@ -316,15 +385,20 @@ pub(super) fn render_split_workspace(
                 let chip_rows = u16::from(!state.composer.pending_attachments.is_empty());
                 let vlines = comp_layout.lines.len().max(1) as u16;
                 let desired_comp_h = (vlines + chip_rows + 2).clamp(3, 10);
-                let min_transcript = 3u16.min(slot.rect.height);
                 let avail_below = slot.rect.height.saturating_sub(min_transcript);
                 let comp_h = desired_comp_h.min(avail_below);
-                let plan_rows = if tid == active_id {
+                let plan_rows = if !is_preview && tid == active_id {
                     plan_strip_height(state, false).min(avail_below.saturating_sub(comp_h))
                 } else {
                     0
                 };
-                let transcript_h = slot.rect.height.saturating_sub(comp_h + plan_rows);
+                let avail_for_strip = avail_below.saturating_sub(comp_h + plan_rows);
+                let strip_h = if desired_strip_h > 0 && avail_for_strip >= 3 {
+                    desired_strip_h.min(avail_for_strip)
+                } else {
+                    0
+                };
+                let transcript_h = slot.rect.height.saturating_sub(comp_h + plan_rows + strip_h);
                 let t_rect = Rect::new(slot.rect.x, slot.rect.y, slot.rect.width, transcript_h);
                 let p_rect = (plan_rows > 0).then(|| {
                     Rect::new(
@@ -342,9 +416,33 @@ pub(super) fn render_split_workspace(
                         comp_h,
                     )
                 });
-                (t_rect, p_rect, c_rect, Some(comp_layout))
+                let s_rect = (strip_h > 0).then(|| {
+                    Rect::new(
+                        slot.rect.x,
+                        slot.rect.y + transcript_h + plan_rows + comp_h,
+                        slot.rect.width,
+                        strip_h,
+                    )
+                });
+                (t_rect, p_rect, c_rect, s_rect, Some(comp_layout))
             } else {
-                (slot.rect, None, None, None)
+                let avail_for_strip = slot.rect.height.saturating_sub(min_transcript);
+                let strip_h = if desired_strip_h > 0 && avail_for_strip >= 3 {
+                    desired_strip_h.min(avail_for_strip)
+                } else {
+                    0
+                };
+                let transcript_h = slot.rect.height.saturating_sub(strip_h);
+                let t_rect = Rect::new(slot.rect.x, slot.rect.y, slot.rect.width, transcript_h);
+                let s_rect = (strip_h > 0).then(|| {
+                    Rect::new(
+                        slot.rect.x,
+                        slot.rect.y + transcript_h,
+                        slot.rect.width,
+                        strip_h,
+                    )
+                });
+                (t_rect, None, None, s_rect, None)
             };
 
         let allow_search = !is_preview && tid == search_target_id;
@@ -399,13 +497,22 @@ pub(super) fn render_split_workspace(
             None
         };
 
-        if pane_focused || tid == active_id || right_inner_fallback.is_none() {
+        if let Some(sa_area) = subagent_area {
+            render_subagent_strip(f, sa_area, slot_subagents, theme);
+        }
+
+        let is_primary_target = pane_focused
+            || (tree_focused && (is_preview || (preview.is_none() && tid == active_id)))
+            || (!tree_focused && !is_preview && tid == active_id && focused_slot.is_none());
+        if is_primary_target {
             primary_thread_id = tid.to_string();
             primary_max_scroll = t_res.max_scroll;
             primary_transcript_inner_height = transcript_area.height.saturating_sub(2);
             primary_scroll_y = t_res.scroll_y;
             primary_lines = Arc::clone(&t_res.lines);
             primary_meta = Arc::clone(&t_res.meta);
+        }
+        if pane_focused || is_primary_target || right_inner_fallback.is_none() {
             right_inner_fallback = t_res.inner_rect;
         }
 
@@ -442,5 +549,68 @@ pub(super) fn render_split_workspace(
         worktree_diff_scroll,
         worktree_diff_max_scroll,
         updated_search,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_split_subagent_count;
+    use crate::app::{App, FocusedPane, SidebarView, ThreadItem};
+    use crate::engine_port::{SubagentSnapshot, SubagentStatus, ThreadMeta};
+    use grein_core::ThreadKind;
+
+    fn sub(id: &str) -> SubagentSnapshot {
+        SubagentSnapshot {
+            id: id.to_string(),
+            role: "Worker".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: None,
+            status: SubagentStatus::Running,
+            started_at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn visible_split_subagent_count_aggregates_visible_agent_slots_and_respects_worktree_diff() {
+        let mut app = App::new();
+        for (id, kind) in [
+            ("a1", ThreadKind::Agent),
+            ("a2", ThreadKind::Agent),
+            ("a3", ThreadKind::Agent),
+            ("s1", ThreadKind::Terminal),
+        ] {
+            app.thread_store.threads.push(ThreadItem {
+                id: id.to_string(),
+                title: id.to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            });
+            app.thread_store.thread_meta.insert(
+                id.to_string(),
+                ThreadMeta {
+                    thread_id: id.to_string(),
+                    kind,
+                    ..ThreadMeta::default()
+                },
+            );
+        }
+        app.thread_store.active_thread_id = "a1".to_string();
+        app.thread_store.thread_subagents.insert("a1".into(), vec![sub("1")]);
+        app.thread_store.thread_subagents.insert("a2".into(), vec![sub("2"), sub("3")]);
+        app.thread_store.thread_subagents.insert("a3".into(), vec![sub("4"), sub("5"), sub("6")]);
+
+        // Non-split: active thread only
+        assert_eq!(visible_split_subagent_count(&app), 1);
+
+        // Split: a2 pinned + a1 on Stage -> 1 + 2 = 3 (a3 is off-stage so excluded)
+        app.split.pin_next_available("a2").unwrap();
+        app.split.sync_active_selection("a1");
+        assert_eq!(visible_split_subagent_count(&app), 3);
+
+        // Worktrees sidebar focused replaces Stage with diff -> only pinned a2 (2) remains visible
+        app.interaction.focused_pane = FocusedPane::Tree;
+        app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+        assert_eq!(visible_split_subagent_count(&app), 2);
     }
 }

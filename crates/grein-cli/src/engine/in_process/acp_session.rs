@@ -31,6 +31,16 @@ pub(super) struct AppliedConfigUpdate {
 }
 
 #[derive(Default)]
+struct SessionMetaFallback {
+    model: Option<String>,
+    mode: Option<String>,
+    effort: Option<String>,
+    config_options: Vec<AgentConfigOption>,
+    available_commands: Vec<AgentSlashCommand>,
+    plan_entries: Vec<PlanEntry>,
+}
+
+#[derive(Default)]
 pub(super) struct ReplaySessionSeed {
     pub(super) model: Option<String>,
     pub(super) mode: Option<String>,
@@ -253,6 +263,9 @@ impl EngineRuntime {
         };
 
         let events_rx = events_rx.unwrap_or_else(|| driver.subscribe_session(&info.session_id));
+        provider
+            .subagent_observer
+            .bind_thread_session(thread_id, &info.session_id, None);
         let listener_handle = spawn_session_listener_with_observer(
             Arc::clone(self),
             Arc::clone(&provider.subagent_observer),
@@ -335,59 +348,79 @@ impl EngineRuntime {
         }
 
         if emit_initial_meta {
-            let (final_model, final_mode, final_effort, final_opts, final_cmds, final_plan) = {
-                let state = self.lock()?;
-                state
-                    .active_acp_sessions
-                    .get(thread_id)
-                    .map(|e| {
-                        (
-                            e.model.clone(),
-                            e.mode.clone(),
-                            e.effort.clone(),
-                            e.config_options.clone(),
-                            e.available_commands.clone(),
-                            e.plan_entries.clone(),
-                        )
-                    })
-                    .unwrap_or((
-                        model,
-                        mode,
-                        effort,
-                        config_options,
-                        seed.available_commands,
-                        seed.plan_entries,
-                    ))
-            };
-            if final_model.is_some() || final_mode.is_some() || final_effort.is_some() {
-                self.emit_tui(EngineStreamEvent::AgentMetaUpdated {
-                    thread_id: thread_id.to_string(),
-                    model: final_model,
-                    mode: final_mode,
-                    effort: final_effort,
-                });
-            }
-            if !final_opts.is_empty() {
-                self.emit_tui(EngineStreamEvent::AgentConfigUpdated {
-                    thread_id: thread_id.to_string(),
-                    config_options: final_opts,
-                });
-            }
-            if !final_cmds.is_empty() {
-                self.emit_tui(EngineStreamEvent::AgentCommandsUpdated {
-                    thread_id: thread_id.to_string(),
-                    commands: final_cmds,
-                });
-            }
-            if !final_plan.is_empty() {
-                self.emit_tui(EngineStreamEvent::PlanUpdated {
-                    thread_id: thread_id.to_string(),
-                    entries: final_plan,
-                });
-            }
+            self.emit_session_meta_snapshot(
+                thread_id,
+                Some(SessionMetaFallback {
+                    model,
+                    mode,
+                    effort,
+                    config_options,
+                    available_commands: seed.available_commands,
+                    plan_entries: seed.plan_entries,
+                }),
+            )?;
         }
 
         Ok(handle)
+    }
+
+    fn emit_session_meta_snapshot(
+        &self,
+        thread_id: &str,
+        fallback: Option<SessionMetaFallback>,
+    ) -> Result<(), EngineError> {
+        let fb = fallback.unwrap_or_default();
+        let (final_model, final_mode, final_effort, final_opts, final_cmds, final_plan) = {
+            let state = self.lock()?;
+            state
+                .active_acp_sessions
+                .get(thread_id)
+                .map(|e| {
+                    (
+                        e.model.clone(),
+                        e.mode.clone(),
+                        e.effort.clone(),
+                        e.config_options.clone(),
+                        e.available_commands.clone(),
+                        e.plan_entries.clone(),
+                    )
+                })
+                .unwrap_or((
+                    fb.model,
+                    fb.mode,
+                    fb.effort,
+                    fb.config_options,
+                    fb.available_commands,
+                    fb.plan_entries,
+                ))
+        };
+        if final_model.is_some() || final_mode.is_some() || final_effort.is_some() {
+            self.emit_tui(EngineStreamEvent::AgentMetaUpdated {
+                thread_id: thread_id.to_string(),
+                model: final_model,
+                mode: final_mode,
+                effort: final_effort,
+            });
+        }
+        if !final_opts.is_empty() {
+            self.emit_tui(EngineStreamEvent::AgentConfigUpdated {
+                thread_id: thread_id.to_string(),
+                config_options: final_opts,
+            });
+        }
+        if !final_cmds.is_empty() {
+            self.emit_tui(EngineStreamEvent::AgentCommandsUpdated {
+                thread_id: thread_id.to_string(),
+                commands: final_cmds,
+            });
+        }
+        if !final_plan.is_empty() {
+            self.emit_tui(EngineStreamEvent::PlanUpdated {
+                thread_id: thread_id.to_string(),
+                entries: final_plan,
+            });
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -411,7 +444,7 @@ impl EngineRuntime {
             )
             .await?;
 
-        {
+        let existing_handle = {
             let mut state = self.lock()?;
             let stale = state.active_acp_sessions.get(thread_id).is_some_and(|s| {
                 s.provider_id != provider.id
@@ -422,17 +455,24 @@ impl EngineRuntime {
             if stale {
                 state.active_acp_sessions.remove(thread_id);
             }
-            if let Some(existing) = state.active_acp_sessions.get(thread_id) {
-                return Ok((
-                    driver,
-                    ActiveSessionHandle {
-                        session_id: existing.session_id.clone(),
-                        driver_gen: existing.driver_gen,
-                        supports_image_prompts: existing.supports_image_prompts,
-                        cmd_tx: existing.cmd_tx.clone(),
-                    },
-                ));
+            state
+                .active_acp_sessions
+                .get(thread_id)
+                .map(|existing| ActiveSessionHandle {
+                    session_id: existing.session_id.clone(),
+                    driver_gen: existing.driver_gen,
+                    supports_image_prompts: existing.supports_image_prompts,
+                    cmd_tx: existing.cmd_tx.clone(),
+                })
+        };
+        if let Some(handle) = existing_handle {
+            provider
+                .subagent_observer
+                .bind_thread_session(thread_id, &handle.session_id, None);
+            if emit_initial_meta {
+                self.emit_session_meta_snapshot(thread_id, None)?;
             }
+            return Ok((driver, handle));
         }
 
         let mut payload = ContextCompiler::new("")
@@ -546,6 +586,11 @@ impl EngineRuntime {
                 emit_initial_meta,
             )
             .await?;
+        provider.subagent_observer.bind_thread_session(
+            thread_id,
+            &handle.session_id,
+            Some(&session_cwd.to_string_lossy()),
+        );
 
         Ok((driver, handle))
     }

@@ -245,21 +245,26 @@ impl App {
     }
 
     fn focus_split_slot_from_mouse(&mut self, hit: &SplitPaneHit) {
-        self.split.focus_slot(hit.slot_id);
-        let Some(ref tid) = hit.thread_id else {
-            return;
-        };
         if hit.is_preview {
             return;
         }
+        let Some(ref tid) = hit.thread_id else {
+            self.split.focus_slot(hit.slot_id);
+            return;
+        };
         if tid != &self.thread_store.active_thread_id {
-            let _ = self.request_activate_thread(tid, true);
-        } else if self.is_group_thread(tid) {
-            self.focus_tree();
-        } else if self.is_terminal_thread(tid) {
-            self.set_focus(FocusedPane::Terminal);
+            if self.request_activate_thread(tid, true) {
+                self.split.focus_slot(hit.slot_id);
+            }
         } else {
-            self.set_focus(FocusedPane::Composer);
+            self.split.focus_slot(hit.slot_id);
+            if self.is_group_thread(tid) {
+                self.focus_tree();
+            } else if self.is_terminal_thread(tid) {
+                self.set_focus(FocusedPane::Terminal);
+            } else {
+                self.set_focus(FocusedPane::Composer);
+            }
         }
     }
 
