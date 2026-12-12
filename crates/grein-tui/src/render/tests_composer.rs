@@ -217,3 +217,135 @@ fn composer_layout_preserves_zwj_grapheme_and_wide_cursor_col() {
     );
     assert_eq!((layout.cursor_row, layout.cursor_col), (1, 0));
 }
+
+#[test]
+fn test_composer_markdown_unlocks_extended_languages_and_multiline_state() {
+    let tokyo = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    let syn = crate::syntax::SyntaxPalette::from_theme(&tokyo);
+    let samples = [
+        (
+            "java",
+            "```java\n/* start\n   mid */\npublic class App {\n  String s = \"ok\";\n}\n```",
+            "mid",
+            syn.comment,
+            "public",
+            syn.keyword,
+        ),
+        (
+            "css",
+            "```css\n/* start\n   mid */\nbody { color: #fff; }\n```",
+            "mid",
+            syn.comment,
+            "color",
+            syn.attribute,
+        ),
+        (
+            "html",
+            "```html\n<!-- start\n   mid -->\n<div class=\"a\">x</div>\n```",
+            "mid",
+            syn.comment,
+            "div",
+            syn.attribute,
+        ),
+        (
+            "ruby",
+            "```ruby\n# note\nputs <<~TXT\n  hello\nTXT\ndef go; end\n```",
+            "hello",
+            syn.string,
+            "def",
+            syn.keyword,
+        ),
+        (
+            "dockerfile",
+            "```dockerfile\n# note\nFROM alpine:3.19\nRUN echo \"ok\"\n```",
+            "# note",
+            syn.comment,
+            "FROM",
+            syn.keyword,
+        ),
+        (
+            "hcl",
+            "```hcl\n/* start\n   mid */\nresource \"x\" \"y\" {\n  a = \"b\"\n}\n```",
+            "mid",
+            syn.comment,
+            "\"b\"",
+            syn.string,
+        ),
+    ];
+
+    for (lang, md, multi_needle, multi_fg, tok_needle, tok_fg) in samples {
+        let styles = style_composer_markdown(md, &tokyo);
+        assert_eq!(styles.len(), md.len(), "length mismatch for {lang}");
+        let multi_idx = md.find(multi_needle).unwrap();
+        assert_eq!(
+            styles[multi_idx].fg,
+            Some(multi_fg),
+            "multiline state fg mismatch for {lang} at {multi_needle:?}"
+        );
+        let tok_idx = md.find(tok_needle).unwrap();
+        assert_eq!(
+            styles[tok_idx].fg,
+            Some(tok_fg),
+            "token fg mismatch for {lang} at {tok_needle:?}"
+        );
+        assert!(
+            !styles[tok_idx].add_modifier.contains(Modifier::DIM),
+            "{lang} should not fall back to plain DIM styling"
+        );
+    }
+}
+
+#[test]
+fn test_composer_markdown_theme_palettes_info_suffixes_and_unclosed_fences() {
+    let md = "```rust,no_run\nlet ident = 1;\n```\n```ts:src/app.ts\nconst s = \"hi\";\n```\n```python{hl=1}\ndef fn_name():\n  return 1\n```\n```ansi\n\x1b[31mred\x1b[0m\n```\n```java\n/* open\nstill comment */\npublic class Live {}";
+    for preset in [
+        ThemePreset::TokyoNight,
+        ThemePreset::CatppuccinLatte,
+        ThemePreset::GruvboxDark,
+        ThemePreset::Ansi,
+    ] {
+        let theme = ThemePalette::from_preset(preset);
+        let styles = style_composer_markdown(md, &theme);
+        assert_eq!(styles.len(), md.len());
+
+        let let_idx = md.find("let").unwrap();
+        assert_eq!(styles[let_idx].fg, Some(theme.accent_secondary));
+
+        let ident_idx = md.find("ident").unwrap();
+        if let Some(expected_text) = super::layout::theme_text_fg(&theme) {
+            assert_eq!(styles[ident_idx].fg, Some(expected_text), "{preset:?}");
+        } else {
+            assert_eq!(styles[ident_idx].fg, Some(Color::Reset), "{preset:?}");
+        }
+
+        let str_idx = md.find("\"hi\"").unwrap();
+        assert_eq!(styles[str_idx].fg, Some(theme.success), "{preset:?}");
+
+        let def_idx = md.find("def").unwrap();
+        assert_eq!(styles[def_idx].fg, Some(theme.accent_secondary), "{preset:?}");
+
+        let ansi_idx = md.find("red").unwrap();
+        assert_eq!(styles[ansi_idx].fg, Some(theme.inline_code), "{preset:?}");
+        assert!(styles[ansi_idx].add_modifier.contains(Modifier::DIM));
+
+        let live_comment_idx = md.find("still comment").unwrap();
+        assert_eq!(
+            styles[live_comment_idx].fg,
+            Some(theme.code_comment),
+            "unclosed streaming fence should highlight multi-line comment for {preset:?}"
+        );
+
+        let live_kw_idx = md.find("public").unwrap();
+        assert_eq!(styles[live_kw_idx].fg, Some(theme.accent_secondary), "{preset:?}");
+    }
+
+    let unclosed = "```java\npublic class Stream {}";
+    let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    let layout = layout_composer_visual_rows_styled(unclosed, unclosed.len(), Some(80), Some(&theme));
+    let rendered: Vec<String> = layout
+        .lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert_eq!(rendered, vec!["```java", "public class Stream {}"]);
+}

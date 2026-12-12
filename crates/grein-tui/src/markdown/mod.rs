@@ -158,6 +158,13 @@ fn render_markdown_internal(
     )
 }
 
+pub(super) fn normalize_fence_tag(info: &str) -> &str {
+    info.trim()
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ':' | '{' | ';'))
+        .next()
+        .unwrap_or("")
+}
+
 pub(crate) fn parse_opening_fence(line: &str) -> Option<(char, usize, String)> {
     let trimmed_start = line.trim_start();
     let first = trimmed_start.chars().next()?;
@@ -172,7 +179,7 @@ pub(crate) fn parse_opening_fence(line: &str) -> Option<(char, usize, String)> {
     if first == '`' && info.contains('`') {
         return None;
     }
-    let lang = info.split_whitespace().next().unwrap_or("").to_string();
+    let lang = normalize_fence_tag(info).to_string();
     Some((first, fence_len, lang))
 }
 
@@ -337,6 +344,30 @@ mod tests {
         );
         assert_eq!(lines[1].line.spans[0].style.fg, Some(palette.code_comment));
         assert_eq!(lines[4].line.spans[0].style.fg, Some(Color::Green));
+    }
+
+    #[test]
+    fn test_parse_opening_fence_normalizes_info_string_delimiters() {
+        assert_eq!(parse_opening_fence("```"), Some(('`', 3, String::new())));
+        assert_eq!(parse_opening_fence("```rust"), Some(('`', 3, "rust".into())));
+        assert_eq!(
+            parse_opening_fence("  ```rust,no_run"),
+            Some(('`', 3, "rust".into()))
+        );
+        assert_eq!(
+            parse_opening_fence("```ts:src/app.ts"),
+            Some(('`', 3, "ts".into()))
+        );
+        assert_eq!(
+            parse_opening_fence("~~~python{hl=1}"),
+            Some(('~', 3, "python".into()))
+        );
+        assert_eq!(
+            parse_opening_fence("````java;meta extra"),
+            Some(('`', 4, "java".into()))
+        );
+        assert_eq!(parse_opening_fence("```ansi"), Some(('`', 3, "ansi".into())));
+        assert_eq!(parse_opening_fence("```rust `bad`"), None);
     }
 }
 
