@@ -317,3 +317,114 @@ fn test_default_palette_and_22_language_highlighting() {
         assert!(has_styled, "expected highlighted spans for {lang}: {lines:?}");
     }
 }
+
+#[test]
+fn test_pass1_fixes_attribute_distinctness_imports_arrows_escapes_and_empty_lines() {
+    use crate::theme::ThemePreset;
+
+    for &preset in ThemePreset::all() {
+        let mut theme = ThemePalette::from_preset(preset);
+        let syn = SyntaxPalette::from_theme(&theme);
+        if preset == ThemePreset::Ansi {
+            theme.text = Color::White;
+            let partial_override = SyntaxPalette::from_theme(&theme);
+            assert_eq!(partial_override.function, Color::Blue);
+            assert_eq!(partial_override.attribute, Color::LightBlue);
+        } else {
+            assert_ne!(syn.attribute, syn.type_name, "{preset:?}");
+            assert_ne!(syn.attribute, syn.number, "{preset:?}");
+            assert_ne!(syn.attribute, syn.function, "{preset:?}");
+            assert_ne!(syn.attribute, syn.keyword, "{preset:?}");
+        }
+    }
+
+    let mut custom = ThemePalette::from_preset(ThemePreset::Ansi);
+    custom.panel_bg = Color::Indexed(0);
+    custom.bg = Color::Indexed(0);
+    custom.diff_hunk = Color::Indexed(0);
+    custom.error = Color::Reset;
+    custom.user_accent = Color::Green;
+    let custom_syn = SyntaxPalette::from_theme(&custom);
+    assert_ne!(custom_syn.attribute, Color::Indexed(0));
+    assert_ne!(custom_syn.attribute, Color::Reset);
+
+    let tokyo = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    let syn = SyntaxPalette::from_theme(&tokyo);
+    let hl = default_highlighter();
+
+    let py = hl.highlight_block_with_palette("python", "from sys import argv", &syn);
+    assert!(
+        py[0]
+            .spans
+            .iter()
+            .any(|s| s.content == "import" && s.style.fg == Some(syn.keyword)),
+        "expected Python import as keyword: {:?}",
+        py[0].spans
+    );
+
+    let c_code = hl.highlight_block_with_palette("c", "#include <stdio.h>\n#define X 1 \\\n\nint y = 2;", &syn);
+    assert!(
+        c_code[0]
+            .spans
+            .iter()
+            .any(|s| s.content.contains("include") && s.style.fg == Some(syn.attribute)),
+        "expected C #include as attribute: {:?}",
+        c_code[0].spans
+    );
+    assert!(
+        c_code[3]
+            .spans
+            .iter()
+            .any(|s| s.content == "2" && s.style.fg == Some(syn.number)),
+        "expected empty line after macro continuation to advance parser state cleanly: {:?}",
+        c_code[3].spans
+    );
+
+    let js = hl.highlight_block_with_palette("js", "const f = (x) => x;", &syn);
+    assert!(
+        js[0]
+            .spans
+            .iter()
+            .any(|s| s.content == "=>" && s.style.fg == Some(syn.operator)),
+        "expected JS arrow => as operator: {:?}",
+        js[0].spans
+    );
+
+    let rs_escaped = hl.highlight_block_with_palette(
+        "rust",
+        "let q = '\\''; let hx = '\\x7f'; let uc = '\\u{41}'; let unclosed = '\\z + &'a;",
+        &syn,
+    );
+    assert!(
+        rs_escaped[0]
+            .spans
+            .iter()
+            .any(|s| s.content == "'\\''" && s.style.fg == Some(syn.string)),
+        "expected escaped single-quote char literal highlighted: {:?}",
+        rs_escaped[0].spans
+    );
+    assert!(
+        rs_escaped[0]
+            .spans
+            .iter()
+            .any(|s| s.content.contains("\\x7f") && s.style.fg == Some(syn.string)),
+        "expected hex escape char literal highlighted: {:?}",
+        rs_escaped[0].spans
+    );
+    assert!(
+        rs_escaped[0]
+            .spans
+            .iter()
+            .any(|s| s.content.contains("\\u{41}") && s.style.fg == Some(syn.string)),
+        "expected unicode escape char literal highlighted: {:?}",
+        rs_escaped[0].spans
+    );
+    assert!(
+        !rs_escaped[0]
+            .spans
+            .iter()
+            .any(|s| s.style.fg == Some(syn.string) && s.content.contains("'a")),
+        "invalid backslash escape must not scan unboundedly into later lifetime: {:?}",
+        rs_escaped[0].spans
+    );
+}

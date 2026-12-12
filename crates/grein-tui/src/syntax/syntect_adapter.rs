@@ -31,10 +31,13 @@ pub(super) struct HighlightCacheKey {
 struct SyntaxScopes {
     comment: Scope,
     comment_block: Scope,
-    attribute: [Scope; 16],
+    attribute: [Scope; 15],
+    keyword_control_import: Scope,
+    c_like: [Scope; 3],
     string: Scope,
     constant_numeric: Scope,
     storage_type: Scope,
+    storage_type_arrow: Scope,
     type_name: [Scope; 7],
     function: [Scope; 3],
     punctuation: Scope,
@@ -68,12 +71,14 @@ impl SyntaxScopes {
                 s("punctuation.definition.table"),
                 s("support.type.property-name"),
                 s("entity.other.attribute-name"),
-                s("keyword.control.import"),
                 s("keyword.control.directive"),
             ],
+            keyword_control_import: s("keyword.control.import"),
+            c_like: [s("source.c"), s("source.c++"), s("source.objc")],
             string: s("string"),
             constant_numeric: s("constant.numeric"),
             storage_type: s("storage.type"),
+            storage_type_arrow: s("storage.type.function.arrow"),
             type_name: [
                 s("support.type"),
                 s("entity.name.type"),
@@ -256,11 +261,12 @@ impl SyntectCodeHighlighter {
         palette: &SyntaxPalette,
     ) -> Line<'static> {
         if line.is_empty() {
-            let style = if has_scope(scope_stack, scopes().comment) {
-                comment_style(palette.comment)
-            } else {
-                plain_style()
-            };
+            if let Ok(ops) = parse_state.parse_line("\n", ss) {
+                for (_, op) in ScopeRegionIterator::new(&ops, "\n") {
+                    let _ = scope_stack.apply(op);
+                }
+            }
+            let style = map_scope_to_style(scope_stack, "", palette);
             return Line::from(Span::styled(String::new(), style));
         }
 
@@ -458,7 +464,10 @@ fn map_scope_to_style(stack: &ScopeStack, text: &str, palette: &SyntaxPalette) -
         return comment_style(palette.comment);
     }
 
-    if has_any_scope(stack, &sc.attribute) {
+    if has_any_scope(stack, &sc.attribute)
+        || (has_scope(stack, sc.keyword_control_import)
+            && (text.trim_start().starts_with('#') || has_any_scope(stack, &sc.c_like)))
+    {
         return attr_style(palette.attribute);
     }
 
@@ -468,6 +477,10 @@ fn map_scope_to_style(stack: &ScopeStack, text: &str, palette: &SyntaxPalette) -
 
     if has_scope(stack, sc.constant_numeric) {
         return number_style(palette.number);
+    }
+
+    if has_scope(stack, sc.storage_type_arrow) {
+        return operator_style(palette.operator);
     }
 
     if has_scope(stack, sc.storage_type) {
@@ -603,16 +616,36 @@ fn rust_char_literal_end(text: &str, start: usize) -> Option<usize> {
         return None;
     }
     if first == '\\' {
-        let mut i = after_open + 1;
-        while i < text.len() {
-            let ch = text[i..].chars().next()?;
-            if ch == '\'' {
-                return Some(i + 1);
+        let esc_start = after_open + 1;
+        let esc = text.get(esc_start..)?.chars().next()?;
+        if matches!(esc, '\'' | '"' | '\\' | 'n' | 'r' | 't' | '0') {
+            let close_idx = esc_start + esc.len_utf8();
+            return text
+                .get(close_idx..)?
+                .starts_with('\'')
+                .then_some(close_idx + 1);
+        }
+        if esc == 'x' {
+            let close_idx = esc_start + 3;
+            let hex = text.get(esc_start + 1..close_idx)?;
+            return (hex.bytes().all(|b| b.is_ascii_hexdigit())
+                && text.get(close_idx..)?.starts_with('\''))
+            .then_some(close_idx + 1);
+        }
+        if esc == 'u' && text.get(esc_start + 1..)?.starts_with('{') {
+            let rest = text.get(esc_start + 2..)?;
+            let end_brace = rest.find('}')?;
+            if (1..=6).contains(&end_brace)
+                && rest[..end_brace]
+                    .bytes()
+                    .all(|b| b == b'_' || b.is_ascii_hexdigit())
+            {
+                let close_idx = esc_start + 2 + end_brace + 1;
+                return text
+                    .get(close_idx..)?
+                    .starts_with('\'')
+                    .then_some(close_idx + 1);
             }
-            if ch == '\n' || ch == '\r' {
-                return None;
-            }
-            i += ch.len_utf8();
         }
         None
     } else {

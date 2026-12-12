@@ -48,7 +48,6 @@ impl SyntaxPalette {
     pub fn from_theme(theme: &ThemePalette) -> Self {
         let is_ansi_terminal = theme.bg == Color::Reset
             && theme.panel_bg == Color::Reset
-            && theme.text == Color::Reset
             && !matches!(theme.accent, Color::Rgb(..));
         if is_ansi_terminal {
             return Self {
@@ -137,25 +136,45 @@ fn pick_attribute_color(theme: &ThemePalette) -> Color {
         theme.dirty,
         theme.border_focused,
     ];
+    let visible =
+        |c: Color| c != theme.panel_bg && c != Color::Reset && meets_aa_contrast(c, theme.panel_bg);
     candidates
         .iter()
         .copied()
         .find(|&c| {
-            c != theme.accent && c != theme.warning && meets_aa_contrast(c, theme.panel_bg)
+            visible(c)
+                && c != theme.accent
+                && c != theme.warning
+                && c != theme.heading
+                && c != theme.accent_secondary
+                && c != theme.success
+                && c != theme.muted
         })
         .or_else(|| {
             candidates
                 .iter()
                 .copied()
-                .find(|&c| c != theme.accent && c != theme.warning)
+                .find(|&c| visible(c) && c != theme.accent && c != theme.warning)
+        })
+        .or_else(|| {
+            candidates.iter().copied().find(|&c| {
+                c != theme.panel_bg
+                    && c != Color::Reset
+                    && c != theme.accent
+                    && c != theme.warning
+            })
+        })
+        .or_else(|| {
+            candidates
+                .iter()
+                .copied()
+                .find(|&c| c != theme.panel_bg && c != Color::Reset && c != theme.accent)
         })
         .unwrap_or_else(|| {
-            if theme.diff_hunk != theme.accent {
-                theme.diff_hunk
-            } else if theme.dirty != theme.accent {
-                theme.dirty
-            } else {
+            if theme.border_focused != theme.panel_bg && theme.border_focused != Color::Reset {
                 theme.border_focused
+            } else {
+                theme.text
             }
         })
 }
