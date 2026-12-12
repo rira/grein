@@ -1,57 +1,191 @@
-use std::sync::OnceLock;
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Mutex, OnceLock};
 
+use lru::LruCache;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use syntect::easy::ScopeRegionIterator;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
 use super::{
-    attr_style, comment_style, kw_style, number_style, plain_style, push_span, string_style,
-    type_style, CodeSyntaxHighlighter, Lang, SyntaxPalette,
+    attr_style, comment_style, function_style, kw_style, normalize_lang_tag, number_style,
+    operator_style, plain_style, push_span, string_style, type_style, CodeSyntaxHighlighter, Lang,
+    SyntaxPalette,
 };
 
+const BLOCK_CACHE_CAPACITY: usize = 128;
+const MAX_CACHEABLE_BLOCK_BYTES: usize = 32 * 1024;
+
 static EXTRA_SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
+static SYNTAX_SCOPES: OnceLock<SyntaxScopes> = OnceLock::new();
+static BLOCK_CACHE: OnceLock<Mutex<LruCache<HighlightCacheKey, Arc<Vec<Line<'static>>>>>> =
+    OnceLock::new();
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct HighlightCacheKey {
+    pub(super) lang_cache_key: String,
+    pub(super) code: String,
+    pub(super) palette: SyntaxPalette,
+}
+
+struct SyntaxScopes {
+    comment: Scope,
+    comment_block: Scope,
+    attribute: [Scope; 16],
+    string: Scope,
+    constant_numeric: Scope,
+    storage_type: Scope,
+    type_name: [Scope; 7],
+    function: [Scope; 3],
+    punctuation: Scope,
+    lifetime: [Scope; 2],
+    keyword: [Scope; 3],
+    keyword_operator: Scope,
+    variable_other_member: Scope,
+    source_toml: Scope,
+    source_yaml: Scope,
+    source_rust: Scope,
+}
+
+impl SyntaxScopes {
+    fn compile() -> Self {
+        let s = |name: &str| Scope::new(name).expect("valid static TextMate scope");
+        Self {
+            comment: s("comment"),
+            comment_block: s("comment.block"),
+            attribute: [
+                s("meta.attribute"),
+                s("meta.annotation"),
+                s("meta.decorator"),
+                s("entity.name.function.decorator"),
+                s("punctuation.definition.annotation"),
+                s("support.macro"),
+                s("entity.name.macro"),
+                s("meta.mapping.key"),
+                s("entity.name.tag"),
+                s("entity.name.section"),
+                s("meta.tag.table"),
+                s("punctuation.definition.table"),
+                s("support.type.property-name"),
+                s("entity.other.attribute-name"),
+                s("keyword.control.import"),
+                s("keyword.control.directive"),
+            ],
+            string: s("string"),
+            constant_numeric: s("constant.numeric"),
+            storage_type: s("storage.type"),
+            type_name: [
+                s("support.type"),
+                s("entity.name.type"),
+                s("entity.name.class"),
+                s("entity.name.struct"),
+                s("entity.name.enum"),
+                s("entity.name.interface"),
+                s("support.class"),
+            ],
+            function: [
+                s("entity.name.function"),
+                s("support.function"),
+                s("variable.function"),
+            ],
+            punctuation: s("punctuation"),
+            lifetime: [s("storage.modifier.lifetime"), s("entity.name.lifetime")],
+            keyword: [s("keyword"), s("storage.modifier"), s("constant.language")],
+            keyword_operator: s("keyword.operator"),
+            variable_other_member: s("variable.other.member"),
+            source_toml: s("source.toml"),
+            source_yaml: s("source.yaml"),
+            source_rust: s("source.rust"),
+        }
+    }
+}
 
 fn syntax_set() -> &'static SyntaxSet {
     EXTRA_SYNTAXES.get_or_init(two_face::syntax::extra_newlines)
+}
+
+fn scopes() -> &'static SyntaxScopes {
+    SYNTAX_SCOPES.get_or_init(SyntaxScopes::compile)
+}
+
+pub(super) fn block_cache() -> &'static Mutex<LruCache<HighlightCacheKey, Arc<Vec<Line<'static>>>>> {
+    BLOCK_CACHE.get_or_init(|| {
+        Mutex::new(LruCache::new(
+            NonZeroUsize::new(BLOCK_CACHE_CAPACITY).expect("non-zero LRU capacity"),
+        ))
+    })
+}
+
+fn alias_candidates(norm: &str) -> (&str, Option<&str>) {
+    match norm {
+        "rs" | "rust" => ("rs", None),
+        "tsx" => ("tsx", None),
+        "ts" | "typescript" => ("ts", None),
+        "jsx" => ("jsx", None),
+        "js" | "javascript" => ("js", None),
+        "py" | "python" => ("py", None),
+        "sh" | "bash" | "zsh" | "shell" | "shellscript" | "ksh" | "console" | "shellsession" => {
+            ("sh", None)
+        }
+        "fish" => ("fish", Some("sh")),
+        "json" | "jsonc" | "json5" | "jsonl" => ("json", None),
+        "toml" => ("toml", None),
+        "yaml" | "yml" => ("yaml", None),
+        "nix" => ("nix", None),
+        "sql" => ("sql", None),
+        "go" => ("go", None),
+        "c" => ("c", None),
+        "cpp" | "cc" | "cxx" | "c++" | "h" | "hpp" => ("cpp", None),
+        "diff" | "patch" => ("diff", None),
+        "dockerfile" | "docker" => ("Dockerfile", None),
+        "makefile" | "make" | "mk" | "gnumake" => ("Makefile", None),
+        "tf" | "hcl" | "terraform" => ("tf", Some("hcl")),
+        "csharp" | "cs" | "c#" => ("cs", None),
+        "fsharp" | "fs" | "f#" => ("fs", None),
+        "kotlin" | "kt" | "kts" => ("kt", None),
+        "ruby" | "rb" => ("rb", None),
+        "elixir" | "ex" | "exs" => ("ex", None),
+        "powershell" | "ps1" | "pwsh" => ("ps1", Some("sh")),
+        "graphql" | "gql" => ("graphql", None),
+        "proto" | "protobuf" => ("proto", None),
+        "svelte" => ("svelte", Some("html")),
+        "vue" => ("vue", Some("html")),
+        "objective-c" | "objc" => ("m", None),
+        "haskell" | "hs" => ("hs", None),
+        "ocaml" | "ml" => ("ml", None),
+        "clojure" | "clj" => ("clj", None),
+        "erlang" | "erl" => ("erl", None),
+        "perl" | "pl" => ("pl", None),
+        "latex" | "tex" => ("tex", None),
+        "ini" | "cfg" | "conf" => ("ini", None),
+        "gradle" => ("groovy", None),
+        "cmake" => ("CMakeLists.txt", Some("cmake")),
+        other => (other, None),
+    }
+}
+
+fn lookup_syntax_candidate<'a>(ss: &'a SyntaxSet, candidate: &str) -> Option<&'a SyntaxReference> {
+    ss.find_syntax_by_token(candidate)
+        .or_else(|| ss.find_syntax_by_extension(candidate))
+        .or_else(|| ss.find_syntax_by_name(candidate))
+        .or_else(|| {
+            ss.syntaxes()
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case(candidate))
+        })
 }
 
 pub(super) struct SyntectCodeHighlighter;
 
 impl SyntectCodeHighlighter {
     fn resolve_syntax<'a>(ss: &'a SyntaxSet, lang_tag: &str) -> Option<&'a SyntaxReference> {
-        let norm = lang_tag
-            .trim()
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let norm = normalize_lang_tag(lang_tag);
         if norm.is_empty() || matches!(norm.as_str(), "markdown" | "md" | "text" | "txt" | "plain") {
             return None;
         }
-        let token = match norm.as_str() {
-            "rs" => "rs",
-            "rust" => "rs",
-            "tsx" => "tsx",
-            "ts" | "typescript" => "ts",
-            "jsx" => "jsx",
-            "js" | "javascript" => "js",
-            "py" | "python" => "py",
-            "sh" | "bash" | "zsh" | "shell" => "sh",
-            "json" | "jsonc" => "json",
-            "toml" => "toml",
-            "yaml" | "yml" => "yaml",
-            "nix" => "nix",
-            "sql" => "sql",
-            "go" => "go",
-            "c" => "c",
-            "cpp" | "cc" | "cxx" | "c++" | "h" | "hpp" => "cpp",
-            "diff" | "patch" => "diff",
-            other => other,
-        };
-        ss.find_syntax_by_token(token)
-            .or_else(|| ss.find_syntax_by_extension(token))
-            .or_else(|| ss.find_syntax_by_name(token))
+        let (primary, fallback) = alias_candidates(&norm);
+        lookup_syntax_candidate(ss, primary)
+            .or_else(|| fallback.and_then(|fb| lookup_syntax_candidate(ss, fb)))
     }
 
     fn resolve_lang_syntax(ss: &SyntaxSet, lang: Lang) -> Option<&SyntaxReference> {
@@ -73,6 +207,44 @@ impl SyntectCodeHighlighter {
         ss.find_syntax_by_token(token)
     }
 
+    fn render_block_uncached(
+        lang_tag: &str,
+        code: &str,
+        palette: &SyntaxPalette,
+    ) -> Vec<Line<'static>> {
+        let lang = Lang::from_fence_tag(lang_tag);
+        if lang == Lang::Diff {
+            return code
+                .lines()
+                .map(|l| highlight_diff_line(l, palette))
+                .collect();
+        }
+        let ss = syntax_set();
+        let syntax =
+            Self::resolve_syntax(ss, lang_tag).or_else(|| Self::resolve_lang_syntax(ss, lang));
+
+        let Some(syntax) = syntax else {
+            return code
+                .lines()
+                .map(|l| Line::from(Span::styled(l.to_string(), plain_style())))
+                .collect();
+        };
+
+        let mut parse_state = ParseState::new(syntax);
+        let mut scope_stack = ScopeStack::new();
+        code.lines()
+            .map(|line| {
+                Self::highlight_with_state(
+                    ss,
+                    &mut parse_state,
+                    &mut scope_stack,
+                    line,
+                    palette,
+                )
+            })
+            .collect()
+    }
+
     fn highlight_with_state(
         ss: &SyntaxSet,
         parse_state: &mut ParseState,
@@ -81,7 +253,7 @@ impl SyntectCodeHighlighter {
         palette: &SyntaxPalette,
     ) -> Line<'static> {
         if line.is_empty() {
-            let style = if has_scope_prefix(scope_stack, "comment") {
+            let style = if has_scope(scope_stack, scopes().comment) {
                 comment_style(palette.comment)
             } else {
                 plain_style()
@@ -169,6 +341,7 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
 
         let mut parse_state = ParseState::new(syntax);
         let mut scope_stack = ScopeStack::new();
+        let comment_block = scopes().comment_block;
 
         if *in_block_comment && supports_block_comments(lang) {
             if line.is_empty() {
@@ -191,7 +364,7 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
                     for sp in rest_line.spans {
                         push_span(&mut spans, sp.content.as_ref(), sp.style);
                     }
-                    *in_block_comment = has_scope_prefix(&scope_stack, "comment.block");
+                    *in_block_comment = has_scope(&scope_stack, comment_block);
                 }
                 return Line::from(spans);
             }
@@ -201,7 +374,7 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
         let rendered =
             Self::highlight_with_state(ss, &mut parse_state, &mut scope_stack, line, palette);
         if supports_block_comments(lang) {
-            *in_block_comment = has_scope_prefix(&scope_stack, "comment.block");
+            *in_block_comment = has_scope(&scope_stack, comment_block);
         }
         rendered
     }
@@ -212,47 +385,26 @@ impl CodeSyntaxHighlighter for SyntectCodeHighlighter {
         code: &str,
         palette: &SyntaxPalette,
     ) -> Vec<Line<'static>> {
-        let lang = Lang::from_fence_tag(lang_tag);
-        if lang == Lang::Diff {
-            return code
-                .lines()
-                .map(|l| highlight_diff_line(l, palette))
-                .collect();
-        }
-        let ss = syntax_set();
-        let syntax = if lang == Lang::Plain {
-            if matches!(
-                lang_tag.trim().to_ascii_lowercase().as_str(),
-                "" | "text" | "txt" | "plain" | "markdown" | "md"
-            ) {
-                None
-            } else {
-                Self::resolve_syntax(ss, lang_tag)
+        let norm = normalize_lang_tag(lang_tag);
+        if code.len() <= MAX_CACHEABLE_BLOCK_BYTES {
+            let key = HighlightCacheKey {
+                lang_cache_key: norm.clone(),
+                code: code.to_string(),
+                palette: *palette,
+            };
+            let cached = {
+                let mut cache = block_cache().lock().unwrap_or_else(|e| e.into_inner());
+                cache.get(&key).map(Arc::clone)
+            };
+            if let Some(lines) = cached {
+                return (*lines).clone();
             }
-        } else {
-            Self::resolve_lang_syntax(ss, lang).or_else(|| Self::resolve_syntax(ss, lang_tag))
-        };
-
-        let Some(syntax) = syntax else {
-            return code
-                .lines()
-                .map(|l| Line::from(Span::styled(l.to_string(), plain_style())))
-                .collect();
-        };
-
-        let mut parse_state = ParseState::new(syntax);
-        let mut scope_stack = ScopeStack::new();
-        code.lines()
-            .map(|line| {
-                Self::highlight_with_state(
-                    ss,
-                    &mut parse_state,
-                    &mut scope_stack,
-                    line,
-                    palette,
-                )
-            })
-            .collect()
+            let rendered = Arc::new(Self::render_block_uncached(lang_tag, code, palette));
+            let mut cache = block_cache().lock().unwrap_or_else(|e| e.into_inner());
+            cache.put(key, Arc::clone(&rendered));
+            return (*rendered).clone();
+        }
+        Self::render_block_uncached(lang_tag, code, palette)
     }
 }
 
@@ -286,44 +438,36 @@ fn highlight_diff_line(line: &str, palette: &SyntaxPalette) -> Line<'static> {
     Line::from(Span::styled(line.to_string(), style))
 }
 
-fn has_scope_prefix(stack: &ScopeStack, prefix: &str) -> bool {
-    let target = Scope::new(prefix).ok();
-    target.is_some_and(|t| stack.as_slice().iter().any(|s| t.is_prefix_of(*s)))
+fn has_scope(stack: &ScopeStack, target: Scope) -> bool {
+    stack.as_slice().iter().any(|s| target.is_prefix_of(*s))
+}
+
+fn has_any_scope(stack: &ScopeStack, targets: &[Scope]) -> bool {
+    stack
+        .as_slice()
+        .iter()
+        .any(|s| targets.iter().any(|t| t.is_prefix_of(*s)))
 }
 
 fn map_scope_to_style(stack: &ScopeStack, text: &str, palette: &SyntaxPalette) -> Style {
-    if has_scope_prefix(stack, "comment") {
+    let sc = scopes();
+    if has_scope(stack, sc.comment) {
         return comment_style(palette.comment);
     }
 
-    if has_scope_prefix(stack, "meta.attribute")
-        || has_scope_prefix(stack, "meta.annotation")
-        || has_scope_prefix(stack, "meta.decorator")
-        || has_scope_prefix(stack, "entity.name.function.decorator")
-        || has_scope_prefix(stack, "punctuation.definition.annotation")
-        || has_scope_prefix(stack, "support.macro")
-        || has_scope_prefix(stack, "entity.name.macro")
-        || has_scope_prefix(stack, "meta.mapping.key")
-        || has_scope_prefix(stack, "entity.name.tag")
-        || has_scope_prefix(stack, "entity.name.section")
-        || has_scope_prefix(stack, "meta.tag.table")
-        || has_scope_prefix(stack, "punctuation.definition.table")
-        || has_scope_prefix(stack, "support.type.property-name")
-        || has_scope_prefix(stack, "keyword.control.import")
-        || has_scope_prefix(stack, "keyword.control.directive")
-    {
+    if has_any_scope(stack, &sc.attribute) {
         return attr_style(palette.attribute);
     }
 
-    if has_scope_prefix(stack, "string") {
+    if has_scope(stack, sc.string) {
         return string_style(palette.string);
     }
 
-    if has_scope_prefix(stack, "constant.numeric") {
+    if has_scope(stack, sc.constant_numeric) {
         return number_style(palette.number);
     }
 
-    if has_scope_prefix(stack, "storage.type") {
+    if has_scope(stack, sc.storage_type) {
         let word = text.trim();
         if matches!(
             word,
@@ -343,43 +487,71 @@ fn map_scope_to_style(stack: &ScopeStack, text: &str, palette: &SyntaxPalette) -
                 | "func"
                 | "var"
                 | "interface"
+                | "package"
+                | "import"
+                | "export"
+                | "val"
+                | "fun"
+                | "object"
+                | "record"
+                | "sealed"
+                | "protocol"
+                | "actor"
+                | "namespace"
+                | "using"
+                | "module"
+                | "end"
+                | "do"
+                | "proc"
+                | "sub"
+                | "local"
+                | "mut"
         ) {
             return kw_style(palette.keyword);
         }
         return type_style(palette.type_name);
     }
 
-    if has_scope_prefix(stack, "support.type")
-        || has_scope_prefix(stack, "entity.name.type")
-        || has_scope_prefix(stack, "entity.name.class")
-        || has_scope_prefix(stack, "entity.name.struct")
-        || has_scope_prefix(stack, "entity.name.enum")
-        || has_scope_prefix(stack, "entity.name.interface")
-        || has_scope_prefix(stack, "support.class")
-    {
+    if has_any_scope(stack, &sc.type_name) {
         return type_style(palette.type_name);
     }
 
-    if has_scope_prefix(stack, "storage.modifier.lifetime")
-        || has_scope_prefix(stack, "entity.name.lifetime")
-    {
+    if has_any_scope(stack, &sc.function) && !has_scope(stack, sc.punctuation) {
+        return function_style(palette.function);
+    }
+
+    if has_any_scope(stack, &sc.lifetime) {
         return plain_style();
     }
 
-    if has_scope_prefix(stack, "keyword")
-        || has_scope_prefix(stack, "storage.modifier")
-        || has_scope_prefix(stack, "constant.language")
-    {
-        if has_scope_prefix(stack, "keyword.operator")
-            && !matches!(text.trim(), "and" | "or" | "not" | "in" | "is" | "as")
-        {
-            return plain_style();
+    if has_any_scope(stack, &sc.keyword) {
+        if has_scope(stack, sc.keyword_operator) {
+            if matches!(
+                text.trim(),
+                "and"
+                    | "or"
+                    | "not"
+                    | "in"
+                    | "is"
+                    | "as"
+                    | "typeof"
+                    | "instanceof"
+                    | "new"
+                    | "delete"
+                    | "void"
+                    | "await"
+                    | "yield"
+                    | "sizeof"
+            ) {
+                return kw_style(palette.keyword);
+            }
+            return operator_style(palette.operator);
         }
         return kw_style(palette.keyword);
     }
 
-    if has_scope_prefix(stack, "variable.other.member")
-        && (has_scope_prefix(stack, "source.toml") || has_scope_prefix(stack, "source.yaml"))
+    if has_scope(stack, sc.variable_other_member)
+        && (has_scope(stack, sc.source_toml) || has_scope(stack, sc.source_yaml))
     {
         return attr_style(palette.attribute);
     }
@@ -394,11 +566,11 @@ fn push_mapped_slice(
     style: Style,
     palette: &SyntaxPalette,
 ) {
+    let sc = scopes();
     if style == plain_style()
         && text.contains('\'')
-        && has_scope_prefix(stack, "source.rust")
-        && !has_scope_prefix(stack, "storage.modifier.lifetime")
-        && !has_scope_prefix(stack, "entity.name.lifetime")
+        && has_scope(stack, sc.source_rust)
+        && !has_any_scope(stack, &sc.lifetime)
     {
         let mut i = 0usize;
         let mut plain_start = 0usize;
