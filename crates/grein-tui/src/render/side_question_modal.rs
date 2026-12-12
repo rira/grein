@@ -91,6 +91,12 @@ fn build_side_question_body_lines(
     lines
 }
 
+fn side_question_body_height(inner_h: u16) -> u16 {
+    let footer_rows = u16::from(inner_h >= 2);
+    let input_rows = u16::from(inner_h >= 3);
+    inner_h.saturating_sub(footer_rows + input_rows)
+}
+
 pub(crate) fn side_question_max_scroll(
     area: Rect,
     modal: &SideQuestionModal,
@@ -101,10 +107,10 @@ pub(crate) fn side_question_max_scroll(
     };
     let inner_w = popup.width.saturating_sub(2) as usize;
     let inner_h = popup.height.saturating_sub(2);
-    if inner_w == 0 || inner_h <= 3 {
+    let body_h = side_question_body_height(inner_h) as usize;
+    if inner_w == 0 || body_h == 0 {
         return 0;
     }
-    let body_h = inner_h.saturating_sub(3) as usize;
     let total = build_side_question_body_lines(modal, inner_w, 0, theme).len();
     total.saturating_sub(body_h).min(u16::MAX as usize) as u16
 }
@@ -140,7 +146,7 @@ pub(super) fn render_side_question_modal(
 
     let footer_rows = u16::from(inner.height >= 2);
     let input_rows = u16::from(inner.height >= 3);
-    let body_h = inner.height.saturating_sub(footer_rows + input_rows);
+    let body_h = side_question_body_height(inner.height);
 
     let body_lines =
         build_side_question_body_lines(modal, inner.width as usize, state.tick_count, theme);

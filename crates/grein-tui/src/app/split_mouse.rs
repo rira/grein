@@ -250,6 +250,8 @@ impl App {
         }
         let Some(ref tid) = hit.thread_id else {
             self.split.focus_slot(hit.slot_id);
+            self.focus_tree();
+            self.worktree_panel.sidebar_view = SidebarView::Grein;
             return;
         };
         if tid != &self.thread_store.active_thread_id {

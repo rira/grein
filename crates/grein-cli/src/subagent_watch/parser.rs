@@ -435,9 +435,14 @@ pub(super) fn resolve_parent_owner_thread(
             return Some(tid.clone());
         }
     }
-    for sid in [&corr.parent_session_id, &corr.session_id].into_iter().flatten() {
+    if let Some(ref sid) = corr.session_id {
         if let Some(tid) = session_to_thread.get(sid) {
-            return Some(tid.clone());
+            let conflicts = thread_to_session
+                .get(tid)
+                .is_some_and(|bound| bound != conv_id);
+            if !conflicts {
+                return Some(tid.clone());
+            }
         }
     }
     if let Some(ref cwd) = corr.cwd {
@@ -867,5 +872,57 @@ mod tests {
             *events.lock().unwrap()
         );
         watcher.shutdown();
+    }
+
+    #[test]
+    fn resolve_parent_owner_thread_ignores_parent_session_id_and_checks_conflicts() {
+        use std::collections::{HashMap, HashSet};
+
+        use super::{resolve_parent_owner_thread, TranscriptCorrelation};
+
+        let mut session_to_thread = HashMap::new();
+        session_to_thread.insert("parent-acp-sid".to_string(), "thread-a".to_string());
+        let mut thread_to_session = HashMap::new();
+        thread_to_session.insert("thread-a".to_string(), "parent-conv".to_string());
+        let mut running_threads = HashSet::new();
+        running_threads.insert("thread-a".to_string());
+
+        let fork_corr = TranscriptCorrelation {
+            session_id: Some("parent-acp-sid".to_string()),
+            parent_session_id: Some("parent-acp-sid".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_parent_owner_thread(
+                "child-or-fork-conv",
+                None,
+                &fork_corr,
+                &session_to_thread,
+                &thread_to_session,
+                &HashMap::new(),
+                &running_threads,
+            ),
+            None,
+            "child or fork transcript bound to a different conv_id must not steal parent thread"
+        );
+
+        let only_parent_ref = TranscriptCorrelation {
+            parent_session_id: Some("parent-acp-sid".to_string()),
+            ..Default::default()
+        };
+        let empty_bound = HashMap::new();
+        assert_eq!(
+            resolve_parent_owner_thread(
+                "child-or-fork-conv",
+                None,
+                &only_parent_ref,
+                &session_to_thread,
+                &empty_bound,
+                &HashMap::new(),
+                &running_threads,
+            ),
+            None,
+            "parent_session_id alone must never identify a transcript as the parent owner"
+        );
     }
 }

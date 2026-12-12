@@ -53,6 +53,8 @@ mod tests_listener_ctx_policy;
 #[cfg(test)]
 mod tests_pty;
 #[cfg(test)]
+mod tests_side_question;
+#[cfg(test)]
 mod tests_workspace_roots;
 #[cfg(test)]
 mod tests_worktree;

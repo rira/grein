@@ -596,6 +596,66 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_aligns_focus_when_previously_active_focused_pin_was_deleted() {
+        use crate::split::{SlotAssignment, SlotId, SplitLayout};
+
+        let mut app = App {
+            thread_store: crate::app::ThreadStore {
+                active_thread_id: "thread-a".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        app.split
+            .pin_with_assignment(
+                "thread-a",
+                SlotAssignment {
+                    layout: SplitLayout::TwoEqual,
+                    pin_slot: 0,
+                    stage_slot: 1,
+                },
+            )
+            .unwrap();
+        app.split
+            .pin_with_assignment(
+                "thread-b",
+                SlotAssignment {
+                    layout: SplitLayout::ThreeLeftOneRightTwo,
+                    pin_slot: 1,
+                    stage_slot: 2,
+                },
+            )
+            .unwrap();
+        app.split.active_stage = Some("thread-c".to_string());
+        app.split.focus_slot(SlotId::Slot1);
+
+        let session = HydratedSession {
+            active_thread_id: "thread-b".to_string(),
+            threads: vec![
+                HydratedThread {
+                    id: "thread-b".to_string(),
+                    title: "Thread B".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+                HydratedThread {
+                    id: "thread-c".to_string(),
+                    title: "Thread C".to_string(),
+                    custom_name: None,
+                    agent_provider: None,
+                    turns: Vec::new(),
+                },
+            ],
+        };
+
+        apply_reconnected_session(&mut app, &session, Vec::new());
+
+        assert_eq!(app.thread_store.active_thread_id, "thread-b");
+        assert_eq!(app.split.focused_thread_id(), Some("thread-b"));
+    }
+
+    #[test]
     fn reconnect_clears_stale_draft_when_prev_active_thread_no_longer_exists() {
         let mut app = App {
             thread_store: crate::app::ThreadStore {

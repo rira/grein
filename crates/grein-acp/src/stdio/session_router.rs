@@ -151,6 +151,7 @@ impl SessionRouter {
     }
 
     pub(super) fn remove_session(&self, session_id: &str) {
+        lock(&self.session_sinks).remove(session_id);
         let mut state = lock(&self.persistent_state);
         state.sinks.remove(session_id);
         state.early_events.remove(session_id);
