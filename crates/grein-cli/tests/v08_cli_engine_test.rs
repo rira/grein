@@ -338,6 +338,7 @@ async fn test_acp_startup_race_effort_display_names_partial_merge_and_provider_c
             commands: vec![AcpSlashCommand {
                 name: "compact".into(),
                 description: "Compact context".into(),
+                arg_hint: None,
             }],
         },
         // Partial ConfigOptionUpdate updating ONLY model (without resending thought_level or mode!)

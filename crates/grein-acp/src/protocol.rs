@@ -167,6 +167,8 @@ pub struct AcpSlashCommand {
     pub name: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arg_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -142,6 +142,17 @@ pub trait AgentDriver: Send + Sync {
         ))
     }
 
+    async fn fork_session(
+        &self,
+        _session_id: &str,
+        _cwd: &Path,
+        _mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        Err(AgentDriverError::Unsupported(
+            "fork_session not supported by this driver".into(),
+        ))
+    }
+
     async fn send_prompt(
         &self,
         session_id: &str,
@@ -278,6 +289,13 @@ pub trait SessionStore: Send + Sync {
         mcp_servers: &[AcpMcpServer],
     ) -> Result<AcpSessionInfo, AgentDriverError>;
 
+    async fn fork_session(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError>;
+
     async fn cancel_session(&self, session_id: &str) -> Result<(), AgentDriverError>;
 
     async fn close_session(&self, session_id: &str) -> Result<(), AgentDriverError>;
@@ -402,6 +420,15 @@ impl<T: AgentDriver + ?Sized> SessionStore for T {
         mcp_servers: &[AcpMcpServer],
     ) -> Result<AcpSessionInfo, AgentDriverError> {
         AgentDriver::resume_session(self, session_id, cwd, mcp_servers).await
+    }
+
+    async fn fork_session(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: &[AcpMcpServer],
+    ) -> Result<AcpSessionInfo, AgentDriverError> {
+        AgentDriver::fork_session(self, session_id, cwd, mcp_servers).await
     }
 
     async fn cancel_session(&self, session_id: &str) -> Result<(), AgentDriverError> {

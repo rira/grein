@@ -44,6 +44,7 @@ mod pty_service;
 mod registries;
 mod session_replay;
 mod shell_service;
+mod side_question_service;
 mod task_tracker;
 #[cfg(test)]
 mod tests_listener;
@@ -69,6 +70,7 @@ pub(crate) use profile_spawn::{profile_policy_patch, DefaultPolicyResolver};
 use pty_service::PtyTerminalService;
 use registries::{DriverRegistry, ThreadLockRegistry};
 use shell_service::ShellService;
+use side_question_service::SideQuestionService;
 use thread_service::ThreadService;
 use worktree_service::WorktreeService;
 
@@ -233,7 +235,8 @@ impl EngineRuntime {
             thread_id: thread_id.to_string(),
             status: "error".to_string(),
         });
-        self.emit_tui(EngineStreamEvent::Error {
+        self.emit_tui(EngineStreamEvent::ThreadError {
+            thread_id: thread_id.to_string(),
             message: message.to_string(),
         });
     }
@@ -277,6 +280,7 @@ pub struct InProcessEngine {
     pty_service: PtyTerminalService,
     worktree_service: WorktreeService,
     shell_service: ShellService,
+    side_question_service: SideQuestionService,
 }
 
 impl Drop for InProcessEngine {
@@ -383,6 +387,7 @@ impl InProcessEngine {
         let pty_service = PtyTerminalService::new(Arc::clone(&runtime));
         let worktree_service = WorktreeService::new(Arc::clone(&runtime));
         let shell_service = ShellService::new(Arc::clone(&runtime));
+        let side_question_service = SideQuestionService::new(Arc::clone(&runtime));
 
         Ok(Self {
             runtime,
@@ -393,6 +398,7 @@ impl InProcessEngine {
             pty_service,
             worktree_service,
             shell_service,
+            side_question_service,
         })
     }
 

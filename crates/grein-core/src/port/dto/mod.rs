@@ -13,7 +13,8 @@ pub use agent::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentOptionsSnapshot, AgentProviderInfo,
     AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, ContextUsage, ImageAttachment,
     PermissionDecisionPayload, PermissionDecisionScope, PermissionOption, PlanEntry,
-    PlanEntryStatus, SubagentSnapshot, SubagentStatus,
+    PlanEntryStatus, SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot,
+    SubagentStatus,
 };
 pub use events::{EngineControlEvent, EngineStreamEvent, TuiEngineEvent};
 pub use pty::{PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot};

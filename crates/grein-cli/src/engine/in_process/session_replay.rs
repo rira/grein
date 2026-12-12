@@ -101,6 +101,7 @@ pub(super) async fn drain_load_replay_events(
                         .map(|c| AgentSlashCommand {
                             name: c.name,
                             description: c.description,
+                            arg_hint: c.arg_hint,
                         })
                         .collect();
                 }

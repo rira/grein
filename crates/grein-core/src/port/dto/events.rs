@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::agent::{
     AgentConfigOption, AgentSlashCommand, ContextUsage, PermissionOption, PlanEntry,
-    SubagentSnapshot,
+    SideQuestionContextMode, SubagentSnapshot,
 };
 use super::pty::PtyScreenSnapshot;
 use super::session::{HydratedThread, ThreadMeta};
@@ -165,6 +165,26 @@ pub enum EngineStreamEvent {
         reason: String,
     },
     DaemonReconnected,
+    SideQuestionChunk {
+        question_id: String,
+        text: String,
+        #[serde(default)]
+        thought: bool,
+    },
+    SideQuestionCompleted {
+        question_id: String,
+        acp_session_id: String,
+        answer: String,
+        context_mode: SideQuestionContextMode,
+    },
+    SideQuestionError {
+        question_id: String,
+        message: String,
+    },
+    ThreadError {
+        thread_id: String,
+        message: String,
+    },
     Error {
         message: String,
     },

@@ -8,7 +8,8 @@ use crate::engine::{EngineError, GreinEngine, PermissionDecisionPayload};
 use grein_core::port::outbound::PreferenceRepository;
 use grein_tui::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, HydratedSession,
-    HydratedThread, ProfileSummary, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort,
+    HydratedThread, ProfileSummary, PtyScreenSnapshot, SideQuestionContextMode,
+    SideQuestionDispatchResult, ThreadMeta, TuiEngineEvent, TuiEnginePort,
     UserPreferencesSnapshot, WorktreeEntry,
 };
 use tokio::sync::{mpsc, Mutex};
@@ -262,6 +263,31 @@ where
         attachments: &[grein_core::ImageAttachment],
     ) -> io::Result<()> {
         EngineClientPort::send_turn_with_attachments(self, thread_id, prompt, attachments).await
+    }
+
+    async fn submit_side_question(
+        &self,
+        thread_id: Option<&str>,
+        question_id: Option<&str>,
+        prompt: &str,
+        mode: SideQuestionContextMode,
+        acp_session_id: Option<&str>,
+    ) -> io::Result<SideQuestionDispatchResult> {
+        self.client
+            .submit_side_question(thread_id, question_id, prompt, mode, acp_session_id)
+            .await
+            .map_err(to_io)
+    }
+
+    async fn close_side_question(
+        &self,
+        thread_id: Option<&str>,
+        acp_session_id: &str,
+    ) -> io::Result<()> {
+        self.client
+            .close_side_question(thread_id, acp_session_id)
+            .await
+            .map_err(to_io)
     }
 
     async fn rename_thread(&self, thread_id: &str, title: &str) -> io::Result<()> {

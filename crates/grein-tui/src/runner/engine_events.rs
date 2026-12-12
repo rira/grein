@@ -698,6 +698,33 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 }
             }
         }
+        TuiEngineEvent::SideQuestionChunk {
+            question_id,
+            text,
+            thought,
+        } => {
+            if let Some(sq) = app.modals.side_question_mut() {
+                sq.apply_chunk(&question_id, &text, thought);
+            }
+        }
+        TuiEngineEvent::SideQuestionCompleted {
+            question_id,
+            acp_session_id,
+            answer,
+            context_mode,
+        } => {
+            if let Some(sq) = app.modals.side_question_mut() {
+                sq.apply_completed(&question_id, acp_session_id, answer, context_mode);
+            }
+        }
+        TuiEngineEvent::SideQuestionError {
+            question_id,
+            message,
+        } => {
+            if let Some(sq) = app.modals.side_question_mut() {
+                sq.apply_error(&question_id, message);
+            }
+        }
         other => turn::apply_turn_or_status_event(app, other),
     }
 }

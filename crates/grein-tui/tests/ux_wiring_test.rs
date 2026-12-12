@@ -155,10 +155,12 @@ fn sample_commands() -> Vec<AgentSlashCommand> {
         AgentSlashCommand {
             name: "review".to_string(),
             description: "Review staged diff".to_string(),
+            arg_hint: None,
         },
         AgentSlashCommand {
             name: "/compact".to_string(),
             description: "Summarize older turns".to_string(),
+            arg_hint: None,
         },
     ]
 }

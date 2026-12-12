@@ -404,6 +404,7 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
             commands: vec![AgentSlashCommand {
                 name: "review".to_string(),
                 description: "Review git diff".to_string(),
+                arg_hint: None,
             }],
         },
     );

@@ -99,6 +99,23 @@ pub struct AgentSlashCommand {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arg_hint: Option<String>,
+}
+
+/// Context inheritance mode for ephemeral side questions (`/btw` vs `/ask`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SideQuestionContextMode {
+    Btw,
+    Ask,
+}
+
+/// Dispatch result returned when a side-question turn is started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SideQuestionDispatchResult {
+    pub question_id: String,
+    pub acp_session_id: String,
 }
 
 /// Available ACP config options and commands for a thread.

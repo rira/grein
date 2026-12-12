@@ -102,6 +102,7 @@ pub enum PasteModalTag {
     SessionPicker,
     QuickSwitcher,
     HelpFilter,
+    SideQuestion,
     ConfigPicker,
     AgentPicker,
     RenamePrompt,

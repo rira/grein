@@ -15,6 +15,7 @@ mod profile_modal;
 pub mod quick_switcher_modal;
 mod session_picker;
 mod settings_modal;
+pub(crate) mod side_question_modal;
 mod sidebar;
 mod sidebar_worktrees;
 mod slash_popup;
@@ -695,6 +696,9 @@ fn render_active_modal_overlay(
                 let (scroll, max_s) = render_help_modal(f, f.area(), state, theme);
                 *rendered_help_scroll = scroll;
                 *help_max_scroll = max_s;
+            }
+            OverlayModal::SideQuestion(sq) => {
+                side_question_modal::render_side_question_modal(f, f.area(), sq, state, theme);
             }
         }
     }

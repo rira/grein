@@ -400,6 +400,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
     let slash_cmd = AgentSlashCommand {
         name: "/plan".into(),
         description: "plan mode".into(),
+        arg_hint: Some("[topic]".into()),
     };
     let subagent = SubagentSnapshot {
         id: "sa-1".into(),
@@ -1220,4 +1221,43 @@ fn narrow_port_traits_blanket_impls_and_standalone_impls_work() -> grein_core::R
     assert!(standalone.list_blackboard_entries()?.is_empty());
 
     Ok(())
+}
+
+#[test]
+fn side_question_and_thread_error_stream_events_roundtrip_json() {
+    use grein_core::port::dto::{EngineStreamEvent, SideQuestionContextMode, SideQuestionDispatchResult};
+
+    let events = vec![
+        EngineStreamEvent::SideQuestionChunk {
+            question_id: "sq-1".into(),
+            text: "Hello ".into(),
+            thought: false,
+        },
+        EngineStreamEvent::SideQuestionCompleted {
+            question_id: "sq-1".into(),
+            acp_session_id: "acp-fork-9".into(),
+            answer: "Hello world".into(),
+            context_mode: SideQuestionContextMode::Btw,
+        },
+        EngineStreamEvent::SideQuestionError {
+            question_id: "sq-2".into(),
+            message: "driver failed".into(),
+        },
+        EngineStreamEvent::ThreadError {
+            thread_id: "t-bg".into(),
+            message: "background error".into(),
+        },
+    ];
+    for ev in events {
+        let raw = serde_json::to_string(&ev).expect("serialize event");
+        let parsed: EngineStreamEvent = serde_json::from_str(&raw).expect("deserialize event");
+        assert_eq!(parsed, ev);
+    }
+    let dispatch = SideQuestionDispatchResult {
+        question_id: "sq-1".into(),
+        acp_session_id: "acp-fork-9".into(),
+    };
+    let parsed_dispatch: SideQuestionDispatchResult =
+        serde_json::from_str(&serde_json::to_string(&dispatch).unwrap()).unwrap();
+    assert_eq!(parsed_dispatch, dispatch);
 }

@@ -166,6 +166,7 @@ fn test_composer_ghost_autocomplete_tiers_controls_toggle_and_terminal_isolation
             commands: vec![AgentSlashCommand {
                 name: "compact".to_string(),
                 description: "Compact transcript".to_string(),
+                arg_hint: None,
             }],
         },
     );

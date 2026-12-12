@@ -1,7 +1,7 @@
 use super::protocol::{
     AcpConfigOption, AcpInitializeResult, AcpMcpCapabilities, AcpPermissionOption, AcpPlanEntry,
-    AcpSessionCapabilities, AcpSessionInfo, AcpSessionSummary, DriverEvent, JsonRpcNotification,
-    JsonRpcRequest, StdioRunnerError,
+    AcpSessionCapabilities, AcpSessionInfo, AcpSessionSummary, AcpSlashCommand, DriverEvent,
+    JsonRpcNotification, JsonRpcRequest, StdioRunnerError,
 };
 use super::provider_ext::{
     default_provider_extension, extract_prompt_usage, non_empty_str, trimmed_non_empty_str,
@@ -92,6 +92,30 @@ pub(super) fn parse_initialize_result(
         mcp_capabilities,
         auth_method_ids,
     })
+}
+
+fn parse_available_commands(value: Option<&serde_json::Value>) -> Vec<AcpSlashCommand> {
+    let Some(arr) = value.and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            let name = trimmed_non_empty_str(item.get("name"))?;
+            let description = item
+                .get("description")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_default();
+            let arg_hint = trimmed_non_empty_str(item.pointer("/input/hint"))
+                .or_else(|| trimmed_non_empty_str(item.get("argHint")))
+                .or_else(|| trimmed_non_empty_str(item.get("arg_hint")));
+            Some(AcpSlashCommand {
+                name,
+                description,
+                arg_hint,
+            })
+        })
+        .collect()
 }
 
 fn parse_json_vec<T: serde::de::DeserializeOwned>(value: Option<&serde_json::Value>) -> Vec<T> {
@@ -426,7 +450,7 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
         },
         "available_commands_update" => DriverEvent::AvailableCommandsUpdate {
             session_id: session_id.clone(),
-            commands: parse_json_vec(update.get("availableCommands")),
+            commands: parse_available_commands(update.get("availableCommands")),
         },
         "usage_update" => DriverEvent::UsageUpdate {
             session_id: session_id.clone(),

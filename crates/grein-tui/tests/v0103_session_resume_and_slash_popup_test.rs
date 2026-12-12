@@ -357,10 +357,12 @@ fn slash_popup_renders_descriptions_cycles_completes_and_dismisses() {
                 AgentSlashCommand {
                     name: "review".to_string(),
                     description: "Review git diff".to_string(),
+                    arg_hint: None,
                 },
                 AgentSlashCommand {
                     name: "compact".to_string(),
                     description: "Compact session context".to_string(),
+                    arg_hint: None,
                 },
             ],
         },
@@ -521,6 +523,7 @@ async fn runner_resumes_reused_and_new_threads_hydrates_commands_eagerly_and_non
                 available_commands: vec![AgentSlashCommand {
                     name: format!("cmd-{thread_id}"),
                     description: format!("Command for {thread_id}"),
+                    arg_hint: None,
                 }],
             })
         }

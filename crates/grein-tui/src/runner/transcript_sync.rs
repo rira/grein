@@ -417,6 +417,8 @@ impl App {
             if head.eq_ignore_ascii_case("/resume")
                 || head.eq_ignore_ascii_case("/conversation")
                 || head.eq_ignore_ascii_case("/conversations")
+                || head.eq_ignore_ascii_case("/btw")
+                || head.eq_ignore_ascii_case("/ask")
             {
                 self.composer.composer_history.record(trimmed);
                 let _ = self.execute_slash_command(trimmed, false);
@@ -468,7 +470,7 @@ impl App {
             .filter(|cmd| {
                 !matches!(
                     cmd.to_ascii_lowercase().as_str(),
-                    "clear" | "resume" | "conversation" | "conversations"
+                    "clear" | "resume" | "conversation" | "conversations" | "btw" | "ask"
                 )
             })
             .filter(|cmd| {

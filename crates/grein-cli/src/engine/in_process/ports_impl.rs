@@ -4,7 +4,8 @@ use async_trait::async_trait;
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    ProfileSummary, PtyScreenSnapshot, ServerInfo, ThreadMeta, WorktreeEntry,
+    ProfileSummary, PtyScreenSnapshot, ServerInfo, SideQuestionContextMode,
+    SideQuestionDispatchResult, ThreadMeta, WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
@@ -333,6 +334,29 @@ impl AgentTurnPort for InProcessEngine {
     ) -> Result<String, EngineError> {
         self.agent_turn_service
             .switch_thread_provider(thread_id, provider)
+            .await
+    }
+
+    async fn submit_side_question(
+        &self,
+        thread_id: Option<&str>,
+        question_id: Option<&str>,
+        prompt: &str,
+        mode: SideQuestionContextMode,
+        acp_session_id: Option<&str>,
+    ) -> Result<SideQuestionDispatchResult, EngineError> {
+        self.side_question_service
+            .submit_side_question(thread_id, question_id, prompt, mode, acp_session_id)
+            .await
+    }
+
+    async fn close_side_question(
+        &self,
+        thread_id: Option<&str>,
+        acp_session_id: &str,
+    ) -> Result<(), EngineError> {
+        self.side_question_service
+            .close_side_question(thread_id, acp_session_id)
             .await
     }
 }

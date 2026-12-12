@@ -1,3 +1,4 @@
+use crate::engine_port::SideQuestionContextMode;
 use crate::theme::SettingsModalTab;
 
 #[path = "slash_extra.rs"]
@@ -380,6 +381,16 @@ impl App {
             }
             "/resume" | "/conversation" | "/conversations" => {
                 self.open_session_picker(rest, from_palette);
+                true
+            }
+            "/btw" => {
+                let prompt = (!rest.is_empty()).then_some(rest);
+                self.open_side_question_modal(SideQuestionContextMode::Btw, prompt);
+                true
+            }
+            "/ask" => {
+                let prompt = (!rest.is_empty()).then_some(rest);
+                self.open_side_question_modal(SideQuestionContextMode::Ask, prompt);
                 true
             }
             "/cd" => {

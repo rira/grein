@@ -11,8 +11,19 @@ use crate::ui::tree::compute_tree_scroll_offset;
 use super::chrome::truncate_single_line;
 use super::layout::{rounded_block, theme_text_style};
 
+#[cfg(test)]
 pub(super) fn format_slash_popup_row(
     cand: &SlashPopupCandidate,
+    is_sel: bool,
+    width: usize,
+    theme: &ThemePalette,
+) -> Line<'static> {
+    format_slash_popup_row_with_hint(cand, cand.arg_hint, is_sel, width, theme)
+}
+
+pub(super) fn format_slash_popup_row_with_hint(
+    cand: &SlashPopupCandidate,
+    arg_hint: &str,
     is_sel: bool,
     width: usize,
     theme: &ThemePalette,
@@ -42,9 +53,9 @@ pub(super) fn format_slash_popup_row(
     let mut used = 2 + super::chrome::display_width(&cmd_text);
     let mut spans = vec![marker, Span::styled(cmd_text, cmd_style)];
 
-    let arg_w = super::chrome::display_width(cand.arg_hint);
-    if !cand.arg_hint.is_empty() && width > used + arg_w + 6 {
-        spans.push(Span::styled(format!(" {}", cand.arg_hint), muted_style));
+    let arg_w = super::chrome::display_width(arg_hint);
+    if !arg_hint.is_empty() && width > used + arg_w + 6 {
+        spans.push(Span::styled(format!(" {arg_hint}"), muted_style));
         used += 1 + arg_w;
     }
 
@@ -131,7 +142,8 @@ pub(super) fn render_slash_popup(
         .iter()
         .enumerate()
         .map(|(idx, cand)| {
-            format_slash_popup_row(cand, idx == selected, inner.width as usize, theme)
+            let arg_hint = state.slash_popup_candidate_arg_hint(cand);
+            format_slash_popup_row_with_hint(cand, arg_hint, idx == selected, inner.width as usize, theme)
         })
         .collect();
 
