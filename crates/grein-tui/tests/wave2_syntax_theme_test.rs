@@ -18,7 +18,8 @@ use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_m
 use grein_tui::search::{highlight_lines_with_matches_themed, SearchDirection, TranscriptSearchState};
 use grein_tui::split::{SlotAssignment, SplitLayout};
 use grein_tui::syntax::{
-    highlight_code_line_with_palette, highlight_code_lines_with_palette, Lang, SyntaxPalette,
+    default_highlighter, highlight_code_line_with_palette, highlight_code_lines_with_palette, Lang,
+    SyntaxPalette,
 };
 use grein_tui::theme::{rgb_to_xterm256, ThemePalette, ThemePreset};
 use grein_tui::transcript::{ThreadTranscript, TranscriptBlock};
@@ -47,11 +48,13 @@ fn syntax_palette_adapts_across_all_16_presets_and_256color_and_styles_code_and_
     let ansi = ThemePalette::from_preset(ThemePreset::Ansi);
     let ansi_syn = SyntaxPalette::from_theme(&ansi);
     assert_eq!(ansi_syn.keyword, Color::Magenta);
+    assert_eq!(ansi_syn.function, Color::Blue);
     assert_eq!(ansi_syn.type_name, Color::Cyan);
     assert_eq!(ansi_syn.string, Color::Green);
     assert_eq!(ansi_syn.number, Color::LightYellow);
     assert_eq!(ansi_syn.comment, Color::DarkGray);
     assert_eq!(ansi_syn.attribute, Color::LightBlue);
+    assert_eq!(ansi_syn.operator, ansi.muted);
     assert_eq!(ansi_syn.diff_add, Color::Green);
     assert_eq!(ansi_syn.diff_remove, Color::Red);
     assert_eq!(ansi_syn.diff_hunk, Color::Cyan);
@@ -61,13 +64,23 @@ fn syntax_palette_adapts_across_all_16_presets_and_256color_and_styles_code_and_
         let theme = ThemePalette::from_preset(preset);
         let syn = SyntaxPalette::from_theme(&theme);
         if preset != ThemePreset::Ansi {
+            assert_ne!(
+                syn.attribute, syn.type_name,
+                "{preset:?} attribute collided with type_name"
+            );
+            assert_ne!(
+                syn.attribute, syn.number,
+                "{preset:?} attribute collided with number"
+            );
             for color in [
                 syn.keyword,
+                syn.function,
                 syn.type_name,
                 syn.string,
                 syn.number,
                 syn.comment,
                 syn.attribute,
+                syn.operator,
                 syn.diff_add,
                 syn.diff_remove,
                 syn.diff_hunk,
@@ -82,11 +95,13 @@ fn syntax_palette_adapts_across_all_16_presets_and_256color_and_styles_code_and_
         let adapted_syn = SyntaxPalette::from_theme(&adapted);
         for color in [
             adapted_syn.keyword,
+            adapted_syn.function,
             adapted_syn.type_name,
             adapted_syn.string,
             adapted_syn.number,
             adapted_syn.comment,
             adapted_syn.attribute,
+            adapted_syn.operator,
             adapted_syn.diff_add,
             adapted_syn.diff_remove,
             adapted_syn.diff_hunk,
@@ -671,7 +686,7 @@ fn tree_navigator_selected_unfocused_contrast_and_syntax_attribute_wcag_aa() {
         (hi + 0.05) / (lo + 0.05)
     }
 
-    // 1. All 15 RGB presets pass 4.5:1 for SyntaxPalette::attribute in truecolor & 256-color modes
+    // 1. All 15 RGB presets pass 4.5:1 for SyntaxPalette::attribute & function in truecolor & 256-color modes
     for &preset in ThemePreset::all() {
         if preset == ThemePreset::Ansi {
             continue;
@@ -680,10 +695,15 @@ fn tree_navigator_selected_unfocused_contrast_and_syntax_attribute_wcag_aa() {
         for truecolor in [true, false] {
             let adapted = base.adapt_for_color_support(truecolor);
             let syn = SyntaxPalette::from_theme(&adapted);
-            let cr = contrast(syn.attribute, adapted.panel_bg);
+            let cr_attr = contrast(syn.attribute, adapted.panel_bg);
             assert!(
-                cr >= 4.5,
-                "{preset:?} (truecolor={truecolor}) SyntaxPalette::attribute contrast = {cr:.2} < 4.5"
+                cr_attr >= 4.5,
+                "{preset:?} (truecolor={truecolor}) SyntaxPalette::attribute contrast = {cr_attr:.2} < 4.5"
+            );
+            let cr_fn = contrast(syn.function, adapted.panel_bg);
+            assert!(
+                cr_fn >= 4.5,
+                "{preset:?} (truecolor={truecolor}) SyntaxPalette::function contrast = {cr_fn:.2} < 4.5"
             );
         }
     }
@@ -885,4 +905,84 @@ fn panel_bg_reset_with_white_text_emits_zero_white_fg_across_group_checklist_and
     );
     draw_frame_mut(&mut term, &mut app).unwrap();
     assert_no_white_on_reset_bg(term.backend().buffer(), "permission_modal");
+}
+
+#[test]
+fn syntax_palette_hash_functions_operators_multi_lang_and_cache() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let tokyo = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    let tokyo_syn = SyntaxPalette::from_theme(&tokyo);
+    let mut h1 = DefaultHasher::new();
+    tokyo_syn.hash(&mut h1);
+    let mut h2 = DefaultHasher::new();
+    tokyo_syn.hash(&mut h2);
+    assert_eq!(h1.finish(), h2.finish());
+
+    let hl = default_highlighter();
+    for tag in [
+        "java",
+        "kotlin",
+        "ruby",
+        "html",
+        "css",
+        "dockerfile",
+        "hcl",
+        "zig",
+        "swift",
+        "csharp",
+        "php",
+        "lua",
+        "go",
+        "python",
+        "rust",
+        "ts",
+        "sql",
+        "bash",
+        "yaml",
+        "toml",
+        "json",
+        "diff",
+        "rust,no_run",
+        "ts:src/app.ts",
+        "python{linenos=true}",
+        ".rs",
+    ] {
+        assert!(hl.supports_language(tag), "expected support for {tag}");
+    }
+
+    let rust = highlight_code_lines_with_palette(
+        "rust,no_run",
+        "#[inline]\nfn compute(x: i32) -> bool { x + 1 == 2 && x != 0 }",
+        &tokyo_syn,
+    );
+    assert_eq!(find_span(&rust[0], "#[inline]").style.fg, Some(tokyo_syn.attribute));
+    assert_eq!(find_span(&rust[1], "compute").style.fg, Some(tokyo_syn.function));
+    assert_eq!(find_span(&rust[1], "+").style.fg, Some(tokyo_syn.operator));
+    assert_eq!(find_span(&rust[1], "==").style.fg, Some(tokyo_syn.operator));
+    assert_eq!(find_span(&rust[1], "&&").style.fg, Some(tokyo_syn.operator));
+
+    let cached_again = highlight_code_lines_with_palette(
+        "rust,no_run",
+        "#[inline]\nfn compute(x: i32) -> bool { x + 1 == 2 && x != 0 }",
+        &tokyo_syn,
+    );
+    assert_eq!(rust, cached_again);
+
+    let html = highlight_code_lines_with_palette(
+        "html",
+        "<div class=\"card\">hi</div>",
+        &tokyo_syn,
+    );
+    assert_eq!(find_span(&html[0], "div").style.fg, Some(tokyo_syn.attribute));
+    assert_eq!(find_span(&html[0], "class").style.fg, Some(tokyo_syn.attribute));
+    assert_eq!(find_span(&html[0], "\"card\"").style.fg, Some(tokyo_syn.string));
+
+    let css = highlight_code_lines_with_palette(
+        "css",
+        ".btn { color: #fff; font-size: 14px; }",
+        &tokyo_syn,
+    );
+    assert_eq!(find_span(&css[0], "color").style.fg, Some(tokyo_syn.attribute));
 }

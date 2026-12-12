@@ -7,14 +7,16 @@ use crate::theme::ThemePalette;
 use syntect_adapter::SyntectCodeHighlighter;
 
 /// Semantic syntax-highlighting token palette derived from an active [`ThemePalette`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SyntaxPalette {
     pub keyword: Color,
+    pub function: Color,
     pub type_name: Color,
     pub string: Color,
     pub number: Color,
     pub comment: Color,
     pub attribute: Color,
+    pub operator: Color,
     pub diff_add: Color,
     pub diff_remove: Color,
     pub diff_hunk: Color,
@@ -25,11 +27,13 @@ impl Default for SyntaxPalette {
     fn default() -> Self {
         Self {
             keyword: Color::Magenta,
+            function: Color::Blue,
             type_name: Color::Cyan,
             string: Color::Green,
             number: Color::LightYellow,
             comment: Color::DarkGray,
             attribute: Color::LightBlue,
+            operator: Color::Gray,
             diff_add: Color::Green,
             diff_remove: Color::Red,
             diff_hunk: Color::Cyan,
@@ -49,31 +53,28 @@ impl SyntaxPalette {
         if is_ansi_terminal {
             return Self {
                 keyword: theme.accent_secondary,
+                function: Color::Blue,
                 type_name: theme.accent,
                 string: theme.success,
                 number: Color::LightYellow,
                 comment: theme.code_comment,
                 attribute: Color::LightBlue,
+                operator: theme.muted,
                 diff_add: theme.diff_add,
                 diff_remove: theme.diff_del,
                 diff_hunk: theme.diff_hunk,
                 diff_meta: theme.warning,
             };
         }
-        let attribute = if theme.diff_hunk != theme.accent {
-            theme.diff_hunk
-        } else if theme.dirty != theme.accent {
-            theme.dirty
-        } else {
-            theme.border_focused
-        };
         Self {
             keyword: theme.accent_secondary,
+            function: theme.heading,
             type_name: theme.accent,
             string: theme.success,
             number: theme.warning,
             comment: theme.code_comment,
-            attribute,
+            attribute: pick_attribute_color(theme),
+            operator: theme.muted,
             diff_add: theme.diff_add,
             diff_remove: theme.diff_del,
             diff_hunk: theme.diff_hunk,
@@ -85,6 +86,78 @@ impl SyntaxPalette {
         self.comment = comment;
         self
     }
+}
+
+fn color_to_rgb(color: Color) -> Option<(u8, u8, u8)> {
+    const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    match color {
+        Color::Rgb(r, g, b) => Some((r, g, b)),
+        Color::Indexed(idx @ 16..=231) => {
+            let n = idx - 16;
+            Some((
+                CUBE[(n / 36) as usize],
+                CUBE[((n % 36) / 6) as usize],
+                CUBE[(n % 6) as usize],
+            ))
+        }
+        Color::Indexed(idx @ 232..=255) => {
+            let v = 8 + 10 * (idx - 232);
+            Some((v, v, v))
+        }
+        _ => None,
+    }
+}
+
+fn rel_luminance((r, g, b): (u8, u8, u8)) -> f64 {
+    let channel = |v: u8| {
+        let x = f64::from(v) / 255.0;
+        if x <= 0.03928 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+fn meets_aa_contrast(fg: Color, bg: Color) -> bool {
+    let (Some(fg_rgb), Some(bg_rgb)) = (color_to_rgb(fg), color_to_rgb(bg)) else {
+        return true;
+    };
+    let (la, lb) = (rel_luminance(fg_rgb), rel_luminance(bg_rgb));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05) >= 4.5
+}
+
+fn pick_attribute_color(theme: &ThemePalette) -> Color {
+    let candidates = [
+        theme.diff_hunk,
+        theme.error,
+        theme.user_accent,
+        theme.dirty,
+        theme.border_focused,
+    ];
+    candidates
+        .iter()
+        .copied()
+        .find(|&c| {
+            c != theme.accent && c != theme.warning && meets_aa_contrast(c, theme.panel_bg)
+        })
+        .or_else(|| {
+            candidates
+                .iter()
+                .copied()
+                .find(|&c| c != theme.accent && c != theme.warning)
+        })
+        .unwrap_or_else(|| {
+            if theme.diff_hunk != theme.accent {
+                theme.diff_hunk
+            } else if theme.dirty != theme.accent {
+                theme.dirty
+            } else {
+                theme.border_focused
+            }
+        })
 }
 
 /// Narrow outbound port for syntax-highlighting source code lines and blocks.
@@ -155,14 +228,18 @@ pub enum Lang {
     Plain,
 }
 
+pub(super) fn normalize_lang_tag(lang_tag: &str) -> String {
+    let token = lang_tag
+        .trim()
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ':' | '{' | ';'))
+        .next()
+        .unwrap_or("");
+    token.trim_start_matches('.').to_ascii_lowercase()
+}
+
 impl Lang {
     pub fn from_fence_tag(lang: &str) -> Self {
-        let norm = lang
-            .trim()
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let norm = normalize_lang_tag(lang);
         match norm.as_str() {
             "rust" | "rs" => Self::Rust,
             "ts" | "tsx" | "js" | "jsx" | "typescript" | "javascript" => Self::JsTs,
@@ -206,6 +283,14 @@ pub(super) fn comment_style(comment_color: Color) -> Style {
 }
 
 pub(super) fn attr_style(color: Color) -> Style {
+    Style::default().fg(color)
+}
+
+pub(super) fn function_style(color: Color) -> Style {
+    Style::default().fg(color)
+}
+
+pub(super) fn operator_style(color: Color) -> Style {
     Style::default().fg(color)
 }
 
@@ -291,92 +376,4 @@ pub fn highlight_code_line_with_palette(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct CustomTagHighlighter;
-
-    impl CodeSyntaxHighlighter for CustomTagHighlighter {
-        fn supports_language(&self, lang_tag: &str) -> bool {
-            lang_tag == "custom"
-        }
-
-        fn highlight_line_with_comment_color(
-            &self,
-            _lang: Lang,
-            line: &str,
-            _in_block_comment: &mut bool,
-            comment_color: Color,
-        ) -> Line<'static> {
-            Line::from(Span::styled(
-                format!("custom:{line}"),
-                Style::default().fg(comment_color),
-            ))
-        }
-
-        fn highlight_block(
-            &self,
-            lang_tag: &str,
-            code: &str,
-            comment_color: Color,
-        ) -> Vec<Line<'static>> {
-            code.lines()
-                .map(|l| {
-                    Line::from(Span::styled(
-                        format!("{lang_tag}:{l}"),
-                        Style::default().fg(comment_color),
-                    ))
-                })
-                .collect()
-        }
-    }
-
-    #[test]
-    fn test_code_syntax_highlighter_isp_contract_and_two_face_languages() {
-        let custom: &dyn CodeSyntaxHighlighter = &CustomTagHighlighter;
-        assert!(custom.supports_language("custom"));
-        let custom_lines = custom.highlight_block("custom", "a\nb", Color::Cyan);
-        assert_eq!(custom_lines.len(), 2);
-        assert_eq!(custom_lines[0].spans[0].content, "custom:a");
-        assert_eq!(custom_lines[0].spans[0].style.fg, Some(Color::Cyan));
-
-        let hl: &dyn CodeSyntaxHighlighter = default_highlighter();
-        for tag in ["rust", "nix", "ts", "tsx", "toml", "bash", "json", "yaml", "diff"] {
-            assert!(hl.supports_language(tag), "expected support for {tag}");
-        }
-        for plain in ["", "text", "markdown"] {
-            assert!(!hl.supports_language(plain), "expected plain for {plain:?}");
-        }
-
-        let nix = hl.highlight_block(
-            "nix",
-            "{ pkgs ? import <nixpkgs> {} }:\nlet x = \"ok\"; in with pkgs; [ hello ]",
-            Color::DarkGray,
-        );
-        assert_eq!(nix.len(), 2);
-        assert!(nix[1].spans.iter().any(|s| s.content == "let" && s.style.fg == Some(Color::Magenta)));
-        assert!(nix[1].spans.iter().any(|s| s.content == "with" && s.style.fg == Some(Color::Magenta)));
-        assert!(nix[1].spans.iter().any(|s| s.content == "\"ok\"" && s.style.fg == Some(Color::Green)));
-
-        let latte = ThemePalette::from_preset(crate::theme::ThemePreset::CatppuccinLatte);
-        let latte_syn = SyntaxPalette::from_theme(&latte);
-        let themed_nix = hl.highlight_block_with_palette(
-            "nix",
-            "let x = \"ok\"; in x # note",
-            &latte_syn,
-        );
-        assert!(themed_nix[0].spans.iter().any(|s| s.content == "let" && s.style.fg == Some(latte_syn.keyword)));
-        assert!(themed_nix[0].spans.iter().any(|s| s.content == "\"ok\"" && s.style.fg == Some(latte_syn.string)));
-        assert!(themed_nix[0].spans.iter().any(|s| s.content == "# note" && s.style.fg == Some(latte_syn.comment)));
-
-        let themed_diff = hl.highlight_block_with_palette(
-            "diff",
-            "--- a/f\n@@ -1 +1 @@\n-old\n+new\n ctx",
-            &latte_syn,
-        );
-        assert_eq!(themed_diff[0].spans[0].style.fg, Some(latte_syn.diff_meta));
-        assert_eq!(themed_diff[1].spans[0].style.fg, Some(latte_syn.diff_hunk));
-        assert_eq!(themed_diff[2].spans[0].style.fg, Some(latte_syn.diff_remove));
-        assert_eq!(themed_diff[3].spans[0].style.fg, Some(latte_syn.diff_add));
-    }
-}
+mod tests;
