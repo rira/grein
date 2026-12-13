@@ -513,7 +513,7 @@ impl App {
         self.transcript_viewport_mut(&active_id).scroll_to_bottom();
         let slash_tip = trimmed
             .strip_prefix('/')
-            .filter(|rest| !rest.starts_with(':'))
+            .filter(|rest| !rest.starts_with(':') && !rest.starts_with(char::is_whitespace))
             .and_then(|rest| rest.split_whitespace().next())
             .filter(|cmd| !cmd.is_empty())
             .filter(|cmd| {

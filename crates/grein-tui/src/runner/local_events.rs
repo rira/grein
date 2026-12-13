@@ -397,53 +397,6 @@ pub(super) fn process_runner_local_event(
     }
 }
 
-fn format_quota_reset_utc(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if let Some((date, time_raw)) = trimmed.split_once('T') {
-        let hm = time_raw
-            .trim_end_matches('Z')
-            .split(':')
-            .take(2)
-            .collect::<Vec<_>>();
-        if hm.len() == 2 && date.len() == 10 {
-            return format!("{date} {}:{} UTC", hm[0], hm[1]);
-        }
-    }
-    trimmed.to_string()
-}
-
-fn format_provider_quota_summary(snapshot: &ProviderQuotaSnapshot) -> (String, String) {
-    let mut group_parts = Vec::with_capacity(snapshot.groups.len());
-    for group in &snapshot.groups {
-        let mut bucket_parts = Vec::with_capacity(group.buckets.len());
-        for bucket in &group.buckets {
-            let pct = (bucket.remaining_fraction.clamp(0.0, 1.0) * 100.0).round() as u64;
-            let label = match bucket.window.as_str() {
-                "weekly" => "Weekly",
-                "5h" => "5h",
-                other if !other.is_empty() => other,
-                _ => bucket.name.as_str(),
-            };
-            match bucket.reset_time.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                Some(ts) => {
-                    let formatted = format_quota_reset_utc(ts);
-                    bucket_parts.push(format!("{label} {pct}% left (resets {formatted})"));
-                }
-                None => bucket_parts.push(format!("{label} {pct}% left")),
-            }
-        }
-        group_parts.push(format!("{}: {}", group.name, bucket_parts.join(", ")));
-    }
-    let header = if snapshot.provider_display_name.trim().is_empty() {
-        "Quota".to_string()
-    } else {
-        format!("Quota ({})", snapshot.provider_display_name)
-    };
-    let status = format!("{header}: {}", group_parts.join(" | "));
-    let note = format!("{header}: {}", group_parts.join(" · "));
-    (status, note)
-}
-
 fn apply_provider_quota_loaded(
     app: &mut App,
     thread_id: Option<String>,
@@ -460,8 +413,10 @@ fn apply_provider_quota_loaded(
         None => app.thread_store.active_thread_id.clone(),
     };
 
-    if let Some(snap) = snapshot.filter(|s| !s.groups.is_empty()) {
-        let (status, note) = format_provider_quota_summary(&snap);
+    if let Some((status, note)) = snapshot
+        .filter(|s| !s.groups.is_empty())
+        .and_then(|snap| super::quota_format::format_provider_quota_summary(&snap))
+    {
         app.set_typed_notice(StatusNoticeKind::Info, status, None);
         if !target_id.is_empty() {
             app.append_local_join_note(&target_id, note);

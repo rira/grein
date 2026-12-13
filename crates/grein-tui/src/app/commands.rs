@@ -485,7 +485,9 @@ impl App {
             None => "No context usage reported yet".to_string(),
         };
         self.interaction.status_notice = Some(msg.clone());
-        self.append_local_join_note(&target_id, msg);
+        if !target_id.is_empty() {
+            self.append_local_join_note(&target_id, msg);
+        }
         self.pending_actions
             .push_back(AppAction::FetchProviderQuota {
                 thread_id: (!target_id.is_empty()).then_some(target_id),

@@ -362,26 +362,9 @@ JSON"#,
 
     #[test]
     fn parse_agy_usage_json_rejects_non_finite_fraction() {
-        let mut group = AgyUsageGroup {
-            name: "G".into(),
-            description: None,
-            buckets: vec![AgyUsageBucket {
-                id: "b".into(),
-                name: "B".into(),
-                window: "5h".into(),
-                remaining_fraction: f64::NAN,
-                reset_time: None,
-                description: None,
-            }],
-        };
-        assert!(!group.buckets[0].remaining_fraction.is_finite());
-        group.buckets[0].remaining_fraction = 0.5;
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "status": "SUCCESS",
-            "command": { "name": "usage", "data": { "groups": [{ "name": group.name, "buckets": [{ "id": "b", "name": "B", "window": "5h", "remaining_fraction": 0.5 }] }] } }
-        }))
-        .unwrap();
-        let snap = parse_agy_usage_json("agy", "Antigravity", &payload).unwrap();
-        assert_eq!(snap.groups[0].buckets[0].remaining_fraction, 0.5);
+        let payload = br#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":[{"id":"b","name":"B","window":"5h","remaining_fraction":1e400}]}]}}}"#;
+        let err = parse_agy_usage_json("agy", "Antigravity", payload)
+            .expect_err("non-finite or overflowing JSON float must fail parsing");
+        assert!(matches!(err, EngineError::Transport(_)));
     }
 }

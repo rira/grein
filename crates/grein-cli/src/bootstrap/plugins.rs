@@ -364,6 +364,11 @@ impl AgentPlugin for CustomAcpAgentPlugin {
     fn subagent_observer(&self) -> Arc<dyn SubagentObserverPort> {
         Arc::clone(&self.observer) as Arc<dyn SubagentObserverPort>
     }
+
+    fn quota_provider(&self) -> Option<Arc<dyn ProviderQuotaPort>> {
+        (self.kind == AcpAgentKind::Agy)
+            .then(|| Arc::new(AgyCliQuotaProvider::new()) as Arc<dyn ProviderQuotaPort>)
+    }
 }
 
 pub struct GitWorktreePlugin {
