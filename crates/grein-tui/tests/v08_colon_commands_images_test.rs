@@ -214,7 +214,7 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
         anchors: Vec::new(),
     });
 
-    // Plain slash commands (/help, /compact, /review, /usage, /cost, /model, /theme) go straight to ACP!
+    // Plain slash commands (/help, /compact, /review, /usage, /cost, /model, /theme, /clear, /resume, /btw, /ask) go straight to ACP!
     for slash in [
         "/help",
         "/compact",
@@ -223,14 +223,28 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
         "/cost",
         "/model",
         "/theme",
+        "/clear",
+        "/resume",
+        "/conversation",
+        "/conversations",
+        "/btw",
+        "/btw quick check",
+        "/ask",
+        "/ask fresh check",
         "/custom-skill arg1",
     ] {
         app.pending_actions.clear();
         if app.is_help_active() { app.modals.active = None; }
+        app.modals.active = None;
         app.submit_composer_prompt(slash);
         assert!(
             !app.is_help_active(),
             "plain '{slash}' must not open Grein help modal"
+        );
+        assert_eq!(
+            app.top_modal(),
+            None,
+            "plain '{slash}' must not open any Grein modal"
         );
         assert_eq!(
             app.pending_actions.pop_front(),
@@ -239,6 +253,22 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
                 prompt: slash.to_string(),
             }),
             "plain '{slash}' must forward to ACP agent"
+        );
+    }
+
+    for (slash, expected_tip) in [
+        ("/clear", "Sent /clear to agent (tip: use /:clear for Grein's command)"),
+        ("/resume", "Sent /resume to agent (tip: use /:resume for Grein's command)"),
+        ("/btw hi", "Sent /btw to agent (tip: use /:btw for Grein's command)"),
+        ("/ask hi", "Sent /ask to agent (tip: use /:ask for Grein's command)"),
+        ("/model", "Sent /model to agent (tip: use /:model for Grein's command)"),
+    ] {
+        app.pending_actions.clear();
+        app.submit_composer_prompt(slash);
+        assert_eq!(
+            app.interaction.status_notice.as_deref(),
+            Some(expected_tip),
+            "expected tip for '{slash}'"
         );
     }
 
@@ -360,8 +390,8 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
         label: None,
     });
 
-    // /clear opens confirmation when non-empty; 'y' clears transcript, blocks, plans, context usage, attachments and queues ResetThreadSession
-    app.submit_composer_prompt("/clear");
+    // /:clear opens confirmation when non-empty; 'y' clears transcript, blocks, plans, context usage, attachments and queues ResetThreadSession
+    app.submit_composer_prompt("/:clear");
     assert_eq!(
         app.top_modal(),
         Some(grein_tui::app::ActiveModal::ActionConfirm)
@@ -409,7 +439,7 @@ fn clear_and_cd_commands_via_composer_and_sidebar_palette() {
         })
     );
 
-    // Group & Terminal reject /clear
+    // Group & Terminal reject /:clear
     app.switch_thread("g-1");
     app.pending_actions.clear();
     app.submit_composer_prompt("/:clear");
@@ -526,7 +556,7 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
         "{c_colon_matches:?}"
     );
 
-    // Typing /c (without :) suggests ONLY /clear + advertised ACP commands (/compact), NOT Grein's /colors or /copy
+    // Typing /c (without :) suggests ONLY advertised ACP commands (/compact), NOT Grein's /:clear, /:colors, or /:copy
     app.composer.input_buffer.clear();
     app.composer.cursor_position = 0;
     type_str(&mut app, "/c");
@@ -536,7 +566,7 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
         .map(|c| c.matches.iter().map(|m| m.full_text.clone()).collect())
         .unwrap_or_default();
     assert!(
-        slash_c_matches.contains(&"/clear".to_string()),
+        !slash_c_matches.contains(&"/clear".to_string()),
         "{slash_c_matches:?}"
     );
     assert!(
@@ -552,7 +582,7 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
         "{slash_c_matches:?}"
     );
 
-    // Typing /r suggests /resume (built-in) and /review (ACP advertised)
+    // Typing /r suggests ONLY advertised ACP commands (/review), NOT Grein's /:resume
     app.composer.input_buffer.clear();
     app.composer.cursor_position = 0;
     type_str(&mut app, "/r");
@@ -563,7 +593,7 @@ fn composer_autocomplete_separates_colon_grein_and_acp_slash_commands() {
         .unwrap_or_default();
     assert_eq!(
         slash_r_matches,
-        vec!["/resume".to_string(), "/review".to_string()]
+        vec!["/review".to_string()]
     );
 
     // All newly added static aliases complete under /:
@@ -715,8 +745,8 @@ async fn runner_dispatches_clear_cd_and_image_attachments_end_to_end() {
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
 
-    // Clear session via /clear (+ 'y' confirm since prompt turn populated transcript)
-    for ch in "/clear".chars() {
+    // Clear session via /:clear (+ 'y' confirm since prompt turn populated transcript)
+    for ch in "/:clear".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
@@ -881,7 +911,7 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
     app.switch_thread("t-2");
     assert_eq!(app.composer.pending_attachments, vec![jpg_att.clone()]);
 
-    // /clear clears both attachments and pane_selection
+    // /:clear clears both attachments and pane_selection
     app.interaction.pane_selection = Some(grein_tui::selection::PaneSelection {
         pane: grein_tui::selection::SelectionPane::Transcript,
         thread_id: Some("t-2".to_string()),
@@ -893,7 +923,7 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
         cell_cols: None,
         selected_text: Some("hello".to_string()),
     });
-    app.submit_composer_prompt("/clear");
+    app.submit_composer_prompt("/:clear");
     assert!(app.composer.pending_attachments.is_empty());
     assert!(app.interaction.pane_selection.is_none());
 

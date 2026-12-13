@@ -282,9 +282,9 @@ fn destructive_confirmations_cover_delete_close_clear_prune_dirty_worktree_and_d
         Some(AppAction::DeleteThread("g-root".to_string()))
     );
 
-    // 2. /clear with non-empty transcript routes through PendingActionConfirm with turn count.
+    // 2. /:clear with non-empty transcript routes through PendingActionConfirm with turn count.
     app.switch_thread("t-main");
-    app.submit_composer_prompt("/clear");
+    app.submit_composer_prompt("/:clear");
     assert_eq!(app.top_modal(), Some(ActiveModal::ActionConfirm));
     assert!(app.pending_actions.is_empty());
     let clear_screen = render_screen(&mut app, 90, 24);

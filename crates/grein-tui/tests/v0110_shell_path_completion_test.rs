@@ -418,7 +418,7 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.composer_input(), "inspect ~/projects/spec.md");
 
-    // Built-ins /clear and /resume + ACP commands remain top-priority on /
+    // Bare / suggests ONLY ACP commands (/review), NOT Grein's /:clear or /:resume
     app.composer.input_buffer.clear();
     app.composer.cursor_position = 0;
     type_str(&mut app, "/");
@@ -430,9 +430,36 @@ fn agent_prompt_tilde_path_slash_priority_binary_dict_and_cache() {
         .iter()
         .map(|m| m.full_text.clone())
         .collect();
-    assert_eq!(slash_cmds[0], "/clear");
-    assert_eq!(slash_cmds[1], "/resume");
-    assert!(slash_cmds.contains(&"/review".to_string()));
+    assert_eq!(slash_cmds, vec!["/review".to_string()]);
+
+    // /:cl and /:res suggest Grein's /:clear and /:resume (and never ACP /review)
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
+    type_str(&mut app, "/:cl");
+    let colon_cl: Vec<String> = app
+        .composer.composer_completion
+        .as_ref()
+        .unwrap()
+        .matches
+        .iter()
+        .map(|m| m.full_text.clone())
+        .collect();
+    assert!(colon_cl.contains(&"/:clear".to_string()));
+    assert!(!colon_cl.contains(&"/review".to_string()));
+    app.composer.input_buffer.clear();
+    app.composer.cursor_position = 0;
+    type_str(&mut app, "/:res");
+    let colon_res: Vec<String> = app
+        .composer.composer_completion
+        .as_ref()
+        .unwrap()
+        .matches
+        .iter()
+        .map(|m| m.full_text.clone())
+        .collect();
+    assert!(colon_res.contains(&"/:resume".to_string()));
+    app.composer.input_buffer = "/".to_string();
+    app.composer.cursor_position = 1;
 
     // Popup candidate list is cached across repeated calls for identical input
     let before_popup_computes = app.composer.autocomplete_cache.popup_compute_count();

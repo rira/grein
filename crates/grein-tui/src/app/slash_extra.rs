@@ -200,7 +200,7 @@ impl App {
             return;
         }
         if self.is_terminal_thread(&target_id) {
-            self.set_error_notice("Shell terminals do not support /clear");
+            self.set_error_notice("Shell terminals do not support /:clear");
             return;
         }
 

@@ -131,11 +131,11 @@ fn composer_up_down_cycles_sent_history_stashes_draft_and_avoids_popup_hijack() 
     app.set_focus(FocusedPane::Composer);
     app.ui_prefs.sidebar_hidden = true;
 
-    // Submit regular prompt, /:cmd, !cmd, and /resume
+    // Submit regular prompt, /:cmd, !cmd, and /:resume
     app.submit_composer_prompt("explain async traits");
     app.submit_composer_prompt("/:help");
     app.submit_composer_prompt("!git status");
-    app.submit_composer_prompt("/resume");
+    app.submit_composer_prompt("/:resume");
     if app.is_help_active() { app.modals.active = None; }
     app.modals.active = None;
     app.thread_store.thread_statuses.clear();
@@ -148,7 +148,7 @@ fn composer_up_down_cycles_sent_history_stashes_draft_and_avoids_popup_hijack() 
 
     // Cycle Up through newest -> oldest
     assert!(app.handle_key_event(key(KeyCode::Up)));
-    assert_eq!(app.composer.input_buffer, "/resume");
+    assert_eq!(app.composer.input_buffer, "/:resume");
     assert!(!app.has_visible_slash_popup());
 
     assert!(app.handle_key_event(key(KeyCode::Up)));
@@ -179,7 +179,7 @@ fn composer_up_down_cycles_sent_history_stashes_draft_and_avoids_popup_hijack() 
     assert!(app.handle_key_event(key(KeyCode::Down)));
     assert_eq!(app.composer.input_buffer, "!git status");
     assert!(app.handle_key_event(key(KeyCode::Down)));
-    assert_eq!(app.composer.input_buffer, "/resume");
+    assert_eq!(app.composer.input_buffer, "/:resume");
     assert!(app.handle_key_event(key(KeyCode::Down)));
     assert_eq!(app.composer.input_buffer, "wip draft");
     assert!(!app.composer.composer_history.is_navigating());
@@ -189,7 +189,7 @@ fn composer_up_down_cycles_sent_history_stashes_draft_and_avoids_popup_hijack() 
     assert_eq!(app.composer.input_buffer, "wip draft");
 
     // Editing a recalled /:cmd resets history navigation and re-enables slash popup
-    assert!(app.handle_key_event(key(KeyCode::Up))); // /resume
+    assert!(app.handle_key_event(key(KeyCode::Up))); // /:resume
     assert!(app.handle_key_event(key(KeyCode::Up))); // !git status
     assert!(app.handle_key_event(key(KeyCode::Up))); // /:help
     assert!(app.composer.composer_history.is_navigating());

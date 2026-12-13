@@ -113,8 +113,8 @@ fn btw_and_ask_open_side_question_modal_stream_followup_copy_and_close() {
     let clip = Arc::new(MemoryClipboard::default());
     app.services.clipboard = clip.clone();
 
-    // 1. /btw <question> opens modal and immediately dispatches SubmitSideQuestion
-    app.submit_composer_prompt("/btw why is sky blue?");
+    // 1. /:btw <question> opens modal and immediately dispatches SubmitSideQuestion
+    app.submit_composer_prompt("/:btw why is sky blue?");
     assert_eq!(app.top_modal(), Some(ActiveModal::SideQuestion));
     assert!(app.thread_store.active_transcript_md.is_empty());
 
@@ -167,7 +167,7 @@ fn btw_and_ask_open_side_question_modal_stream_followup_copy_and_close() {
     let mut terminal = Terminal::new(TestBackend::new(100, 26)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
-    assert!(screen.contains("/btw [thread context]"), "{screen}");
+    assert!(screen.contains("/:btw [thread context]"), "{screen}");
     assert!(screen.contains("Rayleigh scattering."), "{screen}");
 
     // 2. Follow-up inside open modal reuses acp_session_id
@@ -209,8 +209,24 @@ fn btw_and_ask_open_side_question_modal_stream_followup_copy_and_close() {
     assert_eq!(app.top_modal(), Some(ActiveModal::SideQuestion));
     let sq = app.side_question().expect("modal open");
     assert_eq!(sq.context_mode, SideQuestionContextMode::Ask);
-    assert_eq!(sq.mode_badge(), "/ask [fresh]");
+    assert_eq!(sq.mode_badge(), "/:ask [fresh]");
     assert!(sq.exchanges.is_empty());
+    app.handle_key_event(key(KeyCode::Esc));
+    assert_eq!(app.top_modal(), None);
+
+    // 6. Bare /btw and /ask forward directly to ACP agent without opening SideQuestionModal
+    for bare in ["/btw why is sky blue?", "/ask hello"] {
+        app.pending_actions.clear();
+        app.submit_composer_prompt(bare);
+        assert_eq!(app.top_modal(), None, "{bare} must not open SideQuestionModal");
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::SendPrompt {
+                thread_id: "t-1".to_string(),
+                prompt: bare.to_string(),
+            })
+        );
+    }
 }
 
 #[tokio::test]
@@ -289,7 +305,7 @@ async fn runner_dispatches_side_question_and_closes_ephemeral_session() {
     let (key_tx, key_rx) = mpsc::unbounded_channel();
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
 
-    for ch in "/ask hello".chars() {
+    for ch in "/:ask hello".chars() {
         key_tx.send(crossterm::event::Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(crossterm::event::Event::Key(key(KeyCode::Enter))).unwrap();

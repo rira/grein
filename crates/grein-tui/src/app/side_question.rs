@@ -49,8 +49,8 @@ impl SideQuestionModal {
 
     pub fn mode_badge(&self) -> &'static str {
         match self.context_mode {
-            SideQuestionContextMode::Btw => "/btw [thread context]",
-            SideQuestionContextMode::Ask => "/ask [fresh]",
+            SideQuestionContextMode::Btw => "/:btw [thread context]",
+            SideQuestionContextMode::Ask => "/:ask [fresh]",
         }
     }
 
@@ -141,7 +141,7 @@ impl App {
             && (self.active_is_group() || self.active_is_terminal())
         {
             self.interaction.status_notice = Some(
-                "Use /ask for a fresh side question on a terminal or group thread".to_string(),
+                "Use /:ask for a fresh side question on a terminal or group thread".to_string(),
             );
             return;
         }

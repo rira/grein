@@ -19,16 +19,6 @@ impl App {
                     .map(|&s| format!("/:{s}")),
             );
         } else if trimmed_input.starts_with('/') {
-            for cmd in [
-                "/clear",
-                "/resume",
-                "/conversation",
-                "/conversations",
-                "/btw",
-                "/ask",
-            ] {
-                slash_commands.push(cmd.to_string());
-            }
             if let Some(cmds) = self.thread_store.thread_commands.get(&self.thread_store.active_thread_id) {
                 for cmd in cmds {
                     let name = cmd.name.trim();
