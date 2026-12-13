@@ -5,6 +5,7 @@ pub mod launch_menu;
 pub mod plugins;
 pub mod policy;
 pub mod profile_runtime;
+pub mod quota;
 pub mod registry;
 mod session_runner;
 
@@ -257,6 +258,7 @@ pub fn build_engine_dependencies_with_prefs(
                 install_hint: agent.install_hint(),
                 driver_factory: agent.driver_factory(),
                 subagent_observer: agent.subagent_observer(),
+                quota_provider: agent.quota_provider(),
             }
         })
         .collect();

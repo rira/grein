@@ -8,11 +8,13 @@ use grein_core::model::{AuthorRole, ConversationNode, NodeId, Thread, ThreadKind
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentProviderInfo,
     EngineControlEvent as EngineEvent, ImageAttachment, PermissionDecisionPayload,
-    PermissionDecisionScope, SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry,
-    TurnDispatchResult,
+    PermissionDecisionScope, ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot,
+    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+use super::ports::ProviderQuotaPort;
 
 use crate::discovery::{claude_acp_args, discover_acp_agents, AcpAgentKind};
 use crate::subagent_watch::SubagentObserverPort;
@@ -81,6 +83,7 @@ pub struct RegisteredAgentProvider {
     pub install_hint: Option<String>,
     pub driver_factory: Arc<dyn AgentDriverFactory>,
     pub subagent_observer: Arc<dyn SubagentObserverPort>,
+    pub quota_provider: Option<Arc<dyn ProviderQuotaPort>>,
 }
 
 impl RegisteredAgentProvider {

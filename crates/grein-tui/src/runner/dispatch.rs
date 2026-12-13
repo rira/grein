@@ -5,8 +5,8 @@ use tokio::sync::mpsc;
 use crate::app::{normalize_custom_name, AppAction};
 use crate::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, HydratedSession,
-    HydratedThread, PreferencesPort, ProfileSummary, PtyScreenSnapshot, ThreadMeta, TuiEngineEvent,
-    TuiEnginePort, WorktreeEntry,
+    HydratedThread, PreferencesPort, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
+    ThreadMeta, TuiEngineEvent, TuiEnginePort, WorktreeEntry,
 };
 
 use super::dispatch_prefs::try_dispatch_pref_action;
@@ -43,6 +43,11 @@ pub(super) enum RunnerLocalEvent {
     },
     AgentOptionsHydrated {
         snapshot: AgentOptionsSnapshot,
+    },
+    ProviderQuotaLoaded {
+        thread_id: Option<String>,
+        snapshot: Option<ProviderQuotaSnapshot>,
+        error: Option<String>,
     },
     AgentSessionsListed {
         thread_id: String,
@@ -532,6 +537,19 @@ pub(super) fn dispatch_action(
                 if let Ok(snapshot) = engine.agent_options(&thread_id).await {
                     let _ = local_ev_tx.send(RunnerLocalEvent::AgentOptionsHydrated { snapshot });
                 }
+            });
+        }
+        AppAction::FetchProviderQuota { thread_id } => {
+            tokio::spawn(async move {
+                let (snapshot, error) = match engine.provider_quota(thread_id.as_deref()).await {
+                    Ok(snap) => (snap, None),
+                    Err(err) => (None, Some(err.to_string())),
+                };
+                let _ = local_ev_tx.send(RunnerLocalEvent::ProviderQuotaLoaded {
+                    thread_id,
+                    snapshot,
+                    error,
+                });
             });
         }
         AppAction::ListAgentSessions { thread_id, cwd } => {

@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.10] - 2026-12-13
+
+### Added
+- **Zero-Token Provider Quota (`ProviderQuotaPort` & `AgyCliQuotaProvider`) (`grein-core`, `grein-cli`, `grein-tui`):**
+  - Added `ProviderQuotaPort` + Tier 2 `AgyCliQuotaProvider` (`agy usage --json` with 10s timeout) and `session.provider_quota` JSON-RPC endpoint (non-blocking during active agent turns).
+  - Updated `/:usage` to display both session context usage and live Weekly / 5-hour quota percentages and reset times in the status notice and transcript.
+  - Added a narrow `agy`-only shim for exact bare `/usage` (when `usage` is not advertised by ACP), returning the zero-token quota report locally instead of burning LLM tokens by sending `"/usage"` as a prompt.
+
+### Changed
+- **Strict `/:` vs `/` Command Boundary (`grein-tui`):**
+  - Moved the remaining 6 bare-slash shortcuts (`clear`, `resume`, `conversation`, `conversations`, `btw`, `ask`) strictly to `/:` (`/:clear`, `/:resume`, `/:conversation`, `/:btw`, `/:ask`), aligning every Grein command under `/:` and forwarding all bare `/` commands straight to the active ACP provider without popup hijacks or completion shadowing.
+
 ## [0.13.9] - 2026-12-12
 
 ### Added

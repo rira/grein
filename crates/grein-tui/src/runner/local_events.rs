@@ -1,7 +1,8 @@
 use tokio::sync::mpsc;
 
+use crate::app::render_cache::StatusNoticeKind;
 use crate::app::{find_config_option, match_config_choice, App, AppAction, UnreadBadge};
-use crate::engine_port::{ThreadMeta, TuiEngineEvent};
+use crate::engine_port::{ProviderQuotaSnapshot, ThreadMeta, TuiEngineEvent};
 
 use super::dispatch_loop::{cache_snapshot_options, handle_streamed_engine_event, RunnerDispatchState};
 use super::dispatch::RunnerLocalEvent;
@@ -385,6 +386,46 @@ pub(super) fn process_runner_local_event(
                     *cnt -= 1;
                 }
             }
+        }
+        RunnerLocalEvent::ProviderQuotaLoaded {
+            thread_id,
+            snapshot,
+            error,
+        } => {
+            apply_provider_quota_loaded(app, thread_id, snapshot, error);
+        }
+    }
+}
+
+fn apply_provider_quota_loaded(
+    app: &mut App,
+    thread_id: Option<String>,
+    snapshot: Option<ProviderQuotaSnapshot>,
+    error: Option<String>,
+) {
+    let target_id = match thread_id.filter(|s| !s.is_empty()) {
+        Some(tid) => {
+            if !app.thread_store.threads.iter().any(|t| t.id == tid) {
+                return;
+            }
+            tid
+        }
+        None => app.thread_store.active_thread_id.clone(),
+    };
+
+    if let Some((status, note)) = snapshot
+        .filter(|s| !s.groups.is_empty())
+        .and_then(|snap| super::quota_format::format_provider_quota_summary(&snap))
+    {
+        app.set_typed_notice(StatusNoticeKind::Info, status, None);
+        if !target_id.is_empty() {
+            app.append_local_join_note(&target_id, note);
+        }
+    } else if let Some(err) = error.filter(|s| !s.trim().is_empty()) {
+        let msg = format!("Quota unavailable: {err}");
+        app.set_typed_notice(StatusNoticeKind::Warning, msg.clone(), None);
+        if !target_id.is_empty() {
+            app.append_local_join_note(&target_id, msg);
         }
     }
 }

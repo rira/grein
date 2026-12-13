@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    ProfileSummary, PtyScreenSnapshot, ServerInfo, SideQuestionContextMode,
+    ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot, ServerInfo, SideQuestionContextMode,
     SideQuestionDispatchResult, ThreadMeta, WorktreeEntry,
 };
 use tokio::sync::mpsc;
@@ -340,6 +340,12 @@ impl AgentTurnPort for EngineClient {
         self.inner
             .close_side_question(thread_id, acp_session_id)
             .await
+    }
+    async fn provider_quota(
+        &self,
+        thread_id: Option<&str>,
+    ) -> Result<Option<ProviderQuotaSnapshot>, EngineError> {
+        self.inner.provider_quota(thread_id).await
     }
 }
 

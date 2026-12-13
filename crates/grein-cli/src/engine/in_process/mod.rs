@@ -41,6 +41,7 @@ mod profile_spawn;
 mod providers;
 mod pty_notifier;
 mod pty_service;
+mod quota_service;
 mod registries;
 mod session_replay;
 mod shell_service;
@@ -52,6 +53,8 @@ mod tests_listener;
 mod tests_listener_ctx_policy;
 #[cfg(test)]
 mod tests_pty;
+#[cfg(test)]
+mod tests_quota;
 #[cfg(test)]
 mod tests_side_question;
 #[cfg(test)]
@@ -70,6 +73,7 @@ use event_bus::EventBus;
 use profile_service::ProfileService;
 pub(crate) use profile_spawn::{profile_policy_patch, DefaultPolicyResolver};
 use pty_service::PtyTerminalService;
+use quota_service::QuotaService;
 use registries::{DriverRegistry, ThreadLockRegistry};
 use shell_service::ShellService;
 use side_question_service::SideQuestionService;
@@ -283,6 +287,7 @@ pub struct InProcessEngine {
     worktree_service: WorktreeService,
     shell_service: ShellService,
     side_question_service: SideQuestionService,
+    quota_service: QuotaService,
 }
 
 impl Drop for InProcessEngine {
@@ -390,6 +395,7 @@ impl InProcessEngine {
         let worktree_service = WorktreeService::new(Arc::clone(&runtime));
         let shell_service = ShellService::new(Arc::clone(&runtime));
         let side_question_service = SideQuestionService::new(Arc::clone(&runtime));
+        let quota_service = QuotaService::new(Arc::clone(&runtime));
 
         Ok(Self {
             runtime,
@@ -401,6 +407,7 @@ impl InProcessEngine {
             worktree_service,
             shell_service,
             side_question_service,
+            quota_service,
         })
     }
 

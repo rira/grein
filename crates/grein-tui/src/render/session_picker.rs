@@ -272,7 +272,7 @@ pub(super) fn render_session_picker_modal(
             f.render_widget(Paragraph::new(msg), Rect::new(inner.x, list_y, inner.width, 1));
         } else if modal.stale_daemon {
             let row0 = truncate_single_line(
-                " Running grein daemon is outdated and does not support /resume.",
+                " Running grein daemon is outdated and does not support /:resume.",
                 inner.width as usize,
             );
             f.render_widget(

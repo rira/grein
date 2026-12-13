@@ -8,7 +8,7 @@ use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    ProfileSummary, PtyScreenSnapshot, ServerInfo, SideQuestionContextMode,
+    ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot, ServerInfo, SideQuestionContextMode,
     SideQuestionDispatchResult, ThreadMeta, WorktreeEntry,
 };
 use grein_core::profiles::{IsolationBackend, ProfileConfig, DEFAULT_PROFILE_NAME};
@@ -77,6 +77,17 @@ pub trait PolicyResolverPort: Send + Sync {
         cwd: &Path,
         profile: &ProfileConfig,
     ) -> SecurityPolicy;
+}
+
+#[async_trait]
+pub trait ProviderQuotaPort: Send + Sync {
+    async fn fetch_quota(
+        &self,
+        provider_id: &str,
+        display_name: &str,
+        executable: &str,
+        cwd: &Path,
+    ) -> Result<ProviderQuotaSnapshot, EngineError>;
 }
 
 #[async_trait]
@@ -340,6 +351,12 @@ pub trait AgentTurnPort: Send + Sync {
         Err(EngineError::Protocol(
             "close_side_question not supported".to_string(),
         ))
+    }
+    async fn provider_quota(
+        &self,
+        _thread_id: Option<&str>,
+    ) -> Result<Option<ProviderQuotaSnapshot>, EngineError> {
+        Ok(None)
     }
 }
 

@@ -7,17 +7,11 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::autocomplete::{extract_active_token, AutocompleteFactory, PopupCacheKey};
 use crate::keymap::BindableAction;
 
-use super::command_registry::{CommandSpec, COMMAND_SPECS};
+use super::command_registry::COMMAND_SPECS;
 use super::editing::clamp_char_boundary;
 use super::types::{App, FocusedPane};
 
 pub type SlashPopupCandidate = crate::autocomplete::PopupCandidate;
-
-fn find_spec(name: &str) -> Option<&'static CommandSpec> {
-    COMMAND_SPECS.iter().find(|s| {
-        s.name.eq_ignore_ascii_case(name) || s.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
-    })
-}
 
 fn push_unique_candidate(out: &mut Vec<SlashPopupCandidate>, cand: SlashPopupCandidate) {
     if !out
@@ -117,19 +111,6 @@ impl App {
             let after_slash = &trimmed[1..];
             let query_low = after_slash.to_ascii_lowercase();
             let mut pool: Vec<SlashPopupCandidate> = Vec::new();
-            for name in ["clear", "resume", "conversation", "conversations", "btw", "ask"] {
-                let (arg_hint, desc) = find_spec(name)
-                    .map(|s| (s.arg_hint, s.description))
-                    .unwrap_or(("", ""));
-                push_unique_candidate(
-                    &mut pool,
-                    SlashPopupCandidate {
-                        command: format!("/{name}"),
-                        arg_hint,
-                        description: desc.to_string(),
-                    },
-                );
-            }
             if let Some(cmds) = self.thread_store.thread_commands.get(&self.thread_store.active_thread_id) {
                 for cmd in cmds {
                     let clean = cmd.name.trim();

@@ -276,6 +276,9 @@ pub enum AppAction {
     FetchAgentOptions {
         thread_id: String,
     },
+    FetchProviderQuota {
+        thread_id: Option<String>,
+    },
     ListAgentSessions {
         thread_id: String,
         cwd: Option<String>,

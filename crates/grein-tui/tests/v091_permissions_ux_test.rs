@@ -469,6 +469,7 @@ fn shift_tab_cycles_mode_and_yields_to_completion_popup() {
 
     // When completion popup is visible, BackTab yields to completion and does NOT cycle mode
     app.handle_key_event(key(KeyCode::Char('/')));
+    app.handle_key_event(key(KeyCode::Char(':')));
     assert!(app
         .composer.composer_completion
         .as_ref()

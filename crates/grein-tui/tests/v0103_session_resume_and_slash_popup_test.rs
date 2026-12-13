@@ -109,9 +109,6 @@ fn resume_and_conversation_commands_intercept_and_prefill_query_without_send_tur
     app.set_focus(FocusedPane::Composer);
 
     for cmd in [
-        "/resume",
-        "/conversation",
-        "/conversations",
         "/:resume",
         "/:conversation",
         "/:conversations",
@@ -138,9 +135,33 @@ fn resume_and_conversation_commands_intercept_and_prefill_query_without_send_tur
         );
     }
 
+    for bare in [
+        "/resume",
+        "/conversation",
+        "/conversations",
+        "/resume auth bug",
+        "/conversation billing",
+    ] {
+        app.pending_actions.clear();
+        app.modals.active = None;
+        app.submit_composer_prompt(bare);
+        assert_eq!(
+            app.top_modal(),
+            None,
+            "bare '{bare}' must forward to agent without opening SessionPicker"
+        );
+        assert_eq!(
+            app.pending_actions.pop_front(),
+            Some(AppAction::SendPrompt {
+                thread_id: "t-1".to_string(),
+                prompt: bare.to_string(),
+            })
+        );
+    }
+
     for (cmd, expected_query) in [
-        ("/resume auth bug", "auth bug"),
-        ("/conversation billing", "billing"),
+        ("/:resume auth bug", "auth bug"),
+        ("/:conversation billing", "billing"),
         ("/:resume refactor", "refactor"),
         ("/:conversations   api fix  ", "api fix"),
     ] {
@@ -364,6 +385,11 @@ fn slash_popup_renders_descriptions_cycles_completes_and_dismisses() {
                     description: "Compact session context".to_string(),
                     arg_hint: None,
                 },
+                AgentSlashCommand {
+                    name: "cost".to_string(),
+                    description: "Show session cost".to_string(),
+                    arg_hint: None,
+                },
             ],
         },
     );
@@ -371,22 +397,24 @@ fn slash_popup_renders_descriptions_cycles_completes_and_dismisses() {
 
     let mut terminal = Terminal::new(TestBackend::new(110, 28)).unwrap();
 
-    // Typing bare '/' renders popup with built-ins + ACP commands and descriptions
+    // Typing bare '/' renders popup with ONLY ACP commands and descriptions (no Grein built-ins)
     type_str(&mut app, "/");
     let cands = app.slash_popup_candidates();
-    assert!(cands.iter().any(|c| c.command == "/clear"));
-    assert!(cands.iter().any(|c| c.command == "/resume"));
-    assert!(cands.iter().any(|c| c.command == "/conversation"));
+    assert!(!cands.iter().any(|c| c.command == "/clear"));
+    assert!(!cands.iter().any(|c| c.command == "/resume"));
+    assert!(!cands.iter().any(|c| c.command == "/conversation"));
     assert!(cands.iter().any(|c| c.command == "/review"));
+    assert!(cands.iter().any(|c| c.command == "/compact"));
+    assert!(cands.iter().any(|c| c.command == "/cost"));
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let popup_screen = render_screen(&terminal);
     assert!(
-        popup_screen.contains("/resume") && popup_screen.contains("Resume an existing agent conversation"),
+        popup_screen.contains("/review") && popup_screen.contains("Review git diff"),
         "{popup_screen}"
     );
     assert!(
-        popup_screen.contains("/review") && popup_screen.contains("Review git diff"),
-        "{popup_screen}"
+        !popup_screen.contains("/resume"),
+        "bare '/' popup must not inject Grein /resume:\n{popup_screen}"
     );
 
     // Down / Ctrl+N / Up / Ctrl+P cycle selection cleanly
@@ -400,27 +428,47 @@ fn slash_popup_renders_descriptions_cycles_completes_and_dismisses() {
     app.handle_key_event(key(KeyCode::Up));
     assert_eq!(app.selected_slash_popup_index(cands.len()), 0);
 
-    // Typing '/res' narrows to /resume, Right completes without submitting
+    // Typing '/res' falls back to /:resume guidance without hijacking Enter
+    app.pending_actions.clear();
     type_str(&mut app, "res");
     assert_eq!(
         app.slash_popup_candidates()
             .into_iter()
             .map(|c| c.command)
             .collect::<Vec<_>>(),
-        vec!["/resume"]
+        vec!["/:resume"]
+    );
+    app.handle_key_event(key(KeyCode::Enter));
+    assert!(app.session_picker().is_none());
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SendPrompt {
+            thread_id: "t-1".to_string(),
+            prompt: "/res".to_string(),
+        })
+    );
+
+    // Typing '/:res' narrows to /:resume, Right completes without submitting
+    type_str(&mut app, "/:res");
+    assert_eq!(
+        app.slash_popup_candidates()
+            .into_iter()
+            .map(|c| c.command)
+            .collect::<Vec<_>>(),
+        vec!["/:resume"]
     );
     app.handle_key_event(key(KeyCode::Right));
-    assert_eq!(app.composer_input(), "/resume");
+    assert_eq!(app.composer_input(), "/:resume");
     assert!(app.session_picker().is_none());
 
-    // Enter on complete '/resume' submits and opens SessionPickerModal
+    // Enter on complete '/:resume' submits and opens SessionPickerModal
     app.handle_key_event(key(KeyCode::Enter));
     assert!(app.session_picker().is_some());
     app.handle_key_event(key(KeyCode::Esc));
     assert!(app.session_picker().is_none());
 
-    // Typing partial '/res' + Enter completes and opens SessionPickerModal directly
-    type_str(&mut app, "/res");
+    // Typing partial '/:res' + Enter completes and opens SessionPickerModal directly
+    type_str(&mut app, "/:res");
     app.handle_key_event(key(KeyCode::Enter));
     assert!(app.session_picker().is_some());
     assert!(app.composer_input().is_empty());
@@ -633,8 +681,8 @@ async fn runner_resumes_reused_and_new_threads_hydrates_commands_eagerly_and_non
     key_tx.send(Event::Key(key(KeyCode::Esc))).unwrap();
     key_tx.send(Event::Key(key(KeyCode::Backspace))).unwrap();
 
-    // 2. Open /resume, select first session (reused thread t-1), press Enter -> replays turns
-    for ch in "/resume".chars() {
+    // 2. Open /:resume, select first session (reused thread t-1), press Enter -> replays turns
+    for ch in "/:resume".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
@@ -675,9 +723,9 @@ async fn runner_resumes_reused_and_new_threads_hydrates_commands_eagerly_and_non
     .await;
     tokio::time::sleep(Duration::from_millis(30)).await;
 
-    // 3. Open /resume again, resume into newly created thread t-resumed-new -> switches & hydrates
+    // 3. Open /:resume again, resume into newly created thread t-resumed-new -> switches & hydrates
     *engine.resume_reuses_thread.lock().unwrap() = false;
-    for ch in "/resume".chars() {
+    for ch in "/:resume".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
