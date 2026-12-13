@@ -488,6 +488,7 @@ impl MultiProviderFixture {
                 install_hint: Some("cargo install gamma-acp".into()),
                 driver_factory: gamma_factory,
                 subagent_observer: gamma_observer,
+                quota_provider: None,
             },
             RegisteredAgentProvider {
                 id: "alpha".into(),
@@ -501,6 +502,7 @@ impl MultiProviderFixture {
                 install_hint: None,
                 driver_factory: alpha_factory,
                 subagent_observer: Arc::clone(&alpha_observer) as Arc<dyn SubagentObserverPort>,
+                quota_provider: None,
             },
             RegisteredAgentProvider {
                 id: "beta".into(),
@@ -514,6 +516,7 @@ impl MultiProviderFixture {
                 install_hint: None,
                 driver_factory: beta_factory,
                 subagent_observer: Arc::clone(&beta_observer) as Arc<dyn SubagentObserverPort>,
+                quota_provider: None,
             },
         ];
 

@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    ProfileSummary, PtyScreenSnapshot, SideQuestionContextMode, SideQuestionDispatchResult,
-    ThreadMeta, WorktreeEntry,
+    ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot, SideQuestionContextMode,
+    SideQuestionDispatchResult, ThreadMeta, WorktreeEntry,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -482,6 +482,18 @@ impl AgentTurnPort for UnixSocketEngineClient {
         self.call_dedicated("session.close_side_question", Value::Object(params))
             .await
             .map(|_| ())
+    }
+
+    async fn provider_quota(
+        &self,
+        thread_id: Option<&str>,
+    ) -> Result<Option<ProviderQuotaSnapshot>, EngineError> {
+        let mut params = serde_json::Map::new();
+        if let Some(tid) = thread_id {
+            params.insert("thread_id".to_string(), json!(tid));
+        }
+        self.call_dedicated_typed("session.provider_quota", Value::Object(params))
+            .await
     }
 }
 

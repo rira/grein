@@ -89,6 +89,12 @@ struct CloseSideQuestionParams {
     acp_session_id: String,
 }
 
+#[derive(Default, Deserialize)]
+struct ProviderQuotaParams {
+    #[serde(default)]
+    thread_id: Option<String>,
+}
+
 fn parse_permission_decision(params: &Value) -> Result<PermissionDecisionPayload, EngineError> {
     if params.get("allow").is_none() {
         if let Some(decision_bool) = params.get("decision").and_then(Value::as_bool) {
@@ -223,6 +229,14 @@ pub(super) async fn route(
                 .close_side_question(args.thread_id.as_deref(), &args.acp_session_id)
                 .await?;
             json!({"closed": true})
+        }
+        "session.provider_quota" | "provider_quota" => {
+            let args: ProviderQuotaParams = if params.is_null() {
+                ProviderQuotaParams::default()
+            } else {
+                parse_params(params)?
+            };
+            to_json(&engine.provider_quota(args.thread_id.as_deref()).await?)?
         }
         _ => return Ok(None),
     };

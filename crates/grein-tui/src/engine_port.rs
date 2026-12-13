@@ -7,7 +7,8 @@ pub use grein_core::port::dto::{
     AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, HydratedSession,
     HydratedThread, HydratedTurn, ImageAttachment, PermissionDecisionPayload,
     PermissionDecisionScope, PermissionOption, PlanEntry, PlanEntryStatus, ProfileSummary,
-    PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SideQuestionContextMode,
+    ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot, PtyCell, PtyColor,
+    PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SideQuestionContextMode,
     SideQuestionDispatchResult, SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadStatus,
     TuiEngineEvent, UserPreferencesSnapshot, WorktreeEntry,
 };
@@ -398,6 +399,13 @@ pub trait TuiEnginePort: Send + Sync {
         _acp_session_id: &str,
     ) -> io::Result<()> {
         Ok(())
+    }
+
+    async fn provider_quota(
+        &self,
+        _thread_id: Option<&str>,
+    ) -> io::Result<Option<ProviderQuotaSnapshot>> {
+        Ok(None)
     }
 }
 

@@ -243,3 +243,35 @@ pub struct AgentSessionListResult {
     #[serde(default)]
     pub sessions: Vec<AgentSessionSummary>,
 }
+
+/// Single rate-limit/quota bucket reported by an agent provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderQuotaBucket {
+    pub id: String,
+    pub name: String,
+    pub window: String,
+    pub remaining_fraction: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Logical group of quota buckets (for example, by model family).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderQuotaGroup {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub buckets: Vec<ProviderQuotaBucket>,
+}
+
+/// Point-in-time quota snapshot for an agent provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderQuotaSnapshot {
+    pub provider_id: String,
+    pub provider_display_name: String,
+    #[serde(default)]
+    pub groups: Vec<ProviderQuotaGroup>,
+}
