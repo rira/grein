@@ -55,9 +55,9 @@ When an Agent thread is active and focused, keystrokes first pass through active
 
 | Key | Behavior |
 | :--- | :--- |
-| `Enter` | Submit prompt, `/:<cmd>` Grein command, `/clear`, `/resume` / `/conversation`, ACP `/<cmd>`, or `!command` inline shell execution |
+| `Enter` | Submit prompt, `/:<cmd>` Grein command, ACP `/<cmd>`, or `!command` inline shell execution |
 | `Shift+Enter`, `Ctrl+J`, `Alt+Enter`, `Ctrl+Enter` | Insert newline without submitting |
-| `↑` / `↓` | Move cursor up/down across wrapped visual lines inside multiline drafts (`composer_desired_col`); on the top (`↑`) or bottom (`↓`) visual row, cycle sent prompts, `/:cmd`, `!cmd`, and `/resume` history while stashing and restoring your live draft |
+| `↑` / `↓` | Move cursor up/down across wrapped visual lines inside multiline drafts (`composer_desired_col`); on the top (`↑`) or bottom (`↓`) visual row, cycle sent prompts, `/:cmd`, `!cmd`, and `/cmd` history while stashing and restoring your live draft |
 | `PageUp` / `PageDown` | Scroll active thread transcript up/down (`±10` lines, without `Shift`) |
 | `Ctrl+C` | Cancel active turn if busy (`streaming`/`executing`/`thinking`); otherwise clear non-empty input buffer or pending image attachments; if empty, display hint (`Use Ctrl+G then q (or /:quit) to exit`) |
 | `Esc` | Close active `/:worktree ` or `/` command popup if open; else cancel active turn if busy; else clear active right-pane mouse selection |
@@ -103,7 +103,7 @@ Typing `/:wt ` or `/:worktree ` (single-line) opens the floating **Worktrees** s
 
 ### Floating `/`, `/:`, and `!` Autocomplete Popup
 
-Typing `/`, `/:`, or `!` at the start of Composer opens a floating autocomplete popup directly above the Composer listing matching `/` / `/:` commands (Grein `/:<cmd>`, `/clear`, `/resume`, `/conversation`, and ACP `available_commands`) or `!cmd` `$PATH` executables, shell builtins, recent `!` commands, and live `~/` / `./` / `../` / `/` filesystem paths:
+Typing `/:`, `/`, or `!` at the start of Composer opens a floating autocomplete popup directly above the Composer listing Grein `/:<cmd>` commands (`/:`), active ACP `available_commands` (`/`), or `!cmd` `$PATH` executables, shell builtins, recent `!` commands, and live `~/` / `./` / `../` / `/` filesystem paths (`!`):
 
 | Key | Behavior |
 | :--- | :--- |
@@ -116,7 +116,7 @@ Typing `/`, `/:`, or `!` at the start of Composer opens a floating autocomplete 
 
 When `composer_autocomplete` is enabled (default `on`), **grein** evaluates up to 12 ranked ghost-text suggestions at the cursor via `AutocompleteFactory::for_mode(CompletionMode)`:
 
-1. **Tier 1 (`SlashOrWorkspace`):** `/:<cmd>` Grein commands (`GreinCommandProvider`), `/clear`/`/resume`/ACP commands (`AgentSlashProvider`), `!cmd` `$PATH` executables/builtins and `~/...`/`./...`/`../...`/`/` paths (`ShellPathProvider`), plus `@`-prefixed workspace paths/basenames (`<= 5,000` files) and Git branches, and explicit `~`, `~/`, `./`, `../` filesystem paths (`WorkspaceAndFsProvider`).
+1. **Tier 1 (`SlashOrWorkspace`):** `/:<cmd>` Grein commands (`GreinCommandProvider`), ACP `available_commands` (`AgentSlashProvider`), `!cmd` `$PATH` executables/builtins and `~/...`/`./...`/`../...`/`/` paths (`ShellPathProvider`), plus `@`-prefixed workspace paths/basenames (`<= 5,000` files) and Git branches, and explicit `~`, `~/`, `./`, `../` filesystem paths (`WorkspaceAndFsProvider`).
 2. **Tier 2 (`TranscriptOrHistory`):** Col-0 full-line recent prompt recall (`PromptHistoryProvider`, restricting word splitting to `Shell` mode) and cached identifiers from the active transcript (`TranscriptSymbolProvider`, last 256 KB).
 3. **Tier 3 (`DictionaryWord`):** Binary-searched **6,878-word** English & software engineering wordlist (`EnglishDictionaryProvider`, `>= 3` ASCII alphabetic chars, preserving `lowercase`, `Title`, or `UPPERCASE`).
 
@@ -248,11 +248,11 @@ Mouse events are handled when no modal is open (`Permission`, `SessionPicker`, `
 
 ---
 
-## 6. Composer `/:<cmd>`, `/clear`, `:` Palette, Modals & `:bind` Customization
+## 6. Composer `/:<cmd>`, `:` Palette, Modals & `:bind` Customization
 
-### Composer `/:<cmd>`, `/clear`, `/resume` & Centered Command Palette (`Ctrl+Shift+P` / `:` / `p` in Worktrees)
+### Composer `/:<cmd>` vs. ACP `/<cmd>` & Centered Command Palette (`Ctrl+Shift+P` / `:` / `p` in Worktrees)
 
-In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus **`/clear`** as a shortcut for `/:clear`, and bare **`/resume`** / **`/conversation`** to open the ACP Session Picker), while other plain **`/<cmd>`** submissions (`/help`, `/compact`, `/review`, `/cost`, etc.) pass cleanly straight to the ACP agent. Pressing **`Ctrl+Shift+P`**, **`:`** (in `MANAGE`), or **`p`** (in `⎇ Worktrees`) opens the centered VS Code / Zed-style fuzzy **Command Palette** (`palette_modal.rs`) without hiding or shifting pane focus, showing categories and live `:bind` shortcuts side-by-side. Both Composer `/:` and the Command Palette share `command_registry.rs` with multi-level `Tab` argument completion for 1+ char prefixes (for example `/:profile d` + `Tab` -> `/:profile default`, `/:profile default d` + `Tab` -> `default`).
+In **`WRITE · AGENT` (Composer)**, **all** Grein commands strictly require the **`/:<cmd>`** prefix (`/:clear`, `/:resume`, `/:conversation`, `/:btw`, `/:ask`, `/:model`, etc.), while **all** bare **`/<cmd>`** submissions (`/clear`, `/resume`, `/btw`, `/ask`, `/help`, `/compact`, `/review`, `/cost`, etc.) forward directly to the active ACP agent without local interception. Pressing **`Ctrl+Shift+P`**, **`:`** (in `MANAGE`), or **`p`** (in `⎇ Worktrees`) opens the centered VS Code / Zed-style fuzzy **Command Palette** (`palette_modal.rs`) without hiding or shifting pane focus, showing categories and live `:bind` shortcuts side-by-side. Both Composer `/:` and the Command Palette share `command_registry.rs` with multi-level `Tab` argument completion for 1+ char prefixes (for example `/:profile d` + `Tab` -> `/:profile default`, `/:profile default d` + `Tab` -> `default`).
 
 | Composer (`/:<cmd>`) | `MANAGE` Palette & Aliases | Arguments & Effect |
 | :--- | :--- | :--- |
@@ -265,7 +265,9 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
 | `/:copy` | `:copy` | `/:copy` (last reply or PTY screen), `/:copy code` (last fenced code block), `/:copy all` (full transcript) |
 | `/:commands` | `:commands` | Fetch and display ACP-advertised agent slash commands (`available_commands_update`) |
 | `/:agent` | `:agent`, `:<provider> [title]` | Bare `/:agent` / `:agent` opens **`Select Agent`** modal. With `<provider> [title]` (or `:<provider> [title]` in palette), spawns a sibling thread inheriting `cwd` and sharing `parent_thread_id` (`None` at root depth 0, `Some(parent)` in sub-trees), then focuses `WRITE · AGENT` |
-| `/:resume` | `/resume`, `/conversation`, `/:conversation`, `/:conversations`, `:resume`, `:conversation` | Open searchable **`SessionPickerModal`** to list and resume/load ACP agent sessions (`session/list`, `session/load`, `session/resume`) |
+| `/:resume` | `/:conversation`, `/:conversations`, `:resume`, `:conversation` | Open searchable **`SessionPickerModal`** to list and resume/load ACP agent sessions (`session/list`, `session/load`, `session/resume`) |
+| `/:btw` | `:btw` | `[question]` — Ask a read-only side question with thread context (`/:btw [thread context]`) |
+| `/:ask` | `:ask` | `[question]` — Ask a fresh context-free side question (`/:ask [fresh]`) |
 | `/:profile` | `:profile`, `:profiles` | Bare `:profile` / `/:profile` opens **`Select Profile`** modal. `:profile <name>` / `:profile switch <name>` switches to an existing matching root (or creates one if absent, honoring `prompt_on_enter`); `:profile new <name>` always creates a new root; `:profile default <name>` sets global default |
 | `/:model` | `:model` | Open Model picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
 | `/:mode` | `:mode` | Open Mode picker modal, or pass `<query>` (`[--default\|default] <query>`) to apply directly |
@@ -278,7 +280,7 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
 | `/:delete` | `/:close`, `:delete` | Delete active/selected thread or `[id\|title]` (refuses if only 1 context remains) |
 | `/:term` | `/:terminal`, `/:zsh`, `/:sh`, `/:shell`, `/:bash`, `:term` | Spawn a child `>_` PTY terminal (or top-level root shell with `--root`) with optional `[cwd]` (supports `~` and quoted paths) |
 | `/:usage` | `/:context`, `:usage` | Report current context window usage (`used/window` tokens & `%`) in status notice and transcript |
-| `/:clear` | `/clear`, `:clear` | Reset the thread's active ACP session and clear its transcript, blocks, live checklist, context usage, thoughts, active tools, and pending attachments |
+| `/:clear` | `:clear` | Reset the thread's active ACP session and clear its transcript, blocks, live checklist, context usage, thoughts, active tools, and pending attachments |
 | `/:cd` | `:cd` | Change active thread working directory (`/:cd <path>`, expanding `~` and relative paths; restarts shell PTY or resets agent ACP session; shows current dir when omitted) |
 | `/:worktree` | `/:wt`, `:worktree` | With no args: allocate branch worktree (or shadow fallback). With `[query]`: switch to matching worktree or open filtered `⎇ Worktrees` |
 | `/:worktrees` | `:worktrees` | Open `⎇ Worktrees` sidebar view with optional `[filter]` |
@@ -316,7 +318,7 @@ In **`WRITE · AGENT` (Composer)**, all Grein commands use **`/:<cmd>`** (plus *
   - `Shift+↑` / `Shift+↓`: Scroll description viewport up / down (`±1` line).
   - `Home` / `End`: Jump to top / bottom of description viewport.
   - Mouse wheel (`ScrollUp` / `ScrollDown`): Scroll description viewport (`±3` lines); overflow indicator shows `first-last/total · PgUp/PgDn/wheel`.
-- **`SessionPickerModal` (`/resume`, `/conversation`, `/:resume`, `/:conversation`, `:resume`):**
+- **`SessionPickerModal` (`/:resume`, `/:conversation`, `:resume`):**
   - Typing characters / `Backspace`: Live substring filter across session titles, IDs, and directories.
   - `Tab` / `Ctrl+A`: Toggle directory scope between `[this dir]` and `[all dirs]` (auto-falls back when `[this dir]` is empty).
   - `↑` / `↓`, `PageUp` / `PageDown`, Mouse wheel: Navigate or scroll listed ACP sessions (displaying loading and unsupported-provider states when applicable).

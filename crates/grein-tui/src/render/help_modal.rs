@@ -386,7 +386,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:agent /:model /:mode".to_string(),
-            description: "/:effort · /btw [q] /ask [q] (side Q)".to_string(),
+            description: "/:effort · /:btw [q] /:ask [q] (side Q)".to_string(),
             keywords: "agent provider model mode thinking effort reasoning config btw ask /:btw /:ask",
         },
         HelpEntry {
@@ -397,9 +397,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:<cmd> /:clear(/clear)".to_string(),
+            keys: "/:<cmd> /:clear".to_string(),
             description: "/:copy /:usage /:commands /:pin /:zoom /:quit".to_string(),
-            keywords: "clear reset /clear /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit",
+            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit",
         },
     ]);
 

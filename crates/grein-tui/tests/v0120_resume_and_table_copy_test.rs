@@ -119,7 +119,7 @@ fn stale_daemon_error_in_session_picker_renders_guidance_and_reloads_on_r_or_ctr
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let attached_screen = render_screen(&terminal);
     assert!(
-        attached_screen.contains("Running grein daemon is outdated and does not support /resume."),
+        attached_screen.contains("Running grein daemon is outdated and does not support /:resume."),
         "{attached_screen}"
     );
     assert!(
@@ -161,7 +161,7 @@ fn stale_daemon_error_in_session_picker_renders_guidance_and_reloads_on_r_or_ctr
     draw_frame_mut(&mut terminal, &mut standalone).unwrap();
     let standalone_screen = render_screen(&terminal);
     assert!(
-        standalone_screen.contains("Running grein daemon is outdated and does not support /resume."),
+        standalone_screen.contains("Running grein daemon is outdated and does not support /:resume."),
         "{standalone_screen}"
     );
     assert!(

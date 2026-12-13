@@ -416,24 +416,6 @@ impl App {
             return;
         }
 
-        if let Some(head) = trimmed.split_whitespace().next() {
-            if head.eq_ignore_ascii_case("/clear") {
-                self.composer.composer_history.record(trimmed);
-                let _ = self.execute_slash_command("/clear", false);
-                return;
-            }
-            if head.eq_ignore_ascii_case("/resume")
-                || head.eq_ignore_ascii_case("/conversation")
-                || head.eq_ignore_ascii_case("/conversations")
-                || head.eq_ignore_ascii_case("/btw")
-                || head.eq_ignore_ascii_case("/ask")
-            {
-                self.composer.composer_history.record(trimmed);
-                let _ = self.execute_slash_command(trimmed, false);
-                return;
-            }
-        }
-
         if self.daemon_disconnected.is_some() {
             if self.composer.input_buffer.is_empty() {
                 self.composer.input_buffer = prompt;
@@ -475,12 +457,6 @@ impl App {
             .filter(|rest| !rest.starts_with(':'))
             .and_then(|rest| rest.split_whitespace().next())
             .filter(|cmd| !cmd.is_empty())
-            .filter(|cmd| {
-                !matches!(
-                    cmd.to_ascii_lowercase().as_str(),
-                    "clear" | "resume" | "conversation" | "conversations" | "btw" | "ask"
-                )
-            })
             .filter(|cmd| {
                 !self
                     .thread_store

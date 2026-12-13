@@ -676,7 +676,8 @@ fn help_modal_notes_v08_features_and_fits_110x30() {
         "/:wt",
         "/:prune",
         "/:clear",
-        "/clear",
+        "/:btw",
+        "/:ask",
         "/:copy",
         "/:usage",
         "/:commands",
@@ -688,6 +689,9 @@ fn help_modal_notes_v08_features_and_fits_110x30() {
     ] {
         assert!(screen.contains(expected), "Help modal missing {expected:?}:\n{screen}");
     }
+    assert!(!screen.contains("/clear"), "Help modal should use /:clear only:\n{screen}");
+    assert!(!screen.contains(" /btw"), "Help modal should use /:btw only:\n{screen}");
+    assert!(!screen.contains(" /ask"), "Help modal should use /:ask only:\n{screen}");
     let _ = BTreeMap::<String, String>::new();
     let _ = PtyScreenSnapshot::default();
 }
