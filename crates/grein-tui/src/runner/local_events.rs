@@ -1,7 +1,8 @@
 use tokio::sync::mpsc;
 
+use crate::app::render_cache::StatusNoticeKind;
 use crate::app::{find_config_option, match_config_choice, App, AppAction, UnreadBadge};
-use crate::engine_port::{ThreadMeta, TuiEngineEvent};
+use crate::engine_port::{ProviderQuotaSnapshot, ThreadMeta, TuiEngineEvent};
 
 use super::dispatch_loop::{cache_snapshot_options, handle_streamed_engine_event, RunnerDispatchState};
 use super::dispatch::RunnerLocalEvent;
@@ -385,6 +386,91 @@ pub(super) fn process_runner_local_event(
                     *cnt -= 1;
                 }
             }
+        }
+        RunnerLocalEvent::ProviderQuotaLoaded {
+            thread_id,
+            snapshot,
+            error,
+        } => {
+            apply_provider_quota_loaded(app, thread_id, snapshot, error);
+        }
+    }
+}
+
+fn format_quota_reset_utc(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some((date, time_raw)) = trimmed.split_once('T') {
+        let hm = time_raw
+            .trim_end_matches('Z')
+            .split(':')
+            .take(2)
+            .collect::<Vec<_>>();
+        if hm.len() == 2 && date.len() == 10 {
+            return format!("{date} {}:{} UTC", hm[0], hm[1]);
+        }
+    }
+    trimmed.to_string()
+}
+
+fn format_provider_quota_summary(snapshot: &ProviderQuotaSnapshot) -> (String, String) {
+    let mut group_parts = Vec::with_capacity(snapshot.groups.len());
+    for group in &snapshot.groups {
+        let mut bucket_parts = Vec::with_capacity(group.buckets.len());
+        for bucket in &group.buckets {
+            let pct = (bucket.remaining_fraction.clamp(0.0, 1.0) * 100.0).round() as u64;
+            let label = match bucket.window.as_str() {
+                "weekly" => "Weekly",
+                "5h" => "5h",
+                other if !other.is_empty() => other,
+                _ => bucket.name.as_str(),
+            };
+            match bucket.reset_time.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(ts) => {
+                    let formatted = format_quota_reset_utc(ts);
+                    bucket_parts.push(format!("{label} {pct}% left (resets {formatted})"));
+                }
+                None => bucket_parts.push(format!("{label} {pct}% left")),
+            }
+        }
+        group_parts.push(format!("{}: {}", group.name, bucket_parts.join(", ")));
+    }
+    let header = if snapshot.provider_display_name.trim().is_empty() {
+        "Quota".to_string()
+    } else {
+        format!("Quota ({})", snapshot.provider_display_name)
+    };
+    let status = format!("{header}: {}", group_parts.join(" | "));
+    let note = format!("{header}: {}", group_parts.join(" · "));
+    (status, note)
+}
+
+fn apply_provider_quota_loaded(
+    app: &mut App,
+    thread_id: Option<String>,
+    snapshot: Option<ProviderQuotaSnapshot>,
+    error: Option<String>,
+) {
+    let target_id = match thread_id.filter(|s| !s.is_empty()) {
+        Some(tid) => {
+            if !app.thread_store.threads.iter().any(|t| t.id == tid) {
+                return;
+            }
+            tid
+        }
+        None => app.thread_store.active_thread_id.clone(),
+    };
+
+    if let Some(snap) = snapshot.filter(|s| !s.groups.is_empty()) {
+        let (status, note) = format_provider_quota_summary(&snap);
+        app.set_typed_notice(StatusNoticeKind::Info, status, None);
+        if !target_id.is_empty() {
+            app.append_local_join_note(&target_id, note);
+        }
+    } else if let Some(err) = error.filter(|s| !s.trim().is_empty()) {
+        let msg = format!("Quota unavailable: {err}");
+        app.set_typed_notice(StatusNoticeKind::Warning, msg.clone(), None);
+        if !target_id.is_empty() {
+            app.append_local_join_note(&target_id, msg);
         }
     }
 }

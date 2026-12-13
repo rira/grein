@@ -413,7 +413,47 @@ impl App {
         }
     }
 
-    fn execute_usage_command(&mut self, from_palette: bool) {
+    pub(crate) fn append_local_join_note(&mut self, target_id: &str, msg: String) {
+        let md_note = format!("> ↳ {msg}\n\n");
+        if target_id == self.thread_store.active_thread_id {
+            if !self.thread_store.active_transcript_md.is_empty() {
+                if !self.thread_store.active_transcript_md.ends_with('\n') {
+                    self.thread_store.active_transcript_md.push('\n');
+                }
+                if !self.thread_store.active_transcript_md.ends_with("\n\n") {
+                    self.thread_store.active_transcript_md.push('\n');
+                }
+            }
+            self.thread_store.active_transcript_md.push_str(&md_note);
+            self.thread_store.thread_transcripts.insert(
+                target_id.to_string(),
+                self.thread_store.active_transcript_md.clone(),
+            );
+        } else {
+            let buf = self
+                .thread_store
+                .thread_transcripts
+                .entry(target_id.to_string())
+                .or_default();
+            if !buf.is_empty() {
+                if !buf.ends_with('\n') {
+                    buf.push('\n');
+                }
+                if !buf.ends_with("\n\n") {
+                    buf.push('\n');
+                }
+            }
+            buf.push_str(&md_note);
+        }
+        self.thread_store
+            .thread_blocks
+            .entry(target_id.to_string())
+            .or_default()
+            .push_join_note(msg);
+        crate::runner::sync_thread_blocks_md(self, target_id);
+    }
+
+    pub(crate) fn execute_usage_command(&mut self, from_palette: bool) {
         let target_id = if from_palette {
             self.selected_or_active_thread_id()
         } else {
@@ -445,37 +485,11 @@ impl App {
             None => "No context usage reported yet".to_string(),
         };
         self.interaction.status_notice = Some(msg.clone());
-
-        let md_note = format!("> ↳ {msg}\n\n");
-        if target_id == self.thread_store.active_thread_id {
-            if !self.thread_store.active_transcript_md.is_empty() {
-                if !self.thread_store.active_transcript_md.ends_with('\n') {
-                    self.thread_store.active_transcript_md.push('\n');
-                }
-                if !self.thread_store.active_transcript_md.ends_with("\n\n") {
-                    self.thread_store.active_transcript_md.push('\n');
-                }
-            }
-            self.thread_store.active_transcript_md.push_str(&md_note);
-            self.thread_store.thread_transcripts
-                .insert(target_id.clone(), self.thread_store.active_transcript_md.clone());
-        } else {
-            let buf = self.thread_store.thread_transcripts.entry(target_id.clone()).or_default();
-            if !buf.is_empty() {
-                if !buf.ends_with('\n') {
-                    buf.push('\n');
-                }
-                if !buf.ends_with("\n\n") {
-                    buf.push('\n');
-                }
-            }
-            buf.push_str(&md_note);
-        }
-        self.thread_store.thread_blocks
-            .entry(target_id.clone())
-            .or_default()
-            .push_join_note(msg);
-        crate::runner::sync_thread_blocks_md(self, &target_id);
+        self.append_local_join_note(&target_id, msg);
+        self.pending_actions
+            .push_back(AppAction::FetchProviderQuota {
+                thread_id: (!target_id.is_empty()).then_some(target_id),
+            });
     }
 
 }

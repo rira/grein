@@ -342,6 +342,45 @@ impl App {
         }
     }
 
+    pub(crate) fn is_agy_provider_for_thread(&self, thread_id: &str) -> bool {
+        let matches_agy = |name: &str| {
+            if name.eq_ignore_ascii_case("agy") {
+                return true;
+            }
+            self.ui_prefs.agent_providers.iter().any(|p| {
+                (p.id.eq_ignore_ascii_case(name) || p.plugin_id.eq_ignore_ascii_case(name))
+                    && p.kind.eq_ignore_ascii_case("agy")
+            })
+        };
+        if let Some(provider) = self
+            .thread_store
+            .thread_meta
+            .get(thread_id)
+            .and_then(|m| m.agent_provider.as_deref())
+            .filter(|s| !s.is_empty())
+        {
+            return matches_agy(provider);
+        }
+        if let Some(def_provider) = self
+            .ui_prefs
+            .default_agent_provider
+            .as_deref()
+            .filter(|s| !s.is_empty())
+        {
+            return matches_agy(def_provider);
+        }
+        self.ui_prefs
+            .agent_providers
+            .iter()
+            .find(|p| p.is_default)
+            .or_else(|| {
+                (self.ui_prefs.agent_providers.len() == 1)
+                    .then(|| self.ui_prefs.agent_providers.first())
+                    .flatten()
+            })
+            .is_some_and(|p| p.kind.eq_ignore_ascii_case("agy") || p.id.eq_ignore_ascii_case("agy"))
+    }
+
     pub fn submit_composer_prompt(&mut self, prompt: impl Into<String>) {
         self.worktree_panel.worktree_autocomplete_open = false;
         self.worktree_panel.worktree_autocomplete_idx = 0;
@@ -414,6 +453,26 @@ impl App {
                 self.interaction.status_notice = Some(format!("Unknown grein command: :{name}"));
             }
             return;
+        }
+
+        if trimmed.eq_ignore_ascii_case("/usage") {
+            let active_id = self.thread_store.active_thread_id.clone();
+            let is_agent = !active_id.is_empty()
+                && !self.is_group_thread(&active_id)
+                && !self.is_terminal_thread(&active_id);
+            let advertised_by_agent = self
+                .thread_store
+                .thread_commands
+                .get(&active_id)
+                .is_some_and(|cmds| {
+                    cmds.iter()
+                        .any(|c| c.name.trim_start_matches('/').eq_ignore_ascii_case("usage"))
+                });
+            if is_agent && !advertised_by_agent && self.is_agy_provider_for_thread(&active_id) {
+                self.composer.composer_history.record(trimmed);
+                self.execute_usage_command(false);
+                return;
+            }
         }
 
         if self.daemon_disconnected.is_some() {
