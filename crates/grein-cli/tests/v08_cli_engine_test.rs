@@ -264,6 +264,7 @@ fn make_provider(id: &str, driver: Arc<V08Driver>) -> RegisteredAgentProvider {
         install_hint: None,
         driver_factory: Arc::new(SharedDriverFactory { driver }),
         subagent_observer: Arc::new(NoopSubagentObserver::new()),
+        quota_provider: None,
     }
 }
 

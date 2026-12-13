@@ -688,6 +688,7 @@ async fn test_reset_thread_acp_session_and_switch_provider_prune_pending_permiss
             install_hint: None,
             driver_factory: Arc::clone(&factory),
             subagent_observer: Arc::clone(&observer),
+            quota_provider: None,
         },
         RegisteredAgentProvider {
             id: "provider-b".into(),
@@ -701,6 +702,7 @@ async fn test_reset_thread_acp_session_and_switch_provider_prune_pending_permiss
             install_hint: None,
             driver_factory: Arc::clone(&factory),
             subagent_observer: Arc::clone(&observer),
+            quota_provider: None,
         },
     ];
     let engine = InProcessEngine::with_dependencies(deps).expect("engine");

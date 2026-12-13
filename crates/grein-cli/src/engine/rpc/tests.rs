@@ -214,3 +214,106 @@ async fn side_question_rpcs_validate_params_and_close_idempotently() {
     .expect("json");
     assert_eq!(close_resp["result"]["closed"], true);
 }
+
+#[tokio::test]
+async fn provider_quota_rpc_routes_both_aliases_and_validates_params() {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use grein_core::port::dto::{ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot};
+    use grein_core::port::outbound::SessionRepository;
+    use grein_core::storage::sqlite::SqliteStorage;
+
+    use super::super::in_process::EngineDependencies;
+    use super::super::ports::ProviderQuotaPort;
+    use super::super::types::{EngineError, RegisteredAgentProvider};
+    use crate::subagent_watch::NoopSubagentObserver;
+
+    struct StubQuotaPort;
+
+    #[async_trait]
+    impl ProviderQuotaPort for StubQuotaPort {
+        async fn fetch_quota(
+            &self,
+            provider_id: &str,
+            display_name: &str,
+            _executable: &str,
+            _cwd: &Path,
+        ) -> Result<ProviderQuotaSnapshot, EngineError> {
+            Ok(ProviderQuotaSnapshot {
+                provider_id: provider_id.into(),
+                provider_display_name: display_name.into(),
+                groups: vec![ProviderQuotaGroup {
+                    name: "Claude".into(),
+                    description: None,
+                    buckets: vec![ProviderQuotaBucket {
+                        id: "c-5h".into(),
+                        name: "5h".into(),
+                        window: "5h".into(),
+                        remaining_fraction: 0.5,
+                        reset_time: None,
+                        description: None,
+                    }],
+                }],
+            })
+        }
+    }
+
+    let empty_engine = InProcessEngine::in_memory().expect("in-memory engine");
+    for method in ["session.provider_quota", "provider_quota"] {
+        let bad_resp: Value = serde_json::from_str(
+            &dispatch_json_rpc(
+                &empty_engine,
+                &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": {"thread_id": 123}})
+                    .to_string(),
+            )
+            .await,
+        )
+        .expect("json");
+        assert_eq!(bad_resp["error"]["code"], -32602);
+
+        let null_resp: Value = serde_json::from_str(
+            &dispatch_json_rpc(
+                &empty_engine,
+                &json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": null}).to_string(),
+            )
+            .await,
+        )
+        .expect("json");
+        assert_eq!(null_resp["result"], Value::Null);
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let storage = Arc::new(SqliteStorage::in_memory().expect("sqlite"));
+    let mut deps = EngineDependencies::for_storage(
+        storage as Arc<dyn SessionRepository>,
+        temp.path().to_path_buf(),
+        None,
+    );
+    deps.providers = vec![RegisteredAgentProvider {
+        id: "agy".into(),
+        plugin_id: "agent.agy".into(),
+        display_name: "Antigravity (agy)".into(),
+        kind: "acp".into(),
+        available: true,
+        executable: Some("/bin/true".into()),
+        args: Vec::new(),
+        auth_method: None,
+        install_hint: None,
+        driver_factory: Arc::new(grein_acp::StdioAgentDriverFactory::new()),
+        subagent_observer: Arc::new(NoopSubagentObserver::new()),
+        quota_provider: Some(Arc::new(StubQuotaPort)),
+    }];
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    let resp: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            &engine,
+            r#"{"jsonrpc":"2.0","id":3,"method":"session.provider_quota","params":{}}"#,
+        )
+        .await,
+    )
+    .expect("json");
+    assert_eq!(resp["result"]["provider_id"], "agy");
+    assert_eq!(resp["result"]["groups"][0]["buckets"][0]["remaining_fraction"], 0.5);
+}

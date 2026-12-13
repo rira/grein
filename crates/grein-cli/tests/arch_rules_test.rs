@@ -868,6 +868,7 @@ fn rule_8_ttc_006_engine_no_bootstrap_or_concrete_isolation_providers() {
         "PodmanPodIsolationProvider",
         "profile_runtime",
         "bootstrap",
+        "AgyCliQuotaProvider",
     ];
     let mut violations = Vec::new();
     for path in targets {

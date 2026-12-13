@@ -7,6 +7,7 @@ use grein_acp::{AcpMcpCapabilities, AcpSpawnConfig, AgentDriver, AgentDriverFact
 use grein_core::port::dto::AgentProviderInfo;
 use tokio::sync::Mutex as AsyncMutex;
 
+use super::super::ports::ProviderQuotaPort;
 use super::super::types::{
     format_driver_failure, AcpBackendConfig, EngineError, RegisteredAgentProvider,
     CLOSE_SESSION_TIMEOUT,
@@ -26,6 +27,7 @@ pub(super) struct AcpProviderRuntime {
     pub(super) install_hint: Option<String>,
     pub(super) driver_factory: Arc<dyn AgentDriverFactory>,
     pub(super) subagent_observer: Arc<dyn SubagentObserverPort>,
+    pub(super) quota_provider: Option<Arc<dyn ProviderQuotaPort>>,
     pub(super) acp_drivers: AsyncMutex<HashMap<String, DriverSlot>>,
 }
 
@@ -43,6 +45,7 @@ impl AcpProviderRuntime {
             install_hint: reg.install_hint,
             driver_factory: reg.driver_factory,
             subagent_observer: reg.subagent_observer,
+            quota_provider: reg.quota_provider,
             acp_drivers: AsyncMutex::new(HashMap::new()),
         }
     }
@@ -291,6 +294,7 @@ pub(super) fn build_provider_registry(
             install_hint: None,
             driver_factory: Arc::clone(&deps.agent_factory),
             subagent_observer: Arc::clone(&deps.subagent_observer),
+            quota_provider: None,
         }]
     } else {
         Vec::new()

@@ -1261,3 +1261,61 @@ fn side_question_and_thread_error_stream_events_roundtrip_json() {
         serde_json::from_str(&serde_json::to_string(&dispatch).unwrap()).unwrap();
     assert_eq!(parsed_dispatch, dispatch);
 }
+
+#[test]
+fn provider_quota_dtos_roundtrip_and_default_optional_fields() {
+    use grein_core::port::dto::{
+        ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot,
+    };
+
+    let snapshot = ProviderQuotaSnapshot {
+        provider_id: "agy".into(),
+        provider_display_name: "Antigravity (agy)".into(),
+        groups: vec![ProviderQuotaGroup {
+            name: "Claude".into(),
+            description: Some("Shared pool".into()),
+            buckets: vec![
+                ProviderQuotaBucket {
+                    id: "claude-weekly".into(),
+                    name: "Weekly".into(),
+                    window: "weekly".into(),
+                    remaining_fraction: 0.75,
+                    reset_time: Some("2026-12-20T00:00:00Z".into()),
+                    description: Some("Weekly limit".into()),
+                },
+                ProviderQuotaBucket {
+                    id: "claude-5h".into(),
+                    name: "5h".into(),
+                    window: "5h".into(),
+                    remaining_fraction: 1.0,
+                    reset_time: None,
+                    description: None,
+                },
+            ],
+        }],
+    };
+    let encoded = serde_json::to_string(&snapshot).expect("serialize quota snapshot");
+    let decoded: ProviderQuotaSnapshot =
+        serde_json::from_str(&encoded).expect("deserialize quota snapshot");
+    assert_eq!(decoded, snapshot);
+
+    let minimal: ProviderQuotaSnapshot = serde_json::from_str(
+        r#"{
+            "provider_id": "agy",
+            "provider_display_name": "Antigravity (agy)",
+            "groups": [{
+                "name": "Gemini",
+                "buckets": [{
+                    "id": "gem-5h",
+                    "name": "5h",
+                    "window": "5h",
+                    "remaining_fraction": 1.0
+                }]
+            }]
+        }"#,
+    )
+    .expect("deserialize minimal quota snapshot");
+    assert_eq!(minimal.groups[0].description, None);
+    assert_eq!(minimal.groups[0].buckets[0].reset_time, None);
+    assert_eq!(minimal.groups[0].buckets[0].description, None);
+}

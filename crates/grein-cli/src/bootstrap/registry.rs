@@ -9,7 +9,7 @@ use grein_workspace::port::{GitInspectorPort, WorkspaceIsolationPort};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::discovery::{kind_from_label, AcpAgent, AcpAgentKind};
-use crate::engine::AcpBackendConfig;
+use crate::engine::{AcpBackendConfig, ProviderQuotaPort};
 use crate::subagent_watch::SubagentObserverPort;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -63,6 +63,10 @@ pub trait AgentPlugin: LifecyclePlugin {
     fn acp_backend_config(&self, cwd: &Path) -> Option<AcpBackendConfig>;
 
     fn subagent_observer(&self) -> Arc<dyn SubagentObserverPort>;
+
+    fn quota_provider(&self) -> Option<Arc<dyn ProviderQuotaPort>> {
+        None
+    }
 }
 
 pub trait WorkspacePlugin: LifecyclePlugin {

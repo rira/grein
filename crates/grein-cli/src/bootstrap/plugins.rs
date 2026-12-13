@@ -8,12 +8,13 @@ use grein_workspace::driver::{GitCliInspector, GitWorktreeDriver, ShadowCopyIsol
 use grein_workspace::port::{GitInspectorPort, WorkspaceIsolationPort};
 use grein_workspace::RoutingWorkspaceIsolator;
 
+use super::quota::AgyCliQuotaProvider;
 use super::registry::{AgentPlugin, LifecyclePlugin, RegistryError, WorkspacePlugin};
 use crate::discovery::{
     claude_acp_args, discover_acp_agents, resolve_agents_configuration, AcpAgent, AcpAgentKind,
     DiscoveryError,
 };
-use crate::engine::AcpBackendConfig;
+use crate::engine::{AcpBackendConfig, ProviderQuotaPort};
 use crate::subagent_watch::{AntigravityBrainObserver, NoopSubagentObserver, SubagentObserverPort};
 
 pub struct AgyAgentPlugin {
@@ -22,6 +23,7 @@ pub struct AgyAgentPlugin {
     auth_method: Option<String>,
     driver_factory: Arc<dyn AgentDriverFactory>,
     observer: Arc<AntigravityBrainObserver>,
+    quota_provider: Arc<dyn ProviderQuotaPort>,
 }
 
 impl AgyAgentPlugin {
@@ -35,6 +37,7 @@ impl AgyAgentPlugin {
             auth_method,
             driver_factory: Arc::new(StdioAgentDriverFactory::new()),
             observer: AntigravityBrainObserver::unattached(brain_root),
+            quota_provider: Arc::new(AgyCliQuotaProvider::new()),
         }
     }
 
@@ -50,6 +53,7 @@ impl AgyAgentPlugin {
             auth_method,
             driver_factory: Arc::new(StdioAgentDriverFactory::new()),
             observer: AntigravityBrainObserver::unattached(brain_root),
+            quota_provider: Arc::new(AgyCliQuotaProvider::new()),
         }
     }
 
@@ -106,6 +110,10 @@ impl AgentPlugin for AgyAgentPlugin {
 
     fn subagent_observer(&self) -> Arc<dyn SubagentObserverPort> {
         Arc::clone(&self.observer) as Arc<dyn SubagentObserverPort>
+    }
+
+    fn quota_provider(&self) -> Option<Arc<dyn ProviderQuotaPort>> {
+        Some(Arc::clone(&self.quota_provider))
     }
 }
 

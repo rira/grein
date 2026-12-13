@@ -282,3 +282,15 @@ fn claude_discovery_ignores_plain_claude_and_custom_plugin_preserves_npx_args() 
     assert_eq!(cfg.command, "npx");
     assert_eq!(cfg.args, vec!["-y", "@agentclientprotocol/claude-agent-acp"]);
 }
+
+#[test]
+fn only_agy_plugin_provides_quota_port_by_default() {
+    let agy = AgyAgentPlugin::new(Some(PathBuf::from("/usr/bin/agy")), None);
+    assert!(agy.quota_provider().is_some());
+
+    let claude = ClaudeAgentPlugin::new(Some(PathBuf::from("/usr/bin/claude")), None);
+    assert!(claude.quota_provider().is_none());
+
+    let custom = CustomAcpAgentPlugin::new("custom", AcpAgentKind::Custom, None, Vec::new(), None);
+    assert!(custom.quota_provider().is_none());
+}
