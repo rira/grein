@@ -13,8 +13,10 @@ use grein_tui::engine_port::{
 };
 use grein_tui::render::render_app;
 use grein_tui::runner::{
-    apply_engine_event, apply_hydrated_session, rebuild_tree_nodes, run_with_engine_events_exit,
+    apply_engine_event, apply_hydrated_session, draw_frame_mut, rebuild_tree_nodes,
+    run_with_engine_events_exit,
 };
+use grein_tui::split::SlotId;
 use grein_tui::ui::tree::TreeNode;
 use grein_tui::{handle_key_event, App, FocusedPane, TuiExitReason};
 use ratatui::backend::TestBackend;
@@ -559,8 +561,9 @@ async fn guard3_e2e_clear_provider_switch_and_resume_clear_subagents_and_inspect
         let _ = key_tx.send(Event::Key(key(KeyCode::Enter)));
         tokio::time::sleep(Duration::from_millis(20)).await;
 
-        // 1. /:clear in Composer triggers reset_thread_session
+        // 1. Ctrl+G enters read-only inspector; Esc returns to parent Composer; /:clear resets session
         let _ = key_tx.send(Event::Key(ctrl('g')));
+        let _ = key_tx.send(Event::Key(key(KeyCode::Esc)));
         send_text(&key_tx, "/:clear");
         let _ = key_tx.send(Event::Key(key(KeyCode::Enter)));
         let notified = engine_driver_ref.state.lock().unwrap().action_notify.clone();
@@ -758,4 +761,180 @@ fn non_destructive_guards_on_virtual_subagent_rows() {
         app.interaction.inspected_subagent,
         Some(("r1".to_string(), "sa-guard".to_string()))
     );
+}
+
+fn render_and_apply(app: &mut App, width: u16, height: u16) -> String {
+    let mut term = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+    draw_frame_mut(&mut term, app).expect("draw_frame_mut");
+    let buf = term.backend().buffer();
+    let mut out = String::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            out.push_str(buf[(x, y)].symbol());
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn guard2_sticky_bottom_auto_follow_pauses_on_scroll_up_and_resumes_at_end() {
+    let mut app = build_app_with_roots();
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::SubagentUpdated {
+            thread_id: "r1".to_string(),
+            subagent: make_subagent("sa-follow", "FollowWorker", SubagentStatus::Running, 100),
+        },
+    );
+    app.inspect_subagent("r1", "sa-follow");
+    app.set_focus(FocusedPane::Transcript);
+
+    let mk_snapshot = |count: usize| SubagentTranscriptSnapshot {
+        thread_id: "r1".to_string(),
+        subagent_id: "sa-follow".to_string(),
+        role: "FollowWorker".to_string(),
+        agent_type: "research".to_string(),
+        model: Some("gemini-3-pro".to_string()),
+        status: SubagentStatus::Running,
+        started_at_ms: 100,
+        activity: Some("streaming output".to_string()),
+        has_rich_log: true,
+        entries: (0..count)
+            .map(|i| SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::Message,
+                title: format!("Step {i}"),
+                detail: Some(format!("Observed line {i} from child transcript log")),
+                timestamp_ms: Some(100 + i as u64),
+            })
+            .collect(),
+        truncated: false,
+    };
+
+    app.apply_subagent_transcript_loaded("r1", "sa-follow", Some(mk_snapshot(30)));
+    let _ = render_and_apply(&mut app, 100, 18);
+    assert!(app.interaction.subagent_inspector_scroll.auto_follow);
+    let initial_max = app.interaction.subagent_inspector_scroll.max_scroll;
+    assert!(initial_max > 0);
+    assert_eq!(app.interaction.subagent_inspector_scroll.scroll_y, initial_max);
+
+    // Grow transcript while auto_follow == true -> stays pinned at new bottom
+    app.apply_subagent_transcript_loaded("r1", "sa-follow", Some(mk_snapshot(45)));
+    let _ = render_and_apply(&mut app, 100, 18);
+    let grown_max = app.interaction.subagent_inspector_scroll.max_scroll;
+    assert!(grown_max > initial_max);
+    assert_eq!(app.interaction.subagent_inspector_scroll.scroll_y, grown_max);
+
+    // Scroll up -> pauses auto_follow
+    handle_key_event(&mut app, key(KeyCode::PageUp)).unwrap();
+    assert!(!app.interaction.subagent_inspector_scroll.auto_follow);
+    let paused_y = app.interaction.subagent_inspector_scroll.scroll_y;
+    assert!(paused_y < grown_max);
+
+    // New live transcript update while paused must NOT yank scroll_y back to bottom
+    app.apply_subagent_transcript_loaded("r1", "sa-follow", Some(mk_snapshot(60)));
+    let _ = render_and_apply(&mut app, 100, 18);
+    let latest_max = app.interaction.subagent_inspector_scroll.max_scroll;
+    assert!(latest_max > grown_max);
+    assert!(!app.interaction.subagent_inspector_scroll.auto_follow);
+    assert_eq!(app.interaction.subagent_inspector_scroll.scroll_y, paused_y);
+
+    // Pressing `End` (or `G`) resumes sticky-bottom auto-follow immediately
+    handle_key_event(&mut app, key(KeyCode::End)).unwrap();
+    assert!(app.interaction.subagent_inspector_scroll.auto_follow);
+    assert_eq!(app.interaction.subagent_inspector_scroll.scroll_y, latest_max);
+}
+
+#[test]
+fn three_pin_stage_mounts_subagent_inspector_and_demounts_on_pin_refocus() {
+    let mut app = App::new();
+    apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "r1".to_string(),
+            threads: vec![
+                HydratedThread {
+                    id: "r1".to_string(),
+                    title: "Pin A".to_string(),
+                    turns: Vec::new(),
+                    custom_name: None,
+                    agent_provider: Some("agy".to_string()),
+                },
+                HydratedThread {
+                    id: "c1".to_string(),
+                    title: "Pin B".to_string(),
+                    turns: Vec::new(),
+                    custom_name: None,
+                    agent_provider: Some("agy".to_string()),
+                },
+                HydratedThread {
+                    id: "r2".to_string(),
+                    title: "Pin C".to_string(),
+                    turns: Vec::new(),
+                    custom_name: None,
+                    agent_provider: Some("agy".to_string()),
+                },
+                HydratedThread {
+                    id: "u1".to_string(),
+                    title: "Unpinned".to_string(),
+                    turns: Vec::new(),
+                    custom_name: None,
+                    agent_provider: Some("agy".to_string()),
+                },
+            ],
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadMetadataUpdated {
+            meta: vec![
+                make_meta("r1", None, Some("agy")),
+                make_meta("c1", Some("r1"), Some("agy")),
+                make_meta("r2", None, Some("agy")),
+                make_meta("u1", None, Some("agy")),
+            ],
+        },
+    );
+    app.execute_sidebar_command(":pin r1 1");
+    app.execute_sidebar_command(":pin c1 1");
+    app.execute_sidebar_command(":pin r2 3");
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::SubagentUpdated {
+            thread_id: "r1".to_string(),
+            subagent: make_subagent("sa-stage", "StageScout", SubagentStatus::Running, 500),
+        },
+    );
+
+    // 3 pins + pin focus -> Stage de-mounted (`1/2 + 1/4 + 1/4`)
+    let _ = render_and_apply(&mut app, 140, 34);
+    assert_eq!(app.split.rendered_panes.len(), 3);
+
+    // Selecting virtual subagent in ᛇ Grein mounts Stage (`1/4`, `2x2`) showing READ-ONLY inspector
+    app.set_focus(FocusedPane::Tree);
+    let sa_idx = app
+        .thread_store
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-stage"))
+        .expect("sa-stage row");
+    app.thread_store.tree.select_index(sa_idx);
+    handle_key_event(&mut app, key(KeyCode::Enter)).unwrap();
+
+    assert_eq!(
+        app.interaction.inspected_subagent,
+        Some(("r1".to_string(), "sa-stage".to_string()))
+    );
+    let screen = render_and_apply(&mut app, 140, 34);
+    assert_eq!(app.split.rendered_panes.len(), 4);
+    assert!(screen.contains("READ-ONLY"), "{screen}");
+    assert!(screen.contains("◈ StageScout"), "{screen}");
+
+    // Refocusing back onto pinned pane clears inspector and de-mounts Stage (`1/2` reclaimed)
+    let pin_a_slot: SlotId = app.split.pinned_slot_for_thread("r1").expect("r1 pinned slot");
+    assert!(app.focus_split_slot(pin_a_slot));
+    assert!(app.interaction.inspected_subagent.is_none());
+    let _ = render_and_apply(&mut app, 140, 34);
+    assert_eq!(app.split.rendered_panes.len(), 3);
 }

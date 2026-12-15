@@ -622,7 +622,7 @@ impl App {
             .as_ref()
             .is_some_and(|(p, _)| p == thread_id)
         {
-            self.reset_subagent_inspector_state();
+            self.exit_subagent_inspector();
         }
     }
 
