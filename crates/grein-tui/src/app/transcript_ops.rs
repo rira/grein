@@ -503,12 +503,16 @@ impl App {
                     }
                 }
             }
-            let sub_count = self
-                .thread_store
-                .thread_subagents
-                .get(&target_id)
-                .map_or(0, Vec::len);
-            let strip_h = crate::layout::subagent_strip_height(sub_count);
+            let strip_h = if self.ui_prefs.chrome_visibility.show_subagents {
+                let sub_count = self
+                    .thread_store
+                    .thread_subagents
+                    .get(&target_id)
+                    .map_or(0, Vec::len);
+                crate::layout::subagent_strip_height(sub_count)
+            } else {
+                0
+            };
             let layout = crate::render::compute_app_layout(self, area, strip_h, false);
             let w = if self.ui_prefs.sidebar_hidden {
                 layout.transcript_area.width

@@ -616,6 +616,7 @@ fn test_layout_with_chrome_and_subagent_strip_auto_hide_and_overflow() {
     assert_eq!(shown.composer_area.y + shown.composer_area.height, 21);
 
     let mut app = App::new();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     apply_hydrated_session(
         &mut app,
         &HydratedSession {
@@ -705,6 +706,7 @@ fn test_layout_with_chrome_and_subagent_strip_auto_hide_and_overflow() {
 #[test]
 fn test_bottom_status_bar_minimal_composer_and_live_activity() {
     let mut app = App::new();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     apply_hydrated_session(
         &mut app,
         &HydratedSession {

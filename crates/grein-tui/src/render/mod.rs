@@ -17,6 +17,7 @@ mod session_picker;
 mod settings_modal;
 pub(crate) mod side_question_modal;
 mod sidebar;
+mod sidebar_subagents;
 mod sidebar_worktrees;
 mod slash_popup;
 mod split_panes;
@@ -371,7 +372,11 @@ fn render_app_inner(
 
     let show_composer =
         !active_is_terminal && !display_is_terminal && !display_is_group && !showing_worktrees_diff;
-    let strip_h = subagent_strip_height(active_subagents.len());
+    let strip_h = if state.ui_prefs.chrome_visibility.show_subagents {
+        subagent_strip_height(active_subagents.len())
+    } else {
+        0
+    };
     let mut layout =
         compute_app_layout_with_home(state, f.area(), strip_h, !show_composer, home_dir);
 

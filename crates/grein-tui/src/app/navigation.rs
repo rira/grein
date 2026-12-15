@@ -104,10 +104,29 @@ impl App {
 
     pub fn thread_has_children(&self, thread_id: &str) -> bool {
         self.thread_store.tree_has_children.contains(thread_id)
+            || self
+                .thread_store
+                .thread_subagents
+                .get(thread_id)
+                .is_some_and(|s| !s.is_empty())
             || self.thread_store.thread_meta.values().any(|m| {
                 m.parent_thread_id.as_deref() == Some(thread_id)
                     && self.thread_store.threads.iter().any(|t| t.id == m.thread_id)
             })
+    }
+
+    pub fn toggle_subagent_group_expand(&mut self, parent_thread_id: &str) -> bool {
+        if !self
+            .interaction
+            .expanded_subagent_groups
+            .insert(parent_thread_id.to_string())
+        {
+            self.interaction
+                .expanded_subagent_groups
+                .remove(parent_thread_id);
+        }
+        crate::runner::rebuild_tree_nodes(self);
+        true
     }
 
     pub fn toggle_tree_fold(&mut self, thread_id: &str) -> bool {
@@ -121,22 +140,35 @@ impl App {
         true
     }
 
+    fn jump_to_parent_thread_node(&mut self, parent_thread_id: &str) -> bool {
+        if let Some(parent_idx) = self.thread_store.tree.nodes.iter().position(|n| {
+            matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == parent_thread_id)
+        }) {
+            self.thread_store.tree.select_index(parent_idx);
+            self.clear_pane_selection();
+            self.maybe_request_pty_snapshot(parent_thread_id);
+            self.clear_inspected_subagent();
+            return true;
+        }
+        false
+    }
+
     pub fn fold_or_jump_parent_in_tree(&mut self) -> bool {
         let Some(idx) = self.thread_store.tree.selected_index() else {
             return false;
         };
         match self.thread_store.tree.nodes.get(idx).cloned() {
             Some(crate::ui::tree::TreeNode::Anchor(anchor)) => {
-                if let Some(parent_idx) = self.thread_store.tree.nodes.iter().position(|n| {
-                    matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == anchor.thread_id)
-                }) {
-                    self.thread_store.tree.select_index(parent_idx);
-                    self.clear_pane_selection();
-                    self.maybe_request_pty_snapshot(&anchor.thread_id);
-                    return true;
-                }
-                false
+                self.jump_to_parent_thread_node(&anchor.thread_id)
             }
+            Some(
+                crate::ui::tree::TreeNode::Subagent {
+                    parent_thread_id, ..
+                }
+                | crate::ui::tree::TreeNode::SubagentGroup {
+                    parent_thread_id, ..
+                },
+            ) => self.jump_to_parent_thread_node(&parent_thread_id),
             Some(crate::ui::tree::TreeNode::Thread(thread)) => {
                 if self.thread_has_children(&thread.id)
                     && !self.thread_store.collapsed_threads.contains(&thread.id)
@@ -151,14 +183,7 @@ impl App {
                     .and_then(|m| m.parent_thread_id.as_deref())
                     .map(str::to_string)
                 {
-                    if let Some(parent_idx) = self.thread_store.tree.nodes.iter().position(|n| {
-                        matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == parent_id)
-                    }) {
-                        self.thread_store.tree.select_index(parent_idx);
-                        self.clear_pane_selection();
-                        self.maybe_request_pty_snapshot(&parent_id);
-                        return true;
-                    }
+                    return self.jump_to_parent_thread_node(&parent_id);
                 }
                 false
             }
@@ -172,18 +197,26 @@ impl App {
         };
         let sel_id = match self.thread_store.tree.nodes.get(curr) {
             Some(crate::ui::tree::TreeNode::Thread(t)) => t.id.clone(),
+            Some(crate::ui::tree::TreeNode::SubagentGroup {
+                parent_thread_id, ..
+            }) => {
+                let parent_id = parent_thread_id.clone();
+                return self.toggle_subagent_group_expand(&parent_id);
+            }
             _ => return false,
         };
         if self.thread_store.collapsed_threads.remove(&sel_id) {
             crate::runner::rebuild_tree_nodes(self);
             return true;
         }
-        if let Some(crate::ui::tree::TreeNode::Thread(next_t)) = self.thread_store.tree.nodes.get(curr + 1) {
-            if self
-                .thread_store.thread_meta
-                .get(&next_t.id)
-                .and_then(|m| m.parent_thread_id.as_deref())
-                == Some(sel_id.as_str())
+        match self.thread_store.tree.nodes.get(curr + 1) {
+            Some(crate::ui::tree::TreeNode::Thread(next_t))
+                if self
+                    .thread_store
+                    .thread_meta
+                    .get(&next_t.id)
+                    .and_then(|m| m.parent_thread_id.as_deref())
+                    == Some(sel_id.as_str()) =>
             {
                 let next_id = next_t.id.clone();
                 self.thread_store.tree.select_index(curr + 1);
@@ -191,6 +224,19 @@ impl App {
                 self.maybe_request_pty_snapshot(&next_id);
                 return true;
             }
+            Some(
+                crate::ui::tree::TreeNode::Subagent {
+                    parent_thread_id, ..
+                }
+                | crate::ui::tree::TreeNode::SubagentGroup {
+                    parent_thread_id, ..
+                },
+            ) if parent_thread_id == &sel_id => {
+                self.thread_store.tree.select_index(curr + 1);
+                self.clear_pane_selection();
+                return true;
+            }
+            _ => {}
         }
         false
     }
@@ -314,7 +360,22 @@ impl App {
             return None;
         };
         match self.thread_store.tree.nodes.get(idx).cloned() {
+            Some(crate::ui::tree::TreeNode::Subagent {
+                parent_thread_id,
+                subagent_id,
+                ..
+            }) => {
+                self.inspect_subagent(parent_thread_id, subagent_id);
+                None
+            }
+            Some(crate::ui::tree::TreeNode::SubagentGroup {
+                parent_thread_id, ..
+            }) => {
+                self.toggle_subagent_group_expand(&parent_thread_id);
+                None
+            }
             Some(crate::ui::tree::TreeNode::Anchor(anchor)) => {
+                self.clear_inspected_subagent();
                 let id = anchor.id;
                 let thread_id = anchor.thread_id;
                 if thread_id != self.thread_store.active_thread_id
@@ -327,6 +388,7 @@ impl App {
                 Some(TreeAction::ActivateAnchor(id))
             }
             Some(crate::ui::tree::TreeNode::Thread(thread)) => {
+                self.clear_inspected_subagent();
                 if self.is_profile_root(&thread.id) {
                     let resolved = self.resolve_activation_target(&thread.id);
                     if resolved == thread.id
@@ -408,6 +470,20 @@ impl App {
                 self.maybe_queue_terminal_resize();
             } else if self.ui_prefs.sidebar_hidden {
                 self.focus_tree();
+            } else if self.selected_tree_is_virtual_subagent() {
+                self.interaction.focused_pane = if self.active_is_group() {
+                    FocusedPane::Tree
+                } else if self.active_is_terminal() {
+                    FocusedPane::Terminal
+                } else {
+                    FocusedPane::Composer
+                };
+                if self.split.is_split() && !self.active_is_group() {
+                    self.split
+                        .align_focus_with_active(Some(&self.thread_store.active_thread_id));
+                }
+                self.sync_focus_out();
+                self.maybe_queue_terminal_resize();
             } else {
                 let _ = self.activate_selected_tree_node();
             }

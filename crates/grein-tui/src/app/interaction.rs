@@ -1,3 +1,4 @@
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use ratatui::text::Line;
@@ -92,7 +93,7 @@ pub struct RenamePromptState {
     pub cursor: usize,
 }
 
-use std::collections::VecDeque;
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteModalTag {
@@ -143,6 +144,8 @@ pub struct InteractionState {
     pub paste_context_generation: u64,
     pub last_observed_paste_context: Option<(String, FocusedPane, PasteModalTag)>,
     pub pending_paste_targets: VecDeque<PasteTarget>,
+    pub expanded_subagent_groups: BTreeSet<String>,
+    pub inspected_subagent: Option<(String, String)>,
 }
 
 impl Default for InteractionState {
@@ -171,6 +174,8 @@ impl Default for InteractionState {
             paste_context_generation: 0,
             last_observed_paste_context: None,
             pending_paste_targets: VecDeque::new(),
+            expanded_subagent_groups: BTreeSet::new(),
+            inspected_subagent: None,
         }
     }
 }

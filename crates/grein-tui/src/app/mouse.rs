@@ -66,11 +66,7 @@ impl App {
         if area.width == 0 || area.height == 0 {
             return PaneRects::default();
         }
-        let sub_count = self
-            .thread_store.thread_subagents
-            .get(&self.thread_store.active_thread_id)
-            .map_or(0, Vec::len);
-        let strip_h = crate::layout::subagent_strip_height(sub_count);
+        let strip_h = self.active_subagent_strip_height();
         let (pane, display_thread_id) = self.visible_right_pane_target();
         let show_composer = !self.active_is_terminal()
             && !self.active_is_group()
@@ -327,20 +323,38 @@ impl App {
                 .nodes
                 .iter()
                 .enumerate()
-                .filter(|(_, n)| matches!(n, TreeNode::Thread(_)))
+                .filter(|(_, n)| !matches!(n, TreeNode::Anchor(_)))
                 .nth(row_idx)
                 .map(|(idx, _)| idx)
             {
+                let clicked_node = self.thread_store.tree.nodes.get(node_idx).cloned();
                 let was_selected = self.thread_store.tree.selected_index() == Some(node_idx);
                 self.thread_store.tree.select_index(node_idx);
-                let (sel_id, _) = self.selected_tree_thread_info();
-                if was_selected
-                    && self.is_group_thread(&sel_id)
-                    && self.thread_has_children(&sel_id)
-                {
-                    self.toggle_tree_fold(&sel_id);
+                match clicked_node {
+                    Some(TreeNode::SubagentGroup {
+                        parent_thread_id, ..
+                    }) => {
+                        self.toggle_subagent_group_expand(&parent_thread_id);
+                    }
+                    Some(TreeNode::Subagent {
+                        parent_thread_id,
+                        subagent_id,
+                        ..
+                    }) => {
+                        self.inspect_subagent(parent_thread_id, subagent_id);
+                    }
+                    _ => {
+                        self.clear_inspected_subagent();
+                        let (sel_id, _) = self.selected_tree_thread_info();
+                        if was_selected
+                            && self.is_group_thread(&sel_id)
+                            && self.thread_has_children(&sel_id)
+                        {
+                            self.toggle_tree_fold(&sel_id);
+                        }
+                        self.maybe_request_pty_snapshot(&sel_id);
+                    }
                 }
-                self.maybe_request_pty_snapshot(&sel_id);
             }
         }
     }
@@ -399,11 +413,7 @@ impl App {
                     if self.ui_prefs.sidebar_hidden || area.width == 0 || area.height == 0 {
                         false
                     } else {
-                        let sub_count = self
-                            .thread_store.thread_subagents
-                            .get(&self.thread_store.active_thread_id)
-                            .map_or(0, Vec::len);
-                        let strip_h = crate::layout::subagent_strip_height(sub_count);
+                        let strip_h = self.active_subagent_strip_height();
                         let composer_hidden = self.active_is_terminal()
                             || self.active_is_group()
                             || (self.interaction.focused_pane == FocusedPane::Tree
@@ -498,6 +508,15 @@ impl App {
         }
         if self.thread_store.tree.selected_index() != prev {
             self.clear_pane_selection();
+            let landed_on_thread = self.thread_store.tree.selected_index().is_some_and(|idx| {
+                matches!(
+                    self.thread_store.tree.nodes.get(idx),
+                    Some(TreeNode::Thread(_))
+                )
+            });
+            if landed_on_thread {
+                self.clear_inspected_subagent();
+            }
         }
         let (sel_id, _) = self.selected_tree_thread_info();
         self.maybe_request_pty_snapshot(&sel_id);

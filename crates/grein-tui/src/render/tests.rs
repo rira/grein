@@ -38,6 +38,7 @@ fn test_render_writes_max_scroll_renders_popup_and_tree_status() {
     let backend = TestBackend::new(110, 28);
     let mut terminal = Terminal::new(backend).unwrap();
     let mut app = App::new();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     app.thread_store.active_thread_id = "t-1".to_string();
     app.thread_store.threads = vec![
         ThreadItem {
@@ -294,6 +295,7 @@ fn terminal_pane_hides_cursor_in_scrollback() {
 #[test]
 fn composer_footer_shows_latest_tail_of_thinking_preview() {
     let mut app = App::new();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     app.thread_store.active_thread_id = "t-1".to_string();
     app.thread_store.threads = vec![ThreadItem {
         id: "t-1".to_string(),
@@ -470,6 +472,7 @@ fn plan_strip_anchored_connector_and_step_contrast() {
     use ratatui::style::Modifier;
 
     let mut app = App::new();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     app.thread_store.active_thread_id = "t-1".to_string();
     app.thread_store.thread_plans.insert(
         "t-1".to_string(),
@@ -577,6 +580,7 @@ fn plan_strip_live_thought_only_and_summary_override_with_ctrl_o_hint() {
     use ratatui::style::Modifier;
 
     let mut app = App::new();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     app.thread_store.active_thread_id = "t-1".to_string();
     app.thread_store.thread_thoughts.insert(
         "t-1".to_string(),

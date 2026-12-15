@@ -314,6 +314,9 @@ impl App {
     }
 
     pub fn begin_inline_rename(&mut self) {
+        if self.guard_virtual_subagent_mutation() {
+            return;
+        }
         let from_grein_tree =
             self.interaction.focused_pane == FocusedPane::Tree && self.worktree_panel.sidebar_view == SidebarView::Grein;
         let target_id = if from_grein_tree {

@@ -344,6 +344,7 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     assert!(buf[(col, footer_row)].modifier.contains(Modifier::BOLD));
 
     // Narrow/medium terminal prioritizes "· N subagents" when subagent_count > 0
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     app.interaction.status_notice = None;
     apply_engine_event(
         &mut app,
@@ -390,6 +391,7 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
 #[test]
 fn status_bar_omits_default_placeholders_handles_groups_and_no_live_badge() {
     let mut app = seed_agent_app();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     let mut terminal = Terminal::new(TestBackend::new(130, 24)).unwrap();
 
     // Default/empty mode & model -> omitted completely (no "agent · default", no double " · ")
