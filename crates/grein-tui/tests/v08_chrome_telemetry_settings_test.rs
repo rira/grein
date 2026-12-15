@@ -366,14 +366,14 @@ fn configurable_transcript_header_project_branch_model_mode() {
     // Default: header_show_project=true, branch=false, model_mode=false
     let s1 = render_screen(&mut app, 140, 24);
     assert!(s1.contains("✦ org/grein "), "{s1}");
-    assert!(!s1.contains("✦ org/grein · ⎇feat/v08"), "{s1}");
+    assert!(!s1.contains("✦ org/grein · ⎇ feat/v08"), "{s1}");
 
     // Enable branch and model/mode in header
     app.ui_prefs.chrome_visibility.header_show_branch = true;
     app.ui_prefs.chrome_visibility.header_show_model_mode = true;
     let s2 = render_screen(&mut app, 140, 24);
     assert!(
-        s2.contains("✦ org/grein · ⎇feat/v08 · Plan/Gemini 4 Neon"),
+        s2.contains("✦ org/grein · ⎇ feat/v08 · Plan/Gemini 4 Neon"),
         "{s2}"
     );
 
@@ -381,7 +381,7 @@ fn configurable_transcript_header_project_branch_model_mode() {
     app.ui_prefs.chrome_visibility.header_show_project = false;
     let s3 = render_screen(&mut app, 140, 24);
     assert!(
-        s3.contains("✦ Agent · ⎇feat/v08 · Plan/Gemini 4 Neon"),
+        s3.contains("✦ Agent · ⎇ feat/v08 · Plan/Gemini 4 Neon"),
         "{s3}"
     );
 
@@ -389,7 +389,7 @@ fn configurable_transcript_header_project_branch_model_mode() {
     app.thread_store.threads[0].custom_name = Some("Auth Fix".to_string());
     let s4 = render_screen(&mut app, 140, 24);
     assert!(
-        s4.contains("✦ [Auth Fix] · ⎇feat/v08 · Plan/Gemini 4 Neon"),
+        s4.contains("✦ [Auth Fix] · ⎇ feat/v08 · Plan/Gemini 4 Neon"),
         "{s4}"
     );
 }

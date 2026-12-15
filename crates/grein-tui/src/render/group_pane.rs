@@ -112,7 +112,7 @@ pub(super) fn format_agent_pane_title_with_badge(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            label.push_str(&format!(" · ⎇{branch}"));
+            label.push_str(&format!(" · ⎇ {branch}"));
         }
     }
 

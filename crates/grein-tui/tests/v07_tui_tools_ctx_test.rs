@@ -193,7 +193,7 @@ fn tool_call_upsert_default_collapsed_grouping_and_width_truncation() {
     assert!(with_err_texts.iter().any(|l| l.contains("▶ ✓ 2 tool calls")));
     assert!(with_err_texts
         .iter()
-        .any(|l| l.contains("▼ ✖ write_file (Write config)")));
+        .any(|l| l.contains("▼ ✗ write_file (Write config)")));
     assert!(with_err_texts
         .iter()
         .any(|l| l.contains("│ permission denied")));
@@ -565,7 +565,7 @@ fn pty_wide_char_vs16_and_vs15_render_cleanly_without_corruption() {
     );
 
     let mut cells = vec![vec![PtyCell::default(); 20]; 6];
-    // Row 0: VS16 ✖️ (\u{2716}\u{fe0f}) treated by vt100 as 1-col followed by 'A'
+    // Row 0: VS16 \u{2716}\u{fe0f} treated by vt100 as 1-col followed by 'A'
     cells[0][0] = PtyCell {
         contents: "\u{2716}\u{fe0f}".to_string(),
         ..PtyCell::default()
@@ -625,7 +625,7 @@ fn pty_wide_char_vs16_and_vs15_render_cleanly_without_corruption() {
         .draw(|f| {
             render_app(f, &app);
             let frame_buf = f.buffer_mut();
-            // Row 0: ✖️ stripped to 1-col ✖, skip=false, followed immediately by 'A' at col 1
+            // Row 0: \u{2716}\u{fe0f} stripped to 1-col \u{2716}, skip=false, followed immediately by 'A' at col 1
             assert_eq!(frame_buf[(0, 1)].symbol(), "\u{2716}");
             assert!(!frame_buf[(0, 1)].skip);
             assert_eq!(frame_buf[(1, 1)].symbol(), "A");

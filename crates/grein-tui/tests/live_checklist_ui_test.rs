@@ -496,7 +496,7 @@ fn failed_skipped_empty_plan_cleanup_and_cards_plus_plan_ctrl_o() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
-    assert!(screen.contains("✖ Implement renderer"));
+    assert!(screen.contains("✗ Implement renderer"));
     assert!(screen.contains("– Update mouse hit testing"));
 
     // Add a collapsible tool card and toggle Ctrl+O: preserves tool/shell card notice while toggling plan.

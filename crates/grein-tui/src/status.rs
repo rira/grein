@@ -47,7 +47,7 @@ pub fn render_status_glyph(status: ThreadStatus, mode: RenderMode) -> &'static s
         (ThreadStatus::AwaitingInput, RenderMode::Ascii) => "[?]",
         (ThreadStatus::Idle, RenderMode::Unicode) => "✓",
         (ThreadStatus::Idle, RenderMode::Ascii) => "[-]",
-        (ThreadStatus::Error, RenderMode::Unicode) => "✖",
+        (ThreadStatus::Error, RenderMode::Unicode) => "✗",
         (ThreadStatus::Error, RenderMode::Ascii) => "[x]",
     }
 }
@@ -199,7 +199,7 @@ mod tests {
             (ThreadStatus::PermissionRequired, "⚠️", "[!]"),
             (ThreadStatus::AwaitingInput, "💬", "[?]"),
             (ThreadStatus::Idle, "✓", "[-]"),
-            (ThreadStatus::Error, "✖", "[x]"),
+            (ThreadStatus::Error, "✗", "[x]"),
         ];
 
         for (status, expected_unicode, expected_ascii) in statuses {
@@ -344,6 +344,37 @@ mod tests {
             ui.current_focus,
             FocusTarget::PermissionModal,
             "Permission alert may focus modal when user is idle/navigating"
+        );
+    }
+
+    #[test]
+    fn no_emoji_cross_in_tui_src() {
+        fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("read_dir") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    collect_rs(&path, out);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                    out.push(path);
+                }
+            }
+        }
+
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rs(&src_dir, &mut files);
+        assert!(!files.is_empty());
+
+        let mut offenders = Vec::new();
+        for path in files {
+            let content = std::fs::read_to_string(&path).expect("read source file");
+            if content.contains('\u{2716}') {
+                offenders.push(path.display().to_string());
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "Found U+2716 in grein-tui/src files (use U+2717 instead): {offenders:?}"
         );
     }
 }

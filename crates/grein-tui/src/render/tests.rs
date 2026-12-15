@@ -522,7 +522,7 @@ fn plan_strip_anchored_connector_and_step_contrast() {
     assert!(row_text(1).starts_with("  └ ✓ Step done"), "got: {:?}", row_text(1));
     assert!(row_text(2).starts_with("    ● Step active"), "got: {:?}", row_text(2));
     assert!(row_text(3).starts_with("    ○ Step pending"), "got: {:?}", row_text(3));
-    assert!(row_text(4).starts_with("    ✖ Step failed"), "got: {:?}", row_text(4));
+    assert!(row_text(4).starts_with("    ✗ Step failed"), "got: {:?}", row_text(4));
     assert!(row_text(5).starts_with("    – Step skipped"), "got: {:?}", row_text(5));
 
     let theme = &app.ui_prefs.theme_palette;
@@ -543,7 +543,7 @@ fn plan_strip_anchored_connector_and_step_contrast() {
     assert_eq!(buf[(4, 3)].fg, theme.muted);
     assert_eq!(buf[(6, 3)].fg, theme.text);
 
-    assert_eq!(buf[(4, 4)].symbol(), "✖");
+    assert_eq!(buf[(4, 4)].symbol(), "✗");
     assert_eq!(buf[(4, 4)].fg, theme.error);
     assert_eq!(buf[(6, 4)].fg, theme.error);
 

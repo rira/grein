@@ -185,7 +185,7 @@ pub(super) fn render_subagent_strip(
         let (glyph, color, default_act) = match sa.status {
             SubagentStatus::Running => ("●", theme.accent, "working"),
             SubagentStatus::Completed => ("✓", theme.success, "done"),
-            SubagentStatus::Failed => ("✖", theme.error, "failed"),
+            SubagentStatus::Failed => ("✗", theme.error, "failed"),
         };
         let activity = sa
             .activity

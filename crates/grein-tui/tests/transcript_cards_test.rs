@@ -385,7 +385,7 @@ fn test_render_lines_user_assistant_join_error_and_tool_cards() {
     assert!(empty_err_line
         .spans
         .iter()
-        .any(|s| s.content == "✖" && s.style.fg == Some(Color::Red)));
+        .any(|s| s.content == "✗" && s.style.fg == Some(Color::Red)));
 
     // JoinNote: DarkGray italic ↳ ...
     let join_line = rendered
@@ -398,10 +398,10 @@ fn test_render_lines_user_assistant_join_error_and_tool_cards() {
         .add_modifier
         .contains(Modifier::ITALIC));
 
-    // ErrorNotice: Red bold ✖ Error: ...
+    // ErrorNotice: Red bold ✗ Error: ...
     let err_line = rendered
         .iter()
-        .find(|l| line_text(l) == "✖ Error: Disk full")
+        .find(|l| line_text(l) == "✗ Error: Disk full")
         .expect("error notice missing");
     assert_eq!(err_line.spans[0].style.fg, Some(Color::Red));
     assert!(err_line.spans[0].style.add_modifier.contains(Modifier::BOLD));

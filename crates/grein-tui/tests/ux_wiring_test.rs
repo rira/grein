@@ -372,7 +372,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
         "Expected structured collapsed tool card:\n{collapsed_screen}"
     );
     assert!(
-        collapsed_screen.contains("▼ ✖ read_file (missing.rs)"),
+        collapsed_screen.contains("▼ ✗ read_file (missing.rs)"),
         "Expected error tool card with summary:\n{collapsed_screen}"
     );
     assert!(

@@ -280,7 +280,7 @@ pub fn format_agent_footer_line(
                 };
                 (label, theme.accent)
             } else if failed > 0 {
-                (format!("✖ {failed} sub"), theme.error)
+                (format!("✗ {failed} sub"), theme.error)
             } else {
                 (format!("✓ {total} sub"), theme.success)
             };
