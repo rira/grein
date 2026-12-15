@@ -2,7 +2,7 @@ use grein_tui::app::{App, FocusedPane};
 use grein_tui::render::render_app;
 use grein_tui::theme::{ThemePalette, ThemePreset};
 use ratatui::backend::TestBackend;
-use ratatui::style::Modifier;
+use ratatui::style::{Color, Modifier};
 use ratatui::Terminal;
 
 #[test]
@@ -56,7 +56,7 @@ fn test_render_app_styles_composer_markdown_preserving_raw_delimiters() {
             assert_eq!(buf[(start_x + 3, y)].fg, app.ui_prefs.theme_palette.muted);
             found_backtick_muted = true;
             assert_eq!(buf[(start_x + 4, y)].fg, app.ui_prefs.theme_palette.inline_code);
-            assert_eq!(buf[(start_x + 4, y)].bg, app.ui_prefs.theme_palette.inline_code_bg);
+            assert_eq!(buf[(start_x + 4, y)].bg, app.ui_prefs.theme_palette.panel_bg);
             assert_eq!(buf[(start_x + 3, y)].bg, app.ui_prefs.theme_palette.panel_bg);
             found_code_fg = true;
             assert!(buf[(start_x + 12, y)].modifier.contains(Modifier::BOLD));
@@ -64,4 +64,22 @@ fn test_render_app_styles_composer_markdown_preserving_raw_delimiters() {
         }
     }
     assert!(found_backtick_muted && found_code_fg && found_bold);
+
+    let mut chip_overrides = std::collections::BTreeMap::new();
+    chip_overrides.insert("inline_code_bg".to_string(), "#292e42".to_string());
+    app.ui_prefs.theme_palette = ThemePalette::from_prefs(Some("tokyo-night"), &chip_overrides);
+    terminal.draw(|f| render_app(f, &app)).unwrap();
+    let chip_buf = terminal.backend().buffer();
+    let mut found_chip_bg = false;
+    for y in 0..chip_buf.area.height {
+        let row_str: String = (0..chip_buf.area.width)
+            .map(|x| chip_buf[(x, y)].symbol())
+            .collect();
+        if let Some(pos) = row_str.find("hi `code` **bold**") {
+            let start_x = row_str[..pos].chars().count() as u16;
+            assert_eq!(chip_buf[(start_x + 4, y)].bg, Color::Rgb(0x29, 0x2e, 0x42));
+            found_chip_bg = true;
+        }
+    }
+    assert!(found_chip_bg);
 }

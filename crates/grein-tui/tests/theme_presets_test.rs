@@ -479,34 +479,32 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
             .map(String::as_str),
         Some("#1a2233")
     );
+    let adapted_custom_bg = custom_bg.adapt_for_color_support(false);
+    assert!(
+        matches!(adapted_custom_bg.inline_code_bg, Color::Indexed(_)),
+        "explicit RGB inline_code_bg override must adapt to xterm256: {:?}",
+        adapted_custom_bg.inline_code_bg
+    );
+    assert_ne!(
+        adapted_custom_bg.inline_code,
+        adapted_custom_bg.inline_code_bg
+    );
 
     for &preset in ThemePreset::all() {
         let palette = ThemePalette::from_preset(preset);
+        assert_eq!(
+            palette.inline_code_bg,
+            Color::Reset,
+            "Preset {preset:?} inline_code_bg must default to Color::Reset (unboxed)"
+        );
         if preset == ThemePreset::Ansi {
             assert_eq!(palette.inline_code, Color::Magenta);
-            assert_eq!(palette.inline_code_bg, Color::Reset);
             assert_ne!(palette.inline_code, palette.heading);
             assert_ne!(palette.inline_code, palette.accent);
             assert_ne!(palette.inline_code, palette.warning);
+            assert_ne!(palette.inline_code, palette.text);
             continue;
         }
-        assert_ne!(
-            palette.inline_code_bg,
-            Color::Reset,
-            "Preset {preset:?} inline_code_bg must not be Reset"
-        );
-        assert_ne!(
-            palette.inline_code_bg, palette.bg,
-            "Preset {preset:?} inline_code_bg must differ from bg"
-        );
-        assert_ne!(
-            palette.inline_code_bg, palette.panel_bg,
-            "Preset {preset:?} inline_code_bg must differ from panel_bg"
-        );
-        assert_ne!(
-            palette.inline_code_bg, palette.selection_bg,
-            "Preset {preset:?} inline_code_bg must differ from selection_bg"
-        );
         assert_ne!(
             palette.inline_code, palette.heading,
             "Preset {preset:?} inline_code must remain distinct from heading"
@@ -519,19 +517,32 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
             palette.inline_code, palette.warning,
             "Preset {preset:?} inline_code must remain distinct from warning"
         );
+        assert_ne!(
+            palette.inline_code, palette.text,
+            "Preset {preset:?} inline_code must remain distinct from text"
+        );
+        assert_eq!(
+            palette.inline_code, palette.accent_secondary,
+            "Preset {preset:?} inline_code must align with accent_secondary family"
+        );
         if let Color::Rgb(r, g, b) = palette.inline_code {
             let chroma = r.max(g).max(b) - r.min(g).min(b);
             assert!(
-                chroma <= 40,
-                "Preset {preset:?} inline_code RGB({r},{g},{b}) must stay neutral crisp white/silver (chroma={chroma} > 40)"
+                chroma >= 30,
+                "Preset {preset:?} inline_code RGB({r},{g},{b}) must remain chromatic (chroma={chroma} < 30)"
             );
         } else {
             panic!("Expected RGB inline_code for {preset:?}");
         }
-        let cr_chip = contrast_ratio(palette.inline_code, palette.inline_code_bg);
+        let cr_bg = contrast_ratio(palette.inline_code, palette.bg);
         assert!(
-            cr_chip >= 4.5,
-            "Preset {preset:?} CR(inline_code, inline_code_bg) = {cr_chip:.2} < 4.5"
+            cr_bg >= 4.5,
+            "Preset {preset:?} CR(inline_code, bg) = {cr_bg:.2} < 4.5"
+        );
+        let cr_panel = contrast_ratio(palette.inline_code, palette.panel_bg);
+        assert!(
+            cr_panel >= 4.5,
+            "Preset {preset:?} CR(inline_code, panel_bg) = {cr_panel:.2} < 4.5"
         );
         for (name, color) in [
             ("user_text", palette.user_text),
@@ -552,8 +563,15 @@ fn user_text_inline_code_and_code_comment_tokens_across_all_presets() {
         }
 
         let adapted = palette.adapt_for_color_support(false);
+        assert_eq!(
+            adapted.inline_code_bg,
+            Color::Reset,
+            "Preset {preset:?} 256-color adapted inline_code_bg must remain Color::Reset"
+        );
         assert_ne!(adapted.user_text, adapted.panel_bg);
+        assert_ne!(adapted.inline_code, adapted.bg);
         assert_ne!(adapted.inline_code, adapted.panel_bg);
+        assert_ne!(adapted.inline_code, adapted.text);
         assert_ne!(adapted.inline_code, adapted.inline_code_bg);
         assert_ne!(adapted.code_comment, adapted.panel_bg);
     }
