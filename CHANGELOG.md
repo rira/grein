@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.11] - 2026-12-15
+
+### Fixed & Improved
+- **Dynamic 3-Pin Stage De-Mount (`Option A`) (`grein-tui`):**
+  - When 3 panes are pinned (`SplitLayout::FourGrid`) and focus is on any pinned pane (with no unpinned sidebar preview or `⎇ Diff` preview active), `Stage` automatically de-mounts and the pinned pane sharing `Stage`'s column expands to `1/2` while the opposite-column pair keep `1/4` + `1/4` (preserving spatial columns without pane shuffling).
+  - Focusing or previewing an unpinned thread remounts `Stage` into its `1/4` quadrant (`2×2`), and returning focus to any pinned pane de-mounts `Stage` again while synchronizing split navigation (`Ctrl+Shift+Arrows` / `w`) and shell PTY sizes.
+- **Unboxed Inline `` `code` `` Across All 16 Themes (`grein-tui`):**
+  - Set default `inline_code_bg` to `Color::Reset` across all 16 presets (preserving explicit user overrides via `/:colors`) and aligned `inline_code` across all 15 RGB themes to each theme's `accent_secondary` family (matching `Ansi`'s `Color::Magenta`) with WCAG AA `>= 4.5:1` contrast against both `bg` and `panel_bg`.
+- **Glyph Polish & Ghostty Font Diagnostic (`grein-tui`):**
+  - Added the missing space after `⎇` on agent pane top borders (`" · ⎇ {branch}"`), replaced emoji-property `✖` (`U+2716`) with strictly non-emoji 1-cell `✗` (`U+2717`) everywhere, and added a Ghostty `grein doctor` hint recommending `* Nerd Font Mono` / `Symbols Nerd Font Mono` and/or `adjust-icon-height`.
+
 ## [0.13.10] - 2026-12-13
 
 ### Added
