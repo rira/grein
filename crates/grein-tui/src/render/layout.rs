@@ -5,8 +5,9 @@ use crate::app::{AppState, FocusedPane, SidebarMode, ThreadItem};
 use crate::layout::{compute_layout_with_plan_and_composer_options, ChromeLayout};
 use crate::theme::{ThemePalette, ThemePreset};
 use crate::ui::tree::TreeNode;
-use crate::ui::compute_ordered_thread_entries_with_folds;
+use crate::ui::build_sidebar_tree_layout_from_app;
 use super::chrome::display_width;
+use super::sidebar_subagents::{subagent_group_row_width, subagent_row_width};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
@@ -316,52 +317,127 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
         .collect();
     if !state.thread_store.tree.nodes.is_empty() {
         let mut root_count = 0usize;
-        for node in &state.thread_store.tree.nodes {
-            if let TreeNode::Thread(t) = node {
-                let depth = state.thread_store.tree.depth_for(&t.id);
-                let root_w = if depth == 0 {
-                    root_count += 1;
-                    if root_count <= 9 { 2 } else { 0 }
-                } else {
-                    0
-                };
-                let prefix_w = display_width(state.thread_store.tree.prefix_for(&t.id));
-                let item_opt = thread_by_id.get(t.id.as_str()).copied();
-                let title_w = if let Some(item) = item_opt {
-                    state.sidebar_row_label_width_with_home(item, depth, home_dir)
-                } else {
-                    let synth = ThreadItem {
-                        id: t.id.clone(),
-                        title: t.title.clone(),
-                        custom_name: None,
-                        anchors: Vec::new(),
+        for (node_idx, node) in state.thread_store.tree.nodes.iter().enumerate() {
+            match node {
+                TreeNode::Thread(t) => {
+                    let depth = state.thread_store.tree.node_depth_at(node_idx);
+                    let root_w = if depth == 0 {
+                        root_count += 1;
+                        if root_count <= 9 { 2 } else { 0 }
+                    } else {
+                        0
                     };
-                    state.sidebar_row_label_width_with_home(&synth, depth, home_dir)
-                };
-                let hidden = state.thread_store.tree_hidden_counts.get(&t.id).copied().unwrap_or(0);
-                let badges_w = sidebar_row_badges_width(state, &t.id, item_opt, hidden);
-                max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
+                    let prefix_w = display_width(state.thread_store.tree.node_prefix_at(node_idx));
+                    let item_opt = thread_by_id.get(t.id.as_str()).copied();
+                    let title_w = if let Some(item) = item_opt {
+                        state.sidebar_row_label_width_with_home(item, depth, home_dir)
+                    } else {
+                        let synth = ThreadItem {
+                            id: t.id.clone(),
+                            title: t.title.clone(),
+                            custom_name: None,
+                            anchors: Vec::new(),
+                        };
+                        state.sidebar_row_label_width_with_home(&synth, depth, home_dir)
+                    };
+                    let hidden = state.thread_store.tree_hidden_counts.get(&t.id).copied().unwrap_or(0);
+                    let badges_w = sidebar_row_badges_width(state, &t.id, item_opt, hidden);
+                    max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
+                }
+                TreeNode::Subagent {
+                    role,
+                    agent_type,
+                    model,
+                    activity,
+                    ..
+                } => {
+                    let prefix = state.thread_store.tree.node_prefix_at(node_idx);
+                    max_w = max_w.max(subagent_row_width(
+                        prefix,
+                        role,
+                        agent_type,
+                        model.as_deref(),
+                        activity.as_deref(),
+                    ));
+                }
+                TreeNode::SubagentGroup {
+                    parent_thread_id,
+                    hidden_count,
+                    is_older_overflow,
+                    ..
+                } => {
+                    let prefix = state.thread_store.tree.node_prefix_at(node_idx);
+                    max_w = max_w.max(subagent_group_row_width(
+                        prefix,
+                        parent_thread_id,
+                        *hidden_count,
+                        *is_older_overflow,
+                        state,
+                    ));
+                }
+                TreeNode::Anchor(_) => {}
             }
         }
     } else {
-        let ordered = compute_ordered_thread_entries_with_folds(
-            &state.thread_store.threads,
-            &state.thread_store.thread_meta,
-            &state.thread_store.collapsed_threads,
-        );
+        let layout = build_sidebar_tree_layout_from_app(state);
         let mut root_count = 0usize;
-        for e in ordered {
-            let t = &state.thread_store.threads[e.index];
-            let root_w = if e.depth == 0 {
-                root_count += 1;
-                if root_count <= 9 { 2 } else { 0 }
-            } else {
-                0
-            };
-            let prefix_w = display_width(&e.prefix);
-            let title_w = state.sidebar_row_label_width_with_home(t, e.depth, home_dir);
-            let badges_w = sidebar_row_badges_width(state, &t.id, Some(t), e.hidden_descendants);
-            max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
+        for (node_idx, node) in layout.nodes.iter().enumerate() {
+            let depth = layout.node_depths.get(node_idx).copied().unwrap_or(0);
+            let prefix = layout
+                .node_prefixes
+                .get(node_idx)
+                .map(String::as_str)
+                .unwrap_or("");
+            match node {
+                TreeNode::Thread(t) => {
+                    let root_w = if depth == 0 {
+                        root_count += 1;
+                        if root_count <= 9 { 2 } else { 0 }
+                    } else {
+                        0
+                    };
+                    let prefix_w = display_width(prefix);
+                    let item_opt = thread_by_id.get(t.id.as_str()).copied();
+                    let title_w = if let Some(item) = item_opt {
+                        state.sidebar_row_label_width_with_home(item, depth, home_dir)
+                    } else {
+                        0
+                    };
+                    let hidden = layout.hidden_counts.get(&t.id).copied().unwrap_or(0);
+                    let badges_w = sidebar_row_badges_width(state, &t.id, item_opt, hidden);
+                    max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
+                }
+                TreeNode::Subagent {
+                    role,
+                    agent_type,
+                    model,
+                    activity,
+                    ..
+                } => {
+                    max_w = max_w.max(subagent_row_width(
+                        prefix,
+                        role,
+                        agent_type,
+                        model.as_deref(),
+                        activity.as_deref(),
+                    ));
+                }
+                TreeNode::SubagentGroup {
+                    parent_thread_id,
+                    hidden_count,
+                    is_older_overflow,
+                    ..
+                } => {
+                    max_w = max_w.max(subagent_group_row_width(
+                        prefix,
+                        parent_thread_id,
+                        *hidden_count,
+                        *is_older_overflow,
+                        state,
+                    ));
+                }
+                TreeNode::Anchor(_) => {}
+            }
         }
     }
     max_w + 2

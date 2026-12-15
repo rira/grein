@@ -335,6 +335,7 @@ fn split_badges_bottom_scroll_anchor_and_split_subagent_strip() {
     assert_eq!(vp.scroll_offset(), 30);
 
     // Split subagent strip renders inside a1's pane even after focusing a2 (strictly scoped to a1)
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     apply_engine_event(
         &mut app,
         TuiEngineEvent::SubagentUpdated {

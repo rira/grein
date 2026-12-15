@@ -6,7 +6,9 @@ use crate::app::{
 };
 use crate::theme::ThemePalette;
 use crate::ui::tree::{compute_tree_scroll_offset, TreeNode};
-use crate::ui::{compute_ordered_thread_entries_with_folds, compute_ordered_thread_indices};
+use crate::ui::{
+    build_sidebar_tree_layout_from_app, compute_ordered_thread_indices, SidebarTreeLayout,
+};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -38,6 +40,17 @@ pub(super) fn selected_tree_thread(state: &AppState) -> Option<(&str, &str)> {
                 .thread_store.threads
                 .iter()
                 .find(|t| t.id == a.thread_id)
+                .map(|t| (t.id.as_str(), t.title.as_str())),
+            TreeNode::Subagent {
+                parent_thread_id, ..
+            }
+            | TreeNode::SubagentGroup {
+                parent_thread_id, ..
+            } => state
+                .thread_store
+                .threads
+                .iter()
+                .find(|t| t.id == *parent_thread_id)
                 .map(|t| (t.id.as_str(), t.title.as_str())),
         }
     } else {
@@ -85,7 +98,7 @@ fn push_thread_label_spans(
     }
 }
 
-fn fit_row_spans_to_width(
+pub(super) fn fit_row_spans_to_width(
     head: Vec<Span<'static>>,
     label: Vec<Span<'static>>,
     tail: Vec<Span<'static>>,
@@ -349,6 +362,9 @@ fn render_thread_row(
 }
 
 
+use super::sidebar_subagents::{
+    push_subagent_group_row, push_subagent_row, SubagentGroupRowParams, SubagentRowParams,
+};
 use super::sidebar_worktrees::{
     render_sidebar_bottom_panel, render_sidebar_title, render_worktrees_view,
 };
@@ -460,105 +476,226 @@ pub(super) fn render_tree_view_inner_with_theme(
         .collect();
 
     if !state.thread_store.tree.nodes.is_empty() {
-        let fallback_layout: Option<HashMap<&str, (usize, String, usize)>> =
+        let fallback_layout: Option<SidebarTreeLayout> =
             if state.thread_store.tree.prefixes.is_empty() && !state.thread_store.threads.is_empty() {
-                Some(
-                    compute_ordered_thread_entries_with_folds(
-                        &state.thread_store.threads,
-                        &state.thread_store.thread_meta,
-                        &state.thread_store.collapsed_threads,
-                    )
-                    .into_iter()
-                    .map(|e| {
-                        (
-                            state.thread_store.threads[e.index].id.as_str(),
-                            (e.depth, e.prefix, e.hidden_descendants),
-                        )
-                    })
-                    .collect(),
-                )
+                Some(build_sidebar_tree_layout_from_app(state))
             } else {
                 None
             };
 
         let mut root_count = 0usize;
         for (node_idx, node) in state.thread_store.tree.nodes.iter().enumerate() {
-            if let TreeNode::Thread(t) = node {
-                let is_selected = selected == Some(node_idx);
-                let (depth, prefix, hidden_descendants) = if let Some(ref map) = fallback_layout {
-                    map.get(t.id.as_str())
-                        .map(|(d, p, h)| (*d, p.as_str(), *h))
-                        .unwrap_or((
-                            state.thread_store.tree.depth_for(&t.id),
-                            state.thread_store.tree.prefix_for(&t.id),
-                            state.thread_store.tree_hidden_counts.get(&t.id).copied().unwrap_or(0),
-                        ))
-                } else {
-                    (
-                        state.thread_store.tree.depth_for(&t.id),
-                        state.thread_store.tree.prefix_for(&t.id),
-                        state.thread_store.tree_hidden_counts.get(&t.id).copied().unwrap_or(0),
-                    )
-                };
-                let root_number = if depth == 0 {
-                    root_count += 1;
-                    (root_count <= 9).then_some(root_count)
-                } else {
-                    None
-                };
-                let item = thread_by_id.get(t.id.as_str()).copied();
-                push_thread_row(
-                    &mut lines,
-                    &mut selected_line_idx,
-                    &mut selected_full_line,
-                    &t.id,
-                    &t.title,
-                    item,
-                    depth,
-                    root_number,
-                    prefix,
-                    hidden_descendants,
-                    is_selected,
-                    max_row_width,
-                    home_dir,
-                    theme,
-                    state,
-                );
+            let is_selected = selected == Some(node_idx);
+            match node {
+                TreeNode::Thread(t) => {
+                    let (depth, prefix, hidden_descendants) =
+                        if let Some(ref layout) = fallback_layout {
+                            (
+                                layout
+                                    .thread_depths
+                                    .get(&t.id)
+                                    .copied()
+                                    .unwrap_or_else(|| state.thread_store.tree.node_depth_at(node_idx)),
+                                layout
+                                    .thread_prefixes
+                                    .get(&t.id)
+                                    .map(String::as_str)
+                                    .unwrap_or_else(|| state.thread_store.tree.node_prefix_at(node_idx)),
+                                layout.hidden_counts.get(&t.id).copied().unwrap_or(0),
+                            )
+                        } else {
+                            (
+                                state.thread_store.tree.node_depth_at(node_idx),
+                                state.thread_store.tree.node_prefix_at(node_idx),
+                                state
+                                    .thread_store
+                                    .tree_hidden_counts
+                                    .get(&t.id)
+                                    .copied()
+                                    .unwrap_or(0),
+                            )
+                        };
+                    let root_number = if depth == 0 {
+                        root_count += 1;
+                        (root_count <= 9).then_some(root_count)
+                    } else {
+                        None
+                    };
+                    let item = thread_by_id.get(t.id.as_str()).copied();
+                    push_thread_row(
+                        &mut lines,
+                        &mut selected_line_idx,
+                        &mut selected_full_line,
+                        &t.id,
+                        &t.title,
+                        item,
+                        depth,
+                        root_number,
+                        prefix,
+                        hidden_descendants,
+                        is_selected,
+                        max_row_width,
+                        home_dir,
+                        theme,
+                        state,
+                    );
+                }
+                TreeNode::Subagent {
+                    parent_thread_id,
+                    subagent_id,
+                    role,
+                    agent_type,
+                    model,
+                    activity,
+                    status,
+                    ..
+                } => {
+                    let prefix = fallback_layout
+                        .as_ref()
+                        .and_then(|l| l.node_prefixes.get(node_idx).map(String::as_str))
+                        .unwrap_or_else(|| state.thread_store.tree.node_prefix_at(node_idx));
+                    push_subagent_row(
+                        &mut lines,
+                        &mut selected_line_idx,
+                        &mut selected_full_line,
+                        SubagentRowParams {
+                            parent_thread_id,
+                            subagent_id,
+                            role,
+                            agent_type,
+                            model: model.as_deref(),
+                            activity: activity.as_deref(),
+                            status: *status,
+                            prefix,
+                            is_selected,
+                            max_width: max_row_width,
+                        },
+                        theme,
+                        state,
+                    );
+                }
+                TreeNode::SubagentGroup {
+                    parent_thread_id,
+                    hidden_count,
+                    is_older_overflow,
+                    ..
+                } => {
+                    let prefix = fallback_layout
+                        .as_ref()
+                        .and_then(|l| l.node_prefixes.get(node_idx).map(String::as_str))
+                        .unwrap_or_else(|| state.thread_store.tree.node_prefix_at(node_idx));
+                    push_subagent_group_row(
+                        &mut lines,
+                        &mut selected_line_idx,
+                        &mut selected_full_line,
+                        SubagentGroupRowParams {
+                            parent_thread_id,
+                            hidden_count: *hidden_count,
+                            is_older_overflow: *is_older_overflow,
+                            prefix,
+                            is_selected,
+                            max_width: max_row_width,
+                        },
+                        theme,
+                        state,
+                    );
+                }
+                TreeNode::Anchor(_) => {}
             }
         }
     } else if !state.thread_store.threads.is_empty() {
-        let ordered = compute_ordered_thread_entries_with_folds(
-            &state.thread_store.threads,
-            &state.thread_store.thread_meta,
-            &state.thread_store.collapsed_threads,
-        );
+        let layout = build_sidebar_tree_layout_from_app(state);
         let mut root_count = 0usize;
-        for (row_idx, entry) in ordered.into_iter().enumerate() {
-            let thread = &state.thread_store.threads[entry.index];
+        for (row_idx, node) in layout.nodes.iter().enumerate() {
             let is_selected = selected == Some(row_idx);
-            let root_number = if entry.depth == 0 {
-                root_count += 1;
-                (root_count <= 9).then_some(root_count)
-            } else {
-                None
-            };
-            push_thread_row(
-                &mut lines,
-                &mut selected_line_idx,
-                &mut selected_full_line,
-                &thread.id,
-                &thread.title,
-                Some(thread),
-                entry.depth,
-                root_number,
-                &entry.prefix,
-                entry.hidden_descendants,
-                is_selected,
-                max_row_width,
-                home_dir,
-                theme,
-                state,
-            );
+            let depth = layout.node_depths.get(row_idx).copied().unwrap_or(0);
+            let prefix = layout
+                .node_prefixes
+                .get(row_idx)
+                .map(String::as_str)
+                .unwrap_or("");
+            match node {
+                TreeNode::Thread(t) => {
+                    let hidden_descendants = layout.hidden_counts.get(&t.id).copied().unwrap_or(0);
+                    let root_number = if depth == 0 {
+                        root_count += 1;
+                        (root_count <= 9).then_some(root_count)
+                    } else {
+                        None
+                    };
+                    let item = thread_by_id.get(t.id.as_str()).copied();
+                    push_thread_row(
+                        &mut lines,
+                        &mut selected_line_idx,
+                        &mut selected_full_line,
+                        &t.id,
+                        &t.title,
+                        item,
+                        depth,
+                        root_number,
+                        prefix,
+                        hidden_descendants,
+                        is_selected,
+                        max_row_width,
+                        home_dir,
+                        theme,
+                        state,
+                    );
+                }
+                TreeNode::Subagent {
+                    parent_thread_id,
+                    subagent_id,
+                    role,
+                    agent_type,
+                    model,
+                    activity,
+                    status,
+                    ..
+                } => {
+                    push_subagent_row(
+                        &mut lines,
+                        &mut selected_line_idx,
+                        &mut selected_full_line,
+                        SubagentRowParams {
+                            parent_thread_id,
+                            subagent_id,
+                            role,
+                            agent_type,
+                            model: model.as_deref(),
+                            activity: activity.as_deref(),
+                            status: *status,
+                            prefix,
+                            is_selected,
+                            max_width: max_row_width,
+                        },
+                        theme,
+                        state,
+                    );
+                }
+                TreeNode::SubagentGroup {
+                    parent_thread_id,
+                    hidden_count,
+                    is_older_overflow,
+                    ..
+                } => {
+                    push_subagent_group_row(
+                        &mut lines,
+                        &mut selected_line_idx,
+                        &mut selected_full_line,
+                        SubagentGroupRowParams {
+                            parent_thread_id,
+                            hidden_count: *hidden_count,
+                            is_older_overflow: *is_older_overflow,
+                            prefix,
+                            is_selected,
+                            max_width: max_row_width,
+                        },
+                        theme,
+                        state,
+                    );
+                }
+                TreeNode::Anchor(_) => {}
+            }
         }
     }
 

@@ -165,7 +165,7 @@ async fn extracts_model_live_activity_and_parent_sender_completion() {
         )));
     }
 
-    // Parent receives wakeup [Message] sender=<child_id> -> marks Completed and schedules removal.
+    // Parent receives wakeup [Message] sender=<child_id> -> marks Completed and retains entry.
     append_jsonl(
         &parent_log,
         &json!({
@@ -190,12 +190,16 @@ async fn extracts_model_live_activity_and_parent_sender_completion() {
     tokio::time::sleep(Duration::from_millis(120)).await;
     {
         let evs = events.lock().unwrap();
-        assert!(evs.iter().any(|e| matches!(
+        assert!(!evs.iter().any(|e| matches!(
             e,
             TuiEngineEvent::SubagentRemoved { thread_id, subagent_id }
                 if thread_id == "t-main" && subagent_id == "tc-sub-1"
-        )));
+        )), "completed subagent should be retained instead of auto-evicted");
     }
+    let retained = watcher.list_subagents("t-main");
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].id, "tc-sub-1");
+    assert_eq!(retained[0].status, SubagentStatus::Completed);
     watcher.shutdown();
 }
 
@@ -270,10 +274,11 @@ async fn detects_child_terminal_completion_and_stops_polling_when_empty() {
                 && subagent.model.as_deref() == Some("claude-sonnet-4-5")
                 && subagent.status == SubagentStatus::Completed
     )));
-    assert!(evs.iter().any(|e| matches!(
+    assert!(!evs.iter().any(|e| matches!(
         e,
         TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "tc-2"
-    )));
+    )), "completed subagent should remain retained");
+    assert_eq!(watcher.list_subagents("t-1").len(), 1);
     // Polling task should automatically stop once no subagents are running.
     assert!(!watcher.state.lock().unwrap().polling_active);
 }
@@ -303,4 +308,287 @@ fn noop_subagent_observer_implements_port_safely() {
     observer.clear_thread("t-1");
     observer.shutdown();
     assert!(events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn bounded_per_thread_retention_keeps_running_first_then_newest_50() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let brain = temp.path().join("brain");
+    let events = Arc::new(Mutex::new(Vec::<TuiEngineEvent>::new()));
+    let events_cb = Arc::clone(&events);
+    let watcher = SubagentWatcher::new(
+        brain,
+        Arc::new(move |ev| events_cb.lock().unwrap().push(ev)),
+    );
+
+    // Register 55 completed subagents with increasing started_at_ms
+    for i in 0..55_u64 {
+        let id = format!("sa-done-{i:02}");
+        watcher.register_subagent(
+            "t-retain",
+            SubagentSnapshot {
+                id: id.clone(),
+                role: format!("Worker {i}"),
+                agent_type: "research".to_string(),
+                model: None,
+                activity: Some("running".to_string()),
+                status: SubagentStatus::Running,
+                started_at_ms: 1000 + i,
+            },
+        );
+        watcher.mark_terminal("t-retain", &id, SubagentStatus::Completed, None);
+    }
+    // Register 2 active Running subagents
+    for i in 0..2_u64 {
+        watcher.register_subagent(
+            "t-retain",
+            SubagentSnapshot {
+                id: format!("sa-run-{i}"),
+                role: "Active".to_string(),
+                agent_type: "research".to_string(),
+                model: None,
+                activity: Some("working".to_string()),
+                status: SubagentStatus::Running,
+                started_at_ms: 500 + i,
+            },
+        );
+    }
+
+    let list = watcher.list_subagents("t-retain");
+    assert_eq!(list.len(), 50);
+    assert_eq!(list[0].id, "sa-run-1");
+    assert_eq!(list[1].id, "sa-run-0");
+    assert_eq!(list[2].id, "sa-done-54");
+    assert_eq!(list[49].id, "sa-done-07");
+    assert!(!list.iter().any(|s| s.id == "sa-done-00" || s.id == "sa-done-06"));
+
+    let all = watcher.list_all_subagents();
+    assert_eq!(all.get("t-retain").map(Vec::len), Some(50));
+
+    let removed_count = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| matches!(e, TuiEngineEvent::SubagentRemoved { thread_id, .. } if thread_id == "t-retain"))
+        .count();
+    assert_eq!(removed_count, 7);
+    watcher.shutdown();
+}
+
+#[test]
+fn guard_4_reconcile_parent_idle_respects_quiet_threshold_and_force_cancel() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let brain = temp.path().join("brain");
+    let fresh_log = brain.join("c-fresh/.system_generated/logs/transcript.jsonl");
+    let stale_log = brain.join("c-stale/.system_generated/logs/transcript.jsonl");
+    write_jsonl(&fresh_log, &[json!({"step_index": 1, "thinking": "fresh"})]);
+    write_jsonl(&stale_log, &[json!({"step_index": 1, "thinking": "stale"})]);
+
+    let watcher = SubagentWatcher::with_quiet_threshold(
+        brain,
+        Arc::new(|_| {}),
+        Duration::from_secs(60),
+        Duration::from_millis(30),
+    );
+    for (id, cid) in [("sa-fresh", "c-fresh"), ("sa-stale", "c-stale")] {
+        watcher.register_subagent(
+            "t-g4",
+            SubagentSnapshot {
+                id: id.to_string(),
+                role: "Worker".to_string(),
+                agent_type: "research".to_string(),
+                model: None,
+                activity: Some("running".to_string()),
+                status: SubagentStatus::Running,
+                started_at_ms: 1000,
+            },
+        );
+        watcher.ingest_tool_output(
+            "t-g4",
+            id,
+            &format!("Created the following subagent:\n{{\"conversationId\":\"{cid}\"}}"),
+        );
+    }
+    watcher.register_subagent(
+        "t-g4",
+        SubagentSnapshot {
+            id: "sa-unlinked".to_string(),
+            role: "Unlinked".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: Some("running".to_string()),
+            status: SubagentStatus::Running,
+            started_at_ms: 1001,
+        },
+    );
+
+    // Wait past 30ms quiet threshold, then touch fresh_log so only stale + unlinked exceed threshold.
+    std::thread::sleep(Duration::from_millis(45));
+    append_jsonl(&fresh_log, &json!({"step_index": 2, "thinking": "still alive"}));
+
+    let reconciled = watcher.reconcile_parent_idle("t-g4", false);
+    assert_eq!(reconciled.len(), 2);
+    for snap in &reconciled {
+        assert_eq!(snap.status, SubagentStatus::Failed);
+        assert_eq!(snap.activity.as_deref(), Some("stale · parent idle"));
+    }
+    assert_eq!(
+        watcher.subagent_status("t-g4", "sa-fresh"),
+        Some(SubagentStatus::Running)
+    );
+
+    // Force cancel immediately reconciles remaining Running subagent
+    let cancelled = watcher.reconcile_parent_idle("t-g4", true);
+    assert_eq!(cancelled.len(), 1);
+    assert_eq!(cancelled[0].id, "sa-fresh");
+    assert_eq!(cancelled[0].status, SubagentStatus::Failed);
+    assert_eq!(cancelled[0].activity.as_deref(), Some("cancelled"));
+    watcher.shutdown();
+}
+
+#[tokio::test]
+async fn guard_5_transcript_caps_truncation_and_synthesized_fallback() {
+    use grein_core::port::dto::SubagentTranscriptEntryKind;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let brain = temp.path().join("brain");
+    let watcher = SubagentWatcher::unattached(brain.clone());
+
+    assert!(watcher.subagent_transcript("t-g5", "missing").await.is_none());
+
+    // 1. Unlinked fallback -> has_rich_log: false with Status entry
+    watcher.register_subagent(
+        "t-g5",
+        SubagentSnapshot {
+            id: "sa-unlinked".to_string(),
+            role: "Fallback Worker".to_string(),
+            agent_type: "research".to_string(),
+            model: Some("claude-sonnet-4-5".to_string()),
+            activity: Some("searching".to_string()),
+            status: SubagentStatus::Running,
+            started_at_ms: 1234,
+        },
+    );
+    let fallback = watcher
+        .subagent_transcript("t-g5", "sa-unlinked")
+        .await
+        .expect("fallback snapshot");
+    assert!(!fallback.has_rich_log);
+    assert!(!fallback.truncated);
+    assert_eq!(fallback.entries.len(), 1);
+    assert_eq!(fallback.entries[0].kind, SubagentTranscriptEntryKind::Status);
+    let status_detail = fallback.entries[0].detail.as_deref().unwrap();
+    assert!(status_detail.contains("running"));
+    assert!(status_detail.contains("claude-sonnet-4-5"));
+    assert!(status_detail.contains("searching"));
+
+    // 2. > 200 entries + detail truncation (16 lines / 1200 chars)
+    let child_200 = brain.join("c-200/.system_generated/logs/transcript.jsonl");
+    let mut lines = Vec::new();
+    let many_lines = (1..=30).map(|i| format!("line-{i}")).collect::<Vec<_>>().join("\n");
+    let long_chars = "z".repeat(1500);
+    for i in 0..220_u64 {
+        if i == 218 {
+            lines.push(json!({
+                "step_index": i,
+                "thinking": many_lines,
+                "timestamp_ms": 2000 + i
+            }));
+        } else if i == 219 {
+            lines.push(json!({
+                "step_index": i,
+                "type": "FINAL_RESPONSE",
+                "response": long_chars,
+                "timestamp_ms": 2000 + i
+            }));
+        } else {
+            lines.push(json!({
+                "step_index": i,
+                "tool_calls": [{"name": "read_file", "args": {"Path": format!("file_{i}.rs")}}],
+                "timestamp_ms": 2000 + i
+            }));
+        }
+    }
+    write_jsonl(&child_200, &lines);
+    watcher.register_subagent(
+        "t-g5",
+        SubagentSnapshot {
+            id: "sa-200".to_string(),
+            role: "Rich 200".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: None,
+            status: SubagentStatus::Completed,
+            started_at_ms: 2000,
+        },
+    );
+    watcher.ingest_tool_output(
+        "t-g5",
+        "sa-200",
+        "Created the following subagent:\n{\"conversationId\":\"c-200\"}",
+    );
+    let snap_200 = watcher
+        .subagent_transcript("t-g5", "sa-200")
+        .await
+        .expect("200 cap snapshot");
+    assert!(snap_200.has_rich_log);
+    assert!(snap_200.truncated);
+    assert_eq!(snap_200.entries.len(), 200);
+    let thought_entry = &snap_200.entries[198];
+    assert_eq!(thought_entry.kind, SubagentTranscriptEntryKind::Thought);
+    let thought_detail = thought_entry.detail.as_deref().unwrap();
+    assert!(thought_detail.lines().count() <= 17); // 16 lines + trailing ellipsis line
+    assert!(!thought_detail.contains("line-17"));
+    let final_entry = &snap_200.entries[199];
+    assert_eq!(final_entry.kind, SubagentTranscriptEntryKind::Message);
+    assert!(final_entry.detail.as_deref().unwrap().chars().count() <= 1200);
+
+    // 3. > 256 KiB tail window
+    let child_big = brain.join("c-big/.system_generated/logs/transcript.jsonl");
+    fs::create_dir_all(child_big.parent().unwrap()).unwrap();
+    let pad_payload = "p".repeat(4000);
+    let mut big_body = String::new();
+    big_body.push_str(&json!({"step_index": 0, "response": "EARLY_MARKER_SHOULD_DROP"}).to_string());
+    big_body.push('\n');
+    for i in 1..80_u64 {
+        big_body.push_str(&json!({"step_index": i, "thinking": pad_payload}).to_string());
+        big_body.push('\n');
+    }
+    big_body.push_str(&json!({"step_index": 999, "type": "ERROR", "error": "TAIL_MARKER_PRESENT"}).to_string());
+    big_body.push('\n');
+    assert!(big_body.len() > 260 * 1024);
+    fs::write(&child_big, big_body).unwrap();
+
+    watcher.register_subagent(
+        "t-g5",
+        SubagentSnapshot {
+            id: "sa-big".to_string(),
+            role: "Big".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: None,
+            status: SubagentStatus::Failed,
+            started_at_ms: 3000,
+        },
+    );
+    watcher.ingest_tool_output(
+        "t-g5",
+        "sa-big",
+        "Created the following subagent:\n{\"conversationId\":\"c-big\"}",
+    );
+    let snap_big = watcher
+        .subagent_transcript("t-g5", "sa-big")
+        .await
+        .expect("big tail snapshot");
+    assert!(snap_big.has_rich_log);
+    assert!(snap_big.truncated);
+    assert!(!snap_big.entries.iter().any(|e| {
+        e.detail.as_deref().is_some_and(|d| d.contains("EARLY_MARKER_SHOULD_DROP"))
+    }));
+    assert!(snap_big.entries.iter().any(|e| {
+        e.kind == SubagentTranscriptEntryKind::Error
+            && e.detail.as_deref().is_some_and(|d| d.contains("TAIL_MARKER_PRESENT"))
+    }));
+
+    watcher.shutdown();
 }

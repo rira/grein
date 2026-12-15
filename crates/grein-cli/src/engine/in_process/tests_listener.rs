@@ -859,7 +859,7 @@ async fn test_listener_error_and_eof_cleanup_active_subagents_per_thread_only() 
         events.push(ev);
     }
     assert!(events.iter().any(|e| matches!(e, TuiEngineEvent::SubagentUpdated { thread_id, subagent } if thread_id == &t1.thread_id && subagent.id == "sa-t1" && subagent.status == SubagentStatus::Failed)), "{events:?}");
-    assert!(events.iter().any(|e| matches!(e, TuiEngineEvent::SubagentRemoved { thread_id, subagent_id } if thread_id == &t1.thread_id && subagent_id == "sa-t1")), "{events:?}");
+    assert!(!events.iter().any(|e| matches!(e, TuiEngineEvent::SubagentRemoved { thread_id, subagent_id } if thread_id == &t1.thread_id && subagent_id == "sa-t1")), "{events:?}");
     assert!(!events.iter().any(|e| matches!(e, TuiEngineEvent::SubagentUpdated { thread_id, subagent } if thread_id == &t2.thread_id && subagent.status == SubagentStatus::Failed)), "{events:?}");
 
     drop(ev_tx2);
@@ -870,7 +870,10 @@ async fn test_listener_error_and_eof_cleanup_active_subagents_per_thread_only() 
         eof_events.push(ev);
     }
     assert!(eof_events.iter().any(|e| matches!(e, TuiEngineEvent::SubagentUpdated { thread_id, subagent } if thread_id == &t2.thread_id && subagent.id == "sa-t2" && subagent.status == SubagentStatus::Failed)), "{eof_events:?}");
-    assert!(eof_events.iter().any(|e| matches!(e, TuiEngineEvent::SubagentRemoved { thread_id, subagent_id } if thread_id == &t2.thread_id && subagent_id == "sa-t2")), "{eof_events:?}");
+    assert!(!eof_events.iter().any(|e| matches!(e, TuiEngineEvent::SubagentRemoved { thread_id, subagent_id } if thread_id == &t2.thread_id && subagent_id == "sa-t2")), "{eof_events:?}");
+    let retained = engine.list_subagents().await.expect("list_subagents");
+    assert!(retained.get(&t1.thread_id).is_some_and(|l| l.iter().any(|s| s.id == "sa-t1" && s.status == SubagentStatus::Failed)));
+    assert!(retained.get(&t2.thread_id).is_some_and(|l| l.iter().any(|s| s.id == "sa-t2" && s.status == SubagentStatus::Failed)));
 
     drop(ev_tx1);
     drop(cmd_tx1);

@@ -1,11 +1,10 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use grein_core::port::dto::{
     EngineStreamEvent, PlanEntry, SubagentSnapshot, SubagentStatus,
 };
 use serde_json::Value;
-use tokio::sync::Notify;
 
 use crate::subagent_watch::SubagentObserverPort;
 
@@ -15,14 +14,6 @@ use super::super::types::{
 };
 use super::task_tracker::ClaudeTaskTracker;
 use super::{EngineRuntime, SubagentOrigin, TrackedLayer1Subagent};
-
-pub(super) struct ListenerShutdownGuard(Arc<Notify>);
-
-impl Drop for ListenerShutdownGuard {
-    fn drop(&mut self) {
-        self.0.notify_waiters();
-    }
-}
 
 pub(super) struct ListenerToolContext<'a> {
     pub(super) runtime: &'a Arc<EngineRuntime>,
@@ -61,28 +52,19 @@ pub(super) struct ListenerToolTracker {
     child_tool_names: HashMap<String, String>,
     active_subagents: HashMap<String, TrackedLayer1Subagent>,
     last_active_seq: HashMap<String, (u64, u64)>,
-    next_subagent_gen: u64,
-    subagent_gens: Arc<Mutex<HashMap<String, u64>>>,
-    subagent_shutdown: Arc<Notify>,
     task_tracker: ClaudeTaskTracker,
 }
 
 impl ListenerToolTracker {
-    pub(super) fn new() -> (Self, ListenerShutdownGuard) {
-        let subagent_shutdown = Arc::new(Notify::new());
-        let guard = ListenerShutdownGuard(Arc::clone(&subagent_shutdown));
-        let tracker = Self {
+    pub(super) fn new() -> Self {
+        Self {
             active_tool_names: HashMap::new(),
             active_claude_tool_names: HashMap::new(),
             child_tool_names: HashMap::new(),
             active_subagents: HashMap::new(),
             last_active_seq: HashMap::new(),
-            next_subagent_gen: 0,
-            subagent_gens: Arc::new(Mutex::new(HashMap::new())),
-            subagent_shutdown,
             task_tracker: ClaudeTaskTracker::default(),
-        };
-        (tracker, guard)
+        }
     }
 
     pub(super) fn on_start_solicited(&mut self) {
@@ -151,14 +133,6 @@ impl ListenerToolTracker {
                 .get("run_in_background")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            self.next_subagent_gen += 1;
-            {
-                let mut gens = self
-                    .subagent_gens
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                gens.insert(ev.tool_call_id.clone(), self.next_subagent_gen);
-            }
             let origin = if is_invoke_subagent {
                 SubagentOrigin::InvokeSubagent
             } else {
@@ -183,7 +157,6 @@ impl ListenerToolTracker {
                     snapshot: snap.clone(),
                     origin,
                     run_in_background,
-                    generation: self.next_subagent_gen,
                     launched_turn_seq: ctx.solicited_turn_seq,
                     launched_unsolicited: !ctx.solicited_in_flight,
                     launched_wakeup_seq: ctx.wakeup_seq,
@@ -194,7 +167,12 @@ impl ListenerToolTracker {
                 subagent: snap.clone(),
             });
             if is_invoke_subagent {
-                ctx.observer.register_subagent(ctx.thread_id, snap);
+                ctx.observer.register_subagent(ctx.thread_id, snap.clone());
+                if ctx.observer.subagent_status(ctx.thread_id, &snap.id).is_none() {
+                    ctx.runtime.record_layer1_subagent(ctx.thread_id, snap);
+                }
+            } else {
+                ctx.runtime.record_layer1_subagent(ctx.thread_id, snap);
             }
         }
     }
@@ -287,10 +265,11 @@ impl ListenerToolTracker {
             };
             match origin {
                 SubagentOrigin::InvokeSubagent => match observer.subagent_status(thread_id, &id) {
-                    Some(SubagentStatus::Completed | SubagentStatus::Failed) | None => {
+                    Some(SubagentStatus::Completed | SubagentStatus::Failed) => {
                         self.active_subagents.remove(&id);
                         self.last_active_seq.remove(&id);
                     }
+                    None => self.complete_layer1_subagent_if_not_terminal(runtime, thread_id, &id),
                     Some(SubagentStatus::Running) => {
                         if !observer.is_confirmed_running(thread_id, &id) {
                             observer.mark_terminal(
@@ -305,27 +284,35 @@ impl ListenerToolTracker {
                     }
                 },
                 SubagentOrigin::ClaudeAgent => {
-                    if let Some(mut sa) = self.active_subagents.remove(&id) {
-                        self.last_active_seq.remove(&id);
-                        sa.snapshot.status = SubagentStatus::Completed;
-                        sa.snapshot.activity = Some("done".to_string());
-                        runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
-                            thread_id: thread_id.to_string(),
-                            subagent: sa.snapshot,
-                        });
-                        schedule_claude_subagent_removal(
-                            Arc::downgrade(runtime),
-                            &self.subagent_gens,
-                            Some(&self.subagent_shutdown),
-                            thread_id.to_string(),
-                            id,
-                            sa.generation,
-                            runtime.subagent_removal_delay(),
-                        );
-                    }
+                    self.complete_layer1_subagent_if_not_terminal(runtime, thread_id, &id);
                 }
             }
         }
+    }
+
+    fn complete_layer1_subagent_if_not_terminal(
+        &mut self,
+        runtime: &Arc<EngineRuntime>,
+        thread_id: &str,
+        id: &str,
+    ) {
+        let Some(mut sa) = self.active_subagents.remove(id) else {
+            return;
+        };
+        self.last_active_seq.remove(id);
+        if matches!(
+            runtime.layer1_subagent_status(thread_id, id),
+            Some(SubagentStatus::Completed | SubagentStatus::Failed)
+        ) {
+            return;
+        }
+        sa.snapshot.status = SubagentStatus::Completed;
+        sa.snapshot.activity = Some("done".to_string());
+        runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
+        runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
+            thread_id: thread_id.to_string(),
+            subagent: sa.snapshot,
+        });
     }
 
     pub(super) fn fail_active_subagents(
@@ -334,7 +321,7 @@ impl ListenerToolTracker {
         observer: &dyn SubagentObserverPort,
         thread_id: &str,
         reason: &str,
-        detach_removal: bool,
+        _detach_removal: bool,
     ) {
         let had_active_tools = !self.active_tool_names.is_empty();
         self.active_tool_names.clear();
@@ -351,11 +338,8 @@ impl ListenerToolTracker {
         self.last_active_seq.clear();
         for (id, mut sa) in drained {
             match sa.origin {
-                SubagentOrigin::InvokeSubagent => {
-                    if matches!(
-                        observer.subagent_status(thread_id, &id),
-                        None | Some(SubagentStatus::Running)
-                    ) {
+                SubagentOrigin::InvokeSubagent => match observer.subagent_status(thread_id, &id) {
+                    Some(SubagentStatus::Running) => {
                         observer.mark_terminal(
                             thread_id,
                             &id,
@@ -363,23 +347,25 @@ impl ListenerToolTracker {
                             Some(err_activity.clone()),
                         );
                     }
-                }
+                    None => {
+                        sa.snapshot.status = SubagentStatus::Failed;
+                        sa.snapshot.activity = Some(err_activity.clone());
+                        runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
+                        runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
+                            thread_id: thread_id.to_string(),
+                            subagent: sa.snapshot,
+                        });
+                    }
+                    Some(SubagentStatus::Completed | SubagentStatus::Failed) => {}
+                },
                 SubagentOrigin::ClaudeAgent => {
                     sa.snapshot.status = SubagentStatus::Failed;
                     sa.snapshot.activity = Some(err_activity.clone());
+                    runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
                     runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
                         thread_id: thread_id.to_string(),
                         subagent: sa.snapshot,
                     });
-                    schedule_claude_subagent_removal(
-                        Arc::downgrade(runtime),
-                        &self.subagent_gens,
-                        (!detach_removal).then_some(&self.subagent_shutdown),
-                        thread_id.to_string(),
-                        id,
-                        sa.generation,
-                        runtime.subagent_removal_delay(),
-                    );
                 }
             }
         }
@@ -476,6 +462,17 @@ impl ListenerToolTracker {
         if sa.origin == SubagentOrigin::InvokeSubagent {
             ctx.observer
                 .update_activity_if_unlinked(ctx.thread_id, &sa.snapshot.id, activity);
+            if ctx
+                .observer
+                .subagent_status(ctx.thread_id, &sa.snapshot.id)
+                .is_none()
+            {
+                ctx.runtime
+                    .record_layer1_subagent(ctx.thread_id, sa.snapshot.clone());
+            }
+        } else {
+            ctx.runtime
+                .record_layer1_subagent(ctx.thread_id, sa.snapshot.clone());
         }
     }
 
@@ -527,6 +524,8 @@ impl ListenerToolTracker {
                     should_remove = is_failed || !sa.run_in_background;
                     if !should_remove {
                         sa.snapshot.activity = Some("background active".to_string());
+                        ctx.runtime
+                            .record_layer1_subagent(ctx.thread_id, sa.snapshot.clone());
                         ctx.runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
                             thread_id: ctx.thread_id.to_string(),
                             subagent: sa.snapshot.clone(),
@@ -548,31 +547,40 @@ impl ListenerToolTracker {
                         };
                         finished.snapshot.status = term_status;
                         finished.snapshot.activity = Some(term_act);
+                        ctx.runtime
+                            .record_layer1_subagent(ctx.thread_id, finished.snapshot.clone());
                         ctx.runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
                             thread_id: ctx.thread_id.to_string(),
                             subagent: finished.snapshot,
                         });
-                        schedule_claude_subagent_removal(
-                            Arc::downgrade(ctx.runtime),
-                            &self.subagent_gens,
-                            Some(&self.subagent_shutdown),
-                            ctx.thread_id.to_string(),
-                            ev.tool_call_id.clone(),
-                            finished.generation,
-                            ctx.runtime.subagent_removal_delay(),
-                        );
                     }
                 }
             }
             Some(SubagentOrigin::InvokeSubagent) => {
                 if is_failed {
+                    let act = failure_reason(&resolved_output);
                     ctx.observer.mark_terminal(
                         ctx.thread_id,
                         &ev.tool_call_id,
                         SubagentStatus::Failed,
-                        Some(failure_reason(&resolved_output)),
+                        Some(act.clone()),
                     );
-                    self.active_subagents.remove(&ev.tool_call_id);
+                    if let Some(mut sa) = self.active_subagents.remove(&ev.tool_call_id) {
+                        if ctx
+                            .observer
+                            .subagent_status(ctx.thread_id, &ev.tool_call_id)
+                            .is_none()
+                        {
+                            sa.snapshot.status = SubagentStatus::Failed;
+                            sa.snapshot.activity = Some(act);
+                            ctx.runtime
+                                .record_layer1_subagent(ctx.thread_id, sa.snapshot.clone());
+                            ctx.runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
+                                thread_id: ctx.thread_id.to_string(),
+                                subagent: sa.snapshot,
+                            });
+                        }
+                    }
                     self.last_active_seq.remove(&ev.tool_call_id);
                 } else if let Some(sa) = self.active_subagents.get_mut(&ev.tool_call_id) {
                     self.last_active_seq.insert(
@@ -587,6 +595,14 @@ impl ListenerToolTracker {
                         &ev.tool_call_id,
                         "background active",
                     );
+                    if ctx
+                        .observer
+                        .subagent_status(ctx.thread_id, &ev.tool_call_id)
+                        .is_none()
+                    {
+                        ctx.runtime
+                            .record_layer1_subagent(ctx.thread_id, sa.snapshot.clone());
+                    }
                 }
             }
             None => {}
@@ -637,6 +653,8 @@ impl ListenerToolTracker {
                     if sa.snapshot.role != next_role || sa.snapshot.agent_type != next_type {
                         sa.snapshot.role = next_role;
                         sa.snapshot.agent_type = next_type;
+                        ctx.runtime
+                            .record_layer1_subagent(ctx.thread_id, sa.snapshot.clone());
                         ctx.runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
                             thread_id: ctx.thread_id.to_string(),
                             subagent: sa.snapshot.clone(),
@@ -718,48 +736,4 @@ fn failure_reason(output: &str) -> String {
     } else {
         output.trim().chars().take(60).collect()
     }
-}
-
-fn schedule_claude_subagent_removal(
-    runtime: std::sync::Weak<EngineRuntime>,
-    subagent_gens: &Arc<Mutex<HashMap<String, u64>>>,
-    shutdown_notify: Option<&Arc<Notify>>,
-    thread_id: String,
-    subagent_id: String,
-    expected_gen: u64,
-    delay: std::time::Duration,
-) {
-    if tokio::runtime::Handle::try_current().is_err() {
-        return;
-    }
-    let gens = Arc::clone(subagent_gens);
-    let notify = shutdown_notify.map(Arc::clone);
-    tokio::spawn(async move {
-        if let Some(n) = notify {
-            tokio::select! {
-                _ = tokio::time::sleep(delay) => {}
-                _ = n.notified() => return,
-            }
-        } else {
-            tokio::time::sleep(delay).await;
-        }
-        let Some(rt) = runtime.upgrade() else {
-            return;
-        };
-        let should_emit = {
-            let mut guard = gens.lock().unwrap_or_else(|p| p.into_inner());
-            if guard.get(&subagent_id) == Some(&expected_gen) {
-                guard.remove(&subagent_id);
-                true
-            } else {
-                false
-            }
-        };
-        if should_emit {
-            rt.emit_tui(EngineStreamEvent::SubagentRemoved {
-                thread_id,
-                subagent_id,
-            });
-        }
-    });
 }

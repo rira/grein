@@ -234,6 +234,7 @@ fn mf1_commands_group_guards_and_completion_sync() {
 #[test]
 fn mf2_chrome_narrow_terminal_preserves_subagent_count_with_and_without_notice() {
     let mut app = build_multi_kind_app();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     app.thread_store.thread_agent_meta.insert(
         "a1".to_string(),
         (

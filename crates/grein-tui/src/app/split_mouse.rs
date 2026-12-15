@@ -35,7 +35,9 @@ impl App {
                     crate::selection::word_bounds_at(&text, local_col)
                         .map(|(ws, we)| ((content_row, ws), (content_row, we), None))
                 }),
-            SelectionPane::Transcript | SelectionPane::WorktreeDiff => {
+            SelectionPane::Transcript
+            | SelectionPane::WorktreeDiff
+            | SelectionPane::SubagentInspector => {
                 crate::selection::resolve_double_click_selection(lines, meta, content_row, local_col)
             }
         };
@@ -158,7 +160,9 @@ impl App {
                     let len = Self::pty_row_effective_len(row, is_wrapped);
                     (len > 0).then_some(len - 1)
                 }),
-            SelectionPane::Transcript | SelectionPane::WorktreeDiff => {
+            SelectionPane::Transcript
+            | SelectionPane::WorktreeDiff
+            | SelectionPane::SubagentInspector => {
                 lines.get(content_row).and_then(|line| {
                     let is_hard_ended = !meta.get(content_row + 1).is_some_and(|m| m.soft_wrapped);
                     Self::line_trimmed_end_col(line, is_hard_ended)
@@ -211,25 +215,40 @@ impl App {
         let slots = self
             .split
             .compute_split_rects_with_preview(layout.transcript_area, stage_preview_active);
+        let stage_slot_id = self.split.stage_slot_id();
+        let show_subagent_on_stage =
+            !self.is_worktree_diff_preview() && self.interaction.inspected_subagent.is_some();
         slots
             .into_iter()
             .map(|slot| {
-                let tid = slot.thread_id.clone();
-                let kind = match tid.as_deref() {
-                    None => SplitPaneKind::EmptyStage,
-                    Some(id) if self.is_group_thread(id) => SplitPaneKind::Group,
-                    Some(id) if self.is_terminal_thread(id) => SplitPaneKind::Terminal,
-                    Some(_) => SplitPaneKind::Agent,
+                let is_subagent_stage = show_subagent_on_stage && slot.slot_id == stage_slot_id;
+                let tid = if is_subagent_stage {
+                    None
+                } else {
+                    slot.thread_id.clone()
+                };
+                let kind = if is_subagent_stage {
+                    SplitPaneKind::SubagentInspector
+                } else {
+                    match tid.as_deref() {
+                        None => SplitPaneKind::EmptyStage,
+                        Some(id) if self.is_group_thread(id) => SplitPaneKind::Group,
+                        Some(id) if self.is_terminal_thread(id) => SplitPaneKind::Terminal,
+                        Some(_) => SplitPaneKind::Agent,
+                    }
                 };
                 let inner_w = slot.rect.width.saturating_sub(2);
                 let inner_h = slot.rect.height.saturating_sub(2);
                 let content_inner = (inner_w > 0 && inner_h > 0).then(|| {
                     Rect::new(slot.rect.x + 1, slot.rect.y + 1, inner_w, inner_h)
                 });
-                let scroll_y = tid
-                    .as_deref()
-                    .map(|id| self.transcript_viewport(id).scroll_offset())
-                    .unwrap_or(0);
+                let scroll_y = if is_subagent_stage {
+                    self.interaction.subagent_inspector_scroll.scroll_y
+                } else {
+                    tid.as_deref()
+                        .map(|id| self.transcript_viewport(id).scroll_offset())
+                        .unwrap_or(0)
+                };
                 SplitPaneHit {
                     slot_id: slot.slot_id,
                     outer_rect: slot.rect,
@@ -252,6 +271,12 @@ impl App {
         if hit.is_preview {
             return;
         }
+        if hit.kind == SplitPaneKind::SubagentInspector {
+            self.split.focus_slot(hit.slot_id);
+            self.set_focus(FocusedPane::Transcript);
+            return;
+        }
+        self.clear_inspected_subagent();
         let Some(ref tid) = hit.thread_id else {
             self.split.focus_slot(hit.slot_id);
             self.focus_tree();
@@ -381,6 +406,14 @@ impl App {
                     }
                     return true;
                 }
+                SplitPaneKind::SubagentInspector => {
+                    if is_up {
+                        self.scroll_subagent_inspector_up(3);
+                    } else {
+                        self.scroll_subagent_inspector_down(3);
+                    }
+                    return true;
+                }
                 SplitPaneKind::EmptyStage => return true,
             }
         }
@@ -474,6 +507,7 @@ impl App {
                     let pane = match hit.kind {
                         SplitPaneKind::Terminal => SelectionPane::Terminal,
                         SplitPaneKind::WorktreeDiff => SelectionPane::WorktreeDiff,
+                        SplitPaneKind::SubagentInspector => SelectionPane::SubagentInspector,
                         _ => SelectionPane::Transcript,
                     };
                     let tid = hit

@@ -48,8 +48,13 @@ pub(super) fn dispatch_hydrate_session(
     tokio::spawn(async move {
         match engine.hydrate_session().await {
             Ok(session) => {
-                let meta = engine.thread_metadata().await.unwrap_or_default();
+                let (meta_res, subagents_res) =
+                    tokio::join!(engine.thread_metadata(), engine.list_subagents());
+                let meta = meta_res.unwrap_or_default();
                 let _ = local_ev_tx.send(RunnerLocalEvent::SessionHydrated { session, meta });
+                if let Ok(subagents) = subagents_res {
+                    let _ = local_ev_tx.send(RunnerLocalEvent::SubagentsListed { subagents });
+                }
             }
             Err(err) => {
                 let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(

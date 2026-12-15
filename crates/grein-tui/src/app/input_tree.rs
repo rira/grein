@@ -49,6 +49,31 @@ impl App {
         }
     }
 
+    fn after_tree_cursor_moved(&mut self) {
+        self.clear_pane_selection();
+        let selected_node = self
+            .thread_store
+            .tree
+            .selected_index()
+            .and_then(|idx| self.thread_store.tree.nodes.get(idx))
+            .cloned();
+        match selected_node {
+            Some(crate::ui::tree::TreeNode::Subagent {
+                parent_thread_id,
+                subagent_id,
+                ..
+            }) => {
+                self.inspect_subagent(parent_thread_id, subagent_id);
+            }
+            _ => {
+                self.clear_inspected_subagent();
+            }
+        }
+        let (sel_id, _) = self.selected_tree_thread_info();
+        self.maybe_request_pty_snapshot(&sel_id);
+        self.maybe_queue_terminal_resize();
+    }
+
     pub fn handle_key_tree(&mut self, key: KeyEvent) -> Option<TreeAction> {
         self.handle_key_tree_with_prefix(key, false)
     }
@@ -90,10 +115,7 @@ impl App {
                     let curr = self.thread_store.tree.selected_index().unwrap_or(0);
                     if curr + 1 < self.thread_store.tree.nodes.len() {
                         self.thread_store.tree.select_index(curr + 1);
-                        self.clear_pane_selection();
-                        let (sel_id, _) = self.selected_tree_thread_info();
-                        self.maybe_request_pty_snapshot(&sel_id);
-                        self.maybe_queue_terminal_resize();
+                        self.after_tree_cursor_moved();
                     }
                 }
                 None
@@ -103,10 +125,7 @@ impl App {
                     let curr = self.thread_store.tree.selected_index().unwrap_or(0);
                     if curr > 0 {
                         self.thread_store.tree.select_index(curr - 1);
-                        self.clear_pane_selection();
-                        let (sel_id, _) = self.selected_tree_thread_info();
-                        self.maybe_request_pty_snapshot(&sel_id);
-                        self.maybe_queue_terminal_resize();
+                        self.after_tree_cursor_moved();
                     }
                 }
                 None
@@ -122,12 +141,13 @@ impl App {
             (KeyCode::Home, false) if no_ctrl_alt => {
                 if !self.thread_store.tree.nodes.is_empty() {
                     if self.thread_store.tree.selected_index() != Some(0) {
-                        self.clear_pane_selection();
+                        self.thread_store.tree.select_index(0);
+                        self.after_tree_cursor_moved();
+                    } else {
+                        let (sel_id, _) = self.selected_tree_thread_info();
+                        self.maybe_request_pty_snapshot(&sel_id);
+                        self.maybe_queue_terminal_resize();
                     }
-                    self.thread_store.tree.select_index(0);
-                    let (sel_id, _) = self.selected_tree_thread_info();
-                    self.maybe_request_pty_snapshot(&sel_id);
-                    self.maybe_queue_terminal_resize();
                 }
                 None
             }
@@ -135,12 +155,13 @@ impl App {
                 if !self.thread_store.tree.nodes.is_empty() {
                     let last = self.thread_store.tree.nodes.len() - 1;
                     if self.thread_store.tree.selected_index() != Some(last) {
-                        self.clear_pane_selection();
+                        self.thread_store.tree.select_index(last);
+                        self.after_tree_cursor_moved();
+                    } else {
+                        let (sel_id, _) = self.selected_tree_thread_info();
+                        self.maybe_request_pty_snapshot(&sel_id);
+                        self.maybe_queue_terminal_resize();
                     }
-                    self.thread_store.tree.select_index(last);
-                    let (sel_id, _) = self.selected_tree_thread_info();
-                    self.maybe_request_pty_snapshot(&sel_id);
-                    self.maybe_queue_terminal_resize();
                 }
                 None
             }
@@ -148,12 +169,13 @@ impl App {
                 if had_g_prefix {
                     if !self.thread_store.tree.nodes.is_empty() {
                         if self.thread_store.tree.selected_index() != Some(0) {
-                            self.clear_pane_selection();
+                            self.thread_store.tree.select_index(0);
+                            self.after_tree_cursor_moved();
+                        } else {
+                            let (sel_id, _) = self.selected_tree_thread_info();
+                            self.maybe_request_pty_snapshot(&sel_id);
+                            self.maybe_queue_terminal_resize();
                         }
-                        self.thread_store.tree.select_index(0);
-                        let (sel_id, _) = self.selected_tree_thread_info();
-                        self.maybe_request_pty_snapshot(&sel_id);
-                        self.maybe_queue_terminal_resize();
                     }
                     self.interaction.pending_g_prefix = false;
                 } else {
@@ -165,16 +187,20 @@ impl App {
                 if !self.thread_store.tree.nodes.is_empty() {
                     let last = self.thread_store.tree.nodes.len() - 1;
                     if self.thread_store.tree.selected_index() != Some(last) {
-                        self.clear_pane_selection();
+                        self.thread_store.tree.select_index(last);
+                        self.after_tree_cursor_moved();
+                    } else {
+                        let (sel_id, _) = self.selected_tree_thread_info();
+                        self.maybe_request_pty_snapshot(&sel_id);
+                        self.maybe_queue_terminal_resize();
                     }
-                    self.thread_store.tree.select_index(last);
-                    let (sel_id, _) = self.selected_tree_thread_info();
-                    self.maybe_request_pty_snapshot(&sel_id);
-                    self.maybe_queue_terminal_resize();
                 }
                 None
             }
             (KeyCode::Char('f'), _) if no_ctrl_alt => {
+                if self.guard_virtual_subagent_mutation() {
+                    return None;
+                }
                 let (source_thread_id, _) = self.selected_tree_thread_info();
                 self.interaction.status_notice = None;
                 if self.is_group_thread(&source_thread_id) {
@@ -197,6 +223,9 @@ impl App {
                 None
             }
             (KeyCode::Char('a'), false) if no_ctrl_alt => {
+                if self.guard_virtual_subagent_mutation() {
+                    return None;
+                }
                 let (sel_id, _) = self.selected_tree_thread_info();
                 self.interaction.status_notice = None;
                 let (parent_thread_id, cwd) = self.sibling_or_group_child_target(&sel_id);
@@ -217,16 +246,25 @@ impl App {
                 None
             }
             (KeyCode::Char('s'), _) if no_ctrl_alt => {
+                if self.guard_virtual_subagent_mutation() {
+                    return None;
+                }
                 let (sel_id, _) = self.selected_tree_thread_info();
                 let (parent_thread_id, cwd) = self.sibling_or_group_child_target(&sel_id);
                 self.dispatch_create_terminal(parent_thread_id, cwd);
                 None
             }
             (KeyCode::Char('r'), _) if no_ctrl_alt => {
+                if self.guard_virtual_subagent_mutation() {
+                    return None;
+                }
                 self.begin_inline_rename();
                 None
             }
             (KeyCode::Char('d'), _) if no_ctrl_alt => {
+                if self.guard_virtual_subagent_mutation() {
+                    return None;
+                }
                 let (thread_id, _) = self.selected_tree_thread_info();
                 self.confirm_delete_thread(thread_id);
                 None
@@ -240,8 +278,24 @@ impl App {
                 None
             }
             (KeyCode::Char(' '), _) if no_ctrl_alt => {
-                let (sel_id, _) = self.selected_tree_thread_info();
-                self.toggle_tree_fold(&sel_id);
+                match self
+                    .thread_store
+                    .tree
+                    .selected_index()
+                    .and_then(|idx| self.thread_store.tree.nodes.get(idx))
+                {
+                    Some(crate::ui::tree::TreeNode::SubagentGroup {
+                        parent_thread_id, ..
+                    }) => {
+                        let pid = parent_thread_id.clone();
+                        self.toggle_subagent_group_expand(&pid);
+                    }
+                    Some(crate::ui::tree::TreeNode::Subagent { .. }) => {}
+                    _ => {
+                        let (sel_id, _) = self.selected_tree_thread_info();
+                        self.toggle_tree_fold(&sel_id);
+                    }
+                }
                 None
             }
             (KeyCode::Left, false) | (KeyCode::Char('h'), _) if no_ctrl_alt => {

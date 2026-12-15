@@ -1,8 +1,9 @@
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use ratatui::text::Line;
 
-use crate::engine_port::PtyScreenSnapshot;
+use crate::engine_port::{PtyScreenSnapshot, SubagentTranscriptSnapshot};
 use crate::markdown::LineMeta;
 use crate::render::SettingsModalHitMap;
 use crate::selection::{PaneRects, PaneSelection};
@@ -92,7 +93,7 @@ pub struct RenamePromptState {
     pub cursor: usize,
 }
 
-use std::collections::VecDeque;
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteModalTag {
@@ -116,6 +117,23 @@ pub struct PasteTarget {
     pub target_pane: FocusedPane,
     pub modal_tag: PasteModalTag,
     pub generation: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubagentInspectorScroll {
+    pub scroll_y: usize,
+    pub max_scroll: usize,
+    pub auto_follow: bool,
+}
+
+impl Default for SubagentInspectorScroll {
+    fn default() -> Self {
+        Self {
+            scroll_y: 0,
+            max_scroll: 0,
+            auto_follow: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,6 +161,11 @@ pub struct InteractionState {
     pub paste_context_generation: u64,
     pub last_observed_paste_context: Option<(String, FocusedPane, PasteModalTag)>,
     pub pending_paste_targets: VecDeque<PasteTarget>,
+    pub expanded_subagent_groups: BTreeSet<String>,
+    pub inspected_subagent: Option<(String, String)>,
+    pub inspected_subagent_snapshot: Option<SubagentTranscriptSnapshot>,
+    pub subagent_inspector_scroll: SubagentInspectorScroll,
+    pub subagent_fetch_in_flight: Option<(String, String)>,
 }
 
 impl Default for InteractionState {
@@ -171,6 +194,11 @@ impl Default for InteractionState {
             paste_context_generation: 0,
             last_observed_paste_context: None,
             pending_paste_targets: VecDeque::new(),
+            expanded_subagent_groups: BTreeSet::new(),
+            inspected_subagent: None,
+            inspected_subagent_snapshot: None,
+            subagent_inspector_scroll: SubagentInspectorScroll::default(),
+            subagent_fetch_in_flight: None,
         }
     }
 }

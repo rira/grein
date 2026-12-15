@@ -190,6 +190,9 @@ impl App {
     }
 
     pub(super) fn execute_clear_command(&mut self, from_palette: bool) {
+        if from_palette && self.guard_virtual_subagent_mutation() {
+            return;
+        }
         let target_id = if from_palette {
             self.selected_or_active_thread_id()
         } else {
@@ -261,6 +264,7 @@ impl App {
         self.thread_store.thread_active_tools.remove(&target_id);
         self.thread_store.streaming_assistant_threads.remove(&target_id);
         self.thread_store.thread_turn_started_ms.remove(&target_id);
+        self.clear_thread_subagents_state(&target_id);
         self.render_cache.remove_thread(&target_id);
         self.clear_unread_badge(&target_id);
         self.dopamine.turn_metrics.clear_thread(&target_id);

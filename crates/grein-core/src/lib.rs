@@ -18,7 +18,10 @@ pub use blackboard::{
 };
 pub use error::{CoreError, Result};
 pub use model::ThreadKind;
-pub use port::dto::{ContextUsage, ImageAttachment};
+pub use port::dto::{
+    ContextUsage, ImageAttachment, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
+    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot,
+};
 pub use port::outbound::{
     AnchorRepository, BlackboardRepository, KvPreferenceStore, LegacyMigrationPort, NodeRepository,
     PreferenceRepository, ProfileRepository, SessionRepository, SettingsCodec, SettingsTransferPort,

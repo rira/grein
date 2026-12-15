@@ -25,6 +25,17 @@ impl App {
                     .iter()
                     .find(|t| t.id == a.thread_id)
                     .map(|t| t.id.as_str()),
+                crate::ui::tree::TreeNode::Subagent {
+                    parent_thread_id, ..
+                }
+                | crate::ui::tree::TreeNode::SubagentGroup {
+                    parent_thread_id, ..
+                } => self
+                    .thread_store
+                    .threads
+                    .iter()
+                    .find(|t| t.id == *parent_thread_id)
+                    .map(|t| t.id.as_str()),
             }
         } else {
             let ordered = crate::ui::compute_ordered_thread_indices(
@@ -58,7 +69,7 @@ impl App {
     }
 
     pub(crate) fn is_stage_preview_active(&self) -> bool {
-        if self.is_worktree_diff_preview() {
+        if self.is_worktree_diff_preview() || self.interaction.inspected_subagent.is_some() {
             return true;
         }
         if self.interaction.focused_pane != FocusedPane::Tree
@@ -108,6 +119,9 @@ impl App {
     }
 
     pub(super) fn handle_manage_pin_key(&mut self) {
+        if self.guard_virtual_subagent_mutation() {
+            return;
+        }
         let (target_id, title) = self.selected_tree_thread_info();
         self.toggle_pin_or_open_picker(&target_id, &title);
     }
@@ -202,6 +216,7 @@ impl App {
             Ok(()) => {
                 self.split.rendered_panes.clear();
                 self.sync_focus_from_split_focused_pane();
+                crate::runner::rebuild_tree_nodes(self);
                 self.maybe_request_pty_snapshot(target_id);
                 self.maybe_queue_terminal_resize();
                 self.set_positive_toast(format!("✓ Pinned {display_title} ({})", option.title));
@@ -224,6 +239,7 @@ impl App {
         if self.split.unpin(target_id) {
             self.split.rendered_panes.clear();
             self.sync_focus_from_split_focused_pane();
+            crate::runner::rebuild_tree_nodes(self);
             self.maybe_queue_terminal_resize();
             self.set_positive_toast(format!("✓ Unpinned {display_title}"));
             true
@@ -326,6 +342,7 @@ impl App {
         if slot.index() >= self.split.pane_count() {
             return false;
         }
+        self.clear_inspected_subagent();
         if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
             if !self.thread_store.threads.iter().any(|t| t.id == tid) {
                 return false;
@@ -416,10 +433,18 @@ impl App {
         };
 
         let (target_id, slot_digit): (String, Option<u8>) = match tokens.as_slice() {
-            [] => (default_target, None),
+            [] => {
+                if from_palette && self.guard_virtual_subagent_mutation() {
+                    return;
+                }
+                (default_target, None)
+            }
             [single] => {
                 if let Ok(digit) = single.parse::<u8>() {
                     if (1..=4).contains(&digit) {
+                        if from_palette && self.guard_virtual_subagent_mutation() {
+                            return;
+                        }
                         (default_target, Some(digit))
                     } else {
                         self.set_persistent_notice("Slot must be 1..4");
@@ -497,6 +522,9 @@ impl App {
         let trimmed = rest.trim();
         let target_id = if trimmed.is_empty() {
             if from_palette {
+                if self.guard_virtual_subagent_mutation() {
+                    return;
+                }
                 self.selected_or_active_thread_id()
             } else {
                 self.thread_store.active_thread_id.clone()
@@ -529,6 +557,7 @@ impl App {
         } else {
             self.split.rendered_panes.clear();
             self.sync_focus_from_split_focused_pane();
+            crate::runner::rebuild_tree_nodes(self);
             self.maybe_queue_terminal_resize();
             self.set_positive_toast(format!("✓ Unpinned all ({removed}) pane(s)"));
         }

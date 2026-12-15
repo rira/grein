@@ -1319,3 +1319,77 @@ fn provider_quota_dtos_roundtrip_and_default_optional_fields() {
     assert_eq!(minimal.groups[0].buckets[0].reset_time, None);
     assert_eq!(minimal.groups[0].buckets[0].description, None);
 }
+
+#[test]
+fn subagent_transcript_dtos_roundtrip_and_default_optional_fields() {
+    use grein_core::{
+        SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
+        SubagentTranscriptSnapshot,
+    };
+
+    let snapshot = SubagentTranscriptSnapshot {
+        thread_id: "t-1".into(),
+        subagent_id: "sa-1".into(),
+        role: "Researcher".into(),
+        agent_type: "research".into(),
+        model: Some("gemini-2.5-pro".into()),
+        status: SubagentStatus::Completed,
+        started_at_ms: 1_700_000_000_000,
+        activity: Some("done".into()),
+        has_rich_log: true,
+        entries: vec![
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::Thought,
+                title: "Thinking".into(),
+                detail: Some("Inspecting files".into()),
+                timestamp_ms: Some(1_700_000_000_100),
+            },
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::ToolCall,
+                title: "read_file".into(),
+                detail: None,
+                timestamp_ms: None,
+            },
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::Message,
+                title: "Response".into(),
+                detail: Some("Done".into()),
+                timestamp_ms: None,
+            },
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::Error,
+                title: "Error".into(),
+                detail: Some("warn".into()),
+                timestamp_ms: None,
+            },
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::Status,
+                title: "Status".into(),
+                detail: Some("completed".into()),
+                timestamp_ms: None,
+            },
+        ],
+        truncated: false,
+    };
+    let encoded = serde_json::to_string(&snapshot).expect("serialize transcript snapshot");
+    let decoded: SubagentTranscriptSnapshot =
+        serde_json::from_str(&encoded).expect("deserialize transcript snapshot");
+    assert_eq!(decoded, snapshot);
+
+    let minimal: SubagentTranscriptSnapshot = serde_json::from_str(
+        r#"{
+            "thread_id": "t-1",
+            "subagent_id": "sa-2",
+            "role": "Worker",
+            "agent_type": "research",
+            "status": "Running",
+            "started_at_ms": 42,
+            "has_rich_log": false
+        }"#,
+    )
+    .expect("deserialize minimal transcript snapshot");
+    assert_eq!(minimal.model, None);
+    assert_eq!(minimal.activity, None);
+    assert!(minimal.entries.is_empty());
+    assert!(!minimal.truncated);
+}

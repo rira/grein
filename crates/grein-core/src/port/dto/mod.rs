@@ -15,6 +15,7 @@ pub use agent::{
     PermissionDecisionPayload, PermissionDecisionScope, PermissionOption, PlanEntry,
     PlanEntryStatus, ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot,
     SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot, SubagentStatus,
+    SubagentTranscriptEntry, SubagentTranscriptEntryKind, SubagentTranscriptSnapshot,
 };
 pub use events::{EngineControlEvent, EngineStreamEvent, TuiEngineEvent};
 pub use pty::{PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot};

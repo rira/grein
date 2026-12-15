@@ -256,6 +256,7 @@ impl App {
         if target_id.is_empty() || !self.thread_store.threads.iter().any(|t| t.id == target_id) {
             return false;
         }
+        self.clear_inspected_subagent();
         if target_id != self.thread_store.active_thread_id {
             self.switch_thread(target_id);
         } else {

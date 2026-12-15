@@ -30,6 +30,12 @@ impl App {
                     && self.interaction.focused_pane == FocusedPane::Tree
                 {
                     self.worktree_panel.worktree_diff_scroll = self.worktree_panel.worktree_diff_scroll.saturating_sub(10);
+                } else if self.is_subagent_inspector_visible()
+                    && (!self.split.is_split()
+                        || self.interaction.focused_pane == FocusedPane::Tree
+                        || self.split.is_stage_focused())
+                {
+                    self.scroll_subagent_inspector_up(10);
                 } else {
                     let target_id = self.transcript_scroll_target_id();
                     if self.is_terminal_thread(&target_id) {
@@ -50,6 +56,12 @@ impl App {
                         .worktree_panel.worktree_diff_scroll
                         .saturating_add(10)
                         .min(self.worktree_panel.worktree_diff_max_scroll);
+                } else if self.is_subagent_inspector_visible()
+                    && (!self.split.is_split()
+                        || self.interaction.focused_pane == FocusedPane::Tree
+                        || self.split.is_stage_focused())
+                {
+                    self.scroll_subagent_inspector_down(10);
                 } else {
                     let target_id = self.transcript_scroll_target_id();
                     if self.is_terminal_thread(&target_id) {
@@ -103,6 +115,9 @@ impl App {
                         return;
                     }
                 }
+                if self.guard_virtual_subagent_mutation() {
+                    return;
+                }
                 let parent_id = self.selected_or_active_thread_id();
                 let parent = (!parent_id.is_empty()).then_some(parent_id);
                 self.dispatch_create_terminal(parent, None);
@@ -121,6 +136,9 @@ impl App {
                 self.dispatch_create_terminal(None, cwd);
             }
             BindableAction::ForkThread => {
+                if self.guard_virtual_subagent_mutation() {
+                    return;
+                }
                 let source_thread_id = self.selected_or_active_thread_id();
                 self.interaction.status_notice = None;
                 if self.is_group_thread(&source_thread_id) {
@@ -138,6 +156,9 @@ impl App {
                 }
             }
             BindableAction::Worktree => {
+                if self.guard_virtual_subagent_mutation() {
+                    return;
+                }
                 let thread_id = self.selected_or_active_thread_id();
                 if self.is_group_thread(&thread_id) {
                     self.interaction.status_notice = Some("Group folders do not use worktrees".to_string());

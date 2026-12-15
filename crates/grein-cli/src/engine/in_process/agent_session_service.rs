@@ -369,6 +369,8 @@ impl AgentSessionService {
 
         let mut replayed_title = None;
         if !already_attached {
+            self.runtime
+                .clear_thread_subagents_from_all_observers(&target_id_str);
             let attach_res = self
                 .attach_resumed_acp_session(&target_thread, trimmed_sid)
                 .await;

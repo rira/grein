@@ -400,4 +400,8 @@ pub enum AppAction {
         thread_id: Option<String>,
         acp_session_id: String,
     },
+    FetchSubagentTranscript {
+        thread_id: String,
+        subagent_id: String,
+    },
 }

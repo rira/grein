@@ -114,6 +114,14 @@ impl App {
             }
             return;
         }
+        if self.interaction.inspected_subagent.is_some() {
+            if forward {
+                self.scroll_subagent_inspector_down(lines);
+            } else {
+                self.scroll_subagent_inspector_up(lines);
+            }
+            return;
+        }
         let target_id = self.transcript_scroll_target_id();
         if self.is_group_thread(&target_id) {
             let action = if forward {
@@ -384,7 +392,8 @@ impl App {
         let flash_pane = match sel.pane {
             crate::selection::SelectionPane::Terminal => FocusedPane::Terminal,
             crate::selection::SelectionPane::Transcript
-            | crate::selection::SelectionPane::WorktreeDiff => FocusedPane::Transcript,
+            | crate::selection::SelectionPane::WorktreeDiff
+            | crate::selection::SelectionPane::SubagentInspector => FocusedPane::Transcript,
         };
         let text = match sel.selected_text.clone() {
             Some(t) => t,
@@ -406,7 +415,8 @@ impl App {
             Some(crate::selection::SelectionPane::Terminal) => FocusedPane::Terminal,
             Some(
                 crate::selection::SelectionPane::Transcript
-                | crate::selection::SelectionPane::WorktreeDiff,
+                | crate::selection::SelectionPane::WorktreeDiff
+                | crate::selection::SelectionPane::SubagentInspector,
             ) => FocusedPane::Transcript,
             None => {
                 let target_id = self.transcript_scroll_target_id();
@@ -503,12 +513,16 @@ impl App {
                     }
                 }
             }
-            let sub_count = self
-                .thread_store
-                .thread_subagents
-                .get(&target_id)
-                .map_or(0, Vec::len);
-            let strip_h = crate::layout::subagent_strip_height(sub_count);
+            let strip_h = if self.ui_prefs.chrome_visibility.show_subagents {
+                let sub_count = self
+                    .thread_store
+                    .thread_subagents
+                    .get(&target_id)
+                    .map_or(0, Vec::len);
+                crate::layout::subagent_strip_height(sub_count)
+            } else {
+                0
+            };
             let layout = crate::render::compute_app_layout(self, area, strip_h, false);
             let w = if self.ui_prefs.sidebar_hidden {
                 layout.transcript_area.width

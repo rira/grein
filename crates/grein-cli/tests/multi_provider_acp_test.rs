@@ -338,6 +338,7 @@ struct StubObserver {
     shut_down: AtomicBool,
 }
 
+#[async_trait::async_trait]
 impl SubagentObserverPort for StubObserver {
     fn attach_emitter(&self, _emit: EventEmitter) {
         self.emitter_attached.store(true, Ordering::SeqCst);

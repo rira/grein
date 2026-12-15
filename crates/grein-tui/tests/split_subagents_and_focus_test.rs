@@ -165,6 +165,7 @@ fn push_subagent(app: &mut App, thread_id: &str, id: &str, role: &str, activity:
 #[test]
 fn split_renders_per_pane_subagents_even_when_focus_is_on_manage_group_shell_or_other_agent() {
     let mut app = build_split_app();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     app.execute_sidebar_command(":pin a1 1");
     app.execute_sidebar_command(":pin s1 2");
     app.request_activate_thread("a2", true);
@@ -211,6 +212,7 @@ fn split_renders_per_pane_subagents_even_when_focus_is_on_manage_group_shell_or_
 #[test]
 fn split_tight_height_renders_compact_subagent_badge_and_guards_composer_under_6_rows() {
     let mut app = build_split_app();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     app.execute_sidebar_command(":pin a1 1");
     app.execute_sidebar_command(":pin a2 2");
     app.request_activate_thread("a3", true);
@@ -247,6 +249,7 @@ fn split_tight_height_renders_compact_subagent_badge_and_guards_composer_under_6
 #[test]
 fn split_pty_resize_and_transcript_inner_width_stay_synced_with_per_pane_subagents() {
     let mut app = build_split_app();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     app.execute_sidebar_command(":pin a1 1");
     app.request_activate_thread("s1", true);
     app.thread_store
@@ -262,7 +265,8 @@ fn split_pty_resize_and_transcript_inner_width_stay_synced_with_per_pane_subagen
         .content_inner
         .unwrap();
 
-    // Add subagents to pinned a1, then trigger Resize -> PTY resize for s1 must match s1_inner_before (no outer strip theft)
+    // Add subagents to pinned a1, then trigger Resize -> height must match s1_inner_before (no outer strip theft)
+    // and PTY cols must stay synced with the rendered split pane after dynamic sidebar adjustment.
     push_subagent(&mut app, "a1", "sa-1", "Worker", "busy");
     app.pending_actions.clear();
     handle_event(&mut app, Event::Resize(120, 30)).unwrap();
@@ -274,13 +278,20 @@ fn split_pty_resize_and_transcript_inner_width_stay_synced_with_per_pane_subagen
         } if thread_id == "s1" => Some((*rows, *cols)),
         _ => None,
     });
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    let s1_inner_after = app
+        .split
+        .hit_for_slot(app.split.slot_for_thread("s1").unwrap())
+        .unwrap()
+        .content_inner
+        .unwrap();
+    assert_eq!(s1_inner_after.height, s1_inner_before.height);
     if let Some((rows, cols)) = resized_s1 {
-        assert_eq!((rows, cols), (s1_inner_before.height, s1_inner_before.width));
+        assert_eq!((rows, cols), (s1_inner_after.height, s1_inner_after.width));
     } else {
-        // last_pty_sizes unchanged because computed size still equals s1_inner_before!
         assert_eq!(
             app.thread_store.last_pty_sizes.get("s1").copied(),
-            Some((s1_inner_before.height, s1_inner_before.width))
+            Some((s1_inner_after.height, s1_inner_after.width))
         );
     }
 

@@ -395,3 +395,253 @@ fn execute_clear_command_removes_render_cache_and_unread_badge() {
         })
     );
 }
+
+#[test]
+fn guard3_resume_and_provider_switch_clear_thread_subagents_and_inspection() {
+    use crate::app::{ThreadItem, ThreadStore};
+    use crate::engine_port::{HydratedThread, SubagentSnapshot, SubagentStatus};
+    use crate::runner::dispatch::RunnerLocalEvent;
+    use crate::runner::dispatch_loop::RunnerDispatchState;
+    use crate::runner::local_events::process_runner_local_event;
+    use crate::ui::tree::TreeNode;
+    use tokio::sync::mpsc;
+
+    let mut app = App {
+        thread_store: ThreadStore {
+            active_thread_id: "a1".to_string(),
+            threads: vec![
+                ThreadItem {
+                    id: "a1".to_string(),
+                    title: "Agent 1".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+                ThreadItem {
+                    id: "a2".to_string(),
+                    title: "Agent 2".to_string(),
+                    custom_name: None,
+                    anchors: Vec::new(),
+                },
+            ],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let make_sa = |id: &str| SubagentSnapshot {
+        id: id.to_string(),
+        role: format!("Role {id}"),
+        agent_type: "research".to_string(),
+        model: Some("sonnet".to_string()),
+        activity: Some("working".to_string()),
+        status: SubagentStatus::Running,
+        started_at_ms: 100,
+    };
+    app.thread_store
+        .thread_subagents
+        .insert("a1".to_string(), vec![make_sa("sa-1")]);
+    app.thread_store
+        .thread_subagents
+        .insert("a2".to_string(), vec![make_sa("sa-2")]);
+    app.interaction.expanded_subagent_groups.insert("a1".to_string());
+    app.interaction.expanded_subagent_groups.insert("a2".to_string());
+    app.inspect_subagent("a1", "sa-1");
+    assert!(app.thread_store.tree.nodes.iter().any(|n| matches!(
+        n,
+        TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-1"
+    )));
+
+    // Resume on a1 wipes a1's subagents, expansion, and inspection, leaving a2 untouched.
+    let (_tx, mut rx) = mpsc::unbounded_channel();
+    let mut dispatch_state = RunnerDispatchState::default();
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::AgentSessionResumed {
+            thread: HydratedThread {
+                id: "a1".to_string(),
+                title: "Agent 1".to_string(),
+                turns: Vec::new(),
+                custom_name: None,
+                agent_provider: Some("claude".to_string()),
+            },
+            cwd: None,
+        },
+        &mut rx,
+        &mut dispatch_state,
+    );
+    assert!(!app.thread_store.thread_subagents.contains_key("a1"));
+    assert!(!app.interaction.expanded_subagent_groups.contains("a1"));
+    assert_eq!(app.interaction.inspected_subagent, None);
+    assert!(app.thread_store.thread_subagents.contains_key("a2"));
+    assert!(app.interaction.expanded_subagent_groups.contains("a2"));
+    assert!(!app.thread_store.tree.nodes.iter().any(|n| matches!(
+        n,
+        TreeNode::Subagent { parent_thread_id, .. } if parent_thread_id == "a1"
+    )));
+
+    // Provider switch on a2 wipes a2's subagents, expansion, and inspection.
+    app.inspect_subagent("a2", "sa-2");
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::ProviderSwitched {
+            thread_id: "a2".to_string(),
+            provider: "codex".to_string(),
+        },
+        &mut rx,
+        &mut dispatch_state,
+    );
+    assert!(!app.thread_store.thread_subagents.contains_key("a2"));
+    assert!(!app.interaction.expanded_subagent_groups.contains("a2"));
+    assert_eq!(app.interaction.inspected_subagent, None);
+    assert!(!app.thread_store.tree.nodes.iter().any(|n| matches!(
+        n,
+        TreeNode::Subagent { parent_thread_id, .. } if parent_thread_id == "a2"
+    )));
+}
+
+#[tokio::test]
+async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspected() {
+    use crate::app::{AppAction, ThreadItem, ThreadStore};
+    use crate::engine_port::{
+        HydratedSession, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
+        SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, TuiEnginePort,
+    };
+    use crate::runner::dispatch::{dispatch_action, RunnerLocalEvent};
+    use crate::runner::dispatch_loop::RunnerDispatchState;
+    use crate::runner::local_events::process_runner_local_event;
+    use crate::ui::tree::TreeNode;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+
+    struct StubSubagentEngine;
+    #[async_trait::async_trait]
+    impl TuiEnginePort for StubSubagentEngine {
+        async fn hydrate_session(&self) -> std::io::Result<HydratedSession> {
+            Ok(HydratedSession {
+                active_thread_id: "a1".to_string(),
+                threads: Vec::new(),
+            })
+        }
+        async fn send_turn(&self, _tid: &str, _p: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn fork_thread(&self, _tid: &str, _a: &str) -> std::io::Result<String> {
+            Ok(String::new())
+        }
+        async fn merge_thread(&self, _s: &str, _t: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn resolve_permission(&self, _r: &str, _a: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn subscribe_events(
+            &self,
+        ) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            Ok(rx)
+        }
+        async fn subagent_transcript(
+            &self,
+            thread_id: &str,
+            subagent_id: &str,
+        ) -> std::io::Result<Option<SubagentTranscriptSnapshot>> {
+            Ok(Some(SubagentTranscriptSnapshot {
+                thread_id: thread_id.to_string(),
+                subagent_id: subagent_id.to_string(),
+                role: "Explorer".to_string(),
+                agent_type: "research".to_string(),
+                model: Some("sonnet".to_string()),
+                status: SubagentStatus::Running,
+                started_at_ms: 100,
+                activity: Some("reading".to_string()),
+                has_rich_log: true,
+                entries: vec![SubagentTranscriptEntry {
+                    kind: SubagentTranscriptEntryKind::Message,
+                    title: "Loaded from RPC".to_string(),
+                    detail: None,
+                    timestamp_ms: Some(150),
+                }],
+                truncated: false,
+            }))
+        }
+    }
+
+    let mut app = App {
+        thread_store: ThreadStore {
+            active_thread_id: "a1".to_string(),
+            threads: vec![ThreadItem {
+                id: "a1".to_string(),
+                title: "Agent 1".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut subagents = HashMap::new();
+    subagents.insert(
+        "a1".to_string(),
+        vec![SubagentSnapshot {
+            id: "sa-1".to_string(),
+            role: "Explorer".to_string(),
+            agent_type: "research".to_string(),
+            model: Some("sonnet".to_string()),
+            activity: Some("reading".to_string()),
+            status: SubagentStatus::Running,
+            started_at_ms: 100,
+        }],
+    );
+
+    let (_ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+    let mut state = RunnerDispatchState::default();
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::SubagentsListed { subagents },
+        &mut ev_rx,
+        &mut state,
+    );
+    assert!(app.thread_store.tree.nodes.iter().any(|n| matches!(
+        n,
+        TreeNode::Subagent { subagent_id, .. } if subagent_id == "sa-1"
+    )));
+
+    app.inspect_subagent("a1", "sa-1");
+    let action = app.pending_actions.pop_front().expect("FetchSubagentTranscript queued");
+    assert!(matches!(
+        action,
+        AppAction::FetchSubagentTranscript {
+            ref thread_id,
+            ref subagent_id,
+        } if thread_id == "a1" && subagent_id == "sa-1"
+    ));
+
+    let engine: Arc<dyn TuiEnginePort> = Arc::new(StubSubagentEngine);
+    let prefs = Arc::clone(&app.services.preferences);
+    let (local_tx, mut local_rx) = mpsc::unbounded_channel();
+    let (err_tx, _err_rx) = mpsc::unbounded_channel();
+    let (pty_tx, _pty_rx) = mpsc::unbounded_channel();
+    dispatch_action(
+        engine,
+        prefs,
+        None,
+        action,
+        local_tx,
+        err_tx,
+        &pty_tx,
+    );
+
+    let local_ev = tokio::time::timeout(std::time::Duration::from_secs(1), local_rx.recv())
+        .await
+        .expect("transcript loaded event")
+        .expect("channel open");
+    process_runner_local_event(&mut app, local_ev, &mut ev_rx, &mut state);
+
+    let loaded = app
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .expect("inspected_subagent_snapshot populated");
+    assert_eq!(loaded.subagent_id, "sa-1");
+    assert_eq!(loaded.entries[0].title, "Loaded from RPC");
+}

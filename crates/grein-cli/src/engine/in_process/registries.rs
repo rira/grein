@@ -127,7 +127,6 @@ pub(super) struct TrackedLayer1Subagent {
     pub(super) snapshot: SubagentSnapshot,
     pub(super) origin: SubagentOrigin,
     pub(super) run_in_background: bool,
-    pub(super) generation: u64,
     pub(super) launched_turn_seq: u64,
     pub(super) launched_unsolicited: bool,
     pub(super) launched_wakeup_seq: u64,

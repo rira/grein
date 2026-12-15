@@ -80,15 +80,19 @@ done
         .await
         .expect("turn 1");
 
-    // Wait until unsolicited wakeup completes & subagent auto-removes (50ms test removal delay).
+    // Wait until unsolicited wakeup completes & subagent is marked Completed (retained, not auto-removed).
     let mut evs = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while tokio::time::Instant::now() < deadline {
         match timeout(Duration::from_millis(200), rx.recv()).await {
             Ok(Some(ev)) => {
-                let removed = matches!(ev, TuiEngineEvent::SubagentRemoved { .. });
+                let completed = matches!(
+                    ev,
+                    TuiEngineEvent::SubagentUpdated { ref subagent, .. }
+                        if subagent.id == "sa-1" && subagent.status == SubagentStatus::Completed
+                );
                 evs.push(ev);
-                if removed {
+                if completed {
                     break;
                 }
             }
@@ -125,10 +129,14 @@ done
         TuiEngineEvent::SubagentUpdated { subagent, .. }
             if subagent.id == "sa-1" && subagent.status == SubagentStatus::Completed
     )));
-    assert!(evs.iter().any(|e| matches!(
+    assert!(!evs.iter().any(|e| matches!(
         e,
         TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "sa-1"
     )));
+    let retained = engine.list_subagents().await.expect("list_subagents");
+    assert!(retained
+        .get(&main.thread_id)
+        .is_some_and(|list| list.iter().any(|s| s.id == "sa-1" && s.status == SubagentStatus::Completed)));
 
     let transcript1 = engine
         .get_thread_transcript(&main.thread_id)
@@ -165,19 +173,20 @@ done
     }
     assert!(saw_quiet_completed, "quiet timer must finalize unsolicited wakeup");
 
-    // Turn 3: failed invoke_subagent tool_call_update -> Failed & removed.
+    // Turn 3: failed invoke_subagent tool_call_update -> Failed & retained.
     engine
         .send_turn_for_thread(&main.thread_id, "fail-sub")
         .await
         .expect("turn 3");
     let mut fail_evs = Vec::new();
     while let Ok(Some(ev)) = timeout(Duration::from_millis(200), rx.recv()).await {
-        let removed = matches!(
+        let failed = matches!(
             ev,
-            TuiEngineEvent::SubagentRemoved { ref subagent_id, .. } if subagent_id == "sa-fail"
+            TuiEngineEvent::SubagentUpdated { ref subagent, .. }
+                if subagent.id == "sa-fail" && subagent.status == SubagentStatus::Failed
         );
         fail_evs.push(ev);
-        if removed {
+        if failed {
             break;
         }
     }
@@ -186,6 +195,10 @@ done
         TuiEngineEvent::SubagentUpdated { subagent, .. }
             if subagent.id == "sa-fail" && subagent.status == SubagentStatus::Failed
     )));
+    let retained_after_fail = engine.list_subagents().await.expect("list_subagents after fail");
+    assert!(retained_after_fail
+        .get(&main.thread_id)
+        .is_some_and(|list| list.iter().any(|s| s.id == "sa-fail" && s.status == SubagentStatus::Failed)));
 }
 
 #[test]

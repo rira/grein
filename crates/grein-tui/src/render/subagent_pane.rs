@@ -1,0 +1,589 @@
+use std::sync::Arc;
+
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Borders, Paragraph};
+use ratatui::Frame;
+
+use crate::app::{AppState, FocusedPane};
+use crate::engine_port::{
+    SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
+    SubagentTranscriptSnapshot,
+};
+use crate::markdown::LineMeta;
+use crate::selection::{apply_selection_highlight, SelectionPane};
+use crate::split::SlotId;
+use crate::status::now_epoch_ms;
+use crate::theme::ThemePalette;
+
+use super::chrome::format_elapsed_ms;
+use super::layout::{
+    right_pane_border_style_for_slot, right_pane_selection_colors, rounded_block_styled,
+    theme_text_style,
+};
+
+pub(super) struct SubagentPaneRenderResult {
+    pub(super) scroll_y: usize,
+    pub(super) max_scroll: usize,
+    pub(super) inner_rect: Option<Rect>,
+    pub(super) lines: Arc<Vec<Line<'static>>>,
+    pub(super) meta: Arc<Vec<LineMeta>>,
+}
+
+pub(super) struct SubagentPaneOptions<'a> {
+    pub(super) parent_thread_id: &'a str,
+    pub(super) subagent_id: &'a str,
+    pub(super) borders: Borders,
+    pub(super) pane_focused: bool,
+    pub(super) selection_active: bool,
+    pub(super) slot_id: Option<SlotId>,
+    pub(super) slot_badge: Option<&'a str>,
+    pub(super) capture_lines: bool,
+}
+
+struct ResolvedSubagentView<'a> {
+    role: &'a str,
+    agent_type: &'a str,
+    model: &'a str,
+    status: SubagentStatus,
+    started_at_ms: u64,
+    activity: Option<&'a str>,
+    snapshot: Option<&'a SubagentTranscriptSnapshot>,
+}
+
+fn non_empty_trimmed(opt: Option<&str>) -> Option<&str> {
+    opt.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn resolve_display_role<'a>(role: Option<&'a str>, agent_type: Option<&'a str>) -> &'a str {
+    non_empty_trimmed(role)
+        .or_else(|| non_empty_trimmed(agent_type))
+        .unwrap_or("subagent")
+}
+
+fn resolve_subagent_view<'a>(
+    state: &'a AppState,
+    parent_thread_id: &str,
+    subagent_id: &str,
+) -> ResolvedSubagentView<'a> {
+    let live: Option<&SubagentSnapshot> = state
+        .thread_store
+        .thread_subagents
+        .get(parent_thread_id)
+        .and_then(|list| list.iter().find(|s| s.id == subagent_id));
+    let snapshot = state
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .filter(|s| s.thread_id == parent_thread_id && s.subagent_id == subagent_id);
+
+    let role = resolve_display_role(
+        live.map(|s| s.role.as_str())
+            .or_else(|| snapshot.map(|s| s.role.as_str())),
+        live.map(|s| s.agent_type.as_str())
+            .or_else(|| snapshot.map(|s| s.agent_type.as_str())),
+    );
+    let agent_type = non_empty_trimmed(
+        live.map(|s| s.agent_type.as_str())
+            .or_else(|| snapshot.map(|s| s.agent_type.as_str())),
+    )
+    .unwrap_or("subagent");
+    let model = non_empty_trimmed(
+        live.and_then(|s| s.model.as_deref())
+            .or_else(|| snapshot.and_then(|s| s.model.as_deref())),
+    )
+    .unwrap_or("default");
+    let status = live
+        .map(|s| s.status)
+        .or_else(|| snapshot.map(|s| s.status))
+        .unwrap_or(SubagentStatus::Running);
+    let started_at_ms = live
+        .map(|s| s.started_at_ms)
+        .filter(|&ts| ts > 0)
+        .or_else(|| snapshot.map(|s| s.started_at_ms))
+        .unwrap_or(0);
+    let activity = non_empty_trimmed(
+        live.and_then(|s| s.activity.as_deref())
+            .or_else(|| snapshot.and_then(|s| s.activity.as_deref())),
+    );
+
+    ResolvedSubagentView {
+        role,
+        agent_type,
+        model,
+        status,
+        started_at_ms,
+        activity,
+        snapshot,
+    }
+}
+
+fn status_badge(status: SubagentStatus, theme: &ThemePalette) -> (&'static str, Color) {
+    match status {
+        SubagentStatus::Running => ("● running", theme.accent),
+        SubagentStatus::Completed => ("✓ done", theme.success),
+        SubagentStatus::Failed => ("✗ failed", theme.error),
+    }
+}
+
+fn push_title_prefix(
+    spans: &mut Vec<Span<'static>>,
+    slot_prefix: Option<&str>,
+    role: &str,
+    theme: &ThemePalette,
+) {
+    let accent_bold = Style::default()
+        .fg(theme.accent)
+        .add_modifier(Modifier::BOLD);
+    let bold_text = theme_text_style(theme).add_modifier(Modifier::BOLD);
+    spans.push(Span::raw(" "));
+    if let Some(prefix) = slot_prefix {
+        spans.push(Span::styled(prefix.to_string(), accent_bold));
+    }
+    spans.push(Span::styled("◈ ", accent_bold));
+    spans.push(Span::styled(role.to_string(), bold_text));
+}
+
+fn format_header_title(
+    view: &ResolvedSubagentView<'_>,
+    elapsed: &str,
+    slot_badge: Option<&str>,
+    max_width: usize,
+    theme: &ThemePalette,
+) -> (Line<'static>, Option<Line<'static>>) {
+    let (badge, badge_color) = status_badge(view.status, theme);
+    let muted = Style::default().fg(theme.muted);
+    let slot_prefix = slot_badge
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("{s} · "));
+    let badge_style = Style::default()
+        .fg(badge_color)
+        .add_modifier(Modifier::BOLD);
+
+    let mut full_spans = Vec::new();
+    push_title_prefix(&mut full_spans, slot_prefix.as_deref(), view.role, theme);
+    full_spans.push(Span::styled(
+        format!(" · {} · {elapsed} · ", view.model),
+        muted,
+    ));
+    full_spans.push(Span::styled(badge, badge_style));
+    full_spans.push(Span::styled(" · READ-ONLY ", muted));
+    let full_line = Line::from(full_spans);
+    if full_line.width() <= max_width {
+        return (full_line, None);
+    }
+
+    let mut left_spans = Vec::new();
+    push_title_prefix(&mut left_spans, slot_prefix.as_deref(), view.role, theme);
+    left_spans.push(Span::raw(" "));
+    let right_badge = Line::from(vec![
+        Span::styled(format!(" {badge}"), badge_style),
+        Span::styled(" · READ-ONLY ", muted),
+    ]);
+    (Line::from(left_spans), Some(right_badge))
+}
+
+fn push_rich_entry_lines(
+    lines: &mut Vec<Line<'static>>,
+    entry: &SubagentTranscriptEntry,
+    theme: &ThemePalette,
+) {
+    let (prefix, tag_color, title_style, detail_style) = match entry.kind {
+        SubagentTranscriptEntryKind::Thought => (
+            " thought · ",
+            theme.muted,
+            Style::default()
+                .fg(theme.muted)
+                .add_modifier(Modifier::ITALIC),
+            Style::default().fg(theme.muted),
+        ),
+        SubagentTranscriptEntryKind::ToolCall => (
+            " tool · ",
+            theme.accent,
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+            theme_text_style(theme),
+        ),
+        SubagentTranscriptEntryKind::Message => (
+            " msg · ",
+            theme.success,
+            theme_text_style(theme).add_modifier(Modifier::BOLD),
+            theme_text_style(theme),
+        ),
+        SubagentTranscriptEntryKind::Error => (
+            " ✗ error · ",
+            theme.error,
+            Style::default()
+                .fg(theme.error)
+                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.error),
+        ),
+        SubagentTranscriptEntryKind::Status => (
+            " ● status · ",
+            theme.warning,
+            Style::default()
+                .fg(theme.warning)
+                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.muted),
+        ),
+    };
+
+    let title_text = if entry.title.trim().is_empty() {
+        "..."
+    } else {
+        entry.title.trim()
+    };
+    lines.push(Line::from(vec![
+        Span::styled(
+            prefix,
+            Style::default().fg(tag_color).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(title_text.to_string(), title_style),
+    ]));
+
+    if let Some(detail) = entry.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        for detail_line in detail.lines() {
+            lines.push(Line::from(vec![
+                Span::raw("   "),
+                Span::styled(detail_line.to_string(), detail_style),
+            ]));
+        }
+    }
+    lines.push(Line::raw(""));
+}
+
+fn push_fallback_status_card(
+    lines: &mut Vec<Line<'static>>,
+    view: &ResolvedSubagentView<'_>,
+    elapsed: &str,
+    theme: &ThemePalette,
+) {
+    let muted = Style::default().fg(theme.muted);
+    let label_style = Style::default().fg(theme.muted);
+    let value_style = theme_text_style(theme);
+    let (badge, badge_color) = status_badge(view.status, theme);
+    let activity_text = view.activity.unwrap_or("idle");
+
+    lines.push(Line::raw(""));
+    for (label, value, style) in [
+        (" Role:     ", view.role, value_style.add_modifier(Modifier::BOLD)),
+        (" Type:     ", view.agent_type, value_style),
+        (" Model:    ", view.model, value_style),
+        (
+            " Status:   ",
+            badge,
+            Style::default()
+                .fg(badge_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        (" Elapsed:  ", elapsed, value_style),
+        (" Activity: ", activity_text, value_style),
+    ] {
+        lines.push(Line::from(vec![
+            Span::styled(label, label_style),
+            Span::styled(value.to_string(), style),
+        ]));
+    }
+    lines.push(Line::raw(""));
+
+    let note = if view.snapshot.is_none() {
+        " Loading subagent transcript — live status updates automatically."
+    } else {
+        " Detailed local logs aren't exposed by this provider; live status and activity are shown above."
+    };
+    lines.push(Line::from(Span::styled(note, muted)));
+}
+
+fn build_subagent_body_lines(
+    view: &ResolvedSubagentView<'_>,
+    elapsed: &str,
+    theme: &ThemePalette,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    match view.snapshot {
+        Some(snap) if snap.has_rich_log => {
+            if snap.truncated {
+                lines.push(Line::from(Span::styled(
+                    " ... showing most recent entries",
+                    Style::default()
+                        .fg(theme.muted)
+                        .add_modifier(Modifier::ITALIC),
+                )));
+                lines.push(Line::raw(""));
+            }
+            if snap.entries.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    " Waiting for subagent transcript entries...",
+                    Style::default().fg(theme.muted),
+                )));
+            } else {
+                for entry in &snap.entries {
+                    push_rich_entry_lines(&mut lines, entry, theme);
+                }
+            }
+        }
+        _ => {
+            push_fallback_status_card(&mut lines, view, elapsed, theme);
+        }
+    }
+    lines
+}
+
+pub(super) fn render_subagent_inspector_pane(
+    f: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &ThemePalette,
+    opts: SubagentPaneOptions<'_>,
+) -> SubagentPaneRenderResult {
+    if area.width == 0 || area.height == 0 {
+        return SubagentPaneRenderResult {
+            scroll_y: 0,
+            max_scroll: 0,
+            inner_rect: None,
+            lines: Arc::new(Vec::new()),
+            meta: Arc::new(Vec::new()),
+        };
+    }
+
+    let view = resolve_subagent_view(state, opts.parent_thread_id, opts.subagent_id);
+    let elapsed = format_elapsed_ms(view.started_at_ms, now_epoch_ms());
+    let (title, right_title) = format_header_title(
+        &view,
+        &elapsed,
+        opts.slot_badge,
+        area.width.saturating_sub(2) as usize,
+        theme,
+    );
+    let border_style = right_pane_border_style_for_slot(
+        state,
+        theme,
+        FocusedPane::Transcript,
+        opts.slot_id,
+        opts.pane_focused,
+    );
+
+    let follow_hint = if state.interaction.subagent_inspector_scroll.auto_follow {
+        " auto-follow · PgUp scroll · Esc back "
+    } else {
+        " paused · End follow · Esc back "
+    };
+    let footer = Line::from(Span::styled(follow_hint, Style::default().fg(theme.muted)));
+
+    let mut block = rounded_block_styled(theme, opts.borders, border_style).title(title);
+    if let Some(right_badge) = right_title {
+        block = block.title_top(right_badge.right_aligned());
+    }
+    if area.width >= 30 && area.height >= 4 {
+        block = block.title_bottom(footer.right_aligned());
+    }
+
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return SubagentPaneRenderResult {
+            scroll_y: 0,
+            max_scroll: 0,
+            inner_rect: None,
+            lines: Arc::new(Vec::new()),
+            meta: Arc::new(Vec::new()),
+        };
+    }
+
+    let raw_lines = build_subagent_body_lines(&view, &elapsed, theme);
+    let (wrapped, meta) =
+        crate::markdown::wrap_styled_lines_plain_with_meta(raw_lines, inner.width as usize);
+    let max_scroll = wrapped.len().saturating_sub(inner.height as usize);
+    let scroll_y = if state.interaction.subagent_inspector_scroll.auto_follow {
+        max_scroll
+    } else {
+        state
+            .interaction
+            .subagent_inspector_scroll
+            .scroll_y
+            .min(max_scroll)
+    };
+
+    let start = scroll_y.min(wrapped.len());
+    let end = start
+        .saturating_add(inner.height as usize)
+        .min(wrapped.len());
+    let visible_lines = wrapped[start..end].to_vec();
+    let cached_lines = if opts.capture_lines {
+        Arc::new(wrapped)
+    } else {
+        Arc::new(Vec::new())
+    };
+    let cached_meta = if opts.capture_lines {
+        Arc::new(meta)
+    } else {
+        Arc::new(Vec::new())
+    };
+
+    f.render_widget(Paragraph::new(visible_lines).scroll((0, 0)), inner);
+
+    if opts.selection_active {
+        if let Some(ref sel) = state.interaction.pane_selection {
+            if sel.pane == SelectionPane::SubagentInspector {
+                let (sel_bg, sel_fg) =
+                    right_pane_selection_colors(state, theme, FocusedPane::Transcript);
+                apply_selection_highlight(f.buffer_mut(), inner, scroll_y, sel, sel_bg, sel_fg);
+            }
+        }
+    }
+
+    SubagentPaneRenderResult {
+        scroll_y,
+        max_scroll,
+        inner_rect: Some(inner),
+        lines: cached_lines,
+        meta: cached_meta,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::engine_port::{SubagentSnapshot, SubagentTranscriptEntry, SubagentTranscriptEntryKind};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn render_pane_text(app: &App, width: u16, height: u16, slot_badge: Option<&str>) -> (String, usize, usize) {
+        let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let theme = app.ui_prefs.theme_palette.clone();
+        let (parent_id, sa_id) = app.interaction.inspected_subagent.as_ref().unwrap();
+        let mut res_scroll = 0usize;
+        let mut res_max = 0usize;
+        term.draw(|f| {
+            let res = render_subagent_inspector_pane(
+                f,
+                f.area(),
+                app,
+                &theme,
+                SubagentPaneOptions {
+                    parent_thread_id: parent_id,
+                    subagent_id: sa_id,
+                    borders: Borders::ALL,
+                    pane_focused: true,
+                    selection_active: false,
+                    slot_id: None,
+                    slot_badge,
+                    capture_lines: false,
+                },
+            );
+            res_scroll = res.scroll_y;
+            res_max = res.max_scroll;
+        })
+        .unwrap();
+        let buf = term.backend().buffer();
+        let mut out = String::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        (out, res_scroll, res_max)
+    }
+
+    fn mk_entry(kind: SubagentTranscriptEntryKind, title: &str, detail: Option<&str>) -> SubagentTranscriptEntry {
+        SubagentTranscriptEntry {
+            kind,
+            title: title.to_string(),
+            detail: detail.map(str::to_string),
+            timestamp_ms: None,
+        }
+    }
+
+    #[test]
+    fn renders_rich_log_entries_truncated_banner_and_header_without_emoji() {
+        let mut app = App::new();
+        app.thread_store.thread_subagents.insert(
+            "a1".to_string(),
+            vec![SubagentSnapshot {
+                id: "sa-1".to_string(),
+                role: "Explorer".to_string(),
+                agent_type: "research".to_string(),
+                model: Some("sonnet".to_string()),
+                activity: Some("reading".to_string()),
+                status: SubagentStatus::Running,
+                started_at_ms: 0,
+            }],
+        );
+        app.inspect_subagent("a1", "sa-1");
+        app.apply_subagent_transcript_loaded(
+            "a1",
+            "sa-1",
+            Some(SubagentTranscriptSnapshot {
+                thread_id: "a1".to_string(),
+                subagent_id: "sa-1".to_string(),
+                role: "Explorer".to_string(),
+                agent_type: "research".to_string(),
+                model: Some("sonnet".to_string()),
+                status: SubagentStatus::Running,
+                started_at_ms: 0,
+                activity: Some("reading".to_string()),
+                has_rich_log: true,
+                truncated: true,
+                entries: vec![
+                    mk_entry(SubagentTranscriptEntryKind::Thought, "Checking module layout", None),
+                    mk_entry(SubagentTranscriptEntryKind::ToolCall, "read_file", Some("src/main.rs")),
+                    mk_entry(SubagentTranscriptEntryKind::Message, "Found entry point", None),
+                    mk_entry(SubagentTranscriptEntryKind::Error, "Permission denied", None),
+                    mk_entry(SubagentTranscriptEntryKind::Status, "Retrying", None),
+                ],
+            }),
+        );
+
+        // Tall terminal so top truncated note & all entries are visible
+        let (out, _, _) = render_pane_text(&app, 110, 24, Some("Stage"));
+        assert!(out.contains("Stage · ◈ Explorer · sonnet · 0s · ● running · READ-ONLY"), "{out}");
+        assert!(out.contains("showing most recent entries"), "{out}");
+        assert!(out.contains("thought · Checking module layout"), "{out}");
+        assert!(out.contains("tool · read_file"), "{out}");
+        assert!(out.contains("src/main.rs"), "{out}");
+        assert!(out.contains("msg · Found entry point"), "{out}");
+        assert!(out.contains("✗ error · Permission denied"), "{out}");
+        assert!(out.contains("● status · Retrying"), "{out}");
+        assert!(!out.contains('\u{2716}'));
+        assert!(!out.contains('\u{2699}'));
+    }
+
+    #[test]
+    fn renders_fallback_card_when_has_rich_log_is_false() {
+        let mut app = App::new();
+        app.inspect_subagent("a1", "sa-2");
+        app.apply_subagent_transcript_loaded(
+            "a1",
+            "sa-2",
+            Some(SubagentTranscriptSnapshot {
+                thread_id: "a1".to_string(),
+                subagent_id: "sa-2".to_string(),
+                role: "Worker".to_string(),
+                agent_type: "codex".to_string(),
+                model: None,
+                status: SubagentStatus::Failed,
+                started_at_ms: 0,
+                activity: Some("build failed".to_string()),
+                has_rich_log: false,
+                truncated: false,
+                entries: Vec::new(),
+            }),
+        );
+
+        let (out, _, _) = render_pane_text(&app, 100, 16, None);
+        assert!(out.contains("◈ Worker · default · 0s · ✗ failed · READ-ONLY"), "{out}");
+        assert!(out.contains("Role:     Worker"), "{out}");
+        assert!(out.contains("Type:     codex"), "{out}");
+        assert!(out.contains("Model:    default"), "{out}");
+        assert!(out.contains("Status:   ✗ failed"), "{out}");
+        assert!(out.contains("Activity: build failed"), "{out}");
+        assert!(out.contains("aren't exposed by this provider"), "{out}");
+        assert!(!out.contains('\u{2716}'));
+        assert!(!out.contains('\u{2699}'));
+    }
+}

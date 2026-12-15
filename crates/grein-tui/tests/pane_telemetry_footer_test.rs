@@ -159,6 +159,7 @@ fn seed_rich_app() -> App {
 #[test]
 fn single_pane_puts_agent_telemetry_on_composer_footer_and_keeps_global_status_bar() {
     let mut app = seed_rich_app();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     apply_engine_event(
         &mut app,
         TuiEngineEvent::SubagentUpdated {
@@ -226,6 +227,7 @@ fn single_pane_puts_agent_telemetry_on_composer_footer_and_keeps_global_status_b
 #[test]
 fn split_screen_renders_distinct_footers_for_composer_pinned_agent_and_shell() {
     let mut app = seed_rich_app();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     app.split
         .pin_with_assignment(
             "a2",

@@ -169,6 +169,18 @@ impl App {
             }
             return handled;
         }
+        if self.is_single_pane_subagent_inspector_active()
+            && matches!(
+                self.interaction.focused_pane,
+                FocusedPane::Terminal | FocusedPane::Composer | FocusedPane::Transcript
+            )
+        {
+            self.set_persistent_notice(
+                "Subagent inspector is read-only — press Esc to return to parent",
+            );
+            self.sync_focus_out();
+            return true;
+        }
         if self.interaction.focused_pane == FocusedPane::Terminal && !self.active_is_group() {
             if text.is_empty() || self.is_terminal_exited(&self.thread_store.active_thread_id) {
                 return false;

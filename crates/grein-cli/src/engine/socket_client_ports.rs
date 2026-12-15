@@ -1,8 +1,11 @@
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
     ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot, SideQuestionContextMode,
-    SideQuestionDispatchResult, ThreadMeta, WorktreeEntry,
+    SideQuestionDispatchResult, SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta,
+    WorktreeEntry,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -494,6 +497,26 @@ impl AgentTurnPort for UnixSocketEngineClient {
         }
         self.call_dedicated_typed("session.provider_quota", Value::Object(params))
             .await
+    }
+
+    async fn list_subagents(&self) -> Result<HashMap<String, Vec<SubagentSnapshot>>, EngineError> {
+        self.call_dedicated_typed("session.list_subagents", json!({}))
+            .await
+    }
+
+    async fn subagent_transcript(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> Result<Option<SubagentTranscriptSnapshot>, EngineError> {
+        self.call_dedicated_typed(
+            "session.subagent_transcript",
+            json!({
+                "thread_id": thread_id,
+                "subagent_id": subagent_id,
+            }),
+        )
+        .await
     }
 }
 

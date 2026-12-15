@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-15
+
+### Added
+- **Subagent Tree in `ᛇ Grein` (`grein-core`, `grein-cli`, `grein-tui`):**
+  - Added virtual `TreeNode::Subagent` and `TreeNode::SubagentGroup` rows directly under their parent agent threads using non-emoji `◈` (`U+25C8`) and `✗` (`U+2717`) glyphs, preserving SQLite persistence cleanliness, depth-0 `1..9` numbering, and safe read-only guards on mutating keys (`d`/`r`/`f`/`a`/`s`/`p` and palette commands).
+  - Attention-driven visibility: pinned, active/focused, or inspected-subagent parent threads show all `Running` subagents plus up to `8` recent `Completed`/`Failed` subagents inline (`▸ ◈ +N older` overflow), while background parent threads display active subagents inline and fold completed/failed workers under `▸ ◈ N completed` (`Space`/`l`/`→`/`Enter` toggle; `h`/`←` jump to parent).
+- **Read-Only Live Subagent Inspector & Backend RPCs (`grein-core`, `grein-cli`, `grein-tui`):**
+  - Replaced `2.5s` completed-subagent eviction with bounded per-thread retention (`50` recent) plus startup/reconnect hydration via `session.list_subagents`.
+  - Added on-demand `session.subagent_transcript(thread_id, subagent_id)` RPC parsing child `transcript.jsonl` off-thread via `spawn_blocking` (with graceful structured status-card fallback `has_rich_log: false` for providers without local brain logs).
+  - Rendered scrollable `READ-ONLY` inspector (`render/subagent_pane.rs`) auto-tailing live updates and integrating seamlessly with 3-pin layout (mounting `Stage` in `1/4` when inspected and de-mounting on `Esc` or refocusing a pinned pane).
+- **Reliability Guards (1–5):**
+  - Stable `(parent_thread_id, subagent_id)` selection restoration without collapsing the inspected subagent; sticky-bottom `auto_follow` scrolling (`End`/`G`/scroll-up pause); automatic session reset cleanup on `/:clear`, `/:resume`, and provider switch; stale `Running` reconciliation on parent idle/cancel; and bounded tail transcript reads (`<= 256 KiB`, `<= 200` entries, capped previews).
+
+### Changed
+- **Default Per-Pane Bottom `Subagents` Strip:** Defaulted `chrome_visibility.show_subagents` to `false` now that subagents live in `ᛇ Grein` (preserving the `Settings` toggle and status-bar subagent count).
+
 ## [0.13.11] - 2026-12-15
 
 ### Fixed & Improved

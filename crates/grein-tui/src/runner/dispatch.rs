@@ -6,7 +6,8 @@ use crate::app::{normalize_custom_name, AppAction};
 use crate::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, HydratedSession,
     HydratedThread, PreferencesPort, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
-    ThreadMeta, TuiEngineEvent, TuiEnginePort, WorktreeEntry,
+    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort,
+    WorktreeEntry,
 };
 
 use super::dispatch_prefs::try_dispatch_pref_action;
@@ -111,6 +112,14 @@ pub(super) enum RunnerLocalEvent {
         image: Option<grein_core::ImageAttachment>,
         text: Option<String>,
         err: Option<String>,
+    },
+    SubagentsListed {
+        subagents: std::collections::HashMap<String, Vec<SubagentSnapshot>>,
+    },
+    SubagentTranscriptLoaded {
+        thread_id: String,
+        subagent_id: String,
+        snapshot: Option<SubagentTranscriptSnapshot>,
     },
 }
 
@@ -673,6 +682,32 @@ pub(super) fn dispatch_action(
                 let _ = engine
                     .close_side_question(thread_id.as_deref(), &acp_session_id)
                     .await;
+            });
+        }
+        AppAction::FetchSubagentTranscript {
+            thread_id,
+            subagent_id,
+        } => {
+            tokio::spawn(async move {
+                match engine.subagent_transcript(&thread_id, &subagent_id).await {
+                    Ok(snapshot) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::SubagentTranscriptLoaded {
+                            thread_id,
+                            subagent_id,
+                            snapshot,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::SubagentTranscriptLoaded {
+                            thread_id,
+                            subagent_id,
+                            snapshot: None,
+                        });
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Failed to load subagent transcript: {err}"
+                        )));
+                    }
+                }
             });
         }
         AppAction::CreateTerminal { .. }

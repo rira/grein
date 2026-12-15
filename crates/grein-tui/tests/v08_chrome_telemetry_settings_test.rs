@@ -220,6 +220,7 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
         },
     );
     app.ui_prefs.sandbox_mode = true;
+    app.ui_prefs.chrome_visibility.show_subagents = true;
 
     let mut terminal = Terminal::new(TestBackend::new(160, 26)).unwrap();
     draw_frame_mut(&mut terminal, &mut app).unwrap();

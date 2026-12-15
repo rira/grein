@@ -1,0 +1,529 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use grein_core::port::dto::{EngineStreamEvent, SubagentSnapshot, SubagentStatus};
+use serde_json::Value;
+use tokio::sync::Notify;
+
+use super::parser::{
+    child_conflicts_with_owner, child_transcript_path, detect_child_terminal_state,
+    extract_child_activity, extract_transcript_correlation, find_matching_unlinked_key_for_thread,
+    parse_parent_transcript_lines, read_child_deltas, read_complete_lines_from,
+    resolve_parent_owner_thread, scan_brain_dir_candidates, ChildTranscriptDelta,
+    ParentTranscriptDelta, MAX_BRAIN_DIR_ENTRIES,
+};
+use super::retention::{now_epoch_ms, retention_sort_key, MAX_SUBAGENTS_PER_THREAD};
+use super::{shorten_model_name, EventEmitter};
+
+const RECENT_PARENT_WINDOW: Duration = Duration::from_secs(300);
+
+#[derive(Debug, Clone)]
+pub(super) struct TrackedEntry {
+    pub(super) thread_id: String,
+    pub(super) snapshot: SubagentSnapshot,
+    pub(super) child_conversation_id: Option<String>,
+    pub(super) generation: u64,
+    pub(super) completed_at_ms: Option<u64>,
+    pub(super) order_seq: u64,
+    pub(super) last_activity_at: SystemTime,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ParentCursor {
+    pub(super) offset: u64,
+    pub(super) owner_thread_id: Option<String>,
+    pub(super) pending_invocations: Vec<(Option<String>, Option<String>)>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ChildCursor {
+    pub(super) offset: u64,
+}
+
+pub(super) struct WatcherState {
+    pub(super) entries: HashMap<String, TrackedEntry>,
+    pub(super) child_to_subagent: HashMap<String, String>,
+    pub(super) seen_child_ids: HashSet<String>,
+    pub(super) session_to_thread: HashMap<String, String>,
+    pub(super) thread_to_session: HashMap<String, String>,
+    pub(super) cwd_to_threads: HashMap<String, HashSet<String>>,
+    pub(super) parent_cursors: HashMap<PathBuf, ParentCursor>,
+    pub(super) child_cursors: HashMap<PathBuf, ChildCursor>,
+    pub(super) next_gen: u64,
+    pub(super) polling_active: bool,
+    pub(super) shut_down: bool,
+    pub(super) created_at: SystemTime,
+}
+
+impl WatcherState {
+    pub(super) fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            child_to_subagent: HashMap::new(),
+            seen_child_ids: HashSet::new(),
+            session_to_thread: HashMap::new(),
+            thread_to_session: HashMap::new(),
+            cwd_to_threads: HashMap::new(),
+            parent_cursors: HashMap::new(),
+            child_cursors: HashMap::new(),
+            next_gen: 1,
+            polling_active: false,
+            shut_down: false,
+            created_at: SystemTime::now(),
+        }
+    }
+
+    pub(super) fn has_running(&self) -> bool {
+        self.entries
+            .values()
+            .any(|e| e.snapshot.status == SubagentStatus::Running)
+    }
+}
+
+pub(super) struct WatcherShared {
+    pub(super) brain_root: PathBuf,
+    pub(super) emit: Mutex<EventEmitter>,
+    pub(super) poll_interval: Duration,
+    pub(super) stale_quiet_threshold: Mutex<Duration>,
+    pub(super) state: Arc<Mutex<WatcherState>>,
+    pub(super) shutdown_notify: Arc<Notify>,
+    pub(super) poll_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl WatcherShared {
+    pub(super) fn emit_event(&self, event: EngineStreamEvent) {
+        let emitter = self
+            .emit
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        (emitter)(event);
+    }
+
+    pub(super) fn emit_removed(&self, removed: Vec<(String, String)>) {
+        for (thread_id, subagent_id) in removed {
+            self.emit_event(EngineStreamEvent::SubagentRemoved {
+                thread_id,
+                subagent_id,
+            });
+        }
+    }
+
+    pub(super) fn spawn_poller(self: &Arc<Self>) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let shared = Arc::clone(self);
+        let handle = tokio::spawn(async move {
+            loop {
+                let w = Arc::clone(&shared);
+                let _ = tokio::task::spawn_blocking(move || {
+                    w.poll_once();
+                })
+                .await;
+
+                let should_stop = {
+                    let mut guard = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+                    if guard.shut_down || !guard.has_running() {
+                        guard.polling_active = false;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if should_stop {
+                    break;
+                }
+
+                tokio::select! {
+                    _ = tokio::time::sleep(shared.poll_interval) => {}
+                    _ = shared.shutdown_notify.notified() => {
+                        let mut guard = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+                        guard.polling_active = false;
+                        break;
+                    }
+                }
+            }
+        });
+        if let Ok(mut handle_guard) = self.poll_handle.lock() {
+            *handle_guard = Some(handle);
+        }
+    }
+
+    pub(super) fn poll_once(self: &Arc<Self>) {
+        let (created_at, skip_conv_ids, parent_offsets, linked_children, bound_sessions) = {
+            let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if guard.shut_down || !guard.has_running() {
+                return;
+            }
+            let mut skip: HashSet<String> = guard.child_to_subagent.keys().cloned().collect();
+            skip.extend(guard.seen_child_ids.iter().cloned());
+            let parent_offsets: HashMap<PathBuf, u64> = guard
+                .parent_cursors
+                .iter()
+                .map(|(p, c)| (p.clone(), c.offset))
+                .collect();
+            let linked_children: Vec<(String, String, u64)> = guard
+                .entries
+                .iter()
+                .filter_map(|(k, e)| {
+                    (e.snapshot.status == SubagentStatus::Running)
+                        .then(|| {
+                            e.child_conversation_id.as_ref().map(|cid| {
+                                let c_path = child_transcript_path(&self.brain_root, cid);
+                                let prev = guard
+                                    .child_cursors
+                                    .get(&c_path)
+                                    .map(|c| c.offset)
+                                    .unwrap_or(0);
+                                (k.clone(), cid.clone(), prev)
+                            })
+                        })
+                        .flatten()
+                })
+                .collect();
+            let bound_sessions: Vec<String> = guard.thread_to_session.values().cloned().collect();
+            (
+                guard.created_at,
+                skip,
+                parent_offsets,
+                linked_children,
+                bound_sessions,
+            )
+        };
+
+        if !self.brain_root.is_dir() {
+            return;
+        }
+
+        let cutoff = created_at
+            .checked_sub(RECENT_PARENT_WINDOW)
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let stale_child_cutoff = created_at
+            .checked_sub(Duration::from_secs(30))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+
+        let mut candidate_transcripts =
+            scan_brain_dir_candidates(&self.brain_root, cutoff, MAX_BRAIN_DIR_ENTRIES);
+        for sid in bound_sessions {
+            if !candidate_transcripts.iter().any(|(cid, _)| cid == &sid) {
+                let t_path = child_transcript_path(&self.brain_root, &sid);
+                if t_path.is_file() {
+                    candidate_transcripts.push((sid, t_path));
+                }
+            }
+        }
+
+        let mut parent_deltas = Vec::new();
+        for (conv_id, t_path) in candidate_transcripts {
+            if skip_conv_ids.contains(&conv_id) {
+                continue;
+            }
+            let prev_offset = parent_offsets.get(&t_path).copied().unwrap_or(0);
+            let (new_offset, lines) = read_complete_lines_from(&t_path, prev_offset);
+            if lines.is_empty() && new_offset == prev_offset && !parent_offsets.contains_key(&t_path)
+            {
+                continue;
+            }
+            let parsed = parse_parent_transcript_lines(
+                &self.brain_root,
+                &t_path,
+                &lines,
+                stale_child_cutoff,
+            );
+            parent_deltas.push(ParentTranscriptDelta {
+                conv_id,
+                path: t_path,
+                new_offset,
+                correlation: parsed.correlation,
+                invocations: parsed.invocations,
+                discoveries: parsed.discoveries,
+                senders: parsed.senders,
+            });
+        }
+
+        let mut child_deltas = read_child_deltas(&self.brain_root, &linked_children);
+
+        let mut events_to_emit: Vec<EngineStreamEvent> = Vec::new();
+        let mut newly_linked: Vec<(String, String, u64)> = Vec::new();
+        let mut discovered_senders: Vec<(Option<String>, String)> = Vec::new();
+
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if guard.shut_down {
+                return;
+            }
+            let running_threads: HashSet<String> = guard
+                .entries
+                .values()
+                .filter(|e| e.snapshot.status == SubagentStatus::Running)
+                .map(|e| e.thread_id.clone())
+                .collect();
+            let has_unbound_running = running_threads
+                .iter()
+                .any(|t| !guard.thread_to_session.contains_key(t));
+
+            for delta in parent_deltas {
+                let mut cursor = guard.parent_cursors.remove(&delta.path).unwrap_or_default();
+                if delta.new_offset > cursor.offset {
+                    cursor.offset = delta.new_offset;
+                }
+                let owner_tid = resolve_parent_owner_thread(
+                    &delta.conv_id,
+                    cursor.owner_thread_id.as_deref(),
+                    &delta.correlation,
+                    &guard.session_to_thread,
+                    &guard.thread_to_session,
+                    &guard.cwd_to_threads,
+                    &running_threads,
+                );
+                if owner_tid.is_some() {
+                    cursor.owner_thread_id = owner_tid.clone();
+                }
+                if owner_tid.is_none() && !has_unbound_running {
+                    guard.parent_cursors.insert(delta.path, cursor);
+                    continue;
+                }
+                cursor.pending_invocations.extend(delta.invocations);
+
+                for (mut discovered, child_is_stale) in delta.discoveries {
+                    if !child_is_stale
+                        && !guard.seen_child_ids.contains(&discovered.conversation_id)
+                    {
+                        if discovered.role.is_none() || discovered.agent_type.is_none() {
+                            if let Some((p_role, p_type)) =
+                                (!cursor.pending_invocations.is_empty())
+                                    .then(|| cursor.pending_invocations.remove(0))
+                            {
+                                if discovered.role.is_none() {
+                                    discovered.role = p_role;
+                                }
+                                if discovered.agent_type.is_none() {
+                                    discovered.agent_type = p_type;
+                                }
+                            }
+                        }
+                        let cid = discovered.conversation_id.clone();
+                        if let Some(matched_key) = find_matching_unlinked_key_for_thread(
+                            &guard.entries,
+                            owner_tid.as_deref(),
+                            discovered.role.as_deref(),
+                            discovered.agent_type.as_deref(),
+                            Some(&guard.thread_to_session),
+                        ) {
+                            guard.seen_child_ids.insert(cid.clone());
+                            guard.child_to_subagent.insert(cid.clone(), matched_key.clone());
+                            if let Some(entry) = guard.entries.get_mut(&matched_key) {
+                                entry.child_conversation_id = Some(cid.clone());
+                                if cursor.owner_thread_id.is_none() {
+                                    cursor.owner_thread_id = Some(entry.thread_id.clone());
+                                }
+                            }
+                            let c_path = child_transcript_path(&self.brain_root, &cid);
+                            let prev = guard
+                                .child_cursors
+                                .get(&c_path)
+                                .map(|c| c.offset)
+                                .unwrap_or(0);
+                            newly_linked.push((matched_key, cid, prev));
+                        }
+                    }
+                }
+
+                for sender in delta.senders {
+                    discovered_senders.push((owner_tid.clone(), sender));
+                }
+                guard.parent_cursors.insert(delta.path, cursor);
+            }
+
+            if newly_linked.is_empty() {
+                apply_child_deltas(
+                    &mut guard,
+                    std::mem::take(&mut child_deltas),
+                    &mut events_to_emit,
+                );
+                apply_discovered_senders(
+                    &mut guard,
+                    &discovered_senders,
+                    &mut events_to_emit,
+                );
+            }
+        }
+
+        if !newly_linked.is_empty() {
+            let new_child_deltas = read_child_deltas(&self.brain_root, &newly_linked);
+            child_deltas.extend(new_child_deltas);
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if guard.shut_down {
+                return;
+            }
+            apply_child_deltas(&mut guard, child_deltas, &mut events_to_emit);
+            apply_discovered_senders(&mut guard, &discovered_senders, &mut events_to_emit);
+        }
+
+        for ev in events_to_emit {
+            self.emit_event(ev);
+        }
+    }
+}
+
+pub(super) fn enforce_thread_retention_locked(
+    guard: &mut WatcherState,
+    thread_id: &str,
+) -> Vec<(String, String)> {
+    let mut ranked: Vec<(String, _)> = guard
+        .entries
+        .iter()
+        .filter(|(_, e)| e.thread_id == thread_id)
+        .map(|(k, e)| {
+            (
+                k.clone(),
+                retention_sort_key(
+                    e.snapshot.status,
+                    e.snapshot.started_at_ms,
+                    e.completed_at_ms,
+                    e.order_seq,
+                ),
+            )
+        })
+        .collect();
+    if ranked.len() <= MAX_SUBAGENTS_PER_THREAD {
+        return Vec::new();
+    }
+    ranked.sort_by_key(|(_, rank)| *rank);
+    let mut evicted = Vec::new();
+    for (key, _) in ranked.into_iter().skip(MAX_SUBAGENTS_PER_THREAD) {
+        if let Some(entry) = guard.entries.remove(&key) {
+            if let Some(cid) = entry.child_conversation_id {
+                guard.child_to_subagent.remove(&cid);
+            }
+            evicted.push((entry.thread_id, entry.snapshot.id));
+        }
+    }
+    evicted
+}
+
+fn apply_child_deltas(
+    guard: &mut WatcherState,
+    deltas: Vec<ChildTranscriptDelta>,
+    events_to_emit: &mut Vec<EngineStreamEvent>,
+) {
+    for delta in deltas {
+        guard
+            .child_cursors
+            .entry(delta.child_path)
+            .or_default()
+            .offset = delta.new_offset;
+
+        if delta.lines.is_empty() {
+            continue;
+        }
+        let vals: Vec<Value> = delta
+            .lines
+            .iter()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .collect();
+        let conflict = guard.entries.get(&delta.sub_key).is_some_and(|e| {
+            let bound_sid = guard.thread_to_session.get(&e.thread_id).map(String::as_str);
+            child_conflicts_with_owner(&extract_transcript_correlation(&vals), &e.thread_id, bound_sid)
+        });
+        if conflict {
+            continue;
+        }
+        let seq_bump = guard.next_gen;
+        let Some(entry) = guard.entries.get_mut(&delta.sub_key) else {
+            continue;
+        };
+        if entry.snapshot.status != SubagentStatus::Running {
+            continue;
+        }
+        let mut changed = false;
+        let now = SystemTime::now();
+        entry.last_activity_at = now;
+
+        for val in &vals {
+            if let Some(raw_model) = val.get("model").and_then(Value::as_str) {
+                let short = shorten_model_name(raw_model);
+                if !short.is_empty() && entry.snapshot.model.as_deref() != Some(&short) {
+                    entry.snapshot.model = Some(short);
+                    changed = true;
+                }
+            }
+            if let Some(act) = extract_child_activity(val) {
+                if entry.snapshot.activity.as_deref() != Some(&act) {
+                    entry.snapshot.activity = Some(act);
+                    changed = true;
+                }
+            }
+            if let Some((term_status, term_act)) = detect_child_terminal_state(val) {
+                entry.snapshot.status = term_status;
+                entry.snapshot.activity = Some(term_act);
+                entry.completed_at_ms = Some(now_epoch_ms());
+                entry.order_seq = seq_bump;
+                changed = true;
+                break;
+            }
+        }
+
+        if changed {
+            let tid = entry.thread_id.clone();
+            let snap = entry.snapshot.clone();
+            if snap.status != SubagentStatus::Running {
+                guard.next_gen = seq_bump + 1;
+                for (etid, esid) in enforce_thread_retention_locked(guard, &tid) {
+                    events_to_emit.push(EngineStreamEvent::SubagentRemoved {
+                        thread_id: etid,
+                        subagent_id: esid,
+                    });
+                }
+            }
+            events_to_emit.push(EngineStreamEvent::SubagentUpdated {
+                thread_id: tid,
+                subagent: snap,
+            });
+        }
+    }
+}
+
+fn apply_discovered_senders(
+    guard: &mut WatcherState,
+    discovered_senders: &[(Option<String>, String)],
+    events_to_emit: &mut Vec<EngineStreamEvent>,
+) {
+    for (owner_tid, sender_id) in discovered_senders {
+        if let Some(sub_key) = guard.child_to_subagent.get(sender_id).cloned() {
+            let next_seq = guard.next_gen;
+            let transitioned = if let Some(entry) = guard.entries.get_mut(&sub_key) {
+                if owner_tid.as_deref().is_some_and(|t| t != entry.thread_id) {
+                    None
+                } else if entry.snapshot.status == SubagentStatus::Running {
+                    entry.snapshot.status = SubagentStatus::Completed;
+                    entry.snapshot.activity = Some("done".to_string());
+                    entry.completed_at_ms = Some(now_epoch_ms());
+                    entry.order_seq = next_seq;
+                    entry.last_activity_at = SystemTime::now();
+                    Some((entry.thread_id.clone(), entry.snapshot.clone()))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some((tid, snap)) = transitioned {
+                guard.next_gen = next_seq + 1;
+                events_to_emit.push(EngineStreamEvent::SubagentUpdated {
+                    thread_id: tid.clone(),
+                    subagent: snap,
+                });
+                for (etid, esid) in enforce_thread_retention_locked(guard, &tid) {
+                    events_to_emit.push(EngineStreamEvent::SubagentRemoved {
+                        thread_id: etid,
+                        subagent_id: esid,
+                    });
+                }
+            }
+        }
+    }
+}

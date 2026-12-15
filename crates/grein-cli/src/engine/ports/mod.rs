@@ -1,5 +1,6 @@
 mod arc_impls;
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -9,7 +10,8 @@ use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
     ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot, ServerInfo, SideQuestionContextMode,
-    SideQuestionDispatchResult, ThreadMeta, WorktreeEntry,
+    SideQuestionDispatchResult, SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta,
+    WorktreeEntry,
 };
 use grein_core::profiles::{IsolationBackend, ProfileConfig, DEFAULT_PROFILE_NAME};
 use tokio::sync::mpsc;
@@ -356,6 +358,16 @@ pub trait AgentTurnPort: Send + Sync {
         &self,
         _thread_id: Option<&str>,
     ) -> Result<Option<ProviderQuotaSnapshot>, EngineError> {
+        Ok(None)
+    }
+    async fn list_subagents(&self) -> Result<HashMap<String, Vec<SubagentSnapshot>>, EngineError> {
+        Ok(HashMap::new())
+    }
+    async fn subagent_transcript(
+        &self,
+        _thread_id: &str,
+        _subagent_id: &str,
+    ) -> Result<Option<SubagentTranscriptSnapshot>, EngineError> {
         Ok(None)
     }
 }

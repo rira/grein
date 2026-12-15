@@ -32,6 +32,7 @@ mod side_question;
 mod slash_popup;
 mod split_mouse;
 mod split_ops;
+mod subagent_inspector;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -95,8 +96,9 @@ pub use types::{
     HelpModalState, InteractionState, ModalHost, OverlayModal, PaletteModalState, PaneFocus,
     PasteModalTag, PasteTarget, PendingPermission, PendingQuitConfirm, PendingThreadDelete,
     PendingWorktreeDelete,
-    RenamePromptState, SidebarLayoutConfig, SidebarMode, SidebarView, ThreadDisplayParts,
-    ThreadItem, ThreadStore, TreeAction, TuiError, TuiExitReason, TuiServices, UiPrefsState,
+    RenamePromptState, SidebarLayoutConfig, SidebarMode, SidebarView, SubagentInspectorScroll,
+    ThreadDisplayParts, ThreadItem, ThreadStore, TreeAction, TuiError, TuiExitReason,
+    TuiServices, UiPrefsState,
     UrgentModal, WorktreeAutocompleteItem, WorktreePanelState, WorktreeRow,
 };
 pub use workspace_label::{

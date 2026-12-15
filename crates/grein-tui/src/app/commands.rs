@@ -180,6 +180,9 @@ impl App {
             "/delete" | "/close" => {
                 let target_id = if rest.is_empty() {
                     if from_palette {
+                        if self.guard_virtual_subagent_mutation() {
+                            return true;
+                        }
                         Some(self.selected_or_active_thread_id())
                     } else {
                         Some(self.thread_store.active_thread_id.clone())
@@ -200,6 +203,9 @@ impl App {
             "/branch" | "/fork" | "/grein" => {
                 let title = (!rest.is_empty()).then(|| rest.to_string());
                 let source_thread_id = if from_palette {
+                    if self.guard_virtual_subagent_mutation() {
+                        return true;
+                    }
                     self.selected_or_active_thread_id()
                 } else {
                     self.thread_store.active_thread_id.clone()
@@ -248,6 +254,9 @@ impl App {
                     }
                 } else {
                     let thread_id = if from_palette {
+                        if self.guard_virtual_subagent_mutation() {
+                            return true;
+                        }
                         self.selected_or_active_thread_id()
                     } else {
                         self.thread_store.active_thread_id.clone()
@@ -263,6 +272,9 @@ impl App {
             }
             "/join" | "/merge" => {
                 let source_thread_id = if from_palette {
+                    if self.guard_virtual_subagent_mutation() {
+                        return true;
+                    }
                     self.selected_or_active_thread_id()
                 } else {
                     self.thread_store.active_thread_id.clone()

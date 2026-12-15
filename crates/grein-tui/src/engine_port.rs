@@ -9,7 +9,8 @@ pub use grein_core::port::dto::{
     PermissionDecisionScope, PermissionOption, PlanEntry, PlanEntryStatus, ProfileSummary,
     ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot, PtyCell, PtyColor,
     PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SideQuestionContextMode,
-    SideQuestionDispatchResult, SubagentSnapshot, SubagentStatus, ThreadMeta, ThreadStatus,
+    SideQuestionDispatchResult, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
+    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, ThreadMeta, ThreadStatus,
     TuiEngineEvent, UserPreferencesSnapshot, WorktreeEntry,
 };
 
@@ -405,6 +406,20 @@ pub trait TuiEnginePort: Send + Sync {
         &self,
         _thread_id: Option<&str>,
     ) -> io::Result<Option<ProviderQuotaSnapshot>> {
+        Ok(None)
+    }
+
+    async fn list_subagents(
+        &self,
+    ) -> io::Result<std::collections::HashMap<String, Vec<SubagentSnapshot>>> {
+        Ok(std::collections::HashMap::new())
+    }
+
+    async fn subagent_transcript(
+        &self,
+        _thread_id: &str,
+        _subagent_id: &str,
+    ) -> io::Result<Option<SubagentTranscriptSnapshot>> {
         Ok(None)
     }
 }
