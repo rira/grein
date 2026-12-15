@@ -181,25 +181,30 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 | Key | Behavior |
 | :--- | :--- |
 | `j` / `↓` and `k` / `↑` | Move selection down / up (requests PTY snapshot when selecting a terminal) |
-| `h` / `←` | Fold selected unfolded parent node, or jump selection to parent node/thread |
-| `l` / `→` | Unfold selected folded node, or step into its first child |
+| `h` / `←` | Fold selected unfolded parent node, or jump selection to parent node/thread (including from virtual `◈` subagent and `▸ ◈` group rows) |
+| `l` / `→` | Unfold selected folded node (or toggle `▸ ◈` subagent group), or step into its first child |
 | `Ctrl+P` / `[` and `Ctrl+N` / `]` | Step to previous (`Ctrl+P` / `[`) or next (`Ctrl+N` / `]`) sibling thread at the current `parent_thread_id` depth while staying in `MANAGE · GREIN` |
-| `Space` | Toggle subtree collapse/expand on selected node |
+| `Space` | Toggle subtree collapse/expand on selected node (or expand/collapse `▸ ◈ N completed` / `▸ ◈ +N older` subagent groups) |
 | `H` / `L` | Collapse all (`H`) or expand all (`L`) parent branches |
 | `J` / `K` | Jump to next (`J`) or previous (`K`) depth-0 root thread |
 | `gg` / `G` | Jump to first (`gg`) or last (`G`) visible item in tree |
-| `Enter` | Switch to selected thread and enter `WRITE` mode (or activate selected heading anchor). On a `Group`: activates it while keeping focus in `MANAGE`, or toggles fold if already active |
-| `Esc` | Clear active `/` transcript search if present; otherwise activate selected node into `WRITE` mode |
-| `a` | Spawn a sibling Agent thread inheriting the selected thread's `parent_thread_id` and `cwd` (or a child Agent inside a selected `Group`) |
-| `f` | Fork a child Agent branch under the selected thread (or create a child Agent inside a selected `Group`) |
-| `s` | Spawn a sibling `>_` Terminal inheriting the selected thread's `parent_thread_id` and `cwd` (or a child `>_` Terminal inside a selected `Group`) |
-| `p` | Pin selected Agent or Shell thread into a split pane via the visual **Pin Slot Picker** modal (up to 3 pinned panes + 1 Active Stage), or unpin it if already pinned (`Group` folders cannot be pinned) |
+| `Enter` | Switch to selected thread and enter `WRITE` mode (or activate selected heading anchor). On a `Group`: activates it while keeping focus in `MANAGE`, or toggles fold if already active. On a virtual `◈` subagent row: opens the **Read-Only Live Inspector** (`READ-ONLY`, Composer disabled, live `session.subagent_transcript` tail or status card; composes into `1/4` `Stage` in 3-pin splits). On `▸ ◈`: toggles group fold |
+| `Esc` | Clear active `/` transcript search if present; exit Read-Only Live Inspector back to parent/active focus; otherwise activate selected node into `WRITE` mode |
+| `a` | Spawn a sibling Agent thread inheriting the selected thread's `parent_thread_id` and `cwd` (or a child Agent inside a selected `Group`; guarded on virtual `◈` subagent rows) |
+| `f` | Fork a child Agent branch under the selected thread (or create a child Agent inside a selected `Group`; guarded on virtual `◈` subagent rows) |
+| `s` | Spawn a sibling `>_` Terminal inheriting the selected thread's `parent_thread_id` and `cwd` (or a child `>_` Terminal inside a selected `Group`; guarded on virtual `◈` subagent rows) |
+| `p` | Pin selected Agent or Shell thread into a split pane via the visual **Pin Slot Picker** modal (up to 3 pinned panes + 1 Active Stage), or unpin it if already pinned (`Group` folders and virtual `◈` subagent rows cannot be pinned) |
 | `o` | Open global `fzf`-style **Quick-Switcher** across threads, shells & groups (`Ctrl+G o` from `WRITE`) |
 | `w` | Cycle focus to the next split pane (`Pinned` / `Active Stage`) and enter `WRITE` (or enter `WRITE` on the active thread when unsplit; `Ctrl+G w` from `WRITE`) |
 | `/` | Open forward transcript search (`n` next match, `N` prev match, `Esc` clear) |
-| `r` | Begin inline `Rename:` prompt (empty input clears custom name back to auto context) |
-| `d` | Prompt to delete selected context (`PendingThreadDelete`, blocked if only 1 context remains) |
-| Palette / `/:<cmd>` | Infrequent actions live in `Ctrl+Shift+P` / `:` (and `/:<cmd>`): `:pin`, `:unpin`, `:unpin-all`, `:group` (folder), `:agent` (`Select Agent`), `:profile` (`Select Profile`), `:term --root`, `:worktree`, `:join`, `:copy`, plus global `Ctrl+O` (cards) |
+| `r` | Begin inline `Rename:` prompt (empty input clears custom name back to auto context; guarded on virtual `◈` subagent rows) |
+| `d` | Prompt to delete selected context (`PendingThreadDelete`, blocked if only 1 context remains; guarded on virtual `◈` subagent rows) |
+| Palette / `/:<cmd>` | Infrequent actions live in `Ctrl+Shift+P` / `:` (and `/:<cmd>`): `:pin`, `:unpin`, `:unpin-all`, `:group` (folder), `:agent` (`Select Agent`), `:profile` (`Select Profile`), `:term --root`, `:worktree`, `:join`, `:copy`, plus global `Ctrl+O` (cards). Mutating palette commands (`:pin`, `:unpin`, `:fork`, `:rename`, `:delete`, `:join`, `:clear`) show `"Subagent rows are read-only — select a thread first"` on virtual `◈` rows |
+
+> **Virtual `◈` Subagent Tree & Read-Only Inspector Notes:**
+> - Active and recent retained subagents (`◈ ● <role>`, `◈ ✓ <role>`, `◈ ✗ <role>`) are strictly in-memory virtual rows (zero SQLite persistence) and do not consume `1..9` root shortcuts.
+> - Pinned/focused parents (including while inspecting a subagent) show all `Running` + up to `8` recent completed/failed subagents inline (`▸ ◈ +N older`); background parents fold completed ones behind `▸ ◈ N completed`.
+> - Inside the Read-Only Live Inspector, scrolling up (`PgUp`/`Ctrl+U`/`Ctrl+B`/wheel) pauses sticky-bottom auto-follow, while `End`/`G` jumps to the bottom and resumes auto-follow.
 
 ### `⎇ Worktrees` Sidebar & Live `⎇ Diff` Preview Keys
 
@@ -333,7 +338,7 @@ In **`WRITE · AGENT` (Composer)**, **all** Grein commands strictly require the 
   - **`Colors` Tab:** `↑`/`k`, `↓`/`j` navigate all 32 `THEME_COLOR_FIELDS` tokens (including `table_border`, `table_header`, `heading`, `user_text`, `inline_code`, `inline_code_bg`, `code_comment`); `Space` / `c` cycles quick color swatches; `Enter` opens inline color editing (`#rrggbb`, `#rgb`, named ANSI, or `indexed(n)`) with `Ctrl+V` and bracketed paste support, `Enter` to save via `PreferencesPort::save_theme_color_override`, and `Esc` to cancel; `r` / `Backspace` resets the selected token override to its preset default.
   - **`Settings` Tab:** `↑`/`k`, `↓`/`j` select settings (`Home`/`End` jump top/bottom); `Enter` / `Space` (or mouse click) toggles or cycles and persists immediately in `grein.db`:
     - General & Keymap: `Composer autocomplete`, `Sidebar width mode`, `Sidebar overflow marquee`, **`Keymap profile`** (`Auto (<OS>)` / `macOS` / `Linux`), **`Tool approvals`** (`Safe defaults` / `Ask always` / `Auto-approve all`, overlaid with optional `~/.config/grein/policy.toml` & `.grein/policy.toml`), **`[ ] Interactive shell for ! commands`**, **`[x] Mouse capture`**, `Default agent provider` (when >1 provider is available), and **`Default profile`** (when >1 profile exists).
-    - **Footer (`9` `[x]` checkboxes):** `Compact hints` (`[x]`), `Git branch` (`[x]`), `Provider` (`[x]`), `Mode` (`[x]`), `Model` (`[x]`), `Effort` (`[x]`), `Context usage` (`[x]`), `Subagents` (`[x]`), `Hide 0 subagents` (`[ ]`).
+    - **Footer (`9` `[x]` checkboxes):** `Compact hints` (`[x]`), `Git branch` (`[x]`), `Provider` (`[x]`), `Mode` (`[x]`), `Model` (`[x]`), `Effort` (`[x]`), `Context usage` (`[x]`), `Subagents` (`[ ]`), `Hide 0 subagents` (`[ ]`).
     - **Transcript Header (`3` `[x]` checkboxes):** `Project / repo` (`[x]`), `Git branch` (`[ ]`), `Model / mode` (`[ ]`).
     - `Esc` / `q` / `Ctrl+C` closes the modal.
 - **Agent Config Picker (`/:model`, `/:mode`, `/:thinking`, `/:effort`):**
