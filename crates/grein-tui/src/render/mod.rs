@@ -21,6 +21,7 @@ mod sidebar_subagents;
 mod sidebar_worktrees;
 mod slash_popup;
 mod split_panes;
+mod subagent_pane;
 mod terminal_pane;
 #[cfg(test)]
 mod tests;
@@ -103,6 +104,7 @@ pub struct FrameLayoutOutput {
     pub worktree_scroll: usize,
     pub worktree_diff_scroll: usize,
     pub worktree_diff_max_scroll: usize,
+    pub subagent_max_scroll: Option<usize>,
     pub transcript_inner_height: u16,
     pub composer_scroll_y: u16,
     pub composer_inner_width: u16,
@@ -343,6 +345,7 @@ fn render_app_inner(
             worktree_scroll: tree_result.worktree_scroll,
             worktree_diff_scroll: split_out.worktree_diff_scroll,
             worktree_diff_max_scroll: split_out.worktree_diff_max_scroll,
+            subagent_max_scroll: split_out.subagent_max_scroll,
             transcript_inner_height: split_out.primary_transcript_inner_height,
             composer_scroll_y: split_out.composer_scroll_y,
             composer_inner_width: split_out.composer_inner_width,
@@ -370,9 +373,14 @@ fn render_app_inner(
         };
     }
 
-    let show_composer =
-        !active_is_terminal && !display_is_terminal && !display_is_group && !showing_worktrees_diff;
-    let strip_h = if state.ui_prefs.chrome_visibility.show_subagents {
+    let showing_subagent_inspector =
+        !showing_worktrees_diff && state.interaction.inspected_subagent.is_some();
+    let show_composer = !active_is_terminal
+        && !display_is_terminal
+        && !display_is_group
+        && !showing_worktrees_diff
+        && !showing_subagent_inspector;
+    let strip_h = if state.ui_prefs.chrome_visibility.show_subagents && !showing_subagent_inspector {
         subagent_strip_height(active_subagents.len())
     } else {
         0
@@ -421,6 +429,7 @@ fn render_app_inner(
     let mut updated_search: Option<TranscriptSearchState> = None;
     let mut worktree_diff_scroll = state.worktree_panel.worktree_diff_scroll;
     let mut worktree_diff_max_scroll = state.worktree_panel.worktree_diff_max_scroll;
+    let mut subagent_max_scroll: Option<usize> = None;
     let right_inner: Option<Rect>;
     let mut transcript_scroll_y_usize = 0usize;
     let mut rendered_lines: Arc<Vec<Line<'static>>> = Arc::new(Vec::new());
@@ -440,6 +449,39 @@ fn render_app_inner(
         right_inner = diff_res.inner_rect;
         rendered_lines = diff_res.lines;
         rendered_meta = diff_res.meta;
+    } else if let Some((ref parent_id, ref sa_id)) = state
+        .interaction
+        .inspected_subagent
+        .as_ref()
+        .filter(|_| showing_subagent_inspector)
+    {
+        let borders = if state.ui_prefs.sidebar_hidden {
+            Borders::TOP | Borders::BOTTOM
+        } else {
+            Borders::ALL
+        };
+        let sub_res = subagent_pane::render_subagent_inspector_pane(
+            f,
+            layout.transcript_area,
+            state,
+            theme,
+            subagent_pane::SubagentPaneOptions {
+                parent_thread_id: parent_id,
+                subagent_id: sa_id,
+                borders,
+                pane_focused: !tree_focused,
+                selection_active: true,
+                slot_id: None,
+                slot_badge: None,
+                capture_lines,
+            },
+        );
+        subagent_max_scroll = Some(sub_res.max_scroll);
+        max_scroll_usize = sub_res.max_scroll;
+        transcript_scroll_y_usize = sub_res.scroll_y;
+        right_inner = sub_res.inner_rect;
+        rendered_lines = sub_res.lines;
+        rendered_meta = sub_res.meta;
     } else if display_is_terminal {
         right_inner = render_terminal_pane_with_color_support(
             f,
@@ -565,6 +607,7 @@ fn render_app_inner(
         worktree_scroll: tree_result.worktree_scroll,
         worktree_diff_scroll,
         worktree_diff_max_scroll,
+        subagent_max_scroll,
         transcript_inner_height,
         composer_scroll_y,
         composer_inner_width,

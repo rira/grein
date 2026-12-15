@@ -4,7 +4,7 @@ pub use super::actions::{AppAction, AppConfig, AppEvent, TuiError, TuiExitReason
 pub use super::composer_state::ComposerState;
 pub use super::interaction::{
     FocusDirection, FocusPane, FocusedPane, InteractionState, PaneFocus, PasteModalTag,
-    PasteTarget, RenamePromptState,
+    PasteTarget, RenamePromptState, SubagentInspectorScroll,
 };
 pub use super::modal_host::{
     ActiveModal, AgentPickerModal, ConfigPickerModal, HelpModalState, ModalHost, OverlayModal,

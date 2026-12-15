@@ -137,6 +137,7 @@ pub enum SplitPaneKind {
     Terminal,
     Group,
     WorktreeDiff,
+    SubagentInspector,
     EmptyStage,
 }
 

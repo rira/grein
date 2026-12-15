@@ -441,6 +441,16 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
             app.set_profiles(profiles);
         }
     }
+    match engine.list_subagents().await {
+        Ok(subagents) => {
+            if !subagents.is_empty() {
+                app.apply_subagents_listed(subagents);
+            }
+        }
+        Err(err) => {
+            app.interaction.status_notice = Some(format!("Subagents sync failed: {err}"));
+        }
+    }
 
     let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel::<RunnerLocalEvent>();
     if startup_meta_populated {

@@ -38,11 +38,13 @@ impl App {
                 && self.worktree_panel.worktree_filter_active;
             let in_terminal = !self.has_active_modal()
                 && !self.active_is_group()
+                && !self.is_single_pane_subagent_inspector_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Terminal
                 && !self.is_terminal_exited(&self.thread_store.active_thread_id);
             let in_composer = !self.has_active_modal()
                 && !self.active_is_group()
+                && !self.is_single_pane_subagent_inspector_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Composer;
             if in_color_input
@@ -133,6 +135,27 @@ impl App {
             FocusedPane::Terminal | FocusedPane::Composer
         ) {
             self.interaction.pending_g_prefix = false;
+            if self.is_single_pane_subagent_inspector_active() {
+                if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                    if matches!(
+                        action,
+                        BindableAction::EnterManageMode
+                            | BindableAction::ToggleZoom
+                            | BindableAction::ToggleWorktrees
+                            | BindableAction::ScrollUp
+                            | BindableAction::ScrollDown
+                            | BindableAction::CommandPalette
+                            | BindableAction::QuickSwitch
+                            | BindableAction::Help
+                            | BindableAction::Quit
+                    ) {
+                        self.execute_bindable_action(action);
+                        self.sync_focus_out();
+                        return true;
+                    }
+                }
+                return self.handle_key_subagent_inspector(key);
+            }
             if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
                 let pty_passthrough = (self.interaction.focused_pane == FocusedPane::Terminal
                     && action == BindableAction::ToggleCards)
@@ -578,6 +601,8 @@ impl App {
                             self.clear_pane_selection();
                         } else if !self.interaction.transcript_search.query.is_empty() {
                             self.interaction.transcript_search.clear();
+                        } else if self.interaction.inspected_subagent.is_some() {
+                            self.exit_subagent_inspector();
                         } else if self.ui_prefs.sidebar_hidden {
                             self.focus_tree();
                         } else {
@@ -622,6 +647,11 @@ impl App {
             self.open_help_modal();
             self.sync_focus_out();
             return true;
+        }
+        if self.is_subagent_inspector_visible()
+            && (!self.split.is_split() || self.split.is_stage_focused())
+        {
+            return self.handle_key_subagent_inspector(key);
         }
         match (key.code, ctrl, alt) {
             (KeyCode::Esc, false, false) => {

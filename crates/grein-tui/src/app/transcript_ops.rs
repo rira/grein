@@ -114,6 +114,14 @@ impl App {
             }
             return;
         }
+        if self.interaction.inspected_subagent.is_some() {
+            if forward {
+                self.scroll_subagent_inspector_down(lines);
+            } else {
+                self.scroll_subagent_inspector_up(lines);
+            }
+            return;
+        }
         let target_id = self.transcript_scroll_target_id();
         if self.is_group_thread(&target_id) {
             let action = if forward {
@@ -384,7 +392,8 @@ impl App {
         let flash_pane = match sel.pane {
             crate::selection::SelectionPane::Terminal => FocusedPane::Terminal,
             crate::selection::SelectionPane::Transcript
-            | crate::selection::SelectionPane::WorktreeDiff => FocusedPane::Transcript,
+            | crate::selection::SelectionPane::WorktreeDiff
+            | crate::selection::SelectionPane::SubagentInspector => FocusedPane::Transcript,
         };
         let text = match sel.selected_text.clone() {
             Some(t) => t,
@@ -406,7 +415,8 @@ impl App {
             Some(crate::selection::SelectionPane::Terminal) => FocusedPane::Terminal,
             Some(
                 crate::selection::SelectionPane::Transcript
-                | crate::selection::SelectionPane::WorktreeDiff,
+                | crate::selection::SelectionPane::WorktreeDiff
+                | crate::selection::SelectionPane::SubagentInspector,
             ) => FocusedPane::Transcript,
             None => {
                 let target_id = self.transcript_scroll_target_id();

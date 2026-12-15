@@ -108,6 +108,11 @@ impl App {
         self.worktree_panel.worktree_scroll_offset = output.worktree_scroll;
         self.worktree_panel.worktree_diff_scroll = output.worktree_diff_scroll;
         self.worktree_panel.worktree_diff_max_scroll = output.worktree_diff_max_scroll;
+        if let Some(sub_max) = output.subagent_max_scroll {
+            self.interaction
+                .subagent_inspector_scroll
+                .apply_max_scroll(sub_max);
+        }
         self.interaction.transcript_viewport_height = output.transcript_inner_height;
         self.composer.composer_scroll_y = output.composer_scroll_y;
         self.composer.last_composer_inner_width = output.composer_inner_width;

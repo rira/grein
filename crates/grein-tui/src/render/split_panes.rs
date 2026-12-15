@@ -78,6 +78,7 @@ pub(super) struct SplitRenderOutput {
     pub(super) right_inner_fallback: Option<Rect>,
     pub(super) worktree_diff_scroll: usize,
     pub(super) worktree_diff_max_scroll: usize,
+    pub(super) subagent_max_scroll: Option<usize>,
     pub(super) updated_search: Option<TranscriptSearchState>,
 }
 
@@ -125,6 +126,12 @@ fn render_empty_stage_pane(
 fn effective_focused_slot(state: &AppState, tree_focused: bool) -> Option<SlotId> {
     if tree_focused {
         return None;
+    }
+    if state.interaction.inspected_subagent.is_some()
+        && !state.is_worktree_diff_preview()
+        && state.split.is_stage_focused()
+    {
+        return Some(state.split.stage_slot_id());
     }
     let active_id = state.active_thread_id();
     if state.split.focused_thread_id() == Some(active_id) {
@@ -178,6 +185,7 @@ pub(super) fn render_split_workspace(
     let mut right_inner_fallback = None;
     let mut worktree_diff_scroll = state.worktree_panel.worktree_diff_scroll;
     let mut worktree_diff_max_scroll = state.worktree_panel.worktree_diff_max_scroll;
+    let mut subagent_max_scroll: Option<usize> = None;
     let mut updated_search = None;
 
     for slot in slots {
@@ -218,6 +226,46 @@ pub(super) fn render_split_workspace(
                 rendered_meta: diff_res.meta,
             });
             continue;
+        }
+
+        if is_stage && !showing_worktrees_diff {
+            if let Some((ref parent_id, ref sa_id)) = state.interaction.inspected_subagent {
+                let sub_res = super::subagent_pane::render_subagent_inspector_pane(
+                    f,
+                    slot.rect,
+                    state,
+                    theme,
+                    super::subagent_pane::SubagentPaneOptions {
+                        parent_thread_id: parent_id,
+                        subagent_id: sa_id,
+                        borders: Borders::ALL,
+                        pane_focused,
+                        selection_active,
+                        slot_id: Some(slot.slot_id),
+                        slot_badge: Some(slot.label.as_str()),
+                        capture_lines,
+                    },
+                );
+                subagent_max_scroll = Some(sub_res.max_scroll);
+                if pane_focused || right_inner_fallback.is_none() {
+                    right_inner_fallback = sub_res.inner_rect;
+                }
+                rendered_panes.push(SplitPaneHit {
+                    slot_id: slot.slot_id,
+                    outer_rect: slot.rect,
+                    content_inner: sub_res.inner_rect,
+                    composer_inner: None,
+                    thread_id: None,
+                    kind: SplitPaneKind::SubagentInspector,
+                    is_pinned: false,
+                    is_focused: pane_focused,
+                    is_preview: false,
+                    scroll_y: sub_res.scroll_y,
+                    rendered_lines: sub_res.lines,
+                    rendered_meta: sub_res.meta,
+                });
+                continue;
+            }
         }
 
         let (effective_tid, is_preview) = if is_stage {
@@ -535,6 +583,7 @@ pub(super) fn render_split_workspace(
         right_inner_fallback,
         worktree_diff_scroll,
         worktree_diff_max_scroll,
+        subagent_max_scroll,
         updated_search,
     }
 }

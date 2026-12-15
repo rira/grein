@@ -81,7 +81,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_store.tree_hidden_counts.clear();
     app.thread_store.last_visited_child.clear();
     app.interaction.expanded_subagent_groups.clear();
-    app.interaction.inspected_subagent = None;
+    app.reset_subagent_inspector_state();
     app.dopamine.unread_badges.clear();
     app.dopamine.copy_flash = None;
     app.dopamine.turn_metrics.clear();

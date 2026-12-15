@@ -69,7 +69,7 @@ impl App {
     }
 
     pub(crate) fn is_stage_preview_active(&self) -> bool {
-        if self.is_worktree_diff_preview() {
+        if self.is_worktree_diff_preview() || self.interaction.inspected_subagent.is_some() {
             return true;
         }
         if self.interaction.focused_pane != FocusedPane::Tree
@@ -342,6 +342,7 @@ impl App {
         if slot.index() >= self.split.pane_count() {
             return false;
         }
+        self.clear_inspected_subagent();
         if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
             if !self.thread_store.threads.iter().any(|t| t.id == tid) {
                 return false;

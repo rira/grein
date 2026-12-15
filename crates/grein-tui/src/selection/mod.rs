@@ -10,6 +10,7 @@ pub enum SelectionPane {
     Transcript,
     Terminal,
     WorktreeDiff,
+    SubagentInspector,
 }
 
 /// Inclusive cell-coordinate selection within a single TUI pane.
@@ -44,7 +45,7 @@ impl PaneSelection {
 
 pub fn selection_thread_id(pane: SelectionPane, display_thread_id: &str) -> Option<String> {
     match pane {
-        SelectionPane::WorktreeDiff => None,
+        SelectionPane::WorktreeDiff | SelectionPane::SubagentInspector => None,
         SelectionPane::Transcript | SelectionPane::Terminal => Some(display_thread_id.to_string()),
     }
 }

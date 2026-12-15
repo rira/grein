@@ -37,6 +37,9 @@ impl App {
         if tree_focused && !self.ui_prefs.sidebar_hidden && self.worktree_panel.sidebar_view == SidebarView::Worktrees {
             return (SelectionPane::WorktreeDiff, self.thread_store.active_thread_id.clone());
         }
+        if let Some((ref parent_id, _)) = self.interaction.inspected_subagent {
+            return (SelectionPane::SubagentInspector, parent_id.clone());
+        }
         let display_thread_id =
             if tree_focused && !self.ui_prefs.sidebar_hidden && self.worktree_panel.sidebar_view == SidebarView::Grein {
                 let sel_id = self.selected_tree_thread_info().0;
@@ -66,8 +69,12 @@ impl App {
         if area.width == 0 || area.height == 0 {
             return PaneRects::default();
         }
-        let strip_h = self.active_subagent_strip_height();
         let (pane, display_thread_id) = self.visible_right_pane_target();
+        let strip_h = if pane == SelectionPane::SubagentInspector {
+            0
+        } else {
+            self.active_subagent_strip_height()
+        };
         let show_composer = !self.active_is_terminal()
             && !self.active_is_group()
             && !self.is_group_thread(&display_thread_id)
@@ -147,6 +154,7 @@ impl App {
             SelectionPane::Terminal => 0,
             SelectionPane::Transcript => self.interaction.last_transcript_scroll_y,
             SelectionPane::WorktreeDiff => self.worktree_panel.worktree_diff_scroll,
+            SelectionPane::SubagentInspector => self.interaction.subagent_inspector_scroll.scroll_y,
         }
     }
 
@@ -216,7 +224,9 @@ impl App {
                 };
                 extract_pty_selection(&snap.cells, &snap.row_wrapped, start, end)
             }
-            SelectionPane::Transcript | SelectionPane::WorktreeDiff => {
+            SelectionPane::Transcript
+            | SelectionPane::WorktreeDiff
+            | SelectionPane::SubagentInspector => {
                 extract_lines_selection(lines, meta, start, end)
             }
         }
@@ -280,7 +290,11 @@ impl App {
 
     fn handle_right_pane_press(&mut self, pos: Position, right_inner: Rect) -> bool {
         let (pane, display_thread_id) = self.visible_right_pane_target();
-        if pane != SelectionPane::WorktreeDiff && self.is_group_thread(&display_thread_id) {
+        if !matches!(
+            pane,
+            SelectionPane::WorktreeDiff | SelectionPane::SubagentInspector
+        ) && self.is_group_thread(&display_thread_id)
+        {
             self.clear_pane_selection();
             return true;
         }
@@ -461,6 +475,14 @@ impl App {
         }
 
         let (pane, display_thread_id) = self.visible_right_pane_target();
+        if pane == SelectionPane::SubagentInspector {
+            if is_up {
+                self.scroll_subagent_inspector_up(3);
+            } else {
+                self.scroll_subagent_inspector_down(3);
+            }
+            return true;
+        }
         if self.is_group_thread(&display_thread_id) {
             let vp = self.transcript_viewport_mut(&display_thread_id);
             if is_up {
@@ -508,14 +530,23 @@ impl App {
         }
         if self.thread_store.tree.selected_index() != prev {
             self.clear_pane_selection();
-            let landed_on_thread = self.thread_store.tree.selected_index().is_some_and(|idx| {
-                matches!(
-                    self.thread_store.tree.nodes.get(idx),
-                    Some(TreeNode::Thread(_))
-                )
-            });
-            if landed_on_thread {
-                self.clear_inspected_subagent();
+            let landed_node = self
+                .thread_store
+                .tree
+                .selected_index()
+                .and_then(|idx| self.thread_store.tree.nodes.get(idx))
+                .cloned();
+            match landed_node {
+                Some(TreeNode::Subagent {
+                    parent_thread_id,
+                    subagent_id,
+                    ..
+                }) => {
+                    self.inspect_subagent(parent_thread_id, subagent_id);
+                }
+                _ => {
+                    self.clear_inspected_subagent();
+                }
             }
         }
         let (sel_id, _) = self.selected_tree_thread_info();

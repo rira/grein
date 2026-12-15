@@ -30,6 +30,12 @@ impl App {
                     && self.interaction.focused_pane == FocusedPane::Tree
                 {
                     self.worktree_panel.worktree_diff_scroll = self.worktree_panel.worktree_diff_scroll.saturating_sub(10);
+                } else if self.is_subagent_inspector_visible()
+                    && (!self.split.is_split()
+                        || self.interaction.focused_pane == FocusedPane::Tree
+                        || self.split.is_stage_focused())
+                {
+                    self.scroll_subagent_inspector_up(10);
                 } else {
                     let target_id = self.transcript_scroll_target_id();
                     if self.is_terminal_thread(&target_id) {
@@ -50,6 +56,12 @@ impl App {
                         .worktree_panel.worktree_diff_scroll
                         .saturating_add(10)
                         .min(self.worktree_panel.worktree_diff_max_scroll);
+                } else if self.is_subagent_inspector_visible()
+                    && (!self.split.is_split()
+                        || self.interaction.focused_pane == FocusedPane::Tree
+                        || self.split.is_stage_focused())
+                {
+                    self.scroll_subagent_inspector_down(10);
                 } else {
                     let target_id = self.transcript_scroll_target_id();
                     if self.is_terminal_thread(&target_id) {

@@ -51,14 +51,23 @@ impl App {
 
     fn after_tree_cursor_moved(&mut self) {
         self.clear_pane_selection();
-        let selected_is_thread = self.thread_store.tree.selected_index().is_some_and(|idx| {
-            matches!(
-                self.thread_store.tree.nodes.get(idx),
-                Some(crate::ui::tree::TreeNode::Thread(_))
-            )
-        });
-        if selected_is_thread {
-            self.clear_inspected_subagent();
+        let selected_node = self
+            .thread_store
+            .tree
+            .selected_index()
+            .and_then(|idx| self.thread_store.tree.nodes.get(idx))
+            .cloned();
+        match selected_node {
+            Some(crate::ui::tree::TreeNode::Subagent {
+                parent_thread_id,
+                subagent_id,
+                ..
+            }) => {
+                self.inspect_subagent(parent_thread_id, subagent_id);
+            }
+            _ => {
+                self.clear_inspected_subagent();
+            }
         }
         let (sel_id, _) = self.selected_tree_thread_info();
         self.maybe_request_pty_snapshot(&sel_id);

@@ -221,19 +221,28 @@ impl App {
                 let next_id = next_t.id.clone();
                 self.thread_store.tree.select_index(curr + 1);
                 self.clear_pane_selection();
+                self.clear_inspected_subagent();
                 self.maybe_request_pty_snapshot(&next_id);
                 return true;
             }
-            Some(
-                crate::ui::tree::TreeNode::Subagent {
-                    parent_thread_id, ..
-                }
-                | crate::ui::tree::TreeNode::SubagentGroup {
-                    parent_thread_id, ..
-                },
-            ) if parent_thread_id == &sel_id => {
+            Some(crate::ui::tree::TreeNode::Subagent {
+                parent_thread_id,
+                subagent_id,
+                ..
+            }) if parent_thread_id == &sel_id => {
+                let parent_id = parent_thread_id.clone();
+                let sa_id = subagent_id.clone();
                 self.thread_store.tree.select_index(curr + 1);
                 self.clear_pane_selection();
+                self.inspect_subagent(parent_id, sa_id);
+                return true;
+            }
+            Some(crate::ui::tree::TreeNode::SubagentGroup {
+                parent_thread_id, ..
+            }) if parent_thread_id == &sel_id => {
+                self.thread_store.tree.select_index(curr + 1);
+                self.clear_pane_selection();
+                self.clear_inspected_subagent();
                 return true;
             }
             _ => {}
@@ -471,16 +480,29 @@ impl App {
             } else if self.ui_prefs.sidebar_hidden {
                 self.focus_tree();
             } else if self.selected_tree_is_virtual_subagent() {
-                self.interaction.focused_pane = if self.active_is_group() {
-                    FocusedPane::Tree
-                } else if self.active_is_terminal() {
-                    FocusedPane::Terminal
+                if self.split.is_split() {
+                    self.clear_inspected_subagent();
+                    self.interaction.focused_pane = if self.active_is_group() {
+                        FocusedPane::Tree
+                    } else if self.active_is_terminal() {
+                        FocusedPane::Terminal
+                    } else {
+                        FocusedPane::Composer
+                    };
+                    if !self.active_is_group() {
+                        self.split
+                            .align_focus_with_active(Some(&self.thread_store.active_thread_id));
+                    }
+                } else if self.interaction.inspected_subagent.is_some() {
+                    self.interaction.focused_pane = FocusedPane::Transcript;
                 } else {
-                    FocusedPane::Composer
-                };
-                if self.split.is_split() && !self.active_is_group() {
-                    self.split
-                        .align_focus_with_active(Some(&self.thread_store.active_thread_id));
+                    self.interaction.focused_pane = if self.active_is_group() {
+                        FocusedPane::Tree
+                    } else if self.active_is_terminal() {
+                        FocusedPane::Terminal
+                    } else {
+                        FocusedPane::Composer
+                    };
                 }
                 self.sync_focus_out();
                 self.maybe_queue_terminal_resize();

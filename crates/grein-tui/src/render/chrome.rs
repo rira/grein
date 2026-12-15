@@ -455,6 +455,9 @@ pub(super) fn render_status_bar_with_theme(
             || active_tool.is_some()
             || thought.is_some());
 
+    let inspecting_subagent = !tree_focused
+        && state.is_subagent_inspector_visible()
+        && (!state.split.is_split() || state.split.is_stage_focused());
     let (pill_text, pill_bg, pill_fg) = if tree_focused {
         match state.worktree_panel.sidebar_view {
             SidebarView::Grein => {
@@ -478,6 +481,8 @@ pub(super) fn render_status_bar_with_theme(
                 theme.pill_manage_fg,
             ),
         }
+    } else if inspecting_subagent {
+        (" INSPECT · SUBAGENT ", theme.pill_manage_bg, theme.pill_manage_fg)
     } else if active_is_group {
         (" GROUP ", theme.pill_manage_bg, theme.pill_manage_fg)
     } else if active_is_terminal {
@@ -693,6 +698,15 @@ pub(super) fn render_status_bar_with_theme(
                         .to_string()
                 }
             }
+        } else if inspecting_subagent {
+            let manage_key = state
+                .ui_prefs
+                .keymap
+                .chords_for(BindableAction::EnterManageMode)
+                .first()
+                .map(|c| format_chord_os_aware(c, state.ui_prefs.keymap.preset))
+                .unwrap_or_else(|| "Ctrl+G".to_string());
+            format!("Esc back · PgUp/PgDn scroll · End follow · {manage_key} manage")
         } else {
             format_write_status_hints(
                 state,

@@ -396,6 +396,16 @@ pub(super) fn process_runner_local_event(
         } => {
             apply_provider_quota_loaded(app, thread_id, snapshot, error);
         }
+        RunnerLocalEvent::SubagentsListed { subagents } => {
+            app.apply_subagents_listed(subagents);
+        }
+        RunnerLocalEvent::SubagentTranscriptLoaded {
+            thread_id,
+            subagent_id,
+            snapshot,
+        } => {
+            app.apply_subagent_transcript_loaded(&thread_id, &subagent_id, snapshot);
+        }
     }
 }
 

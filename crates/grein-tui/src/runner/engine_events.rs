@@ -681,11 +681,24 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             subagent,
         } => {
-            let list = app.thread_store.thread_subagents.entry(thread_id).or_default();
+            let subagent_id = subagent.id.clone();
+            let list = app
+                .thread_store
+                .thread_subagents
+                .entry(thread_id.clone())
+                .or_default();
             if let Some(existing) = list.iter_mut().find(|s| s.id == subagent.id) {
                 *existing = subagent;
             } else {
                 list.push(subagent);
+            }
+            if app
+                .interaction
+                .inspected_subagent
+                .as_ref()
+                .is_some_and(|(p, s)| p == &thread_id && s == &subagent_id)
+            {
+                app.queue_subagent_transcript_fetch(&thread_id, &subagent_id, true);
             }
             rebuild_tree_nodes(app);
         }
@@ -706,7 +719,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 .as_ref()
                 .is_some_and(|(p, s)| p == &thread_id && s == &subagent_id)
             {
-                app.interaction.inspected_subagent = None;
+                app.reset_subagent_inspector_state();
             }
             rebuild_tree_nodes(app);
         }

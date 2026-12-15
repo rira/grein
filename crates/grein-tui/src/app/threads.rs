@@ -502,7 +502,7 @@ impl App {
             .cloned()
             .unwrap_or_default();
         let active_id = self.thread_store.active_thread_id.clone();
-        self.interaction.inspected_subagent = None;
+        self.reset_subagent_inspector_state();
         self.transcript_viewport_mut(&active_id);
         self.split.sync_active_selection(active_id.clone());
         self.clear_unread_badge(&active_id);
@@ -585,8 +585,12 @@ impl App {
         let subagent_id = subagent_id.into();
         let next = Some((parent_id.clone(), subagent_id.clone()));
         if self.interaction.inspected_subagent != next {
+            self.reset_subagent_inspector_state();
             self.interaction.inspected_subagent = next;
+            self.queue_subagent_transcript_fetch(&parent_id, &subagent_id, false);
             crate::runner::rebuild_tree_nodes(self);
+        } else if self.interaction.inspected_subagent_snapshot.is_none() {
+            self.queue_subagent_transcript_fetch(&parent_id, &subagent_id, false);
         }
         if let Some(idx) = self.thread_store.tree.nodes.iter().position(|n| {
             matches!(
@@ -603,7 +607,8 @@ impl App {
     }
 
     pub fn clear_inspected_subagent(&mut self) {
-        if self.interaction.inspected_subagent.take().is_some() {
+        if self.interaction.inspected_subagent.is_some() {
+            self.reset_subagent_inspector_state();
             crate::runner::rebuild_tree_nodes(self);
         }
     }
@@ -617,7 +622,7 @@ impl App {
             .as_ref()
             .is_some_and(|(p, _)| p == thread_id)
         {
-            self.interaction.inspected_subagent = None;
+            self.reset_subagent_inspector_state();
         }
     }
 
