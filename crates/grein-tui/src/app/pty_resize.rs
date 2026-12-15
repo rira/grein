@@ -1,32 +1,18 @@
 use ratatui::layout::Rect;
 
-use super::types::{App, AppAction, FocusedPane, SidebarView};
+use super::types::{App, AppAction};
 
 pub(crate) fn visible_split_terminal_sizes(app: &App, area: Rect) -> Vec<(String, u16, u16)> {
     if !app.split.is_split() || area.width == 0 || area.height == 0 {
         return Vec::new();
     }
     let layout = crate::render::compute_app_layout(app, area, 0, true);
-    let slots = app.split.compute_split_rects(layout.transcript_area);
-    let tree_focused = app.interaction.focused_pane == FocusedPane::Tree;
-    let showing_worktrees_diff =
-        tree_focused && !app.ui_prefs.sidebar_hidden && app.worktree_panel.sidebar_view == SidebarView::Worktrees;
-    let has_stage_preview = tree_focused
-        && !app.ui_prefs.sidebar_hidden
-        && app.worktree_panel.sidebar_view == SidebarView::Grein
-        && app
-            .thread_store.tree
-            .selected_index()
-            .and_then(|idx| app.thread_store.tree.nodes.get(idx))
-            .is_some_and(|node| {
-                let sel_id = match node {
-                    crate::ui::tree::TreeNode::Thread(t) => t.id.as_str(),
-                    crate::ui::tree::TreeNode::Anchor(a) => a.thread_id.as_str(),
-                };
-                !app.split.is_pinned(sel_id)
-                    && app.split.active_stage.as_deref() != Some(sel_id)
-                    && !(app.split.active_stage.is_none() && app.is_group_thread(sel_id))
-            });
+    let stage_preview_active = app.is_stage_preview_active();
+    let slots = app
+        .split
+        .compute_split_rects_with_preview(layout.transcript_area, stage_preview_active);
+    let showing_worktrees_diff = app.is_worktree_diff_preview();
+    let has_stage_preview = app.stage_override_preview_id().is_some();
 
     let mut out = Vec::new();
     for slot in slots {

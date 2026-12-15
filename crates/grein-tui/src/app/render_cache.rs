@@ -45,7 +45,7 @@ impl StatusNoticeKind {
         {
             Self::Success
         } else if msg.starts_with("Error:")
-            || msg.starts_with("✖ ")
+            || msg.starts_with("✗ ")
             || msg.contains("failed")
             || msg.starts_with("Unknown ")
             || msg.starts_with("Cannot ")

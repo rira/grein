@@ -15,7 +15,7 @@ mod tests {
             (ThreadStatus::PermissionRequired, "⚠️", "[!]"),
             (ThreadStatus::AwaitingInput, "💬", "[?]"),
             (ThreadStatus::Idle, "✓", "[-]"),
-            (ThreadStatus::Error, "✖", "[x]"),
+            (ThreadStatus::Error, "✗", "[x]"),
         ];
 
         for (status, expected_unicode, expected_ascii) in statuses {

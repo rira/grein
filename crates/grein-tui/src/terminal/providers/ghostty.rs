@@ -52,9 +52,37 @@ impl TerminalAdapter for GhosttyProvider {
     }
 
     fn diagnostic_hints(&self, _env: &TerminalEnv) -> Vec<TerminalHint> {
-        vec![TerminalHint {
-            level: HintLevel::Info,
-            message: "Ghostty detected: run `grein terminal setup ghostty` for recommended `macos-option-as-alt` configuration.".to_string(),
-        }]
+        vec![
+            TerminalHint {
+                level: HintLevel::Info,
+                message: "Ghostty detected: run `grein terminal setup ghostty` for recommended `macos-option-as-alt` configuration.".to_string(),
+            },
+            TerminalHint {
+                level: HintLevel::Info,
+                message: "Ghostty font tip: use a Mono Nerd Font (`* Nerd Font Mono` or `Symbols Nerd Font Mono`) and/or set `adjust-icon-height` in Ghostty config so icons do not expand into trailing spaces.".to_string(),
+            },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_hints_include_mono_nerd_font_and_adjust_icon_height_info_hint() {
+        let hints = GhosttyProvider.diagnostic_hints(&TerminalEnv::default());
+        let font_hint = hints
+            .iter()
+            .find(|h| {
+                h.level == HintLevel::Info
+                    && h.message.contains("Nerd Font Mono")
+                    && h.message.contains("Symbols Nerd Font Mono")
+                    && h.message.contains("adjust-icon-height")
+            });
+        assert!(
+            font_hint.is_some(),
+            "expected Info hint advising Mono Nerd Font / adjust-icon-height, got: {hints:?}"
+        );
     }
 }

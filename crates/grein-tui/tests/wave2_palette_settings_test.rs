@@ -196,11 +196,18 @@ fn all_15_rgb_presets_meet_wcag_aa_in_truecolor_and_256color_modes() {
                 cr_manage >= 4.5,
                 "{preset:?} ({mode}) CR(pill_manage_fg, pill_manage_bg) = {cr_manage:.2} < 4.5"
             );
-            let cr_code = contrast_ratio(p.inline_code, p.inline_code_bg);
-            assert!(
-                cr_code >= 4.5,
-                "{preset:?} ({mode}) CR(inline_code, inline_code_bg) = {cr_code:.2} < 4.5"
+            assert_eq!(
+                p.inline_code_bg,
+                Color::Reset,
+                "{preset:?} ({mode}) inline_code_bg must default to Color::Reset"
             );
+            if p.inline_code_bg != Color::Reset {
+                let cr_code = contrast_ratio(p.inline_code, p.inline_code_bg);
+                assert!(
+                    cr_code >= 4.5,
+                    "{preset:?} ({mode}) CR(inline_code, inline_code_bg) = {cr_code:.2} < 4.5"
+                );
+            }
 
             let cr_comment = contrast_ratio(p.code_comment, p.panel_bg);
             assert!(

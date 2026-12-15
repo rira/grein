@@ -460,28 +460,34 @@ impl App {
             let target_id = self.transcript_scroll_target_id();
             if self.split.is_split() {
                 let stage_slot = self.split.stage_slot_id();
-                if let Some(pane) = self
-                    .split
-                    .rendered_panes
-                    .iter()
-                    .find(|p| p.thread_id.as_deref() == Some(target_id.as_str()))
-                    .or_else(|| {
-                        self.split
-                            .rendered_panes
-                            .iter()
-                            .find(|p| p.slot_id == stage_slot)
-                    })
-                {
-                    let w = pane
-                        .content_inner
-                        .map(|r| r.width)
-                        .unwrap_or_else(|| pane.outer_rect.width.saturating_sub(2));
-                    if w >= 1 {
-                        return w as usize;
+                let stage_preview_active = self.is_stage_preview_active();
+                let expected_count = self.split.visible_pane_count(stage_preview_active);
+                if self.split.rendered_panes.len() == expected_count {
+                    if let Some(pane) = self
+                        .split
+                        .rendered_panes
+                        .iter()
+                        .find(|p| p.thread_id.as_deref() == Some(target_id.as_str()))
+                        .or_else(|| {
+                            self.split
+                                .rendered_panes
+                                .iter()
+                                .find(|p| p.slot_id == stage_slot)
+                        })
+                    {
+                        let w = pane
+                            .content_inner
+                            .map(|r| r.width)
+                            .unwrap_or_else(|| pane.outer_rect.width.saturating_sub(2));
+                        if w >= 1 {
+                            return w as usize;
+                        }
                     }
                 }
                 let layout = crate::render::compute_app_layout(self, area, 0, true);
-                let slots = self.split.compute_split_rects(layout.transcript_area);
+                let slots = self
+                    .split
+                    .compute_split_rects_with_preview(layout.transcript_area, stage_preview_active);
                 let target_slot = self
                     .split
                     .slot_for_thread(&target_id)

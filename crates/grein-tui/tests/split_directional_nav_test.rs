@@ -282,25 +282,31 @@ fn split_state_directional_nav_2_by_2_four_grid_and_cleanup_on_unpin() {
     .unwrap();
     assert_eq!(st.layout, SplitLayout::FourGrid);
     assert!(st.focus_slot(SlotId::Slot1));
+    st.last_focused_pane = None;
 
-    // Clockwise traversal: TL -> TR -> BR -> BL -> TL
+    // Pinned focus in 3-pin layout demounts Stage (Slot4): Slot1=TL, Slot3=BL, Slot2=Full-R
     assert_eq!(st.focus_direction(SplitDirection::Right), Some(SlotId::Slot2));
-    assert_eq!(st.focus_direction(SplitDirection::Down), Some(SlotId::Slot4));
+    assert_eq!(st.focus_direction(SplitDirection::Down), None);
+    assert_eq!(st.focus_direction(SplitDirection::Right), None);
+    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot1));
+    assert_eq!(st.focus_direction(SplitDirection::Down), Some(SlotId::Slot3));
+    assert_eq!(st.focus_direction(SplitDirection::Right), Some(SlotId::Slot2));
     assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot3));
     assert_eq!(st.focus_direction(SplitDirection::Up), Some(SlotId::Slot1));
 
-    // Counter-clockwise traversal: TL -> BL -> BR -> TR -> TL
-    assert_eq!(st.focus_direction(SplitDirection::Down), Some(SlotId::Slot3));
-    assert_eq!(st.focus_direction(SplitDirection::Right), Some(SlotId::Slot4));
+    // Focusing Stage (Slot4) mounts 2x2: Stage exits cleanly to Slot2 (Up) or Slot3 (Left)
+    assert!(st.focus_slot(SlotId::Slot4));
+    assert_eq!(st.focus_direction(SplitDirection::Right), None);
+    assert_eq!(st.focus_direction(SplitDirection::Down), None);
     assert_eq!(st.focus_direction(SplitDirection::Up), Some(SlotId::Slot2));
-    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot1));
+    assert!(st.focus_slot(SlotId::Slot4));
+    assert_eq!(st.focus_direction(SplitDirection::Left), Some(SlotId::Slot3));
 
-    // Outer edges on all 4 quadrants
+    // Outer edges on pinned slots when Stage is demounted
     for (slot, bad_dirs) in [
         (SlotId::Slot1, [SplitDirection::Left, SplitDirection::Up]),
-        (SlotId::Slot2, [SplitDirection::Right, SplitDirection::Up]),
+        (SlotId::Slot2, [SplitDirection::Right, SplitDirection::Down]),
         (SlotId::Slot3, [SplitDirection::Left, SplitDirection::Down]),
-        (SlotId::Slot4, [SplitDirection::Right, SplitDirection::Down]),
     ] {
         assert!(st.focus_slot(slot));
         for dir in bad_dirs {

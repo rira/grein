@@ -554,7 +554,7 @@ impl ThreadTranscript {
                     let mut out = if !*completed {
                         format!("⚙ {tool_name}")
                     } else {
-                        let status = if *is_error { "✖" } else { "✓" };
+                        let status = if *is_error { "✗" } else { "✓" };
                         format!("{status} {tool_name}")
                     };
                     if let Some(sum) = clean_summary(summary.as_deref()) {
@@ -618,7 +618,7 @@ impl ThreadTranscript {
                     ));
                 }
                 TranscriptBlock::ErrorNotice { message } => {
-                    parts.push(format!("✖ Error: {}", trim_trailing_newlines(message)));
+                    parts.push(format!("✗ Error: {}", trim_trailing_newlines(message)));
                 }
             }
         }

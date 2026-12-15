@@ -377,7 +377,7 @@ pub(super) fn render_block_with_theme_tagged(
                 .fg(theme.error)
                 .add_modifier(Modifier::BOLD);
             for (idx, line) in trim_trailing_newlines(message).split('\n').enumerate() {
-                let prefix = if idx == 0 { "✖ Error: " } else { "         " };
+                let prefix = if idx == 0 { "✗ Error: " } else { "         " };
                 out.push(WrappableLine::plain(Line::from(Span::styled(
                     format!("{prefix}{}", line.trim_end_matches('\r')),
                     style,

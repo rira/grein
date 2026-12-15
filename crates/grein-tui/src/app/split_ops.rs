@@ -8,6 +8,71 @@ use crate::split::{
 use super::types::{App, AppAction, FocusedPane, OverlayModal, SidebarView};
 
 impl App {
+    pub(crate) fn is_worktree_diff_preview(&self) -> bool {
+        self.interaction.focused_pane == FocusedPane::Tree
+            && !self.ui_prefs.sidebar_hidden
+            && self.worktree_panel.sidebar_view == SidebarView::Worktrees
+    }
+
+    pub(crate) fn selected_tree_thread_id_str(&self) -> Option<&str> {
+        let idx = self.thread_store.tree.selected_index()?;
+        if !self.thread_store.tree.nodes.is_empty() {
+            match self.thread_store.tree.nodes.get(idx)? {
+                crate::ui::tree::TreeNode::Thread(t) => Some(t.id.as_str()),
+                crate::ui::tree::TreeNode::Anchor(a) => self
+                    .thread_store
+                    .threads
+                    .iter()
+                    .find(|t| t.id == a.thread_id)
+                    .map(|t| t.id.as_str()),
+            }
+        } else {
+            let ordered = crate::ui::compute_ordered_thread_indices(
+                &self.thread_store.threads,
+                &self.thread_store.thread_meta,
+            );
+            let &(thread_idx, _) = ordered.get(idx)?;
+            self.thread_store
+                .threads
+                .get(thread_idx)
+                .map(|t| t.id.as_str())
+        }
+    }
+
+    pub(crate) fn stage_override_preview_id(&self) -> Option<&str> {
+        if self.interaction.focused_pane != FocusedPane::Tree
+            || self.ui_prefs.sidebar_hidden
+            || self.worktree_panel.sidebar_view != SidebarView::Grein
+        {
+            return None;
+        }
+        let sel_id = self.selected_tree_thread_id_str()?;
+        if self.split.is_split() {
+            (!self.split.is_pinned(sel_id)
+                && self.split.active_stage.as_deref() != Some(sel_id)
+                && !(self.split.active_stage.is_none() && self.is_group_thread(sel_id)))
+            .then_some(sel_id)
+        } else {
+            (sel_id != self.thread_store.active_thread_id).then_some(sel_id)
+        }
+    }
+
+    pub(crate) fn is_stage_preview_active(&self) -> bool {
+        if self.is_worktree_diff_preview() {
+            return true;
+        }
+        if self.interaction.focused_pane != FocusedPane::Tree
+            || self.ui_prefs.sidebar_hidden
+            || self.worktree_panel.sidebar_view != SidebarView::Grein
+        {
+            return false;
+        }
+        self.selected_tree_thread_id_str().is_some_and(|sel_id| {
+            !self.split.is_pinned(sel_id)
+                && !(self.split.active_stage.is_none() && self.is_group_thread(sel_id))
+        })
+    }
+
     fn sync_stage_before_pin(&mut self) {
         if !self.split.is_split()
             && self.split.active_stage.is_none()
@@ -271,6 +336,7 @@ impl App {
             self.split.focus_slot(slot);
             self.worktree_panel.sidebar_view = SidebarView::Grein;
             self.ui_prefs.sidebar_unhidden_by_manage = false;
+            self.maybe_queue_terminal_resize();
         } else {
             self.split.focus_slot(slot);
             self.worktree_panel.sidebar_view = SidebarView::Grein;
@@ -333,16 +399,12 @@ impl App {
             }
             return;
         }
-        let total = self.split.pane_count();
-        let cur = self.split.focused_pane.index();
-        let target_idx = if forward {
-            (cur + 1) % total
+        let target = if forward {
+            self.split.next_focus_slot()
         } else {
-            (cur + total - 1) % total
+            self.split.prev_focus_slot()
         };
-        if let Some(target) = SlotId::from_index(target_idx) {
-            let _ = self.focus_split_slot(target);
-        }
+        let _ = self.focus_split_slot(target);
     }
 
     pub(super) fn execute_pin_command(&mut self, rest: &str, from_palette: bool) {

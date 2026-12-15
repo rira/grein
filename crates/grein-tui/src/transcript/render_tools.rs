@@ -20,7 +20,7 @@ pub(super) fn render_tool_call_group(
         .iter()
         .any(|b| matches!(b, TranscriptBlock::ToolCall { is_error: true, .. }));
     let (status_glyph, status_color) = if any_error {
-        ("✖", theme.error)
+        ("✗", theme.error)
     } else {
         ("✓", theme.success)
     };
@@ -156,7 +156,7 @@ pub(super) fn render_tool_call(
     }
 
     let (status_glyph, status_color) = if is_error {
-        ("✖", theme.error)
+        ("✗", theme.error)
     } else {
         ("✓", theme.success)
     };

@@ -279,14 +279,11 @@ pub fn check_terminal_env_with_env(env: &TerminalEnv) -> DoctorCheck {
         colorterm.unwrap_or("<unset>"),
         locale.unwrap_or("<unset>"),
     );
-    if is_apple_terminal {
-        if color_cap != ColorCapability::TrueColor {
-            detail.push_str("; Apple_Terminal uses 256-color palette fallback automatically");
-        }
-        if let Some(hint) = resolved_adapter
-            .as_ref()
-            .and_then(|adapter| adapter.diagnostic_hints(env).into_iter().next())
-        {
+    if is_apple_terminal && color_cap != ColorCapability::TrueColor {
+        detail.push_str("; Apple_Terminal uses 256-color palette fallback automatically");
+    }
+    if let Some(adapter) = resolved_adapter.as_ref() {
+        for hint in adapter.diagnostic_hints(env) {
             detail.push_str("; ");
             detail.push_str(&hint.message);
         }
@@ -675,6 +672,19 @@ mod tests {
             Some("C"),
         );
         assert_eq!(dumb.status, CheckStatus::Warn);
+
+        let ghostty = check_terminal_env_from(
+            Some("xterm-ghostty"),
+            Some("ghostty"),
+            Some("truecolor"),
+            None,
+            Some("/Applications/Ghostty.app/Contents/Resources/ghostty"),
+            Some("en_US.UTF-8"),
+        );
+        assert_eq!(ghostty.status, CheckStatus::Ok);
+        assert!(ghostty.detail.contains("macos-option-as-alt"));
+        assert!(ghostty.detail.contains("Nerd Font Mono"));
+        assert!(ghostty.detail.contains("adjust-icon-height"));
     }
 
     #[test]

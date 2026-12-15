@@ -222,7 +222,7 @@ fn build_plan_summary_line(
     let (icon, icon_color) = if is_live {
         (spin, theme.accent)
     } else if has_failed {
-        ("✖", theme.error)
+        ("✗", theme.error)
     } else {
         ("✓", theme.success)
     };
@@ -329,7 +329,7 @@ fn build_plan_step_line(
             theme_text_style(theme),
         ),
         PlanEntryStatus::Failed => (
-            "✖ ",
+            "✗ ",
             Style::default().fg(theme.error),
             Style::default().fg(theme.error),
         ),

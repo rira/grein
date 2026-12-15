@@ -118,8 +118,16 @@ fn test_style_composer_markdown_and_stops_invariance() {
     let code_start = sample.find("*not italic*").unwrap();
     assert_eq!(styles[code_start - 1].fg, Some(theme.muted));
     assert_eq!(styles[code_start].fg, Some(theme.inline_code));
-    assert_eq!(styles[code_start].bg, Some(theme.inline_code_bg));
+    assert_eq!(styles[code_start].bg, None);
     assert!(!styles[code_start].add_modifier.contains(Modifier::ITALIC));
+
+    let mut chip_overrides = std::collections::BTreeMap::new();
+    chip_overrides.insert("inline_code_bg".to_string(), "#292e42".to_string());
+    let chip_theme = ThemePalette::from_prefs(Some("tokyo-night"), &chip_overrides);
+    let chip_styles = style_composer_markdown("hi `code`", &chip_theme);
+    let chip_idx = "hi `code`".find("code").unwrap();
+    assert_eq!(chip_styles[chip_idx].fg, Some(chip_theme.inline_code));
+    assert_eq!(chip_styles[chip_idx].bg, Some(Color::Rgb(0x29, 0x2e, 0x42)));
 
     let both_start = sample.find("both").unwrap();
     assert!(styles[both_start].add_modifier.contains(Modifier::BOLD | Modifier::ITALIC));
