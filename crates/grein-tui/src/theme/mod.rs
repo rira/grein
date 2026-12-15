@@ -308,11 +308,13 @@ impl ThemePalette {
             &mut adapted.selection_bg,
             &[adapted.panel_bg, adapted.status_bar_bg],
         );
-        nudge_if_collides(
-            self.inline_code_bg,
-            &mut adapted.inline_code_bg,
-            &[adapted.panel_bg, adapted.status_bar_bg, adapted.selection_bg],
-        );
+        if self.inline_code_bg != Color::Reset {
+            nudge_if_collides(
+                self.inline_code_bg,
+                &mut adapted.inline_code_bg,
+                &[adapted.panel_bg, adapted.status_bar_bg, adapted.selection_bg],
+            );
+        }
         nudge_if_collides(
             self.text,
             &mut adapted.text,
@@ -328,11 +330,24 @@ impl ThemePalette {
             &mut adapted.ghost_text,
             &[adapted.text, adapted.panel_bg],
         );
-        nudge_if_collides(
-            self.inline_code,
-            &mut adapted.inline_code,
-            &[adapted.text, adapted.panel_bg, adapted.inline_code_bg],
-        );
+        if self.inline_code_bg == Color::Reset {
+            nudge_if_collides(
+                self.inline_code,
+                &mut adapted.inline_code,
+                &[adapted.text, adapted.panel_bg, adapted.bg],
+            );
+        } else {
+            nudge_if_collides(
+                self.inline_code,
+                &mut adapted.inline_code,
+                &[
+                    adapted.text,
+                    adapted.panel_bg,
+                    adapted.bg,
+                    adapted.inline_code_bg,
+                ],
+            );
+        }
         nudge_if_collides(self.user_text, &mut adapted.user_text, &[adapted.panel_bg]);
         nudge_if_collides(self.code_comment, &mut adapted.code_comment, &[adapted.panel_bg]);
         nudge_if_collides(self.table_header, &mut adapted.table_header, &[adapted.panel_bg]);

@@ -536,20 +536,14 @@ fn test_themed_markdown_comment_color_inline_code_and_strikethrough() {
     assert_eq!(user_line.spans[0].style.fg, Some(palette.user_accent));
     assert_eq!(find_span(user_line, "check ").style.fg, Some(palette.user_text));
     assert_eq!(find_span(user_line, "code").style.fg, Some(palette.inline_code));
-    assert_eq!(
-        find_span(user_line, "code").style.bg,
-        Some(palette.inline_code_bg)
-    );
+    assert_eq!(find_span(user_line, "code").style.bg, None);
 
     let asst_line = lines
         .iter()
         .find(|l| line_text(l).contains("Use val:"))
         .expect("assistant line missing");
     assert_eq!(find_span(asst_line, "val").style.fg, Some(palette.inline_code));
-    assert_eq!(
-        find_span(asst_line, "val").style.bg,
-        Some(palette.inline_code_bg)
-    );
+    assert_eq!(find_span(asst_line, "val").style.bg, None);
 
     let plain_fence_line = lines
         .iter()
@@ -765,9 +759,31 @@ Settings → Connections and A -> B or X => Y, keep `a -> b`.
         .expect("table body row missing");
     assert_eq!(body_row.spans[0].style.fg, Some(palette.table_border));
     assert_eq!(find_span(body_row, "code1").style.fg, Some(palette.inline_code));
+    assert_eq!(find_span(body_row, "code1").style.bg, None);
+
+    let mut chip_overrides = std::collections::BTreeMap::new();
+    chip_overrides.insert("inline_code_bg".to_string(), "#292e42".to_string());
+    let chip_palette = ThemePalette::from_prefs(Some("tokyo-night"), &chip_overrides);
+    let chip_lines = render_markdown_lines_with_width_and_theme(
+        "# User: check `code`\n## Assistant\nUse `val`",
+        80,
+        &chip_palette,
+    );
+    let chip_user = chip_lines
+        .iter()
+        .find(|l| line_text(l).contains("❯ check code"))
+        .expect("chip user line missing");
     assert_eq!(
-        find_span(body_row, "code1").style.bg,
-        Some(palette.inline_code_bg)
+        find_span(chip_user, "code").style.bg,
+        Some(Color::Rgb(0x29, 0x2e, 0x42))
+    );
+    let chip_asst = chip_lines
+        .iter()
+        .find(|l| line_text(l).contains("Use val"))
+        .expect("chip assistant line missing");
+    assert_eq!(
+        find_span(chip_asst, "val").style.bg,
+        Some(Color::Rgb(0x29, 0x2e, 0x42))
     );
     assert_eq!(
         find_span(body_row, "->").style.fg,
