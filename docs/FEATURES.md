@@ -54,7 +54,7 @@ Monitor multiple AI agents and `>_` shells simultaneously using Grein's **Pin + 
     - **`2 panes (1+1)` (`TwoEqual`):** 50/50 side-by-side (`Pin | Stage` or `Stage | Pin`).
     - **`3 panes (1+2)` (`ThreeLeftOneRightTwo`):** 50% left pane + two 50% stacked right panes.
     - **`3 panes (2+1)` (`ThreeLeftTwoRightOne`):** Two 50% stacked left panes + 50% right pane.
-    - **`4 panes (2×2)` (`FourGrid`):** Symmetrical 2×2 grid for 3 pinned panes + Active Stage.
+    - **`4 panes (2×2)` (`FourGrid`):** Symmetrical 2×2 grid when the Active Stage is focused or previewing (hovering an unpinned thread in `MANAGE · GREIN` or `⎇ Diff` in `⎇ Worktrees`); when any pinned pane is focused without a Stage preview, the Active Stage automatically de-mounts and its column partner expands to `50%` height (`1+2` or `2+1`, status badge `split 1+2` / `split 2+1`) while keeping pinned column positions stable.
   - Navigate options in `PinSlotPickerModal` with `←`/`→`/`↑`/`↓` (`h`/`j`/`k`/`l`), `Tab`/`Shift+Tab`, confirm with `Enter` (or jump immediately via `1`–`4`), and cancel with `Esc`/`q`/`Ctrl+C`. Passing a slot digit (`:pin [thread] 1..4`) pins directly without opening the modal.
 - **Automatic `4→3→2→1` Collapse & Focus Reconciliation:**
   - Unpinning a pane via `p` on a pinned row in `MANAGE · GREIN`, `:unpin [thread|1..4]` (`/:unpin`), or `:unpin-all` (`/:unpin-all`) automatically collapses the layout (`4→3→2→1`), keeps focus on the previously focused thread if still visible (or falls back to the Active Stage), and restores the Active Stage cleanly if the last pin is removed.

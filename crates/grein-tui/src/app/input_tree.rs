@@ -93,6 +93,7 @@ impl App {
                         self.clear_pane_selection();
                         let (sel_id, _) = self.selected_tree_thread_info();
                         self.maybe_request_pty_snapshot(&sel_id);
+                        self.maybe_queue_terminal_resize();
                     }
                 }
                 None
@@ -105,6 +106,7 @@ impl App {
                         self.clear_pane_selection();
                         let (sel_id, _) = self.selected_tree_thread_info();
                         self.maybe_request_pty_snapshot(&sel_id);
+                        self.maybe_queue_terminal_resize();
                     }
                 }
                 None
@@ -125,6 +127,7 @@ impl App {
                     self.thread_store.tree.select_index(0);
                     let (sel_id, _) = self.selected_tree_thread_info();
                     self.maybe_request_pty_snapshot(&sel_id);
+                    self.maybe_queue_terminal_resize();
                 }
                 None
             }
@@ -137,6 +140,7 @@ impl App {
                     self.thread_store.tree.select_index(last);
                     let (sel_id, _) = self.selected_tree_thread_info();
                     self.maybe_request_pty_snapshot(&sel_id);
+                    self.maybe_queue_terminal_resize();
                 }
                 None
             }
@@ -149,6 +153,7 @@ impl App {
                         self.thread_store.tree.select_index(0);
                         let (sel_id, _) = self.selected_tree_thread_info();
                         self.maybe_request_pty_snapshot(&sel_id);
+                        self.maybe_queue_terminal_resize();
                     }
                     self.interaction.pending_g_prefix = false;
                 } else {
@@ -165,6 +170,7 @@ impl App {
                     self.thread_store.tree.select_index(last);
                     let (sel_id, _) = self.selected_tree_thread_info();
                     self.maybe_request_pty_snapshot(&sel_id);
+                    self.maybe_queue_terminal_resize();
                 }
                 None
             }

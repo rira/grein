@@ -217,6 +217,20 @@ impl SplitState {
         self.focused_pane == self.stage_slot_id()
     }
 
+    pub fn is_four_grid_stage_demounted(&self, stage_preview_active: bool) -> bool {
+        self.layout == SplitLayout::FourGrid
+            && !stage_preview_active
+            && self.focused_pane != self.stage_slot_id()
+    }
+
+    pub fn visible_pane_count(&self, stage_preview_active: bool) -> usize {
+        if self.is_four_grid_stage_demounted(stage_preview_active) {
+            3
+        } else {
+            self.pane_count()
+        }
+    }
+
     pub fn pinned_slot_for_thread(&self, thread_id: &str) -> Option<SlotId> {
         let mut pin_cursor = 0usize;
         for slot_idx in 0..self.pane_count() {
@@ -525,16 +539,42 @@ impl SplitState {
             .filter(|s| s.index() < self.pane_count() && *s != self.focused_pane);
     }
 
+    fn step_focus_slot(&self, forward: bool) -> SlotId {
+        let total = self.pane_count().max(1);
+        let cur = self.focused_pane.index().min(total - 1);
+        let skip_stage = self.is_four_grid_stage_demounted(false);
+        let stage_idx = self.stage_slot_id().index();
+        let mut idx = cur;
+        for _ in 0..total {
+            idx = if forward {
+                (idx + 1) % total
+            } else {
+                (idx + total - 1) % total
+            };
+            if !(skip_stage && idx == stage_idx) {
+                return SlotId::from_index(idx).unwrap_or(SlotId::Slot1);
+            }
+        }
+        self.focused_pane
+    }
+
+    pub fn next_focus_slot(&self) -> SlotId {
+        self.step_focus_slot(true)
+    }
+
+    pub fn prev_focus_slot(&self) -> SlotId {
+        self.step_focus_slot(false)
+    }
+
     pub fn focus_next_pane(&mut self) -> Option<ThreadId> {
-        let next_idx = (self.focused_pane.index() + 1) % self.pane_count();
-        self.set_focused_pane(SlotId::from_index(next_idx).unwrap_or(SlotId::Slot1));
+        let target = self.next_focus_slot();
+        self.set_focused_pane(target);
         self.focused_thread_id().map(str::to_string)
     }
 
     pub fn focus_prev_pane(&mut self) -> Option<ThreadId> {
-        let total = self.pane_count();
-        let prev_idx = (self.focused_pane.index() + total - 1) % total;
-        self.set_focused_pane(SlotId::from_index(prev_idx).unwrap_or(SlotId::Slot1));
+        let target = self.prev_focus_slot();
+        self.set_focused_pane(target);
         self.focused_thread_id().map(str::to_string)
     }
 
@@ -547,26 +587,67 @@ impl SplitState {
         }
     }
 
+    fn neighbor_1_plus_2(
+        &self,
+        dir: SplitDirection,
+        full_left: SlotId,
+        top_right: SlotId,
+        bottom_right: SlotId,
+    ) -> Option<SlotId> {
+        use SplitDirection::{Down, Left, Right, Up};
+        match (self.focused_pane, dir) {
+            (s, Right) if s == full_left => Some(if self.last_focused_pane == Some(bottom_right) {
+                bottom_right
+            } else {
+                top_right
+            }),
+            (s, Left) if s == top_right || s == bottom_right => Some(full_left),
+            (s, Down) if s == top_right => Some(bottom_right),
+            (s, Up) if s == bottom_right => Some(top_right),
+            _ => None,
+        }
+    }
+
+    fn neighbor_2_plus_1(
+        &self,
+        dir: SplitDirection,
+        top_left: SlotId,
+        bottom_left: SlotId,
+        full_right: SlotId,
+    ) -> Option<SlotId> {
+        use SplitDirection::{Down, Left, Right, Up};
+        match (self.focused_pane, dir) {
+            (s, Left) if s == full_right => Some(if self.last_focused_pane == Some(bottom_left) {
+                bottom_left
+            } else {
+                top_left
+            }),
+            (s, Right) if s == top_left || s == bottom_left => Some(full_right),
+            (s, Down) if s == top_left => Some(bottom_left),
+            (s, Up) if s == bottom_left => Some(top_left),
+            _ => None,
+        }
+    }
+
     pub fn neighbor_slot(&self, dir: SplitDirection) -> Option<SlotId> {
         use SlotId::{Slot1, Slot2, Slot3, Slot4};
         use SplitDirection::{Down, Left, Right, Up};
         use SplitLayout::{FourGrid, Single, ThreeLeftOneRightTwo, ThreeLeftTwoRightOne, TwoEqual};
+        if self.is_four_grid_stage_demounted(false) {
+            let stage_idx = self.stage_slot_id().index();
+            return match stage_idx {
+                0 => self.neighbor_1_plus_2(dir, Slot3, Slot2, Slot4),
+                2 => self.neighbor_1_plus_2(dir, Slot1, Slot2, Slot4),
+                1 => self.neighbor_2_plus_1(dir, Slot1, Slot3, Slot4),
+                _ => self.neighbor_2_plus_1(dir, Slot1, Slot3, Slot2),
+            };
+        }
         match (self.layout, self.focused_pane, dir) {
             (Single, _, _) => None,
             (TwoEqual, Slot1, Right) => Some(Slot2),
             (TwoEqual, Slot2, Left) => Some(Slot1),
-            (ThreeLeftOneRightTwo, Slot1, Right) => {
-                Some(if self.last_focused_pane == Some(Slot3) { Slot3 } else { Slot2 })
-            }
-            (ThreeLeftOneRightTwo, Slot2 | Slot3, Left) => Some(Slot1),
-            (ThreeLeftOneRightTwo, Slot2, Down) => Some(Slot3),
-            (ThreeLeftOneRightTwo, Slot3, Up) => Some(Slot2),
-            (ThreeLeftTwoRightOne, Slot3, Left) => {
-                Some(if self.last_focused_pane == Some(Slot2) { Slot2 } else { Slot1 })
-            }
-            (ThreeLeftTwoRightOne, Slot1 | Slot2, Right) => Some(Slot3),
-            (ThreeLeftTwoRightOne, Slot1, Down) => Some(Slot2),
-            (ThreeLeftTwoRightOne, Slot2, Up) => Some(Slot1),
+            (ThreeLeftOneRightTwo, _, _) => self.neighbor_1_plus_2(dir, Slot1, Slot2, Slot3),
+            (ThreeLeftTwoRightOne, _, _) => self.neighbor_2_plus_1(dir, Slot1, Slot2, Slot3),
             (FourGrid, Slot1, Right) | (FourGrid, Slot4, Up) => Some(Slot2),
             (FourGrid, Slot2, Left) | (FourGrid, Slot3, Up) => Some(Slot1),
             (FourGrid, Slot1, Down) | (FourGrid, Slot4, Left) => Some(Slot3),
@@ -594,6 +675,54 @@ impl SplitState {
     }
 
     pub fn compute_split_rects(&self, area: Rect) -> Vec<SplitPaneSlot> {
+        self.compute_split_rects_with_preview(area, false)
+    }
+
+    pub fn compute_split_rects_with_preview(
+        &self,
+        area: Rect,
+        stage_preview_active: bool,
+    ) -> Vec<SplitPaneSlot> {
+        if self.is_four_grid_stage_demounted(stage_preview_active) {
+            let stage_idx = self.stage_slot_id().index();
+            let left_col_stage = stage_idx == 0 || stage_idx == 2;
+            let three_layout = if left_col_stage {
+                SplitLayout::ThreeLeftOneRightTwo
+            } else {
+                SplitLayout::ThreeLeftTwoRightOne
+            };
+            let three_rects = layout::split_rects_for_layout(three_layout, area);
+            let mut pin_cursor = 0usize;
+            let mut out = Vec::with_capacity(3);
+            for idx in 0..4usize {
+                if idx == stage_idx {
+                    continue;
+                }
+                let slot_id = SlotId::from_index(idx).unwrap_or(SlotId::Slot1);
+                let thread_id = self.pinned.get(pin_cursor).cloned();
+                let pin_num = pin_cursor + 1;
+                pin_cursor += 1;
+                let rect_idx = match (left_col_stage, idx) {
+                    (true, 0 | 2) => 0,
+                    (true, 1) => 1,
+                    (true, _) => 2,
+                    (false, 0) => 0,
+                    (false, 2) => 1,
+                    (false, _) => 2,
+                };
+                out.push(SplitPaneSlot {
+                    slot_id,
+                    slot_index: idx,
+                    label: format!("📌 #{pin_num}"),
+                    rect: three_rects[rect_idx],
+                    thread_id,
+                    is_pinned: true,
+                    is_focused: self.focused_pane == slot_id,
+                });
+            }
+            return out;
+        }
+
         let rects = layout::split_rects_for_layout(self.layout, area);
         let total = rects.len();
         let stage_idx = self.stage_slot.min(total.saturating_sub(1));

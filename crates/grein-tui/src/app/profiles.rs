@@ -279,6 +279,7 @@ impl App {
             self.sync_focus_for_active_thread();
         }
         self.sync_focus_out();
+        self.maybe_queue_terminal_resize();
         true
     }
 

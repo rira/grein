@@ -405,6 +405,7 @@ impl App {
                         .align_focus_with_active(Some(&self.thread_store.active_thread_id));
                 }
                 self.sync_focus_out();
+                self.maybe_queue_terminal_resize();
             } else if self.ui_prefs.sidebar_hidden {
                 self.focus_tree();
             } else {

@@ -49,7 +49,7 @@ use std::io::IsTerminal;
 use std::sync::{Arc, OnceLock};
 
 use crate::app::{
-    AppState, FocusedPane, OverlayModal, PaneFocus, SidebarView, TranscriptRenderCache, UrgentModal,
+    AppState, FocusedPane, OverlayModal, PaneFocus, TranscriptRenderCache, UrgentModal,
 };
 use crate::engine_port::SubagentSnapshot;
 use crate::layout::subagent_strip_height;
@@ -258,22 +258,10 @@ fn render_app_inner(
     let active_id = state.active_thread_id();
     let active_is_terminal = state.is_terminal_thread(active_id);
     let tree_focused = state.interaction.focused_pane == PaneFocus::Tree;
-    let showing_worktrees_diff =
-        tree_focused && !state.ui_prefs.sidebar_hidden && state.worktree_panel.sidebar_view == SidebarView::Worktrees;
-    let preview =
-        if tree_focused && !state.ui_prefs.sidebar_hidden && state.worktree_panel.sidebar_view == SidebarView::Grein {
-            selected_tree_thread(state).filter(|(sel_id, _)| {
-                if state.split.is_split() {
-                    !state.split.is_pinned(sel_id)
-                        && state.split.active_stage.as_deref() != Some(*sel_id)
-                        && !(state.split.active_stage.is_none() && state.is_group_thread(sel_id))
-                } else {
-                    *sel_id != active_id
-                }
-            })
-        } else {
-            None
-        };
+    let showing_worktrees_diff = state.is_worktree_diff_preview();
+    let preview = state
+        .stage_override_preview_id()
+        .and_then(|pid| selected_tree_thread(state).filter(|(id, _)| *id == pid));
     let display_thread_id = preview.map(|(id, _)| id).unwrap_or(active_id);
     let display_is_terminal = state.is_terminal_thread(display_thread_id);
     let display_is_group = state.is_group_thread(display_thread_id);
