@@ -269,18 +269,7 @@ impl ListenerToolTracker {
                         self.active_subagents.remove(&id);
                         self.last_active_seq.remove(&id);
                     }
-                    None => {
-                        if let Some(mut sa) = self.active_subagents.remove(&id) {
-                            self.last_active_seq.remove(&id);
-                            sa.snapshot.status = SubagentStatus::Completed;
-                            sa.snapshot.activity = Some("done".to_string());
-                            runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
-                            runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
-                                thread_id: thread_id.to_string(),
-                                subagent: sa.snapshot,
-                            });
-                        }
-                    }
+                    None => self.complete_layer1_subagent_if_not_terminal(runtime, thread_id, &id),
                     Some(SubagentStatus::Running) => {
                         if !observer.is_confirmed_running(thread_id, &id) {
                             observer.mark_terminal(
@@ -295,19 +284,35 @@ impl ListenerToolTracker {
                     }
                 },
                 SubagentOrigin::ClaudeAgent => {
-                    if let Some(mut sa) = self.active_subagents.remove(&id) {
-                        self.last_active_seq.remove(&id);
-                        sa.snapshot.status = SubagentStatus::Completed;
-                        sa.snapshot.activity = Some("done".to_string());
-                        runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
-                        runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
-                            thread_id: thread_id.to_string(),
-                            subagent: sa.snapshot,
-                        });
-                    }
+                    self.complete_layer1_subagent_if_not_terminal(runtime, thread_id, &id);
                 }
             }
         }
+    }
+
+    fn complete_layer1_subagent_if_not_terminal(
+        &mut self,
+        runtime: &Arc<EngineRuntime>,
+        thread_id: &str,
+        id: &str,
+    ) {
+        let Some(mut sa) = self.active_subagents.remove(id) else {
+            return;
+        };
+        self.last_active_seq.remove(id);
+        if matches!(
+            runtime.layer1_subagent_status(thread_id, id),
+            Some(SubagentStatus::Completed | SubagentStatus::Failed)
+        ) {
+            return;
+        }
+        sa.snapshot.status = SubagentStatus::Completed;
+        sa.snapshot.activity = Some("done".to_string());
+        runtime.record_layer1_subagent(thread_id, sa.snapshot.clone());
+        runtime.emit_tui(EngineStreamEvent::SubagentUpdated {
+            thread_id: thread_id.to_string(),
+            subagent: sa.snapshot,
+        });
     }
 
     pub(super) fn fail_active_subagents(

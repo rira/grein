@@ -103,6 +103,17 @@ impl Layer1SubagentStore {
             .unwrap_or_default()
     }
 
+    pub(crate) fn subagent_status(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> Option<SubagentStatus> {
+        self.by_thread
+            .get(thread_id)
+            .and_then(|list| list.iter().find(|e| e.snapshot.id == subagent_id))
+            .map(|e| e.snapshot.status)
+    }
+
     pub(crate) fn reconcile_parent_idle(
         &mut self,
         thread_id: &str,

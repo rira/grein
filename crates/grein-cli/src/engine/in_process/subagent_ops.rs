@@ -118,6 +118,17 @@ impl EngineRuntime {
         }
     }
 
+    pub(super) fn layer1_subagent_status(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> Option<SubagentStatus> {
+        self.layer1_subagents
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .subagent_status(thread_id, subagent_id)
+    }
+
     pub(super) fn list_all_subagents(&self) -> HashMap<String, Vec<SubagentSnapshot>> {
         let mut merged: HashMap<String, Vec<SubagentSnapshot>> = HashMap::new();
         let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
@@ -150,7 +161,12 @@ impl EngineRuntime {
         }
 
         for list in merged.values_mut() {
-            list.sort_by_key(|s| u8::from(s.status != SubagentStatus::Running));
+            list.sort_by_key(|s| {
+                (
+                    u8::from(s.status != SubagentStatus::Running),
+                    std::cmp::Reverse(s.started_at_ms),
+                )
+            });
             list.truncate(MAX_SUBAGENTS_PER_THREAD);
         }
         merged.retain(|_, v| !v.is_empty());

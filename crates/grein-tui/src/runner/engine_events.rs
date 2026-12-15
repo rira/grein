@@ -719,9 +719,10 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 .as_ref()
                 .is_some_and(|(p, s)| p == &thread_id && s == &subagent_id)
             {
-                app.reset_subagent_inspector_state();
+                app.exit_subagent_inspector();
+            } else {
+                rebuild_tree_nodes(app);
             }
-            rebuild_tree_nodes(app);
         }
         TuiEngineEvent::SideQuestionChunk {
             question_id,

@@ -116,7 +116,7 @@ impl App {
                 let s = subagent_id.clone();
                 self.queue_subagent_transcript_fetch(&p, &s, false);
             } else {
-                self.reset_subagent_inspector_state();
+                self.exit_subagent_inspector();
             }
         }
         crate::runner::rebuild_tree_nodes(self);

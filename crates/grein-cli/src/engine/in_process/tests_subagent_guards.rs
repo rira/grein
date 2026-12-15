@@ -295,3 +295,125 @@ async fn guard_4_engine_idle_and_cancel_turn_reconcile_running_subagents() {
     h.await.unwrap();
     let _ = driver.shutdown().await;
 }
+
+#[tokio::test]
+async fn guard_4_cancelled_layer1_subagent_not_resurrected_on_followup_turn() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
+    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+    deps.subagent_observer = Arc::new(NoopSubagentObserver);
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+    let mut rx = engine.subscribe_tui_events();
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-claude-cancel".into(),
+        Arc::clone(&driver),
+        leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    let (done_tx1, done_rx1) = oneshot::channel();
+    let (ack_tx1, ack_rx1) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::StartSolicited {
+            user_node_id: leaf,
+            done_tx: done_tx1,
+            ack_tx: ack_tx1,
+        })
+        .unwrap();
+    ack_rx1.await.unwrap();
+
+    // Launch ClaudeAgent subagent on turn 1
+    ev_tx
+        .send(DriverEvent::ToolCall {
+            session_id: "s-claude-cancel".into(),
+            tool_call_id: "sa-claude-1".into(),
+            name: "Task".into(),
+            title: "ExploreCancelled".into(),
+            args: json!({"subagent_type": "Explore", "description": "ExploreCancelled"}),
+            status: "pending".into(),
+            kind: None,
+            claude_tool_name: Some("Agent".into()),
+            raw_input: None,
+            parent_tool_use_id: None,
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    // Cancel mid-turn -> layer1 marks sa-claude-1 Failed("cancelled")
+    engine
+        .cancel_turn(&main.thread_id)
+        .await
+        .expect("cancel_turn");
+    assert_eq!(
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-claude-1"),
+        Some(SubagentStatus::Failed)
+    );
+
+    // Finish turn 1 with cancelled PromptCompleted (leaves sa-claude-1 in tracker because launched on current turn)
+    ev_tx
+        .send(DriverEvent::PromptCompleted {
+            session_id: "s-claude-cancel".into(),
+            stop_reason: "cancelled".into(),
+            usage: None,
+        })
+        .unwrap();
+    done_rx1.await.unwrap().expect("turn 1 done");
+    while rx.try_recv().is_ok() {}
+
+    // Turn 2 completes -> must NOT overwrite cancelled layer1 subagent back to Completed("done")
+    let (done_tx2, done_rx2) = oneshot::channel();
+    let (ack_tx2, ack_rx2) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::StartSolicited {
+            user_node_id: leaf,
+            done_tx: done_tx2,
+            ack_tx: ack_tx2,
+        })
+        .unwrap();
+    ack_rx2.await.unwrap();
+    ev_tx
+        .send(DriverEvent::PromptCompleted {
+            session_id: "s-claude-cancel".into(),
+            stop_reason: "end_turn".into(),
+            usage: None,
+        })
+        .unwrap();
+    done_rx2.await.unwrap().expect("turn 2 done");
+
+    assert_eq!(
+        engine
+            .runtime
+            .layer1_subagent_status(&main.thread_id, "sa-claude-1"),
+        Some(SubagentStatus::Failed)
+    );
+    let mut turn2_events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        turn2_events.push(ev);
+    }
+    assert!(
+        !turn2_events.iter().any(|e| matches!(
+            e,
+            TuiEngineEvent::SubagentUpdated { subagent, .. }
+                if subagent.id == "sa-claude-1" && subagent.status == SubagentStatus::Completed
+        )),
+        "cancelled layer1 subagent was resurrected to Completed on turn 2: {turn2_events:?}"
+    );
+
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.unwrap();
+    let _ = driver.shutdown().await;
+}
