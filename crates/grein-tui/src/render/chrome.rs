@@ -506,12 +506,23 @@ pub(super) fn render_status_bar_with_theme(
         });
     }
     if state.split.is_split() {
-        let split_badge = match state.split.layout {
-            crate::split::SplitLayout::Single => "split 1",
-            crate::split::SplitLayout::TwoEqual => "split 2",
-            crate::split::SplitLayout::ThreeLeftOneRightTwo => "split 1+2",
-            crate::split::SplitLayout::ThreeLeftTwoRightOne => "split 2+1",
-            crate::split::SplitLayout::FourGrid => "split 2×2",
+        let split_badge = if state
+            .split
+            .is_four_grid_stage_demounted(state.is_stage_preview_active())
+        {
+            if matches!(state.split.stage_slot_id().index(), 0 | 2) {
+                "split 1+2"
+            } else {
+                "split 2+1"
+            }
+        } else {
+            match state.split.layout {
+                crate::split::SplitLayout::Single => "split 1",
+                crate::split::SplitLayout::TwoEqual => "split 2",
+                crate::split::SplitLayout::ThreeLeftOneRightTwo => "split 1+2",
+                crate::split::SplitLayout::ThreeLeftTwoRightOne => "split 2+1",
+                crate::split::SplitLayout::FourGrid => "split 2×2",
+            }
         };
         let slot_focus_tag = (!tree_focused).then(|| {
             match state.split.slot_target(state.split.focused_pane.index()) {

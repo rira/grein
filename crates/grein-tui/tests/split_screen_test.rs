@@ -887,3 +887,134 @@ fn pin_modal_preserves_stage_and_existing_pins_across_all_transitions() {
     assert_eq!(app_collapse.split.thread_at_slot(0), Some("a1"));
     assert_eq!(app_collapse.split.thread_at_slot(1), Some("a2"));
 }
+
+#[test]
+fn three_pin_auto_demounts_stage_reclaims_half_resizes_shell_and_mounts_on_stage_or_preview() {
+    let mut app = build_multi_pane_app();
+    // 1. Right-column Stage (BR, slot 3): TL=a2(#1), TR=s1(#2, Shell), BL=a3(#3), BR=a1(STG)
+    app.execute_sidebar_command(":pin a2 1");
+    app.execute_sidebar_command(":pin s1 1");
+    app.execute_sidebar_command(":pin a3 3");
+    assert_eq!(app.split.layout, SplitLayout::FourGrid);
+    assert_eq!(app.split.stage_slot, 3);
+    assert_eq!(app.split.focused_pane, SlotId::Slot3); // pinned a3 focused -> Stage demounted!
+
+    app.thread_store
+        .pty_screens
+        .insert("s1".to_string(), make_snapshot(&["shell_ready"], 24, 40));
+
+    let mut term = Terminal::new(TestBackend::new(140, 33)).unwrap();
+    draw_frame_mut(&mut term, &mut app).unwrap();
+
+    // Demounted: 3 visible panes, partner s1 (Slot2) takes full right half (1/2), a2 & a3 take 1/4 each
+    assert_eq!(app.split.rendered_panes.len(), 3);
+    assert!(app.split.hit_for_slot(SlotId::Slot4).is_none());
+    let s1_demounted = app.split.hit_for_slot(SlotId::Slot2).unwrap().clone();
+    let a2_demounted = app.split.hit_for_slot(SlotId::Slot1).unwrap().clone();
+    let a3_demounted = app.split.hit_for_slot(SlotId::Slot3).unwrap().clone();
+    assert_eq!(s1_demounted.outer_rect.height, a2_demounted.outer_rect.height + a3_demounted.outer_rect.height);
+    let half_inner = s1_demounted.content_inner.unwrap();
+    let status_demounted = render_rect(&term, Rect::new(0, 32, 140, 1));
+    assert!(status_demounted.contains("split 2+1"), "{status_demounted}");
+
+    // 2. Focus unpinned thread a1 -> Stage mounts (2x2), partner s1 shrinks to 1/4 & queues PtyResize
+    app.pending_actions.clear();
+    assert!(app.request_activate_thread("a1", true));
+    assert_eq!(app.split.focused_pane, SlotId::Slot4);
+    draw_frame_mut(&mut term, &mut app).unwrap();
+
+    assert_eq!(app.split.rendered_panes.len(), 4);
+    let s1_mounted = app.split.hit_for_slot(SlotId::Slot2).unwrap().clone();
+    let stage_mounted = app.split.hit_for_slot(SlotId::Slot4).unwrap().clone();
+    assert_eq!(s1_mounted.outer_rect.height, stage_mounted.outer_rect.height);
+    let quarter_inner = s1_mounted.content_inner.unwrap();
+    assert!(quarter_inner.height < half_inner.height);
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::PtyResize { thread_id, rows, cols }
+            if thread_id == "s1" && *rows == quarter_inner.height && *cols == quarter_inner.width
+    )));
+    let status_mounted = render_rect(&term, Rect::new(0, 32, 140, 1));
+    assert!(status_mounted.contains("split 2×2"), "{status_mounted}");
+
+    // 3. Return focus to pinned s1 via Ctrl+Shift+Up -> Stage demounts again!
+    app.pending_actions.clear();
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Up,
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT
+    )));
+    assert_eq!(app.split.focused_pane, SlotId::Slot2);
+    assert_eq!(app.active_thread_id(), "s1");
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_eq!(app.split.rendered_panes.len(), 3);
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::PtyResize { thread_id, rows, cols }
+            if thread_id == "s1" && *rows == half_inner.height && *cols == half_inner.width
+    )));
+
+    // 4. Enter MANAGE · GREIN on pinned s1 -> Stage stays demounted; hover unpinned a4 -> Stage mounts (2x2) temporarily!
+    assert!(app.handle_key_event(ctrl('g')));
+    assert_eq!(app.focused_pane(), FocusedPane::Tree);
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_eq!(app.split.rendered_panes.len(), 3);
+
+    app.pending_actions.clear();
+    select_thread_in_tree(&mut app, "a4");
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_eq!(app.split.rendered_panes.len(), 4);
+    let preview_hit = app.split.hit_for_slot(SlotId::Slot4).unwrap().clone();
+    assert!(preview_hit.is_preview);
+    let preview_text = render_rect(&term, preview_hit.outer_rect);
+    assert!(preview_text.contains("Delta response ready"), "{preview_text}");
+    let status_preview = render_rect(&term, Rect::new(0, 32, 140, 1));
+    assert!(status_preview.contains("split 2×2"), "{status_preview}");
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::PtyResize { thread_id, rows, cols }
+            if thread_id == "s1" && *rows == quarter_inner.height && *cols == quarter_inner.width
+    )));
+
+    // 5. Hover pinned s1 and press Enter to return to WRITE -> Stage demounts and s1 expands back to 1/2!
+    app.pending_actions.clear();
+    select_thread_in_tree(&mut app, "s1");
+    assert!(app.handle_key_event(key(KeyCode::Enter)));
+    assert_eq!(app.focused_pane(), FocusedPane::Terminal);
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_eq!(app.split.rendered_panes.len(), 3);
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::PtyResize { thread_id, rows, cols }
+            if thread_id == "s1" && *rows == half_inner.height && *cols == half_inner.width
+    )));
+
+    // 6. Open Worktrees view (Tab from MANAGE) -> mounts Stage for Diff preview; Tab + Enter back to pinned -> demounts!
+    assert!(app.handle_key_event(ctrl('g')));
+    assert!(app.handle_key_event(key(KeyCode::Tab)));
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_eq!(app.split.rendered_panes.len(), 4);
+    assert_eq!(
+        app.split.hit_for_slot(SlotId::Slot4).unwrap().kind,
+        SplitPaneKind::WorktreeDiff
+    );
+    assert!(app.handle_key_event(key(KeyCode::Esc))); // exits Worktrees back to pinned WRITE
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    assert_eq!(app.split.rendered_panes.len(), 3);
+
+    // 7. Left-column Stage (TL, slot 0): status bar shows `split 1+2` when demounted
+    let mut left_app = build_multi_pane_app();
+    left_app.execute_sidebar_command(":pin a2 2"); // L=a1(STG), R=a2(#1)
+    left_app.execute_sidebar_command(":pin a3 2"); // L=a1(STG), TR=a2(#1), BR=a3(#2)
+    left_app.execute_sidebar_command(":pin s1 3"); // TL=a1(STG), TR=a2(#1), BL=s1(#2), BR=a3(#3)
+    assert_eq!(left_app.split.stage_slot, 0);
+    assert_eq!(left_app.split.focused_pane, SlotId::Slot3);
+    draw_frame_mut(&mut term, &mut left_app).unwrap();
+    assert_eq!(left_app.split.rendered_panes.len(), 3);
+    assert!(left_app.split.hit_for_slot(SlotId::Slot1).is_none());
+    let s1_left = left_app.split.hit_for_slot(SlotId::Slot3).unwrap().clone();
+    let a2_left = left_app.split.hit_for_slot(SlotId::Slot2).unwrap().clone();
+    let a3_left = left_app.split.hit_for_slot(SlotId::Slot4).unwrap().clone();
+    assert_eq!(s1_left.outer_rect.height, a2_left.outer_rect.height + a3_left.outer_rect.height);
+    let status_left = render_rect(&term, Rect::new(0, 32, 140, 1));
+    assert!(status_left.contains("split 1+2"), "{status_left}");
+}

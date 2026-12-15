@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::app::{AppState, FocusedPane, PaneFocus, SidebarView, TranscriptRenderCache};
+use crate::app::{AppState, FocusedPane, SidebarView, TranscriptRenderCache};
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
@@ -25,30 +25,16 @@ use super::panes::{
     render_agent_transcript_pane_for_slot, render_terminal_pane_opts_with_color_support,
     render_worktree_diff_pane_opts,
 };
-use super::sidebar::selected_tree_thread;
 
 pub fn visible_split_subagent_count(state: &AppState) -> usize {
     if !state.split.is_split() {
         return state.active_subagent_count();
     }
-    let tree_focused = state.interaction.focused_pane == PaneFocus::Tree;
-    let showing_worktrees_diff = tree_focused
-        && !state.ui_prefs.sidebar_hidden
-        && state.worktree_panel.sidebar_view == SidebarView::Worktrees;
-    let preview_tid = if tree_focused
-        && !state.ui_prefs.sidebar_hidden
-        && state.worktree_panel.sidebar_view == SidebarView::Grein
-    {
-        selected_tree_thread(state)
-            .map(|(sel_id, _)| sel_id)
-            .filter(|sel_id| {
-                !state.split.is_pinned(sel_id)
-                    && state.split.active_stage.as_deref() != Some(*sel_id)
-                    && !(state.split.active_stage.is_none() && state.is_group_thread(sel_id))
-            })
-    } else {
-        None
-    };
+    let showing_worktrees_diff = state.is_worktree_diff_preview();
+    let stage_visible = !state
+        .split
+        .is_four_grid_stage_demounted(state.is_stage_preview_active());
+    let preview_tid = state.stage_override_preview_id();
 
     let mut seen: HashSet<&str> = HashSet::new();
     let mut total = 0usize;
@@ -62,7 +48,7 @@ pub fn visible_split_subagent_count(state: &AppState) -> usize {
                 .map_or(0, Vec::len);
         }
     }
-    if !showing_worktrees_diff {
+    if stage_visible && !showing_worktrees_diff {
         if let Some(tid) = preview_tid.or(state.split.active_stage.as_deref()) {
             if !state.is_terminal_thread(tid) && !state.is_group_thread(tid) && seen.insert(tid) {
                 total += state
@@ -174,7 +160,9 @@ pub(super) fn render_split_workspace(
         active_id
     };
 
-    let slots = state.split.compute_split_rects(main_area);
+    let slots = state
+        .split
+        .compute_split_rects_with_preview(main_area, state.is_stage_preview_active());
     let mut rendered_panes = Vec::with_capacity(slots.len());
     let mut terminal_sizes = Vec::new();
     let mut agent_max_scrolls = Vec::new();

@@ -155,6 +155,13 @@ fn split_geometry_supports_all_five_layouts_including_1_plus_2_and_2_plus_1() {
     st.pin_with_assignment("a3", m2.selected_option().unwrap().assignment)
         .unwrap();
     assert_eq!(st.layout, SplitLayout::FourGrid);
+    let demounted = st.compute_split_rects(area);
+    assert_eq!(demounted.len(), 3);
+    assert_eq!(demounted[0].rect.width, 60);
+    assert_eq!(demounted[0].rect.height, 40);
+    assert_eq!(demounted[0].thread_id.as_deref(), Some("s1"));
+
+    assert!(st.focus_slot(st.stage_slot_id()));
     let slots = st.compute_split_rects(area);
     assert_eq!(slots.len(), 4);
     for slot in &slots {

@@ -196,7 +196,9 @@ impl App {
     }
 
     fn effective_split_hits(&self) -> Vec<SplitPaneHit> {
-        if !self.split.rendered_panes.is_empty() {
+        let stage_preview_active = self.is_stage_preview_active();
+        let expected_count = self.split.visible_pane_count(stage_preview_active);
+        if !self.split.rendered_panes.is_empty() && self.split.rendered_panes.len() == expected_count {
             return self.split.rendered_panes.clone();
         }
         let Some(area) = self.interaction.last_frame_area else {
@@ -206,7 +208,9 @@ impl App {
             return Vec::new();
         }
         let layout = crate::render::compute_app_layout(self, area, 0, true);
-        let slots = self.split.compute_split_rects(layout.transcript_area);
+        let slots = self
+            .split
+            .compute_split_rects_with_preview(layout.transcript_area, stage_preview_active);
         slots
             .into_iter()
             .map(|slot| {

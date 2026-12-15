@@ -399,6 +399,7 @@ impl App {
             }
         }
         self.sync_focus_out();
+        self.maybe_queue_terminal_resize();
     }
 
     pub fn open_worktrees_sidebar_view(&mut self, filter_query: Option<String>) {
