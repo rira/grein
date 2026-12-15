@@ -690,6 +690,7 @@ async fn test_e2e_stepped_workflow_composer_streaming_branch_isolation_shell_per
 
     let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
     let mut app = App::new();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     apply_hydrated_session(&mut app, &session);
 
     // 1. Composer-first startup: typing directly populates input_buffer without Tab
@@ -1300,6 +1301,7 @@ async fn test_e2e_tree_vertical_scrolling_short_viewport() {
     // Stepped scroll_offset verification on single App instance
     let (threads_c, _) = make_threads();
     let mut app = App::new();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     apply_hydrated_session(
         &mut app,
         &HydratedSession {
@@ -1534,7 +1536,9 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
     let mut terminal_idle = Terminal::new(TestBackend::new(120, 32)).unwrap();
     let (key_tx_a, key_rx_a) = mpsc::unbounded_channel();
     let handle_a = tokio::spawn(async move {
-        run_with_engine_events(&mut terminal_idle, App::new(), engine_idle_dyn, key_rx_a).await?;
+        let mut app = App::new();
+        app.ui_prefs.chrome_visibility.show_subagents = true;
+        run_with_engine_events(&mut terminal_idle, app, engine_idle_dyn, key_rx_a).await?;
         Ok::<_, io::Error>(terminal_idle)
     });
 
@@ -1573,7 +1577,9 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
     let mut terminal_busy = Terminal::new(TestBackend::new(120, 32)).unwrap();
     let (key_tx_b, key_rx_b) = mpsc::unbounded_channel();
     let handle_b = tokio::spawn(async move {
-        run_with_engine_events(&mut terminal_busy, App::new(), engine_busy_dyn, key_rx_b).await?;
+        let mut app = App::new();
+        app.ui_prefs.chrome_visibility.show_subagents = true;
+        run_with_engine_events(&mut terminal_busy, app, engine_busy_dyn, key_rx_b).await?;
         Ok::<_, io::Error>(terminal_busy)
     });
 
@@ -1662,6 +1668,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
 
     // Stepped transition check: ThoughtChunk preview and SubagentRemoved auto-hide
     let mut app = App::new();
+    app.ui_prefs.chrome_visibility.show_subagents = true;
     apply_hydrated_session(
         &mut app,
         &HydratedSession {

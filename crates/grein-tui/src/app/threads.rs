@@ -323,16 +323,24 @@ impl App {
             .map(str::to_string)
     }
 
+    pub fn active_subagent_strip_height(&self) -> u16 {
+        if !self.ui_prefs.chrome_visibility.show_subagents {
+            return 0;
+        }
+        let sub_count = self
+            .thread_store
+            .thread_subagents
+            .get(&self.thread_store.active_thread_id)
+            .map_or(0, Vec::len);
+        crate::layout::subagent_strip_height(sub_count)
+    }
+
     pub fn current_terminal_dims_or_default(&self) -> (u16, u16) {
         if self.interaction.terminal_pane_size.0 >= 1 && self.interaction.terminal_pane_size.1 >= 1 {
             return self.interaction.terminal_pane_size;
         }
         if let Some(area) = self.interaction.last_frame_area {
-            let sub_count = self
-                .thread_store.thread_subagents
-                .get(&self.thread_store.active_thread_id)
-                .map_or(0, Vec::len);
-            let strip_h = crate::layout::subagent_strip_height(sub_count);
+            let strip_h = self.active_subagent_strip_height();
             let layout = crate::render::compute_app_layout(self, area, strip_h, true);
             let term = layout.transcript_area;
             let cols = if self.ui_prefs.sidebar_hidden {
@@ -377,11 +385,7 @@ impl App {
         let Some(area) = self.interaction.last_frame_area else {
             return;
         };
-        let sub_count = self
-            .thread_store.thread_subagents
-            .get(&self.thread_store.active_thread_id)
-            .map_or(0, Vec::len);
-        let strip_h = crate::layout::subagent_strip_height(sub_count);
+        let strip_h = self.active_subagent_strip_height();
         let layout = crate::render::compute_app_layout(self, area, strip_h, true);
         let term = layout.transcript_area;
         let cols = if self.ui_prefs.sidebar_hidden {
@@ -498,6 +502,7 @@ impl App {
             .cloned()
             .unwrap_or_default();
         let active_id = self.thread_store.active_thread_id.clone();
+        self.interaction.inspected_subagent = None;
         self.transcript_viewport_mut(&active_id);
         self.split.sync_active_selection(active_id.clone());
         self.clear_unread_badge(&active_id);
@@ -571,6 +576,74 @@ impl App {
             .unwrap_or_default()
     }
 
+    pub fn inspect_subagent(
+        &mut self,
+        parent_id: impl Into<String>,
+        subagent_id: impl Into<String>,
+    ) {
+        let parent_id = parent_id.into();
+        let subagent_id = subagent_id.into();
+        let next = Some((parent_id.clone(), subagent_id.clone()));
+        if self.interaction.inspected_subagent != next {
+            self.interaction.inspected_subagent = next;
+            crate::runner::rebuild_tree_nodes(self);
+        }
+        if let Some(idx) = self.thread_store.tree.nodes.iter().position(|n| {
+            matches!(
+                n,
+                crate::ui::tree::TreeNode::Subagent {
+                    parent_thread_id,
+                    subagent_id: sid,
+                    ..
+                } if parent_thread_id == &parent_id && sid == &subagent_id
+            )
+        }) {
+            self.thread_store.tree.select_index(idx);
+        }
+    }
+
+    pub fn clear_inspected_subagent(&mut self) {
+        if self.interaction.inspected_subagent.take().is_some() {
+            crate::runner::rebuild_tree_nodes(self);
+        }
+    }
+
+    pub fn clear_thread_subagents_state(&mut self, thread_id: &str) {
+        self.thread_store.thread_subagents.remove(thread_id);
+        self.interaction.expanded_subagent_groups.remove(thread_id);
+        if self
+            .interaction
+            .inspected_subagent
+            .as_ref()
+            .is_some_and(|(p, _)| p == thread_id)
+        {
+            self.interaction.inspected_subagent = None;
+        }
+    }
+
+    pub(crate) fn selected_tree_is_virtual_subagent(&self) -> bool {
+        self.interaction.focused_pane == super::types::FocusedPane::Tree
+            && self.worktree_panel.sidebar_view == super::types::SidebarView::Grein
+            && self.thread_store.tree.selected_index().is_some_and(|idx| {
+                matches!(
+                    self.thread_store.tree.nodes.get(idx),
+                    Some(
+                        crate::ui::tree::TreeNode::Subagent { .. }
+                            | crate::ui::tree::TreeNode::SubagentGroup { .. }
+                    )
+                )
+            })
+    }
+
+    pub(crate) fn guard_virtual_subagent_mutation(&mut self) -> bool {
+        if self.selected_tree_is_virtual_subagent() {
+            self.set_persistent_notice("Subagent rows are read-only — select a thread first");
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn selected_tree_thread_info(&self) -> (String, String) {
         let selected_id = self
             .thread_store.tree
@@ -579,6 +652,12 @@ impl App {
             .map(|node| match node {
                 crate::ui::tree::TreeNode::Thread(t) => t.id.clone(),
                 crate::ui::tree::TreeNode::Anchor(a) => a.thread_id.clone(),
+                crate::ui::tree::TreeNode::Subagent {
+                    parent_thread_id, ..
+                }
+                | crate::ui::tree::TreeNode::SubagentGroup {
+                    parent_thread_id, ..
+                } => parent_thread_id.clone(),
             })
             .unwrap_or_else(|| self.thread_store.active_thread_id.clone());
         let title = self
@@ -587,7 +666,9 @@ impl App {
             .and_then(|idx| self.thread_store.tree.nodes.get(idx))
             .and_then(|node| match node {
                 crate::ui::tree::TreeNode::Thread(t) => Some(t.title.clone()),
-                crate::ui::tree::TreeNode::Anchor(_) => None,
+                crate::ui::tree::TreeNode::Anchor(_)
+                | crate::ui::tree::TreeNode::Subagent { .. }
+                | crate::ui::tree::TreeNode::SubagentGroup { .. } => None,
             })
             .unwrap_or_else(|| self.thread_title_or_empty(&selected_id));
         (selected_id, title)

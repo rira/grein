@@ -505,6 +505,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             next_active_thread_id,
         } => {
             app.thread_store.remove_thread(&thread_id);
+            app.clear_thread_subagents_state(&thread_id);
             app.render_cache.remove_thread(&thread_id);
             app.split.remove_thread(&thread_id);
             app.clear_unread_badge(&thread_id);
@@ -686,6 +687,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             } else {
                 list.push(subagent);
             }
+            rebuild_tree_nodes(app);
         }
         TuiEngineEvent::SubagentRemoved {
             thread_id,
@@ -695,8 +697,18 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 list.retain(|s| s.id != subagent_id);
                 if list.is_empty() {
                     app.thread_store.thread_subagents.remove(&thread_id);
+                    app.interaction.expanded_subagent_groups.remove(&thread_id);
                 }
             }
+            if app
+                .interaction
+                .inspected_subagent
+                .as_ref()
+                .is_some_and(|(p, s)| p == &thread_id && s == &subagent_id)
+            {
+                app.interaction.inspected_subagent = None;
+            }
+            rebuild_tree_nodes(app);
         }
         TuiEngineEvent::SideQuestionChunk {
             question_id,

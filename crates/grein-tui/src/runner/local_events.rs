@@ -136,10 +136,12 @@ pub(super) fn process_runner_local_event(
                 .entry(thread_id.clone())
                 .and_modify(|m| m.agent_provider = Some(provider.clone()))
                 .or_insert_with(|| ThreadMeta {
-                    thread_id,
+                    thread_id: thread_id.clone(),
                     agent_provider: Some(provider),
                     ..ThreadMeta::default()
                 });
+            app.clear_thread_subagents_state(&thread_id);
+            rebuild_nodes(app);
             app.set_positive_toast(format!("Switched agent to {label}"));
         }
         RunnerLocalEvent::PtySnapshotLoaded { thread_id, snapshot } => {

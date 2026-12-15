@@ -1291,7 +1291,7 @@ fn test_chrome_visibility_prefs_defaults_and_serde_partial_json() {
     assert!(defaults.show_model);
     assert!(defaults.show_effort);
     assert!(defaults.show_context_usage);
-    assert!(defaults.show_subagents);
+    assert!(!defaults.show_subagents);
     assert!(!defaults.hide_zero_subagents);
     assert!(defaults.header_show_project);
     assert!(!defaults.header_show_branch);
@@ -1335,7 +1335,7 @@ fn test_chrome_visibility_keymap_and_bang_shell_store_codecs_and_reopen() {
         show_model: true,
         show_effort: false,
         show_context_usage: true,
-        show_subagents: false,
+        show_subagents: true,
         hide_zero_subagents: true,
         header_show_project: false,
         header_show_branch: true,

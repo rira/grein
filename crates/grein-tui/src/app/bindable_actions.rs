@@ -103,6 +103,9 @@ impl App {
                         return;
                     }
                 }
+                if self.guard_virtual_subagent_mutation() {
+                    return;
+                }
                 let parent_id = self.selected_or_active_thread_id();
                 let parent = (!parent_id.is_empty()).then_some(parent_id);
                 self.dispatch_create_terminal(parent, None);
@@ -121,6 +124,9 @@ impl App {
                 self.dispatch_create_terminal(None, cwd);
             }
             BindableAction::ForkThread => {
+                if self.guard_virtual_subagent_mutation() {
+                    return;
+                }
                 let source_thread_id = self.selected_or_active_thread_id();
                 self.interaction.status_notice = None;
                 if self.is_group_thread(&source_thread_id) {
@@ -138,6 +144,9 @@ impl App {
                 }
             }
             BindableAction::Worktree => {
+                if self.guard_virtual_subagent_mutation() {
+                    return;
+                }
                 let thread_id = self.selected_or_active_thread_id();
                 if self.is_group_thread(&thread_id) {
                     self.interaction.status_notice = Some("Group folders do not use worktrees".to_string());
