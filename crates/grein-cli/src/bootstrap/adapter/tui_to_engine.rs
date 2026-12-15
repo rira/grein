@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -9,8 +10,9 @@ use grein_core::port::outbound::PreferenceRepository;
 use grein_tui::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, HydratedSession,
     HydratedThread, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
-    SideQuestionContextMode, SideQuestionDispatchResult, ThreadMeta, TuiEngineEvent,
-    TuiEnginePort, UserPreferencesSnapshot, WorktreeEntry,
+    SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot,
+    SubagentTranscriptSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot,
+    WorktreeEntry,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -296,6 +298,30 @@ where
     ) -> io::Result<Option<ProviderQuotaSnapshot>> {
         match self.client.provider_quota(thread_id).await {
             Ok(quota) => Ok(quota),
+            Err(err) if is_unsupported_engine_error(&err) => Ok(None),
+            Err(err) => Err(to_io(err)),
+        }
+    }
+
+    async fn list_subagents(&self) -> io::Result<HashMap<String, Vec<SubagentSnapshot>>> {
+        match self.client.list_subagents().await {
+            Ok(map) => Ok(map),
+            Err(err) if is_unsupported_engine_error(&err) => Ok(HashMap::new()),
+            Err(err) => Err(to_io(err)),
+        }
+    }
+
+    async fn subagent_transcript(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> io::Result<Option<SubagentTranscriptSnapshot>> {
+        match self
+            .client
+            .subagent_transcript(thread_id, subagent_id)
+            .await
+        {
+            Ok(snap) => Ok(snap),
             Err(err) if is_unsupported_engine_error(&err) => Ok(None),
             Err(err) => Err(to_io(err)),
         }

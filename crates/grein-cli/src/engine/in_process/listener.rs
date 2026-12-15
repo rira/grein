@@ -133,6 +133,7 @@ impl ListenerContext {
             self.wakeup_seq,
             true,
         );
+        self.runtime.reconcile_parent_idle(&self.thread_id, false);
     }
 
     fn finalize_unsolicited(&mut self) {
@@ -651,6 +652,7 @@ impl ListenerContext {
                     self.wakeup_seq,
                     false,
                 );
+                self.runtime.reconcile_parent_idle(&self.thread_id, false);
                 let (cached_opts, cached_cmds) = if let Ok(state) = self.runtime.lock() {
                     state
                         .active_acp_sessions
@@ -815,7 +817,7 @@ pub(super) fn spawn_session_listener_with_observer(
 ) -> tokio::task::JoinHandle<()> {
     subagent_observer.bind_thread_session(&thread_id, &session_id, None);
     tokio::spawn(async move {
-        let (tool_tracker, _shutdown_guard) = ListenerToolTracker::new();
+        let tool_tracker = ListenerToolTracker::new();
         let mut ctx = ListenerContext {
             runtime,
             subagent_observer,

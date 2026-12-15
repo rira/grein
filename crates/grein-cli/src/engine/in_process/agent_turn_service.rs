@@ -572,11 +572,13 @@ impl AgentTurnService {
             })
         };
         let Some((sid, provider_id, driver_scope_key)) = session_info else {
+            self.runtime.reconcile_parent_idle(thread_id, true);
             return Ok(());
         };
         if let Some(provider) = self.runtime.driver_registry.get(&provider_id) {
             provider.cancel_session(&driver_scope_key, &sid).await?;
         }
+        self.runtime.reconcile_parent_idle(thread_id, true);
         Ok(())
     }
 }

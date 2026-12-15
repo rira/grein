@@ -654,6 +654,7 @@ impl EngineRuntime {
                     .await;
             }
         }
+        self.clear_thread_subagents_from_all_observers(thread_id);
         Ok(())
     }
 }

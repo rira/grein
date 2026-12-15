@@ -476,3 +476,157 @@ done
 
     server.abort();
 }
+
+#[tokio::test]
+async fn subagent_list_and_transcript_rpc_socket_and_client_roundtrip() {
+    use grein_core::port::dto::{SubagentSnapshot, SubagentStatus, SubagentTranscriptEntryKind};
+    use grein_core::storage::sqlite::SqliteStorage;
+
+    use super::super::ports::AgentTurnPort;
+    use super::super::EngineDependencies;
+    use crate::subagent_watch::{SubagentObserverPort, SubagentWatcher};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let brain = temp.path().join("brain");
+    let child_log = brain.join("child-rpc-1/.system_generated/logs/transcript.jsonl");
+    std::fs::create_dir_all(child_log.parent().unwrap()).expect("mkdir");
+    std::fs::write(
+        &child_log,
+        format!(
+            "{}\n{}\n",
+            json!({"step_index": 1, "thinking": "Checking RPC", "timestamp_ms": 1100}),
+            json!({
+                "step_index": 2,
+                "tool_calls": [{"name": "read_file", "args": {"Path": "src/lib.rs"}}],
+                "timestamp_ms": 1200
+            })
+        ),
+    )
+    .expect("write child log");
+
+    let watcher = SubagentWatcher::unattached(brain);
+    let storage = Arc::new(SqliteStorage::in_memory().expect("sqlite"));
+    let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+    deps.subagent_observer = Arc::clone(&watcher) as Arc<dyn SubagentObserverPort>;
+    let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
+    let main = engine.ensure_main_thread().await.expect("main");
+
+    watcher.register_subagent(
+        &main.thread_id,
+        SubagentSnapshot {
+            id: "sa-rich".to_string(),
+            role: "RPC Auditor".to_string(),
+            agent_type: "research".to_string(),
+            model: Some("gemini-2.5-pro".to_string()),
+            activity: Some("reading".to_string()),
+            status: SubagentStatus::Completed,
+            started_at_ms: 1000,
+        },
+    );
+    watcher.ingest_tool_output(
+        &main.thread_id,
+        "sa-rich",
+        "Created the following subagent:\n{\"conversationId\":\"child-rpc-1\"}",
+    );
+    watcher.register_subagent(
+        &main.thread_id,
+        SubagentSnapshot {
+            id: "sa-fallback".to_string(),
+            role: "Unlinked Worker".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            activity: Some("running".to_string()),
+            status: SubagentStatus::Running,
+            started_at_ms: 2000,
+        },
+    );
+
+    // 1. Direct JSON-RPC param validation & missing subagent -> null
+    let bad_resp: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            engine.as_ref(),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "session.subagent_transcript",
+                "params": {"thread_id": "   ", "subagent_id": "sa-rich"}
+            })
+            .to_string(),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_eq!(bad_resp["error"]["code"], -32602);
+
+    let missing_resp: Value = serde_json::from_str(
+        &dispatch_json_rpc(
+            engine.as_ref(),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session.subagent_transcript",
+                "params": {"thread_id": main.thread_id, "subagent_id": "nope"}
+            })
+            .to_string(),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_eq!(missing_resp["result"], Value::Null);
+
+    // 2. Live Unix socket server + UnixSocketEngineClient + DaemonClient roundtrip
+    let sock_path = temp.path().join("subagents.sock");
+    let sock_clone = sock_path.clone();
+    let engine_clone = Arc::clone(&engine);
+    let server = tokio::spawn(async move {
+        let _ = run_daemon_with_engine(sock_clone, engine_clone).await;
+    });
+    for _ in 0..50 {
+        if sock_path.exists() && UnixStream::connect(&sock_path).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let sock_client = UnixSocketEngineClient::connect(&sock_path)
+        .await
+        .expect("connect UnixSocketEngineClient");
+    let map = sock_client.list_subagents().await.expect("list_subagents");
+    let subs = map.get(&main.thread_id).expect("thread subagents");
+    assert_eq!(subs.len(), 2);
+    assert_eq!(subs[0].id, "sa-fallback");
+    assert_eq!(subs[1].id, "sa-rich");
+
+    let rich = sock_client
+        .subagent_transcript(&main.thread_id, "sa-rich")
+        .await
+        .expect("subagent_transcript")
+        .expect("rich snapshot");
+    assert!(rich.has_rich_log);
+    assert_eq!(rich.entries.len(), 2);
+    assert_eq!(rich.entries[0].kind, SubagentTranscriptEntryKind::Thought);
+    assert_eq!(rich.entries[1].kind, SubagentTranscriptEntryKind::ToolCall);
+
+    let fallback = sock_client
+        .subagent_transcript(&main.thread_id, "sa-fallback")
+        .await
+        .expect("fallback transcript")
+        .expect("fallback snapshot");
+    assert!(!fallback.has_rich_log);
+    assert_eq!(fallback.entries.len(), 1);
+    assert_eq!(fallback.entries[0].kind, SubagentTranscriptEntryKind::Status);
+
+    let mut raw = connect_to_daemon(&sock_path)
+        .await
+        .expect("connect DaemonClient");
+    let raw_list = raw.session_list_subagents().await.expect("raw list");
+    assert_eq!(raw_list["result"][&main.thread_id].as_array().map(Vec::len), Some(2));
+    let raw_tx = raw
+        .session_subagent_transcript(&main.thread_id, "sa-rich")
+        .await
+        .expect("raw transcript");
+    assert_eq!(raw_tx["result"]["subagent_id"], "sa-rich");
+    assert_eq!(raw_tx["result"]["has_rich_log"], true);
+
+    server.abort();
+}

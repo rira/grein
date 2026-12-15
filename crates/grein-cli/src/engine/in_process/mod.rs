@@ -23,7 +23,10 @@ use super::ports::{AgentIsolationPort, EngineEventPort, IsolationBackendKey, Pol
 use super::types::{
     storage_err, AcpBackendConfig, EngineError, RegisteredAgentProvider, UNSOLICITED_QUIET_TIMEOUT,
 };
-use crate::subagent_watch::{SubagentObserverPort, SubagentWatcher};
+use crate::subagent_watch::{
+    retention::Layer1SubagentStore, SubagentObserverPort, SubagentWatcher,
+    DEFAULT_STALE_QUIET_THRESHOLD,
+};
 
 mod acp_session;
 mod agent_config;
@@ -46,6 +49,7 @@ mod registries;
 mod session_replay;
 mod shell_service;
 mod side_question_service;
+mod subagent_ops;
 mod task_tracker;
 #[cfg(test)]
 mod tests_listener;
@@ -57,6 +61,8 @@ mod tests_pty;
 mod tests_quota;
 #[cfg(test)]
 mod tests_side_question;
+#[cfg(test)]
+mod tests_subagent_guards;
 #[cfg(test)]
 mod tests_workspace_roots;
 #[cfg(test)]
@@ -158,7 +164,8 @@ pub(in crate::engine) struct EngineRuntime {
     pub(in crate::engine::in_process) event_bus: Arc<EventBus>,
     pub(super) next_perm_seq: AtomicU64,
     pub(super) unsolicited_quiet_timeout: Mutex<Duration>,
-    pub(super) subagent_removal_delay: Mutex<Duration>,
+    pub(super) subagent_stale_quiet_threshold: Mutex<Duration>,
+    pub(super) layer1_subagents: Mutex<Layer1SubagentStore>,
     pub(super) repo_remote_cache: Mutex<HashMap<PathBuf, Option<String>>>,
     pub(super) active_pty_sessions: Arc<Mutex<HashMap<String, Arc<dyn TerminalPtyHandle>>>>,
     pub(in crate::engine) pending_pty_sizes: Arc<Mutex<HashMap<String, (u16, u16)>>>,
@@ -195,6 +202,7 @@ impl EngineRuntime {
     pub(super) fn clear_thread_from_all_observers(&self, thread_id: &str) {
         self.driver_registry
             .clear_thread_from_all_observers(thread_id, &*self.subagent_observer);
+        self.clear_layer1_thread(thread_id);
     }
 
     pub(super) fn state_dir(&self) -> PathBuf {
@@ -219,13 +227,6 @@ impl EngineRuntime {
     pub(super) fn quiet_timeout(&self) -> Duration {
         *self
             .unsolicited_quiet_timeout
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-    }
-
-    pub(super) fn subagent_removal_delay(&self) -> Duration {
-        *self
-            .subagent_removal_delay
             .lock()
             .unwrap_or_else(|p| p.into_inner())
     }
@@ -372,7 +373,8 @@ impl InProcessEngine {
             event_bus,
             next_perm_seq: AtomicU64::new(1),
             unsolicited_quiet_timeout: Mutex::new(UNSOLICITED_QUIET_TIMEOUT),
-            subagent_removal_delay: Mutex::new(Duration::from_millis(2500)),
+            subagent_stale_quiet_threshold: Mutex::new(DEFAULT_STALE_QUIET_THRESHOLD),
+            layer1_subagents: Mutex::new(Layer1SubagentStore::default()),
             repo_remote_cache: Mutex::new(HashMap::new()),
             active_pty_sessions: Arc::new(Mutex::new(HashMap::new())),
             pending_pty_sizes: Arc::new(Mutex::new(HashMap::new())),
@@ -484,12 +486,11 @@ impl InProcessEngine {
     }
 
     #[doc(hidden)]
-    pub fn set_subagent_removal_delay(&self, dur: Duration) {
-        *self
-            .runtime
-            .subagent_removal_delay
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = dur;
+    pub fn set_subagent_removal_delay(&self, _dur: Duration) {}
+
+    #[doc(hidden)]
+    pub fn set_subagent_stale_quiet_threshold(&self, dur: Duration) {
+        self.runtime.set_subagent_stale_quiet_threshold_all(dur);
     }
 
     pub fn subscribe_tui_events(&self) -> mpsc::UnboundedReceiver<EngineStreamEvent> {

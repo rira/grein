@@ -72,6 +72,48 @@ pub struct SubagentSnapshot {
     pub started_at_ms: u64,
 }
 
+/// Kind of entry inside a subagent's parsed execution transcript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentTranscriptEntryKind {
+    Thought,
+    ToolCall,
+    Message,
+    Error,
+    Status,
+}
+
+/// Single entry in a subagent's transcript preview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubagentTranscriptEntry {
+    pub kind: SubagentTranscriptEntryKind,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp_ms: Option<u64>,
+}
+
+/// Point-in-time transcript snapshot for a tracked subagent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubagentTranscriptSnapshot {
+    pub thread_id: String,
+    pub subagent_id: String,
+    pub role: String,
+    pub agent_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub status: SubagentStatus,
+    pub started_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    pub has_rich_log: bool,
+    #[serde(default)]
+    pub entries: Vec<SubagentTranscriptEntry>,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
 /// Selectable option value inside an ACP session config option.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentConfigChoice {

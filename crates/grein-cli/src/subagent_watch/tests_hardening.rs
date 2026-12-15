@@ -38,6 +38,9 @@ fn make_entry(
         snapshot: snap,
         child_conversation_id: child_id.map(str::to_string),
         generation: gen_id,
+        completed_at_ms: None,
+        order_seq: gen_id,
+        last_activity_at: SystemTime::now(),
     }
 }
 
@@ -306,14 +309,14 @@ async fn watcher_unlinked_activity_mark_terminal_clear_and_generation_mismatch()
     watcher.update_activity_if_unlinked("t-1", "sa-1", "running"); // unchanged -> no-op
     watcher.update_activity_if_unlinked("t-1", "sa-1", "step 2");
 
-    // Mark terminal (gen 1) -> schedules removal in 60ms
+    // Mark terminal (gen 1) -> retained instead of auto-removed after 2.5s
     watcher.mark_terminal("t-1", "sa-1", SubagentStatus::Failed, None);
     // Idempotent second mark_terminal with same status -> ignored
     watcher.mark_terminal("t-1", "sa-1", SubagentStatus::Failed, Some("dup".into()));
-    // Re-register same id immediately (gen 2, Running) before gen 1 timer fires!
+    // Re-register same id immediately (gen 2, Running)
     watcher.register_subagent("t-1", make_snap("sa-1", "Worker", "research"));
 
-    tokio::time::sleep(Duration::from_millis(110)).await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
     {
         let evs = events.lock().unwrap();
         let updated_count = evs
@@ -325,7 +328,7 @@ async fn watcher_unlinked_activity_mark_terminal_clear_and_generation_mismatch()
         assert!(
             !evs.iter()
                 .any(|e| matches!(e, TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "sa-1")),
-            "generation mismatch must NOT remove re-registered gen 2 subagent"
+            "re-registered subagent must NOT be removed"
         );
     }
 

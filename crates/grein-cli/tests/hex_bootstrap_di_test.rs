@@ -1372,6 +1372,7 @@ struct StubSubagentObserver {
     emitter_attached: AtomicBool,
 }
 
+#[async_trait::async_trait]
 impl SubagentObserverPort for StubSubagentObserver {
     fn attach_emitter(&self, _emit: EventEmitter) {
         self.emitter_attached.store(true, Ordering::SeqCst);

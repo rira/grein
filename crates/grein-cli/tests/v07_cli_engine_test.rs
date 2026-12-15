@@ -926,12 +926,13 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
         }
         match timeout(remaining, rx.recv()).await {
             Ok(Some(ev)) => {
-                let is_removed = matches!(
+                let is_completed = matches!(
                     ev,
-                    TuiEngineEvent::SubagentRemoved { ref subagent_id, .. } if subagent_id == "tc-sub-1"
+                    TuiEngineEvent::SubagentUpdated { ref subagent, .. }
+                        if subagent.id == "tc-sub-1" && subagent.status == SubagentStatus::Completed
                 );
                 events.push(ev);
-                if is_removed {
+                if is_completed {
                     break;
                 }
             }
@@ -1001,7 +1002,7 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
         sub_updates.iter().any(|s| s.status == SubagentStatus::Completed),
         "expected Completed SubagentUpdated: {sub_updates:?}"
     );
-    assert!(events.iter().any(|e| matches!(
+    assert!(!events.iter().any(|e| matches!(
         e,
         TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "tc-sub-1"
     )));
@@ -1029,7 +1030,7 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
         TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "tc-sub-bg"
     )));
 
-    // Following turn completion finalizes & removes background subagent
+    // Following turn completion finalizes & retains background subagent
     engine
         .send_turn_for_thread(&main.thread_id, "PLAIN")
         .await
@@ -1044,10 +1045,20 @@ async fn test_claude_subagent_tracking_parent_suppression_and_cleanup() {
         TuiEngineEvent::SubagentUpdated { subagent, .. }
             if subagent.id == "tc-sub-bg" && subagent.status == SubagentStatus::Completed
     )));
-    assert!(cleanup_events.iter().any(|e| matches!(
+    assert!(!cleanup_events.iter().any(|e| matches!(
         e,
         TuiEngineEvent::SubagentRemoved { subagent_id, .. } if subagent_id == "tc-sub-bg"
     )));
+    let retained = engine.list_subagents().await.expect("list_subagents");
+    let thread_subs = retained.get(&main.thread_id).expect("thread subagents");
+    assert!(thread_subs.iter().any(|s| s.id == "tc-sub-1" && s.status == SubagentStatus::Completed));
+    assert!(thread_subs.iter().any(|s| s.id == "tc-sub-bg" && s.status == SubagentStatus::Completed));
+    let transcript = engine
+        .subagent_transcript(&main.thread_id, "tc-sub-1")
+        .await
+        .expect("subagent_transcript")
+        .expect("synthesized snapshot");
+    assert!(!transcript.has_rich_log);
 
     engine.shutdown().await;
 }

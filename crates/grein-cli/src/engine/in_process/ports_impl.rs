@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use async_trait::async_trait;
@@ -5,7 +6,8 @@ use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
     ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot, ServerInfo, SideQuestionContextMode,
-    SideQuestionDispatchResult, ThreadMeta, WorktreeEntry,
+    SideQuestionDispatchResult, SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta,
+    WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
@@ -365,6 +367,21 @@ impl AgentTurnPort for InProcessEngine {
         thread_id: Option<&str>,
     ) -> Result<Option<ProviderQuotaSnapshot>, EngineError> {
         self.quota_service.provider_quota(thread_id).await
+    }
+
+    async fn list_subagents(&self) -> Result<HashMap<String, Vec<SubagentSnapshot>>, EngineError> {
+        Ok(self.runtime.list_all_subagents())
+    }
+
+    async fn subagent_transcript(
+        &self,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> Result<Option<SubagentTranscriptSnapshot>, EngineError> {
+        Ok(self
+            .runtime
+            .subagent_transcript(thread_id, subagent_id)
+            .await)
     }
 }
 

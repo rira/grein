@@ -383,6 +383,22 @@ impl DaemonClient {
         .await
     }
 
+    pub async fn session_list_subagents(&mut self) -> Result<Value, std::io::Error> {
+        self.json_rpc("session.list_subagents", json!({})).await
+    }
+
+    pub async fn session_subagent_transcript(
+        &mut self,
+        thread_id: &str,
+        subagent_id: &str,
+    ) -> Result<Value, std::io::Error> {
+        self.json_rpc(
+            "session.subagent_transcript",
+            json!({"thread_id": thread_id, "subagent_id": subagent_id}),
+        )
+        .await
+    }
+
     async fn send_command(&mut self, cmd: &str) -> Result<String, std::io::Error> {
         self.writer
             .write_all(format!("{cmd}\n").as_bytes())

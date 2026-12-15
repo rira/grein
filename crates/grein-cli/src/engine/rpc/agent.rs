@@ -95,6 +95,12 @@ struct ProviderQuotaParams {
     thread_id: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct SubagentTranscriptParams {
+    thread_id: String,
+    subagent_id: String,
+}
+
 fn parse_permission_decision(params: &Value) -> Result<PermissionDecisionPayload, EngineError> {
     if params.get("allow").is_none() {
         if let Some(decision_bool) = params.get("decision").and_then(Value::as_bool) {
@@ -237,6 +243,20 @@ pub(super) async fn route(
                 parse_params(params)?
             };
             to_json(&engine.provider_quota(args.thread_id.as_deref()).await?)?
+        }
+        "session.list_subagents" | "list_subagents" => to_json(&engine.list_subagents().await?)?,
+        "session.subagent_transcript" | "subagent_transcript" => {
+            let args: SubagentTranscriptParams = parse_params(params)?;
+            if args.thread_id.trim().is_empty() || args.subagent_id.trim().is_empty() {
+                return Err(EngineError::InvalidParams(
+                    "thread_id and subagent_id must not be empty".to_string(),
+                ));
+            }
+            to_json(
+                &engine
+                    .subagent_transcript(&args.thread_id, &args.subagent_id)
+                    .await?,
+            )?
         }
         _ => return Ok(None),
     };
