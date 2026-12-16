@@ -678,6 +678,24 @@ impl App {
             return handled;
         }
 
+        if self.interaction.suppress_drag_until_up {
+            match mouse.kind {
+                MouseEventKind::Drag(MouseButton::Left) => {
+                    self.sync_focus_out();
+                    return true;
+                }
+                MouseEventKind::Up(MouseButton::Left) => {
+                    self.interaction.suppress_drag_until_up = false;
+                    self.sync_focus_out();
+                    return true;
+                }
+                MouseEventKind::Down(MouseButton::Left) => {
+                    self.interaction.suppress_drag_until_up = false;
+                }
+                _ => {}
+            }
+        }
+
         if self.split.is_split() {
             let handled = self.handle_split_mouse_event(mouse);
             self.sync_focus_out();
@@ -704,7 +722,8 @@ impl App {
             }
         }
 
-        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Right))
+        if !is_dragging
+            && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Right))
             && !self.has_active_modal()
             && self.has_copyable_selection()
         {

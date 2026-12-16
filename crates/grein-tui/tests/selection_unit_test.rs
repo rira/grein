@@ -474,3 +474,37 @@ fn test_double_click_inline_code_wrapped_and_fenced_blocks() {
             .unwrap();
     assert_eq!(extract_lines_selection(&lines, &meta, sf, ef), "--short");
 }
+
+#[test]
+fn test_pane_selection_is_copyable() {
+    let bare_click = PaneSelection {
+        pane: SelectionPane::Transcript,
+        thread_id: Some("t1".to_string()),
+        anchor: (2, 4),
+        focus: (2, 4),
+        dragging: true,
+        drag_moved: false,
+        press_pos: Some((10, 5)),
+        cell_cols: None,
+        selected_text: None,
+    };
+    assert!(!bare_click.is_copyable());
+
+    let drag_moved_same_cell = PaneSelection {
+        drag_moved: true,
+        ..bare_click.clone()
+    };
+    assert!(drag_moved_same_cell.is_copyable());
+
+    let anchor_differs_from_focus = PaneSelection {
+        focus: (2, 8),
+        ..bare_click.clone()
+    };
+    assert!(anchor_differs_from_focus.is_copyable());
+
+    let finalized = PaneSelection {
+        dragging: false,
+        ..bare_click
+    };
+    assert!(finalized.is_copyable());
+}
