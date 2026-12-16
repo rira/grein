@@ -159,6 +159,7 @@ impl App {
         if let Some(ref mut sel) = self.interaction.pane_selection {
             sel.dragging = false;
         }
+        self.interaction.suppress_drag_until_up = false;
     }
 
     pub(crate) fn prepare_for_modal(&mut self) {

@@ -81,7 +81,7 @@ pub fn encode_key_event(key: KeyEvent, application_cursor: bool) -> Option<Vec<u
                 }
             } else {
                 let mut out = Vec::with_capacity(5);
-                if alt {
+                if alt && (c.is_ascii() || c.is_control()) {
                     out.push(0x1b);
                 }
                 let mut buf = [0u8; 4];

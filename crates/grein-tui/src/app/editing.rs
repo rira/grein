@@ -7,7 +7,9 @@ use super::types::{ActiveModal, App, AppAction, FocusedPane, SidebarView};
 pub(super) use crate::search::clamp_char_boundary;
 
 pub(crate) fn is_altgr_char(c: char, ctrl: bool, alt: bool) -> bool {
-    (!ctrl && !alt) || (ctrl && alt && !c.is_ascii_control())
+    (!ctrl && !alt)
+        || (ctrl && alt && !c.is_ascii_control())
+        || (!ctrl && alt && !c.is_ascii_control() && !c.is_ascii_alphanumeric() && c != ' ')
 }
 
 pub(crate) fn is_paste_key(key: KeyEvent) -> bool {

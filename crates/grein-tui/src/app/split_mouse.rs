@@ -443,7 +443,8 @@ impl App {
             }
         }
 
-        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Right))
+        if !is_dragging
+            && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Right))
             && !self.has_active_modal()
             && self.has_copyable_selection()
         {

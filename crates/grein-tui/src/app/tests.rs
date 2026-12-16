@@ -750,3 +750,35 @@ fn help_modal_paste_target_requires_filter_active() {
         "deactivating Help filter must invalidate HelpFilter paste target"
     );
 }
+
+#[test]
+fn composer_accepts_option_symbols_while_preserving_alt_shortcuts() {
+    let mut app = multi_root_app();
+    app.set_focus(FocusedPane::Composer);
+
+    for ch in ['@', '$', '|', '[', ']', '{', '}', '\\', '~', '£', '€'] {
+        assert!(
+            app.handle_key_event(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT)),
+            "Option/Alt+{ch:?} should insert in Composer"
+        );
+    }
+    assert_eq!(app.composer_input(), "@$|[]{}\\~£€");
+
+    for ch in ['2', 'g', 'k', 'c', ' '] {
+        assert!(
+            !app.handle_key_event(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT)),
+            "Alt+{ch:?} must remain unbound in Composer"
+        );
+    }
+    assert_eq!(app.composer_input(), "@$|[]{}\\~£€");
+
+    // Alt+b / Alt+f / Alt+d readline word ops keep exact behavior
+    let prev_len = app.composer_input().len();
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT)));
+    assert_eq!(app.composer.cursor_position, 0);
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::ALT)));
+    assert_eq!(app.composer.cursor_position, prev_len);
+    app.composer.cursor_position = 0;
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::ALT)));
+    assert!(app.composer_input().is_empty());
+}

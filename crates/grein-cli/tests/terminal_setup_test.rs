@@ -1196,6 +1196,17 @@ fn test_ghostty_macos_vs_xdg_precedence_backup_idempotency_and_revert() {
     assert!(mac_fs.has_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf"));
     assert!(mac_fs.has_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/config.grein.bak"));
 
+    let grein_conf = mac_fs
+        .read_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf")
+        .expect("grein.conf");
+    assert!(!grein_conf.contains("macos-option-as-alt"));
+    for dir in ["up", "down", "left", "right"] {
+        assert!(
+            grein_conf.contains(&format!("keybind = shift+{dir}=unbind")),
+            "missing shift+{dir}=unbind in {grein_conf:?}"
+        );
+    }
+
     let updated = mac_fs
         .read_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/config")
         .expect("config");
@@ -1238,6 +1249,34 @@ fn test_ghostty_macos_vs_xdg_precedence_backup_idempotency_and_revert() {
     linux_host.apply("ghostty", &env).expect("linux apply");
     assert!(linux_fs.has_file("/home/alice/.xdg/ghostty/grein.conf"));
     assert!(linux_fs.has_file("/home/alice/.xdg/ghostty/config"));
+
+    // Older grein.conf setting `macos-option-as-alt = true` is detected as Partial and cleaned up on re-apply
+    let stale_fs = Arc::new(InMemoryConfigFs::new("/Users/alice", None, OsFamily::MacOs));
+    stale_fs.seed_file(
+        "/Users/alice/Library/Application Support/com.mitchellh.ghostty/config",
+        "config-file = ?grein.conf\n",
+    );
+    stale_fs.seed_file(
+        "/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf",
+        "macos-option-as-alt = true\nkeybind = shift+up=unbind\nkeybind = shift+down=unbind\nkeybind = shift+left=unbind\nkeybind = shift+right=unbind\n",
+    );
+    let stale_host = make_host(Arc::clone(&stale_fs));
+    let stale_plan = stale_host.plan("ghostty", &env).expect("stale plan");
+    assert_eq!(stale_plan.status_before, InstallStatus::Partial);
+    assert!(stale_plan
+        .changes
+        .iter()
+        .any(|c| c.path == Path::new("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf")));
+    let reapplied = stale_host.apply("ghostty", &env).expect("reapply");
+    assert!(reapplied.applied);
+    assert_eq!(reapplied.status_after, InstallStatus::Configured);
+    let refreshed_conf = stale_fs
+        .read_file("/Users/alice/Library/Application Support/com.mitchellh.ghostty/grein.conf")
+        .expect("refreshed grein.conf");
+    assert!(!refreshed_conf.contains("macos-option-as-alt"));
+    for dir in ["up", "down", "left", "right"] {
+        assert!(refreshed_conf.contains(&format!("keybind = shift+{dir}=unbind")));
+    }
 }
 
 #[test]
