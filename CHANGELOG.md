@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-16
+
+### Added
+- **Contextual Sidebar Width Percentage Steppers in `Settings` (`grein-tui`):**
+  - Added contextual width steppers directly beneath `Sidebar width mode` in `/:settings` → `Settings`: `Fixed width` (`◀ 25% ▶` / `cols`) when `Fixed` is active, and `Dynamic min width` + `Dynamic max width` (`◀ 18% ▶` / `◀ 32% ▶`) when `Dynamic` is active.
+  - Supports `←`/`→` (`-`/`+`) for `±1%`, `Shift+←`/`Shift+→` for `±5%`, `Enter`/`Space` for `+5%` wrap cycling, and `r`/`Backspace`/`Delete` to reset to defaults with live layout & PTY resize and immediate persistence (`ui.sidebar_*`).
+- **`Cappuccino Dark` and `Mocha Dark` Theme Presets (`grein-tui`):**
+  - Added two warm espresso and bittersweet dark-chocolate themes (`Cappuccino Dark` and `Mocha Dark`, bringing built-in presets to 18) with full `FromStr` aliases (`cappuccino-dark`/`cappuccino`, `mocha-dark`/`mocca`, while keeping `"mocha"` mapped to `Catppuccin Mocha`), WCAG AA `>= 4.5:1` contrast, unboxed `inline_code`, and 256-color fallback parity.
+
+### Fixed
+- **Invariant Dynamic Sidebar Width During Subagent Activity (`grein-tui`):**
+  - Excluded virtual `TreeNode::Subagent` and `TreeNode::SubagentGroup` rows from `max_grein_sidebar_row_width` in `SidebarMode::Dynamic` so subagent spawns, role/model updates, and live activity transitions no longer cause the sidebar and transcript panes to jump horizontally (long subagent rows truncate cleanly with `…` inside the parent-driven width).
+
 ## [0.14.1] - 2026-12-16
 
 ### Fixed
