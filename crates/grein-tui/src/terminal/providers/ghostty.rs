@@ -55,7 +55,7 @@ impl TerminalAdapter for GhosttyProvider {
         vec![
             TerminalHint {
                 level: HintLevel::Info,
-                message: "Ghostty detected: run `grein terminal setup ghostty` for recommended `macos-option-as-alt` configuration.".to_string(),
+                message: "Ghostty detected: run `grein terminal setup ghostty` to configure recommended Ghostty settings (keeps macOS Option native for international symbols `@ $ | [ ] { } \\ ~`; re-run if an older snippet set `macos-option-as-alt = true`).".to_string(),
             },
             TerminalHint {
                 level: HintLevel::Info,
@@ -83,6 +83,21 @@ mod tests {
         assert!(
             font_hint.is_some(),
             "expected Info hint advising Mono Nerd Font / adjust-icon-height, got: {hints:?}"
+        );
+    }
+
+    #[test]
+    fn diagnostic_hints_include_native_option_and_macos_option_as_alt_guidance() {
+        let hints = GhosttyProvider.diagnostic_hints(&TerminalEnv::default());
+        let option_hint = hints.iter().find(|h| {
+            h.level == HintLevel::Info
+                && h.message.contains("grein terminal setup ghostty")
+                && h.message.contains("macos-option-as-alt")
+                && h.message.contains("native")
+        });
+        assert!(
+            option_hint.is_some(),
+            "expected Info hint advising native macOS Option & macos-option-as-alt guidance, got: {hints:?}"
         );
     }
 }

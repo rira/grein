@@ -28,6 +28,21 @@ fn encodes_printable_ctrl_alt_and_basic_keys() {
         Some(b"\x1bx".to_vec())
     );
     assert_eq!(
+        encode_key_event(key(KeyCode::Char('.'), KeyModifiers::ALT), false),
+        Some(b"\x1b.".to_vec())
+    );
+    assert_eq!(
+        encode_key_event(key(KeyCode::Char('#'), KeyModifiers::ALT), false),
+        Some(b"\x1b#".to_vec())
+    );
+    for ch in ['£', '€', 'µ', 'å', 'ä', 'ö', 'ø', 'æ'] {
+        assert_eq!(
+            encode_key_event(key(KeyCode::Char(ch), KeyModifiers::ALT), false),
+            Some(ch.to_string().into_bytes()),
+            "Alt+{ch:?} should emit raw UTF-8 without ESC"
+        );
+    }
+    assert_eq!(
         encode_key_event(key(KeyCode::Enter, KeyModifiers::NONE), false),
         Some(b"\r".to_vec())
     );

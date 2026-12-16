@@ -229,6 +229,52 @@ fn btw_and_ask_open_side_question_modal_stream_followup_copy_and_close() {
     }
 }
 
+#[test]
+fn side_question_modal_inserts_option_symbols_and_preserves_alt_shortcuts() {
+    let mut app = setup_app();
+    let clip = Arc::new(MemoryClipboard::default());
+    app.services.clipboard = clip.clone();
+
+    app.submit_composer_prompt("/:btw initial");
+    let qid = match app.pending_actions.pop_front() {
+        Some(AppAction::SubmitSideQuestion { question_id, .. }) => question_id,
+        other => panic!("expected SubmitSideQuestion, got {other:?}"),
+    };
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::SideQuestionCompleted {
+            question_id: qid,
+            acp_session_id: "acp-opt-1".to_string(),
+            answer: "copied answer".to_string(),
+            context_mode: SideQuestionContextMode::Btw,
+        },
+    );
+
+    for ch in ['@', '$', '|', '[', ']', '{', '}', '\\', '~', '£', '€'] {
+        assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT)));
+    }
+    assert_eq!(
+        app.side_question().expect("modal").input.buffer,
+        "@$|[]{}\\~£€"
+    );
+
+    for ch in ['2', 'g', 'k', 'b', 'f', 'd', ' '] {
+        app.handle_key_event(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT));
+    }
+    assert_eq!(
+        app.side_question().expect("modal").input.buffer,
+        "@$|[]{}\\~£€"
+    );
+
+    // Alt+c still copies latest answer instead of inserting 'c'
+    app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT));
+    assert_eq!(clip.read_clipboard().unwrap(), "copied answer");
+    assert_eq!(
+        app.side_question().expect("modal").input.buffer,
+        "@$|[]{}\\~£€"
+    );
+}
+
 #[tokio::test]
 async fn runner_dispatches_side_question_and_closes_ephemeral_session() {
     struct SideQuestionMockEngine {

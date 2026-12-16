@@ -560,6 +560,12 @@ fn decode_csi_tilde_key(params: &str) -> Option<KeyEvent> {
     Some(KeyEvent { code, modifiers: mods, kind, state })
 }
 
+fn parse_kitty_associated_char(part: Option<&&str>) -> Option<char> {
+    let text = part.copied().filter(|s| !s.is_empty() && !s.contains(':'))?;
+    let cp = text.parse::<u32>().ok()?;
+    char::from_u32(cp).filter(|c| !c.is_control())
+}
+
 fn decode_kitty_u_key(params: &str) -> Option<KeyEvent> {
     let parts: Vec<&str> = params.split(';').collect();
     if parts.is_empty() || parts.len() > 3 { return None; }
@@ -573,6 +579,32 @@ fn decode_kitty_u_key(params: &str) -> Option<KeyEvent> {
     let mods = infer_ctrl_shifted_ascii(cp, mods, state);
     let (code, extra_state) = decode_kitty_codepoint(cp, mods, shifted_cp)?;
     state |= extra_state;
+    if let Some(text_ch) = parse_kitty_associated_char(parts.get(2)) {
+        if !mods.intersects(KeyModifiers::SUPER | KeyModifiers::HYPER) {
+            let base_char = match code {
+                KeyCode::Char(ch) => Some(ch),
+                _ => None,
+            };
+            if Some(text_ch) != base_char {
+                if mods.contains(KeyModifiers::ALT) {
+                    return Some(KeyEvent::new_with_kind_and_state(
+                        KeyCode::Char(text_ch),
+                        KeyModifiers::NONE,
+                        kind,
+                        state,
+                    ));
+                }
+                if !mods.contains(KeyModifiers::CONTROL) {
+                    return Some(KeyEvent::new_with_kind_and_state(
+                        KeyCode::Char(text_ch),
+                        mods,
+                        kind,
+                        state,
+                    ));
+                }
+            }
+        }
+    }
     Some(KeyEvent { code, modifiers: mods, kind, state })
 }
 

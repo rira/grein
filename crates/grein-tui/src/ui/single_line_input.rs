@@ -86,7 +86,9 @@ fn prev_word_boundary(buf: &str, pos: usize) -> usize {
 }
 
 fn is_altgr_char(c: char, ctrl: bool, alt: bool) -> bool {
-    (!ctrl && !alt) || (ctrl && alt && !c.is_ascii_control())
+    (!ctrl && !alt)
+        || (ctrl && alt && !c.is_ascii_control())
+        || (!ctrl && alt && !c.is_ascii_control() && !c.is_ascii_alphanumeric() && c != ' ')
 }
 
 pub fn insert_single_line_into(buf: &mut String, cursor: &mut usize, text: &str) -> bool {
@@ -218,5 +220,27 @@ mod tests {
         assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), true), SingleLineEditOutcome::CursorMoved);
         assert_eq!(input.apply_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL), true), SingleLineEditOutcome::TextChanged);
         assert_eq!(input.buffer, "h");
+    }
+
+    #[test]
+    fn single_line_input_accepts_option_symbols_and_rejects_unbound_alt_alnum_and_space() {
+        let mut input = SingleLineInput::new("");
+        for ch in ['@', '$', '|', '[', ']', '{', '}', '\\', '~', '£', '€'] {
+            assert_eq!(
+                input.apply_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT), true),
+                SingleLineEditOutcome::TextChanged,
+                "Option/Alt+{ch:?} should insert"
+            );
+        }
+        assert_eq!(input.buffer, "@$|[]{}\\~£€");
+
+        for ch in ['2', 'g', 'k', 'b', 'f', 'd', 'c', ' '] {
+            assert_eq!(
+                input.apply_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT), true),
+                SingleLineEditOutcome::Unhandled,
+                "Alt+{ch:?} must remain unhandled"
+            );
+        }
+        assert_eq!(input.buffer, "@$|[]{}\\~£€");
     }
 }
