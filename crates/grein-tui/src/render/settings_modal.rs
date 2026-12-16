@@ -600,8 +600,10 @@ pub(super) fn render_settings_modal_with_color_support(
                     if on_stepper {
                         if inner.width >= 70 {
                             " ←/→ ±1% · Shift+←/→ ±5% · Enter +5% · r Reset · Tab Tabs · Esc Close"
-                        } else {
+                        } else if inner.width >= 43 {
                             " ←/→ ±1% · Shift ±5% · r Reset · Esc Close"
+                        } else {
+                            " ←/→ ±1% · r Reset · Esc"
                         }
                     } else {
                         " ←/→ Tab · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"

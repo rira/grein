@@ -159,6 +159,10 @@ fn fixed_width_stepper_keys_wrap_reset_and_update_live_sidebar_width() {
     assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, Some(26));
     app.handle_key_event(key(KeyCode::Char('+')));
     assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, Some(27));
+    app.handle_key_event(shift(KeyCode::Char('+')));
+    assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, Some(28));
+    app.handle_key_event(key(KeyCode::Char('-')));
+    assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, Some(27));
     app.handle_key_event(key(KeyCode::Char('-')));
     assert_eq!(app.ui_prefs.sidebar_layout.fixed_pct, Some(26));
     drain_save_prefs(&mut app);

@@ -392,14 +392,24 @@ impl App {
                 .is_some_and(|(id, _, _)| is_sidebar_stepper_row(*id));
             if on_stepper {
                 match key.code {
-                    KeyCode::Left | KeyCode::Char('-') => {
+                    KeyCode::Left => {
                         self.interaction.settings_modal_hit_map = None;
                         self.adjust_setting_at(idx, if shift { -5 } else { -1 });
                         return;
                     }
-                    KeyCode::Right | KeyCode::Char('+') | KeyCode::Char('=') => {
+                    KeyCode::Char('-') => {
+                        self.interaction.settings_modal_hit_map = None;
+                        self.adjust_setting_at(idx, -1);
+                        return;
+                    }
+                    KeyCode::Right => {
                         self.interaction.settings_modal_hit_map = None;
                         self.adjust_setting_at(idx, if shift { 5 } else { 1 });
+                        return;
+                    }
+                    KeyCode::Char('+' | '=') => {
+                        self.interaction.settings_modal_hit_map = None;
+                        self.adjust_setting_at(idx, 1);
                         return;
                     }
                     KeyCode::Char('r' | 'R') | KeyCode::Backspace | KeyCode::Delete => {
