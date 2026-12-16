@@ -38,6 +38,10 @@ impl PaneSelection {
         normalize_bounds(self.anchor, self.focus)
     }
 
+    pub fn is_copyable(&self) -> bool {
+        !self.dragging || self.drag_moved || self.anchor != self.focus
+    }
+
     pub fn matches_thread(&self, display_thread_id: &str) -> bool {
         self.thread_id.is_none() || self.thread_id.as_deref() == Some(display_thread_id)
     }

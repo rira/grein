@@ -1,5 +1,6 @@
 use crate::engine_port::PtyScreenSnapshot;
 use crate::search::SearchDirection;
+use crate::selection::PaneSelection;
 use crate::transcript::{
     extract_last_fenced_code_block, ThreadTranscript, TranscriptBlock, TranscriptViewport,
 };
@@ -341,7 +342,10 @@ impl App {
     }
 
     pub fn has_copyable_selection(&self) -> bool {
-        self.interaction.pane_selection.as_ref().is_some_and(|s| !s.dragging)
+        self.interaction
+            .pane_selection
+            .as_ref()
+            .is_some_and(PaneSelection::is_copyable)
     }
 
     fn extract_live_selection_fallback(
@@ -381,7 +385,13 @@ impl App {
     }
 
     pub fn copy_active_selection(&mut self) -> bool {
-        let Some(sel) = self.interaction.pane_selection.as_ref().filter(|s| !s.dragging).cloned() else {
+        let Some(sel) = self
+            .interaction
+            .pane_selection
+            .as_ref()
+            .filter(|s| s.is_copyable())
+            .cloned()
+        else {
             return false;
         };
         let slot_id = if self.split.is_split() {
@@ -399,7 +409,11 @@ impl App {
             Some(t) => t,
             None => self.extract_live_selection_fallback(&sel, slot_id),
         };
+        let was_dragging = sel.dragging;
         self.clear_pane_selection();
+        if was_dragging {
+            self.interaction.suppress_drag_until_up = true;
+        }
         if text.is_empty() {
             return false;
         }

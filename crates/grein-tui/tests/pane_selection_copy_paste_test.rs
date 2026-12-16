@@ -246,11 +246,21 @@ fn test_transcript_drag_clamped_highlighting_soft_wraps_and_unmoved_click() {
                 && y >= right_inner.top()
                 && y < right_inner.bottom();
             if !inside_right {
-                assert_eq!(
-                    buf[(x, y)],
-                    baseline_buf[(x, y)],
-                    "highlight bled outside right_inner at ({x}, {y})"
-                );
+                if y + 1 == buf.area.height {
+                    // Bottom status bar may show the active-selection hint mid-drag,
+                    // but must still never receive selection background highlight.
+                    assert_ne!(
+                        buf[(x, y)].bg,
+                        sel_bg,
+                        "highlight bled into status bar at ({x}, {y})"
+                    );
+                } else {
+                    assert_eq!(
+                        buf[(x, y)],
+                        baseline_buf[(x, y)],
+                        "highlight bled outside right_inner at ({x}, {y})"
+                    );
+                }
             }
         }
         assert_ne!(
