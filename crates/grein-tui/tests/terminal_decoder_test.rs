@@ -705,3 +705,43 @@ fn standalone_alt_left_bracket_flushes_on_idle_and_followup_while_preserving_csi
         Event::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))
     );
 }
+
+#[test]
+fn decodes_kitty_u_associated_text_for_option_altgr_and_shifted_keys() {
+    // Option / AltGr composed symbols resolve to plain KeyCode::Char with KeyModifiers::NONE
+    for (seq, expected) in [
+        (b"\x1b[50;3;64u".as_slice(), '@'),
+        (b"\x1b[52;3;36u".as_slice(), '$'),
+        (b"\x1b[55;3;124u".as_slice(), '|'),
+        (b"\x1b[56;4;123u".as_slice(), '{'),
+        (b"\x1b[50;7;64u".as_slice(), '@'),
+    ] {
+        assert_eq!(
+            decode_one_key(seq),
+            KeyEvent::new(KeyCode::Char(expected), KeyModifiers::NONE),
+            "expected composed {expected:?} for {seq:?}"
+        );
+    }
+
+    // Genuine Alt+x / Alt+. (associated text == uncomposed base char) preserve KeyModifiers::ALT
+    assert_eq!(
+        decode_one_key(b"\x1b[120;3;120u"),
+        KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT)
+    );
+    assert_eq!(
+        decode_one_key(b"\x1b[46;3;46u"),
+        KeyEvent::new(KeyCode::Char('.'), KeyModifiers::ALT)
+    );
+
+    // Multi-codepoint associated text (`:`-separated) is ignored safely
+    assert_eq!(
+        decode_one_key(b"\x1b[50;3;64:65u"),
+        KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT)
+    );
+
+    // Shifted non-US key without Ctrl/Alt resolves associated text with SHIFT preserved
+    assert_eq!(
+        decode_one_key(b"\x1b[50;2;34u"),
+        KeyEvent::new(KeyCode::Char('"'), KeyModifiers::SHIFT)
+    );
+}

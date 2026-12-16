@@ -267,7 +267,6 @@ impl App {
         alt: bool,
         shift: bool,
     ) {
-        let no_ctrl_alt = !ctrl && !alt;
         match (key.code, ctrl, alt, shift) {
             (KeyCode::Esc, false, false, _) | (KeyCode::Char('c' | 'C'), true, false, false) => {
                 self.close_side_question_modal();
@@ -326,12 +325,11 @@ impl App {
             _ if is_paste_key(key) => {
                 self.paste_from_clipboard();
             }
-            _ if no_ctrl_alt || ctrl => {
+            _ => {
                 if let Some(sq) = self.modals.side_question_mut() {
                     let _ = sq.input.apply_key(key, true);
                 }
             }
-            _ => {}
         }
     }
 }

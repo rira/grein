@@ -15,7 +15,7 @@ use crate::terminal::providers::{
 pub struct GhosttySetupProvider;
 
 const GHOSTTY_SNIPPET: &str = "\
-macos-option-as-alt = true
+# Keep macOS Option keys native so international/Nordic layouts can type @ $ | [ ] { } \\ ~.
 keybind = shift+up=unbind
 keybind = shift+down=unbind
 keybind = shift+left=unbind
