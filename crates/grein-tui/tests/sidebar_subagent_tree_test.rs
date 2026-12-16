@@ -429,6 +429,7 @@ fn non_mutating_key_guards_and_guard3_clear_and_default_strip_off() {
     let mut app = build_two_root_app();
     // Default show_subagents is false -> bottom Subagents strip is off even with running subagents!
     assert!(!app.ui_prefs.chrome_visibility.show_subagents);
+    let width_before_subagent = compute_sidebar_width(&app, 140);
     apply_engine_event(
         &mut app,
         TuiEngineEvent::SubagentUpdated {
@@ -447,12 +448,12 @@ fn non_mutating_key_guards_and_guard3_clear_and_default_strip_off() {
         "bottom Subagents strip must be off by default:\n{default_screen}"
     );
     assert!(
-        default_screen.contains("├─ ◈ ● VeryLongSubagentRoleNameForWidth"),
-        "sidebar subagent row must still render:\n{default_screen}"
+        default_screen.contains("├─ ◈ ● VeryLongSubagentR…"),
+        "sidebar subagent row must still render truncated inside sidebar:\n{default_screen}"
     );
 
-    // Dynamic sidebar width accounts for subagent rows
-    assert!(compute_sidebar_width(&app, 140) > 36);
+    // Dynamic sidebar width excludes subagent rows and stays invariant
+    assert_eq!(compute_sidebar_width(&app, 140), width_before_subagent);
 
     // Select virtual subagent in Tree and verify all mutating keys & palette commands are guarded
     app.set_focus(FocusedPane::Tree);

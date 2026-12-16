@@ -227,7 +227,10 @@ impl App {
                 });
                 if let Some(min_tok) = tokens.get(1) {
                     if let Ok(v) = min_tok.trim_end_matches('%').parse::<u16>() {
-                        let clamped = v.clamp(10, 50);
+                        let clamped = v.clamp(
+                            *super::ui_prefs::SIDEBAR_MIN_PCT_RANGE.start(),
+                            *super::ui_prefs::SIDEBAR_MIN_PCT_RANGE.end(),
+                        );
                         self.ui_prefs.sidebar_layout.min_pct = clamped;
                         if self.ui_prefs.sidebar_layout.max_pct < clamped {
                             self.ui_prefs.sidebar_layout.max_pct = clamped;
@@ -244,7 +247,10 @@ impl App {
                 }
                 if let Some(max_tok) = tokens.get(2) {
                     if let Ok(v) = max_tok.trim_end_matches('%').parse::<u16>() {
-                        let clamped = v.clamp(self.ui_prefs.sidebar_layout.min_pct, 60);
+                        let clamped = v.clamp(
+                            self.ui_prefs.sidebar_layout.min_pct,
+                            *super::ui_prefs::SIDEBAR_MAX_PCT_RANGE.end(),
+                        );
                         self.ui_prefs.sidebar_layout.max_pct = clamped;
                         self.pending_actions.push_back(AppAction::SaveUiPreference {
                             key: "sidebar_max_pct".to_string(),
@@ -262,7 +268,10 @@ impl App {
                 if let Some(val_tok) = tokens.get(1) {
                     if let Some(pct_str) = val_tok.strip_suffix('%') {
                         if let Ok(v) = pct_str.parse::<u16>() {
-                            let clamped = v.clamp(10, 60);
+                            let clamped = v.clamp(
+                                *super::ui_prefs::SIDEBAR_FIXED_PCT_RANGE.start(),
+                                *super::ui_prefs::SIDEBAR_FIXED_PCT_RANGE.end(),
+                            );
                             self.ui_prefs.sidebar_layout.fixed_pct = Some(clamped);
                             self.pending_actions.push_back(AppAction::SaveUiPreference {
                                 key: "sidebar_fixed_pct".to_string(),
@@ -270,7 +279,10 @@ impl App {
                             });
                         }
                     } else if let Ok(v) = val_tok.parse::<u16>() {
-                        let clamped = v.clamp(16, 80);
+                        let clamped = v.clamp(
+                            *super::ui_prefs::SIDEBAR_FIXED_COLS_RANGE.start(),
+                            *super::ui_prefs::SIDEBAR_FIXED_COLS_RANGE.end(),
+                        );
                         self.ui_prefs.sidebar_layout.fixed_cols = clamped;
                         self.ui_prefs.sidebar_layout.fixed_pct = None;
                         self.pending_actions.push_back(AppAction::SaveUiPreference {
@@ -287,7 +299,10 @@ impl App {
             "min" => {
                 if let Some(val_tok) = tokens.get(1) {
                     if let Ok(v) = val_tok.trim_end_matches('%').parse::<u16>() {
-                        let clamped = v.clamp(10, 50);
+                        let clamped = v.clamp(
+                            *super::ui_prefs::SIDEBAR_MIN_PCT_RANGE.start(),
+                            *super::ui_prefs::SIDEBAR_MIN_PCT_RANGE.end(),
+                        );
                         self.ui_prefs.sidebar_layout.min_pct = clamped;
                         self.pending_actions.push_back(AppAction::SaveUiPreference {
                             key: "sidebar_min_pct".to_string(),
@@ -312,7 +327,10 @@ impl App {
             "max" => {
                 if let Some(val_tok) = tokens.get(1) {
                     if let Ok(v) = val_tok.trim_end_matches('%').parse::<u16>() {
-                        let clamped = v.clamp(self.ui_prefs.sidebar_layout.min_pct, 60);
+                        let clamped = v.clamp(
+                            self.ui_prefs.sidebar_layout.min_pct,
+                            *super::ui_prefs::SIDEBAR_MAX_PCT_RANGE.end(),
+                        );
                         self.ui_prefs.sidebar_layout.max_pct = clamped;
                         self.pending_actions.push_back(AppAction::SaveUiPreference {
                             key: "sidebar_max_pct".to_string(),
@@ -346,7 +364,10 @@ impl App {
             other => {
                 if let Some(pct_str) = other.strip_suffix('%') {
                     if let Ok(v) = pct_str.parse::<u16>() {
-                        let clamped = v.clamp(10, 60);
+                        let clamped = v.clamp(
+                            *super::ui_prefs::SIDEBAR_FIXED_PCT_RANGE.start(),
+                            *super::ui_prefs::SIDEBAR_FIXED_PCT_RANGE.end(),
+                        );
                         self.ui_prefs.sidebar_layout.mode = SidebarMode::Fixed;
                         self.ui_prefs.sidebar_layout.fixed_pct = Some(clamped);
                         self.pending_actions.push_back(AppAction::SaveUiPreference {
@@ -365,7 +386,10 @@ impl App {
                         return;
                     }
                 } else if let Ok(v) = other.parse::<u16>() {
-                    let clamped = v.clamp(16, 80);
+                    let clamped = v.clamp(
+                        *super::ui_prefs::SIDEBAR_FIXED_COLS_RANGE.start(),
+                        *super::ui_prefs::SIDEBAR_FIXED_COLS_RANGE.end(),
+                    );
                     self.ui_prefs.sidebar_layout.mode = SidebarMode::Fixed;
                     self.ui_prefs.sidebar_layout.fixed_cols = clamped;
                     self.ui_prefs.sidebar_layout.fixed_pct = None;

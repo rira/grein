@@ -8,7 +8,7 @@ use crate::theme::{
 };
 
 use super::editing::is_paste_key;
-use super::settings_rows::settings_modal_rows;
+use super::settings_rows::{is_sidebar_stepper_row, settings_modal_row_specs, settings_modal_rows};
 use super::types::{App, AppAction, OverlayModal};
 
 impl App {
@@ -380,6 +380,47 @@ impl App {
         let Some(active_tab) = self.modals.settings().map(|p| p.active_tab) else {
             return;
         };
+
+        if no_ctrl_alt && active_tab == SettingsModalTab::Settings {
+            let idx = self
+                .modals
+                .settings()
+                .map(|p| p.settings_selected)
+                .unwrap_or(0);
+            let on_stepper = settings_modal_row_specs(self)
+                .get(idx)
+                .is_some_and(|(id, _, _)| is_sidebar_stepper_row(*id));
+            if on_stepper {
+                match key.code {
+                    KeyCode::Left => {
+                        self.interaction.settings_modal_hit_map = None;
+                        self.adjust_setting_at(idx, if shift { -5 } else { -1 });
+                        return;
+                    }
+                    KeyCode::Char('-') => {
+                        self.interaction.settings_modal_hit_map = None;
+                        self.adjust_setting_at(idx, -1);
+                        return;
+                    }
+                    KeyCode::Right => {
+                        self.interaction.settings_modal_hit_map = None;
+                        self.adjust_setting_at(idx, if shift { 5 } else { 1 });
+                        return;
+                    }
+                    KeyCode::Char('+' | '=') => {
+                        self.interaction.settings_modal_hit_map = None;
+                        self.adjust_setting_at(idx, 1);
+                        return;
+                    }
+                    KeyCode::Char('r' | 'R') | KeyCode::Backspace | KeyCode::Delete => {
+                        self.interaction.settings_modal_hit_map = None;
+                        self.reset_setting_at(idx);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
 
         match (key.code, shift) {
             (KeyCode::Left, false) if no_ctrl_alt && active_tab == SettingsModalTab::Colors => {

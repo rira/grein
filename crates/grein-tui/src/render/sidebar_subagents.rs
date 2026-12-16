@@ -5,7 +5,6 @@ use crate::app::AppState;
 use crate::engine_port::SubagentStatus;
 use crate::theme::ThemePalette;
 
-use super::chrome::display_width;
 use super::layout::theme_text_style;
 use super::sidebar::fit_row_spans_to_width;
 
@@ -243,40 +242,4 @@ pub(super) fn push_subagent_group_row(
         }
     }
     lines.push(render_subagent_group_row(&params, theme, state));
-}
-
-pub(super) fn subagent_row_width(
-    prefix: &str,
-    role: &str,
-    agent_type: &str,
-    model: Option<&str>,
-    activity: Option<&str>,
-) -> usize {
-    let prefix_w = display_width(prefix);
-    let role_w = display_width(subagent_display_role(role, agent_type));
-    let model_w = model
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or(0, |m| 3 + display_width(m));
-    let activity_w = activity
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or(0, |a| 3 + display_width(a).min(24));
-    1 + prefix_w + 4 + role_w + model_w + activity_w + 2
-}
-
-pub(super) fn subagent_group_row_width(
-    prefix: &str,
-    parent_thread_id: &str,
-    hidden_count: usize,
-    is_older_overflow: bool,
-    state: &AppState,
-) -> usize {
-    let (arrow, text) = subagent_group_label(
-        parent_thread_id,
-        hidden_count,
-        is_older_overflow,
-        state,
-    );
-    1 + display_width(prefix) + display_width(arrow) + 3 + display_width(&text) + 2
 }

@@ -59,7 +59,7 @@ cargo install --path crates/grein-cli --locked
 - **Hybrid `⎇ Worktrees` & Non-Git Shadows:** Branch-based `<branch>-wt` Git worktrees and copy-on-write non-Git shadow snapshots via `RoutingWorkspaceIsolator`, synced `⎇ Worktrees` sidebar (`Tab`), live `⎇ Diff` preview, and zero `.grein/` repo pollution.
 - **Embedded `>_` PTY Terminals & `!cmd` Shell:** 24-bit VT100 PTY (`GREIN=1`, `IXON` disabled, 1,000-line scrollback, CSI/CR progress bar fidelity, `AltGr` UTF-8, `alternate_screen` passthrough) plus stateless `!command` inline execution with `shellrc` and interactive `zsh` toggle.
 - **Composer `/:<cmd>`, Quick-Switcher, Command Palette & Autocomplete:** Centered fuzzy Quick-Switcher (`Ctrl+Shift+O` / `Alt+O` / `Ctrl+G o` / `:switch` with `Enter` jump & `Tab`/`Alt+Enter` pin) and Command Palette (`Ctrl+Shift+P` / `Alt+P` / `:` / `p` in `⎇ Worktrees`) alongside Composer `/:<cmd>` multi-level `Tab` argument autocomplete (`/:profile d`+`Tab` -> `default`), native clipboard image paste (`Ctrl+V` / `Alt+V` / `Option+V` / `Cmd+V`), GFM tables, neutral crisp `` `inline code` `` chips, and 3-tier ghost text.
-- **Multi-Provider ACP, Safe `PolicyGate` & 16 Themes:** Zero-bundling host discovery (`agy`, `claude-agent-acp` → `claude-code-acp`, `$GREIN_ACP_BIN`, `[[agents]]`), concurrent per-provider sessions, `Shift+Tab` mode cycling, `PolicyGate` permission prompts, and the tabbed `Themes | Colors | Settings` modal (including `Mouse capture` and `inline_code_bg` customization) with Two-Tier `Auto / macOS / Linux` keymaps.
+- **Multi-Provider ACP, Safe `PolicyGate` & 18 Themes:** Zero-bundling host discovery (`agy`, `claude-agent-acp` → `claude-code-acp`, `$GREIN_ACP_BIN`, `[[agents]]`), concurrent per-provider sessions, `Shift+Tab` mode cycling, `PolicyGate` permission prompts, and the tabbed `Themes | Colors | Settings` modal (including `Mouse capture` and `inline_code_bg` customization) with Two-Tier `Auto / macOS / Linux` keymaps.
 
 ---
 
@@ -146,7 +146,7 @@ grein theme import <FILE> [--format <auto|toml|json>] [--replace]
 
 ## Documentation
 
-- [`CHANGELOG.md`](./CHANGELOG.md) — Release history and upgrade highlights (`v0.14.1`, `v0.14.0`, `v0.13.11`, …)
+- [`CHANGELOG.md`](./CHANGELOG.md) — Release history and upgrade highlights (`v0.14.2`, `v0.14.1`, `v0.14.0`, …)
 - [`docs/FEATURES.md`](./docs/FEATURES.md) — Deep dive into Grein sessions, worktrees, embedded PTY, autocomplete, themes, and copy/paste
 - [`docs/KEYBINDINGS.md`](./docs/KEYBINDINGS.md) — Complete mode-by-mode keybinding & customization reference
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — Hexagonal architecture, in/out ports, driver/plugin registry, and persistence

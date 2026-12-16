@@ -54,6 +54,9 @@ fn tool_approval_policy_label(policy: &str) -> &'static str {
 pub(crate) enum SettingRowId {
     ComposerAutocomplete,
     SidebarWidthMode,
+    SidebarFixedWidth,
+    SidebarDynamicMinPct,
+    SidebarDynamicMaxPct,
     SidebarOverflow,
     KeymapProfile,
     BangInteractiveShell,
@@ -63,6 +66,22 @@ pub(crate) enum SettingRowId {
     ToolApprovalPolicy,
     DefaultAgentProvider,
     DefaultProfile,
+}
+
+pub(crate) fn is_sidebar_stepper_row(row_id: SettingRowId) -> bool {
+    matches!(
+        row_id,
+        SettingRowId::SidebarFixedWidth
+            | SettingRowId::SidebarDynamicMinPct
+            | SettingRowId::SidebarDynamicMaxPct
+    )
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SidebarStepperOp {
+    Cycle,
+    Step(i16),
+    Reset,
 }
 
 pub(crate) fn settings_modal_row_specs(app: &App) -> Vec<(SettingRowId, &'static str, String)> {
@@ -91,6 +110,31 @@ pub(crate) fn settings_modal_row_specs(app: &App) -> Vec<(SettingRowId, &'static
                 },
             },
         ),
+    ];
+
+    match app.ui_prefs.sidebar_layout.mode {
+        SidebarMode::Fixed => {
+            let fixed_val = match app.ui_prefs.sidebar_layout.fixed_pct {
+                Some(pct) => format!("◀ {pct}% ▶"),
+                None => format!("◀ {} cols ▶", app.ui_prefs.sidebar_layout.fixed_cols),
+            };
+            rows.push((SettingRowId::SidebarFixedWidth, "  Fixed width", fixed_val));
+        }
+        SidebarMode::Dynamic => {
+            rows.push((
+                SettingRowId::SidebarDynamicMinPct,
+                "  Dynamic min width",
+                format!("◀ {}% ▶", app.ui_prefs.sidebar_layout.min_pct),
+            ));
+            rows.push((
+                SettingRowId::SidebarDynamicMaxPct,
+                "  Dynamic max width",
+                format!("◀ {}% ▶", app.ui_prefs.sidebar_layout.max_pct),
+            ));
+        }
+    }
+
+    rows.extend([
         (
             SettingRowId::SidebarOverflow,
             "Sidebar overflow marquee",
@@ -111,7 +155,7 @@ pub(crate) fn settings_modal_row_specs(app: &App) -> Vec<(SettingRowId, &'static
             "Interactive shell for ! commands",
             checkbox_value(app.ui_prefs.bang_interactive_shell, ""),
         ),
-    ];
+    ]);
 
     if let Some(&(label, tag, getter, _)) = CHROME_TOGGLE_ROWS.first() {
         rows.push((
@@ -182,6 +226,76 @@ pub(crate) fn settings_modal_rows(app: &App) -> Vec<(&'static str, String)> {
 
 
 impl App {
+    fn push_sidebar_pct_pref(&mut self, key: &str, value: u16) {
+        self.pending_actions.push_back(AppAction::SaveUiPreference {
+            key: key.to_string(),
+            value: value.to_string(),
+        });
+    }
+
+    fn finish_sidebar_layout_change(&mut self) {
+        self.maybe_queue_terminal_resize();
+        self.interaction.status_notice = Some(self.ui_prefs.sidebar_layout.summary());
+    }
+
+    fn apply_sidebar_stepper_row(&mut self, row_id: SettingRowId, op: SidebarStepperOp) -> bool {
+        match row_id {
+            SettingRowId::SidebarFixedWidth => {
+                let pct = match op {
+                    SidebarStepperOp::Cycle => self.ui_prefs.sidebar_layout.cycle_fixed_pct(),
+                    SidebarStepperOp::Step(delta) => self.ui_prefs.sidebar_layout.step_fixed_pct(delta),
+                    SidebarStepperOp::Reset => self.ui_prefs.sidebar_layout.reset_fixed_pct(),
+                };
+                self.push_sidebar_pct_pref("sidebar_fixed_pct", pct);
+            }
+            SettingRowId::SidebarDynamicMinPct => {
+                let (min_pct, max_changed) = match op {
+                    SidebarStepperOp::Cycle => self.ui_prefs.sidebar_layout.cycle_min_pct(),
+                    SidebarStepperOp::Step(delta) => self.ui_prefs.sidebar_layout.step_min_pct(delta),
+                    SidebarStepperOp::Reset => self.ui_prefs.sidebar_layout.reset_min_pct(),
+                };
+                self.push_sidebar_pct_pref("sidebar_min_pct", min_pct);
+                if max_changed {
+                    self.push_sidebar_pct_pref(
+                        "sidebar_max_pct",
+                        self.ui_prefs.sidebar_layout.max_pct,
+                    );
+                }
+            }
+            SettingRowId::SidebarDynamicMaxPct => {
+                let (max_pct, min_changed) = match op {
+                    SidebarStepperOp::Cycle => self.ui_prefs.sidebar_layout.cycle_max_pct(),
+                    SidebarStepperOp::Step(delta) => self.ui_prefs.sidebar_layout.step_max_pct(delta),
+                    SidebarStepperOp::Reset => self.ui_prefs.sidebar_layout.reset_max_pct(),
+                };
+                self.push_sidebar_pct_pref("sidebar_max_pct", max_pct);
+                if min_changed {
+                    self.push_sidebar_pct_pref(
+                        "sidebar_min_pct",
+                        self.ui_prefs.sidebar_layout.min_pct,
+                    );
+                }
+            }
+            _ => return false,
+        }
+        self.finish_sidebar_layout_change();
+        true
+    }
+
+    pub(crate) fn adjust_setting_at(&mut self, idx: usize, delta: i16) -> bool {
+        let Some(row_id) = settings_modal_row_specs(self).get(idx).map(|(id, _, _)| *id) else {
+            return false;
+        };
+        self.apply_sidebar_stepper_row(row_id, SidebarStepperOp::Step(delta))
+    }
+
+    pub(crate) fn reset_setting_at(&mut self, idx: usize) -> bool {
+        let Some(row_id) = settings_modal_row_specs(self).get(idx).map(|(id, _, _)| *id) else {
+            return false;
+        };
+        self.apply_sidebar_stepper_row(row_id, SidebarStepperOp::Reset)
+    }
+
     pub(crate) fn toggle_setting_at(&mut self, idx: usize) {
         let Some(row_id) = settings_modal_row_specs(self).get(idx).map(|(id, _, _)| *id) else {
             return;
@@ -190,7 +304,13 @@ impl App {
     }
 
     pub(crate) fn toggle_setting_by_id(&mut self, row_id: SettingRowId) {
+        if self.apply_sidebar_stepper_row(row_id, SidebarStepperOp::Cycle) {
+            return;
+        }
         match row_id {
+            SettingRowId::SidebarFixedWidth
+            | SettingRowId::SidebarDynamicMinPct
+            | SettingRowId::SidebarDynamicMaxPct => {}
             SettingRowId::ComposerAutocomplete => {
                 let next = !self.composer.composer_autocomplete_enabled;
                 self.composer.composer_autocomplete_enabled = next;
@@ -221,8 +341,11 @@ impl App {
                     key: "sidebar_mode".to_string(),
                     value: val.to_string(),
                 });
-                self.maybe_queue_terminal_resize();
-                self.interaction.status_notice = Some(self.ui_prefs.sidebar_layout.summary());
+                let max_idx = settings_modal_row_specs(self).len().saturating_sub(1);
+                if let Some(picker) = self.modals.settings_mut() {
+                    picker.settings_selected = picker.settings_selected.min(max_idx);
+                }
+                self.finish_sidebar_layout_change();
             }
             SettingRowId::SidebarOverflow => {
                 let next = !self.ui_prefs.sidebar_layout.overflow;
@@ -232,8 +355,7 @@ impl App {
                     key: "sidebar_overflow".to_string(),
                     value: val.to_string(),
                 });
-                self.maybe_queue_terminal_resize();
-                self.interaction.status_notice = Some(self.ui_prefs.sidebar_layout.summary());
+                self.finish_sidebar_layout_change();
             }
             SettingRowId::KeymapProfile => {
                 let next_profile = match self.ui_prefs.keymap_profile.as_deref() {

@@ -380,7 +380,9 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
         })
     );
 
-    // 2: Sidebar overflow marquee (true -> false)
+    // 2: Fixed width stepper (skip over to Sidebar overflow marquee at row 3)
+    app.handle_key_event(key(KeyCode::Down));
+    // 3: Sidebar overflow marquee (true -> false)
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Enter));
     assert!(!app.ui_prefs.sidebar_layout.overflow);
@@ -392,7 +394,7 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
         })
     );
 
-    // 3: Keymap profile (Auto -> macOS -> Linux -> Auto)
+    // 4: Keymap profile (Auto -> macOS -> Linux -> Auto)
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Enter));
     assert_eq!(app.ui_prefs.keymap.preset, KeymapPreset::MacOs);
@@ -403,7 +405,7 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
         })
     );
 
-    // 4: Interactive zsh for ! commands (false -> true)
+    // 5: Interactive zsh for ! commands (false -> true)
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Char(' ')));
     assert!(app.ui_prefs.bang_interactive_shell);
@@ -412,7 +414,7 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
         Some(AppAction::SaveBangInteractiveShell { interactive: true })
     );
 
-    // 5: Footer Compact hints checkbox (true -> false)
+    // 6: Footer Compact hints checkbox (true -> false)
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Char(' ')));
     assert!(!app.ui_prefs.chrome_visibility.compact_hints);
@@ -432,12 +434,14 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
         })
     );
 
-    // When <= 1 agent provider, Default agent provider row is hidden (21 items including Mouse capture and Tool approvals)
+    // When <= 1 agent provider, Default agent provider row is hidden (23 items in Dynamic mode including 2 width steppers)
     let mut single_agent_app = App::new();
     single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Settings);
     let screen = render_screen(&mut single_agent_app, 90, 24);
     assert!(screen.contains("Composer autocomplete"), "{screen}");
     assert!(screen.contains("Sidebar width mode"), "{screen}");
+    assert!(screen.contains("Dynamic min width"), "{screen}");
+    assert!(screen.contains("Dynamic max width"), "{screen}");
     assert!(screen.contains("Sidebar overflow marquee"), "{screen}");
     assert!(screen.contains("Keymap profile"), "{screen}");
     assert!(screen.contains("Interactive shell for ! commands"), "{screen}");
@@ -445,7 +449,7 @@ fn settings_tab_toggles_all_preferences_live_and_queues_actions() {
     assert!(screen.contains("[ ] Desktop notifications"), "{screen}");
     assert!(screen.contains("[x] Mouse capture"), "{screen}");
     assert!(!screen.contains("Default agent provider"), "{screen}");
-    assert_eq!(single_agent_app.interaction.settings_modal_hit_map.unwrap().item_count, 21);
+    assert_eq!(single_agent_app.interaction.settings_modal_hit_map.unwrap().item_count, 23);
 
     // Colors tab renders top 3 tokens visibly
     single_agent_app.open_theme_picker_on_tab(SettingsModalTab::Colors);

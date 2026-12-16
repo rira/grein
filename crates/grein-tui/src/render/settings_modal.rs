@@ -4,7 +4,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
-use crate::app::{settings_modal_rows, AppState};
+use crate::app::{
+    is_sidebar_stepper_row, settings_modal_row_specs, settings_modal_rows, AppState,
+};
 use crate::theme::{
     color_category_for_index, color_token_visual_row, ordered_color_fields, rgb_to_xterm256,
     ColorCategory, SettingsModalTab, ThemePalette, ThemePickerModal, ThemePreset,
@@ -590,7 +592,22 @@ pub(super) fn render_settings_modal_with_color_support(
                     }
                 }
                 SettingsModalTab::Settings => {
-                    " ←/→ Tab · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"
+                    let specs = settings_modal_row_specs(state);
+                    let selected_idx = picker.settings_selected.min(specs.len().saturating_sub(1));
+                    let on_stepper = specs
+                        .get(selected_idx)
+                        .is_some_and(|(id, _, _)| is_sidebar_stepper_row(*id));
+                    if on_stepper {
+                        if inner.width >= 70 {
+                            " ←/→ ±1% · Shift+←/→ ±5% · Enter +5% · r Reset · Tab Tabs · Esc Close"
+                        } else if inner.width >= 43 {
+                            " ←/→ ±1% · Shift ±5% · r Reset · Esc Close"
+                        } else {
+                            " ←/→ ±1% · r Reset · Esc"
+                        }
+                    } else {
+                        " ←/→ Tab · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"
+                    }
                 }
             };
             Line::from(Span::styled(hint, Style::default().fg(theme.muted)))

@@ -668,8 +668,6 @@ fn default_show_subagents_false_hides_bottom_strip_with_settings_toggle_and_stat
 
     // Open Settings modal, toggle `Subagents` row on, and verify status bar & strip appear
     assert!(app.execute_slash_command("/settings", false));
-    let settings_screen = render_app_to_string(&app, 140, 34);
-    assert!(settings_screen.contains("Subagents"), "{settings_screen}");
 
     // Move down until `show_subagents` toggles when Space is pressed
     for _ in 0..25 {
@@ -680,6 +678,8 @@ fn default_show_subagents_false_hides_bottom_strip_with_settings_toggle_and_stat
             break;
         }
     }
+    let settings_screen = render_app_to_string(&app, 140, 34);
+    assert!(settings_screen.contains("Subagents"), "{settings_screen}");
     assert!(
         app.ui_prefs.chrome_visibility.show_subagents,
         "Settings modal must allow toggling Subagents on"

@@ -42,6 +42,8 @@ pub enum ThemePreset {
     SolarizedDark,
     GitHubDark,
     Monokai,
+    CappuccinoDark,
+    MochaDark,
     CatppuccinLatte,
     GruvboxLight,
     RosePineDawn,
@@ -63,6 +65,8 @@ impl ThemePreset {
             ThemePreset::SolarizedDark,
             ThemePreset::GitHubDark,
             ThemePreset::Monokai,
+            ThemePreset::CappuccinoDark,
+            ThemePreset::MochaDark,
             ThemePreset::CatppuccinLatte,
             ThemePreset::GruvboxLight,
             ThemePreset::RosePineDawn,
@@ -84,6 +88,8 @@ impl ThemePreset {
             Self::SolarizedDark => "solarized-dark",
             Self::GitHubDark => "github-dark",
             Self::Monokai => "monokai",
+            Self::CappuccinoDark => "cappuccino-dark",
+            Self::MochaDark => "mocha-dark",
             Self::CatppuccinLatte => "catppuccin-latte",
             Self::GruvboxLight => "gruvbox-light",
             Self::RosePineDawn => "rose-pine-dawn",
@@ -105,6 +111,8 @@ impl ThemePreset {
             Self::SolarizedDark => "Solarized Dark",
             Self::GitHubDark => "GitHub Dark",
             Self::Monokai => "Monokai",
+            Self::CappuccinoDark => "Cappuccino Dark",
+            Self::MochaDark => "Mocha Dark",
             Self::CatppuccinLatte => "Catppuccin Latte",
             Self::GruvboxLight => "Gruvbox Light",
             Self::RosePineDawn => "Rose Pine Dawn",
@@ -126,7 +134,9 @@ impl ThemePreset {
             | Self::OneDark
             | Self::SolarizedDark
             | Self::GitHubDark
-            | Self::Monokai => ThemeTone::Dark,
+            | Self::Monokai
+            | Self::CappuccinoDark
+            | Self::MochaDark => ThemeTone::Dark,
         }
     }
 
@@ -148,6 +158,11 @@ impl ThemePreset {
             "solarized-dark" | "solarized" | "solarized_dark" => Some(Self::SolarizedDark),
             "github-dark" | "github" | "github_dark" => Some(Self::GitHubDark),
             "monokai" | "monokai-pro" => Some(Self::Monokai),
+            "cappuccino-dark" | "cappuccino_dark" | "cappuccino" | "cappucino-dark"
+            | "cappucino_dark" | "cappucino" => Some(Self::CappuccinoDark),
+            "mocha-dark" | "mocha_dark" | "mocca-dark" | "mocca_dark" | "mocca" => {
+                Some(Self::MochaDark)
+            }
             "catppuccin-latte" | "latte" | "catppuccin_latte" => Some(Self::CatppuccinLatte),
             "gruvbox-light" | "gruvbox_light" => Some(Self::GruvboxLight),
             "rose-pine-dawn" | "rose_pine_dawn" | "dawn" => Some(Self::RosePineDawn),

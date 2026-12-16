@@ -62,7 +62,9 @@ pub use editing::{line_end, line_start, next_word_boundary, prev_word_boundary};
 pub use history::ComposerHistory;
 #[allow(unused_imports)]
 pub(crate) use pickers::{find_config_option, is_config_option_kind, match_config_choice};
-pub(crate) use settings_rows::settings_modal_rows;
+pub(crate) use settings_rows::{
+    is_sidebar_stepper_row, settings_modal_row_specs, settings_modal_rows,
+};
 pub use threads::{
     active_shell_label, display_thread_title, format_terminal_sidebar_cwd_with_home,
     is_generic_agent_placeholder, normalize_custom_name, shell_label_from_env,
@@ -98,7 +100,9 @@ pub use types::{
     PendingWorktreeDelete,
     RenamePromptState, SidebarLayoutConfig, SidebarMode, SidebarView, SubagentInspectorScroll,
     ThreadDisplayParts, ThreadItem, ThreadStore, TreeAction, TuiError, TuiExitReason,
-    TuiServices, UiPrefsState,
+    TuiServices, UiPrefsState, SIDEBAR_DEFAULT_FIXED_COLS, SIDEBAR_DEFAULT_FIXED_PCT,
+    SIDEBAR_DEFAULT_MAX_PCT, SIDEBAR_DEFAULT_MIN_PCT, SIDEBAR_FIXED_COLS_RANGE,
+    SIDEBAR_FIXED_PCT_RANGE, SIDEBAR_MAX_PCT_RANGE, SIDEBAR_MIN_PCT_RANGE,
     UrgentModal, WorktreeAutocompleteItem, WorktreePanelState, WorktreeRow,
 };
 pub use workspace_label::{

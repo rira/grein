@@ -32,9 +32,9 @@ fn contrast_ratio(a: Color, b: Color) -> f64 {
 }
 
 #[test]
-fn all_16_presets_have_unique_ids_and_display_names() {
+fn all_18_presets_have_unique_ids_and_display_names() {
     let presets = ThemePreset::all();
-    assert_eq!(presets.len(), 16);
+    assert_eq!(presets.len(), 18);
 
     let mut ids = BTreeSet::new();
     let mut display_names = BTreeSet::new();
@@ -50,8 +50,8 @@ fn all_16_presets_have_unique_ids_and_display_names() {
             preset.display_name()
         );
     }
-    assert_eq!(ids.len(), 16);
-    assert_eq!(display_names.len(), 16);
+    assert_eq!(ids.len(), 18);
+    assert_eq!(display_names.len(), 18);
 }
 
 #[test]
@@ -89,6 +89,17 @@ fn canonical_roundtrip_and_aliases_parse_correctly() {
         ("github", ThemePreset::GitHubDark),
         ("github_dark", ThemePreset::GitHubDark),
         ("monokai-pro", ThemePreset::Monokai),
+        ("cappuccino-dark", ThemePreset::CappuccinoDark),
+        ("cappuccino_dark", ThemePreset::CappuccinoDark),
+        ("cappuccino", ThemePreset::CappuccinoDark),
+        ("cappucino-dark", ThemePreset::CappuccinoDark),
+        ("cappucino_dark", ThemePreset::CappuccinoDark),
+        ("cappucino", ThemePreset::CappuccinoDark),
+        ("mocha-dark", ThemePreset::MochaDark),
+        ("mocha_dark", ThemePreset::MochaDark),
+        ("mocca-dark", ThemePreset::MochaDark),
+        ("mocca_dark", ThemePreset::MochaDark),
+        ("mocca", ThemePreset::MochaDark),
         ("latte", ThemePreset::CatppuccinLatte),
         ("catppuccin_latte", ThemePreset::CatppuccinLatte),
         ("gruvbox_light", ThemePreset::GruvboxLight),
@@ -126,7 +137,7 @@ fn preset_tones_and_labels_match_classification() {
         }
     }
 
-    assert_eq!(dark_count, 12);
+    assert_eq!(dark_count, 14);
     assert_eq!(light_count, 3);
     assert_eq!(term_count, 1);
 
@@ -148,8 +159,51 @@ fn preset_tones_and_labels_match_classification() {
         ThemePreset::SolarizedDark,
         ThemePreset::GitHubDark,
         ThemePreset::Monokai,
+        ThemePreset::CappuccinoDark,
+        ThemePreset::MochaDark,
     ] {
         assert_eq!(dark.tone(), ThemeTone::Dark);
+    }
+}
+
+#[test]
+fn coffee_dark_presets_have_distinct_palettes_and_meet_wcag_aa_contrast() {
+    assert_eq!(ThemePreset::CappuccinoDark.display_name(), "Cappuccino Dark");
+    assert_eq!(ThemePreset::MochaDark.display_name(), "Mocha Dark");
+    assert_eq!(ThemePreset::CappuccinoDark.as_str(), "cappuccino-dark");
+    assert_eq!(ThemePreset::MochaDark.as_str(), "mocha-dark");
+    assert_eq!(ThemePreset::from_str("mocha"), Some(ThemePreset::CatppuccinMocha));
+
+    let cappuccino = ThemePalette::from_preset(ThemePreset::CappuccinoDark);
+    let mocha = ThemePalette::from_preset(ThemePreset::MochaDark);
+    let catppuccin_mocha = ThemePalette::from_preset(ThemePreset::CatppuccinMocha);
+
+    assert_ne!(cappuccino, mocha);
+    assert_ne!(cappuccino.bg, mocha.bg);
+    assert_ne!(mocha, catppuccin_mocha);
+    assert_ne!(mocha.bg, catppuccin_mocha.bg);
+
+    for (name, palette) in [("CappuccinoDark", cappuccino), ("MochaDark", mocha)] {
+        assert!(
+            contrast_ratio(palette.text, palette.bg) >= 7.0,
+            "{name} text vs bg contrast too low"
+        );
+        assert!(
+            contrast_ratio(palette.text, palette.panel_bg) >= 7.0,
+            "{name} text vs panel_bg contrast too low"
+        );
+        assert!(
+            contrast_ratio(palette.accent, palette.panel_bg) >= 4.5,
+            "{name} accent vs panel_bg contrast too low"
+        );
+        assert!(
+            contrast_ratio(palette.pill_write_fg, palette.pill_write_bg) >= 4.5,
+            "{name} write pill contrast too low"
+        );
+        assert!(
+            contrast_ratio(palette.pill_manage_fg, palette.pill_manage_bg) >= 4.5,
+            "{name} manage pill contrast too low"
+        );
     }
 }
 
