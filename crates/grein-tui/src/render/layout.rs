@@ -7,7 +7,6 @@ use crate::theme::{ThemePalette, ThemePreset};
 use crate::ui::tree::TreeNode;
 use crate::ui::build_sidebar_tree_layout_from_app;
 use super::chrome::display_width;
-use super::sidebar_subagents::{subagent_group_row_width, subagent_row_width};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
@@ -344,38 +343,7 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
                     let badges_w = sidebar_row_badges_width(state, &t.id, item_opt, hidden);
                     max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
                 }
-                TreeNode::Subagent {
-                    role,
-                    agent_type,
-                    model,
-                    activity,
-                    ..
-                } => {
-                    let prefix = state.thread_store.tree.node_prefix_at(node_idx);
-                    max_w = max_w.max(subagent_row_width(
-                        prefix,
-                        role,
-                        agent_type,
-                        model.as_deref(),
-                        activity.as_deref(),
-                    ));
-                }
-                TreeNode::SubagentGroup {
-                    parent_thread_id,
-                    hidden_count,
-                    is_older_overflow,
-                    ..
-                } => {
-                    let prefix = state.thread_store.tree.node_prefix_at(node_idx);
-                    max_w = max_w.max(subagent_group_row_width(
-                        prefix,
-                        parent_thread_id,
-                        *hidden_count,
-                        *is_older_overflow,
-                        state,
-                    ));
-                }
-                TreeNode::Anchor(_) => {}
+                TreeNode::Subagent { .. } | TreeNode::SubagentGroup { .. } | TreeNode::Anchor(_) => {}
             }
         }
     } else {
@@ -407,36 +375,7 @@ fn max_grein_sidebar_row_width(state: &AppState, home_dir: Option<&str>) -> usiz
                     let badges_w = sidebar_row_badges_width(state, &t.id, item_opt, hidden);
                     max_w = max_w.max(root_w + prefix_w + title_w + badges_w + 8);
                 }
-                TreeNode::Subagent {
-                    role,
-                    agent_type,
-                    model,
-                    activity,
-                    ..
-                } => {
-                    max_w = max_w.max(subagent_row_width(
-                        prefix,
-                        role,
-                        agent_type,
-                        model.as_deref(),
-                        activity.as_deref(),
-                    ));
-                }
-                TreeNode::SubagentGroup {
-                    parent_thread_id,
-                    hidden_count,
-                    is_older_overflow,
-                    ..
-                } => {
-                    max_w = max_w.max(subagent_group_row_width(
-                        prefix,
-                        parent_thread_id,
-                        *hidden_count,
-                        *is_older_overflow,
-                        state,
-                    ));
-                }
-                TreeNode::Anchor(_) => {}
+                TreeNode::Subagent { .. } | TreeNode::SubagentGroup { .. } | TreeNode::Anchor(_) => {}
             }
         }
     }
