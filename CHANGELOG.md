@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-16
+
+### Fixed
+- **macOS Ghostty Nordic `Option` Symbols & CSI-u Associated Text (`grein-cli`, `grein-tui`):**
+  - Removed `macos-option-as-alt = true` from `grein terminal setup ghostty`'s `grein.conf` snippet (and updated `grein doctor` guidance) so native macOS Option key composition works out of the box for Nordic/international layouts (`@ $ | [ ] { } \ ~`), while keeping `shift+{up,down,left,right}=unbind`.
+  - Parsed Kitty CSI-u optional 3rd `;associated_text` field (`decode_kitty_u_key`) so composed characters (`CSI 50;3;64u` → `'@'`, etc.) emit their resolved glyph without spuriously retaining `ALT`, while preserving real `Alt+key` shortcuts when text matches the base key.
+  - Updated `is_altgr_char`, `SideQuestion` modal input routing, and `vt_input` non-ASCII handling so Option-composed punctuation and Unicode symbols insert reliably in Composer, inline modals, and embedded shells without breaking ASCII readline `Meta` shortcuts (`Alt+b/f/d/.`).
+- **Fast Mid-Drag Copy While Mouse Button Held (`grein-tui`):**
+  - Allowed `Cmd+C`, `Ctrl+Shift+C`, and non-terminal `Ctrl+C` to copy active non-empty drag selections (`!dragging || drag_moved || anchor != focus`) before releasing the mouse button (`MouseButton::Left`).
+  - Added `suppress_drag_until_up` state guard (clearing on `Up(Left)` or self-healing on next `Down(Left)`) so trailing drag/release events never leak stray escape sequences to mouse-reporting PTY apps, steal split-pane focus, or start unintended selections.
+- **macOS Release CI Runner Contention (`ci`, `grein-cli`):**
+  - Consolidated both `aarch64-apple-darwin` and cross-compiled `x86_64-apple-darwin` builds onto a single `macos-latest` runner in `.github/workflows/release.yml` (enforced in `formula_test.rs`) so GitHub Actions macOS ARM64 runner queue capacity limits no longer block releases or `rira/homebrew-tap` updates.
+
 ## [0.14.0] - 2026-12-15
 
 ### Added
