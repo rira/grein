@@ -260,9 +260,9 @@ fn mouse_command_and_settings_toggle_persist_and_emit_live_actions() {
     assert_eq!(app.interaction.status_notice.as_deref(), Some("Usage: :mouse [on|off]"));
     assert!(app.pending_actions.is_empty());
 
-    // Settings modal row 7 ("Mouse capture") toggles and stays synced
+    // Settings modal row 9 ("Mouse capture" in Dynamic mode) toggles and stays synced
     app.open_theme_picker_on_tab(SettingsModalTab::Settings);
-    for _ in 0..7 {
+    for _ in 0..9 {
         app.handle_key_event(key(KeyCode::Down, KeyModifiers::NONE));
     }
     app.handle_key_event(key(KeyCode::Char(' '), KeyModifiers::NONE));

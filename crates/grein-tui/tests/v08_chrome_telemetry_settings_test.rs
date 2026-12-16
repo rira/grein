@@ -406,8 +406,8 @@ fn settings_tab_checkboxes_keymap_profile_switching_and_scrolling() {
     assert!(short_top.contains("Auto"), "{short_top}");
     assert!(short_top.contains("[ ] Interactive shell for ! commands"), "{short_top}");
 
-    // Navigate to Keymap profile (row 3) and cycle Auto -> macOS -> Linux -> Auto
-    for _ in 0..3 {
+    // Navigate to Keymap profile (row 5 in Dynamic mode) and cycle Auto -> macOS -> Linux -> Auto
+    for _ in 0..5 {
         app.handle_key_event(key(KeyCode::Down));
     }
     app.handle_key_event(key(KeyCode::Char(' ')));
@@ -553,8 +553,8 @@ async fn runner_loads_and_persists_chrome_keymap_bang_shell_and_commands_complet
         ev_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     ev_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
-    // Move to Keymap profile (row 3): macos -> linux
-    for _ in 0..3 {
+    // Move to Keymap profile (row 5 in Dynamic mode): macos -> linux
+    for _ in 0..5 {
         ev_tx.send(Event::Key(key(KeyCode::Down))).unwrap();
     }
     ev_tx.send(Event::Key(key(KeyCode::Char(' ')))).unwrap();
@@ -631,7 +631,7 @@ fn settings_keymap_profile_switch_preserves_custom_bind_overrides() {
     );
 
     app.open_theme_picker_on_tab(SettingsModalTab::Settings);
-    for _ in 0..3 {
+    for _ in 0..5 {
         app.handle_key_event(key(KeyCode::Down));
     }
 

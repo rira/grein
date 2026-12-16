@@ -14,7 +14,12 @@ pub use super::permissions::PendingPermission;
 pub use super::thread_store::{
     ActiveToolActivity, AnchorItem, ThreadDisplayParts, ThreadItem, ThreadStore, TreeAction,
 };
-pub use super::ui_prefs::{SidebarLayoutConfig, SidebarMode, UiPrefsState};
+pub use super::ui_prefs::{
+    SidebarLayoutConfig, SidebarMode, UiPrefsState, SIDEBAR_DEFAULT_FIXED_COLS,
+    SIDEBAR_DEFAULT_FIXED_PCT, SIDEBAR_DEFAULT_MAX_PCT, SIDEBAR_DEFAULT_MIN_PCT,
+    SIDEBAR_FIXED_COLS_RANGE, SIDEBAR_FIXED_PCT_RANGE, SIDEBAR_MAX_PCT_RANGE,
+    SIDEBAR_MIN_PCT_RANGE,
+};
 pub use super::worktree_panel::{
     PendingWorktreeDelete, SidebarView, WorktreeAutocompleteItem, WorktreePanelState, WorktreeRow,
 };

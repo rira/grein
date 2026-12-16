@@ -599,7 +599,7 @@ fn osc_notification_encoding_sanitization_settings_and_focus_gating() {
     assert!(!app.dopamine.desktop_notifications);
 
     app.open_theme_picker_on_tab(SettingsModalTab::Settings);
-    for _ in 0..6 {
+    for _ in 0..8 {
         app.handle_key_event(key(KeyCode::Down));
     }
     app.handle_key_event(key(KeyCode::Char(' ')));
