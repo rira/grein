@@ -598,7 +598,11 @@ pub(super) fn render_settings_modal_with_color_support(
                         .get(selected_idx)
                         .is_some_and(|(id, _, _)| is_sidebar_stepper_row(*id));
                     if on_stepper {
-                        " ←/→ ±1% · Shift+←/→ ±5% · Enter +5% · r Reset · Tab Tabs · Esc Close"
+                        if inner.width >= 70 {
+                            " ←/→ ±1% · Shift+←/→ ±5% · Enter +5% · r Reset · Tab Tabs · Esc Close"
+                        } else {
+                            " ←/→ ±1% · Shift ±5% · r Reset · Esc Close"
+                        }
                     } else {
                         " ←/→ Tab · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"
                     }
