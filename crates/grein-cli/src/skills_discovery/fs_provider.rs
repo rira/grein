@@ -421,11 +421,16 @@ fn parse_command_file(
         return None;
     }
 
+    let body_start = if body_start == 0 && lines.first().map(|l| l.trim()) == Some("---") {
+        1
+    } else {
+        body_start
+    };
     let body_desc = if fm_desc.is_none() {
         lines[body_start..]
             .iter()
             .map(|l| l.trim().trim_start_matches('#').trim())
-            .find(|l| !l.is_empty())
+            .find(|l| !l.is_empty() && *l != "---" && *l != "...")
             .map(str::to_string)
     } else {
         None

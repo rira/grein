@@ -304,15 +304,24 @@ pub async fn run_with_engine_events<B: Backend>(
         .map(|_| ())
 }
 
-fn maybe_queue_active_agent_options(app: &mut App, state: &mut RunnerDispatchState) {
+pub(super) fn maybe_queue_active_agent_options(app: &mut App, state: &mut RunnerDispatchState) {
     let tid = app.thread_store.active_thread_id.clone();
     if tid.is_empty()
         || !app.thread_store.threads.iter().any(|t| t.id == tid)
         || app.is_terminal_thread(&tid)
         || app.is_group_thread(&tid)
         || app.thread_store.thread_commands.contains_key(&tid)
-        || !state.requested_agent_options.insert(tid.clone())
     {
+        return;
+    }
+    if let Some(&(attempts, retry_at)) = state.agent_options_retries.get(&tid) {
+        if attempts >= dispatch_loop::MAX_AGENT_OPTIONS_RETRIES
+            || tokio::time::Instant::now() < retry_at
+        {
+            return;
+        }
+    }
+    if !state.requested_agent_options.insert(tid.clone()) {
         return;
     }
     if !app

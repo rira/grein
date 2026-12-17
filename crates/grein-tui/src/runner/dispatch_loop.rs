@@ -18,6 +18,8 @@ pub(super) struct RunnerDispatchPorts {
     pub(super) mouse_capture: Option<super::MouseCaptureCallback>,
 }
 
+pub(super) const MAX_AGENT_OPTIONS_RETRIES: u8 = 3;
+
 #[derive(Default)]
 pub(super) struct RunnerDispatchState {
     pub(super) pending_local_merges: HashMap<String, usize>,
@@ -27,6 +29,7 @@ pub(super) struct RunnerDispatchState {
     pub(super) paste_token_seq: u64,
     pub(super) paste_deadline: Option<(u64, tokio::time::Instant)>,
     pub(super) requested_agent_options: HashSet<String>,
+    pub(super) agent_options_retries: HashMap<String, (u8, tokio::time::Instant)>,
 }
 
 pub(super) fn drain_pending_actions(
@@ -119,6 +122,7 @@ pub(super) fn drain_pending_actions(
         | AppAction::SwitchThreadProvider { ref thread_id, .. } = action
         {
             state.requested_agent_options.remove(thread_id);
+            state.agent_options_retries.remove(thread_id);
         }
         if let AppAction::MergeBranch {
             ref source_thread_id,

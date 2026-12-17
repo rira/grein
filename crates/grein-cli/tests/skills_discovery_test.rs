@@ -371,3 +371,22 @@ done
         .iter()
         .any(|c| c.name == "review"));
 }
+
+#[test]
+fn unclosed_yaml_frontmatter_skips_opening_dash_delimiter_in_description() {
+    let temp = TempDir::new().unwrap();
+    let repo = temp.path().join("repo");
+    let skill_dir = repo.join(".agents/skills/unclosed");
+    write_file(
+        &skill_dir.join("SKILL.md"),
+        "---\n# Unclosed Frontmatter Heading\nBody summary here.\n",
+    );
+
+    let provider = FsAgentCommandDiscoveryProvider::with_home_dir(None);
+    let cmds = provider.discover_commands(Some("agy"), Some(&repo));
+    let cmd = cmds
+        .iter()
+        .find(|c| c.name == "unclosed")
+        .expect("unclosed frontmatter skill discovered");
+    assert_eq!(cmd.description, "[skill] Unclosed Frontmatter Heading");
+}

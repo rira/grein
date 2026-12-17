@@ -646,15 +646,18 @@ async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspecte
     assert_eq!(loaded.entries[0].title, "Loaded from RPC");
 }
 
-#[test]
-fn provider_switched_and_agent_options_error_clear_requested_agent_options() {
-    use crate::runner::dispatch::RunnerLocalEvent;
-    use crate::runner::dispatch_loop::RunnerDispatchState;
-    use crate::runner::local_events::process_runner_local_event;
+#[tokio::test(start_paused = true)]
+async fn provider_switched_and_agent_options_error_bound_retries_and_clear_state() {
     use crate::engine_port::AgentSlashCommand;
+    use crate::runner::dispatch::RunnerLocalEvent;
+    use crate::runner::dispatch_loop::{RunnerDispatchState, MAX_AGENT_OPTIONS_RETRIES};
+    use crate::runner::local_events::process_runner_local_event;
+    use crate::runner::maybe_queue_active_agent_options;
     use tokio::sync::mpsc;
 
     let mut app = App::new();
+    app.thread_store.active_thread_id = "t-1".to_string();
+    app.thread_store.threads.push(Thread::new_root("t-1", "Main"));
     let mut state = RunnerDispatchState::default();
     let (_ev_tx, mut ev_rx) = mpsc::unbounded_channel();
 
@@ -678,16 +681,59 @@ fn provider_switched_and_agent_options_error_clear_requested_agent_options() {
         &mut state,
     );
     assert!(!state.requested_agent_options.contains("t-1"));
+    assert!(!state.agent_options_retries.contains_key("t-1"));
     assert!(!app.thread_store.thread_commands.contains_key("t-1"));
 
-    state.requested_agent_options.insert("t-1".to_string());
+    // Simulate persistent FetchAgentOptions failures: immediate re-queue is suppressed by backoff.
+    for attempt in 1..=MAX_AGENT_OPTIONS_RETRIES {
+        maybe_queue_active_agent_options(&mut app, &mut state);
+        assert_eq!(
+            app.pending_actions.pop_back(),
+            Some(AppAction::FetchAgentOptions {
+                thread_id: "t-1".to_string(),
+            }),
+            "expected attempt {attempt} to queue"
+        );
+        process_runner_local_event(
+            &mut app,
+            RunnerLocalEvent::AgentOptionsFetchFailed {
+                thread_id: "t-1".to_string(),
+            },
+            &mut ev_rx,
+            &mut state,
+        );
+        assert!(!state.requested_agent_options.contains("t-1"));
+
+        // Must NOT spin-loop immediately during backoff cooldown.
+        maybe_queue_active_agent_options(&mut app, &mut state);
+        assert!(
+            app.pending_actions.is_empty(),
+            "attempt {attempt} must respect backoff cooldown"
+        );
+
+        // Advance virtual time past max backoff window.
+        tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    }
+
+    // Once MAX_AGENT_OPTIONS_RETRIES is exhausted, even advancing time does not re-queue.
+    maybe_queue_active_agent_options(&mut app, &mut state);
+    assert!(app.pending_actions.is_empty());
+
+    // Switching provider resets retry counter so hydration runs again.
     process_runner_local_event(
         &mut app,
-        RunnerLocalEvent::AgentOptionsFetchFailed {
+        RunnerLocalEvent::ProviderSwitched {
             thread_id: "t-1".to_string(),
+            provider: "agy".to_string(),
         },
         &mut ev_rx,
         &mut state,
     );
-    assert!(!state.requested_agent_options.contains("t-1"));
+    maybe_queue_active_agent_options(&mut app, &mut state);
+    assert_eq!(
+        app.pending_actions.pop_back(),
+        Some(AppAction::FetchAgentOptions {
+            thread_id: "t-1".to_string(),
+        })
+    );
 }
