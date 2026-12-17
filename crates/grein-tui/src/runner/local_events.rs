@@ -141,6 +141,11 @@ pub(super) fn process_runner_local_event(
                     ..ThreadMeta::default()
                 });
             app.clear_thread_subagents_state(&thread_id);
+            app.thread_store.thread_commands.remove(&thread_id);
+            dispatch_state.requested_agent_options.remove(&thread_id);
+            if thread_id == app.thread_store.active_thread_id {
+                app.sync_composer_completion();
+            }
             rebuild_nodes(app);
             app.set_positive_toast(format!("Switched agent to {label}"));
         }
@@ -343,6 +348,9 @@ pub(super) fn process_runner_local_event(
         }
         RunnerLocalEvent::AgentOptionsHydrated { snapshot } => {
             cache_snapshot_options(app, &snapshot);
+        }
+        RunnerLocalEvent::AgentOptionsFetchFailed { thread_id } => {
+            dispatch_state.requested_agent_options.remove(&thread_id);
         }
         RunnerLocalEvent::AgentSessionsListed { thread_id, result } => {
             app.apply_agent_sessions_listed(&thread_id, result);

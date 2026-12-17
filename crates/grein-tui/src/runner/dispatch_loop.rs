@@ -115,7 +115,9 @@ pub(super) fn drain_pending_actions(
             );
             continue;
         }
-        if let AppAction::ResetThreadSession { ref thread_id } = action {
+        if let AppAction::ResetThreadSession { ref thread_id }
+        | AppAction::SwitchThreadProvider { ref thread_id, .. } = action
+        {
             state.requested_agent_options.remove(thread_id);
         }
         if let AppAction::MergeBranch {

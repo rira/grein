@@ -305,6 +305,9 @@ pub fn build_engine_dependencies_with_prefs(
         profile_name: config.profile_name.clone(),
         worktrees_base_dir: config.worktrees_base_dir.clone(),
         shadow_base_dir: config.shadow_base_dir.clone(),
+        command_discovery: Some(Arc::new(
+            crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
+        )),
     }
 }
 
@@ -457,6 +460,9 @@ pub fn build_headless_deps(
                 profile_name: None,
                 worktrees_base_dir: worktrees_base_dir.clone(),
                 shadow_base_dir: shadow_base_dir.clone(),
+                command_discovery: Some(Arc::new(
+                    crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
+                )),
             };
             let engine = InProcessEngine::with_dependencies(deps)?;
             Ok(Arc::new(engine) as Arc<dyn ThreadUseCasePort>)

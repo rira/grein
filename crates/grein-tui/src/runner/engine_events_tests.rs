@@ -645,3 +645,49 @@ async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspecte
     assert_eq!(loaded.subagent_id, "sa-1");
     assert_eq!(loaded.entries[0].title, "Loaded from RPC");
 }
+
+#[test]
+fn provider_switched_and_agent_options_error_clear_requested_agent_options() {
+    use crate::runner::dispatch::RunnerLocalEvent;
+    use crate::runner::dispatch_loop::RunnerDispatchState;
+    use crate::runner::local_events::process_runner_local_event;
+    use crate::engine_port::AgentSlashCommand;
+    use tokio::sync::mpsc;
+
+    let mut app = App::new();
+    let mut state = RunnerDispatchState::default();
+    let (_ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+
+    state.requested_agent_options.insert("t-1".to_string());
+    app.thread_store.thread_commands.insert(
+        "t-1".to_string(),
+        vec![AgentSlashCommand {
+            name: "agy-skill".to_string(),
+            description: "[skill] Agy".to_string(),
+            arg_hint: None,
+        }],
+    );
+
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::ProviderSwitched {
+            thread_id: "t-1".to_string(),
+            provider: "claude".to_string(),
+        },
+        &mut ev_rx,
+        &mut state,
+    );
+    assert!(!state.requested_agent_options.contains("t-1"));
+    assert!(!app.thread_store.thread_commands.contains_key("t-1"));
+
+    state.requested_agent_options.insert("t-1".to_string());
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::AgentOptionsFetchFailed {
+            thread_id: "t-1".to_string(),
+        },
+        &mut ev_rx,
+        &mut state,
+    );
+    assert!(!state.requested_agent_options.contains("t-1"));
+}

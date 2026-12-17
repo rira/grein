@@ -256,7 +256,11 @@ pub async fn run_daemon_with_socket_and_db(
     db_path: PathBuf,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     prepare_daemon_socket(&socket_path)?;
-    let engine = Arc::new(InProcessEngine::open(&db_path)?);
+    let engine = Arc::new(
+        InProcessEngine::open(&db_path)?.with_command_discovery(Arc::new(
+            crate::skills_discovery::FsAgentCommandDiscoveryProvider::new(),
+        )),
+    );
     let dyn_engine: Arc<dyn GreinEngine> = Arc::clone(&engine) as Arc<dyn GreinEngine>;
     let res = run_daemon_with_engine(socket_path, dyn_engine).await;
     engine.shutdown().await;

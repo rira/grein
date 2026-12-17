@@ -1280,6 +1280,7 @@ done
                     },
                 ],
             }],
+            available_commands: Vec::new(),
         }
     );
 

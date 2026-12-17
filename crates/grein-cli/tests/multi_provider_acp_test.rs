@@ -151,6 +151,7 @@ impl AgentDriver for StubProviderDriver {
                     },
                 ],
             }],
+            available_commands: Vec::new(),
         })
     }
 
