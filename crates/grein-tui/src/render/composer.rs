@@ -273,6 +273,52 @@ struct ActiveComposerFence {
     body_ranges: Vec<(usize, usize)>,
 }
 
+fn style_leading_command(input: &str, styles: &mut [Style], theme: &ThemePalette) {
+    let first_line = input.split('\n').next().unwrap_or("");
+    if styles.len() < first_line.len() {
+        return;
+    }
+    let Some(tok_start) = first_line.bytes().position(|b| b != b' ' && b != b'\t') else {
+        return;
+    };
+    let tok_end = first_line[tok_start..]
+        .char_indices()
+        .find(|&(_, ch)| ch.is_whitespace())
+        .map_or(first_line.len(), |(rel, _)| tok_start + rel);
+    let tok = &first_line[tok_start..tok_end];
+
+    let cmd_style = if let Some(rest) = tok.strip_prefix("/:") {
+        (!rest.is_empty()
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '?')))
+        .then(|| {
+            Style::default()
+                .fg(theme.accent_secondary)
+                .add_modifier(Modifier::BOLD)
+        })
+    } else if let Some(rest) = tok.strip_prefix('/') {
+        (!rest.is_empty()
+            && !rest.contains('/')
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '?')))
+        .then(|| Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))
+    } else if let Some(rest) = tok.strip_prefix('!') {
+        (!rest.is_empty()).then(|| {
+            Style::default()
+                .fg(theme.warning)
+                .add_modifier(Modifier::BOLD)
+        })
+    } else {
+        None
+    };
+
+    if let Some(style) = cmd_style {
+        styles[tok_start..tok_end].fill(style);
+    }
+}
+
 pub(crate) fn style_composer_markdown(input: &str, theme: &ThemePalette) -> Vec<Style> {
     let base = Style::default().fg(theme.user_text);
     let syntax_palette = SyntaxPalette::from_theme(theme);
@@ -316,6 +362,9 @@ pub(crate) fn style_composer_markdown(input: &str, theme: &ThemePalette) -> Vec<
                 theme.inline_code,
                 theme.inline_code_bg,
             );
+            if line_start == 0 {
+                style_leading_command(input, &mut styles, theme);
+            }
         }
 
         line_start = line_end + 1;
