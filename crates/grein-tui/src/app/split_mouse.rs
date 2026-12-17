@@ -37,7 +37,8 @@ impl App {
                 }),
             SelectionPane::Transcript
             | SelectionPane::WorktreeDiff
-            | SelectionPane::SubagentInspector => {
+            | SelectionPane::SubagentInspector
+            | SelectionPane::SideQuestion => {
                 crate::selection::resolve_double_click_selection(lines, meta, content_row, local_col)
             }
         };
@@ -162,7 +163,8 @@ impl App {
                 }),
             SelectionPane::Transcript
             | SelectionPane::WorktreeDiff
-            | SelectionPane::SubagentInspector => {
+            | SelectionPane::SubagentInspector
+            | SelectionPane::SideQuestion => {
                 lines.get(content_row).and_then(|line| {
                     let is_hard_ended = !meta.get(content_row + 1).is_some_and(|m| m.soft_wrapped);
                     Self::line_trimmed_end_col(line, is_hard_ended)

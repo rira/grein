@@ -353,6 +353,17 @@ impl App {
         sel: &crate::selection::PaneSelection,
         slot_id: Option<crate::split::SlotId>,
     ) -> String {
+        if sel.pane == crate::selection::SelectionPane::SideQuestion {
+            let Some(ref hit) = self.interaction.side_question_modal_hit_map else {
+                return String::new();
+            };
+            return self.extract_selection_text_with_lines(
+                sel,
+                "",
+                &hit.rendered_lines,
+                &hit.rendered_meta,
+            );
+        }
         if self.split.is_split() {
             if let Some(hit) = slot_id.and_then(|sid| self.split.hit_for_slot(sid)) {
                 let tid = hit
@@ -403,7 +414,8 @@ impl App {
             crate::selection::SelectionPane::Terminal => FocusedPane::Terminal,
             crate::selection::SelectionPane::Transcript
             | crate::selection::SelectionPane::WorktreeDiff
-            | crate::selection::SelectionPane::SubagentInspector => FocusedPane::Transcript,
+            | crate::selection::SelectionPane::SubagentInspector
+            | crate::selection::SelectionPane::SideQuestion => FocusedPane::Transcript,
         };
         let text = match sel.selected_text.clone() {
             Some(t) => t,
@@ -417,8 +429,15 @@ impl App {
         if text.is_empty() {
             return false;
         }
-        self.finish_copy_to_clipboard("selection", text);
-        self.trigger_copy_flash_for_slot(flash_pane, slot_id, true);
+        let copy_kind = if sel.pane == crate::selection::SelectionPane::SideQuestion {
+            "side-question selection"
+        } else {
+            "selection"
+        };
+        self.finish_copy_to_clipboard(copy_kind, text);
+        if sel.pane != crate::selection::SelectionPane::SideQuestion {
+            self.trigger_copy_flash_for_slot(flash_pane, slot_id, true);
+        }
         true
     }
 
@@ -430,7 +449,8 @@ impl App {
             Some(
                 crate::selection::SelectionPane::Transcript
                 | crate::selection::SelectionPane::WorktreeDiff
-                | crate::selection::SelectionPane::SubagentInspector,
+                | crate::selection::SelectionPane::SubagentInspector
+                | crate::selection::SelectionPane::SideQuestion,
             ) => FocusedPane::Transcript,
             None => {
                 let target_id = self.transcript_scroll_target_id();

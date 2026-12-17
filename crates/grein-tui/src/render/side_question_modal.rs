@@ -5,7 +5,12 @@ use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::app::{AppState, SideQuestionModal};
-use crate::markdown::render_markdown_lines_with_width_and_theme;
+use crate::keymap::KeymapPreset;
+use crate::markdown::{
+    render_markdown_tagged_with_width_and_theme, str_display_width, wrap_tagged_lines_with_meta,
+    LineMeta,
+};
+use crate::selection::{apply_selection_highlight, SelectionPane};
 use crate::theme::ThemePalette;
 
 use super::chrome::truncate_single_line;
@@ -14,6 +19,71 @@ use super::palette_modal::visible_input_window;
 use super::quick_switcher_modal::centered_modal_rect;
 
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideQuestionModalHitMap {
+    pub popup_area: Rect,
+    pub body_area: Rect,
+    pub scroll_y: u16,
+    pub rendered_lines: Vec<Line<'static>>,
+    pub rendered_meta: Vec<LineMeta>,
+}
+
+fn push_plain_line(
+    lines: &mut Vec<Line<'static>>,
+    meta: &mut Vec<LineMeta>,
+    line: Line<'static>,
+) {
+    lines.push(line);
+    meta.push(LineMeta::default());
+}
+
+fn fit_hint(candidates: &[&str], max_width: usize) -> String {
+    for &cand in candidates {
+        if str_display_width(cand) <= max_width {
+            return cand.to_string();
+        }
+    }
+    let fallback = candidates.last().copied().unwrap_or("");
+    truncate_single_line(fallback, max_width)
+}
+
+fn side_question_footer_hint(
+    preset: KeymapPreset,
+    selection_active: bool,
+    max_width: usize,
+) -> String {
+    let candidates: &[&str] = match (selection_active, preset) {
+        (true, KeymapPreset::MacOs) => &[
+            "Selection active · Cmd+C / Ctrl+C copy · Esc clear",
+            "Cmd+C / Ctrl+C copy · Esc clear",
+            "Cmd+C copy · Esc clear",
+            "Cmd+C copy",
+        ],
+        (true, KeymapPreset::Standard) => &[
+            "Selection active · Ctrl+Shift+C / Ctrl+C copy · Esc clear",
+            "Ctrl+Shift+C / Ctrl+C copy · Esc clear",
+            "Ctrl+Shift+C copy · Esc clear",
+            "Ctrl+Shift+C copy",
+        ],
+        (false, KeymapPreset::MacOs) => &[
+            "Enter send · PgUp/PgDn scroll · Drag/Cmd+C/Ctrl+Y copy · Esc close",
+            "Enter send · PgUp/PgDn scroll · Cmd+C/Ctrl+Y copy · Esc close",
+            "Enter send · Drag/Cmd+C/Ctrl+Y copy · Esc close",
+            "Enter send · Cmd+C/Ctrl+Y copy · Esc close",
+            "Enter send · Cmd+C copy · Esc",
+        ],
+        (false, KeymapPreset::Standard) => &[
+            "Enter send · PgUp/PgDn scroll · Drag/Ctrl+Shift+C/Ctrl+Y copy · Esc close",
+            "Enter send · PgUp/PgDn scroll · Ctrl+Shift+C/Ctrl+Y copy · Esc close",
+            "Enter send · Drag/Ctrl+Shift+C/Ctrl+Y copy · Esc close",
+            "Enter send · Ctrl+Shift+C/Ctrl+Y copy · Esc close",
+            "Enter send · Ctrl+Shift+C copy · Esc",
+            "Enter send · Ctrl+Y copy · Esc",
+        ],
+    };
+    fit_hint(candidates, max_width)
+}
 
 pub(crate) fn side_question_popup_area(area: Rect) -> Option<Rect> {
     if area.width < 12 || area.height < 6 {
@@ -33,8 +103,9 @@ fn build_side_question_body_lines(
     body_width: usize,
     tick_count: u64,
     theme: &ThemePalette,
-) -> Vec<Line<'static>> {
+) -> (Vec<Line<'static>>, Vec<LineMeta>) {
     let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut meta: Vec<LineMeta> = Vec::new();
     let q_style = Style::default()
         .fg(theme.accent)
         .add_modifier(Modifier::BOLD);
@@ -44,32 +115,45 @@ fn build_side_question_body_lines(
         .add_modifier(Modifier::BOLD);
 
     if modal.exchanges.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "Ask a read-only question below (does not modify the active thread).",
-            muted_style,
-        )));
-        return lines;
+        push_plain_line(
+            &mut lines,
+            &mut meta,
+            Line::from(Span::styled(
+                "Ask a read-only question below (does not modify the active thread).",
+                muted_style,
+            )),
+        );
+        return (lines, meta);
     }
 
+    let wrap_width = body_width.max(1);
     for (idx, ex) in modal.exchanges.iter().enumerate() {
         if idx > 0 {
-            lines.push(Line::default());
+            push_plain_line(&mut lines, &mut meta, Line::default());
         }
         let prompt_line = format!("› {}", ex.question);
-        lines.push(Line::from(Span::styled(
-            truncate_single_line(&prompt_line, body_width),
-            q_style,
-        )));
-        lines.push(Line::default());
+        push_plain_line(
+            &mut lines,
+            &mut meta,
+            Line::from(Span::styled(
+                truncate_single_line(&prompt_line, body_width),
+                q_style,
+            )),
+        );
+        push_plain_line(&mut lines, &mut meta, Line::default());
 
         if !ex.answer.trim().is_empty() {
-            lines.extend(render_markdown_lines_with_width_and_theme(
-                &ex.answer,
-                body_width.max(8),
-                theme,
-            ));
+            let tagged =
+                render_markdown_tagged_with_width_and_theme(&ex.answer, wrap_width.max(8), theme);
+            let (md_lines, md_meta) = wrap_tagged_lines_with_meta(tagged, wrap_width);
+            lines.extend(md_lines);
+            meta.extend(md_meta);
         } else if let Some(ref err) = ex.error {
-            lines.push(Line::from(Span::styled(format!("Error: {err}"), err_style)));
+            push_plain_line(
+                &mut lines,
+                &mut meta,
+                Line::from(Span::styled(format!("Error: {err}"), err_style)),
+            );
         } else if modal.streaming && idx + 1 == modal.exchanges.len() {
             let spinner = SPINNER_FRAMES[(tick_count as usize) % SPINNER_FRAMES.len()];
             let label = if !ex.thought.trim().is_empty() {
@@ -77,18 +161,23 @@ fn build_side_question_body_lines(
             } else {
                 format!("{spinner} Waiting for response…")
             };
-            lines.push(Line::from(Span::styled(label, muted_style)));
+            push_plain_line(&mut lines, &mut meta, Line::from(Span::styled(label, muted_style)));
         }
 
         if let Some(ref err) = ex.error {
             if !ex.answer.trim().is_empty() {
-                lines.push(Line::default());
-                lines.push(Line::from(Span::styled(format!("Error: {err}"), err_style)));
+                push_plain_line(&mut lines, &mut meta, Line::default());
+                push_plain_line(
+                    &mut lines,
+                    &mut meta,
+                    Line::from(Span::styled(format!("Error: {err}"), err_style)),
+                );
             }
         }
     }
 
-    lines
+    debug_assert_eq!(lines.len(), meta.len());
+    (lines, meta)
 }
 
 fn side_question_body_height(inner_h: u16) -> u16 {
@@ -111,7 +200,8 @@ pub(crate) fn side_question_max_scroll(
     if inner_w == 0 || body_h == 0 {
         return 0;
     }
-    let total = build_side_question_body_lines(modal, inner_w, 0, theme).len();
+    let (lines, _) = build_side_question_body_lines(modal, inner_w, 0, theme);
+    let total = lines.len();
     total.saturating_sub(body_h).min(u16::MAX as usize) as u16
 }
 
@@ -121,10 +211,8 @@ pub(super) fn render_side_question_modal(
     modal: &SideQuestionModal,
     state: &AppState,
     theme: &ThemePalette,
-) {
-    let Some(popup_area) = side_question_popup_area(area) else {
-        return;
-    };
+) -> Option<SideQuestionModalHitMap> {
+    let popup_area = side_question_popup_area(area)?;
     f.render_widget(Clear, popup_area);
 
     let status_badge = if modal.streaming {
@@ -141,14 +229,14 @@ pub(super) fn render_side_question_modal(
     f.render_widget(block, popup_area);
 
     if inner.width == 0 || inner.height == 0 {
-        return;
+        return None;
     }
 
     let footer_rows = u16::from(inner.height >= 2);
     let input_rows = u16::from(inner.height >= 3);
     let body_h = side_question_body_height(inner.height);
 
-    let body_lines =
+    let (body_lines, body_meta) =
         build_side_question_body_lines(modal, inner.width as usize, state.tick_count, theme);
     let max_scroll = body_lines.len().saturating_sub(body_h as usize) as u16;
     let scroll_y = if modal.auto_follow {
@@ -157,12 +245,24 @@ pub(super) fn render_side_question_modal(
         modal.scroll_offset.min(max_scroll)
     };
 
+    let body_area = Rect::new(inner.x, inner.y, inner.width, body_h);
     if body_h > 0 {
-        let body_area = Rect::new(inner.x, inner.y, inner.width, body_h);
-        let para = Paragraph::new(body_lines)
+        let para = Paragraph::new(body_lines.clone())
             .style(theme_text_style(theme))
             .scroll((scroll_y, 0));
         f.render_widget(para, body_area);
+        if let Some(ref sel) = state.interaction.pane_selection {
+            if sel.pane == SelectionPane::SideQuestion {
+                apply_selection_highlight(
+                    f.buffer_mut(),
+                    body_area,
+                    scroll_y as usize,
+                    sel,
+                    theme.selection_bg,
+                    theme.selection_fg,
+                );
+            }
+        }
     }
 
     if input_rows > 0 {
@@ -222,11 +322,24 @@ pub(super) fn render_side_question_modal(
     if footer_rows > 0 {
         let footer_y = inner.y + body_h + input_rows;
         let footer_area = Rect::new(inner.x, footer_y, inner.width, 1);
-        let hint = "Enter send · PgUp/PgDn scroll · Ctrl+Y copy · Esc close";
+        let selection_active = state.has_copyable_side_question_selection();
+        let hint = side_question_footer_hint(
+            state.ui_prefs.keymap.preset,
+            selection_active,
+            inner.width as usize,
+        );
         let footer = Paragraph::new(Line::from(Span::styled(
-            truncate_single_line(hint, inner.width as usize),
+            hint,
             Style::default().fg(theme.muted),
         )));
         f.render_widget(footer, footer_area);
     }
+
+    Some(SideQuestionModalHitMap {
+        popup_area,
+        body_area,
+        scroll_y,
+        rendered_lines: body_lines,
+        rendered_meta: body_meta,
+    })
 }
