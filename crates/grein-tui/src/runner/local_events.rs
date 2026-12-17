@@ -355,12 +355,17 @@ pub(super) fn process_runner_local_event(
         }
         RunnerLocalEvent::AgentOptionsFetchFailed { thread_id } => {
             dispatch_state.requested_agent_options.remove(&thread_id);
+            const BACKOFF_MS: [u64; 3] = [100, 1_000, 4_000];
             let prev_attempts = dispatch_state
                 .agent_options_retries
                 .get(&thread_id)
                 .map_or(0, |(n, _)| *n);
             let attempts = prev_attempts.saturating_add(1);
-            let delay = std::time::Duration::from_secs(2u64 << prev_attempts.min(4));
+            let delay_ms = BACKOFF_MS
+                .get(usize::from(prev_attempts))
+                .copied()
+                .unwrap_or(4_000);
+            let delay = std::time::Duration::from_millis(delay_ms);
             dispatch_state
                 .agent_options_retries
                 .insert(thread_id, (attempts, std::time::Instant::now() + delay));

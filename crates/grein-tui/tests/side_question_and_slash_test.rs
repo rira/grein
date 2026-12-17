@@ -653,8 +653,8 @@ async fn runner_recovers_transient_agent_options_error_and_rehydrates_on_provide
             .map(|_| terminal)
     });
 
-    // Wait for transient Err on call 0 and automatic retry on call 1
-    tokio::time::sleep(Duration::from_millis(160)).await;
+    // Wait for transient Err on call 0 and automatic retry after 100ms backoff
+    tokio::time::sleep(Duration::from_millis(260)).await;
     assert!(
         engine.options_calls.load(Ordering::SeqCst) >= 2,
         "transient Err must allow retry"
