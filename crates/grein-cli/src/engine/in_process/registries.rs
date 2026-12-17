@@ -49,6 +49,7 @@ pub(super) struct ActiveAcpSession {
     pub effort: Option<String>,
     pub(super) config_options: Vec<AgentConfigOption>,
     pub(super) available_commands: Vec<AgentSlashCommand>,
+    pub(super) commands_settled: bool,
     pub(super) has_legacy_model: bool,
     pub(super) has_legacy_mode: bool,
     pub(super) pending_landmarks: Vec<String>,

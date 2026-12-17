@@ -44,6 +44,7 @@ pub(crate) use layout::contrast_fg_for_bg;
 pub use panes::{build_transcript_wrapped_lines, build_transcript_wrapped_lines_with_meta};
 pub(crate) use profile_modal::badge_tone_color;
 pub use settings_modal::SettingsModalHitMap;
+pub use side_question_modal::SideQuestionModalHitMap;
 pub use sidebar::render_tree_view;
 
 use std::borrow::Cow;
@@ -53,7 +54,7 @@ use std::sync::{Arc, OnceLock};
 use crate::app::{
     AppState, FocusedPane, OverlayModal, PaneFocus, TranscriptRenderCache, UrgentModal,
 };
-use crate::engine_port::SubagentSnapshot;
+use crate::engine_port::{SubagentSnapshot, SubagentStatus};
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
@@ -121,6 +122,7 @@ pub struct FrameLayoutOutput {
     pub rendered_lines: Arc<Vec<Line<'static>>>,
     pub rendered_meta: Arc<Vec<LineMeta>>,
     pub settings_modal_hit_map: Option<SettingsModalHitMap>,
+    pub side_question_modal_hit_map: Option<SideQuestionModalHitMap>,
     pub split_rendered_panes: Option<Vec<SplitPaneHit>>,
     pub split_terminal_sizes: Vec<(String, u16, u16)>,
     pub split_agent_max_scrolls: Vec<(String, usize)>,
@@ -321,7 +323,7 @@ fn render_app_inner(
         let mut help_max_scroll = state.modals.help().map_or(0, |h| h.max_scroll);
         let mut rendered_permission_scroll = state.modals.permission_scroll_offset;
         let mut permission_max_scroll = state.modals.permission_max_scroll;
-        let settings_modal_hit_map = render_active_modal_overlay(
+        let (settings_modal_hit_map, side_question_modal_hit_map) = render_active_modal_overlay(
             f,
             state,
             theme,
@@ -366,6 +368,7 @@ fn render_app_inner(
             rendered_lines: split_out.primary_lines,
             rendered_meta: split_out.primary_meta,
             settings_modal_hit_map,
+            side_question_modal_hit_map,
             split_rendered_panes: Some(split_out.rendered_panes),
             split_terminal_sizes: split_out.terminal_sizes,
             split_agent_max_scrolls: split_out.agent_max_scrolls,
@@ -574,11 +577,15 @@ fn render_app_inner(
     }
 
     let effective_search = updated_search.as_ref().unwrap_or(&state.interaction.transcript_search);
+    let active_sa_count = active_subagents
+        .iter()
+        .filter(|s| s.status == SubagentStatus::Running)
+        .count();
     let cursor_pos = render_status_and_cursor(
         f,
         layout.status_bar_area,
         state,
-        active_subagents.len(),
+        active_sa_count,
         &tree_result,
         effective_search,
         theme,
@@ -588,7 +595,7 @@ fn render_app_inner(
     let mut help_max_scroll = state.modals.help().map_or(0, |h| h.max_scroll);
     let mut rendered_permission_scroll = state.modals.permission_scroll_offset;
     let mut permission_max_scroll = state.modals.permission_max_scroll;
-    let settings_modal_hit_map = render_active_modal_overlay(
+    let (settings_modal_hit_map, side_question_modal_hit_map) = render_active_modal_overlay(
         f,
         state,
         theme,
@@ -628,6 +635,7 @@ fn render_app_inner(
         rendered_lines,
         rendered_meta,
         settings_modal_hit_map,
+        side_question_modal_hit_map,
         split_rendered_panes: None,
         split_terminal_sizes: Vec::new(),
         split_agent_max_scrolls: Vec::new(),
@@ -646,8 +654,9 @@ fn render_active_modal_overlay(
     help_max_scroll: &mut u16,
     rendered_permission_scroll: &mut u16,
     permission_max_scroll: &mut u16,
-) -> Option<SettingsModalHitMap> {
+) -> (Option<SettingsModalHitMap>, Option<SideQuestionModalHitMap>) {
     let mut settings_modal_hit_map = None;
+    let mut side_question_modal_hit_map = None;
     if let Some(urgent) = state.modals.urgent_queue.front() {
         match urgent {
             UrgentModal::Permission(perm) => {
@@ -713,11 +722,12 @@ fn render_active_modal_overlay(
                 *help_max_scroll = max_s;
             }
             OverlayModal::SideQuestion(sq) => {
-                side_question_modal::render_side_question_modal(f, f.area(), sq, state, theme);
+                side_question_modal_hit_map =
+                    side_question_modal::render_side_question_modal(f, f.area(), sq, state, theme);
             }
         }
     }
-    settings_modal_hit_map
+    (settings_modal_hit_map, side_question_modal_hit_map)
 }
 
 #[cfg(test)]

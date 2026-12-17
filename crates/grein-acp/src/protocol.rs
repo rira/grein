@@ -214,6 +214,7 @@ pub struct AcpSessionInfo {
     pub available_models: Vec<AcpModelOption>,
     pub available_modes: Vec<AcpModeOption>,
     pub config_options: Vec<AcpConfigOption>,
+    pub available_commands: Vec<AcpSlashCommand>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

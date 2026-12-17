@@ -256,7 +256,7 @@ pub fn format_agent_footer_line(
         compact_fallback: compact_status,
     });
 
-    if state.split.is_split() && vis.show_subagents {
+    if state.split.is_split() && vis.show_footer_subagents {
         if let Some(subagents) = state
             .thread_store
             .thread_subagents

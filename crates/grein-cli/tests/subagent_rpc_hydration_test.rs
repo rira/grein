@@ -86,6 +86,7 @@ impl AgentDriver for StubAcpDriver {
             available_models: Vec::new(),
             available_modes: Vec::new(),
             config_options: Vec::new(),
+            available_commands: Vec::new(),
         })
     }
 

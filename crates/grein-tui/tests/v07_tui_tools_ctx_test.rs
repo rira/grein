@@ -365,7 +365,7 @@ fn context_usage_gauge_colors_usage_command_and_cleanup() {
     draw_frame_mut(&mut medium_term, &mut app).unwrap();
     let medium_screen = render_screen(&medium_term);
     assert!(
-        medium_screen.contains("· 1 subagent") || medium_screen.contains("1 subagent"),
+        medium_screen.contains("· 1 active subagent") || medium_screen.contains("1 active subagent"),
         "expected subagent count prioritized on medium terminal:\n{medium_screen}"
     );
 

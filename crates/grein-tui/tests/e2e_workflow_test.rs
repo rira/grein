@@ -1663,7 +1663,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
     assert!(strip_text.contains("gemini-2.5-pro"));
     assert!(strip_text.contains("+2 more"));
     assert!(busy_status.contains("MANAGE · GREIN"));
-    assert!(busy_status.contains("7 subagents"));
+    assert!(busy_status.contains("5 active subagents"), "{busy_status}");
     assert!(busy_composer.contains("tool: read_file"));
 
     // Stepped transition check: ThoughtChunk preview and SubagentRemoved auto-hide

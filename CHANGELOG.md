@@ -6,7 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-17
+
+### Added
+- **Two-Tier Local LLM Skills & Commands Discovery (`grein-acp`, `grein-cli`, `grein-tui`):**
+  - Added `AgentCommandDiscoveryPort` and `FsAgentCommandDiscoveryProvider` (`skills_discovery/`) with bounded, symlink-safe scanning across repo and user directories (`.agents/skills/*/SKILL.md`, `.gemini/{config/,}skills/*/SKILL.md`, `.gemini/antigravity-cli/builtin/skills/*/SKILL.md`, `.agent/workflows/*.md`, `.gemini/{antigravity/global_,}workflows/*.md`, `.claude/commands/**/*.md`, `.claude/skills/*/SKILL.md`), YAML frontmatter extraction, and provider filtering.
+  - Merged local discovered skills/commands behind ACP `available_commands` (accepting both `availableCommands` and `available_commands`, plus inline `SessionInfo.available_commands`) so bare `/<command-name>` autocomplete works immediately in both the floating `/` popup and `AgentSlashProvider` ghost text, and clears/re-hydrates cleanly on provider switches and transient fetch failures while preserving Grein's strict `/:` command boundary.
+- **Composer Leading Command Highlighting (`grein-tui`):**
+  - Styled leading line-0 tokens in `style_composer_markdown`: `/<command-name>` (non-path) in `accent` + `BOLD`, `/:<grein-command>` in `accent_secondary` + `BOLD`, and `!<shell-command>` in `warning` + `BOLD`, leaving Unix paths (`/home/...`) unstyled and preserving 1:1 byte/cursor/wrap stop invariance.
+- **Mouse Selection & Cross-Platform Copy in `/btw` (`SideQuestion`) Modal (`grein-tui`):**
+  - Added `SideQuestionModalHitMap` and `SelectionPane::SideQuestion` supporting drag selection, double-click word, triple-click line, right-click copy, and mid-drag copy inside the `/btw` (`/ask`) answer pane.
+  - Wired `Cmd+C`, `Ctrl+Shift+C`, `Ctrl+Y`, and `Alt+C` to copy an active selection (or fall back to copying the latest answer), made `Ctrl+C` and `Esc` clear an active selection before closing the modal, and updated OS-aware modal footer hints.
+
 ### Changed
+- **Decoupled Footer Active Subagent Count From Per-Pane Strip (`grein-core`, `grein-tui`):**
+  - Added `ChromeVisibilityPrefs::show_footer_subagents` (default `true` — automatically active for existing `grein.db` profiles) for the global footer and split-pane border badge while keeping `show_subagents` (`Settings` → `Subagent strip`, default `false`) strictly for the per-pane bottom strip.
+  - Updated the global footer badge to count only active (`Running`) subagents (`"1 active subagent"`, `"N active subagents"`, or `"0 subagents"` when `hide_zero_subagents` is off).
 - **Scoped `←`/`→` Arrow Keys in `Themes | Colors | Settings` Modal (`grein-tui`):**
   - `←`/`→` no longer switch tabs in the `Themes | Colors | Settings` modal (use `Tab`/`Shift+Tab` or `h`/`l` for tabs; `←`/`→` remain scoped to adjusting values in `Colors` and `Settings`).
 

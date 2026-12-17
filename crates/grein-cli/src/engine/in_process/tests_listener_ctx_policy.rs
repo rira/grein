@@ -45,6 +45,7 @@ fn insert_test_acp_session(
             effort: None,
             config_options: Vec::new(),
             available_commands: Vec::new(),
+            commands_settled: true,
             has_legacy_model: false,
             has_legacy_mode: false,
             pending_landmarks: Vec::new(),

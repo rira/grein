@@ -142,6 +142,7 @@ fn parses_session_info_with_and_without_models_modes() {
                     },
                 ],
             }],
+            available_commands: Vec::new(),
         }
     );
 
@@ -979,4 +980,16 @@ async fn stdio_driver_fork_session_roundtrip_and_capability_parse() {
 
     driver.shutdown().await.expect("shutdown");
     let _ = std::fs::remove_dir_all(&dir_path);
+}
+
+#[test]
+fn parses_snake_case_available_commands_and_inline_session_info_commands() {
+    let notif = JsonRpcNotification {
+        jsonrpc: "2.0".into(),
+        method: "session/update".into(),
+        params: Some(json!({ "sessionId": "s1", "update": { "sessionUpdate": "available_commands_update", "available_commands": [{ "name": "plan", "description": "Plan", "arg_hint": "<goal>" }] } })),
+    };
+    assert_eq!(translate_session_update(&notif), Some(("s1".into(), DriverEvent::AvailableCommandsUpdate { session_id: "s1".into(), commands: vec![AcpSlashCommand { name: "plan".into(), description: "Plan".into(), arg_hint: Some("<goal>".into()) }] })));
+    let info = parse_session_info(&json!({ "sessionId": "s2", "availableCommands": [{ "name": "review", "description": "Review" }] })).expect("inline");
+    assert_eq!(info.available_commands, vec![AcpSlashCommand { name: "review".into(), description: "Review".into(), arg_hint: None }]);
 }

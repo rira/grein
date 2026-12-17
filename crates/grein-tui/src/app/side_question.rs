@@ -2,6 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::engine_port::SideQuestionContextMode;
 use crate::render::side_question_modal::side_question_max_scroll;
+use crate::selection::SelectionPane;
 use crate::ui::SingleLineInput;
 
 use super::editing::is_paste_key;
@@ -198,6 +199,15 @@ impl App {
     }
 
     pub fn close_side_question_modal(&mut self) {
+        self.interaction.side_question_modal_hit_map = None;
+        if self
+            .interaction
+            .pane_selection
+            .as_ref()
+            .is_some_and(|s| s.pane == SelectionPane::SideQuestion)
+        {
+            self.clear_pane_selection();
+        }
         if !matches!(self.modals.active, Some(OverlayModal::SideQuestion(_))) {
             return;
         }
@@ -247,7 +257,22 @@ impl App {
         }
     }
 
-    pub(super) fn copy_side_question_answer(&mut self) {
+    pub fn has_copyable_side_question_selection(&self) -> bool {
+        self.interaction
+            .pane_selection
+            .as_ref()
+            .is_some_and(|s| s.pane == SelectionPane::SideQuestion && s.is_copyable())
+    }
+
+    pub fn copy_side_question_selection_or_answer(&mut self) -> bool {
+        if self.has_copyable_side_question_selection() {
+            self.copy_active_selection()
+        } else {
+            self.copy_side_question_answer()
+        }
+    }
+
+    pub(super) fn copy_side_question_answer(&mut self) -> bool {
         let Some(answer) = self
             .modals
             .side_question()
@@ -255,9 +280,10 @@ impl App {
             .map(str::to_string)
         else {
             self.interaction.status_notice = Some("No answer to copy yet".to_string());
-            return;
+            return false;
         };
         self.finish_copy_to_clipboard("side-question answer", answer);
+        true
     }
 
     pub(super) fn handle_key_side_question_modal(
@@ -268,12 +294,29 @@ impl App {
         shift: bool,
     ) {
         match (key.code, ctrl, alt, shift) {
-            (KeyCode::Esc, false, false, _) | (KeyCode::Char('c' | 'C'), true, false, false) => {
-                self.close_side_question_modal();
+            (KeyCode::Esc, false, false, _) => {
+                if self
+                    .interaction
+                    .pane_selection
+                    .as_ref()
+                    .is_some_and(|s| s.pane == SelectionPane::SideQuestion)
+                {
+                    self.clear_pane_selection();
+                } else {
+                    self.close_side_question_modal();
+                }
             }
-            (KeyCode::Char('y' | 'Y'), true, false, _)
+            (KeyCode::Char('c' | 'C'), true, false, false) => {
+                if self.has_copyable_side_question_selection() {
+                    self.copy_active_selection();
+                } else {
+                    self.close_side_question_modal();
+                }
+            }
+            (KeyCode::Char('c' | 'C'), true, false, true)
+            | (KeyCode::Char('y' | 'Y'), true, false, false)
             | (KeyCode::Char('c' | 'C'), false, true, false) => {
-                self.copy_side_question_answer();
+                self.copy_side_question_selection_or_answer();
             }
             (KeyCode::PageUp, false, false, _) | (KeyCode::Char('u' | 'U'), true, false, _) => {
                 self.scroll_side_question_modal(-8);

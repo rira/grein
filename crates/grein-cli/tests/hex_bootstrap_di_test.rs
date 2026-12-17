@@ -896,6 +896,7 @@ impl AgentDriver for StubAgentDriver {
                     },
                 ],
             }],
+            available_commands: Vec::new(),
         })
     }
 
@@ -1477,6 +1478,7 @@ async fn engine_dependencies_constructor_di_isolates_engine_from_disk_pty_and_gi
         profile_name: None,
         worktrees_base_dir: None,
         shadow_base_dir: None,
+        command_discovery: None,
     };
 
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("with_dependencies"));

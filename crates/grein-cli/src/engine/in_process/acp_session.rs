@@ -214,6 +214,37 @@ impl EngineRuntime {
             seed.effort,
         );
 
+        let info_commands: Vec<AgentSlashCommand> = info
+            .available_commands
+            .iter()
+            .map(|c| AgentSlashCommand {
+                name: c.name.clone(),
+                description: c.description.clone(),
+                arg_hint: c.arg_hint.clone(),
+            })
+            .collect();
+        let acp_initial_commands = crate::skills_discovery::merge_available_commands(
+            seed.available_commands,
+            info_commands,
+        );
+        let commands_settled = !acp_initial_commands.is_empty();
+        let workspace_cwd = self
+            .storage
+            .get_thread(&tid)
+            .ok()
+            .flatten()
+            .map(|t| self.resolve_thread_cwd(&t))
+            .or_else(|| Some(self.cwd.clone()));
+        let provider_hint =
+            (!provider.id.eq_ignore_ascii_case("default")).then(|| provider.id.clone());
+        let discovered_commands = self
+            .discover_local_commands(provider_hint, workspace_cwd)
+            .await;
+        let initial_commands = crate::skills_discovery::merge_available_commands(
+            acp_initial_commands,
+            discovered_commands,
+        );
+
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let handle = ActiveSessionHandle {
             session_id: info.session_id.clone(),
@@ -248,7 +279,8 @@ impl EngineRuntime {
                     mode: mode.clone(),
                     effort: effort.clone(),
                     config_options: config_options.clone(),
-                    available_commands: seed.available_commands.clone(),
+                    available_commands: initial_commands.clone(),
+                    commands_settled,
                     has_legacy_model: next_legacy_model,
                     has_legacy_mode: next_legacy_mode,
                     pending_landmarks: Vec::new(),
@@ -355,7 +387,7 @@ impl EngineRuntime {
                     mode,
                     effort,
                     config_options,
-                    available_commands: seed.available_commands,
+                    available_commands: initial_commands,
                     plan_entries: seed.plan_entries,
                 }),
             )?;
@@ -612,6 +644,25 @@ impl EngineRuntime {
                 available_commands: Vec::new(),
             },
         })
+    }
+
+    pub(super) async fn agent_options_snapshot_with_discovery(
+        &self,
+        thread_id: &str,
+        provider_hint: Option<String>,
+        workspace_cwd: Option<std::path::PathBuf>,
+    ) -> Result<AgentOptionsSnapshot, EngineError> {
+        let mut snapshot = self.agent_options_snapshot(thread_id)?;
+        let discovered = self
+            .discover_local_commands(provider_hint, workspace_cwd)
+            .await;
+        if !discovered.is_empty() {
+            snapshot.available_commands = crate::skills_discovery::merge_available_commands(
+                snapshot.available_commands,
+                discovered,
+            );
+        }
+        Ok(snapshot)
     }
 
     pub(super) fn prune_pending_permissions_locked(

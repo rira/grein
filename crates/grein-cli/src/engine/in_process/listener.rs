@@ -58,7 +58,7 @@ impl TurnPhase {
 pub(super) struct ListenerContext {
     pub(super) runtime: Arc<EngineRuntime>,
     subagent_observer: Arc<dyn SubagentObserverPort>,
-    tid: ThreadId,
+    pub(super) tid: ThreadId,
     pub(super) thread_id: String,
     pub(super) session_id: String,
     driver: Arc<dyn AgentDriver>,
@@ -709,7 +709,7 @@ impl ListenerContext {
                 self.apply_config_options_update(config_options);
             }
             DriverEvent::AvailableCommandsUpdate { commands, .. } => {
-                self.apply_available_commands_update(commands);
+                self.apply_available_commands_update(commands).await;
             }
             DriverEvent::PlanUpdate { entries, .. } => {
                 self.refresh_unsolicited_quiet_if_armed();

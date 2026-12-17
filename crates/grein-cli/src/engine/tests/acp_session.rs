@@ -273,6 +273,7 @@ fn test_normalize_session_config_options_precedence_and_fallback() {
                 }],
             },
         ],
+        available_commands: Vec::new(),
     };
     let norm_full = normalize_session_config_options(&full);
     assert_eq!(norm_full.len(), 2);
@@ -302,6 +303,7 @@ fn test_normalize_session_config_options_precedence_and_fallback() {
             description: None,
         }],
         config_options: Vec::new(),
+        available_commands: Vec::new(),
     };
     let norm_legacy = normalize_session_config_options(&legacy);
     assert_eq!(norm_legacy.len(), 2);
@@ -329,6 +331,7 @@ fn test_normalize_session_config_options_precedence_and_fallback() {
             current_value: "high".into(),
             options: Vec::new(),
         }],
+        available_commands: Vec::new(),
     };
     let norm_hybrid = normalize_session_config_options(&hybrid);
     assert_eq!(norm_hybrid.len(), 2);

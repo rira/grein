@@ -11,6 +11,7 @@ pub mod headless;
 pub mod profiles_cmd;
 pub mod sandbox_prefs;
 pub mod settings_cmd;
+pub mod skills_discovery;
 pub mod standalone;
 pub mod subagent_watch;
 pub mod terminal;

@@ -198,6 +198,11 @@ pub(super) fn parse_session_info_with_fallback(
     let available_models = parse_json_vec(result.pointer("/models/availableModels"));
     let available_modes = parse_json_vec(result.pointer("/modes/availableModes"));
     let config_options = parse_json_vec(result.get("configOptions"));
+    let available_commands = parse_available_commands(
+        result
+            .get("availableCommands")
+            .or_else(|| result.get("available_commands")),
+    );
 
     Ok(AcpSessionInfo {
         session_id,
@@ -206,6 +211,7 @@ pub(super) fn parse_session_info_with_fallback(
         available_models,
         available_modes,
         config_options,
+        available_commands,
     })
 }
 
@@ -450,7 +456,11 @@ pub(super) fn translate_session_update(n: &JsonRpcNotification) -> Option<(Strin
         },
         "available_commands_update" => DriverEvent::AvailableCommandsUpdate {
             session_id: session_id.clone(),
-            commands: parse_available_commands(update.get("availableCommands")),
+            commands: parse_available_commands(
+                update
+                    .get("availableCommands")
+                    .or_else(|| update.get("available_commands")),
+            ),
         },
         "usage_update" => DriverEvent::UsageUpdate {
             session_id: session_id.clone(),

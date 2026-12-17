@@ -141,6 +141,12 @@ pub(super) fn process_runner_local_event(
                     ..ThreadMeta::default()
                 });
             app.clear_thread_subagents_state(&thread_id);
+            app.thread_store.thread_commands.remove(&thread_id);
+            dispatch_state.requested_agent_options.remove(&thread_id);
+            dispatch_state.agent_options_retries.remove(&thread_id);
+            if thread_id == app.thread_store.active_thread_id {
+                app.sync_composer_completion();
+            }
             rebuild_nodes(app);
             app.set_positive_toast(format!("Switched agent to {label}"));
         }
@@ -240,6 +246,7 @@ pub(super) fn process_runner_local_event(
         }
         RunnerLocalEvent::SessionHydrated { session, meta } => {
             dispatch_state.requested_agent_options.clear();
+            dispatch_state.agent_options_retries.clear();
             reconnect::apply_reconnected_session(app, &session, meta);
         }
         RunnerLocalEvent::ClipboardPasted {
@@ -337,12 +344,31 @@ pub(super) fn process_runner_local_event(
             app.set_positive_toast(format!("Set {config_id} = {value} ({scope})"));
         }
         RunnerLocalEvent::CommandsFetched { snapshot } => {
+            dispatch_state.agent_options_retries.remove(&snapshot.thread_id);
             cache_snapshot_options(app, &snapshot);
             let tid = snapshot.thread_id.clone();
             app.record_agent_commands_note(&tid, &snapshot.available_commands);
         }
         RunnerLocalEvent::AgentOptionsHydrated { snapshot } => {
+            dispatch_state.agent_options_retries.remove(&snapshot.thread_id);
             cache_snapshot_options(app, &snapshot);
+        }
+        RunnerLocalEvent::AgentOptionsFetchFailed { thread_id } => {
+            dispatch_state.requested_agent_options.remove(&thread_id);
+            const BACKOFF_MS: [u64; 3] = [100, 1_000, 4_000];
+            let prev_attempts = dispatch_state
+                .agent_options_retries
+                .get(&thread_id)
+                .map_or(0, |(n, _)| *n);
+            let attempts = prev_attempts.saturating_add(1);
+            let delay_ms = BACKOFF_MS
+                .get(usize::from(prev_attempts))
+                .copied()
+                .unwrap_or(4_000);
+            let delay = std::time::Duration::from_millis(delay_ms);
+            dispatch_state
+                .agent_options_retries
+                .insert(thread_id, (attempts, std::time::Instant::now() + delay));
         }
         RunnerLocalEvent::AgentSessionsListed { thread_id, result } => {
             app.apply_agent_sessions_listed(&thread_id, result);

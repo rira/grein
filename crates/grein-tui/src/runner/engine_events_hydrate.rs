@@ -47,6 +47,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.close_settings_modal_reverting();
     app.modals.clear_all_permissions_and_modals();
     app.interaction.settings_modal_hit_map = None;
+    app.interaction.side_question_modal_hit_map = None;
     app.clear_pane_selection();
     app.interaction.frozen_pty_snapshot = None;
     app.render_cache.invalidate();

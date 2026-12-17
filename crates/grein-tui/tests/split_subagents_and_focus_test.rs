@@ -244,6 +244,22 @@ fn split_tight_height_renders_compact_subagent_badge_and_guards_composer_under_6
     assert!(a3_tiny.content_inner.is_some_and(|r| r.height >= 1));
     let a3_tiny_text = render_rect(&tiny_term, a3_tiny.outer_rect);
     assert!(a3_tiny_text.contains("1 sub"), "{a3_tiny_text}");
+
+    // Decoupled footer toggle: show_subagents=false keeps split border "1 sub" badge when show_footer_subagents=true;
+    // turning show_footer_subagents=false hides both the split border badge and the global footer badge.
+    app.ui_prefs.chrome_visibility.show_subagents = false;
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    let a3_strip_off = render_rect(&term, a3_hit.outer_rect);
+    assert!(a3_strip_off.contains("1 sub"), "{a3_strip_off}");
+    let status_strip_off = render_rect(&term, Rect::new(0, 11, 120, 1));
+    assert!(status_strip_off.contains("2 active subagents"), "{status_strip_off}");
+
+    app.ui_prefs.chrome_visibility.show_footer_subagents = false;
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    let a3_footer_off = render_rect(&term, a3_hit.outer_rect);
+    assert!(!a3_footer_off.contains("1 sub"), "{a3_footer_off}");
+    let status_footer_off = render_rect(&term, Rect::new(0, 11, 120, 1));
+    assert!(!status_footer_off.contains("subagent"), "{status_footer_off}");
 }
 
 #[test]

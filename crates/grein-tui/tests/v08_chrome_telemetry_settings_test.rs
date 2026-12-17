@@ -232,7 +232,7 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
     let last_line = screen_lines[screen_lines.len() - 1];
 
     assert!(last_line.contains("SANDBOX"), "{last_line}");
-    assert!(last_line.contains("1 subagent"), "{last_line}");
+    assert!(last_line.contains("1 active subagent"), "{last_line}");
     assert!(footer_line.contains("⎇ feat/v08"), "{footer_line}");
     assert!(footer_line.contains("agy"), "{footer_line}");
     assert!(footer_line.contains("Plan · Gemini 4 Neon · high"), "{footer_line}");
@@ -310,6 +310,7 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
         show_model: false,
         show_effort: false,
         show_context_usage: false,
+        show_footer_subagents: false,
         show_subagents: false,
         hide_zero_subagents: false,
         header_show_project: true,
@@ -332,7 +333,7 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
         "claude-sonnet-4",
         "high",
         "ctx ",
-        "1 subagent",
+        "1 active subagent",
     ] {
         assert!(
             !hidden_footer.contains(absent) && !hidden_status.contains(absent),
@@ -340,9 +341,9 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
         );
     }
 
-    // hide_zero_subagents suppresses "0 subagents" when show_subagents=true and count==0
+    // hide_zero_subagents suppresses "0 subagents" when show_footer_subagents=true and count==0
     app.thread_store.thread_subagents.remove("t-agent");
-    app.ui_prefs.chrome_visibility.show_subagents = true;
+    app.ui_prefs.chrome_visibility.show_footer_subagents = true;
     app.ui_prefs.chrome_visibility.hide_zero_subagents = true;
     let zero_sa_hidden = render_screen(&mut app, 160, 26);
     assert!(
@@ -695,4 +696,125 @@ fn help_modal_notes_v08_features_and_fits_110x30() {
     assert!(!screen.contains(" /ask"), "Help modal should use /:ask only:\n{screen}");
     let _ = BTreeMap::<String, String>::new();
     let _ = PtyScreenSnapshot::default();
+}
+
+#[test]
+fn footer_active_subagent_count_decoupled_from_pane_strip_and_excludes_finished() {
+    let mut app = seed_agent_and_term_app();
+    assert!(!app.ui_prefs.chrome_visibility.show_subagents);
+    assert!(app.ui_prefs.chrome_visibility.show_footer_subagents);
+
+    // 1 Running + 1 Completed + 1 Failed -> global footer shows "1 active subagent" in accent, pane strip hidden
+    for (id, role, status) in [
+        ("sa-1", "Alpha", SubagentStatus::Running),
+        ("sa-2", "Beta", SubagentStatus::Completed),
+        ("sa-3", "Gamma", SubagentStatus::Failed),
+    ] {
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::SubagentUpdated {
+                thread_id: "t-agent".to_string(),
+                subagent: SubagentSnapshot {
+                    id: id.to_string(),
+                    role: role.to_string(),
+                    agent_type: "research".to_string(),
+                    model: None,
+                    activity: None,
+                    status,
+                    started_at_ms: 0,
+                },
+            },
+        );
+    }
+
+    let mut term = Terminal::new(TestBackend::new(140, 24)).unwrap();
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    let screen1 = buffer_to_string(&term);
+    let last1 = screen1.lines().last().unwrap();
+    assert!(!screen1.contains("Agent(research:"), "strip must stay hidden:\n{screen1}");
+    assert!(last1.contains("1 active subagent"), "{last1}");
+    let col1 = last1[..last1.find("1 active subagent").unwrap()]
+        .chars()
+        .count() as u16;
+    assert_eq!(
+        term.backend().buffer()[(col1, 23)].fg,
+        app.ui_prefs.theme_palette.accent
+    );
+
+    // Add a second Running subagent -> "2 active subagents"
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::SubagentUpdated {
+            thread_id: "t-agent".to_string(),
+            subagent: SubagentSnapshot {
+                id: "sa-4".to_string(),
+                role: "Delta".to_string(),
+                agent_type: "research".to_string(),
+                model: None,
+                activity: None,
+                status: SubagentStatus::Running,
+                started_at_ms: 0,
+            },
+        },
+    );
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    let screen2 = buffer_to_string(&term);
+    let last2 = screen2.lines().last().unwrap();
+    assert!(last2.contains("2 active subagents"), "{last2}");
+
+    // Mark both Running subagents Completed -> shows "0 subagents" in muted
+    for (id, role) in [("sa-1", "Alpha"), ("sa-4", "Delta")] {
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::SubagentUpdated {
+                thread_id: "t-agent".to_string(),
+                subagent: SubagentSnapshot {
+                    id: id.to_string(),
+                    role: role.to_string(),
+                    agent_type: "research".to_string(),
+                    model: None,
+                    activity: None,
+                    status: SubagentStatus::Completed,
+                    started_at_ms: 0,
+                },
+            },
+        );
+    }
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    let screen0 = buffer_to_string(&term);
+    let last0 = screen0.lines().last().unwrap();
+    assert!(last0.contains("0 subagents"), "{last0}");
+    let col0 = last0[..last0.find("0 subagents").unwrap()]
+        .chars()
+        .count() as u16;
+    assert_eq!(
+        term.backend().buffer()[(col0, 23)].fg,
+        app.ui_prefs.theme_palette.muted
+    );
+
+    // hide_zero_subagents hides "0 subagents" when only completed/failed exist
+    app.ui_prefs.chrome_visibility.hide_zero_subagents = true;
+    let hidden_zero = render_screen(&mut app, 140, 24);
+    assert!(!hidden_zero.lines().last().unwrap().contains("subagent"), "{hidden_zero}");
+
+    // Turning off show_footer_subagents hides even when Running subagents exist
+    app.ui_prefs.chrome_visibility.hide_zero_subagents = false;
+    app.ui_prefs.chrome_visibility.show_footer_subagents = false;
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::SubagentUpdated {
+            thread_id: "t-agent".to_string(),
+            subagent: SubagentSnapshot {
+                id: "sa-5".to_string(),
+                role: "Epsilon".to_string(),
+                agent_type: "research".to_string(),
+                model: None,
+                activity: None,
+                status: SubagentStatus::Running,
+                started_at_ms: 0,
+            },
+        },
+    );
+    let hidden_footer = render_screen(&mut app, 140, 24);
+    assert!(!hidden_footer.lines().last().unwrap().contains("subagent"), "{hidden_footer}");
 }

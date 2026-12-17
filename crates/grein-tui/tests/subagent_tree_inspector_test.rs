@@ -658,36 +658,39 @@ fn default_show_subagents_false_hides_bottom_strip_with_settings_toggle_and_stat
         "bottom Subagents strip must be hidden by default:\n{off_screen}"
     );
     assert!(
-        !off_screen.contains("1 subagent"),
-        "status-bar subagent count must respect show_subagents=false:\n{off_screen}"
+        off_screen.contains("1 active subagent"),
+        "global footer active subagent count must stay visible when show_subagents=false:\n{off_screen}"
     );
     assert!(
         off_screen.contains("├─ ◈ ● StripToggleWorker"),
         "sidebar virtual row must remain visible:\n{off_screen}"
     );
 
-    // Open Settings modal, toggle `Subagents` row on, and verify status bar & strip appear
+    // Open Settings modal, navigate to `Subagent strip` row, toggle it on, and verify status bar & strip appear
     assert!(app.execute_slash_command("/settings", false));
 
-    // Move down until `show_subagents` toggles when Space is pressed
     for _ in 0..25 {
         handle_key_event(&mut app, key(KeyCode::Down)).unwrap();
-        let before = app.ui_prefs.chrome_visibility.show_subagents;
-        handle_key_event(&mut app, key(KeyCode::Char(' '))).unwrap();
-        if app.ui_prefs.chrome_visibility.show_subagents != before {
+        let modal_view = render_app_to_string(&app, 140, 34);
+        if modal_view.contains("▌ [ ] Subagent strip") {
+            handle_key_event(&mut app, key(KeyCode::Char(' '))).unwrap();
             break;
         }
     }
     let settings_screen = render_app_to_string(&app, 140, 34);
-    assert!(settings_screen.contains("Subagents"), "{settings_screen}");
+    assert!(settings_screen.contains("Subagent strip"), "{settings_screen}");
     assert!(
         app.ui_prefs.chrome_visibility.show_subagents,
-        "Settings modal must allow toggling Subagents on"
+        "Settings modal must allow toggling Subagent strip on"
+    );
+    assert!(
+        app.ui_prefs.chrome_visibility.show_footer_subagents,
+        "Toggling Subagent strip must leave show_footer_subagents enabled"
     );
     handle_key_event(&mut app, key(KeyCode::Esc)).unwrap();
 
     let on_screen = render_app_to_string(&app, 140, 28);
-    assert!(on_screen.contains("1 subagent"), "{on_screen}");
+    assert!(on_screen.contains("1 active subagent"), "{on_screen}");
     assert!(on_screen.contains("Agent(research: StripToggleWorker)"), "{on_screen}");
 }
 
