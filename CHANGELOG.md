@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **Scoped `←`/`→` Arrow Keys in `Themes | Colors | Settings` Modal (`grein-tui`):**
+  - `←`/`→` no longer switch tabs in the `Themes | Colors | Settings` modal (use `Tab`/`Shift+Tab` or `h`/`l` for tabs; `←`/`→` remain scoped to adjusting values in `Colors` and `Settings`).
+
 ## [0.14.2] - 2026-12-16
 
 ### Added
