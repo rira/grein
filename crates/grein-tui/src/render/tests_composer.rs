@@ -357,3 +357,127 @@ fn test_composer_markdown_theme_palettes_info_suffixes_and_unclosed_fences() {
         .collect();
     assert_eq!(rendered, vec!["```java", "public class Stream {}"]);
 }
+
+#[test]
+fn test_composer_leading_command_highlighting_and_invariance() {
+    let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+
+    for (sample, cmd_len) in [
+        ("/goal fix bug", "/goal".len()),
+        ("/update-nix", "/update-nix".len()),
+        ("/foo:bar arg", "/foo:bar".len()),
+    ] {
+        let styles = style_composer_markdown(sample, &theme);
+        assert_eq!(styles.len(), sample.len());
+        for s in &styles[..cmd_len] {
+            assert_eq!(s.fg, Some(theme.accent), "{sample}");
+            assert!(s.add_modifier.contains(Modifier::BOLD), "{sample}");
+        }
+        for s in &styles[cmd_len..] {
+            assert_eq!(s.fg, Some(theme.user_text), "{sample}");
+            assert!(!s.add_modifier.contains(Modifier::BOLD), "{sample}");
+        }
+    }
+
+    let inline_args = "  /goal fix `code` now";
+    let inline_styles = style_composer_markdown(inline_args, &theme);
+    assert_eq!(inline_styles[0].fg, Some(theme.user_text));
+    assert_eq!(inline_styles[1].fg, Some(theme.user_text));
+    let cmd_start = inline_args.find("/goal").unwrap();
+    let cmd_end = cmd_start + "/goal".len();
+    for s in &inline_styles[cmd_start..cmd_end] {
+        assert_eq!(s.fg, Some(theme.accent));
+        assert!(s.add_modifier.contains(Modifier::BOLD));
+    }
+    let fix_idx = inline_args.find("fix").unwrap();
+    assert_eq!(inline_styles[fix_idx].fg, Some(theme.user_text));
+    let code_idx = inline_args.find("code").unwrap();
+    assert_eq!(inline_styles[code_idx - 1].fg, Some(theme.muted));
+    assert_eq!(inline_styles[code_idx].fg, Some(theme.inline_code));
+
+    for (sample, cmd_len) in [
+        ("/:clear", "/:clear".len()),
+        ("/:btw question", "/:btw".len()),
+        ("/:settings", "/:settings".len()),
+        ("/:?", "/:?".len()),
+    ] {
+        let styles = style_composer_markdown(sample, &theme);
+        for s in &styles[..cmd_len] {
+            assert_eq!(s.fg, Some(theme.accent_secondary), "{sample}");
+            assert!(s.add_modifier.contains(Modifier::BOLD), "{sample}");
+        }
+        for s in &styles[cmd_len..] {
+            assert_eq!(s.fg, Some(theme.user_text), "{sample}");
+            assert!(!s.add_modifier.contains(Modifier::BOLD), "{sample}");
+        }
+    }
+
+    let shell = "!git status";
+    let shell_styles = style_composer_markdown(shell, &theme);
+    for s in &shell_styles[.."!git".len()] {
+        assert_eq!(s.fg, Some(theme.warning));
+        assert!(s.add_modifier.contains(Modifier::BOLD));
+    }
+    for s in &shell_styles["!git".len()..] {
+        assert_eq!(s.fg, Some(theme.user_text));
+        assert!(!s.add_modifier.contains(Modifier::BOLD));
+    }
+
+    for non_cmd in [
+        "/home/richard/projects/grein",
+        "/tmp/test.txt",
+        "/",
+        "/:",
+        "!",
+        "!   git",
+        "/:foo:bar",
+        "   ",
+        "hello\n/goal",
+    ] {
+        let styles = style_composer_markdown(non_cmd, &theme);
+        assert_eq!(styles.len(), non_cmd.len());
+        for s in &styles {
+            assert_eq!(s.fg, Some(theme.user_text), "{non_cmd:?}");
+            assert!(!s.add_modifier.contains(Modifier::BOLD), "{non_cmd:?}");
+        }
+    }
+
+    let multi = "/plan outline steps\n```rust\nlet x = 1;\n```\n/:not-a-cmd";
+    let plan_end = "/plan".len();
+    let outline_idx = multi.find("outline").unwrap();
+    let let_idx = multi.find("let").unwrap();
+    let trailing_idx = multi.find("/:not-a-cmd").unwrap();
+    for preset in [
+        ThemePreset::TokyoNight,
+        ThemePreset::CappuccinoDark,
+        ThemePreset::MochaDark,
+        ThemePreset::Ansi,
+        ThemePreset::RosePineDawn,
+    ] {
+        let preset_theme = ThemePalette::from_preset(preset);
+        let styles = style_composer_markdown(multi, &preset_theme);
+        assert_eq!(styles.len(), multi.len(), "{preset:?}");
+        assert_eq!(styles[0].fg, Some(preset_theme.accent), "{preset:?}");
+        assert!(styles[0].add_modifier.contains(Modifier::BOLD), "{preset:?}");
+        assert_eq!(styles[plan_end].fg, Some(preset_theme.user_text), "{preset:?}");
+        assert_eq!(styles[outline_idx].fg, Some(preset_theme.user_text), "{preset:?}");
+        assert_eq!(styles[let_idx].fg, Some(preset_theme.accent_secondary), "{preset:?}");
+        assert_eq!(styles[trailing_idx].fg, Some(preset_theme.user_text), "{preset:?}");
+        assert!(!styles[trailing_idx].add_modifier.contains(Modifier::BOLD), "{preset:?}");
+
+        for width in [None, Some(8), Some(18), Some(80)] {
+            for pos in [0, 3, multi.len() / 2, multi.len()] {
+                let plain = layout_composer_visual_rows(multi, pos, width);
+                let styled =
+                    layout_composer_visual_rows_styled(multi, pos, width, Some(&preset_theme));
+                assert_eq!(plain.lines.len(), styled.lines.len(), "{preset:?}");
+                assert_eq!(plain.cursor_col, styled.cursor_col, "{preset:?}");
+                assert_eq!(plain.cursor_row, styled.cursor_row, "{preset:?}");
+                assert_eq!(plain.rows.len(), styled.rows.len(), "{preset:?}");
+                for (p_row, s_row) in plain.rows.iter().zip(styled.rows.iter()) {
+                    assert_eq!(p_row.stops, s_row.stops, "{preset:?}");
+                }
+            }
+        }
+    }
+}
