@@ -582,7 +582,7 @@ pub(super) fn render_settings_modal_with_color_support(
         } else {
             let hint = match picker.active_tab {
                 SettingsModalTab::Themes => {
-                    " ←/→ Tab · ↑/↓ Preview · Enter Save · Esc/q Revert"
+                    " Tab Switch · ↑/↓ Preview · Enter Save · Esc/q Revert"
                 }
                 SettingsModalTab::Colors => {
                     if inner.width >= 64 {
@@ -606,7 +606,7 @@ pub(super) fn render_settings_modal_with_color_support(
                             " ←/→ ±1% · r Reset · Esc"
                         }
                     } else {
-                        " ←/→ Tab · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"
+                        " Tab Switch · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"
                     }
                 }
             };
