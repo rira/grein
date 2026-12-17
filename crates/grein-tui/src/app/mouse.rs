@@ -155,6 +155,11 @@ impl App {
             SelectionPane::Transcript => self.interaction.last_transcript_scroll_y,
             SelectionPane::WorktreeDiff => self.worktree_panel.worktree_diff_scroll,
             SelectionPane::SubagentInspector => self.interaction.subagent_inspector_scroll.scroll_y,
+            SelectionPane::SideQuestion => self
+                .interaction
+                .side_question_modal_hit_map
+                .as_ref()
+                .map_or(0, |h| h.scroll_y as usize),
         }
     }
 
@@ -226,7 +231,8 @@ impl App {
             }
             SelectionPane::Transcript
             | SelectionPane::WorktreeDiff
-            | SelectionPane::SubagentInspector => {
+            | SelectionPane::SubagentInspector
+            | SelectionPane::SideQuestion => {
                 extract_lines_selection(lines, meta, start, end)
             }
         }
@@ -669,15 +675,6 @@ impl App {
 
     pub fn handle_mouse_event(&mut self, mouse: MouseEvent) -> bool {
         self.sync_focus_in();
-        let top_modal = self.top_modal();
-        if let Some(handled) = self.handle_active_modal_mouse(mouse) {
-            if top_modal != Some(super::types::ActiveModal::Help) {
-                self.clear_pane_selection_dragging();
-            }
-            self.sync_focus_out();
-            return handled;
-        }
-
         if self.interaction.suppress_drag_until_up {
             match mouse.kind {
                 MouseEventKind::Drag(MouseButton::Left) => {
@@ -694,6 +691,18 @@ impl App {
                 }
                 _ => {}
             }
+        }
+
+        let top_modal = self.top_modal();
+        if let Some(handled) = self.handle_active_modal_mouse(mouse) {
+            if !matches!(
+                top_modal,
+                Some(super::types::ActiveModal::Help | super::types::ActiveModal::SideQuestion)
+            ) {
+                self.clear_pane_selection_dragging();
+            }
+            self.sync_focus_out();
+            return handled;
         }
 
         if self.split.is_split() {

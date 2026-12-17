@@ -65,19 +65,26 @@ impl App {
             }
             return false;
         }
-        if !self.has_active_modal()
-            && self.has_copyable_selection()
-            && matches!(key.code, KeyCode::Char('c' | 'C'))
+        let is_super_c = matches!(key.code, KeyCode::Char('c' | 'C'))
             && key.modifiers.contains(KeyModifiers::SUPER)
             && !key.modifiers.intersects(
                 KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::HYPER | KeyModifiers::META,
-            )
-        {
-            self.sync_focus_in();
-            self.interaction.pending_g_prefix = false;
-            self.copy_active_selection();
-            self.sync_focus_out();
-            return true;
+            );
+        if is_super_c {
+            if self.top_modal() == Some(ActiveModal::SideQuestion) {
+                self.sync_focus_in();
+                self.interaction.pending_g_prefix = false;
+                self.copy_side_question_selection_or_answer();
+                self.sync_focus_out();
+                return true;
+            }
+            if !self.has_active_modal() && self.has_copyable_selection() {
+                self.sync_focus_in();
+                self.interaction.pending_g_prefix = false;
+                self.copy_active_selection();
+                self.sync_focus_out();
+                return true;
+            }
         }
         if key.modifiers.intersects(UNSUPPORTED_KEY_MODIFIERS) {
             return false;

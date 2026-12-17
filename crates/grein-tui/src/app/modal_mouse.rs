@@ -7,7 +7,11 @@ use crate::render::quick_switcher_modal::{
     session_picker_geometry, settings_modal_popup_area, ModalListGeometry,
 };
 use crate::render::side_question_modal::side_question_popup_area;
+use crate::selection::SelectionPane;
 
+use super::mouse_selection::{
+    clamp_pos_to_content, resolve_table_cell_cols_for_pane, PaneSelectionPress,
+};
 use super::types::{ActiveModal, App, OverlayModal as AppOverlayModal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +68,134 @@ fn eval_list_modal_mouse(
 }
 
 impl App {
+    fn handle_side_question_modal_mouse(&mut self, mouse: MouseEvent, area: Option<Rect>) -> bool {
+        let pos = Position::new(mouse.column, mouse.row);
+        match mouse.kind {
+            MouseEventKind::ScrollUp => {
+                self.scroll_side_question_modal(-3);
+                true
+            }
+            MouseEventKind::ScrollDown => {
+                self.scroll_side_question_modal(3);
+                true
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                let hit = self.interaction.side_question_modal_hit_map.clone();
+                let popup_area = hit
+                    .as_ref()
+                    .map(|h| h.popup_area)
+                    .or_else(|| area.and_then(side_question_popup_area));
+                let Some(popup_area) = popup_area else {
+                    return false;
+                };
+                if !popup_area.contains(pos) {
+                    self.close_side_question_modal();
+                    return true;
+                }
+                if let Some(hit) = hit {
+                    if hit.body_area.width > 0
+                        && hit.body_area.height > 0
+                        && hit.body_area.contains(pos)
+                    {
+                        self.begin_pane_press_selection(PaneSelectionPress {
+                            pane: SelectionPane::SideQuestion,
+                            display_thread_id: "",
+                            pos,
+                            inner: hit.body_area,
+                            scroll_y: hit.scroll_y as usize,
+                            lines: &hit.rendered_lines,
+                            meta: &hit.rendered_meta,
+                        });
+                        return true;
+                    }
+                }
+                if self
+                    .interaction
+                    .pane_selection
+                    .as_ref()
+                    .is_some_and(|s| s.pane == SelectionPane::SideQuestion)
+                {
+                    self.clear_pane_selection();
+                }
+                true
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let is_sq_dragging = self
+                    .interaction
+                    .pane_selection
+                    .as_ref()
+                    .is_some_and(|s| s.pane == SelectionPane::SideQuestion && s.dragging);
+                if !is_sq_dragging {
+                    return false;
+                }
+                let Some(hit) = self.interaction.side_question_modal_hit_map.clone() else {
+                    self.clear_pane_selection();
+                    return true;
+                };
+                if hit.body_area.width == 0 || hit.body_area.height == 0 {
+                    self.clear_pane_selection();
+                    return true;
+                }
+                let focus = clamp_pos_to_content(hit.body_area, hit.scroll_y as usize, pos);
+                self.apply_drag_focus_to_selection(focus, pos, &hit.rendered_meta);
+                true
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                let is_sq_dragging = self
+                    .interaction
+                    .pane_selection
+                    .as_ref()
+                    .is_some_and(|s| s.pane == SelectionPane::SideQuestion && s.dragging);
+                if !is_sq_dragging {
+                    return false;
+                }
+                let Some(mut sel) = self.interaction.pane_selection.take() else {
+                    return true;
+                };
+                let Some(hit) = self.interaction.side_question_modal_hit_map.clone() else {
+                    return true;
+                };
+                if hit.body_area.width > 0 && hit.body_area.height > 0 {
+                    sel.focus = clamp_pos_to_content(hit.body_area, hit.scroll_y as usize, pos);
+                }
+                sel.dragging = false;
+                if sel.press_pos.is_some_and(|p| p != (pos.x, pos.y)) || sel.focus != sel.anchor {
+                    sel.drag_moved = true;
+                }
+                sel.cell_cols = resolve_table_cell_cols_for_pane(
+                    sel.pane,
+                    &hit.rendered_meta,
+                    sel.anchor,
+                    sel.focus,
+                );
+                if !sel.drag_moved && sel.anchor == sel.focus {
+                    return true;
+                }
+                self.finalize_drag_selection_text(
+                    sel,
+                    "",
+                    &hit.rendered_lines,
+                    &hit.rendered_meta,
+                );
+                true
+            }
+            MouseEventKind::Down(MouseButton::Right) => {
+                let is_dragging = self
+                    .interaction
+                    .pane_selection
+                    .as_ref()
+                    .is_some_and(|s| s.dragging);
+                if !is_dragging && self.has_copyable_side_question_selection() {
+                    self.copy_active_selection();
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn handle_active_modal_mouse(&mut self, mouse: MouseEvent) -> Option<bool> {
         let top_modal = self.top_modal()?;
         let area = self.interaction.last_frame_area;
@@ -141,27 +273,7 @@ impl App {
                 }
                 _ => false,
             },
-            ActiveModal::SideQuestion => match mouse.kind {
-                MouseEventKind::ScrollUp => {
-                    self.scroll_side_question_modal(-3);
-                    true
-                }
-                MouseEventKind::ScrollDown => {
-                    self.scroll_side_question_modal(3);
-                    true
-                }
-                MouseEventKind::Down(MouseButton::Left) => {
-                    if let Some(popup_area) = area.and_then(side_question_popup_area) {
-                        if !popup_area.contains(pos) {
-                            self.close_side_question_modal();
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                }
-                _ => false,
-            },
+            ActiveModal::SideQuestion => self.handle_side_question_modal_mouse(mouse, area),
             ActiveModal::PinSlotPicker => {
                 let geom = area.and_then(|a| {
                     self.modals
