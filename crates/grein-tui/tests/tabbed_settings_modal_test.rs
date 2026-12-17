@@ -144,7 +144,30 @@ fn settings_modal_tabs_and_commands_open_expected_tabs() {
         SettingsModalTab::Settings
     );
 
-    // Keyboard tab switching: Left/Right/Tab/BackTab/h/l
+    // Left/Right on Settings (non-stepper) do NOT switch tabs
+    app.handle_key_event(key(KeyCode::Left));
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
+    app.handle_key_event(key(KeyCode::Right));
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Settings
+    );
+
+    // Keyboard tab switching: Tab/Shift+Tab/BackTab/h/l
+    app.handle_key_event(key(KeyCode::Tab));
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
+    // Left/Right on Themes do NOT switch tabs
+    app.handle_key_event(key(KeyCode::Left));
+    assert_eq!(
+        app.theme_picker().unwrap().active_tab,
+        SettingsModalTab::Themes
+    );
     app.handle_key_event(key(KeyCode::Right));
     assert_eq!(
         app.theme_picker().unwrap().active_tab,
@@ -160,7 +183,7 @@ fn settings_modal_tabs_and_commands_open_expected_tabs() {
         app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Themes
     );
-    app.handle_key_event(key(KeyCode::Left));
+    app.handle_key_event(shift(KeyCode::Tab));
     assert_eq!(
         app.theme_picker().unwrap().active_tab,
         SettingsModalTab::Settings
@@ -1122,7 +1145,7 @@ fn settings_keyboard_transitions_invalidate_hit_map_before_redraw() {
     assert!(app.interaction.settings_modal_hit_map.is_some());
 
     // Keyboard tab switch invalidates stale hit map
-    app.handle_key_event(key(KeyCode::Right));
+    app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
     assert!(app.interaction.settings_modal_hit_map.is_none());
 
