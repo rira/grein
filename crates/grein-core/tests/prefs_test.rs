@@ -1291,6 +1291,7 @@ fn test_chrome_visibility_prefs_defaults_and_serde_partial_json() {
     assert!(defaults.show_model);
     assert!(defaults.show_effort);
     assert!(defaults.show_context_usage);
+    assert!(defaults.show_footer_subagents);
     assert!(!defaults.show_subagents);
     assert!(!defaults.hide_zero_subagents);
     assert!(defaults.header_show_project);
@@ -1320,6 +1321,15 @@ fn test_chrome_visibility_prefs_defaults_and_serde_partial_json() {
     let decoded: ChromeVisibilityPrefs =
         serde_json::from_str(&encoded).expect("round-trip ChromeVisibilityPrefs");
     assert_eq!(decoded, from_partial);
+
+    let legacy_entries = BTreeMap::from([
+        ("show_subagents".to_string(), "false".to_string()),
+        ("hide_zero_subagents".to_string(), "true".to_string()),
+    ]);
+    let migrated = ChromeVisibilityPrefs::from_entries(&legacy_entries);
+    assert!(!migrated.show_subagents);
+    assert!(migrated.show_footer_subagents);
+    assert!(migrated.hide_zero_subagents);
 }
 
 #[test]
@@ -1335,6 +1345,7 @@ fn test_chrome_visibility_keymap_and_bang_shell_store_codecs_and_reopen() {
         show_model: true,
         show_effort: false,
         show_context_usage: true,
+        show_footer_subagents: false,
         show_subagents: true,
         hide_zero_subagents: true,
         header_show_project: false,

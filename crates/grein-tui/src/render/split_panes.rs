@@ -8,6 +8,7 @@ use ratatui::widgets::{Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::app::{AppState, FocusedPane, SidebarView, TranscriptRenderCache};
+use crate::engine_port::SubagentStatus;
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
@@ -27,8 +28,19 @@ use super::panes::{
 };
 
 pub fn visible_split_subagent_count(state: &AppState) -> usize {
+    let running_count = |tid: &str| -> usize {
+        state
+            .thread_store
+            .thread_subagents
+            .get(tid)
+            .map_or(0, |subs| {
+                subs.iter()
+                    .filter(|s| s.status == SubagentStatus::Running)
+                    .count()
+            })
+    };
     if !state.split.is_split() {
-        return state.active_subagent_count();
+        return running_count(state.active_thread_id());
     }
     let showing_worktrees_diff = state.is_worktree_diff_preview();
     let stage_visible = !state
@@ -41,21 +53,13 @@ pub fn visible_split_subagent_count(state: &AppState) -> usize {
     for tid in &state.split.pinned {
         let tid = tid.as_str();
         if !state.is_terminal_thread(tid) && !state.is_group_thread(tid) && seen.insert(tid) {
-            total += state
-                .thread_store
-                .thread_subagents
-                .get(tid)
-                .map_or(0, Vec::len);
+            total += running_count(tid);
         }
     }
     if stage_visible && !showing_worktrees_diff {
         if let Some(tid) = preview_tid.or(state.split.active_stage.as_deref()) {
             if !state.is_terminal_thread(tid) && !state.is_group_thread(tid) && seen.insert(tid) {
-                total += state
-                    .thread_store
-                    .thread_subagents
-                    .get(tid)
-                    .map_or(0, Vec::len);
+                total += running_count(tid);
             }
         }
     }
@@ -648,5 +652,18 @@ mod tests {
         app.interaction.focused_pane = FocusedPane::Tree;
         app.worktree_panel.sidebar_view = SidebarView::Worktrees;
         assert_eq!(visible_split_subagent_count(&app), 2);
+
+        // Completed and Failed subagents do not count toward visible running count
+        app.worktree_panel.sidebar_view = SidebarView::Grein;
+        let mut completed = sub("done");
+        completed.status = SubagentStatus::Completed;
+        let mut failed = sub("err");
+        failed.status = SubagentStatus::Failed;
+        app.thread_store
+            .thread_subagents
+            .get_mut("a2")
+            .unwrap()
+            .extend([completed, failed]);
+        assert_eq!(visible_split_subagent_count(&app), 3);
     }
 }

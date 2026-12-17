@@ -63,6 +63,11 @@ const CHROME_VISIBILITY_FIELDS: &[ChromeFieldAccessor] = &[
         |p| &mut p.show_context_usage,
     ),
     (
+        "show_footer_subagents",
+        |p| p.show_footer_subagents,
+        |p| &mut p.show_footer_subagents,
+    ),
+    (
         "show_subagents",
         |p| p.show_subagents,
         |p| &mut p.show_subagents,
@@ -111,6 +116,8 @@ pub struct ChromeVisibilityPrefs {
     pub show_effort: bool,
     #[serde(default = "default_true")]
     pub show_context_usage: bool,
+    #[serde(default = "default_true")]
+    pub show_footer_subagents: bool,
     #[serde(default)]
     pub show_subagents: bool,
     #[serde(default)]
@@ -135,6 +142,7 @@ impl Default for ChromeVisibilityPrefs {
             show_model: true,
             show_effort: true,
             show_context_usage: true,
+            show_footer_subagents: true,
             show_subagents: false,
             hide_zero_subagents: false,
             header_show_project: true,

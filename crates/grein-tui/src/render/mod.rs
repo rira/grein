@@ -54,7 +54,7 @@ use std::sync::{Arc, OnceLock};
 use crate::app::{
     AppState, FocusedPane, OverlayModal, PaneFocus, TranscriptRenderCache, UrgentModal,
 };
-use crate::engine_port::SubagentSnapshot;
+use crate::engine_port::{SubagentSnapshot, SubagentStatus};
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
@@ -577,11 +577,15 @@ fn render_app_inner(
     }
 
     let effective_search = updated_search.as_ref().unwrap_or(&state.interaction.transcript_search);
+    let active_sa_count = active_subagents
+        .iter()
+        .filter(|s| s.status == SubagentStatus::Running)
+        .count();
     let cursor_pos = render_status_and_cursor(
         f,
         layout.status_bar_area,
         state,
-        active_subagents.len(),
+        active_sa_count,
         &tree_result,
         effective_search,
         theme,
