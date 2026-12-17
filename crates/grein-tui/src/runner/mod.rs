@@ -304,7 +304,10 @@ pub async fn run_with_engine_events<B: Backend>(
         .map(|_| ())
 }
 
-pub(super) fn maybe_queue_active_agent_options(app: &mut App, state: &mut RunnerDispatchState) {
+pub(in crate::runner) fn maybe_queue_active_agent_options(
+    app: &mut App,
+    state: &mut RunnerDispatchState,
+) {
     let tid = app.thread_store.active_thread_id.clone();
     if tid.is_empty()
         || !app.thread_store.threads.iter().any(|t| t.id == tid)
@@ -316,7 +319,7 @@ pub(super) fn maybe_queue_active_agent_options(app: &mut App, state: &mut Runner
     }
     if let Some(&(attempts, retry_at)) = state.agent_options_retries.get(&tid) {
         if attempts >= dispatch_loop::MAX_AGENT_OPTIONS_RETRIES
-            || tokio::time::Instant::now() < retry_at
+            || std::time::Instant::now() < retry_at
         {
             return;
         }

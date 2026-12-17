@@ -646,8 +646,9 @@ async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspecte
     assert_eq!(loaded.entries[0].title, "Loaded from RPC");
 }
 
-#[tokio::test(start_paused = true)]
-async fn provider_switched_and_agent_options_error_bound_retries_and_clear_state() {
+#[test]
+fn provider_switched_and_agent_options_error_bound_retries_and_clear_state() {
+    use crate::app::ThreadItem;
     use crate::engine_port::AgentSlashCommand;
     use crate::runner::dispatch::RunnerLocalEvent;
     use crate::runner::dispatch_loop::{RunnerDispatchState, MAX_AGENT_OPTIONS_RETRIES};
@@ -657,7 +658,12 @@ async fn provider_switched_and_agent_options_error_bound_retries_and_clear_state
 
     let mut app = App::new();
     app.thread_store.active_thread_id = "t-1".to_string();
-    app.thread_store.threads.push(Thread::new_root("t-1", "Main"));
+    app.thread_store.threads.push(ThreadItem {
+        id: "t-1".to_string(),
+        title: "Main".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    });
     let mut state = RunnerDispatchState::default();
     let (_ev_tx, mut ev_rx) = mpsc::unbounded_channel();
 
@@ -703,6 +709,10 @@ async fn provider_switched_and_agent_options_error_bound_retries_and_clear_state
             &mut state,
         );
         assert!(!state.requested_agent_options.contains("t-1"));
+        assert!(state
+            .agent_options_retries
+            .get("t-1")
+            .is_some_and(|&(n, t)| n == attempt && t > std::time::Instant::now()));
 
         // Must NOT spin-loop immediately during backoff cooldown.
         maybe_queue_active_agent_options(&mut app, &mut state);
@@ -711,11 +721,12 @@ async fn provider_switched_and_agent_options_error_bound_retries_and_clear_state
             "attempt {attempt} must respect backoff cooldown"
         );
 
-        // Advance virtual time past max backoff window.
-        tokio::time::advance(std::time::Duration::from_secs(60)).await;
+        // Expire cooldown deterministically.
+        state.agent_options_retries.get_mut("t-1").unwrap().1 =
+            std::time::Instant::now() - std::time::Duration::from_secs(1);
     }
 
-    // Once MAX_AGENT_OPTIONS_RETRIES is exhausted, even advancing time does not re-queue.
+    // Once MAX_AGENT_OPTIONS_RETRIES is exhausted, even expired cooldown does not re-queue.
     maybe_queue_active_agent_options(&mut app, &mut state);
     assert!(app.pending_actions.is_empty());
 

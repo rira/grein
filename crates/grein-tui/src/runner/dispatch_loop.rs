@@ -29,7 +29,7 @@ pub(super) struct RunnerDispatchState {
     pub(super) paste_token_seq: u64,
     pub(super) paste_deadline: Option<(u64, tokio::time::Instant)>,
     pub(super) requested_agent_options: HashSet<String>,
-    pub(super) agent_options_retries: HashMap<String, (u8, tokio::time::Instant)>,
+    pub(super) agent_options_retries: HashMap<String, (u8, std::time::Instant)>,
 }
 
 pub(super) fn drain_pending_actions(

@@ -363,7 +363,7 @@ pub(super) fn process_runner_local_event(
             let delay = std::time::Duration::from_secs(2u64 << prev_attempts.min(4));
             dispatch_state
                 .agent_options_retries
-                .insert(thread_id, (attempts, tokio::time::Instant::now() + delay));
+                .insert(thread_id, (attempts, std::time::Instant::now() + delay));
         }
         RunnerLocalEvent::AgentSessionsListed { thread_id, result } => {
             app.apply_agent_sessions_listed(&thread_id, result);
