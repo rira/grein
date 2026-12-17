@@ -71,8 +71,8 @@ impl ListenerContext {
         }
     }
 
-    pub(super) fn apply_available_commands_update(&self, commands: Vec<AcpSlashCommand>) {
-        let converted: Vec<AgentSlashCommand> = commands
+    pub(super) async fn apply_available_commands_update(&self, commands: Vec<AcpSlashCommand>) {
+        let acp_cmds: Vec<AgentSlashCommand> = commands
             .into_iter()
             .map(|c| AgentSlashCommand {
                 name: c.name,
@@ -80,12 +80,34 @@ impl ListenerContext {
                 arg_hint: c.arg_hint,
             })
             .collect();
+        let provider_hint = self.runtime.lock().ok().and_then(|state| {
+            state
+                .active_acp_sessions
+                .get(&self.thread_id)
+                .filter(|e| e.session_id == self.session_id)
+                .map(|e| e.provider_id.clone())
+                .filter(|id| !id.eq_ignore_ascii_case("default"))
+        });
+        let workspace_cwd = self
+            .runtime
+            .storage
+            .get_thread(&self.tid)
+            .ok()
+            .flatten()
+            .map(|t| self.runtime.resolve_thread_cwd(&t))
+            .or_else(|| Some(self.runtime.cwd.clone()));
+        let discovered = self
+            .runtime
+            .discover_local_commands(provider_hint, workspace_cwd)
+            .await;
+        let merged = crate::skills_discovery::merge_available_commands(acp_cmds, discovered);
         let mut updated = false;
         let mut notify = None;
         if let Ok(mut state) = self.runtime.lock() {
             if let Some(entry) = state.active_acp_sessions.get_mut(&self.thread_id) {
                 if entry.session_id == self.session_id {
-                    entry.available_commands = converted.clone();
+                    entry.available_commands = merged.clone();
+                    entry.commands_settled = true;
                     notify = Some(std::sync::Arc::clone(&entry.commands_notify));
                     updated = true;
                 }
@@ -98,7 +120,7 @@ impl ListenerContext {
             self.runtime
                 .emit_tui(EngineStreamEvent::AgentCommandsUpdated {
                     thread_id: self.thread_id.clone(),
-                    commands: converted,
+                    commands: merged,
                 });
         }
     }

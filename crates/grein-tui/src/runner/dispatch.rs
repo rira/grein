@@ -45,6 +45,9 @@ pub(super) enum RunnerLocalEvent {
     AgentOptionsHydrated {
         snapshot: AgentOptionsSnapshot,
     },
+    AgentOptionsFetchFailed {
+        thread_id: String,
+    },
     ProviderQuotaLoaded {
         thread_id: Option<String>,
         snapshot: Option<ProviderQuotaSnapshot>,
@@ -543,8 +546,15 @@ pub(super) fn dispatch_action(
         }
         AppAction::FetchAgentOptions { thread_id } => {
             tokio::spawn(async move {
-                if let Ok(snapshot) = engine.agent_options(&thread_id).await {
-                    let _ = local_ev_tx.send(RunnerLocalEvent::AgentOptionsHydrated { snapshot });
+                match engine.agent_options(&thread_id).await {
+                    Ok(snapshot) => {
+                        let _ =
+                            local_ev_tx.send(RunnerLocalEvent::AgentOptionsHydrated { snapshot });
+                    }
+                    Err(_) => {
+                        let _ = local_ev_tx
+                            .send(RunnerLocalEvent::AgentOptionsFetchFailed { thread_id });
+                    }
                 }
             });
         }

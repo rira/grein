@@ -330,6 +330,7 @@ async fn test_acp_startup_race_effort_display_names_partial_merge_and_provider_c
                 ],
             },
         ],
+        available_commands: Vec::new(),
     };
 
     // Buffered early startup events emitted immediately on subscribe_session!
@@ -374,6 +375,7 @@ async fn test_acp_startup_race_effort_display_names_partial_merge_and_provider_c
                 description: None,
             }],
         }],
+        available_commands: Vec::new(),
     };
 
     let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);

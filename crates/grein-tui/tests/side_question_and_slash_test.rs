@@ -7,8 +7,9 @@ use grein_core::ThreadKind;
 use grein_tui::app::{ActiveModal, App, AppAction, FocusedPane, UnreadBadge};
 use grein_tui::clipboard::ClipboardPort;
 use grein_tui::engine_port::{
-    AgentSlashCommand, HydratedSession, HydratedThread, SideQuestionContextMode,
-    SideQuestionDispatchResult, ThreadMeta, TuiEngineEvent, TuiEnginePort,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSlashCommand, HydratedSession, HydratedThread,
+    SideQuestionContextMode, SideQuestionDispatchResult, ThreadMeta, TuiEngineEvent,
+    TuiEnginePort,
 };
 use grein_tui::runner::{
     apply_engine_event, apply_hydrated_session, draw_frame_mut, run_with_engine_events,
@@ -529,4 +530,188 @@ fn empty_slash_turn_surfaces_notice_and_thread_error_routes_to_matching_thread()
         .thread_transcripts
         .get("t-2")
         .is_some_and(|t| t.contains("background crash")));
+}
+
+#[tokio::test]
+async fn runner_recovers_transient_agent_options_error_and_rehydrates_on_provider_switch() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct SwitchSkillMockEngine {
+        events_tx: mpsc::UnboundedSender<TuiEngineEvent>,
+        events_rx: Mutex<Option<mpsc::UnboundedReceiver<TuiEngineEvent>>>,
+        provider: Mutex<String>,
+        options_calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl TuiEnginePort for SwitchSkillMockEngine {
+        async fn hydrate_session(&self) -> io::Result<HydratedSession> {
+            Ok(HydratedSession {
+                active_thread_id: "t-1".into(),
+                threads: vec![HydratedThread {
+                    id: "t-1".into(),
+                    title: "Main".into(),
+                    custom_name: None,
+                    agent_provider: Some("agy".into()),
+                    turns: vec![],
+                }],
+            })
+        }
+        async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> io::Result<()> {
+            Ok(())
+        }
+        async fn fork_thread(&self, _thread_id: &str, _anchor_id: &str) -> io::Result<String> {
+            Ok("t-f".into())
+        }
+        async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> io::Result<()> {
+            Ok(())
+        }
+        async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> io::Result<()> {
+            Ok(())
+        }
+        async fn subscribe_events(&self) -> io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            Ok(self.events_rx.lock().unwrap().take().unwrap())
+        }
+        async fn list_agent_providers(&self) -> io::Result<Vec<AgentProviderInfo>> {
+            Ok(vec![
+                AgentProviderInfo {
+                    id: "agy".into(),
+                    plugin_id: "agent.agy".into(),
+                    display_name: "Antigravity".into(),
+                    kind: "agy".into(),
+                    available: true,
+                    executable: Some("/bin/agy".into()),
+                    is_default: true,
+                    install_hint: None,
+                },
+                AgentProviderInfo {
+                    id: "claude".into(),
+                    plugin_id: "agent.claude".into(),
+                    display_name: "Claude".into(),
+                    kind: "claude".into(),
+                    available: true,
+                    executable: Some("/bin/claude".into()),
+                    is_default: false,
+                    install_hint: None,
+                },
+            ])
+        }
+        async fn switch_thread_provider(
+            &self,
+            thread_id: &str,
+            provider: &str,
+        ) -> io::Result<String> {
+            *self.provider.lock().unwrap() = provider.to_string();
+            let _ = self.events_tx.send(TuiEngineEvent::AgentCommandsUpdated {
+                thread_id: thread_id.to_string(),
+                commands: Vec::new(),
+            });
+            Ok(provider.to_string())
+        }
+        async fn agent_options(&self, thread_id: &str) -> io::Result<AgentOptionsSnapshot> {
+            let n = self.options_calls.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                return Err(io::Error::other("transient startup error"));
+            }
+            let prov = self.provider.lock().unwrap().clone();
+            let cmd = if prov == "claude" {
+                AgentSlashCommand {
+                    name: "claude-cmd".into(),
+                    description: "[cmd] Claude discovered".into(),
+                    arg_hint: None,
+                }
+            } else {
+                AgentSlashCommand {
+                    name: "agy-skill".into(),
+                    description: "[skill] Agy discovered".into(),
+                    arg_hint: None,
+                }
+            };
+            Ok(AgentOptionsSnapshot {
+                thread_id: thread_id.to_string(),
+                config_options: Vec::new(),
+                available_commands: vec![cmd],
+            })
+        }
+    }
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let engine = Arc::new(SwitchSkillMockEngine {
+        events_tx: ev_tx,
+        events_rx: Mutex::new(Some(ev_rx)),
+        provider: Mutex::new("agy".into()),
+        options_calls: AtomicUsize::new(0),
+    });
+    let (key_tx, key_rx) = mpsc::unbounded_channel();
+    let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+
+    let engine_clone = Arc::clone(&engine);
+    let handle = tokio::spawn(async move {
+        let app = App::new();
+        run_with_engine_events(&mut terminal, app, engine_clone, key_rx)
+            .await
+            .map(|_| terminal)
+    });
+
+    // Wait for transient Err on call 0 and automatic retry on call 1
+    tokio::time::sleep(Duration::from_millis(160)).await;
+    assert!(
+        engine.options_calls.load(Ordering::SeqCst) >= 2,
+        "transient Err must allow retry"
+    );
+
+    // Switch provider via /:agent picker -> Down -> 's' -> clears requested_agent_options and re-hydrates claude-cmd
+    for ch in "/:agent".chars() {
+        key_tx.send(crossterm::event::Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    key_tx.send(crossterm::event::Event::Key(key(KeyCode::Enter))).unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    key_tx.send(crossterm::event::Event::Key(key(KeyCode::Down))).unwrap();
+    key_tx.send(crossterm::event::Event::Key(key(KeyCode::Char('s')))).unwrap();
+    tokio::time::sleep(Duration::from_millis(180)).await;
+
+    // Type "/cl" to render slash popup + inline ghost text for /claude-cmd
+    for ch in "/cl".chars() {
+        key_tx.send(crossterm::event::Event::Key(key(KeyCode::Char(ch)))).unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(key_tx);
+
+    let terminal = tokio::time::timeout(Duration::from_secs(2), handle)
+        .await
+        .expect("runner exit")
+        .expect("join")
+        .expect("ok");
+    let screen = render_screen(&terminal);
+    assert!(screen.contains("/claude-cmd"), "expected /claude-cmd in popup/ghost text:\n{screen}");
+    assert!(
+        screen.contains("[cmd] Claude discovered"),
+        "expected discovered description in popup:\n{screen}"
+    );
+}
+
+#[test]
+fn discovered_skills_appear_in_slash_popup_and_agent_slash_ghost_text() {
+    let mut app = setup_app();
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::AgentCommandsUpdated {
+            thread_id: "t-1".to_string(),
+            commands: vec![AgentSlashCommand {
+                name: "two-tier-arch".to_string(),
+                description: "[skill] Two-tier architecture".to_string(),
+                arg_hint: None,
+            }],
+        },
+    );
+    type_str(&mut app, "/two");
+    let popup = app.slash_popup_candidates();
+    assert!(popup.iter().any(|c| c.command == "/two-tier-arch"));
+    let ghost = app
+        .composer
+        .composer_completion
+        .as_ref()
+        .and_then(|c| c.active())
+        .map(|s| s.full_text.as_str());
+    assert_eq!(ghost, Some("/two-tier-arch"));
 }

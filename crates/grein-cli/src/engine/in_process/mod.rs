@@ -23,6 +23,7 @@ use super::ports::{AgentIsolationPort, EngineEventPort, IsolationBackendKey, Pol
 use super::types::{
     storage_err, AcpBackendConfig, EngineError, RegisteredAgentProvider, UNSOLICITED_QUIET_TIMEOUT,
 };
+use crate::skills_discovery::AgentCommandDiscoveryPort;
 use crate::subagent_watch::{
     retention::Layer1SubagentStore, SubagentObserverPort, SubagentWatcher,
     DEFAULT_STALE_QUIET_THRESHOLD,
@@ -110,6 +111,7 @@ pub struct EngineDependencies {
     pub profile_name: Option<String>,
     pub worktrees_base_dir: Option<PathBuf>,
     pub shadow_base_dir: Option<PathBuf>,
+    pub command_discovery: Option<Arc<dyn AgentCommandDiscoveryPort>>,
 }
 
 impl EngineDependencies {
@@ -138,6 +140,7 @@ impl EngineDependencies {
             profile_name: None,
             worktrees_base_dir: None,
             shadow_base_dir: None,
+            command_discovery: None,
         }
     }
 }
@@ -177,6 +180,8 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) profile_policy_gates: Mutex<ProfilePolicyGateMap>,
     pub(super) policy_mode: Mutex<String>,
     pub(super) startup_profile_name: Mutex<Option<String>>,
+    pub(in crate::engine::in_process) command_discovery:
+        Mutex<Option<Arc<dyn AgentCommandDiscoveryPort>>>,
 }
 
 impl EngineRuntime {
@@ -274,6 +279,28 @@ impl EngineRuntime {
         content: String,
     ) -> Result<NodeId, EngineError> {
         self.persist_node_and_advance_leaf(tid, parent_leaf, AuthorRole::Assistant, content)
+    }
+
+    pub(super) fn command_discovery(&self) -> Option<Arc<dyn AgentCommandDiscoveryPort>> {
+        self.command_discovery
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|p| p.into_inner().clone())
+    }
+
+    pub(super) async fn discover_local_commands(
+        &self,
+        provider_hint: Option<String>,
+        workspace_cwd: Option<PathBuf>,
+    ) -> Vec<grein_core::port::dto::AgentSlashCommand> {
+        let Some(discovery) = self.command_discovery() else {
+            return Vec::new();
+        };
+        tokio::task::spawn_blocking(move || {
+            discovery.discover_commands(provider_hint.as_deref(), workspace_cwd.as_deref())
+        })
+        .await
+        .unwrap_or_default()
     }
 }
 
@@ -386,6 +413,7 @@ impl InProcessEngine {
             profile_policy_gates: Mutex::new(HashMap::new()),
             policy_mode: Mutex::new(policy_mode),
             startup_profile_name: Mutex::new(deps.profile_name),
+            command_discovery: Mutex::new(deps.command_discovery),
         });
 
         let profile_service = ProfileService::new(Arc::clone(&runtime));
@@ -451,6 +479,13 @@ impl InProcessEngine {
 
     pub fn set_tool_approval_policy(&self, mode: &str) {
         self.runtime.refresh_policies_for_mode(mode);
+    }
+
+    pub fn with_command_discovery(self, discovery: Arc<dyn AgentCommandDiscoveryPort>) -> Self {
+        if let Ok(mut guard) = self.runtime.command_discovery.lock() {
+            *guard = Some(discovery);
+        }
+        self
     }
 
     pub fn in_memory() -> Result<Self, EngineError> {
