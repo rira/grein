@@ -322,40 +322,55 @@ fn dynamic_min_and_max_steppers_preserve_invariants_and_update_live_width() {
 }
 
 #[test]
-fn left_right_on_non_stepper_rows_still_switches_tabs_and_tab_works_everywhere() {
+fn left_right_on_non_stepper_rows_does_not_switch_tabs_and_tab_works_everywhere() {
     let mut app = App::new();
     app.open_theme_picker_on_tab(SettingsModalTab::Settings);
 
-    // Row 0 (Composer autocomplete): default footer hint, Left/Right switch tabs
+    // Row 0 (Composer autocomplete): default footer hint, Left/Right do not switch tabs
     let row0_screen = render_screen(&mut app, 96, 26);
     assert!(
-        row0_screen.contains("←/→ Tab · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"),
+        row0_screen.contains("Tab Switch · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"),
         "{row0_screen}"
     );
     app.handle_key_event(key(KeyCode::Left));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
-    app.handle_key_event(key(KeyCode::Tab));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    app.handle_key_event(key(KeyCode::Right));
     assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
 
-    // Row 1 (Sidebar width mode): Left/Right still switch tabs
+    // Row 1 (Sidebar width mode): Left/Right do not switch tabs
     app.handle_key_event(key(KeyCode::Down));
     let row1_screen = render_screen(&mut app, 96, 26);
     assert!(
-        row1_screen.contains("←/→ Tab · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"),
+        row1_screen.contains("Tab Switch · ↑/↓ Select · Enter/Space Toggle · Esc/q Close"),
         "{row1_screen}"
     );
-    app.handle_key_event(key(KeyCode::Right));
-    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
     app.handle_key_event(key(KeyCode::Left));
     assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    app.handle_key_event(key(KeyCode::Right));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
 
-    // Row 2 (Dynamic min width stepper): Tab / BackTab / h / l still switch tabs
+    // Row 2 (Dynamic min width stepper): Tab / BackTab / h / l switch tabs across all 3 tabs
     app.handle_key_event(key(KeyCode::Down));
     app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
-    app.handle_key_event(key(KeyCode::BackTab));
+    let themes_screen = render_screen(&mut app, 96, 26);
+    assert!(
+        themes_screen.contains("Tab Switch · ↑/↓ Preview · Enter Save · Esc/q Revert"),
+        "{themes_screen}"
+    );
+    app.handle_key_event(key(KeyCode::Left));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
+    app.handle_key_event(key(KeyCode::Right));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
+    app.handle_key_event(key(KeyCode::Tab));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
+    app.handle_key_event(key(KeyCode::Tab));
     assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);
+    app.handle_key_event(key(KeyCode::BackTab));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
     app.handle_key_event(key(KeyCode::Char('h')));
+    assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Themes);
+    app.handle_key_event(key(KeyCode::Char('l')));
     assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Colors);
     app.handle_key_event(key(KeyCode::Char('l')));
     assert_eq!(app.theme_picker().unwrap().active_tab, SettingsModalTab::Settings);

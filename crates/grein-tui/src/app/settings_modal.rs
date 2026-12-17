@@ -431,18 +431,13 @@ impl App {
                 self.interaction.settings_modal_hit_map = None;
                 self.cycle_selected_color_swatch_dir(true);
             }
-            (KeyCode::Left, false)
-            | (KeyCode::Char('h' | 'H'), _)
-            | (KeyCode::BackTab, _)
-            | (KeyCode::Tab, true)
+            (KeyCode::Char('h' | 'H'), _) | (KeyCode::BackTab, _) | (KeyCode::Tab, true)
                 if no_ctrl_alt =>
             {
                 self.interaction.settings_modal_hit_map = None;
                 self.switch_settings_modal_tab(active_tab.prev());
             }
-            (KeyCode::Right, false) | (KeyCode::Char('l' | 'L'), _) | (KeyCode::Tab, false)
-                if no_ctrl_alt =>
-            {
+            (KeyCode::Char('l' | 'L'), _) | (KeyCode::Tab, false) if no_ctrl_alt => {
                 self.interaction.settings_modal_hit_map = None;
                 self.switch_settings_modal_tab(active_tab.next());
             }
