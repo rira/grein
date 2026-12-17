@@ -374,7 +374,7 @@ done
 
 #[test]
 fn unclosed_yaml_frontmatter_skips_opening_dash_delimiter_in_description() {
-    let temp = TempDir::new().unwrap();
+    let temp = tempfile::TempDir::new().unwrap();
     let repo = temp.path().join("repo");
     let skill_dir = repo.join(".agents/skills/unclosed");
     write_file(
