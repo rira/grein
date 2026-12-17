@@ -207,7 +207,7 @@ fn single_pane_puts_agent_telemetry_on_composer_footer_and_keeps_global_status_b
     );
 
     assert!(status_row.contains("WRITE · AGENT"), "{status_row}");
-    assert!(status_row.contains("1 subagent"), "{status_row}");
+    assert!(status_row.contains("1 active subagent"), "{status_row}");
     for moved in [
         "feat/alpha",
         "agy",
@@ -439,6 +439,7 @@ fn chrome_visibility_toggles_gate_pane_footer_segments_and_global_subagents() {
         show_model: false,
         show_effort: false,
         show_context_usage: false,
+        show_footer_subagents: false,
         show_subagents: false,
         hide_zero_subagents: false,
         ..ChromeVisibilityPrefs::default()

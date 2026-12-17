@@ -678,7 +678,7 @@ fn test_layout_with_chrome_and_subagent_strip_auto_hide_and_overflow() {
     assert!(populated_screen.contains("gemini-2.5-pro"));
     assert!(populated_screen.contains("task 1"));
     assert!(populated_screen.contains("+2 more"));
-    assert!(populated_screen.contains("7 subagents"));
+    assert!(populated_screen.contains("5 active subagents"));
 
     // Switching to t-2 (0 subagents) auto-hides the strip
     app.switch_thread("t-2");

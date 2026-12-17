@@ -491,10 +491,10 @@ pub(super) fn render_status_bar_with_theme(
         (" WRITE · AGENT ", theme.pill_write_bg, theme.pill_write_fg)
     };
 
-    let sa_label = if subagent_count == 1 {
-        "1 subagent".to_string()
-    } else {
-        format!("{subagent_count} subagents")
+    let sa_label = match subagent_count {
+        0 => "0 subagents".to_string(),
+        1 => "1 active subagent".to_string(),
+        n => format!("{n} active subagents"),
     };
 
     let vis = &state.ui_prefs.chrome_visibility;
@@ -553,7 +553,7 @@ pub(super) fn render_status_bar_with_theme(
         });
     }
 
-    let show_subagents = vis.show_subagents
+    let show_footer_subagents = vis.show_footer_subagents
         && !(vis.hide_zero_subagents && subagent_count == 0)
         && (!active_is_group || (state.split.is_split() && subagent_count > 0));
     if active_is_group {
@@ -564,11 +564,16 @@ pub(super) fn render_status_bar_with_theme(
             priority: 1,
         });
     }
-    if show_subagents {
+    if show_footer_subagents {
+        let sa_style = if subagent_count > 0 {
+            Style::default().fg(theme.accent).bg(bar_bg)
+        } else {
+            muted_style
+        };
         right_segments.push(RightTelemetrySegment {
             text: sa_label.clone(),
             compact: None,
-            style: muted_style,
+            style: sa_style,
             priority: if subagent_count > 0 { 1 } else { 2 },
         });
     }
@@ -628,7 +633,7 @@ pub(super) fn render_status_bar_with_theme(
         spans.push(Span::styled(" ", Style::default().bg(bar_bg)));
         left_len += display_width(badge) + 1;
     }
-    let mut min_right_reserve = if show_subagents && subagent_count > 0 {
+    let mut min_right_reserve = if show_footer_subagents && subagent_count > 0 {
         (display_width(&sa_label) + 4).min(total_right_chars + 3)
     } else {
         0
