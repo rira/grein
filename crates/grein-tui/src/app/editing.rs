@@ -374,7 +374,14 @@ impl App {
 
         let handled = match (key.code, ctrl, alt) {
             (KeyCode::Enter, _, _) => {
-                if ctrl && !alt && !shift && self.active_thread_is_busy() {
+                let can_steer_or_resume = self.active_thread_is_busy()
+                    || (self.composer.input_buffer.is_empty()
+                        && self.composer.pending_attachments.is_empty()
+                        && self
+                            .thread_store
+                            .thread_queue_paused
+                            .contains(&self.thread_store.active_thread_id));
+                if ctrl && !alt && !shift && can_steer_or_resume {
                     let prompt = std::mem::take(&mut self.composer.input_buffer);
                     self.composer.cursor_position = 0;
                     self.submit_steer_prompt(prompt);

@@ -130,6 +130,11 @@ impl ThreadService {
             queued: Vec::new(),
             paused: false,
         });
+        self.runtime
+            .emit_tui(EngineStreamEvent::ThreadTranscriptUpdated {
+                thread_id: canonical_id.clone(),
+                turns: Vec::new(),
+            });
         self.runtime.emit_tui(EngineStreamEvent::PlanUpdated {
             thread_id: canonical_id.clone(),
             entries: Vec::new(),

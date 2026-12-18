@@ -33,6 +33,7 @@ pub(super) struct RunnerDispatchState {
     pub(super) fallback_applied_merges: HashMap<String, usize>,
     pub(super) pending_local_user_turns: HashMap<String, VecDeque<PendingLocalUserTurn>>,
     pub(super) local_to_server_queue_ids: HashMap<String, (String, String)>,
+    pub(super) claimed_local_queue_ids: HashSet<String>,
     pub(super) deferred_pops: HashMap<String, String>,
     pub(super) in_flight_pop_queue_ids: HashSet<String>,
     pub(super) clipboard_tasks: Vec<tokio::task::JoinHandle<()>>,
@@ -129,9 +130,10 @@ pub(super) fn drain_pending_actions(
             );
             continue;
         }
-        if let AppAction::ResetThreadSession { ref thread_id }
-        | AppAction::SwitchThreadProvider { ref thread_id, .. } = action
-        {
+        if let AppAction::ResetThreadSession { ref thread_id } = action {
+            state.agent_options_retries.remove(thread_id);
+            super::local_events::clear_thread_queue_tracking(state, thread_id);
+        } else if let AppAction::SwitchThreadProvider { ref thread_id, .. } = action {
             state.requested_agent_options.remove(thread_id);
             state.agent_options_retries.remove(thread_id);
         }
@@ -181,6 +183,7 @@ pub(super) fn drain_pending_actions(
                         .iter()
                         .find(|item| {
                             item.queue_id.starts_with("local-pending-")
+                                && !state.claimed_local_queue_ids.contains(&item.queue_id)
                                 && !state.local_to_server_queue_ids.contains_key(&item.queue_id)
                                 && item.content == prompt
                                 && item.attachment_count == attachments.len()
@@ -188,11 +191,15 @@ pub(super) fn drain_pending_actions(
                         .or_else(|| {
                             items.iter().find(|item| {
                                 item.queue_id.starts_with("local-pending-")
+                                    && !state.claimed_local_queue_ids.contains(&item.queue_id)
                                     && !state.local_to_server_queue_ids.contains_key(&item.queue_id)
                             })
                         })
                         .map(|item| item.queue_id.clone())
                 });
+            if let Some(ref lid) = local_id {
+                state.claimed_local_queue_ids.insert(lid.clone());
+            }
             super::dispatch::dispatch_enqueue_prompt(
                 Arc::clone(&ports.engine),
                 thread_id,

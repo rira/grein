@@ -28,7 +28,10 @@ fn raw_prompts_match(lhs: &str, rhs: &str, attachment_count: usize) -> bool {
     false
 }
 
-fn clear_thread_queue_tracking(dispatch_state: &mut RunnerDispatchState, thread_id: &str) {
+pub(super) fn clear_thread_queue_tracking(
+    dispatch_state: &mut RunnerDispatchState,
+    thread_id: &str,
+) {
     dispatch_state.requested_agent_options.remove(thread_id);
     dispatch_state.pending_local_user_turns.remove(thread_id);
     dispatch_state
@@ -36,6 +39,7 @@ fn clear_thread_queue_tracking(dispatch_state: &mut RunnerDispatchState, thread_
         .retain(|lid, (tid, sid)| {
             let drop = tid == thread_id;
             if drop {
+                dispatch_state.claimed_local_queue_ids.remove(lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(sid);
             }
@@ -44,6 +48,7 @@ fn clear_thread_queue_tracking(dispatch_state: &mut RunnerDispatchState, thread_
     dispatch_state.deferred_pops.retain(|lid, tid| {
         let drop = tid == thread_id;
         if drop {
+            dispatch_state.claimed_local_queue_ids.remove(lid);
             dispatch_state.in_flight_pop_queue_ids.remove(lid);
         }
         !drop
@@ -63,6 +68,7 @@ fn prune_queue_id_mapping(
         .retain(|lid, (tid, sid)| {
             let drop = tid == thread_id && sid == server_queue_id;
             if drop {
+                dispatch_state.claimed_local_queue_ids.remove(lid);
                 dispatch_state.deferred_pops.remove(lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(lid);
             }
@@ -424,7 +430,9 @@ pub(super) fn process_runner_local_event(
         RunnerLocalEvent::SessionHydrated { session, meta } => {
             dispatch_state.requested_agent_options.clear();
             dispatch_state.agent_options_retries.clear();
+            dispatch_state.pending_local_user_turns.clear();
             dispatch_state.local_to_server_queue_ids.clear();
+            dispatch_state.claimed_local_queue_ids.clear();
             dispatch_state.deferred_pops.clear();
             dispatch_state.in_flight_pop_queue_ids.clear();
             reconnect::apply_reconnected_session(app, &session, meta);
@@ -644,6 +652,38 @@ pub(super) fn process_runner_local_event(
                     &raw_prompt,
                     attachment_count,
                 );
+                let has_active_turn = app
+                    .thread_store
+                    .thread_blocks
+                    .get(&thread_id)
+                    .is_some_and(|blocks| {
+                        blocks.blocks.iter().any(|b| {
+                            matches!(
+                                b,
+                                crate::transcript::TranscriptBlock::UserTurn {
+                                    status: crate::transcript::UserTurnStatus::Active,
+                                    ..
+                                }
+                            )
+                        })
+                    })
+                    || app
+                        .thread_store
+                        .thread_active_tools
+                        .get(&thread_id)
+                        .is_some_and(|tools| !tools.is_empty());
+                if !has_active_turn
+                    && app
+                        .thread_store
+                        .thread_statuses
+                        .get(&thread_id)
+                        .is_some_and(|s| s == "streaming")
+                {
+                    app.thread_store
+                        .thread_statuses
+                        .insert(thread_id.clone(), "idle".to_string());
+                    app.thread_store.thread_turn_started_ms.remove(&thread_id);
+                }
             }
         }
         RunnerLocalEvent::TurnDispatchFailed {
@@ -669,7 +709,11 @@ pub(super) fn process_runner_local_event(
         } => {
             if let Some(lid) = local_id {
                 let deferred_thread = dispatch_state.deferred_pops.remove(&lid);
+                dispatch_state.claimed_local_queue_ids.remove(&lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(&lid);
+                if result.started && deferred_thread.is_some() {
+                    app.set_persistent_notice("Queued prompt had already started");
+                }
                 if !result.queue_id.is_empty() && !result.started {
                     dispatch_state
                         .local_to_server_queue_ids
@@ -706,6 +750,7 @@ pub(super) fn process_runner_local_event(
         } => {
             if let Some(lid) = local_id {
                 dispatch_state.deferred_pops.remove(&lid);
+                dispatch_state.claimed_local_queue_ids.remove(&lid);
                 dispatch_state.in_flight_pop_queue_ids.remove(&lid);
                 dispatch_state.local_to_server_queue_ids.remove(&lid);
                 let mut remove_key = false;
@@ -729,16 +774,28 @@ pub(super) fn process_runner_local_event(
             if remove_key {
                 app.thread_store.thread_queued_turns.remove(&thread_id);
             }
-            if app.has_composer_draft_for(&thread_id) {
-                app.set_persistent_notice(
-                    "Clear or send current draft before recalling a queued prompt",
-                );
-                return;
-            }
+            let had_draft = app.has_composer_draft_for(&thread_id);
             if thread_id == app.thread_store.active_thread_id {
-                app.composer.input_buffer = removed.content;
+                if had_draft {
+                    let combined = match (
+                        removed.content.is_empty(),
+                        app.composer.input_buffer.is_empty(),
+                    ) {
+                        (true, _) => app.composer.input_buffer.clone(),
+                        (false, true) => removed.content,
+                        (false, false) => {
+                            format!("{}\n\n{}", removed.content, app.composer.input_buffer)
+                        }
+                    };
+                    app.composer.input_buffer = combined;
+                    app.composer.pending_attachments.extend(removed.attachments);
+                    app.set_persistent_notice("Combined recalled prompt with current draft");
+                } else {
+                    app.composer.input_buffer = removed.content;
+                    app.composer.pending_attachments = removed.attachments;
+                    app.interaction.status_notice = None;
+                }
                 app.composer.cursor_position = app.composer.input_buffer.len();
-                app.composer.pending_attachments = removed.attachments;
                 app.composer.composer_history.reset_navigation();
                 app.composer.composer_desired_col = None;
                 app.composer.composer_completion_dismissed = false;
@@ -746,12 +803,32 @@ pub(super) fn process_runner_local_event(
                 app.composer.slash_popup_idx = 0;
                 app.worktree_panel.worktree_autocomplete_open = false;
                 app.worktree_panel.worktree_autocomplete_idx = 0;
-                app.interaction.status_notice = None;
                 app.sync_worktree_autocomplete(true);
                 app.sync_composer_completion();
                 if !app.active_is_terminal() && !app.active_is_group() {
                     app.set_focus(crate::app::FocusedPane::Composer);
                 }
+            } else if had_draft {
+                let existing = app
+                    .thread_store
+                    .thread_drafts
+                    .get(&thread_id)
+                    .cloned()
+                    .unwrap_or_default();
+                let combined = match (removed.content.is_empty(), existing.is_empty()) {
+                    (true, _) => existing,
+                    (false, true) => removed.content,
+                    (false, false) => format!("{}\n\n{}", removed.content, existing),
+                };
+                app.thread_store.thread_drafts.insert(thread_id.clone(), combined);
+                if !removed.attachments.is_empty() {
+                    app.thread_store
+                        .thread_pending_attachments
+                        .entry(thread_id)
+                        .or_default()
+                        .extend(removed.attachments);
+                }
+                app.set_persistent_notice("Combined recalled prompt with current draft");
             } else {
                 app.thread_store
                     .thread_drafts

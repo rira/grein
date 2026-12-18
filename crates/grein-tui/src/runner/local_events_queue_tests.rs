@@ -504,17 +504,17 @@ async fn deferred_pop_on_local_pending_in_flight_dedupe_draft_guard_and_pruning(
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;
     assert_eq!(calls.lock().unwrap().removed.len(), 1);
 
-    // 3. Draft overwrite guard in QueuedPromptPopped
+    // 3. Non-destructive draft merge in QueuedPromptPopped when user typed while RPC was in flight
     app.composer.input_buffer = "active draft".to_string();
     while let Ok(ev) = local_ev_rx.try_recv() {
         process_runner_local_event(&mut app, ev, &mut e_rx, &mut state);
     }
-    assert_eq!(app.composer.input_buffer, "active draft");
+    assert_eq!(app.composer.input_buffer, "queued msg\n\nactive draft");
     assert!(app
         .interaction
         .status_notice
         .as_deref()
-        .is_some_and(|n| n.contains("draft")));
+        .is_some_and(|n| n.contains("Combined recalled prompt")));
     assert!(state.local_to_server_queue_ids.is_empty());
 
     // 4. QueuedPromptPopFailed clears in_flight_pop_queue_ids so retry works
@@ -586,4 +586,129 @@ async fn deferred_pop_on_local_pending_in_flight_dedupe_draft_guard_and_pruning(
         &mut state,
     );
     assert!(state.local_to_server_queue_ids.is_empty());
+}
+
+fn build_queue_test_app(thread_id: &str) -> App {
+    App {
+        thread_store: ThreadStore {
+            active_thread_id: thread_id.to_string(),
+            threads: vec![ThreadItem {
+                id: thread_id.to_string(),
+                title: "Main".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+#[test]
+fn queued_prompt_popped_combines_draft_when_user_typed_during_in_flight_pop() {
+    let mut app = build_queue_test_app("t1");
+    let mut state = RunnerDispatchState::default();
+    let (_e_tx, mut e_rx) = mpsc::unbounded_channel();
+    app.composer.input_buffer = "typing while pop ran".to_string();
+
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::QueuedPromptPopped {
+            thread_id: "t1".to_string(),
+            removed: RemovedQueuedTurn {
+                queue_id: "q-1".to_string(),
+                content: "recalled queued text".to_string(),
+                attachments: Vec::new(),
+            },
+        },
+        &mut e_rx,
+        &mut state,
+    );
+
+    assert_eq!(
+        app.composer.input_buffer,
+        "recalled queued text\n\ntyping while pop ran"
+    );
+    assert!(app
+        .interaction
+        .status_notice
+        .as_deref()
+        .is_some_and(|n| n.contains("Combined recalled prompt")));
+}
+
+#[test]
+fn turn_enqueue_confirmed_not_started_resets_optimistic_streaming_when_no_active_turn() {
+    let mut app = build_queue_test_app("t1");
+    let mut state = RunnerDispatchState::default();
+    let (_e_tx, mut e_rx) = mpsc::unbounded_channel();
+    app.submit_composer_prompt("hello");
+    assert_eq!(
+        app.thread_store.thread_statuses.get("t1").map(String::as_str),
+        Some("streaming")
+    );
+
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::TurnEnqueueConfirmed {
+            thread_id: "t1".to_string(),
+            raw_prompt: "hello".to_string(),
+            attachment_count: 0,
+            result: EnqueueTurnResult {
+                queue_id: "q-paused".to_string(),
+                started: false,
+            },
+        },
+        &mut e_rx,
+        &mut state,
+    );
+
+    assert_eq!(
+        app.thread_store.thread_statuses.get("t1").map(String::as_str),
+        Some("idle")
+    );
+    assert!(!app.thread_store.thread_turn_started_ms.contains_key("t1"));
+}
+
+#[test]
+fn identical_back_to_back_enqueue_actions_claim_distinct_local_ids() {
+    let mut app = build_queue_test_app("t1");
+    app.thread_store
+        .thread_statuses
+        .insert("t1".to_string(), "streaming".to_string());
+    app.submit_composer_prompt("same prompt");
+    app.submit_composer_prompt("same prompt");
+    let queued = app
+        .thread_store
+        .thread_queued_turns
+        .get("t1")
+        .expect("queued turns");
+    assert_eq!(queued.len(), 2);
+    assert_ne!(queued[0].queue_id, queued[1].queue_id);
+
+    let mut state = RunnerDispatchState::default();
+    let items = app.thread_store.thread_queued_turns.get("t1").unwrap();
+    let first_claim = items
+        .iter()
+        .find(|item| {
+            item.queue_id.starts_with("local-pending-")
+                && !state.claimed_local_queue_ids.contains(&item.queue_id)
+                && !state.local_to_server_queue_ids.contains_key(&item.queue_id)
+                && item.content == "same prompt"
+        })
+        .unwrap()
+        .queue_id
+        .clone();
+    state.claimed_local_queue_ids.insert(first_claim.clone());
+    let second_claim = items
+        .iter()
+        .find(|item| {
+            item.queue_id.starts_with("local-pending-")
+                && !state.claimed_local_queue_ids.contains(&item.queue_id)
+                && !state.local_to_server_queue_ids.contains_key(&item.queue_id)
+                && item.content == "same prompt"
+        })
+        .unwrap()
+        .queue_id
+        .clone();
+    assert_ne!(first_claim, second_claim);
 }
