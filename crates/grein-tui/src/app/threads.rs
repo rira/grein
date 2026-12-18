@@ -694,7 +694,7 @@ impl App {
                 .thread_statuses
                 .get(thread_id)
                 .map(String::as_str),
-            Some("streaming" | "executing" | "thinking")
+            Some("streaming" | "executing" | "thinking" | "connecting" | "waiting")
         )
     }
 

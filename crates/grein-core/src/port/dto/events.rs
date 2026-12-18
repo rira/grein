@@ -47,6 +47,13 @@ pub enum EngineStreamEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         billed_tokens: Option<u64>,
     },
+    TurnCancelled {
+        thread_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop_reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        billed_tokens: Option<u64>,
+    },
     ToolInvoked {
         thread_id: String,
         tool_name: String,

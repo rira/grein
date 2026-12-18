@@ -131,6 +131,7 @@ pub(super) fn drain_pending_actions(
             continue;
         }
         if let AppAction::ResetThreadSession { ref thread_id } = action {
+            app.thread_store.cancelling_threads.remove(thread_id);
             state.agent_options_retries.remove(thread_id);
             super::local_events::clear_thread_queue_tracking(state, thread_id);
         } else if let AppAction::SwitchThreadProvider { ref thread_id, .. } = action {

@@ -433,6 +433,9 @@ pub(super) fn render_block_with_theme_tagged(
                 out,
             );
         }
+        TranscriptBlock::TurnCancelled { reason, elapsed_ms } => {
+            super::cards::render_turn_cancelled(reason.as_deref(), *elapsed_ms, width, theme, out);
+        }
         TranscriptBlock::ErrorNotice { message } => {
             let style = Style::default()
                 .fg(theme.error)
