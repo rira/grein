@@ -1,0 +1,547 @@
+// Requires Wave 1 contract merge:
+// Targets shared DTOs (`QueuedTurnSummary`, `EnqueueTurnResult`, `RemovedQueuedTurn`),
+// `EngineStreamEvent::{UserTurnStarted, TurnQueueUpdated, ThreadTranscriptUpdated}`, and
+// `TuiEnginePort::{enqueue_thread_turn, edit_queued_turn, remove_queued_turn, resume_turn_queue, steer_thread_turn}`.
+
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use grein_core::ThreadKind;
+use grein_tui::app::{App, AppAction, FocusedPane};
+use grein_tui::engine_port::{
+    EnqueueTurnResult, HydratedSession, HydratedThread, HydratedTurn, QueuedTurnSummary,
+    RemovedQueuedTurn, ThreadMeta, TuiEngineEvent, TuiEnginePort,
+};
+use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_mut};
+use ratatui::backend::TestBackend;
+use ratatui::Terminal;
+use tokio::sync::mpsc;
+
+fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+    KeyEvent::new(code, modifiers)
+}
+
+fn type_str(app: &mut App, text: &str) {
+    for ch in text.chars() {
+        app.handle_key_event(key(KeyCode::Char(ch), KeyModifiers::NONE));
+    }
+}
+
+fn render_screen(terminal: &Terminal<TestBackend>) -> String {
+    let buf = terminal.backend().buffer();
+    let mut out = String::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            out.push_str(buf[(x, y)].symbol());
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn find_row_col(screen: &str, needle: &str) -> Option<(u16, u16)> {
+    for (row_idx, line) in screen.lines().enumerate() {
+        if let Some(byte_col) = line.find(needle) {
+            let col = line[..byte_col].chars().count() as u16;
+            return Some((col, row_idx as u16));
+        }
+    }
+    None
+}
+
+fn build_agent_app() -> App {
+    let mut app = App::new();
+    apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "a1".to_string(),
+            threads: vec![HydratedThread {
+                id: "a1".to_string(),
+                title: "Agent One".to_string(),
+                custom_name: None,
+                agent_provider: Some("agy".to_string()),
+                turns: Vec::new(),
+            }],
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadMetadataUpdated {
+            meta: vec![ThreadMeta {
+                thread_id: "a1".to_string(),
+                kind: ThreadKind::Agent,
+                cwd: Some("/repos/grein".to_string()),
+                agent_provider: Some("agy".to_string()),
+                ..ThreadMeta::default()
+            }],
+        },
+    );
+    app.set_focus(FocusedPane::Composer);
+    app.pending_actions.clear();
+    app
+}
+
+fn make_queued_item(queue_id: &str, prompt: &str) -> QueuedTurnSummary {
+    QueuedTurnSummary {
+        queue_id: queue_id.to_string(),
+        prompt: prompt.to_string(),
+        attachment_count: 0,
+    }
+}
+
+#[test]
+fn queued_strip_renders_above_composer_without_interleaving_active_transcript() {
+    let mut app = build_agent_app();
+    let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
+
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadStatusChanged {
+            thread_id: "a1".to_string(),
+            status: "streaming".to_string(),
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::UserTurnStarted {
+            thread_id: "a1".to_string(),
+            turn_id: "u-1".to_string(),
+            prompt: "Active request".to_string(),
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::StreamChunk {
+            thread_id: "a1".to_string(),
+            content: "Working on active response...".to_string(),
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnQueueUpdated {
+            thread_id: "a1".to_string(),
+            items: vec![
+                make_queued_item("q-1", "Check unit tests"),
+                make_queued_item("q-2", "Update docs"),
+            ],
+            paused: false,
+        },
+    );
+
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let screen = render_screen(&terminal);
+
+    let active_row = find_row_col(&screen, "Working on active response...")
+        .expect("active transcript response must be visible")
+        .1;
+    let q1_row = find_row_col(&screen, "Check unit tests")
+        .expect("first queued item must render in Queued Strip")
+        .1;
+    let q2_row = find_row_col(&screen, "Update docs")
+        .expect("second queued item must render in Queued Strip")
+        .1;
+    let composer_row = find_row_col(&screen, "ᛇ ")
+        .expect("Composer prompt gutter must render below Queued Strip")
+        .1;
+
+    assert!(
+        active_row < q1_row && q1_row < q2_row && q2_row < composer_row,
+        "Queued Strip must render between active transcript and Composer:\n{screen}"
+    );
+    assert!(
+        !app.thread_store.active_transcript_md.contains("Check unit tests")
+            && !app.thread_store.active_transcript_md.contains("Update docs"),
+        "queued prompts must NOT interleave into active transcript markdown"
+    );
+}
+
+#[test]
+fn enter_queues_when_busy_ctrl_enter_steers_and_shift_ctrl_j_alt_insert_newlines() {
+    let mut app = build_agent_app();
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadStatusChanged {
+            thread_id: "a1".to_string(),
+            status: "streaming".to_string(),
+        },
+    );
+    app.pending_actions.clear();
+
+    // 1. Enter while busy queues without cancelling active turn.
+    type_str(&mut app, "follow up queued");
+    assert!(app.handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(app.composer_input().is_empty());
+    let actions: Vec<AppAction> = app.pending_actions.drain(..).collect();
+    assert!(
+        !actions.iter().any(|a| matches!(a, AppAction::CancelTurn { .. })),
+        "Enter while busy must queue instead of cancelling: {actions:?}"
+    );
+    assert!(
+        actions.iter().any(|a| matches!(
+            a,
+            AppAction::EnqueueTurn { thread_id, prompt, .. }
+                if thread_id == "a1" && prompt == "follow up queued"
+        )),
+        "expected EnqueueTurn action, got: {actions:?}"
+    );
+
+    // 2. Ctrl+Enter steers by cancelling current turn and dispatching immediately.
+    type_str(&mut app, "urgent steer");
+    assert!(app.handle_key_event(key(KeyCode::Enter, KeyModifiers::CONTROL)));
+    assert!(app.composer_input().is_empty());
+    let steer_actions: Vec<AppAction> = app.pending_actions.drain(..).collect();
+    assert!(
+        steer_actions.iter().any(|a| matches!(
+            a,
+            AppAction::SteerTurn { thread_id, prompt, .. }
+                if thread_id == "a1" && prompt == "urgent steer"
+        )),
+        "expected SteerTurn action on Ctrl+Enter, got: {steer_actions:?}"
+    );
+
+    // 3. Shift+Enter, Ctrl+J, Alt+Enter still insert newlines without submitting.
+    type_str(&mut app, "line1");
+    assert!(app.handle_key_event(key(KeyCode::Enter, KeyModifiers::SHIFT)));
+    type_str(&mut app, "line2");
+    assert!(app.handle_key_event(key(KeyCode::Char('j'), KeyModifiers::CONTROL)));
+    type_str(&mut app, "line3");
+    assert!(app.handle_key_event(key(KeyCode::Enter, KeyModifiers::ALT)));
+    type_str(&mut app, "line4");
+    assert_eq!(app.composer_input(), "line1\nline2\nline3\nline4");
+    assert!(app.pending_actions.is_empty());
+}
+
+#[test]
+fn up_on_empty_composer_pops_latest_and_clicking_strip_recalls_clicked_item() {
+    let mut app = build_agent_app();
+    let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
+
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadStatusChanged {
+            thread_id: "a1".to_string(),
+            status: "streaming".to_string(),
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnQueueUpdated {
+            thread_id: "a1".to_string(),
+            items: vec![
+                make_queued_item("q-1", "first queued prompt"),
+                make_queued_item("q-2", "second queued prompt"),
+            ],
+            paused: false,
+        },
+    );
+    app.pending_actions.clear();
+
+    // Pressing Up on empty Composer pops the latest queued item back for editing.
+    assert!(app.composer_input().is_empty());
+    assert!(app.handle_key_event(key(KeyCode::Up, KeyModifiers::NONE)));
+    let up_actions: Vec<AppAction> = app.pending_actions.drain(..).collect();
+    assert!(
+        up_actions.iter().any(|a| matches!(
+            a,
+            AppAction::EditQueuedTurn { thread_id, queue_id }
+                if thread_id == "a1" && queue_id.as_deref() == Some("q-2")
+        )),
+        "Up on empty composer must recall latest queued turn (q-2): {up_actions:?}"
+    );
+
+    // Render and click the first queued item in the Queued Strip.
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let screen = render_screen(&terminal);
+    let (click_col, click_row) = find_row_col(&screen, "first queued prompt")
+        .expect("first queued prompt must be rendered in Queued Strip");
+    assert!(app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: click_col,
+        row: click_row,
+        modifiers: KeyModifiers::NONE,
+    }));
+    let click_actions: Vec<AppAction> = app.pending_actions.drain(..).collect();
+    assert!(
+        click_actions.iter().any(|a| matches!(
+            a,
+            AppAction::EditQueuedTurn { thread_id, queue_id }
+                if thread_id == "a1" && queue_id.as_deref() == Some("q-1")
+        )),
+        "clicking queued item in Queued Strip must recall q-1: {click_actions:?}"
+    );
+}
+
+#[test]
+fn ctrl_c_pauses_queue_and_slash_resume_queue_or_unqueue_dispatch_commands() {
+    let mut app = build_agent_app();
+    let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
+
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadStatusChanged {
+            thread_id: "a1".to_string(),
+            status: "streaming".to_string(),
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnQueueUpdated {
+            thread_id: "a1".to_string(),
+            items: vec![make_queued_item("q-1", "waiting prompt")],
+            paused: false,
+        },
+    );
+    app.pending_actions.clear();
+
+    // Ctrl+C while busy cancels active turn (and backend pauses the queue).
+    assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    assert!(app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::CancelTurn { thread_id } if thread_id == "a1")));
+    app.pending_actions.clear();
+
+    // Reflect paused queue event and verify Queued Strip displays paused state.
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnQueueUpdated {
+            thread_id: "a1".to_string(),
+            items: vec![make_queued_item("q-1", "waiting prompt")],
+            paused: true,
+        },
+    );
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let paused_screen = render_screen(&terminal);
+    assert!(
+        paused_screen.to_ascii_lowercase().contains("paused"),
+        "Queued Strip must show paused indicator after Ctrl+C:\n{paused_screen}"
+    );
+
+    // /:resume-queue dispatches ResumeTurnQueue.
+    type_str(&mut app, "/:resume-queue");
+    assert!(app.handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(
+        app.pending_actions
+            .iter()
+            .any(|a| matches!(a, AppAction::ResumeTurnQueue { thread_id } if thread_id == "a1")),
+        "/:resume-queue must emit ResumeTurnQueue: {:?}",
+        app.pending_actions
+    );
+    app.pending_actions.clear();
+
+    // /:unqueue dispatches RemoveQueuedTurn.
+    type_str(&mut app, "/:unqueue");
+    assert!(app.handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(
+        app.pending_actions
+            .iter()
+            .any(|a| matches!(a, AppAction::RemoveQueuedTurn { thread_id, .. } if thread_id == "a1")),
+        "/:unqueue must emit RemoveQueuedTurn: {:?}",
+        app.pending_actions
+    );
+}
+
+#[test]
+fn active_user_turn_pickup_indicator_and_transcript_sync_update_app_view() {
+    let mut app = build_agent_app();
+    let mut terminal = Terminal::new(TestBackend::new(110, 28)).unwrap();
+
+    // Remote UserTurnStarted shows prompt immediately with Active pickup indicator.
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::UserTurnStarted {
+            thread_id: "a1".to_string(),
+            turn_id: "u-remote".to_string(),
+            prompt: "Prompt from another window".to_string(),
+        },
+    );
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let active_screen = render_screen(&terminal);
+    assert!(active_screen.contains("Prompt from another window"));
+    assert!(
+        active_screen.contains("Active"),
+        "expected Active pickup indicator on started turn:\n{active_screen}"
+    );
+
+    // TurnCompleted transitions pickup indicator from Active to Completed.
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::StreamChunk {
+            thread_id: "a1".to_string(),
+            content: "Assistant reply".to_string(),
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnCompleted {
+            thread_id: "a1".to_string(),
+            billed_tokens: None,
+        },
+    );
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let done_screen = render_screen(&terminal);
+    assert!(
+        done_screen.contains("Completed"),
+        "expected Completed pickup indicator after TurnCompleted:\n{done_screen}"
+    );
+
+    // ThreadTranscriptUpdated (/:resume broadcast) replaces thread transcript cleanly.
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadTranscriptUpdated {
+            thread_id: "a1".to_string(),
+            turns: vec![
+                HydratedTurn {
+                    id: "r-1".to_string(),
+                    role: "user".to_string(),
+                    content: "Resumed question".to_string(),
+                },
+                HydratedTurn {
+                    id: "r-2".to_string(),
+                    role: "assistant".to_string(),
+                    content: "Resumed answer".to_string(),
+                },
+            ],
+        },
+    );
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let resumed_screen = render_screen(&terminal);
+    assert!(resumed_screen.contains("Resumed question"));
+    assert!(resumed_screen.contains("Resumed answer"));
+}
+
+#[tokio::test]
+async fn runner_dispatches_tui_engine_port_queue_methods() {
+    #[derive(Default)]
+    struct RecordingQueueEngine {
+        calls: Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl TuiEnginePort for RecordingQueueEngine {
+        async fn hydrate_session(&self) -> io::Result<HydratedSession> {
+            Ok(HydratedSession {
+                active_thread_id: "a1".to_string(),
+                threads: vec![HydratedThread {
+                    id: "a1".to_string(),
+                    title: "Agent One".to_string(),
+                    ..HydratedThread::default()
+                }],
+            })
+        }
+        async fn thread_metadata(&self) -> Result<Vec<ThreadMeta>, String> {
+            Ok(vec![ThreadMeta {
+                thread_id: "a1".to_string(),
+                kind: ThreadKind::Agent,
+                ..ThreadMeta::default()
+            }])
+        }
+        async fn send_turn(&self, _thread_id: &str, _prompt: &str) -> io::Result<()> {
+            Ok(())
+        }
+        async fn fork_thread(&self, _thread_id: &str, _anchor_id: &str) -> io::Result<String> {
+            Ok("f1".to_string())
+        }
+        async fn merge_thread(&self, _source_id: &str, _target_id: &str) -> io::Result<()> {
+            Ok(())
+        }
+        async fn resolve_permission(&self, _request_id: &str, _approved: bool) -> io::Result<()> {
+            Ok(())
+        }
+        async fn subscribe_events(&self) -> io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            Ok(rx)
+        }
+        async fn enqueue_thread_turn(
+            &self,
+            thread_id: &str,
+            prompt: &str,
+            _attachments: &[grein_core::ImageAttachment],
+        ) -> io::Result<EnqueueTurnResult> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("enqueue:{thread_id}:{prompt}"));
+            Ok(EnqueueTurnResult {
+                queued: true,
+                queue_id: Some("q-1".to_string()),
+                position: Some(1),
+            })
+        }
+        async fn edit_queued_turn(
+            &self,
+            thread_id: &str,
+            queue_id: Option<&str>,
+        ) -> io::Result<Option<RemovedQueuedTurn>> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("edit:{thread_id}:{}", queue_id.unwrap_or("latest")));
+            Ok(Some(RemovedQueuedTurn {
+                queue_id: queue_id.unwrap_or("q-1").to_string(),
+                prompt: "edited prompt".to_string(),
+            }))
+        }
+        async fn remove_queued_turn(
+            &self,
+            thread_id: &str,
+            queue_id: Option<&str>,
+        ) -> io::Result<Option<RemovedQueuedTurn>> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("remove:{thread_id}:{}", queue_id.unwrap_or("all")));
+            Ok(None)
+        }
+        async fn resume_turn_queue(&self, thread_id: &str) -> io::Result<()> {
+            self.calls.lock().unwrap().push(format!("resume:{thread_id}"));
+            Ok(())
+        }
+        async fn steer_thread_turn(
+            &self,
+            thread_id: &str,
+            prompt: &str,
+            _attachments: &[grein_core::ImageAttachment],
+        ) -> io::Result<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("steer:{thread_id}:{prompt}"));
+            Ok(())
+        }
+    }
+
+    let engine = Arc::new(RecordingQueueEngine::default());
+    let port: Arc<dyn TuiEnginePort> = engine.clone();
+    let enq = port
+        .enqueue_thread_turn("a1", "queued item", &[])
+        .await
+        .expect("enqueue");
+    assert!(enq.queued);
+    let edited = port
+        .edit_queued_turn("a1", Some("q-1"))
+        .await
+        .expect("edit");
+    assert_eq!(edited.unwrap().prompt, "edited prompt");
+    let _ = port.remove_queued_turn("a1", None).await.expect("remove");
+    port.resume_turn_queue("a1").await.expect("resume");
+    port.steer_thread_turn("a1", "steer now", &[])
+        .await
+        .expect("steer");
+
+    let recorded = engine.calls.lock().unwrap().clone();
+    assert_eq!(
+        recorded,
+        vec![
+            "enqueue:a1:queued item",
+            "edit:a1:q-1",
+            "remove:a1:all",
+            "resume:a1",
+            "steer:a1:steer now",
+        ]
+    );
+    let _ = Event::Resize(100, 30);
+}
