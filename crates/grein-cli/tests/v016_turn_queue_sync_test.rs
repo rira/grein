@@ -17,8 +17,8 @@ use grein_acp::{
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
-    AcpBackendConfig, EngineClient, EngineDependencies, InProcessEngine, RegisteredAgentProvider,
-    ThreadUseCasePort, UnixSocketEngineClient,
+    AcpBackendConfig, AgentTurnPort, EngineClient, EngineDependencies, InProcessEngine,
+    RegisteredAgentProvider, ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::port::dto::{
@@ -27,10 +27,8 @@ use grein_core::port::dto::{
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_tui::app::App;
 use grein_tui::engine_port::{TuiEngineEvent, TuiEnginePort};
-use grein_tui::render::render_app_mut;
 use grein_tui::runner::{apply_engine_event, apply_hydrated_session};
-use ratatui::backend::TestBackend;
-use ratatui::Terminal;
+use grein_tui::transcript::{TranscriptBlock, UserTurnStatus};
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::timeout;
@@ -193,7 +191,7 @@ impl AgentDriver for ControlledAcpDriver {
             (hold, guard.turn_started_notify.clone())
         };
         if let Some(notify) = started_notify {
-            notify.notify_waiters();
+            notify.notify_one();
         }
         self.emit(
             session_id,
@@ -257,7 +255,7 @@ async fn spawn_daemon_with_controlled_driver(
     temp_dir: &Path,
 ) -> (
     PathBuf,
-    Arc<ControlledDriverState>,
+    Arc<Mutex<ControlledDriverState>>,
     Arc<InProcessEngine>,
     tokio::task::JoinHandle<()>,
 ) {
@@ -286,7 +284,11 @@ async fn spawn_daemon_with_controlled_driver(
     deps.providers = vec![provider];
     let engine = Arc::new(InProcessEngine::with_dependencies(deps).expect("engine"));
     engine.set_state_dir(temp_dir.to_path_buf());
-    let _main = engine.ensure_main_thread().await.expect("ensure main");
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    engine
+        .switch_thread_provider(&main.thread_id, "alpha")
+        .await
+        .expect("select alpha provider");
 
     let daemon_task = tokio::spawn({
         let sock = sock_path.clone();
@@ -319,18 +321,23 @@ async fn connect_tui_port(sock_path: &Path) -> EngineClientPort<EngineClient> {
     port
 }
 
-fn render_app_screen(app: &mut App, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| render_app_mut(f, app)).unwrap();
-    let buf = terminal.backend().buffer();
-    let mut out = String::new();
-    for y in 0..buf.area.height {
-        for x in 0..buf.area.width {
-            out.push_str(buf[(x, y)].symbol());
-        }
-        out.push('\n');
-    }
-    out
+fn active_user_turn_statuses(app: &App, thread_id: &str) -> Vec<(String, UserTurnStatus)> {
+    app.thread_store
+        .thread_blocks
+        .get(thread_id)
+        .map(|blocks| {
+            blocks
+                .blocks
+                .iter()
+                .filter_map(|b| match b {
+                    TranscriptBlock::UserTurn {
+                        content, status, ..
+                    } => Some((content.clone(), *status)),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[tokio::test]
@@ -360,7 +367,7 @@ async fn multi_instance_live_prompt_sync_and_active_pickup_indicator() {
         .enqueue_thread_turn(&main.thread_id, "HOLD prompt from window A", &[])
         .await
         .expect("enqueue idle turn");
-    assert!(!res.queued, "idle turn must dispatch immediately, got: {res:?}");
+    assert!(res.started, "idle turn must dispatch immediately, got: {res:?}");
 
     timeout(Duration::from_secs(2), started.notified())
         .await
@@ -370,11 +377,11 @@ async fn multi_instance_live_prompt_sync_and_active_pickup_indicator() {
     let mut saw_b_started = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while tokio::time::Instant::now() < deadline && !(saw_a_started && saw_b_started) {
-        if let Ok(Some(ev)) = timeout(Duration::from_millis(50), rx_a.recv()).await {
-            if let TuiEngineEvent::UserTurnStarted { ref thread_id, .. } = ev {
-                if thread_id == &main.thread_id {
-                    saw_a_started = true;
-                }
+        if let Ok(Some(TuiEngineEvent::UserTurnStarted { ref thread_id, .. })) =
+            timeout(Duration::from_millis(50), rx_a.recv()).await
+        {
+            if thread_id == &main.thread_id {
+                saw_a_started = true;
             }
         }
         if let Ok(Some(ev)) = timeout(Duration::from_millis(50), rx_b.recv()).await {
@@ -389,14 +396,12 @@ async fn multi_instance_live_prompt_sync_and_active_pickup_indicator() {
     assert!(saw_a_started, "window A must receive UserTurnStarted");
     assert!(saw_b_started, "window B must receive live UserTurnStarted broadcast");
 
-    let active_screen = render_app_screen(&mut app_b, 110, 26);
+    let statuses_active = active_user_turn_statuses(&app_b, &main.thread_id);
     assert!(
-        active_screen.contains("HOLD prompt from window A"),
-        "window B must render window A's prompt immediately:\n{active_screen}"
-    );
-    assert!(
-        active_screen.contains("Active"),
-        "active user turn must show Active pickup indicator:\n{active_screen}"
+        statuses_active
+            .iter()
+            .any(|(c, st)| c == "HOLD prompt from window A" && *st == UserTurnStatus::Active),
+        "window B must render window A's prompt with Active status: {statuses_active:?}"
     );
 
     hold.notify_waiters();
@@ -413,10 +418,12 @@ async fn multi_instance_live_prompt_sync_and_active_pickup_indicator() {
     }
     assert!(saw_b_completed, "window B must receive TurnCompleted");
 
-    let completed_screen = render_app_screen(&mut app_b, 110, 26);
+    let statuses_done = active_user_turn_statuses(&app_b, &main.thread_id);
     assert!(
-        completed_screen.contains("Completed"),
-        "finished user turn must transition pickup indicator to Completed:\n{completed_screen}"
+        statuses_done
+            .iter()
+            .any(|(c, st)| c == "HOLD prompt from window A" && *st == UserTurnStatus::Completed),
+        "finished user turn must transition pickup indicator to Completed: {statuses_done:?}"
     );
 
     daemon_task.abort();
@@ -445,7 +452,7 @@ async fn busy_enqueue_drains_sequentially_without_interleaving_and_broadcasts_qu
         .enqueue_thread_turn(&main.thread_id, "HOLD first active", &[])
         .await
         .expect("start active");
-    assert!(!first_res.queued);
+    assert!(first_res.started);
     timeout(Duration::from_secs(2), started.notified())
         .await
         .expect("active started");
@@ -458,27 +465,25 @@ async fn busy_enqueue_drains_sequentially_without_interleaving_and_broadcasts_qu
         .enqueue_thread_turn(&main.thread_id, "queued-beta", &[])
         .await
         .expect("enqueue beta");
-    assert!(q1.queued);
-    assert!(q2.queued);
+    assert!(!q1.started);
+    assert!(!q2.started);
 
     // Verify client_b observes TurnQueueUpdated with both items before active turn finishes.
     let mut saw_two_queued = false;
     let deadline_q = tokio::time::Instant::now() + Duration::from_secs(2);
     while tokio::time::Instant::now() < deadline_q {
-        if let Ok(Some(ev)) = timeout(Duration::from_millis(80), rx_b.recv()).await {
-            if let EngineStreamEvent::TurnQueueUpdated {
-                ref thread_id,
-                ref items,
-                paused,
-                ..
-            } = ev
-            {
-                if thread_id == &main.thread_id && items.len() == 2 && !paused {
-                    let prompts: Vec<&str> = items.iter().map(|i: &QueuedTurnSummary| i.prompt.as_str()).collect();
-                    assert_eq!(prompts, vec!["queued-alpha", "queued-beta"]);
-                    saw_two_queued = true;
-                    break;
-                }
+        if let Ok(Some(EngineStreamEvent::TurnQueueUpdated {
+            ref thread_id,
+            ref queued,
+            paused,
+            ..
+        })) = timeout(Duration::from_millis(80), rx_b.recv()).await
+        {
+            if thread_id == &main.thread_id && queued.len() == 2 && !paused {
+                let prompts: Vec<&str> = queued.iter().map(|i: &QueuedTurnSummary| i.content.as_str()).collect();
+                assert_eq!(prompts, vec!["queued-alpha", "queued-beta"]);
+                saw_two_queued = true;
+                break;
             }
         }
     }
@@ -581,20 +586,21 @@ async fn steer_edit_remove_pause_and_resume_queue_lifecycle() {
         .await
         .expect("q2");
 
-    let popped: Option<RemovedQueuedTurn> = client
-        .edit_queued_turn(&main.thread_id, q2.queue_id.as_deref())
+    client
+        .edit_queued_turn(&main.thread_id, &q2.queue_id, "queued-two-edited")
         .await
         .expect("edit latest");
-    assert_eq!(
-        popped.as_ref().map(|r| r.prompt.as_str()),
-        Some("queued-two")
-    );
+    let popped: RemovedQueuedTurn = client
+        .remove_queued_turn(&main.thread_id, &q2.queue_id)
+        .await
+        .expect("remove edited q2");
+    assert_eq!(popped.content, "queued-two-edited");
 
     let removed = client
-        .remove_queued_turn(&main.thread_id, q1.queue_id.as_deref())
+        .remove_queued_turn(&main.thread_id, &q1.queue_id)
         .await
         .expect("remove q1");
-    assert!(removed.is_some());
+    assert_eq!(removed.content, "queued-one");
 
     // Re-queue one turn, then cancel active turn (Ctrl+C semantics -> pauses queue!).
     let _q3 = client
@@ -610,18 +616,16 @@ async fn steer_edit_remove_pause_and_resume_queue_lifecycle() {
     let mut saw_paused = false;
     let deadline_pause = tokio::time::Instant::now() + Duration::from_secs(2);
     while tokio::time::Instant::now() < deadline_pause {
-        if let Ok(Some(ev)) = timeout(Duration::from_millis(80), rx.recv()).await {
-            if let EngineStreamEvent::TurnQueueUpdated {
-                ref thread_id,
-                ref items,
-                paused,
-                ..
-            } = ev
-            {
-                if thread_id == &main.thread_id && paused && items.len() == 1 {
-                    saw_paused = true;
-                    break;
-                }
+        if let Ok(Some(EngineStreamEvent::TurnQueueUpdated {
+            ref thread_id,
+            ref queued,
+            paused,
+            ..
+        })) = timeout(Duration::from_millis(80), rx.recv()).await
+        {
+            if thread_id == &main.thread_id && paused && queued.len() == 1 {
+                saw_paused = true;
+                break;
             }
         }
     }
@@ -679,11 +683,13 @@ async fn steer_edit_remove_pause_and_resume_queue_lifecycle() {
 
     let deadline_steer = tokio::time::Instant::now() + Duration::from_secs(2);
     while tokio::time::Instant::now() < deadline_steer {
-        let guard = state.lock().unwrap();
-        if guard.prompts.iter().any(|(_, p)| p == "urgent-steer-now") {
+        let ready = {
+            let guard = state.lock().unwrap();
+            guard.prompts.iter().any(|(_, p)| p == "urgent-steer-now")
+        };
+        if ready {
             break;
         }
-        drop(guard);
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
@@ -727,19 +733,17 @@ async fn resume_agent_session_broadcasts_thread_transcript_updated_to_peers() {
     let mut saw_transcript_broadcast = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while tokio::time::Instant::now() < deadline {
-        if let Ok(Some(ev)) = timeout(Duration::from_millis(80), rx_b.recv()).await {
-            if let EngineStreamEvent::ThreadTranscriptUpdated {
-                ref thread_id,
-                ref turns,
-                ..
-            } = ev
-            {
-                if thread_id == &resumed.id && turns.len() >= 2 {
-                    assert!(turns.iter().any(|t| t.content.contains("resumed user prompt")));
-                    assert!(turns.iter().any(|t| t.content.contains("resumed assistant reply")));
-                    saw_transcript_broadcast = true;
-                    break;
-                }
+        if let Ok(Some(EngineStreamEvent::ThreadTranscriptUpdated {
+            ref thread_id,
+            ref turns,
+            ..
+        })) = timeout(Duration::from_millis(80), rx_b.recv()).await
+        {
+            if thread_id == &resumed.id && turns.len() >= 2 {
+                assert!(turns.iter().any(|t| t.content.contains("resumed user prompt")));
+                assert!(turns.iter().any(|t| t.content.contains("resumed assistant reply")));
+                saw_transcript_broadcast = true;
+                break;
             }
         }
     }
@@ -808,7 +812,7 @@ async fn fake_acp_server_socket_enqueue_and_steer_smoke() {
         .enqueue_thread_turn(&main.thread_id, "ECHO_LAST_PROMPT queued-after-slow", &[])
         .await
         .expect("enqueue while busy");
-    assert!(q_res.queued);
+    assert!(!q_res.started);
 
     client
         .steer_thread_turn(&main.thread_id, "ECHO_LAST_PROMPT steered-now", &[])

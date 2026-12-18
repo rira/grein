@@ -64,6 +64,7 @@ fn build_agent_app() -> App {
                 custom_name: None,
                 agent_provider: Some("agy".to_string()),
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         },
     );
@@ -84,11 +85,12 @@ fn build_agent_app() -> App {
     app
 }
 
-fn make_queued_item(queue_id: &str, prompt: &str) -> QueuedTurnSummary {
+fn make_queued_item(queue_id: &str, content: &str) -> QueuedTurnSummary {
     QueuedTurnSummary {
         queue_id: queue_id.to_string(),
-        prompt: prompt.to_string(),
+        content: content.to_string(),
         attachment_count: 0,
+        created_at_ms: 0,
     }
 }
 
@@ -108,8 +110,10 @@ fn queued_strip_renders_above_composer_without_interleaving_active_transcript() 
         &mut app,
         TuiEngineEvent::UserTurnStarted {
             thread_id: "a1".to_string(),
-            turn_id: "u-1".to_string(),
-            prompt: "Active request".to_string(),
+            queue_id: None,
+            user_node_id: "u-1".to_string(),
+            content: "Active request".to_string(),
+            attachment_count: 0,
         },
     );
     apply_engine_event(
@@ -123,7 +127,7 @@ fn queued_strip_renders_above_composer_without_interleaving_active_transcript() 
         &mut app,
         TuiEngineEvent::TurnQueueUpdated {
             thread_id: "a1".to_string(),
-            items: vec![
+            queued: vec![
                 make_queued_item("q-1", "Check unit tests"),
                 make_queued_item("q-2", "Update docs"),
             ],
@@ -143,7 +147,7 @@ fn queued_strip_renders_above_composer_without_interleaving_active_transcript() 
     let q2_row = find_row_col(&screen, "Update docs")
         .expect("second queued item must render in Queued Strip")
         .1;
-    let composer_row = find_row_col(&screen, "ᛇ ")
+    let composer_row = find_row_col(&screen, "│ᛇ ")
         .expect("Composer prompt gutter must render below Queued Strip")
         .1;
 
@@ -182,10 +186,10 @@ fn enter_queues_when_busy_ctrl_enter_steers_and_shift_ctrl_j_alt_insert_newlines
     assert!(
         actions.iter().any(|a| matches!(
             a,
-            AppAction::EnqueueTurn { thread_id, prompt, .. }
+            AppAction::EnqueuePrompt { thread_id, prompt, .. }
                 if thread_id == "a1" && prompt == "follow up queued"
         )),
-        "expected EnqueueTurn action, got: {actions:?}"
+        "expected EnqueuePrompt action, got: {actions:?}"
     );
 
     // 2. Ctrl+Enter steers by cancelling current turn and dispatching immediately.
@@ -196,10 +200,10 @@ fn enter_queues_when_busy_ctrl_enter_steers_and_shift_ctrl_j_alt_insert_newlines
     assert!(
         steer_actions.iter().any(|a| matches!(
             a,
-            AppAction::SteerTurn { thread_id, prompt, .. }
+            AppAction::SteerPrompt { thread_id, prompt, .. }
                 if thread_id == "a1" && prompt == "urgent steer"
         )),
-        "expected SteerTurn action on Ctrl+Enter, got: {steer_actions:?}"
+        "expected SteerPrompt action on Ctrl+Enter, got: {steer_actions:?}"
     );
 
     // 3. Shift+Enter, Ctrl+J, Alt+Enter still insert newlines without submitting.
@@ -230,7 +234,7 @@ fn up_on_empty_composer_pops_latest_and_clicking_strip_recalls_clicked_item() {
         &mut app,
         TuiEngineEvent::TurnQueueUpdated {
             thread_id: "a1".to_string(),
-            items: vec![
+            queued: vec![
                 make_queued_item("q-1", "first queued prompt"),
                 make_queued_item("q-2", "second queued prompt"),
             ],
@@ -246,13 +250,25 @@ fn up_on_empty_composer_pops_latest_and_clicking_strip_recalls_clicked_item() {
     assert!(
         up_actions.iter().any(|a| matches!(
             a,
-            AppAction::EditQueuedTurn { thread_id, queue_id }
-                if thread_id == "a1" && queue_id.as_deref() == Some("q-2")
+            AppAction::PopQueuedPrompt { thread_id, queue_id }
+                if thread_id == "a1" && queue_id == "q-2"
         )),
         "Up on empty composer must recall latest queued turn (q-2): {up_actions:?}"
     );
 
-    // Render and click the first queued item in the Queued Strip.
+    // Restore both queued items, render, and click the first queued item in the Queued Strip.
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnQueueUpdated {
+            thread_id: "a1".to_string(),
+            queued: vec![
+                make_queued_item("q-1", "first queued prompt"),
+                make_queued_item("q-2", "second queued prompt"),
+            ],
+            paused: false,
+        },
+    );
+    app.pending_actions.clear();
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let screen = render_screen(&terminal);
     let (click_col, click_row) = find_row_col(&screen, "first queued prompt")
@@ -267,8 +283,8 @@ fn up_on_empty_composer_pops_latest_and_clicking_strip_recalls_clicked_item() {
     assert!(
         click_actions.iter().any(|a| matches!(
             a,
-            AppAction::EditQueuedTurn { thread_id, queue_id }
-                if thread_id == "a1" && queue_id.as_deref() == Some("q-1")
+            AppAction::PopQueuedPrompt { thread_id, queue_id }
+                if thread_id == "a1" && queue_id == "q-1"
         )),
         "clicking queued item in Queued Strip must recall q-1: {click_actions:?}"
     );
@@ -290,13 +306,13 @@ fn ctrl_c_pauses_queue_and_slash_resume_queue_or_unqueue_dispatch_commands() {
         &mut app,
         TuiEngineEvent::TurnQueueUpdated {
             thread_id: "a1".to_string(),
-            items: vec![make_queued_item("q-1", "waiting prompt")],
+            queued: vec![make_queued_item("q-1", "waiting prompt")],
             paused: false,
         },
     );
     app.pending_actions.clear();
 
-    // Ctrl+C while busy cancels active turn (and backend pauses the queue).
+    // Ctrl+C while busy cancels active turn (and pauses queue).
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     assert!(app
         .pending_actions
@@ -309,7 +325,7 @@ fn ctrl_c_pauses_queue_and_slash_resume_queue_or_unqueue_dispatch_commands() {
         &mut app,
         TuiEngineEvent::TurnQueueUpdated {
             thread_id: "a1".to_string(),
-            items: vec![make_queued_item("q-1", "waiting prompt")],
+            queued: vec![make_queued_item("q-1", "waiting prompt")],
             paused: true,
         },
     );
@@ -332,14 +348,14 @@ fn ctrl_c_pauses_queue_and_slash_resume_queue_or_unqueue_dispatch_commands() {
     );
     app.pending_actions.clear();
 
-    // /:unqueue dispatches RemoveQueuedTurn.
+    // /:unqueue dispatches PopQueuedPrompt.
     type_str(&mut app, "/:unqueue");
     assert!(app.handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE)));
     assert!(
         app.pending_actions
             .iter()
-            .any(|a| matches!(a, AppAction::RemoveQueuedTurn { thread_id, .. } if thread_id == "a1")),
-        "/:unqueue must emit RemoveQueuedTurn: {:?}",
+            .any(|a| matches!(a, AppAction::PopQueuedPrompt { thread_id, queue_id } if thread_id == "a1" && queue_id == "q-1")),
+        "/:unqueue must emit PopQueuedPrompt: {:?}",
         app.pending_actions
     );
 }
@@ -349,24 +365,26 @@ fn active_user_turn_pickup_indicator_and_transcript_sync_update_app_view() {
     let mut app = build_agent_app();
     let mut terminal = Terminal::new(TestBackend::new(110, 28)).unwrap();
 
-    // Remote UserTurnStarted shows prompt immediately with Active pickup indicator.
+    // Remote UserTurnStarted shows prompt immediately with active working indicator.
     apply_engine_event(
         &mut app,
         TuiEngineEvent::UserTurnStarted {
             thread_id: "a1".to_string(),
-            turn_id: "u-remote".to_string(),
-            prompt: "Prompt from another window".to_string(),
+            queue_id: None,
+            user_node_id: "u-remote".to_string(),
+            content: "Prompt from another window".to_string(),
+            attachment_count: 0,
         },
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let active_screen = render_screen(&terminal);
     assert!(active_screen.contains("Prompt from another window"));
     assert!(
-        active_screen.contains("Active"),
-        "expected Active pickup indicator on started turn:\n{active_screen}"
+        active_screen.contains("working"),
+        "expected active working pickup indicator on started turn:\n{active_screen}"
     );
 
-    // TurnCompleted transitions pickup indicator from Active to Completed.
+    // TurnCompleted clears active working indicator.
     apply_engine_event(
         &mut app,
         TuiEngineEvent::StreamChunk {
@@ -384,8 +402,8 @@ fn active_user_turn_pickup_indicator_and_transcript_sync_update_app_view() {
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let done_screen = render_screen(&terminal);
     assert!(
-        done_screen.contains("Completed"),
-        "expected Completed pickup indicator after TurnCompleted:\n{done_screen}"
+        !done_screen.contains("● working"),
+        "active working indicator must clear after TurnCompleted:\n{done_screen}"
     );
 
     // ThreadTranscriptUpdated (/:resume broadcast) replaces thread transcript cleanly.
@@ -466,35 +484,36 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
                 .unwrap()
                 .push(format!("enqueue:{thread_id}:{prompt}"));
             Ok(EnqueueTurnResult {
-                queued: true,
-                queue_id: Some("q-1".to_string()),
-                position: Some(1),
+                started: false,
+                queue_id: "q-1".to_string(),
             })
         }
         async fn edit_queued_turn(
             &self,
             thread_id: &str,
-            queue_id: Option<&str>,
-        ) -> io::Result<Option<RemovedQueuedTurn>> {
+            queue_id: &str,
+            prompt: &str,
+        ) -> io::Result<()> {
             self.calls
                 .lock()
                 .unwrap()
-                .push(format!("edit:{thread_id}:{}", queue_id.unwrap_or("latest")));
-            Ok(Some(RemovedQueuedTurn {
-                queue_id: queue_id.unwrap_or("q-1").to_string(),
-                prompt: "edited prompt".to_string(),
-            }))
+                .push(format!("edit:{thread_id}:{queue_id}:{prompt}"));
+            Ok(())
         }
         async fn remove_queued_turn(
             &self,
             thread_id: &str,
-            queue_id: Option<&str>,
-        ) -> io::Result<Option<RemovedQueuedTurn>> {
+            queue_id: &str,
+        ) -> io::Result<RemovedQueuedTurn> {
             self.calls
                 .lock()
                 .unwrap()
-                .push(format!("remove:{thread_id}:{}", queue_id.unwrap_or("all")));
-            Ok(None)
+                .push(format!("remove:{thread_id}:{queue_id}"));
+            Ok(RemovedQueuedTurn {
+                queue_id: queue_id.to_string(),
+                content: "edited prompt".to_string(),
+                attachments: Vec::new(),
+            })
         }
         async fn resume_turn_queue(&self, thread_id: &str) -> io::Result<()> {
             self.calls.lock().unwrap().push(format!("resume:{thread_id}"));
@@ -505,12 +524,15 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
             thread_id: &str,
             prompt: &str,
             _attachments: &[grein_core::ImageAttachment],
-        ) -> io::Result<()> {
+        ) -> io::Result<EnqueueTurnResult> {
             self.calls
                 .lock()
                 .unwrap()
                 .push(format!("steer:{thread_id}:{prompt}"));
-            Ok(())
+            Ok(EnqueueTurnResult {
+                started: true,
+                queue_id: "q-steer".to_string(),
+            })
         }
     }
 
@@ -520,25 +542,26 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
         .enqueue_thread_turn("a1", "queued item", &[])
         .await
         .expect("enqueue");
-    assert!(enq.queued);
-    let edited = port
-        .edit_queued_turn("a1", Some("q-1"))
+    assert!(!enq.started);
+    port.edit_queued_turn("a1", "q-1", "edited prompt")
         .await
         .expect("edit");
-    assert_eq!(edited.unwrap().prompt, "edited prompt");
-    let _ = port.remove_queued_turn("a1", None).await.expect("remove");
+    let removed = port.remove_queued_turn("a1", "q-1").await.expect("remove");
+    assert_eq!(removed.content, "edited prompt");
     port.resume_turn_queue("a1").await.expect("resume");
-    port.steer_thread_turn("a1", "steer now", &[])
+    let steered = port
+        .steer_thread_turn("a1", "steer now", &[])
         .await
         .expect("steer");
+    assert!(steered.started);
 
     let recorded = engine.calls.lock().unwrap().clone();
     assert_eq!(
         recorded,
         vec![
             "enqueue:a1:queued item",
-            "edit:a1:q-1",
-            "remove:a1:all",
+            "edit:a1:q-1:edited prompt",
+            "remove:a1:q-1",
             "resume:a1",
             "steer:a1:steer now",
         ]

@@ -245,7 +245,7 @@ async fn enqueue_while_busy_returns_promptly_edits_removes_and_drains_fifo() {
     };
     let r3 = timeout(
         Duration::from_millis(500),
-        engine.enqueue_thread_turn(&main.thread_id, "draft three", &[att.clone()]),
+        engine.enqueue_thread_turn(&main.thread_id, "draft three", std::slice::from_ref(&att)),
     )
     .await
     .expect("enqueue 3 must return promptly")

@@ -548,11 +548,10 @@ impl App {
                 }
             }
             (KeyCode::Up, false, false) if !shift => {
-                if self.move_composer_cursor_vertical(-1) {
-                    true
-                } else if self.composer.input_buffer.is_empty()
-                    && self.composer.pending_attachments.is_empty()
-                    && self.pop_latest_queued_prompt_for_active()
+                if self.move_composer_cursor_vertical(-1)
+                    || (self.composer.input_buffer.is_empty()
+                        && self.composer.pending_attachments.is_empty()
+                        && self.pop_latest_queued_prompt_for_active())
                 {
                     true
                 } else if self.recall_composer_history(true) {

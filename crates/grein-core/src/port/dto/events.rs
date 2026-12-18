@@ -100,25 +100,6 @@ pub enum EngineStreamEvent {
         thread_id: String,
         status: String,
     },
-    UserTurnStarted {
-        thread_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        queue_id: Option<String>,
-        user_node_id: String,
-        content: String,
-        #[serde(default)]
-        attachment_count: usize,
-    },
-    TurnQueueUpdated {
-        thread_id: String,
-        queued: Vec<QueuedTurnSummary>,
-        #[serde(default)]
-        paused: bool,
-    },
-    ThreadTranscriptUpdated {
-        thread_id: String,
-        turns: Vec<HydratedTurn>,
-    },
     ThoughtChunk {
         thread_id: String,
         content: String,
