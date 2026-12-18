@@ -6,22 +6,201 @@ mod turn;
 pub use hydrate::apply_hydrated_session;
 pub(in crate::runner) use hydrate::apply_resumed_thread;
 
+use grein_core::model::AuthorRole;
+
 use crate::app::{
     find_config_option, normalize_custom_name, ActiveToolActivity,
     App, FocusedPane, SidebarView, ThreadItem,
 };
 use crate::engine_port::{ThreadMeta, TuiEngineEvent};
+use crate::transcript::UserTurnStatus;
 
 use super::transcript_sync::{
-    build_blocks_from_turns, ensure_paragraph_break, format_tool_result, now_epoch_ms,
-    parse_anchors_for_transcript, strip_trailing_shell_stub, sync_thread_blocks_md,
-    with_thread_transcript_mut, ASSISTANT_HEADER,
+    build_blocks_from_turns, ensure_paragraph_break, format_tool_result,
+    format_user_display_prompt, now_epoch_ms, parse_anchors_for_transcript, render_node,
+    strip_trailing_shell_stub, sync_thread_blocks_md, with_thread_transcript_mut, ASSISTANT_HEADER,
 };
 use super::tree_order::rebuild_tree_nodes;
+
+pub(super) fn apply_user_turn_started(
+    app: &mut App,
+    thread_id: String,
+    queue_id: Option<String>,
+    user_node_id: String,
+    content: String,
+    attachment_count: usize,
+    matched_local: bool,
+) {
+    if let Some(ref qid) = queue_id {
+        let mut remove_key = false;
+        if let Some(queued) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
+            queued.retain(|item| item.queue_id != *qid);
+            remove_key = queued.is_empty();
+        }
+        if remove_key {
+            app.thread_store.thread_queued_turns.remove(&thread_id);
+        }
+    }
+
+    let display_prompt = format_user_display_prompt(&content, attachment_count);
+    if matched_local {
+        let bound = app
+            .thread_store
+            .thread_blocks
+            .get_mut(&thread_id)
+            .is_some_and(|blocks| {
+                blocks.bind_pending_local_user_turn(&user_node_id, &content, &display_prompt)
+            });
+        if bound {
+            app.thread_store
+                .thread_statuses
+                .entry(thread_id)
+                .or_insert_with(|| "streaming".to_string());
+            return;
+        }
+    }
+
+    if app
+        .thread_store
+        .thread_blocks
+        .get(&thread_id)
+        .is_some_and(|blocks| blocks.has_user_turn_node_id(&user_node_id))
+    {
+        if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+            blocks.activate_user_turn_by_node_id(&user_node_id);
+        }
+        return;
+    }
+
+    with_thread_transcript_mut(app, &thread_id, |buf| {
+        ensure_paragraph_break(buf);
+        buf.push_str(&render_node(&AuthorRole::User, &display_prompt));
+    });
+    app.thread_store
+        .thread_blocks
+        .entry(thread_id.clone())
+        .or_default()
+        .push_user_with_status(display_prompt, Some(user_node_id), UserTurnStatus::Active);
+    sync_thread_blocks_md(app, &thread_id);
+    if app.transcript_viewport(&thread_id).auto_scroll() {
+        app.transcript_viewport_mut(&thread_id).scroll_to_bottom();
+    }
+
+    app.thread_store.streaming_assistant_threads.remove(&thread_id);
+    app.thread_store.thread_thoughts.remove(&thread_id);
+    app.thread_store.thread_active_tool.remove(&thread_id);
+    app.thread_store.thread_active_tools.remove(&thread_id);
+    app.dopamine.turn_metrics.clear_thread(&thread_id);
+    let start_ctx = app
+        .thread_store
+        .thread_context_usage
+        .get(&thread_id)
+        .map_or(0, |u| u.used_tokens);
+    app.dopamine
+        .turn_metrics
+        .record_turn_start_ctx(&thread_id, start_ctx);
+    app.thread_store
+        .thread_turn_started_ms
+        .insert(thread_id.clone(), now_epoch_ms());
+    app.thread_store
+        .thread_statuses
+        .insert(thread_id.clone(), "streaming".to_string());
+
+    if thread_id == app.thread_store.active_thread_id {
+        app.sync_anchors();
+    } else {
+        let anchors = app
+            .thread_store
+            .thread_transcripts
+            .get(&thread_id)
+            .map(|t| parse_anchors_for_transcript(t))
+            .unwrap_or_default();
+        if let Some(thread) = app
+            .thread_store
+            .threads
+            .iter_mut()
+            .find(|t| t.id == thread_id)
+        {
+            thread.anchors = anchors;
+        }
+        rebuild_tree_nodes(app);
+    }
+}
 
 /// Folds a streamed engine event into the app state.
 pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
     match event {
+        TuiEngineEvent::UserTurnStarted {
+            thread_id,
+            queue_id,
+            user_node_id,
+            content,
+            attachment_count,
+        } => {
+            apply_user_turn_started(
+                app,
+                thread_id,
+                queue_id,
+                user_node_id,
+                content,
+                attachment_count,
+                false,
+            );
+        }
+        TuiEngineEvent::TurnQueueUpdated {
+            thread_id,
+            queued,
+            paused,
+        } => {
+            if queued.is_empty() {
+                app.thread_store.thread_queued_turns.remove(&thread_id);
+            } else {
+                app.thread_store
+                    .thread_queued_turns
+                    .insert(thread_id.clone(), queued);
+            }
+            if paused {
+                app.thread_store.thread_queue_paused.insert(thread_id);
+            } else {
+                app.thread_store.thread_queue_paused.remove(&thread_id);
+            }
+        }
+        TuiEngineEvent::ThreadTranscriptUpdated { thread_id, turns } => {
+            let active_node_id = app
+                .thread_store
+                .thread_blocks
+                .get(&thread_id)
+                .and_then(|b| b.active_user_node_id().map(str::to_string));
+            let transcript = hydrate::render_turns_md(&turns);
+            let blocks = build_blocks_from_turns(&turns, active_node_id.as_deref());
+            let anchors = parse_anchors_for_transcript(&transcript);
+            app.thread_store
+                .thread_blocks_synced_md
+                .insert(thread_id.clone(), transcript.clone());
+            app.thread_store
+                .thread_blocks
+                .insert(thread_id.clone(), blocks);
+            app.thread_store
+                .thread_transcripts
+                .insert(thread_id.clone(), transcript.clone());
+            if thread_id == app.thread_store.active_thread_id {
+                app.thread_store.active_transcript_md = transcript;
+                app.sync_anchors();
+            } else {
+                if let Some(thread) = app
+                    .thread_store
+                    .threads
+                    .iter_mut()
+                    .find(|t| t.id == thread_id)
+                {
+                    thread.anchors = anchors;
+                }
+                rebuild_tree_nodes(app);
+            }
+            if app.transcript_viewport(&thread_id).auto_scroll() {
+                app.transcript_viewport_mut(&thread_id).scroll_to_bottom();
+            }
+        }
         TuiEngineEvent::StreamChunk { thread_id, content } => {
             app.thread_store.thread_thoughts.remove(&thread_id);
             app.thread_store.thread_turn_started_ms
@@ -330,16 +509,31 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 return;
             }
             let transcript = hydrate::render_turns_md(&thread.turns);
-            let blocks = build_blocks_from_turns(&thread.turns);
+            let blocks =
+                build_blocks_from_turns(&thread.turns, thread.active_user_node_id.as_deref());
             let anchors = parse_anchors_for_transcript(&transcript);
             let new_id = thread.id.clone();
             app.thread_store.thread_blocks_synced_md
                 .insert(new_id.clone(), transcript.clone());
             app.thread_store.thread_blocks.insert(new_id.clone(), blocks);
             app.thread_store.thread_transcripts.insert(new_id.clone(), transcript);
-            app.thread_store.thread_statuses
-                .entry(new_id.clone())
-                .or_insert_with(|| "idle".to_string());
+            if !thread.queued_turns.is_empty() {
+                app.thread_store
+                    .thread_queued_turns
+                    .insert(new_id.clone(), thread.queued_turns);
+            }
+            if thread.queue_paused {
+                app.thread_store.thread_queue_paused.insert(new_id.clone());
+            }
+            if thread.active_user_node_id.is_some() {
+                app.thread_store
+                    .thread_statuses
+                    .insert(new_id.clone(), "streaming".to_string());
+            } else {
+                app.thread_store.thread_statuses
+                    .entry(new_id.clone())
+                    .or_insert_with(|| "idle".to_string());
+            }
             if thread.agent_provider.is_some() {
                 app.thread_store.thread_meta
                     .entry(new_id.clone())

@@ -488,6 +488,7 @@ fn mf6_worktree_n_on_active_group_does_not_switch_focus_to_composer_prematurely(
                 custom_name: None,
                 agent_provider: None,
                 turns: Vec::new(),
+                ..grein_tui::engine_port::HydratedThread::default()
             },
         },
     );

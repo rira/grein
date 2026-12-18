@@ -45,7 +45,8 @@ pub struct HydratedTurn {
     pub content: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A single queued prompt summary for a thread.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct QueuedTurnSummary {
     pub queue_id: String,
     pub content: String,
@@ -55,13 +56,15 @@ pub struct QueuedTurnSummary {
     pub created_at_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Result returned when enqueuing or steering a turn on a thread.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct EnqueueTurnResult {
     pub queue_id: String,
     pub started: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Payload returned when removing a queued turn for recall/editing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RemovedQueuedTurn {
     pub queue_id: String,
     pub content: String,
@@ -79,7 +82,6 @@ pub struct ThreadQueueSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_user_node_id: Option<String>,
 }
-
 /// A hydrated thread with its trunk transcript.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HydratedThread {

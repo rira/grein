@@ -149,6 +149,7 @@ fn setup_two_thread_app() -> App {
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-bg".to_string(),
@@ -156,6 +157,7 @@ fn setup_two_thread_app() -> App {
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },

@@ -374,7 +374,11 @@ impl App {
 
         let handled = match (key.code, ctrl, alt) {
             (KeyCode::Enter, _, _) => {
-                if key
+                if ctrl && !alt && !shift && self.active_thread_is_busy() {
+                    let prompt = std::mem::take(&mut self.composer.input_buffer);
+                    self.composer.cursor_position = 0;
+                    self.submit_steer_prompt(prompt);
+                } else if key
                     .modifiers
                     .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL | KeyModifiers::ALT)
                 {
@@ -439,6 +443,7 @@ impl App {
                 if self.composer.input_buffer.is_empty() && !self.composer.pending_attachments.is_empty() {
                     self.composer.pending_attachments.clear();
                     self.interaction.status_notice = Some("Cleared attachments".to_string());
+                    self.promote_eligible_deferred_permissions();
                 } else {
                     let start = line_start(&self.composer.input_buffer, pos);
                     let kill_start = if pos > start {
@@ -545,6 +550,11 @@ impl App {
             (KeyCode::Up, false, false) if !shift => {
                 if self.move_composer_cursor_vertical(-1) {
                     true
+                } else if self.composer.input_buffer.is_empty()
+                    && self.composer.pending_attachments.is_empty()
+                    && self.pop_latest_queued_prompt_for_active()
+                {
+                    true
                 } else if self.recall_composer_history(true) {
                     history_recalled = true;
                     true
@@ -597,6 +607,9 @@ impl App {
             self.sync_composer_completion();
         } else if handled && !self.composer.composer_completion_dismissed {
             self.sync_composer_completion();
+        }
+        if self.composer.input_buffer != prev_buf && self.composer.input_buffer.trim().is_empty() {
+            self.promote_eligible_deferred_permissions();
         }
         handled
     }

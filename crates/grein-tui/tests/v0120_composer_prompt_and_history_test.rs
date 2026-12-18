@@ -249,6 +249,7 @@ impl TuiEnginePort for DelayedAutocompleteEngine {
                 turns: Vec::new(),
                 custom_name: None,
                 agent_provider: None,
+                ..HydratedThread::default()
             }],
         })
     }

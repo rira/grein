@@ -96,6 +96,7 @@ fn setup_tree_app() -> App {
                     custom_name: None,
                     agent_provider: Some("alpha".to_string()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-child".to_string(),
@@ -103,6 +104,7 @@ fn setup_tree_app() -> App {
                     custom_name: None,
                     agent_provider: Some("alpha".to_string()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-grand".to_string(),
@@ -110,6 +112,7 @@ fn setup_tree_app() -> App {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -117,6 +120,7 @@ fn setup_tree_app() -> App {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -576,6 +580,7 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
                         custom_name: None,
                         agent_provider: Some("alpha".to_string()),
                         turns: Vec::new(),
+                        ..HydratedThread::default()
                     },
                     HydratedThread {
                         id: "t-child".to_string(),
@@ -583,6 +588,7 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
                         custom_name: None,
                         agent_provider: Some("alpha".to_string()),
                         turns: Vec::new(),
+                        ..HydratedThread::default()
                     },
                 ],
             })
@@ -645,6 +651,7 @@ async fn test_runner_hydrates_providers_spawns_sibling_switches_and_persists_def
                 custom_name: None,
                 agent_provider: agent_provider.map(str::to_string),
                 turns: Vec::new(),
+                ..HydratedThread::default()
             })
         }
         async fn switch_thread_provider(&self, thread_id: &str, provider: &str) -> io::Result<String> {

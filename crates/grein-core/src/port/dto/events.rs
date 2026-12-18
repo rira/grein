@@ -19,6 +19,25 @@ pub enum EngineControlEvent {
 /// Events streamed from the engine to the TUI using externally-tagged JSON wire encoding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EngineStreamEvent {
+    UserTurnStarted {
+        thread_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        queue_id: Option<String>,
+        user_node_id: String,
+        content: String,
+        #[serde(default)]
+        attachment_count: usize,
+    },
+    TurnQueueUpdated {
+        thread_id: String,
+        queued: Vec<QueuedTurnSummary>,
+        #[serde(default)]
+        paused: bool,
+    },
+    ThreadTranscriptUpdated {
+        thread_id: String,
+        turns: Vec<HydratedTurn>,
+    },
     StreamChunk {
         thread_id: String,
         content: String,

@@ -417,6 +417,45 @@ impl App {
                 self.open_deferred_permissions();
                 true
             }
+            "/resume-queue" => {
+                let target_id = if from_palette {
+                    self.selected_or_active_thread_id()
+                } else {
+                    self.thread_store.active_thread_id.clone()
+                };
+                if !self.resume_turn_queue_for(&target_id) {
+                    self.interaction.status_notice = Some("No queued turns to resume".to_string());
+                }
+                true
+            }
+            "/unqueue" => {
+                let target_id = if from_palette {
+                    self.selected_or_active_thread_id()
+                } else {
+                    self.thread_store.active_thread_id.clone()
+                };
+                let queue_id = self
+                    .thread_store
+                    .thread_queued_turns
+                    .get(&target_id)
+                    .and_then(|items| {
+                        if rest.is_empty() {
+                            items.last().map(|i| i.queue_id.clone())
+                        } else if let Ok(idx) = rest.trim().parse::<usize>() {
+                            idx.checked_sub(1)
+                                .and_then(|zero| items.get(zero))
+                                .map(|i| i.queue_id.clone())
+                        } else {
+                            None
+                        }
+                    });
+                if let Some(qid) = queue_id {
+                    let _ = self.pop_queued_prompt_by_id(&target_id, &qid);
+                } else {
+                    self.interaction.status_notice = Some("No queued turns to pop".to_string());
+                }
+                true
+            }
             "/quit" | "/q" | "/exit" => {
                 self.request_quit_with_confirm();
                 true

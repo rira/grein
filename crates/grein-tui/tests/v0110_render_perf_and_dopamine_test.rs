@@ -51,6 +51,7 @@ fn seed_agent_app(md: &str) -> App {
                 turns: Vec::new(),
                 custom_name: None,
                 agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -399,6 +400,7 @@ impl TuiEnginePort for IdleLoopTestEngine {
                 turns: Vec::new(),
                 custom_name: None,
                 agent_provider: None,
+                ..HydratedThread::default()
             }],
         })
     }

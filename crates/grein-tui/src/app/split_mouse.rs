@@ -488,6 +488,9 @@ impl App {
                         return true;
                     }
                 }
+                if self.try_handle_queued_strip_left_press(pos) {
+                    return true;
+                }
                 let Some(hit) = hits.iter().find(|h| h.outer_rect.contains(pos)).cloned() else {
                     self.clear_pane_selection();
                     return false;

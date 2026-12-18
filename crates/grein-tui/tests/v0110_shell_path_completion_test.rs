@@ -140,6 +140,7 @@ fn setup_app_with_cwd(cwd: &Path) -> App {
                 custom_name: None,
                 agent_provider: Some("agy".to_string()),
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         },
     );

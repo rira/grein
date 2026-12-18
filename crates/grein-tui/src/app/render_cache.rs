@@ -340,9 +340,15 @@ pub fn compute_transcript_cache_key_with_theme(
             let mut has_running = false;
             for block in &blocks.blocks {
                 match block {
-                    TranscriptBlock::UserTurn { content } => {
+                    TranscriptBlock::UserTurn {
+                        content,
+                        node_id,
+                        status,
+                    } => {
                         h.write_u64(0);
                         content.hash(&mut h);
+                        node_id.as_deref().hash(&mut h);
+                        (*status as u8).hash(&mut h);
                     }
                     TranscriptBlock::AssistantMarkdown { content } => {
                         h.write_u64(1);

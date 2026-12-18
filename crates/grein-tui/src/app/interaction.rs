@@ -5,7 +5,7 @@ use ratatui::text::Line;
 
 use crate::engine_port::{PtyScreenSnapshot, SubagentTranscriptSnapshot};
 use crate::markdown::LineMeta;
-use crate::render::{SettingsModalHitMap, SideQuestionModalHitMap};
+use crate::render::{QueuedStripHitMap, SettingsModalHitMap, SideQuestionModalHitMap};
 use crate::selection::{PaneRects, PaneSelection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -160,6 +160,7 @@ pub struct InteractionState {
     pub settings_color_cursor: usize,
     pub settings_modal_hit_map: Option<SettingsModalHitMap>,
     pub side_question_modal_hit_map: Option<SideQuestionModalHitMap>,
+    pub queued_strip_hit_map: Option<QueuedStripHitMap>,
     pub paste_context_generation: u64,
     pub last_observed_paste_context: Option<(String, FocusedPane, PasteModalTag)>,
     pub pending_paste_targets: VecDeque<PasteTarget>,
@@ -195,6 +196,7 @@ impl Default for InteractionState {
             settings_color_cursor: 0,
             settings_modal_hit_map: None,
             side_question_modal_hit_map: None,
+            queued_strip_hit_map: None,
             paste_context_generation: 0,
             last_observed_paste_context: None,
             pending_paste_targets: VecDeque::new(),

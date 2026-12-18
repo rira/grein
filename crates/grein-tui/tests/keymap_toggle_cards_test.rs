@@ -42,6 +42,7 @@ fn seed_app_with_collapsed_cards() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -49,6 +50,7 @@ fn seed_app_with_collapsed_cards() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },

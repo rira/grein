@@ -62,9 +62,12 @@ pub trait TuiEnginePort: Send + Sync {
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or("Branch")
                 .to_string(),
+<<<<<<< HEAD
             custom_name: None,
             agent_provider: None,
             turns: Vec::new(),
+=======
+>>>>>>> feature/w1-tui-queue
             ..HydratedThread::default()
         })
     }

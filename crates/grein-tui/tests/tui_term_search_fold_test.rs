@@ -139,6 +139,7 @@ fn test_dynamic_shell_label_from_env_and_status_bar() {
                 turns: Vec::new(),
                 custom_name: None,
                 agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -182,6 +183,7 @@ fn test_pty_scrollback_shortcuts_mouse_scroll_cwd_and_badge_rendering() {
                     }],
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -189,6 +191,7 @@ fn test_pty_scrollback_shortcuts_mouse_scroll_cwd_and_badge_rendering() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -357,6 +360,7 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
                     turns: Vec::new(),
                                   custom_name: None,
                                   agent_provider: None,
+                                  ..HydratedThread::default()
                 }],
             })
         }
@@ -458,6 +462,7 @@ async fn test_exited_pty_enter_restart_and_runner_scroll_restart_roundtrip() {
                 turns: Vec::new(),
                 custom_name: None,
                 agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );
@@ -613,6 +618,7 @@ fn test_vim_transcript_search_and_f1_g_question_help_triggers() {
                 }],
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         },
     );
@@ -817,6 +823,7 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "b1".to_string(),
@@ -824,6 +831,7 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "g1".to_string(),
@@ -831,6 +839,7 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "gg1".to_string(),
@@ -838,6 +847,7 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "b2".to_string(),
@@ -845,6 +855,7 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "r2".to_string(),
@@ -852,6 +863,7 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -1012,6 +1024,7 @@ fn test_tree_folding_space_h_l_rendering_and_auto_unfold_ancestors() {
                 turns: Vec::new(),
                         custom_name: None,
                         agent_provider: None,
+                        ..HydratedThread::default()
             },
         },
     );
@@ -1061,6 +1074,7 @@ fn test_worktree_git_status_badge_clean_dirty_and_none() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-dirty".to_string(),
@@ -1068,6 +1082,7 @@ fn test_worktree_git_status_badge_clean_dirty_and_none() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-none".to_string(),
@@ -1075,6 +1090,7 @@ fn test_worktree_git_status_badge_clean_dirty_and_none() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -1082,6 +1098,7 @@ fn test_worktree_git_status_badge_clean_dirty_and_none() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -1160,6 +1177,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-agent-2".to_string(),
@@ -1167,6 +1185,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -1174,6 +1193,7 @@ fn test_tree_a_agent_root_w_worktree_status_hint_and_help_modal() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },

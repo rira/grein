@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
@@ -20,10 +20,19 @@ pub(super) struct RunnerDispatchPorts {
 
 pub(super) const MAX_AGENT_OPTIONS_RETRIES: u8 = 3;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PendingLocalUserTurn {
+    pub(super) queue_id: Option<String>,
+    pub(super) raw_prompt: String,
+    pub(super) attachment_count: usize,
+}
+
 #[derive(Default)]
 pub(super) struct RunnerDispatchState {
     pub(super) pending_local_merges: HashMap<String, usize>,
     pub(super) fallback_applied_merges: HashMap<String, usize>,
+    pub(super) pending_local_user_turns: HashMap<String, VecDeque<PendingLocalUserTurn>>,
+    pub(super) local_to_server_queue_ids: HashMap<String, String>,
     pub(super) clipboard_tasks: Vec<tokio::task::JoinHandle<()>>,
     pub(super) native_copy_tail: Option<tokio::sync::oneshot::Receiver<()>>,
     pub(super) paste_token_seq: u64,
@@ -124,6 +133,91 @@ pub(super) fn drain_pending_actions(
             state.requested_agent_options.remove(thread_id);
             state.agent_options_retries.remove(thread_id);
         }
+        if let AppAction::SendPrompt {
+            ref thread_id,
+            ref prompt,
+        } = action
+        {
+            state
+                .pending_local_user_turns
+                .entry(thread_id.clone())
+                .or_default()
+                .push_back(PendingLocalUserTurn {
+                    queue_id: None,
+                    raw_prompt: prompt.clone(),
+                    attachment_count: 0,
+                });
+        }
+        if let AppAction::SendPromptWithAttachments {
+            ref thread_id,
+            ref prompt,
+            ref attachments,
+        } = action
+        {
+            state
+                .pending_local_user_turns
+                .entry(thread_id.clone())
+                .or_default()
+                .push_back(PendingLocalUserTurn {
+                    queue_id: None,
+                    raw_prompt: prompt.clone(),
+                    attachment_count: attachments.len(),
+                });
+        }
+        if let AppAction::EnqueuePrompt {
+            thread_id,
+            prompt,
+            attachments,
+        } = action
+        {
+            let local_id = app
+                .thread_store
+                .thread_queued_turns
+                .get(&thread_id)
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .find(|item| {
+                            item.queue_id.starts_with("local-pending-")
+                                && !state.local_to_server_queue_ids.contains_key(&item.queue_id)
+                                && item.content == prompt
+                                && item.attachment_count == attachments.len()
+                        })
+                        .or_else(|| {
+                            items.iter().find(|item| {
+                                item.queue_id.starts_with("local-pending-")
+                                    && !state.local_to_server_queue_ids.contains_key(&item.queue_id)
+                            })
+                        })
+                        .map(|item| item.queue_id.clone())
+                });
+            super::dispatch::dispatch_enqueue_prompt(
+                Arc::clone(&ports.engine),
+                thread_id,
+                prompt,
+                attachments,
+                local_id,
+                ports.local_ev_tx.clone(),
+            );
+            continue;
+        }
+        let action = match action {
+            AppAction::PopQueuedPrompt {
+                thread_id,
+                queue_id,
+            } => {
+                let resolved = state
+                    .local_to_server_queue_ids
+                    .get(&queue_id)
+                    .cloned()
+                    .unwrap_or(queue_id);
+                AppAction::PopQueuedPrompt {
+                    thread_id,
+                    queue_id: resolved,
+                }
+            }
+            other => other,
+        };
         if let AppAction::MergeBranch {
             ref source_thread_id,
             ..

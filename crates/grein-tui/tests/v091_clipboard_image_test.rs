@@ -823,6 +823,7 @@ async fn runner_executes_clipboard_copy_off_main_ui_loop_without_blocking_input(
                         content: "non-blocking-payload".to_string(),
                     }],
                     agent_provider: None,
+                    ..HydratedThread::default()
                 }],
             })
         }

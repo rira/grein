@@ -264,6 +264,8 @@ impl App {
         self.thread_store.thread_active_tools.remove(&target_id);
         self.thread_store.streaming_assistant_threads.remove(&target_id);
         self.thread_store.thread_turn_started_ms.remove(&target_id);
+        self.thread_store.thread_queued_turns.remove(&target_id);
+        self.thread_store.thread_queue_paused.remove(&target_id);
         self.clear_thread_subagents_state(&target_id);
         self.render_cache.remove_thread(&target_id);
         self.clear_unread_badge(&target_id);

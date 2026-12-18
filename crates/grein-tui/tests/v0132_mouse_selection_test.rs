@@ -562,6 +562,7 @@ async fn runner_hydrates_saved_mouse_capture_false_and_dispatches_live_toggles()
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 }],
             })
         }

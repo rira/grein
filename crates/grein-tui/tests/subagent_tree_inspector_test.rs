@@ -92,6 +92,7 @@ fn build_app_with_roots() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "c1".to_string(),
@@ -99,6 +100,7 @@ fn build_app_with_roots() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "r2".to_string(),
@@ -106,6 +108,7 @@ fn build_app_with_roots() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -166,6 +169,7 @@ impl TuiEnginePort for MockInspectorEngine {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "r2".to_string(),
@@ -173,6 +177,7 @@ impl TuiEnginePort for MockInspectorEngine {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
             ],
         })
@@ -283,6 +288,7 @@ impl TuiEnginePort for MockInspectorEngine {
             custom_name: None,
             agent_provider: Some("agy".to_string()),
             turns: Vec::new(),
+            ..HydratedThread::default()
         })
     }
 
@@ -862,6 +868,7 @@ fn three_pin_stage_mounts_subagent_inspector_and_demounts_on_pin_refocus() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "c1".to_string(),
@@ -869,6 +876,7 @@ fn three_pin_stage_mounts_subagent_inspector_and_demounts_on_pin_refocus() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "r2".to_string(),
@@ -876,6 +884,7 @@ fn three_pin_stage_mounts_subagent_inspector_and_demounts_on_pin_refocus() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "u1".to_string(),
@@ -883,6 +892,7 @@ fn three_pin_stage_mounts_subagent_inspector_and_demounts_on_pin_refocus() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
             ],
         },

@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::engine_port::{
-    AgentConfigOption, AgentSlashCommand, PlanEntry, PtyScreenSnapshot, SubagentSnapshot,
-    ThreadMeta,
+    AgentConfigOption, AgentSlashCommand, PlanEntry, PtyScreenSnapshot, QueuedTurnSummary,
+    SubagentSnapshot, ThreadMeta,
 };
 use crate::transcript::{ThreadTranscript, TranscriptViewport};
 
@@ -81,6 +81,9 @@ pub struct ThreadStore {
     pub thread_plan_collapsed: HashMap<String, bool>,
     pub thread_active_tools: HashMap<String, Vec<ActiveToolActivity>>,
     pub thread_turn_started_ms: HashMap<String, u64>,
+    pub thread_queued_turns: HashMap<String, Vec<QueuedTurnSummary>>,
+    pub thread_queue_paused: HashSet<String>,
+    pub next_local_queue_seq: u64,
     pub pty_screens: HashMap<String, PtyScreenSnapshot>,
     pub pty_exit_codes: HashMap<String, Option<i32>>,
     pub last_pty_sizes: HashMap<String, (u16, u16)>,
@@ -117,6 +120,9 @@ impl Default for ThreadStore {
             thread_plan_collapsed: HashMap::new(),
             thread_active_tools: HashMap::new(),
             thread_turn_started_ms: HashMap::new(),
+            thread_queued_turns: HashMap::new(),
+            thread_queue_paused: HashSet::new(),
+            next_local_queue_seq: 0,
             pty_screens: HashMap::new(),
             pty_exit_codes: HashMap::new(),
             last_pty_sizes: HashMap::new(),
@@ -151,6 +157,8 @@ impl ThreadStore {
         self.thread_plan_collapsed.remove(thread_id);
         self.thread_active_tools.remove(thread_id);
         self.thread_turn_started_ms.remove(thread_id);
+        self.thread_queued_turns.remove(thread_id);
+        self.thread_queue_paused.remove(thread_id);
         self.pty_screens.remove(thread_id);
         self.pty_exit_codes.remove(thread_id);
         self.last_pty_sizes.remove(thread_id);

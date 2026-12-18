@@ -1103,6 +1103,7 @@ async fn test_run_with_engine_events_and_services_injects_clipboard_port() {
                         content: "from-runner".to_string(),
                     }],
                     agent_provider: None,
+                    ..HydratedThread::default()
                 }],
             })
         }
