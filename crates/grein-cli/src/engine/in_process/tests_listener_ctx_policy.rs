@@ -591,3 +591,157 @@ async fn test_listener_prompt_completed_reemits_cached_agent_options_and_command
     h.await.unwrap();
     let _ = driver.shutdown().await;
 }
+
+#[tokio::test]
+async fn listener_drains_queued_events_before_start_solicited_and_syncs_user_leaf() {
+    use grein_core::model::{AuthorRole, ConversationNode};
+    use tokio::sync::oneshot;
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let pre_user_leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-bias".into(),
+        Arc::clone(&driver),
+        pre_user_leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    // Pause listener briefly? No, send stale events and StartSolicited in same turn before yielding!
+    let user_node = ConversationNode::new(
+        NodeId::new(),
+        Some(pre_user_leaf),
+        AuthorRole::User,
+        "fresh user".into(),
+    );
+    engine.runtime.storage.insert_node(&user_node).unwrap();
+    engine
+        .runtime
+        .storage
+        .update_thread_leaf(&tid, &user_node.id)
+        .unwrap();
+
+    // Queue stale PromptCompleted on events channel AND StartSolicited on cmd channel
+    // before listener gets polled; biased select must drain stale PromptCompleted first!
+    ev_tx
+        .send(DriverEvent::PromptCompleted {
+            session_id: "s-bias".into(),
+            stop_reason: "end_turn".into(),
+            usage: None,
+        })
+        .unwrap();
+    let (done_tx, mut done_rx) = oneshot::channel();
+    let (ack_tx, ack_rx) = oneshot::channel();
+    cmd_tx
+        .send(SessionListenerCmd::StartSolicited {
+            user_node_id: user_node.id,
+            done_tx,
+            ack_tx,
+        })
+        .unwrap();
+    ack_rx.await.unwrap();
+
+    // Stale PromptCompleted must NOT have completed done_rx!
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(
+        done_rx.try_recv().is_err(),
+        "stale PromptCompleted before StartSolicited must not complete the new solicited turn"
+    );
+
+    ev_tx
+        .send(DriverEvent::StreamChunk {
+            session_id: "s-bias".into(),
+            text: "fresh reply".into(),
+        })
+        .unwrap();
+    ev_tx
+        .send(DriverEvent::PromptCompleted {
+            session_id: "s-bias".into(),
+            stop_reason: "end_turn".into(),
+            usage: None,
+        })
+        .unwrap();
+
+    let leaf = done_rx.await.unwrap().expect("turn completes");
+    let asst = engine.runtime.storage.get_node(&leaf).unwrap().unwrap();
+    assert_eq!(asst.content, "fresh reply");
+    assert_eq!(asst.parent_id, Some(user_node.id));
+
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.unwrap();
+    let _ = driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn listener_unsolicited_after_user_node_insert_does_not_fork_onto_pre_user_leaf() {
+    use grein_core::model::{AuthorRole, ConversationNode};
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let pre_user_leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-leaf-gap".into(),
+        Arc::clone(&driver),
+        pre_user_leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    let user_node = ConversationNode::new(
+        NodeId::new(),
+        Some(pre_user_leaf),
+        AuthorRole::User,
+        "user prompt".into(),
+    );
+    engine.runtime.storage.insert_node(&user_node).unwrap();
+    engine
+        .runtime
+        .storage
+        .update_thread_leaf(&tid, &user_node.id)
+        .unwrap();
+
+    // Even before StartSolicited arrives, an unsolicited chunk finalized on EOF must chain onto user_node!
+    ev_tx
+        .send(DriverEvent::StreamChunk {
+            session_id: "s-leaf-gap".into(),
+            text: "early reply".into(),
+        })
+        .unwrap();
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.unwrap();
+
+    let thread = engine.runtime.storage.get_thread(&tid).unwrap().unwrap();
+    let asst = engine
+        .runtime
+        .storage
+        .get_node(&thread.active_leaf_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(asst.content, "early reply");
+    assert_eq!(
+        asst.parent_id,
+        Some(user_node.id),
+        "unsolicited assistant node must chain onto active user_node, not stale pre_user_leaf"
+    );
+
+    let _ = driver.shutdown().await;
+}

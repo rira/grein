@@ -7,9 +7,10 @@ use grein_acp::{AcpPermissionOption, AgentDriverFactory};
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, Thread, ThreadKind};
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentMetaEntry, AgentProviderInfo,
-    EngineControlEvent as EngineEvent, ImageAttachment, PermissionDecisionPayload,
-    PermissionDecisionScope, ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot,
-    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    EngineControlEvent as EngineEvent, EnqueueTurnResult, ImageAttachment,
+    PermissionDecisionPayload, PermissionDecisionScope, ProviderQuotaBucket, ProviderQuotaGroup,
+    ProviderQuotaSnapshot, QueuedTurnSummary, RemovedQueuedTurn, SessionSnapshot,
+    ShellCommandResult, ThreadQueueSnapshot, ThreadSummary, TranscriptEntry, TurnDispatchResult,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;

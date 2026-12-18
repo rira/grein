@@ -25,7 +25,8 @@ pub use rpc::dispatch_json_rpc;
 pub use socket_client::UnixSocketEngineClient;
 pub use types::{
     slugify_anchor, truncate_chars_with_ellipsis, AcpBackendConfig, AgentMetaEntry,
-    AgentProviderInfo, EngineError, EngineEvent, ImageAttachment, PermissionDecisionPayload,
-    ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot, RegisteredAgentProvider,
-    SessionSnapshot, ShellCommandResult, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    AgentProviderInfo, EngineError, EngineEvent, EnqueueTurnResult, ImageAttachment,
+    PermissionDecisionPayload, ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot,
+    QueuedTurnSummary, RegisteredAgentProvider, RemovedQueuedTurn, SessionSnapshot,
+    ShellCommandResult, ThreadQueueSnapshot, ThreadSummary, TranscriptEntry, TurnDispatchResult,
 };

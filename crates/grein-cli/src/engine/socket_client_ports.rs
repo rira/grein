@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot, SideQuestionContextMode,
-    SideQuestionDispatchResult, SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta,
-    WorktreeEntry,
+    EnqueueTurnResult, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
+    RemovedQueuedTurn, SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot,
+    SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeEntry,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -382,6 +382,84 @@ impl AgentTurnPort for UnixSocketEngineClient {
         )
         .await
         .map(|_| ())
+    }
+
+    async fn enqueue_thread_turn(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<EnqueueTurnResult, EngineError> {
+        self.call_dedicated_typed(
+            "session.enqueue_thread_turn",
+            json!({
+                "thread_id": thread_id,
+                "prompt": prompt,
+                "attachments": attachments,
+            }),
+        )
+        .await
+    }
+
+    async fn edit_queued_turn(
+        &self,
+        thread_id: &str,
+        queue_id: &str,
+        prompt: &str,
+    ) -> Result<(), EngineError> {
+        self.call_dedicated(
+            "session.edit_queued_turn",
+            json!({
+                "thread_id": thread_id,
+                "queue_id": queue_id,
+                "prompt": prompt,
+            }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn remove_queued_turn(
+        &self,
+        thread_id: &str,
+        queue_id: &str,
+    ) -> Result<RemovedQueuedTurn, EngineError> {
+        self.call_dedicated_typed(
+            "session.remove_queued_turn",
+            json!({
+                "thread_id": thread_id,
+                "queue_id": queue_id,
+            }),
+        )
+        .await
+    }
+
+    async fn resume_turn_queue(&self, thread_id: &str) -> Result<(), EngineError> {
+        self.call_dedicated("session.resume_turn_queue", json!({"thread_id": thread_id}))
+            .await
+            .map(|_| ())
+    }
+
+    async fn steer_thread_turn(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<EnqueueTurnResult, EngineError> {
+        self.call_dedicated_typed(
+            "session.steer_thread_turn",
+            json!({
+                "thread_id": thread_id,
+                "prompt": prompt,
+                "attachments": attachments,
+            }),
+        )
+        .await
+    }
+
+    async fn list_turn_queues(&self) -> Result<Vec<ThreadQueueSnapshot>, EngineError> {
+        self.call_dedicated_typed("session.list_turn_queues", json!({}))
+            .await
     }
 
     async fn resolve_permission(

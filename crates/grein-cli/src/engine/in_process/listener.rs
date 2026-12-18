@@ -105,9 +105,17 @@ impl ListenerContext {
 
     fn finalize_unsolicited_text(&mut self, accumulated_text: String) {
         if !accumulated_text.trim().is_empty() {
+            let parent_leaf = self
+                .runtime
+                .storage
+                .get_thread(&self.tid)
+                .ok()
+                .flatten()
+                .map(|t| t.active_leaf_id)
+                .unwrap_or(self.current_leaf_id);
             if let Ok(new_leaf) = self.runtime.persist_assistant_node(
                 self.tid,
-                self.current_leaf_id,
+                parent_leaf,
                 accumulated_text,
             ) {
                 self.current_leaf_id = new_leaf;
@@ -843,18 +851,19 @@ pub(super) fn spawn_session_listener_with_observer(
             };
 
             tokio::select! {
-                cmd_opt = cmd_rx.recv() => {
-                    let Some(cmd) = cmd_opt else {
-                        break;
-                    };
-                    ctx.handle_cmd(cmd);
-                }
+                biased;
                 ev_opt = events.recv() => {
                     let Some(ev) = ev_opt else {
                         ctx.handle_stream_closed();
                         break;
                     };
                     ctx.handle_event(ev).await;
+                }
+                cmd_opt = cmd_rx.recv() => {
+                    let Some(cmd) = cmd_opt else {
+                        break;
+                    };
+                    ctx.handle_cmd(cmd);
                 }
                 _ = sleep_fut, if quiet_deadline.is_some() => {
                     ctx.handle_quiet_timeout();

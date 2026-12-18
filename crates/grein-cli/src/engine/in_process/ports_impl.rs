@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot, ServerInfo, SideQuestionContextMode,
-    SideQuestionDispatchResult, SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta,
-    WorktreeEntry,
+    EnqueueTurnResult, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
+    RemovedQueuedTurn, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
+    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
@@ -292,6 +292,57 @@ impl AgentTurnPort for InProcessEngine {
         self.agent_turn_service
             .send_turn_with_attachments(thread_id, prompt, attachments)
             .await
+    }
+
+    async fn enqueue_thread_turn(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<EnqueueTurnResult, EngineError> {
+        self.agent_turn_service
+            .enqueue_thread_turn(thread_id, prompt, attachments)
+            .await
+    }
+
+    async fn edit_queued_turn(
+        &self,
+        thread_id: &str,
+        queue_id: &str,
+        prompt: &str,
+    ) -> Result<(), EngineError> {
+        self.agent_turn_service
+            .edit_queued_turn(thread_id, queue_id, prompt)
+            .await
+    }
+
+    async fn remove_queued_turn(
+        &self,
+        thread_id: &str,
+        queue_id: &str,
+    ) -> Result<RemovedQueuedTurn, EngineError> {
+        self.agent_turn_service
+            .remove_queued_turn(thread_id, queue_id)
+            .await
+    }
+
+    async fn resume_turn_queue(&self, thread_id: &str) -> Result<(), EngineError> {
+        self.agent_turn_service.resume_turn_queue(thread_id).await
+    }
+
+    async fn steer_thread_turn(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> Result<EnqueueTurnResult, EngineError> {
+        self.agent_turn_service
+            .steer_thread_turn(thread_id, prompt, attachments)
+            .await
+    }
+
+    async fn list_turn_queues(&self) -> Result<Vec<ThreadQueueSnapshot>, EngineError> {
+        self.agent_turn_service.list_turn_queues().await
     }
 
     async fn resolve_permission(

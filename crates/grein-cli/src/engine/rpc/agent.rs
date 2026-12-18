@@ -22,6 +22,19 @@ struct SendThreadTurnParams {
 }
 
 #[derive(Deserialize)]
+struct EditQueuedTurnParams {
+    thread_id: String,
+    queue_id: String,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+struct RemoveQueuedTurnParams {
+    thread_id: String,
+    queue_id: String,
+}
+
+#[derive(Deserialize)]
 struct ThreadIdParams {
     thread_id: String,
 }
@@ -145,6 +158,45 @@ pub(super) async fn route(
                 json!({"ok": true})
             }
         }
+        "session.enqueue_thread_turn" => {
+            let args: SendThreadTurnParams = parse_params(params)?;
+            let attachments = args.attachments.unwrap_or_default();
+            to_json(
+                &engine
+                    .enqueue_thread_turn(&args.thread_id, &args.prompt, &attachments)
+                    .await?,
+            )?
+        }
+        "session.edit_queued_turn" => {
+            let args: EditQueuedTurnParams = parse_params(params)?;
+            engine
+                .edit_queued_turn(&args.thread_id, &args.queue_id, &args.prompt)
+                .await?;
+            json!({"ok": true})
+        }
+        "session.remove_queued_turn" => {
+            let args: RemoveQueuedTurnParams = parse_params(params)?;
+            to_json(
+                &engine
+                    .remove_queued_turn(&args.thread_id, &args.queue_id)
+                    .await?,
+            )?
+        }
+        "session.resume_turn_queue" => {
+            let args: ThreadIdParams = parse_params(params)?;
+            engine.resume_turn_queue(&args.thread_id).await?;
+            json!({"ok": true})
+        }
+        "session.steer_thread_turn" => {
+            let args: SendThreadTurnParams = parse_params(params)?;
+            let attachments = args.attachments.unwrap_or_default();
+            to_json(
+                &engine
+                    .steer_thread_turn(&args.thread_id, &args.prompt, &attachments)
+                    .await?,
+            )?
+        }
+        "session.list_turn_queues" => to_json(&engine.list_turn_queues().await?)?,
         "session.agent_metadata" => to_json(&engine.agent_metadata().await?)?,
         "session.agent_options" => {
             let args: ThreadIdParams = parse_params(params)?;

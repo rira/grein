@@ -462,6 +462,7 @@ fn guard3_resume_and_provider_switch_clear_thread_subagents_and_inspection() {
                 turns: Vec::new(),
                 custom_name: None,
                 agent_provider: Some("claude".to_string()),
+                ..HydratedThread::default()
             },
             cwd: None,
         },

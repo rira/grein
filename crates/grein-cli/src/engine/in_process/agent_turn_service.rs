@@ -80,7 +80,7 @@ fn save_attachments_to_state_dir(
 
 pub(super) struct AgentTurnService {
     pub(super) runtime: Arc<EngineRuntime>,
-    profile_service: ProfileService,
+    pub(super) profile_service: ProfileService,
 }
 
 impl AgentTurnService {
@@ -119,6 +119,13 @@ impl AgentTurnService {
                     .storage
                     .update_thread_leaf(&agent_thread.id, &node_id)
                     .map_err(storage_err)?;
+                self.runtime.emit_tui(EngineStreamEvent::UserTurnStarted {
+                    thread_id: agent_thread.id.0.to_string(),
+                    queue_id: None,
+                    user_node_id: node_id.0.to_string(),
+                    content: prompt.to_string(),
+                    attachment_count: 0,
+                });
             }
             state.last_node = Some(node_id);
             return Ok(TurnDispatchResult {
@@ -160,6 +167,25 @@ impl AgentTurnService {
                 "prompt must not be empty".to_string(),
             ));
         }
+        let (_, canonical_id) = self.canonical_agent_thread_id(thread_id)?;
+        let turn_guard = self.runtime.acquire_thread_turn_lock(&canonical_id).await?;
+        self.send_turn_inner_with_guard(&canonical_id, prompt, attachments, None, turn_guard)
+            .await
+    }
+
+    pub(super) async fn send_turn_inner_with_guard(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+        queue_id: Option<String>,
+        _turn_guard: tokio::sync::OwnedMutexGuard<()>,
+    ) -> Result<TurnDispatchResult, EngineError> {
+        if prompt.is_empty() && attachments.is_empty() {
+            return Err(EngineError::InvalidParams(
+                "prompt must not be empty".to_string(),
+            ));
+        }
 
         let tid: ThreadId = parse_typed_id(thread_id)
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
@@ -176,7 +202,7 @@ impl AgentTurnService {
             )));
         }
 
-        let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
+        let active_turn_guard = self.begin_active_turn_guard(thread_id);
 
         let existing_cmd_tx = {
             let state = self.runtime.lock()?;
@@ -185,7 +211,7 @@ impl AgentTurnService {
                 .get(thread_id)
                 .map(|s| s.cmd_tx.clone())
         };
-        if let Some(cmd_tx) = existing_cmd_tx {
+        if let Some(ref cmd_tx) = existing_cmd_tx {
             let (reply_tx, reply_rx) = oneshot::channel();
             if cmd_tx
                 .send(SessionListenerCmd::PrepareSolicited { reply_tx })
@@ -212,7 +238,7 @@ impl AgentTurnService {
             user_node_id,
             Some(thread.active_leaf_id),
             AuthorRole::User,
-            stored_prompt,
+            stored_prompt.clone(),
         );
         self.runtime
             .storage
@@ -230,7 +256,18 @@ impl AgentTurnService {
             let mut state = self.runtime.lock()?;
             state.last_node = Some(user_node_id);
         }
+        active_turn_guard.set_user_node_id(user_node_id);
+        if let Some(ref cmd_tx) = existing_cmd_tx {
+            let _ = cmd_tx.send(SessionListenerCmd::SyncLeaf(user_node_id));
+        }
 
+        self.runtime.emit_tui(EngineStreamEvent::UserTurnStarted {
+            thread_id: thread_id.to_string(),
+            queue_id,
+            user_node_id: user_node_id.0.to_string(),
+            content: stored_prompt,
+            attachment_count: attachments.len(),
+        });
         self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
             thread_id: thread_id.to_string(),
             status: "streaming".to_string(),
@@ -560,7 +597,7 @@ impl AgentTurnService {
         })
     }
 
-    pub(super) async fn cancel_turn(&self, thread_id: &str) -> Result<(), EngineError> {
+    pub(super) async fn cancel_acp_session_only(&self, thread_id: &str) -> Result<(), EngineError> {
         let session_info = {
             let state = self.runtime.lock()?;
             state.active_acp_sessions.get(thread_id).map(|s| {
@@ -580,6 +617,25 @@ impl AgentTurnService {
         }
         self.runtime.reconcile_parent_idle(thread_id, true);
         Ok(())
+    }
+
+    pub(super) async fn cancel_turn(&self, thread_id: &str) -> Result<(), EngineError> {
+        let canonical_id = parse_typed_id::<ThreadId>(thread_id)
+            .map(|tid| tid.0.to_string())
+            .unwrap_or_else(|| thread_id.to_string());
+        let has_active_session = self
+            .runtime
+            .lock()
+            .map(|s| s.active_acp_sessions.contains_key(&canonical_id))
+            .unwrap_or(false);
+        if let Some(ev) = self
+            .runtime
+            .turn_queues
+            .pause_on_cancel(&canonical_id, has_active_session)
+        {
+            self.runtime.emit_tui(ev);
+        }
+        self.cancel_acp_session_only(&canonical_id).await
     }
 }
 

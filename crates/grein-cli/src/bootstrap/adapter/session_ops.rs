@@ -183,6 +183,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
                     custom_name: main.custom_name.clone(),
                     agent_provider: main.agent_provider.clone(),
                     turns,
+                    ..HydratedThread::default()
                 });
             }
         }
@@ -260,6 +261,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
             custom_name: summary.custom_name,
             agent_provider: summary.agent_provider,
             turns,
+            ..HydratedThread::default()
         };
         if !self.has_live_stream.load(Ordering::SeqCst) {
             self.emit(TuiEngineEvent::ThreadCreated {

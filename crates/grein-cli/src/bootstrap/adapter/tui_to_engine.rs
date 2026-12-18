@@ -8,9 +8,9 @@ use super::turn_error_dedup::{dispatch_turn_via_guard, TurnErrorDedup};
 use crate::engine::{EngineError, GreinEngine, PermissionDecisionPayload};
 use grein_core::port::outbound::PreferenceRepository;
 use grein_tui::engine_port::{
-    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, HydratedSession,
-    HydratedThread, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
-    SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EnqueueTurnResult,
+    HydratedSession, HydratedThread, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
+    RemovedQueuedTurn, SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot,
     SubagentTranscriptSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot,
     WorktreeEntry,
 };
@@ -267,6 +267,69 @@ where
         EngineClientPort::send_turn_with_attachments(self, thread_id, prompt, attachments).await
     }
 
+    async fn enqueue_thread_turn(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[grein_core::ImageAttachment],
+    ) -> io::Result<EnqueueTurnResult> {
+        match self
+            .client
+            .enqueue_thread_turn(thread_id, prompt, attachments)
+            .await
+        {
+            Ok(res) => Ok(res),
+            Err(err) if is_unsupported_engine_error(&err) => {
+                EngineClientPort::send_turn_with_attachments(self, thread_id, prompt, attachments)
+                    .await?;
+                Ok(EnqueueTurnResult {
+                    queue_id: String::new(),
+                    started: true,
+                })
+            }
+            Err(err) => Err(to_io(err)),
+        }
+    }
+
+    async fn edit_queued_turn(
+        &self,
+        thread_id: &str,
+        queue_id: &str,
+        prompt: &str,
+    ) -> io::Result<()> {
+        self.client
+            .edit_queued_turn(thread_id, queue_id, prompt)
+            .await
+            .map_err(to_io)
+    }
+
+    async fn remove_queued_turn(
+        &self,
+        thread_id: &str,
+        queue_id: &str,
+    ) -> io::Result<RemovedQueuedTurn> {
+        self.client
+            .remove_queued_turn(thread_id, queue_id)
+            .await
+            .map_err(to_io)
+    }
+
+    async fn resume_turn_queue(&self, thread_id: &str) -> io::Result<()> {
+        self.client.resume_turn_queue(thread_id).await.map_err(to_io)
+    }
+
+    async fn steer_thread_turn(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[grein_core::ImageAttachment],
+    ) -> io::Result<EnqueueTurnResult> {
+        self.client
+            .steer_thread_turn(thread_id, prompt, attachments)
+            .await
+            .map_err(to_io)
+    }
+
     async fn submit_side_question(
         &self,
         thread_id: Option<&str>,
@@ -463,6 +526,7 @@ where
             custom_name: created.custom_name,
             agent_provider: created.agent_provider,
             turns: Vec::new(),
+            ..HydratedThread::default()
         };
         if !self.has_live_stream.load(Ordering::SeqCst) {
             let _ = self.fetch_and_emit_thread_metadata().await;

@@ -439,6 +439,21 @@ impl AgentSessionService {
         }
 
         if !already_attached {
+            let turns = self
+                .runtime
+                .load_thread_turns(&final_thread)?
+                .into_iter()
+                .map(|entry| HydratedTurn {
+                    id: entry.node_id,
+                    role: entry.role,
+                    content: entry.content,
+                })
+                .collect();
+            self.runtime
+                .emit_tui(EngineStreamEvent::ThreadTranscriptUpdated {
+                    thread_id: target_id_str.clone(),
+                    turns,
+                });
             let meta = self.runtime.compute_thread_metadata_async().await?;
             self.runtime
                 .emit_tui(EngineStreamEvent::ThreadMetadataUpdated { meta });

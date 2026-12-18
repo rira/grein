@@ -5,7 +5,7 @@ use super::agent::{
     SideQuestionContextMode, SubagentSnapshot,
 };
 use super::pty::PtyScreenSnapshot;
-use super::session::{HydratedThread, ThreadMeta};
+use super::session::{HydratedThread, HydratedTurn, QueuedTurnSummary, ThreadMeta};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -80,6 +80,25 @@ pub enum EngineStreamEvent {
     ThreadStatusChanged {
         thread_id: String,
         status: String,
+    },
+    UserTurnStarted {
+        thread_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        queue_id: Option<String>,
+        user_node_id: String,
+        content: String,
+        #[serde(default)]
+        attachment_count: usize,
+    },
+    TurnQueueUpdated {
+        thread_id: String,
+        queued: Vec<QueuedTurnSummary>,
+        #[serde(default)]
+        paused: bool,
+    },
+    ThreadTranscriptUpdated {
+        thread_id: String,
+        turns: Vec<HydratedTurn>,
     },
     ThoughtChunk {
         thread_id: String,

@@ -71,6 +71,7 @@ mod tests_worktree;
 mod thread_metadata;
 mod thread_ops;
 mod thread_service;
+mod turn_queue;
 mod workspace_roots;
 mod worktree_service;
 
@@ -85,6 +86,7 @@ use registries::{DriverRegistry, ThreadLockRegistry};
 use shell_service::ShellService;
 use side_question_service::SideQuestionService;
 use thread_service::ThreadService;
+use turn_queue::TurnQueueRegistry;
 use worktree_service::WorktreeService;
 
 use registries::{
@@ -164,6 +166,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(in crate::engine::in_process) policy_resolver: Arc<dyn PolicyResolverPort>,
     pub(in crate::engine::in_process) state: Mutex<EngineState>,
     pub(in crate::engine::in_process) thread_locks: ThreadLockRegistry,
+    pub(in crate::engine::in_process) turn_queues: TurnQueueRegistry,
     pub(in crate::engine::in_process) event_bus: Arc<EventBus>,
     pub(super) next_perm_seq: AtomicU64,
     pub(super) unsolicited_quiet_timeout: Mutex<Duration>,
@@ -320,6 +323,7 @@ pub struct InProcessEngine {
 
 impl Drop for InProcessEngine {
     fn drop(&mut self) {
+        self.runtime.turn_queues.abort_all_workers();
         if let Ok(mut state) = self.runtime.state.lock() {
             state.active_acp_sessions.clear();
         }
@@ -397,6 +401,7 @@ impl InProcessEngine {
                 ..Default::default()
             }),
             thread_locks: ThreadLockRegistry::default(),
+            turn_queues: TurnQueueRegistry::default(),
             event_bus,
             next_perm_seq: AtomicU64::new(1),
             unsolicited_quiet_timeout: Mutex::new(UNSOLICITED_QUIET_TIMEOUT),
@@ -533,6 +538,7 @@ impl InProcessEngine {
     }
 
     pub async fn shutdown(&self) {
+        self.runtime.turn_queues.abort_all_workers();
         if let Ok(mut state) = self.runtime.state.lock() {
             state.active_acp_sessions.clear();
         }

@@ -206,6 +206,7 @@ impl EngineRuntime {
                 custom_name: summary.custom_name.clone(),
                 agent_provider: summary.agent_provider.clone(),
                 turns,
+                ..HydratedThread::default()
             },
         });
         let meta = self.compute_thread_metadata_async().await?;

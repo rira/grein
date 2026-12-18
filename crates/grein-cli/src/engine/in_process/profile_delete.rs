@@ -95,6 +95,7 @@ impl ThreadService {
 
         for victim in &delete_order {
             let victim_id_str = victim.id.0.to_string();
+            self.runtime.turn_queues.clear_for_thread(&victim_id_str);
             let removed_pty = self
                 .runtime
                 .active_pty_sessions
@@ -155,6 +156,7 @@ impl ThreadService {
                 .storage
                 .delete_thread(&victim.id)
                 .map_err(storage_err)?;
+            self.runtime.turn_queues.remove_thread(&victim_id_str);
             self.runtime.thread_locks.remove(&victim_id_str);
         }
 

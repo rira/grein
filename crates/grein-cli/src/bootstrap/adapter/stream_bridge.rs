@@ -7,7 +7,7 @@ use grein_tui::engine_port::{
 };
 use tokio::sync::mpsc;
 
-use super::tui_to_engine::{to_io, EngineClientPort, InitialSessionMode};
+use super::tui_to_engine::{is_unsupported_engine_error, to_io, EngineClientPort, InitialSessionMode};
 use super::turn_error_dedup::TurnErrorDedup;
 use crate::engine::{truncate_chars_with_ellipsis, GreinEngine, ThreadSummary};
 
@@ -78,15 +78,27 @@ impl<E: GreinEngine> EngineClientPort<E> {
         &self,
         summaries: Vec<ThreadSummary>,
     ) -> io::Result<Vec<HydratedThread>> {
+        let queue_map: std::collections::HashMap<
+            String,
+            grein_core::port::dto::ThreadQueueSnapshot,
+        > = match self.client.list_turn_queues().await {
+            Ok(list) => list.into_iter().map(|q| (q.thread_id.clone(), q)).collect(),
+            Err(err) if is_unsupported_engine_error(&err) => std::collections::HashMap::new(),
+            Err(err) => return Err(to_io(err)),
+        };
         let mut threads = Vec::with_capacity(summaries.len());
         for summary in summaries {
             let turns = self.load_hydrated_turns(&summary.thread_id).await?;
+            let queue = queue_map.get(&summary.thread_id);
             threads.push(HydratedThread {
                 id: summary.thread_id,
                 title: summary.title,
                 custom_name: summary.custom_name,
                 agent_provider: summary.agent_provider,
                 turns,
+                queued_turns: queue.map(|q| q.queued_turns.clone()).unwrap_or_default(),
+                queue_paused: queue.is_some_and(|q| q.paused),
+                active_user_node_id: queue.and_then(|q| q.active_user_node_id.clone()),
             });
         }
         Ok(threads)
@@ -116,6 +128,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
             custom_name: created.custom_name,
             agent_provider: created.agent_provider,
             turns: Vec::new(),
+            ..HydratedThread::default()
         };
         if !self.has_live_stream.load(Ordering::SeqCst) {
             self.emit(TuiEngineEvent::ThreadCreated {
@@ -153,6 +166,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
                             custom_name: term.custom_name,
                             agent_provider: term.agent_provider,
                             turns: Vec::new(),
+                            ..HydratedThread::default()
                         }]
                     } else {
                         self.hydrate_summaries(updated).await?
@@ -249,6 +263,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
                     custom_name: forked.custom_name,
                     agent_provider: forked.agent_provider,
                     turns,
+                    ..HydratedThread::default()
                 },
             });
             let _ = self.fetch_and_emit_thread_metadata().await;

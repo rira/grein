@@ -18,6 +18,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
             custom_name: forked.custom_name,
             agent_provider: forked.agent_provider,
             turns,
+            ..HydratedThread::default()
         };
         if !self.has_live_stream.load(Ordering::SeqCst) {
             self.emit(TuiEngineEvent::ThreadCreated {
