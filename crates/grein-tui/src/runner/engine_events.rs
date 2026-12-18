@@ -317,11 +317,6 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             output,
             ..
         } => {
-            if let Some(ref call_id) = tool_call_id {
-                app.dopamine
-                    .turn_metrics
-                    .record_tool_finished(&thread_id, call_id);
-            }
             if let Some(tools) = app.thread_store.thread_active_tools.get_mut(&thread_id) {
                 let idx = match tool_call_id.as_deref() {
                     Some(call_id) => tools

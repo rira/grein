@@ -790,7 +790,7 @@ fn test_bottom_status_bar_minimal_composer_and_live_activity() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let after_tool_activity_screen = render_screen(&terminal);
-    assert!(after_tool_activity_screen.contains("streaming"));
+    assert!(after_tool_activity_screen.contains("waiting"));
 
     apply_engine_event(
         &mut app,
@@ -818,7 +818,7 @@ fn test_bottom_status_bar_minimal_composer_and_live_activity() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let streaming_screen = render_screen(&terminal);
-    assert!(streaming_screen.contains("streaming"));
+    assert!(streaming_screen.contains("waiting"));
 
     apply_engine_event(
         &mut app,
@@ -1525,7 +1525,7 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
         "{small_help}"
     );
 
-    // Non-idle error sub-branch retains ⚠ glyph with tree connector
+    // Non-idle error sub-branch retains ✗ glyph with tree connector
     if app.is_help_active() { app.modals.active = None; }
     apply_engine_event(
         &mut app,
@@ -1536,5 +1536,5 @@ fn test_join_merge_commands_hotkey_event_and_help_modal() {
     );
     draw_frame_mut(&mut terminal, &mut app).unwrap();
     let err_screen = render_screen(&terminal);
-    assert!(err_screen.contains("└─ ⚠ Auth Fix [joined]"), "{err_screen}");
+    assert!(err_screen.contains("└─ ✗ Auth Fix [joined]"), "{err_screen}");
 }

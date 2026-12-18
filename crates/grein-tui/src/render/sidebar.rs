@@ -10,26 +10,14 @@ use crate::ui::{
     build_sidebar_tree_layout_from_app, compute_ordered_thread_indices, SidebarTreeLayout,
 };
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::chrome::{display_width, truncate_line_spans_to_width, truncate_spans_to_width};
 use super::layout::{rounded_block, theme_text_style};
-
-fn thread_status_glyph(
-    theme: &ThemePalette,
-    status: Option<&str>,
-    depth: usize,
-) -> Option<(&'static str, Color)> {
-    match status.unwrap_or("idle") {
-        "streaming" | "executing" | "thinking" => Some(("●", theme.accent)),
-        "permission" | "permission_required" | "error" => Some(("⚠", theme.error)),
-        _ if depth == 0 => Some(("ᛉ", theme.success)),
-        _ => None,
-    }
-}
+use super::live_phase::resolve_live_thread_phase;
 
 pub(super) fn selected_tree_thread(state: &AppState) -> Option<(&str, &str)> {
     let idx = state.thread_store.tree.selected_index()?;
@@ -168,6 +156,7 @@ fn render_thread_row(
     } else {
         None
     };
+    let phase = (!is_group && !is_terminal).then(|| resolve_live_thread_phase(state, id));
     let glyph_opt = if is_group {
         let arrow = if state.thread_store.collapsed_threads.contains(id) {
             "▸"
@@ -183,11 +172,9 @@ fn render_thread_row(
         };
         Some((">_", color))
     } else {
-        thread_status_glyph(
-            theme,
-            state.thread_store.thread_statuses.get(id).map(String::as_str),
-            depth,
-        )
+        phase
+            .as_ref()
+            .and_then(|p| p.glyph_and_color(theme, depth == 0))
     };
     let exit_badge = exit_code_opt.map(|code_opt| {
         let (label, color) = match code_opt {
@@ -288,6 +275,17 @@ fn render_thread_row(
         if let Some(span) = state.unread_badge_span(id, Some(bg)) {
             tail_spans.push(span);
         }
+        if let Some((cue_text, cue_color)) = phase.as_ref().and_then(|p| p.sidebar_cue(theme)) {
+            let head_w: usize = spans.iter().map(|s| display_width(&s.content)).sum();
+            let label_w: usize = label_spans.iter().map(|s| display_width(&s.content)).sum();
+            let tail_w: usize = tail_spans.iter().map(|s| display_width(&s.content)).sum();
+            let cue_w = display_width(&cue_text);
+            let fits = max_width
+                .is_none_or(|budget| head_w + label_w + tail_w + cue_w + 2 <= budget);
+            if fits {
+                tail_spans.push(Span::styled(cue_text, Style::default().fg(cue_color).bg(bg)));
+            }
+        }
         fit_row_spans_to_width(spans, label_spans, tail_spans, max_width)
     } else {
         let title_style = if is_active {
@@ -356,6 +354,17 @@ fn render_thread_row(
         }
         if let Some(span) = state.unread_badge_span(id, None) {
             tail_spans.push(span);
+        }
+        if let Some((cue_text, cue_color)) = phase.as_ref().and_then(|p| p.sidebar_cue(theme)) {
+            let head_w: usize = spans.iter().map(|s| display_width(&s.content)).sum();
+            let label_w: usize = label_spans.iter().map(|s| display_width(&s.content)).sum();
+            let tail_w: usize = tail_spans.iter().map(|s| display_width(&s.content)).sum();
+            let cue_w = display_width(&cue_text);
+            let fits = max_width
+                .is_none_or(|budget| head_w + label_w + tail_w + cue_w + 2 <= budget);
+            if fits {
+                tail_spans.push(Span::styled(cue_text, Style::default().fg(cue_color)));
+            }
         }
         fit_row_spans_to_width(spans, label_spans, tail_spans, max_width)
     }

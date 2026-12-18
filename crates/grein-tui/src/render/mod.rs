@@ -5,6 +5,7 @@ mod composer;
 mod group_pane;
 mod help_modal;
 mod layout;
+pub mod live_phase;
 mod modals;
 pub mod pane_telemetry;
 mod palette_modal;
