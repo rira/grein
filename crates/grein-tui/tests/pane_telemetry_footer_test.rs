@@ -199,7 +199,7 @@ fn single_pane_puts_agent_telemetry_on_composer_footer_and_keeps_global_status_b
     let status_row = row_text(&terminal, 27, 0, 150);
 
     assert!(
-        composer_bottom_row.contains("⎇ feat/alpha* · agy · Plan · Gemini 4 Neon · high · ✓ idle · ctx 42k/200k (21%)"),
+        composer_bottom_row.contains("⎇ feat/alpha* · agy · Plan · Gemini 4 Neon · high · ⠋ 1 subagent · 0s · ctx 42k/200k (21%)"),
         "expected full telemetry on Composer bottom border:\n{composer_bottom_row}"
     );
     assert!(
@@ -217,7 +217,7 @@ fn single_pane_puts_agent_telemetry_on_composer_footer_and_keeps_global_status_b
         "Plan",
         "Gemini 4 Neon",
         "high",
-        "✓ idle",
+        "1 subagent",
         "ctx 42k/200k",
     ] {
         assert!(
@@ -311,7 +311,7 @@ fn split_screen_renders_distinct_footers_for_composer_pinned_agent_and_shell() {
     );
     assert!(
         a2_footer.contains("claude-opus-4")
-            && a2_footer.contains("executing")
+            && a2_footer.contains("waiting")
             && a2_footer.contains("ctx 150k/200k (75%)"),
         "expected a2 telemetry on unfocused pinned transcript footer:\n{a2_footer}"
     );

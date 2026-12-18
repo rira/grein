@@ -65,6 +65,7 @@ pub struct ThreadStore {
     pub thread_blocks: BTreeMap<String, ThreadTranscript>,
     pub thread_blocks_synced_md: BTreeMap<String, String>,
     pub thread_statuses: BTreeMap<String, String>,
+    pub cancelling_threads: HashMap<String, String>,
     pub streaming_assistant_threads: BTreeSet<String>,
     pub thread_thoughts: BTreeMap<String, String>,
     pub thread_viewports: BTreeMap<String, TranscriptViewport>,
@@ -104,6 +105,7 @@ impl Default for ThreadStore {
             thread_blocks: BTreeMap::new(),
             thread_blocks_synced_md: BTreeMap::new(),
             thread_statuses: BTreeMap::new(),
+            cancelling_threads: HashMap::new(),
             streaming_assistant_threads: BTreeSet::new(),
             thread_thoughts: BTreeMap::new(),
             thread_viewports: BTreeMap::new(),
@@ -141,6 +143,7 @@ impl ThreadStore {
         self.thread_blocks.remove(thread_id);
         self.thread_blocks_synced_md.remove(thread_id);
         self.thread_statuses.remove(thread_id);
+        self.cancelling_threads.remove(thread_id);
         self.streaming_assistant_threads.remove(thread_id);
         self.thread_thoughts.remove(thread_id);
         self.thread_viewports.remove(thread_id);
@@ -171,6 +174,7 @@ impl ThreadStore {
 
     pub fn clear_thread_runtime(&mut self, thread_id: &str) {
         self.thread_statuses.remove(thread_id);
+        self.cancelling_threads.remove(thread_id);
         self.streaming_assistant_threads.remove(thread_id);
         self.thread_thoughts.remove(thread_id);
         self.thread_active_tool.remove(thread_id);

@@ -269,9 +269,9 @@ fn footer_telemetry_mode_model_effort_colors_visibility_and_sandbox_pill() {
         (ci.y + ci.height) as usize
     };
     let sup_line = suppressed.lines().nth(sup_y).unwrap();
-    assert!(!sup_line.contains("agent ·"), "{sup_line}");
+    assert!(!sup_line.contains(" · agent · "), "{sup_line}");
     assert!(!sup_line.contains("default ·"), "{sup_line}");
-    assert!(sup_line.contains("medium · ✓ idle"), "{sup_line}");
+    assert!(sup_line.contains("medium · ⠋ 1 subagent · 0s"), "{sup_line}");
 
     // Clearing stale meta with (None, None, None) removes entry completely
     apply_engine_event(

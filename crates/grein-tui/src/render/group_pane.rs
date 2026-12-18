@@ -5,7 +5,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Borders, Paragraph};
 use ratatui::Frame;
 
+use super::chrome::SPINNER_FRAMES;
 use super::layout::{rounded_block_styled, theme_text_style, themed_border_style};
+use super::live_phase::{resolve_live_thread_phase, LiveThreadPhase};
 
 pub(super) fn push_diff_stat_spans(
     spans: &mut Vec<Span<'static>>,
@@ -185,6 +187,16 @@ pub(super) fn format_agent_pane_title_with_badge(
             theme,
         );
     }
+    let phase = resolve_live_thread_phase(state, display_thread_id);
+    let spin = SPINNER_FRAMES[(state.tick_count as usize / 2) % SPINNER_FRAMES.len()];
+    if let Some((badge_text, badge_color, badge_bold)) = phase.header_badge(spin, theme) {
+        spans.push(Span::styled(" · ", Style::default().fg(theme.muted)));
+        let mut style = Style::default().fg(badge_color);
+        if badge_bold {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        spans.push(Span::styled(badge_text, style));
+    }
     spans.push(Span::raw(" "));
     Line::from(spans)
 }
@@ -283,6 +295,33 @@ pub(super) fn render_group_pane_with_borders(
     } else {
         Style::default().fg(theme.muted)
     };
+    let children: Vec<&crate::app::ThreadItem> = state
+        .thread_store.threads
+        .iter()
+        .filter(|t| {
+            state
+                .thread_store.thread_meta
+                .get(&t.id)
+                .and_then(|m| m.parent_thread_id.as_deref())
+                == Some(group_id)
+        })
+        .collect();
+    let mut attention_children = 0usize;
+    let mut busy_children = 0usize;
+    for child in &children {
+        if !state.is_group_thread(&child.id) && !state.is_terminal_thread(&child.id) {
+            let phase = resolve_live_thread_phase(state, &child.id);
+            if matches!(
+                phase,
+                LiveThreadPhase::PermissionRequired { .. } | LiveThreadPhase::Error
+            ) {
+                attention_children += 1;
+            } else if phase.is_busy() {
+                busy_children += 1;
+            }
+        }
+    }
+
     let mut title_spans = vec![Span::raw(" ")];
     if !badge_prefix.is_empty() {
         title_spans.push(Span::styled(badge_prefix, title_badge_style));
@@ -297,20 +336,23 @@ pub(super) fn render_group_pane_with_borders(
             Style::default().fg(theme.muted),
         ));
     }
+    if attention_children > 0 {
+        title_spans.push(Span::styled(" · ", Style::default().fg(theme.muted)));
+        title_spans.push(Span::styled(
+            format!("⚠ {attention_children} attention"),
+            Style::default()
+                .fg(theme.warning)
+                .add_modifier(Modifier::BOLD),
+        ));
+    } else if busy_children > 0 {
+        title_spans.push(Span::styled(" · ", Style::default().fg(theme.muted)));
+        title_spans.push(Span::styled(
+            format!("● {busy_children} active"),
+            Style::default().fg(theme.accent),
+        ));
+    }
     title_spans.push(Span::raw(" "));
     let title = Line::from(title_spans);
-
-    let children: Vec<&crate::app::ThreadItem> = state
-        .thread_store.threads
-        .iter()
-        .filter(|t| {
-            state
-                .thread_store.thread_meta
-                .get(&t.id)
-                .and_then(|m| m.parent_thread_id.as_deref())
-                == Some(group_id)
-        })
-        .collect();
     let mut child_groups = 0usize;
     let mut child_shells = 0usize;
     let mut child_agents = 0usize;
@@ -427,20 +469,15 @@ pub(super) fn render_group_pane_with_borders(
                     Span::styled(format!("  {status_label}"), Style::default().fg(status_color)),
                 ]));
             } else {
-                let raw_status = state
-                    .thread_store.thread_statuses
-                    .get(&child.id)
-                    .map(String::as_str)
-                    .unwrap_or("idle");
-                let (glyph, color) = match raw_status {
-                    "streaming" | "executing" | "thinking" => ("●", theme.accent),
-                    "permission" | "permission_required" | "error" => ("⚠", theme.error),
-                    _ => ("ᛉ", theme.success),
-                };
+                let phase = resolve_live_thread_phase(state, &child.id);
+                let (glyph, color) = phase
+                    .glyph_and_color(theme, true)
+                    .unwrap_or(("ᛉ", theme.success));
+                let status_label = phase.group_status_label();
                 let mut spans = vec![
                     Span::styled(format!("   {glyph} "), Style::default().fg(color)),
                     Span::styled(child_label, theme_text_style(theme)),
-                    Span::styled(format!("  {raw_status}"), Style::default().fg(color)),
+                    Span::styled(format!("  {status_label}"), Style::default().fg(color)),
                 ];
                 if let Some(provider) = state
                     .thread_store.thread_meta

@@ -15,6 +15,7 @@ use super::agent_picker::palette_window_bounds;
 use super::chrome::{truncate_single_line, TextDisplayMetrics, UnicodeTextDisplayMetrics};
 use super::help_modal::highlight_spans;
 use super::layout::{rounded_block, theme_text_style};
+use super::live_phase::resolve_live_thread_phase;
 use super::palette_modal::visible_input_window;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -422,15 +423,20 @@ fn kind_glyph_and_color(
 
 fn status_badge_for_match(
     m: &QuickSwitcherMatch<'_>,
+    state: &AppState,
     theme: &ThemePalette,
-) -> Option<(&'static str, Color, bool)> {
+) -> Option<(String, Color, bool)> {
     let item = m.item;
+    if item.kind == QuickSwitcherKind::Agent {
+        let phase = resolve_live_thread_phase(state, &item.thread_id);
+        return phase.switcher_badge(item.unread_badge, theme);
+    }
     if item.unread_badge == Some(UnreadBadge::Attention) || item.status.is_attention() {
-        Some((" !", theme.error, true))
+        Some((" !".to_string(), theme.error, true))
     } else if item.unread_badge == Some(UnreadBadge::Completed) {
-        Some((" ✓", theme.success, false))
+        Some((" ✓".to_string(), theme.success, false))
     } else if item.status.is_running() {
-        Some((" ●", theme.accent, false))
+        Some((" ●".to_string(), theme.accent, false))
     } else {
         None
     }
@@ -491,6 +497,7 @@ fn render_quick_switcher_row(
     m: &QuickSwitcherMatch<'_>,
     is_sel: bool,
     width: usize,
+    state: &AppState,
     theme: &ThemePalette,
 ) -> Line<'static> {
     let metrics = UnicodeTextDisplayMetrics;
@@ -534,11 +541,13 @@ fn render_quick_switcher_row(
     );
     let branch_style = with_bg(Style::default().fg(theme.accent_secondary));
 
-    let status_badge = status_badge_for_match(m, theme);
+    let status_badge = status_badge_for_match(m, state, theme);
     let pin_badge = item.pinned_slot.map(|_| " 📌");
 
     let left_prefix_w = 2 + metrics.display_width(glyph);
-    let badge_w = status_badge.map_or(0, |(s, _, _)| metrics.display_width(s))
+    let badge_w = status_badge
+        .as_ref()
+        .map_or(0, |(s, _, _)| metrics.display_width(s))
         + pin_badge.map_or(0, |p| metrics.display_width(p));
 
     let meta_segs = build_meta_segments(m, muted_style, meta_hl, branch_style);
@@ -643,7 +652,7 @@ pub(super) fn render_quick_switcher_modal(
     f: &mut Frame,
     area: Rect,
     modal: &QuickSwitcherModal,
-    _state: &AppState,
+    state: &AppState,
     theme: &ThemePalette,
 ) {
     let Some(geom) = quick_switcher_geometry(area, modal) else {
@@ -745,8 +754,13 @@ pub(super) fn render_quick_switcher_modal(
             {
                 let is_sel = abs_i == sel_idx;
                 let row_rect = Rect::new(inner.x, list_y + row_i as u16, inner.width, 1);
-                let line =
-                    render_quick_switcher_row(matched_entry, is_sel, inner.width as usize, theme);
+                let line = render_quick_switcher_row(
+                    matched_entry,
+                    is_sel,
+                    inner.width as usize,
+                    state,
+                    theme,
+                );
                 let mut p = Paragraph::new(line);
                 if is_sel {
                     p = p.style(Style::default().bg(theme.selection_bg));
