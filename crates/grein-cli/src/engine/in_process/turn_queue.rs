@@ -6,7 +6,7 @@ use grein_core::port::dto::{
     EngineStreamEvent, EnqueueTurnResult, ImageAttachment, QueuedTurnSummary, RemovedQueuedTurn,
     ThreadQueueSnapshot,
 };
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{watch, OwnedMutexGuard};
 use tokio::task::AbortHandle;
 
 use super::super::types::{now_epoch_ms, parse_typed_id, storage_err, EngineError};
@@ -22,33 +22,68 @@ pub(super) struct QueuedTurn {
     pub(super) steer: bool,
 }
 
-#[derive(Default)]
 struct ThreadTurnQueueState {
     queue: VecDeque<QueuedTurn>,
     paused: bool,
     active_queue_id: Option<String>,
     active_user_node_id: Option<String>,
+    direct_active_count: usize,
     worker_running: bool,
+    worker_gen: u64,
     worker_abort: Option<AbortHandle>,
+    steer_cancel_count: usize,
+    steer_watch: watch::Sender<bool>,
+}
+
+impl Default for ThreadTurnQueueState {
+    fn default() -> Self {
+        let (steer_watch, _) = watch::channel(false);
+        Self {
+            queue: VecDeque::new(),
+            paused: false,
+            active_queue_id: None,
+            active_user_node_id: None,
+            direct_active_count: 0,
+            worker_running: false,
+            worker_gen: 0,
+            worker_abort: None,
+            steer_cancel_count: 0,
+            steer_watch,
+        }
+    }
+}
+
+fn start_worker_locked(entry: &mut ThreadTurnQueueState) -> u64 {
+    entry.worker_running = true;
+    entry.worker_gen = entry.worker_gen.wrapping_add(1);
+    entry.worker_gen
 }
 
 enum EnqueuePlan {
-    StartImmediately(QueuedTurn),
+    StartImmediately {
+        item: QueuedTurn,
+        worker_gen: u64,
+    },
     Queued {
         event: EngineStreamEvent,
-        spawn_drain: bool,
+        spawn_drain: Option<u64>,
     },
 }
 
 enum SteerPlan {
-    StartImmediately(QueuedTurn),
-    QueuedAndCancel {
+    StartImmediately {
+        item: QueuedTurn,
+        worker_gen: u64,
+    },
+    Queued {
         event: EngineStreamEvent,
-        spawn_drain: bool,
+        spawn_drain: Option<u64>,
+        cancel_prev_paused: Option<bool>,
     },
 }
 
 enum PopOutcome {
+    WaitSteer(watch::Receiver<bool>),
     Run {
         item: QueuedTurn,
         event: EngineStreamEvent,
@@ -89,9 +124,56 @@ impl Drop for ActiveTurnGuard {
     }
 }
 
+pub(super) struct DirectTurnGuard {
+    runtime: Arc<EngineRuntime>,
+    thread_id: String,
+}
+
+impl Drop for DirectTurnGuard {
+    fn drop(&mut self) {
+        if let Some(ev) = self
+            .runtime
+            .turn_queues
+            .clear_direct_active(&self.thread_id)
+        {
+            self.runtime.emit_tui(ev);
+        }
+    }
+}
+
+struct SteerCancelGuard {
+    runtime: Arc<EngineRuntime>,
+    thread_id: String,
+    queue_id: String,
+    prev_paused: bool,
+    committed: bool,
+}
+
+impl SteerCancelGuard {
+    fn commit(mut self) {
+        self.committed = true;
+        self.runtime.turn_queues.finish_steer_cancel(&self.thread_id);
+    }
+}
+
+impl Drop for SteerCancelGuard {
+    fn drop(&mut self) {
+        if !self.committed {
+            if let Some(ev) = self.runtime.turn_queues.rollback_steer_cancel(
+                &self.thread_id,
+                &self.queue_id,
+                self.prev_paused,
+            ) {
+                self.runtime.emit_tui(ev);
+            }
+        }
+    }
+}
+
 struct WorkerRunningGuard {
     runtime: Arc<EngineRuntime>,
     thread_id: String,
+    worker_gen: u64,
     active: bool,
 }
 
@@ -106,7 +188,7 @@ impl Drop for WorkerRunningGuard {
         if self.active {
             self.runtime
                 .turn_queues
-                .clear_worker_running(&self.thread_id);
+                .clear_worker_running(&self.thread_id, self.worker_gen);
         }
     }
 }
@@ -141,23 +223,103 @@ impl TurnQueueRegistry {
         }
     }
 
-    fn clear_worker_running(&self, thread_id: &str) {
+    fn increment_direct_active(&self, thread_id: &str) {
+        if let Ok(mut map) = self.queues.lock() {
+            let entry = map.entry(thread_id.to_string()).or_default();
+            entry.direct_active_count += 1;
+        }
+    }
+
+    fn clear_direct_active(&self, thread_id: &str) -> Option<EngineStreamEvent> {
+        let mut map = self.queues.lock().ok()?;
+        let entry = map.get_mut(thread_id)?;
+        entry.direct_active_count = entry.direct_active_count.saturating_sub(1);
+        if entry.paused
+            && entry.queue.is_empty()
+            && !entry.worker_running
+            && entry.active_user_node_id.is_none()
+            && entry.direct_active_count == 0
+        {
+            entry.paused = false;
+            Some(EngineStreamEvent::TurnQueueUpdated {
+                thread_id: thread_id.to_string(),
+                queued: Vec::new(),
+                paused: false,
+            })
+        } else {
+            None
+        }
+    }
+
+    fn clear_worker_running(&self, thread_id: &str, worker_gen: u64) {
         if let Ok(mut map) = self.queues.lock() {
             if let Some(entry) = map.get_mut(thread_id) {
-                entry.worker_running = false;
-                entry.active_queue_id = None;
-                entry.worker_abort = None;
+                if entry.worker_running && entry.worker_gen == worker_gen {
+                    entry.worker_running = false;
+                    entry.active_queue_id = None;
+                    entry.worker_abort = None;
+                }
             }
         }
     }
 
-    fn register_worker_abort(&self, thread_id: &str, handle: AbortHandle) {
+    fn register_worker_abort(&self, thread_id: &str, worker_gen: u64, handle: AbortHandle) {
         if let Ok(mut map) = self.queues.lock() {
             if let Some(entry) = map.get_mut(thread_id) {
-                if entry.worker_running {
+                if entry.worker_running && entry.worker_gen == worker_gen {
                     entry.worker_abort = Some(handle);
                 }
             }
+        }
+    }
+
+    fn finish_steer_cancel(&self, thread_id: &str) {
+        if let Ok(mut map) = self.queues.lock() {
+            if let Some(entry) = map.get_mut(thread_id) {
+                entry.steer_cancel_count = entry.steer_cancel_count.saturating_sub(1);
+                if entry.steer_cancel_count == 0 {
+                    let _ = entry.steer_watch.send(false);
+                }
+            }
+        }
+    }
+
+    fn rollback_steer_cancel(
+        &self,
+        thread_id: &str,
+        queue_id: &str,
+        prev_paused: bool,
+    ) -> Option<EngineStreamEvent> {
+        let mut map = self.queues.lock().ok()?;
+        let entry = map.get_mut(thread_id)?;
+        entry.steer_cancel_count = entry.steer_cancel_count.saturating_sub(1);
+        if entry.steer_cancel_count == 0 {
+            let _ = entry.steer_watch.send(false);
+        }
+        let removed = if let Some(pos) = entry.queue.iter().position(|q| q.queue_id == queue_id) {
+            entry.queue.remove(pos);
+            true
+        } else {
+            false
+        };
+        let paused_before = entry.paused;
+        if entry.queue.is_empty()
+            && !entry.worker_running
+            && entry.active_user_node_id.is_none()
+            && entry.direct_active_count == 0
+        {
+            entry.paused = false;
+        } else if !entry.queue.iter().any(|q| q.steer) {
+            entry.paused = prev_paused;
+        }
+        if removed || entry.paused != paused_before {
+            Some(EngineStreamEvent::TurnQueueUpdated {
+                thread_id: thread_id.to_string(),
+                queued: to_summaries(&entry.queue),
+                paused: entry.paused,
+            })
+        } else {
+            None
         }
     }
 
@@ -168,20 +330,20 @@ impl TurnQueueRegistry {
             && entry.queue.is_empty()
             && !entry.worker_running
             && entry.active_user_node_id.is_none()
+            && entry.direct_active_count == 0
         {
             entry.paused = false;
         }
-        let busy = entry.worker_running || entry.active_user_node_id.is_some();
+        let busy = entry.worker_running
+            || entry.active_user_node_id.is_some()
+            || entry.direct_active_count > 0;
         if !busy && !entry.paused {
-            entry.worker_running = true;
+            let worker_gen = start_worker_locked(entry);
             entry.active_queue_id = Some(item.queue_id.clone());
-            return Ok(EnqueuePlan::StartImmediately(item));
+            return Ok(EnqueuePlan::StartImmediately { item, worker_gen });
         }
         entry.queue.push_back(item);
-        let spawn_drain = !entry.worker_running && !entry.paused;
-        if spawn_drain {
-            entry.worker_running = true;
-        }
+        let spawn_drain = (!entry.worker_running && !entry.paused).then(|| start_worker_locked(entry));
         let event = EngineStreamEvent::TurnQueueUpdated {
             thread_id: thread_id.to_string(),
             queued: to_summaries(&entry.queue),
@@ -193,25 +355,36 @@ impl TurnQueueRegistry {
     fn steer(&self, thread_id: &str, item: QueuedTurn) -> Result<SteerPlan, EngineError> {
         let mut map = self.lock_queues()?;
         let entry = map.entry(thread_id.to_string()).or_default();
-        let busy = entry.worker_running || entry.active_user_node_id.is_some();
+        let busy = entry.worker_running
+            || entry.active_user_node_id.is_some()
+            || entry.direct_active_count > 0;
         if !busy {
-            entry.worker_running = true;
+            let worker_gen = start_worker_locked(entry);
             entry.active_queue_id = Some(item.queue_id.clone());
-            return Ok(SteerPlan::StartImmediately(item));
+            return Ok(SteerPlan::StartImmediately { item, worker_gen });
         }
+        let prev_paused = entry.paused;
+        let should_cancel = entry.active_user_node_id.is_some()
+            || entry.active_queue_id.is_some()
+            || entry.direct_active_count > 0;
         let insert_idx = entry.queue.iter().take_while(|q| q.steer).count();
         entry.queue.insert(insert_idx, item);
         entry.paused = true;
-        let spawn_drain = !entry.worker_running;
-        if spawn_drain {
-            entry.worker_running = true;
+        if should_cancel {
+            entry.steer_cancel_count += 1;
+            let _ = entry.steer_watch.send(true);
         }
+        let spawn_drain = (!entry.worker_running).then(|| start_worker_locked(entry));
         let event = EngineStreamEvent::TurnQueueUpdated {
             thread_id: thread_id.to_string(),
             queued: to_summaries(&entry.queue),
             paused: entry.paused,
         };
-        Ok(SteerPlan::QueuedAndCancel { event, spawn_drain })
+        Ok(SteerPlan::Queued {
+            event,
+            spawn_drain,
+            cancel_prev_paused: should_cancel.then_some(prev_paused),
+        })
     }
 
     fn edit(&self, thread_id: &str, queue_id: &str, prompt: &str) -> Result<EngineStreamEvent, EngineError> {
@@ -251,7 +424,11 @@ impl TurnQueueRegistry {
             .queue
             .remove(pos)
             .ok_or_else(|| EngineError::NotFound(format!("queued turn {queue_id}")))?;
-        if entry.queue.is_empty() && !entry.worker_running && entry.active_user_node_id.is_none() {
+        if entry.queue.is_empty()
+            && !entry.worker_running
+            && entry.active_user_node_id.is_none()
+            && entry.direct_active_count == 0
+        {
             entry.paused = false;
         }
         let event = EngineStreamEvent::TurnQueueUpdated {
@@ -267,14 +444,12 @@ impl TurnQueueRegistry {
         Ok((removed, event))
     }
 
-    fn resume(&self, thread_id: &str) -> Result<(EngineStreamEvent, bool), EngineError> {
+    fn resume(&self, thread_id: &str) -> Result<(EngineStreamEvent, Option<u64>), EngineError> {
         let mut map = self.lock_queues()?;
         let entry = map.entry(thread_id.to_string()).or_default();
         entry.paused = false;
-        let spawn_drain = !entry.worker_running && !entry.queue.is_empty();
-        if spawn_drain {
-            entry.worker_running = true;
-        }
+        let spawn_drain =
+            (!entry.worker_running && !entry.queue.is_empty()).then(|| start_worker_locked(entry));
         let event = EngineStreamEvent::TurnQueueUpdated {
             thread_id: thread_id.to_string(),
             queued: to_summaries(&entry.queue),
@@ -283,15 +458,13 @@ impl TurnQueueRegistry {
         Ok((event, spawn_drain))
     }
 
-    pub(super) fn pause_on_cancel(
-        &self,
-        thread_id: &str,
-        has_active_session: bool,
-    ) -> Option<EngineStreamEvent> {
+    pub(super) fn pause_on_cancel(&self, thread_id: &str) -> Option<EngineStreamEvent> {
         let mut map = self.queues.lock().ok()?;
-        let entry = map.entry(thread_id.to_string()).or_default();
-        let busy = has_active_session || entry.worker_running || entry.active_user_node_id.is_some();
-        if !busy && entry.queue.is_empty() {
+        let entry = map.get_mut(thread_id)?;
+        let in_flight = entry.worker_running
+            || entry.active_user_node_id.is_some()
+            || entry.direct_active_count > 0;
+        if !in_flight && entry.queue.is_empty() {
             return None;
         }
         let changed = !entry.paused;
@@ -307,13 +480,33 @@ impl TurnQueueRegistry {
         }
     }
 
-    fn pop_next_runnable(&self, thread_id: &str) -> PopOutcome {
+    fn pause_on_turn_error(&self, thread_id: &str) -> Option<EngineStreamEvent> {
+        let mut map = self.queues.lock().ok()?;
+        let entry = map.get_mut(thread_id)?;
+        if entry.queue.is_empty() {
+            return None;
+        }
+        entry.paused = true;
+        Some(EngineStreamEvent::TurnQueueUpdated {
+            thread_id: thread_id.to_string(),
+            queued: to_summaries(&entry.queue),
+            paused: true,
+        })
+    }
+
+    fn pop_next_runnable(&self, thread_id: &str, worker_gen: u64) -> PopOutcome {
         let Ok(mut map) = self.queues.lock() else {
             return PopOutcome::Stop { event: None };
         };
         let Some(entry) = map.get_mut(thread_id) else {
             return PopOutcome::Stop { event: None };
         };
+        if !entry.worker_running || entry.worker_gen != worker_gen {
+            return PopOutcome::Stop { event: None };
+        }
+        if entry.steer_cancel_count > 0 {
+            return PopOutcome::WaitSteer(entry.steer_watch.subscribe());
+        }
         let next_is_steer = entry.queue.front().is_some_and(|q| q.steer);
         if next_is_steer || (!entry.paused && !entry.queue.is_empty()) {
             let item = entry.queue.pop_front().expect("checked non-empty");
@@ -372,6 +565,9 @@ impl TurnQueueRegistry {
                 entry.worker_running = false;
                 entry.active_queue_id = None;
                 entry.active_user_node_id = None;
+                entry.direct_active_count = 0;
+                entry.steer_cancel_count = 0;
+                let _ = entry.steer_watch.send(false);
             }
         }
     }
@@ -420,7 +616,20 @@ impl AgentTurnService {
         }
     }
 
-    fn spawn_queue_worker(&self, thread_id: String, initial_item: Option<QueuedTurn>) {
+    pub(super) fn begin_direct_turn_guard(&self, thread_id: &str) -> DirectTurnGuard {
+        self.runtime.turn_queues.increment_direct_active(thread_id);
+        DirectTurnGuard {
+            runtime: Arc::clone(&self.runtime),
+            thread_id: thread_id.to_string(),
+        }
+    }
+
+    fn spawn_queue_worker(
+        &self,
+        thread_id: String,
+        worker_gen: u64,
+        initial_item: Option<QueuedTurn>,
+    ) {
         let runtime = Arc::clone(&self.runtime);
         let profile_service = self.profile_service.clone();
         let tid_for_reg = thread_id.clone();
@@ -429,14 +638,21 @@ impl AgentTurnService {
             let mut running_guard = WorkerRunningGuard {
                 runtime: Arc::clone(&runtime),
                 thread_id: thread_id.clone(),
+                worker_gen,
                 active: true,
             };
 
             if let Some(item) = initial_item {
                 if let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await {
-                    let _ = service
+                    if service
                         .execute_queued_turn_with_guard(&thread_id, item, guard)
-                        .await;
+                        .await
+                        .is_err()
+                    {
+                        if let Some(ev) = runtime.turn_queues.pause_on_turn_error(&thread_id) {
+                            runtime.emit_tui(ev);
+                        }
+                    }
                 }
             }
 
@@ -444,12 +660,24 @@ impl AgentTurnService {
                 let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await else {
                     break;
                 };
-                match runtime.turn_queues.pop_next_runnable(&thread_id) {
+                match runtime.turn_queues.pop_next_runnable(&thread_id, worker_gen) {
+                    PopOutcome::WaitSteer(mut rx) => {
+                        drop(guard);
+                        if rx.wait_for(|cancelling| !*cancelling).await.is_err() {
+                            break;
+                        }
+                    }
                     PopOutcome::Run { item, event } => {
                         runtime.emit_tui(event);
-                        let _ = service
+                        if service
                             .execute_queued_turn_with_guard(&thread_id, item, guard)
-                            .await;
+                            .await
+                            .is_err()
+                        {
+                            if let Some(ev) = runtime.turn_queues.pause_on_turn_error(&thread_id) {
+                                runtime.emit_tui(ev);
+                            }
+                        }
                     }
                     PopOutcome::Stop { event } => {
                         if let Some(ev) = event {
@@ -464,7 +692,7 @@ impl AgentTurnService {
         });
         self.runtime
             .turn_queues
-            .register_worker_abort(&tid_for_reg, handle.abort_handle());
+            .register_worker_abort(&tid_for_reg, worker_gen, handle.abort_handle());
     }
 
     async fn execute_queued_turn_with_guard(
@@ -505,8 +733,8 @@ impl AgentTurnService {
             steer: false,
         };
         match self.runtime.turn_queues.enqueue(&canonical_id, item)? {
-            EnqueuePlan::StartImmediately(item) => {
-                self.spawn_queue_worker(canonical_id, Some(item));
+            EnqueuePlan::StartImmediately { item, worker_gen } => {
+                self.spawn_queue_worker(canonical_id, worker_gen, Some(item));
                 Ok(EnqueueTurnResult {
                     queue_id,
                     started: true,
@@ -514,8 +742,8 @@ impl AgentTurnService {
             }
             EnqueuePlan::Queued { event, spawn_drain } => {
                 self.runtime.emit_tui(event);
-                if spawn_drain {
-                    self.spawn_queue_worker(canonical_id, None);
+                if let Some(worker_gen) = spawn_drain {
+                    self.spawn_queue_worker(canonical_id, worker_gen, None);
                 }
                 Ok(EnqueueTurnResult {
                     queue_id,
@@ -555,8 +783,8 @@ impl AgentTurnService {
         let (_, canonical_id) = self.canonical_agent_thread_id(thread_id)?;
         let (event, spawn_drain) = self.runtime.turn_queues.resume(&canonical_id)?;
         self.runtime.emit_tui(event);
-        if spawn_drain {
-            self.spawn_queue_worker(canonical_id, None);
+        if let Some(worker_gen) = spawn_drain {
+            self.spawn_queue_worker(canonical_id, worker_gen, None);
         }
         Ok(())
     }
@@ -582,19 +810,33 @@ impl AgentTurnService {
             steer: true,
         };
         match self.runtime.turn_queues.steer(&canonical_id, item)? {
-            SteerPlan::StartImmediately(item) => {
-                self.spawn_queue_worker(canonical_id, Some(item));
+            SteerPlan::StartImmediately { item, worker_gen } => {
+                self.spawn_queue_worker(canonical_id, worker_gen, Some(item));
                 Ok(EnqueueTurnResult {
                     queue_id,
                     started: true,
                 })
             }
-            SteerPlan::QueuedAndCancel { event, spawn_drain } => {
+            SteerPlan::Queued {
+                event,
+                spawn_drain,
+                cancel_prev_paused,
+            } => {
+                let gate = cancel_prev_paused.map(|prev_paused| SteerCancelGuard {
+                    runtime: Arc::clone(&self.runtime),
+                    thread_id: canonical_id.clone(),
+                    queue_id: queue_id.clone(),
+                    prev_paused,
+                    committed: false,
+                });
                 self.runtime.emit_tui(event);
-                if spawn_drain {
-                    self.spawn_queue_worker(canonical_id.clone(), None);
+                if let Some(worker_gen) = spawn_drain {
+                    self.spawn_queue_worker(canonical_id.clone(), worker_gen, None);
                 }
-                self.cancel_acp_session_only(&canonical_id).await?;
+                if let Some(gate) = gate {
+                    self.cancel_acp_session_only(&canonical_id).await?;
+                    gate.commit();
+                }
                 Ok(EnqueueTurnResult {
                     queue_id,
                     started: false,
@@ -605,5 +847,59 @@ impl AgentTurnService {
 
     pub(super) async fn list_turn_queues(&self) -> Result<Vec<ThreadQueueSnapshot>, EngineError> {
         Ok(self.runtime.turn_queues.snapshot_all())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_turn(id: &str, steer: bool) -> QueuedTurn {
+        QueuedTurn {
+            queue_id: id.to_string(),
+            prompt: format!("p-{id}"),
+            attachments: Vec::new(),
+            created_at_ms: 1,
+            steer,
+        }
+    }
+
+    #[tokio::test]
+    async fn direct_active_blocks_immediate_enqueue_and_steer_and_worker_gen_rejects_stale() {
+        let reg = TurnQueueRegistry::default();
+        reg.increment_direct_active("t1");
+        assert!(matches!(
+            reg.enqueue("t1", dummy_turn("q1", false)).unwrap(),
+            EnqueuePlan::Queued { spawn_drain: Some(1), .. }
+        ));
+        assert!(matches!(
+            reg.steer("t1", dummy_turn("q2", true)).unwrap(),
+            SteerPlan::Queued {
+                spawn_drain: None,
+                cancel_prev_paused: Some(false),
+                ..
+            }
+        ));
+
+        let stale_handle = tokio::spawn(async {}).abort_handle();
+        let fresh_handle = tokio::spawn(async {}).abort_handle();
+        reg.register_worker_abort("t1", 999, stale_handle);
+        assert!(reg.lock_queues().unwrap().get("t1").unwrap().worker_abort.is_none());
+        reg.register_worker_abort("t1", 1, fresh_handle);
+        assert!(reg.lock_queues().unwrap().get("t1").unwrap().worker_abort.is_some());
+
+        reg.clear_worker_running("t1", 999);
+        assert!(reg.lock_queues().unwrap().get("t1").unwrap().worker_running);
+        assert!(matches!(
+            reg.pop_next_runnable("t1", 999),
+            PopOutcome::Stop { event: None }
+        ));
+        assert!(reg.lock_queues().unwrap().get("t1").unwrap().worker_running);
+
+        reg.finish_steer_cancel("t1");
+        assert!(matches!(
+            reg.pop_next_runnable("t1", 1),
+            PopOutcome::Run { item, .. } if item.queue_id == "q2"
+        ));
     }
 }

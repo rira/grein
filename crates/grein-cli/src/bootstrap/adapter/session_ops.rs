@@ -94,6 +94,11 @@ impl<E: GreinEngine> EngineClientPort<E> {
                 }
             })?;
         if !self.has_live_stream.load(Ordering::SeqCst) {
+            self.emit(TuiEngineEvent::TurnQueueUpdated {
+                thread_id: thread_id.to_string(),
+                queued: Vec::new(),
+                paused: false,
+            });
             self.emit(TuiEngineEvent::PlanUpdated {
                 thread_id: thread_id.to_string(),
                 entries: Vec::new(),
@@ -255,13 +260,17 @@ impl<E: GreinEngine> EngineClientPort<E> {
                 }
             })?;
         let turns = self.load_hydrated_turns(&summary.thread_id).await?;
+        let queue_map = self.fetch_turn_queue_map().await?;
+        let queue = queue_map.get(&summary.thread_id);
         let hydrated = HydratedThread {
             id: summary.thread_id,
             title: summary.title,
             custom_name: summary.custom_name,
             agent_provider: summary.agent_provider,
             turns,
-            ..HydratedThread::default()
+            queued_turns: queue.map(|q| q.queued_turns.clone()).unwrap_or_default(),
+            queue_paused: queue.is_some_and(|q| q.paused),
+            active_user_node_id: queue.and_then(|q| q.active_user_node_id.clone()),
         };
         if !self.has_live_stream.load(Ordering::SeqCst) {
             self.emit(TuiEngineEvent::ThreadCreated {

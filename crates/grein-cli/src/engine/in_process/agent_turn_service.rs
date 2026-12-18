@@ -168,6 +168,7 @@ impl AgentTurnService {
             ));
         }
         let (_, canonical_id) = self.canonical_agent_thread_id(thread_id)?;
+        let _direct_guard = self.begin_direct_turn_guard(&canonical_id);
         let turn_guard = self.runtime.acquire_thread_turn_lock(&canonical_id).await?;
         self.send_turn_inner_with_guard(&canonical_id, prompt, attachments, None, turn_guard)
             .await
@@ -228,7 +229,7 @@ impl AgentTurnService {
             .map_err(storage_err)?
             .ok_or_else(|| EngineError::NotFound(format!("thread {thread_id}")))?;
 
-        let stored_prompt = if prompt.is_empty() && !attachments.is_empty() {
+        let stored_prompt = if prompt.trim().is_empty() && !attachments.is_empty() {
             format!("[{} image attachment(s)]", attachments.len())
         } else {
             prompt.to_string()
@@ -265,7 +266,7 @@ impl AgentTurnService {
             thread_id: thread_id.to_string(),
             queue_id,
             user_node_id: user_node_id.0.to_string(),
-            content: stored_prompt,
+            content: prompt.to_string(),
             attachment_count: attachments.len(),
         });
         self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
@@ -623,16 +624,7 @@ impl AgentTurnService {
         let canonical_id = parse_typed_id::<ThreadId>(thread_id)
             .map(|tid| tid.0.to_string())
             .unwrap_or_else(|| thread_id.to_string());
-        let has_active_session = self
-            .runtime
-            .lock()
-            .map(|s| s.active_acp_sessions.contains_key(&canonical_id))
-            .unwrap_or(false);
-        if let Some(ev) = self
-            .runtime
-            .turn_queues
-            .pause_on_cancel(&canonical_id, has_active_session)
-        {
+        if let Some(ev) = self.runtime.turn_queues.pause_on_cancel(&canonical_id) {
             self.runtime.emit_tui(ev);
         }
         self.cancel_acp_session_only(&canonical_id).await

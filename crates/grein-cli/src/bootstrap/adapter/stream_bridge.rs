@@ -74,18 +74,22 @@ impl<E: GreinEngine> EngineClientPort<E> {
             .collect())
     }
 
+    pub(super) async fn fetch_turn_queue_map(
+        &self,
+    ) -> io::Result<std::collections::HashMap<String, grein_core::port::dto::ThreadQueueSnapshot>>
+    {
+        match self.client.list_turn_queues().await {
+            Ok(list) => Ok(list.into_iter().map(|q| (q.thread_id.clone(), q)).collect()),
+            Err(err) if is_unsupported_engine_error(&err) => Ok(std::collections::HashMap::new()),
+            Err(err) => Err(to_io(err)),
+        }
+    }
+
     pub(super) async fn hydrate_summaries(
         &self,
         summaries: Vec<ThreadSummary>,
     ) -> io::Result<Vec<HydratedThread>> {
-        let queue_map: std::collections::HashMap<
-            String,
-            grein_core::port::dto::ThreadQueueSnapshot,
-        > = match self.client.list_turn_queues().await {
-            Ok(list) => list.into_iter().map(|q| (q.thread_id.clone(), q)).collect(),
-            Err(err) if is_unsupported_engine_error(&err) => std::collections::HashMap::new(),
-            Err(err) => return Err(to_io(err)),
-        };
+        let queue_map = self.fetch_turn_queue_map().await?;
         let mut threads = Vec::with_capacity(summaries.len());
         for summary in summaries {
             let turns = self.load_hydrated_turns(&summary.thread_id).await?;

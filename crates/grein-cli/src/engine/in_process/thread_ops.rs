@@ -50,7 +50,8 @@ impl ThreadService {
             )));
         }
 
-        let _turn_guard = self.runtime.acquire_thread_turn_lock(thread_id).await?;
+        let canonical_id = tid.0.to_string();
+        let _turn_guard = self.runtime.acquire_thread_turn_lock(&canonical_id).await?;
         let thread = self
             .runtime
             .storage
@@ -64,8 +65,11 @@ impl ThreadService {
             )));
         }
 
-        self.runtime.reset_thread_acp_session(tid, thread_id).await?;
-        self.runtime.clear_thread_from_all_observers(thread_id);
+        self.runtime
+            .reset_thread_acp_session(tid, &canonical_id)
+            .await?;
+        self.runtime.turn_queues.clear_for_thread(&canonical_id);
+        self.runtime.clear_thread_from_all_observers(&canonical_id);
 
         let all_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let is_first_agent = all_threads
@@ -118,37 +122,42 @@ impl ThreadService {
         {
             let mut state = self.runtime.lock()?;
             state.last_node = Some(reset_leaf_id);
-            state.pending_thread_config.remove(thread_id);
+            state.pending_thread_config.remove(&canonical_id);
         }
 
+        self.runtime.emit_tui(EngineStreamEvent::TurnQueueUpdated {
+            thread_id: canonical_id.clone(),
+            queued: Vec::new(),
+            paused: false,
+        });
         self.runtime.emit_tui(EngineStreamEvent::PlanUpdated {
-            thread_id: thread_id.to_string(),
+            thread_id: canonical_id.clone(),
             entries: Vec::new(),
         });
         self.runtime
             .emit_tui(EngineStreamEvent::ContextUsageUpdated {
-                thread_id: thread_id.to_string(),
+                thread_id: canonical_id.clone(),
                 usage: ContextUsage::new(0, 0),
             });
         self.runtime.emit_tui(EngineStreamEvent::AgentMetaUpdated {
-            thread_id: thread_id.to_string(),
+            thread_id: canonical_id.clone(),
             model: None,
             mode: None,
             effort: None,
         });
         self.runtime
             .emit_tui(EngineStreamEvent::AgentConfigUpdated {
-                thread_id: thread_id.to_string(),
+                thread_id: canonical_id.clone(),
                 config_options: Vec::new(),
             });
         self.runtime
             .emit_tui(EngineStreamEvent::AgentCommandsUpdated {
-                thread_id: thread_id.to_string(),
+                thread_id: canonical_id.clone(),
                 commands: Vec::new(),
             });
         self.runtime
             .emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                thread_id: thread_id.to_string(),
+                thread_id: canonical_id,
                 status: "idle".to_string(),
             });
         let meta = self.runtime.compute_thread_metadata_async().await?;

@@ -745,3 +745,73 @@ async fn listener_unsolicited_after_user_node_insert_does_not_fork_onto_pre_user
 
     let _ = driver.shutdown().await;
 }
+
+#[tokio::test]
+async fn listener_prompt_completed_unsolicited_reloads_storage_leaf() {
+    use grein_core::model::{AuthorRole, ConversationNode};
+
+    let engine = InProcessEngine::in_memory().expect("in_memory");
+    let main = engine.ensure_main_thread().await.expect("main");
+    let tid: ThreadId = parse_typed_id(&main.thread_id).expect("tid");
+    let stale_leaf: NodeId = parse_typed_id(&main.active_leaf_id).expect("leaf");
+    let driver = dummy_driver().await;
+
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let h = spawn_session_listener(
+        Arc::clone(&engine.runtime),
+        tid,
+        main.thread_id.clone(),
+        "s-unsolicited-complete".into(),
+        Arc::clone(&driver),
+        stale_leaf,
+        ev_rx,
+        cmd_rx,
+    );
+
+    let external_node = ConversationNode::new(
+        NodeId::new(),
+        Some(stale_leaf),
+        AuthorRole::User,
+        "external leaf update".into(),
+    );
+    engine.runtime.storage.insert_node(&external_node).unwrap();
+    engine
+        .runtime
+        .storage
+        .update_thread_leaf(&tid, &external_node.id)
+        .unwrap();
+
+    ev_tx
+        .send(DriverEvent::StreamChunk {
+            session_id: "s-unsolicited-complete".into(),
+            text: "unsolicited reply".into(),
+        })
+        .unwrap();
+    ev_tx
+        .send(DriverEvent::PromptCompleted {
+            session_id: "s-unsolicited-complete".into(),
+            stop_reason: "end_turn".into(),
+            usage: None,
+        })
+        .unwrap();
+    drop(ev_tx);
+    drop(cmd_tx);
+    h.await.unwrap();
+
+    let thread = engine.runtime.storage.get_thread(&tid).unwrap().unwrap();
+    let asst = engine
+        .runtime
+        .storage
+        .get_node(&thread.active_leaf_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(asst.content, "unsolicited reply");
+    assert_eq!(
+        asst.parent_id,
+        Some(external_node.id),
+        "PromptCompleted in unsolicited phase must reload active leaf from storage"
+    );
+
+    let _ = driver.shutdown().await;
+}

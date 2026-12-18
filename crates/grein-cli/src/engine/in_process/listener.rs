@@ -103,16 +103,19 @@ impl ListenerContext {
         }
     }
 
+    fn reload_active_leaf_or_current(&self) -> NodeId {
+        self.runtime
+            .storage
+            .get_thread(&self.tid)
+            .ok()
+            .flatten()
+            .map(|t| t.active_leaf_id)
+            .unwrap_or(self.current_leaf_id)
+    }
+
     fn finalize_unsolicited_text(&mut self, accumulated_text: String) {
         if !accumulated_text.trim().is_empty() {
-            let parent_leaf = self
-                .runtime
-                .storage
-                .get_thread(&self.tid)
-                .ok()
-                .flatten()
-                .map(|t| t.active_leaf_id)
-                .unwrap_or(self.current_leaf_id);
+            let parent_leaf = self.reload_active_leaf_or_current();
             if let Ok(new_leaf) = self.runtime.persist_assistant_node(
                 self.tid,
                 parent_leaf,
@@ -607,6 +610,7 @@ impl ListenerContext {
             DriverEvent::PromptCompleted { usage, .. } => {
                 self.user_chunk_buf.clear();
                 let prev = std::mem::replace(&mut self.phase, TurnPhase::idle());
+                let is_solicited = prev.is_solicited();
                 let (mut done_tx, accumulated_text) = match prev {
                     TurnPhase::Solicited {
                         done_tx,
@@ -618,9 +622,14 @@ impl ListenerContext {
                     TurnPhase::Idle { .. } => (None, String::new()),
                 };
                 if !accumulated_text.is_empty() {
+                    let parent_leaf = if is_solicited {
+                        self.current_leaf_id
+                    } else {
+                        self.reload_active_leaf_or_current()
+                    };
                     match self.runtime.persist_assistant_node(
                         self.tid,
-                        self.current_leaf_id,
+                        parent_leaf,
                         accumulated_text,
                     ) {
                         Ok(new_leaf) => self.current_leaf_id = new_leaf,
