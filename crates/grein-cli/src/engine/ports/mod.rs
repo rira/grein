@@ -9,9 +9,9 @@ use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot, ServerInfo, SideQuestionContextMode,
-    SideQuestionDispatchResult, SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta,
-    WorktreeEntry,
+    EnqueueTurnResult, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
+    RemovedQueuedTurn, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
+    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeEntry,
 };
 use grein_core::profiles::{IsolationBackend, ProfileConfig, DEFAULT_PROFILE_NAME};
 use tokio::sync::mpsc;
@@ -294,6 +294,53 @@ pub trait AgentTurnPort: Send + Sync {
                 "send_turn_with_attachments not supported".to_string(),
             ))
         }
+    }
+    async fn enqueue_thread_turn(
+        &self,
+        _thread_id: &str,
+        _prompt: &str,
+        _attachments: &[ImageAttachment],
+    ) -> Result<EnqueueTurnResult, EngineError> {
+        Err(EngineError::Protocol(
+            "enqueue_thread_turn not supported".to_string(),
+        ))
+    }
+    async fn edit_queued_turn(
+        &self,
+        _thread_id: &str,
+        _queue_id: &str,
+        _prompt: &str,
+    ) -> Result<(), EngineError> {
+        Err(EngineError::Protocol(
+            "edit_queued_turn not supported".to_string(),
+        ))
+    }
+    async fn remove_queued_turn(
+        &self,
+        _thread_id: &str,
+        _queue_id: &str,
+    ) -> Result<RemovedQueuedTurn, EngineError> {
+        Err(EngineError::Protocol(
+            "remove_queued_turn not supported".to_string(),
+        ))
+    }
+    async fn resume_turn_queue(&self, _thread_id: &str) -> Result<(), EngineError> {
+        Err(EngineError::Protocol(
+            "resume_turn_queue not supported".to_string(),
+        ))
+    }
+    async fn steer_thread_turn(
+        &self,
+        _thread_id: &str,
+        _prompt: &str,
+        _attachments: &[ImageAttachment],
+    ) -> Result<EnqueueTurnResult, EngineError> {
+        Err(EngineError::Protocol(
+            "steer_thread_turn not supported".to_string(),
+        ))
+    }
+    async fn list_turn_queues(&self) -> Result<Vec<ThreadQueueSnapshot>, EngineError> {
+        Ok(Vec::new())
     }
     async fn resolve_permission(
         &self,

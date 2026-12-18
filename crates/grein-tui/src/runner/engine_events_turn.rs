@@ -29,7 +29,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             let (tool_count, start_ctx_opt, has_assistant_or_tools) =
                 app.dopamine.turn_metrics.finish_turn(&thread_id);
             if !has_assistant_or_tools && !had_thoughts && !was_cancelling {
-                if let Some(TranscriptBlock::UserTurn { content }) = app
+                if let Some(TranscriptBlock::UserTurn { content, .. }) = app
                     .thread_store
                     .thread_blocks
                     .get(&thread_id)
@@ -105,6 +105,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 if !has_active_step {
                     app.thread_store.thread_plan_collapsed.insert(thread_id.clone(), true);
                 }
+            }
+            if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+                blocks.clear_active_user_turns();
             }
             app.thread_store.thread_statuses
                 .insert(thread_id.clone(), "idle".to_string());
@@ -184,6 +187,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 app.thread_store.thread_turn_started_ms.remove(&thread_id);
                 app.thread_store.thread_thoughts.remove(&thread_id);
                 app.dopamine.turn_metrics.clear_thread(&thread_id);
+                if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+                    blocks.clear_active_user_turns();
+                }
             } else if matches!(status.as_str(), "streaming" | "executing" | "thinking") {
                 app.thread_store.thread_turn_started_ms
                     .entry(thread_id.clone())
@@ -279,6 +285,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.thread_active_tools.remove(&thread_id);
             app.thread_store.thread_turn_started_ms.remove(&thread_id);
             app.dopamine.turn_metrics.clear_thread(&thread_id);
+            if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+                blocks.clear_active_user_turns();
+            }
             app.thread_store
                 .thread_statuses
                 .insert(thread_id.clone(), "error".to_string());
@@ -310,6 +319,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.thread_active_tools.remove(&active);
             app.thread_store.thread_turn_started_ms.remove(&active);
             app.dopamine.turn_metrics.clear_thread(&active);
+            if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&active) {
+                blocks.clear_active_user_turns();
+            }
             app.thread_store.thread_statuses
                 .insert(active.clone(), "error".to_string());
             with_thread_transcript_mut(app, &active, |buf| {

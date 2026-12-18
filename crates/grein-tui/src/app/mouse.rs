@@ -379,12 +379,34 @@ impl App {
         }
     }
 
+    pub(super) fn try_handle_queued_strip_left_press(&mut self, pos: Position) -> bool {
+        let Some(hit_map) = self.interaction.queued_strip_hit_map.clone() else {
+            return false;
+        };
+        if hit_map.thread_id != self.thread_store.active_thread_id || !hit_map.area.contains(pos) {
+            return false;
+        }
+        if hit_map.resume_rect.is_some_and(|r| r.contains(pos)) {
+            self.clear_pane_selection();
+            return self.resume_turn_queue_for(&hit_map.thread_id);
+        }
+        if let Some(item) = hit_map.items.iter().find(|i| i.rect.contains(pos)) {
+            self.clear_pane_selection();
+            return self.pop_queued_prompt_by_id(&hit_map.thread_id, &item.queue_id);
+        }
+        false
+    }
+
     fn handle_left_press(&mut self, pos: Position, rects: PaneRects) -> bool {
         if let Some(tree_inner) = rects.tree_inner {
             if tree_inner.contains(pos) {
                 self.handle_tree_left_press(pos, tree_inner);
                 return true;
             }
+        }
+
+        if self.try_handle_queued_strip_left_press(pos) {
+            return true;
         }
 
         if let Some(composer_inner) = rects.composer_inner {

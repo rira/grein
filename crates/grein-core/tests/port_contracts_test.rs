@@ -436,6 +436,7 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             role: "user".into(),
             content: "hi".into(),
         }],
+        ..HydratedThread::default()
     };
 
     let stream_events: Vec<TuiEngineEvent> = vec![

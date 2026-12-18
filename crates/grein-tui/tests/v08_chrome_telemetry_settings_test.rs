@@ -59,6 +59,7 @@ fn seed_agent_and_term_app() -> App {
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -66,6 +67,7 @@ fn seed_agent_and_term_app() -> App {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -491,6 +493,7 @@ async fn runner_loads_and_persists_chrome_keymap_bang_shell_and_commands_complet
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 }],
             })
         }
@@ -592,6 +595,7 @@ fn agent_commands_updated_syncs_composer_completion_immediately() {
                 custom_name: None,
                 agent_provider: None,
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         },
     );

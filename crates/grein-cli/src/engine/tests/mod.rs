@@ -9,6 +9,7 @@ mod pty;
 mod rpc;
 mod thread_merge;
 mod threads;
+mod turn_queue;
 
 #[cfg(unix)]
 pub(super) fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {

@@ -58,6 +58,7 @@ fn seed_two_threads_app() -> App {
                         role: "user".to_string(),
                         content: "hello".to_string(),
                     }],
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-bg".to_string(),
@@ -65,6 +66,7 @@ fn seed_two_threads_app() -> App {
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -454,6 +456,7 @@ fn reconnect_preserves_split_prunes_deleted_threads_and_blocks_disconnected_subm
                 custom_name: None,
                 agent_provider: Some("agy".to_string()),
                 turns: Vec::new(),
+                ..HydratedThread::default()
             },
             HydratedThread {
                 id: "t-bg".to_string(),
@@ -461,6 +464,7 @@ fn reconnect_preserves_split_prunes_deleted_threads_and_blocks_disconnected_subm
                 custom_name: None,
                 agent_provider: Some("agy".to_string()),
                 turns: Vec::new(),
+                ..HydratedThread::default()
             },
         ],
     };
@@ -587,6 +591,7 @@ fn thread_deleted_auto_switch_promotes_deferred_permissions_and_updates_split_fo
                 custom_name: None,
                 agent_provider: Some("agy".to_string()),
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         },
     );

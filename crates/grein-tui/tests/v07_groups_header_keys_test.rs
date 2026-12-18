@@ -85,6 +85,7 @@ fn build_app_with_group() -> App {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "g1".to_string(),
@@ -92,6 +93,7 @@ fn build_app_with_group() -> App {
                     custom_name: Some("Backend".to_string()),
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "a1".to_string(),
@@ -99,6 +101,7 @@ fn build_app_with_group() -> App {
                     custom_name: None,
                     agent_provider: Some("codex".to_string()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "s1".to_string(),
@@ -106,6 +109,7 @@ fn build_app_with_group() -> App {
                     custom_name: Some("Dev".to_string()),
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -142,6 +146,7 @@ fn test_option1_agent_pane_header_variants() {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "r-named-remote".to_string(),
@@ -149,6 +154,7 @@ fn test_option1_agent_pane_header_variants() {
                     custom_name: Some("Auth".to_string()),
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "r-cwd".to_string(),
@@ -156,6 +162,7 @@ fn test_option1_agent_pane_header_variants() {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "r-fallback".to_string(),
@@ -163,6 +170,7 @@ fn test_option1_agent_pane_header_variants() {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "c-named-placeholder".to_string(),
@@ -170,6 +178,7 @@ fn test_option1_agent_pane_header_variants() {
                     custom_name: Some("Sub".to_string()),
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "c-title".to_string(),
@@ -177,6 +186,7 @@ fn test_option1_agent_pane_header_variants() {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -633,6 +643,7 @@ impl TuiEnginePort for GroupCapableEngine {
                 custom_name: None,
                 agent_provider: None,
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         })
     }
@@ -674,6 +685,7 @@ impl TuiEnginePort for GroupCapableEngine {
             custom_name: title.map(str::to_string),
             agent_provider: None,
             turns: Vec::new(),
+            ..HydratedThread::default()
         })
     }
 }
@@ -728,6 +740,7 @@ fn test_manage_a_and_s_spawn_siblings_while_group_spawns_children_and_f_forks() 
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "c1".to_string(),
@@ -735,6 +748,7 @@ fn test_manage_a_and_s_spawn_siblings_while_group_spawns_children_and_f_forks() 
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "g1".to_string(),
@@ -742,6 +756,7 @@ fn test_manage_a_and_s_spawn_siblings_while_group_spawns_children_and_f_forks() 
                     custom_name: Some("Backend".to_string()),
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "a1".to_string(),
@@ -749,6 +764,7 @@ fn test_manage_a_and_s_spawn_siblings_while_group_spawns_children_and_f_forks() 
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "s1".to_string(),
@@ -756,6 +772,7 @@ fn test_manage_a_and_s_spawn_siblings_while_group_spawns_children_and_f_forks() 
                     custom_name: Some("Group Shell".to_string()),
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },

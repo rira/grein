@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
@@ -20,10 +20,22 @@ pub(super) struct RunnerDispatchPorts {
 
 pub(super) const MAX_AGENT_OPTIONS_RETRIES: u8 = 3;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PendingLocalUserTurn {
+    pub(super) queue_id: Option<String>,
+    pub(super) raw_prompt: String,
+    pub(super) attachment_count: usize,
+}
+
 #[derive(Default)]
 pub(super) struct RunnerDispatchState {
     pub(super) pending_local_merges: HashMap<String, usize>,
     pub(super) fallback_applied_merges: HashMap<String, usize>,
+    pub(super) pending_local_user_turns: HashMap<String, VecDeque<PendingLocalUserTurn>>,
+    pub(super) local_to_server_queue_ids: HashMap<String, (String, String)>,
+    pub(super) claimed_local_queue_ids: HashSet<String>,
+    pub(super) deferred_pops: HashMap<String, String>,
+    pub(super) in_flight_pop_queue_ids: HashSet<String>,
     pub(super) clipboard_tasks: Vec<tokio::task::JoinHandle<()>>,
     pub(super) native_copy_tail: Option<tokio::sync::oneshot::Receiver<()>>,
     pub(super) paste_token_seq: u64,
@@ -118,11 +130,119 @@ pub(super) fn drain_pending_actions(
             );
             continue;
         }
-        if let AppAction::ResetThreadSession { ref thread_id }
-        | AppAction::SwitchThreadProvider { ref thread_id, .. } = action
-        {
+        if let AppAction::ResetThreadSession { ref thread_id } = action {
+            state.agent_options_retries.remove(thread_id);
+            super::local_events::clear_thread_queue_tracking(state, thread_id);
+        } else if let AppAction::SwitchThreadProvider { ref thread_id, .. } = action {
             state.requested_agent_options.remove(thread_id);
             state.agent_options_retries.remove(thread_id);
+        }
+        if let AppAction::SendPrompt {
+            ref thread_id,
+            ref prompt,
+        } = action
+        {
+            state
+                .pending_local_user_turns
+                .entry(thread_id.clone())
+                .or_default()
+                .push_back(PendingLocalUserTurn {
+                    queue_id: None,
+                    raw_prompt: prompt.clone(),
+                    attachment_count: 0,
+                });
+        }
+        if let AppAction::SendPromptWithAttachments {
+            ref thread_id,
+            ref prompt,
+            ref attachments,
+        } = action
+        {
+            state
+                .pending_local_user_turns
+                .entry(thread_id.clone())
+                .or_default()
+                .push_back(PendingLocalUserTurn {
+                    queue_id: None,
+                    raw_prompt: prompt.clone(),
+                    attachment_count: attachments.len(),
+                });
+        }
+        if let AppAction::EnqueuePrompt {
+            thread_id,
+            prompt,
+            attachments,
+        } = action
+        {
+            let local_id = app
+                .thread_store
+                .thread_queued_turns
+                .get(&thread_id)
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .find(|item| {
+                            item.queue_id.starts_with("local-pending-")
+                                && !state.claimed_local_queue_ids.contains(&item.queue_id)
+                                && !state.local_to_server_queue_ids.contains_key(&item.queue_id)
+                                && item.content == prompt
+                                && item.attachment_count == attachments.len()
+                        })
+                        .or_else(|| {
+                            items.iter().find(|item| {
+                                item.queue_id.starts_with("local-pending-")
+                                    && !state.claimed_local_queue_ids.contains(&item.queue_id)
+                                    && !state.local_to_server_queue_ids.contains_key(&item.queue_id)
+                            })
+                        })
+                        .map(|item| item.queue_id.clone())
+                });
+            if let Some(ref lid) = local_id {
+                state.claimed_local_queue_ids.insert(lid.clone());
+            }
+            super::dispatch::dispatch_enqueue_prompt(
+                Arc::clone(&ports.engine),
+                thread_id,
+                prompt,
+                attachments,
+                local_id,
+                ports.local_ev_tx.clone(),
+            );
+            continue;
+        }
+        if let AppAction::PopQueuedPrompt {
+            thread_id,
+            queue_id,
+        } = action
+        {
+            let resolved_queue_id = if queue_id.starts_with("local-pending-") {
+                if let Some((_, server_id)) = state.local_to_server_queue_ids.get(&queue_id) {
+                    server_id.clone()
+                } else {
+                    if state.in_flight_pop_queue_ids.insert(queue_id.clone()) {
+                        state.deferred_pops.insert(queue_id, thread_id);
+                    }
+                    continue;
+                }
+            } else {
+                queue_id
+            };
+            if !state.in_flight_pop_queue_ids.insert(resolved_queue_id.clone()) {
+                continue;
+            }
+            dispatch_action(
+                Arc::clone(&ports.engine),
+                Arc::clone(&ports.preferences),
+                preference_repo.clone(),
+                AppAction::PopQueuedPrompt {
+                    thread_id,
+                    queue_id: resolved_queue_id,
+                },
+                ports.local_ev_tx.clone(),
+                ports.err_tx.clone(),
+                &ports.pty_write_tx,
+            );
+            continue;
         }
         if let AppAction::MergeBranch {
             ref source_thread_id,

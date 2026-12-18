@@ -27,15 +27,17 @@ fn rank_command_match(cmd: &str, trimmed: &str, query_low: &str) -> Option<u8> {
         return Some(0);
     }
     let name_part = cmd.trim_start_matches(['/', ':']).to_ascii_lowercase();
-    if cmd.starts_with(trimmed) {
+    if cmd.eq_ignore_ascii_case(trimmed) {
         Some(0)
+    } else if cmd.starts_with(trimmed) {
+        Some(1)
     } else if cmd
         .to_ascii_lowercase()
         .starts_with(&trimmed.to_ascii_lowercase())
     {
-        Some(1)
-    } else if name_part.contains(query_low) {
         Some(2)
+    } else if name_part.contains(query_low) {
+        Some(3)
     } else {
         None
     }

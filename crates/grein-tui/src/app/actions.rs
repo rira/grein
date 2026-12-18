@@ -372,6 +372,23 @@ pub enum AppAction {
         prompt: String,
         attachments: Vec<grein_core::ImageAttachment>,
     },
+    EnqueuePrompt {
+        thread_id: String,
+        prompt: String,
+        attachments: Vec<grein_core::ImageAttachment>,
+    },
+    SteerPrompt {
+        thread_id: String,
+        prompt: String,
+        attachments: Vec<grein_core::ImageAttachment>,
+    },
+    PopQueuedPrompt {
+        thread_id: String,
+        queue_id: String,
+    },
+    ResumeTurnQueue {
+        thread_id: String,
+    },
     ResetThreadSession {
         thread_id: String,
     },

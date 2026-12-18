@@ -48,6 +48,7 @@ impl MockLiveEngine {
                 turns: Vec::new(),
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
             thread_meta: vec![ThreadMeta {
                 thread_id: trunk_id.to_string(),
@@ -239,6 +240,7 @@ impl TuiEnginePort for MockLiveEngine {
             turns: Vec::new(),
                                custom_name: None,
                                agent_provider: None,
+                               ..HydratedThread::default()
         });
         guard.thread_meta.push(ThreadMeta {
             thread_id: id.clone(),
@@ -274,6 +276,7 @@ impl TuiEnginePort for MockLiveEngine {
             turns: Vec::new(),
                          custom_name: None,
                          agent_provider: None,
+                         ..HydratedThread::default()
         };
         guard.threads.push(thread.clone());
         guard.thread_meta.push(ThreadMeta {
@@ -1035,6 +1038,7 @@ async fn test_e2e_context_only_nested_tree_and_gfm_table_transcript() {
             ],
             custom_name: None,
             agent_provider: None,
+            ..HydratedThread::default()
         },
         HydratedThread {
             id: "t-child".to_string(),
@@ -1042,6 +1046,7 @@ async fn test_e2e_context_only_nested_tree_and_gfm_table_transcript() {
             turns: Vec::new(),
             custom_name: None,
             agent_provider: None,
+            ..HydratedThread::default()
         },
         HydratedThread {
             id: "t-grand".to_string(),
@@ -1049,6 +1054,7 @@ async fn test_e2e_context_only_nested_tree_and_gfm_table_transcript() {
             turns: Vec::new(),
             custom_name: None,
             agent_provider: None,
+            ..HydratedThread::default()
         },
     ];
     let meta = vec![
@@ -1200,6 +1206,7 @@ async fn test_e2e_tree_vertical_scrolling_short_viewport() {
                 turns: Vec::new(),
                          custom_name: None,
                          agent_provider: None,
+                         ..HydratedThread::default()
             })
             .collect();
         let meta = (0..14)
@@ -1679,6 +1686,7 @@ async fn test_e2e_subagent_strip_and_bottom_status_bar_live_activity() {
                 turns: Vec::new(),
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         },
     );
@@ -1916,6 +1924,7 @@ async fn test_e2e_optimistic_fork_nesting_startup_subscription_order_and_metadat
                     turns: Vec::new(),
                                   custom_name: None,
                                   agent_provider: None,
+                                  ..HydratedThread::default()
                 }],
             })
         }
@@ -2171,6 +2180,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
             }],
             custom_name: None,
             agent_provider: None,
+            ..HydratedThread::default()
         },
         HydratedThread {
             id: "b1".to_string(),
@@ -2182,6 +2192,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
             }],
             custom_name: None,
             agent_provider: None,
+            ..HydratedThread::default()
         },
         HydratedThread {
             id: "b2".to_string(),
@@ -2193,6 +2204,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
             }],
             custom_name: None,
             agent_provider: None,
+            ..HydratedThread::default()
         },
         HydratedThread {
             id: "r2".to_string(),
@@ -2204,6 +2216,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
             }],
             custom_name: None,
             agent_provider: None,
+            ..HydratedThread::default()
         },
         HydratedThread {
             id: "r3".to_string(),
@@ -2215,6 +2228,7 @@ async fn test_e2e_compact_keymap_branch_cycling_root_switching_scroll_and_join_g
             }],
             custom_name: None,
             agent_provider: None,
+            ..HydratedThread::default()
         },
     ];
     let meta = vec![

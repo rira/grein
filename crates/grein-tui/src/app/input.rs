@@ -268,9 +268,18 @@ impl App {
             }
             if ctrl && !alt && !shift && matches!(key.code, KeyCode::Char('c' | 'C')) {
                 if self.active_thread_is_busy() {
+                    let tid = self.thread_store.active_thread_id.clone();
+                    if self
+                        .thread_store
+                        .thread_queued_turns
+                        .get(&tid)
+                        .is_some_and(|q| !q.is_empty())
+                    {
+                        self.thread_store.thread_queue_paused.insert(tid.clone());
+                    }
                     self.interaction.status_notice = Some("Cancelling active turn...".to_string());
                     self.pending_actions.push_back(AppAction::CancelTurn {
-                        thread_id: self.thread_store.active_thread_id.clone(),
+                        thread_id: tid,
                     });
                 } else if !self.composer.input_buffer.is_empty() || !self.composer.pending_attachments.is_empty() {
                     let had_text = !self.composer.input_buffer.is_empty();
@@ -290,6 +299,7 @@ impl App {
                     } else {
                         "Cleared attachments".to_string()
                     });
+                    self.promote_eligible_deferred_permissions();
                 } else {
                     let manage_hint = self.ui_prefs.keymap.display_for(BindableAction::EnterManageMode);
                     self.interaction.status_notice =
@@ -315,9 +325,18 @@ impl App {
                     self.composer.composer_completion = None;
                     self.composer.composer_completion_dismissed = true;
                 } else if self.active_thread_is_busy() {
+                    let tid = self.thread_store.active_thread_id.clone();
+                    if self
+                        .thread_store
+                        .thread_queued_turns
+                        .get(&tid)
+                        .is_some_and(|q| !q.is_empty())
+                    {
+                        self.thread_store.thread_queue_paused.insert(tid.clone());
+                    }
                     self.interaction.status_notice = Some("Cancelling active turn...".to_string());
                     self.pending_actions.push_back(AppAction::CancelTurn {
-                        thread_id: self.thread_store.active_thread_id.clone(),
+                        thread_id: tid,
                     });
                 } else {
                     self.clear_pane_selection();

@@ -6,8 +6,8 @@ pub use crate::status::now_epoch_ms;
 use crate::state::COMMAND_SPECS;
 use crate::app::render_cache::StatusNoticeKind;
 use crate::app::{AnchorItem, App, AppAction, ThreadItem};
-use crate::engine_port::{AgentSlashCommand, HydratedTurn};
-use crate::transcript::{ThreadTranscript, TranscriptBlock};
+use crate::engine_port::{AgentSlashCommand, HydratedTurn, QueuedTurnSummary};
+use crate::transcript::{ThreadTranscript, TranscriptBlock, UserTurnStatus};
 
 use super::tree_order::rebuild_tree_nodes;
 
@@ -244,11 +244,69 @@ pub fn sync_thread_blocks_md(app: &mut App, thread_id: &str) {
         .insert(thread_id.to_string(), md);
 }
 
-pub(super) fn build_blocks_from_turns(turns: &[HydratedTurn]) -> ThreadTranscript {
+pub(super) fn format_user_display_prompt(prompt: &str, attachment_count: usize) -> String {
+    let trimmed = prompt.trim();
+    if attachment_count == 0 {
+        trimmed.to_string()
+    } else {
+        let placeholder = format!("[{attachment_count} image attachment(s)]");
+        if trimmed.is_empty() || trimmed == placeholder {
+            placeholder
+        } else {
+            format!("{trimmed}\n{placeholder}")
+        }
+    }
+}
+
+pub(super) fn strip_unconfirmed_user_turn_md(
+    buf: &mut String,
+    raw_prompt: &str,
+    display_prompt: &str,
+) {
+    let candidates = [
+        render_node(&AuthorRole::User, display_prompt),
+        render_node(&AuthorRole::User, raw_prompt),
+    ];
+    for candidate in candidates {
+        let trimmed_candidate = candidate.trim_end_matches('\n');
+        let mut search_end = buf.len();
+        while let Some(pos) = buf[..search_end].rfind(trimmed_candidate) {
+            let at_line_start = pos == 0 || buf.as_bytes()[pos - 1] == b'\n';
+            let after_pos = pos + trimmed_candidate.len();
+            let at_line_end =
+                after_pos == buf.len() || buf.as_bytes().get(after_pos) == Some(&b'\n');
+            if at_line_start && at_line_end {
+                let mut remove_end = after_pos;
+                while buf.as_bytes().get(remove_end) == Some(&b'\n') {
+                    remove_end += 1;
+                }
+                buf.replace_range(pos..remove_end, "");
+                let trimmed_len = buf.trim_end_matches('\n').len();
+                buf.truncate(trimmed_len);
+                ensure_paragraph_break(buf);
+                return;
+            }
+            if pos == 0 {
+                break;
+            }
+            search_end = pos;
+        }
+    }
+}
+
+pub(super) fn build_blocks_from_turns(
+    turns: &[HydratedTurn],
+    active_user_node_id: Option<&str>,
+) -> ThreadTranscript {
     let mut blocks = ThreadTranscript::new();
     for turn in turns {
         if turn.role.eq_ignore_ascii_case("user") {
-            blocks.push_user(&turn.content);
+            let status = if active_user_node_id.is_some_and(|aid| aid == turn.id) {
+                UserTurnStatus::Active
+            } else {
+                UserTurnStatus::Completed
+            };
+            blocks.push_user_with_status(&turn.content, Some(turn.id.clone()), status);
         } else if turn.role.eq_ignore_ascii_case("system") {
             if let Some(landmark) = grein_core::DecisionLandmark::parse(&turn.content) {
                 blocks.push_join_landmark(
@@ -487,28 +545,48 @@ impl App {
         }
 
         let attachments = std::mem::take(&mut self.composer.pending_attachments);
-        let display_prompt = if attachments.is_empty() {
-            trimmed.to_string()
-        } else if trimmed.is_empty() {
-            format!("[{} image attachment(s)]", attachments.len())
-        } else {
-            format!("{trimmed}\n[{} image attachment(s)]", attachments.len())
-        };
-
-        ensure_paragraph_break(&mut self.thread_store.active_transcript_md);
-        self.thread_store.active_transcript_md
-            .push_str(&render_node(&AuthorRole::User, &display_prompt));
         if !trimmed.is_empty() {
             self.composer.composer_history.record(trimmed);
             self.composer.last_submitted_prompt = Some(trimmed.to_string());
             self.record_autocomplete_recent_prompt(trimmed);
         }
+
+        let pre_sync_id = self.thread_store.active_thread_id.clone();
+        let should_queue =
+            self.active_thread_is_busy() || self.thread_has_queued_or_paused(&pre_sync_id);
+        if should_queue {
+            let local_queue_id = self.next_local_queue_id();
+            self.thread_store
+                .thread_queued_turns
+                .entry(pre_sync_id.clone())
+                .or_default()
+                .push(QueuedTurnSummary {
+                    queue_id: local_queue_id,
+                    content: trimmed.to_string(),
+                    attachment_count: attachments.len(),
+                    created_at_ms: now_epoch_ms(),
+                });
+            self.clear_status_notice();
+            self.pending_actions.push_back(AppAction::EnqueuePrompt {
+                thread_id: pre_sync_id,
+                prompt: trimmed.to_string(),
+                attachments,
+            });
+            self.promote_eligible_deferred_permissions();
+            return;
+        }
+
+        let display_prompt = format_user_display_prompt(trimmed, attachments.len());
+
+        ensure_paragraph_break(&mut self.thread_store.active_transcript_md);
+        self.thread_store.active_transcript_md
+            .push_str(&render_node(&AuthorRole::User, &display_prompt));
         self.sync_anchors();
         let active_id = self.thread_store.active_thread_id.clone();
         self.thread_store.thread_blocks
             .entry(active_id.clone())
             .or_default()
-            .push_user(&display_prompt);
+            .push_user_with_status(&display_prompt, None, UserTurnStatus::Active);
         sync_thread_blocks_md(self, &active_id);
         self.transcript_viewport_mut(&active_id).scroll_to_bottom();
         let slash_tip = trimmed
@@ -570,6 +648,50 @@ impl App {
                     attachments,
                 });
         }
+        self.promote_eligible_deferred_permissions();
+    }
+
+    pub fn submit_steer_prompt(&mut self, prompt: impl Into<String>) {
+        self.worktree_panel.worktree_autocomplete_open = false;
+        self.worktree_panel.worktree_autocomplete_idx = 0;
+        self.composer.composer_completion = None;
+        self.composer.composer_completion_dismissed = false;
+        self.composer.slash_popup_idx = 0;
+        self.composer.slash_popup_dismissed = false;
+        self.composer.composer_history.reset_navigation();
+        let prompt = prompt.into();
+        let trimmed = prompt.trim();
+        let active_id = self.thread_store.active_thread_id.clone();
+
+        if trimmed.is_empty() && self.composer.pending_attachments.is_empty() {
+            if self.thread_store.thread_queue_paused.contains(&active_id) {
+                self.resume_turn_queue_for(&active_id);
+            }
+            return;
+        }
+        if self.daemon_disconnected.is_some() {
+            if self.composer.input_buffer.is_empty() {
+                self.composer.input_buffer = prompt;
+                self.composer.cursor_position = self.composer.input_buffer.len();
+            }
+            self.set_error_notice(
+                "Cannot steer while disconnected from background server",
+            );
+            return;
+        }
+        let attachments = std::mem::take(&mut self.composer.pending_attachments);
+        if !trimmed.is_empty() {
+            self.composer.composer_history.record(trimmed);
+            self.composer.last_submitted_prompt = Some(trimmed.to_string());
+            self.record_autocomplete_recent_prompt(trimmed);
+        }
+        self.set_positive_toast("Steering active turn...");
+        self.pending_actions.push_back(AppAction::SteerPrompt {
+            thread_id: active_id,
+            prompt: trimmed.to_string(),
+            attachments,
+        });
+        self.promote_eligible_deferred_permissions();
     }
 
     pub fn apply_agent_response(&mut self, response: &str) {

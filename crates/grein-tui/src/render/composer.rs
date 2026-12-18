@@ -777,6 +777,20 @@ pub(super) fn render_composer_pane(
                 Line::from(Span::styled(hint, Style::default().fg(theme.muted))).right_aligned(),
             );
         }
+    } else if state.is_thread_busy(thread_id) && composer_inner_width >= 18 {
+        let busy_hint = if composer_inner_width >= 48 {
+            " Enter queue · Ctrl+Enter steer · Ctrl+C cancel "
+        } else if composer_inner_width >= 32 {
+            " Enter queue · Ctrl+Enter steer "
+        } else {
+            " Ctrl+Enter steer "
+        };
+        if composer_inner_width as usize >= str_display_width(busy_hint) {
+            composer_block = composer_block.title_top(
+                Line::from(Span::styled(busy_hint, Style::default().fg(theme.muted)))
+                    .right_aligned(),
+            );
+        }
     }
     if let Some(footer_line) =
         super::pane_telemetry::format_agent_footer_line(state, thread_id, composer_area.width, theme)

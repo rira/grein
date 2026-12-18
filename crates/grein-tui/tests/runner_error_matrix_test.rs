@@ -125,6 +125,7 @@ impl TuiEnginePort for FailingMockEngine {
                 custom_name: None,
                 turns: Vec::new(),
                 agent_provider: None,
+                ..HydratedThread::default()
             }],
         }))
     }
@@ -179,6 +180,7 @@ impl TuiEnginePort for FailingMockEngine {
             custom_name: None,
             turns: Vec::new(),
             agent_provider: None,
+            ..HydratedThread::default()
         })
     }
 
@@ -282,6 +284,7 @@ impl TuiEnginePort for FailingMockEngine {
             custom_name: None,
             turns: Vec::new(),
             agent_provider: None,
+            ..HydratedThread::default()
         })
     }
 
@@ -367,6 +370,7 @@ impl TuiEnginePort for FailingMockEngine {
             custom_name: None,
             turns: Vec::new(),
             agent_provider: None,
+            ..HydratedThread::default()
         })
     }
 
@@ -579,6 +583,7 @@ fn single_thread_session(id: &str, title: &str) -> HydratedSession {
             custom_name: None,
             turns: Vec::new(),
             agent_provider: None,
+            ..HydratedThread::default()
         }],
     }
 }
@@ -797,6 +802,7 @@ async fn test_merge_failure_aborts_and_merge_fallback_completes_when_event_omitt
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-child".to_string(),
@@ -804,6 +810,7 @@ async fn test_merge_failure_aborts_and_merge_fallback_completes_when_event_omitt
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         };
@@ -959,6 +966,7 @@ async fn test_cancel_turn_permission_delete_and_rename_failures() {
                 custom_name: None,
                 turns: Vec::new(),
                 agent_provider: None,
+                ..HydratedThread::default()
             },
             HydratedThread {
                 id: "t-2".to_string(),
@@ -966,6 +974,7 @@ async fn test_cancel_turn_permission_delete_and_rename_failures() {
                 custom_name: None,
                 turns: Vec::new(),
                 agent_provider: None,
+                ..HydratedThread::default()
             },
         ],
     };
@@ -1613,6 +1622,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-2".to_string(),
@@ -1620,6 +1630,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -1765,6 +1776,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
                 custom_name: None,
                 turns: Vec::new(),
                 agent_provider: None,
+                ..HydratedThread::default()
             },
             HydratedThread {
                 id: "t-2".to_string(),
@@ -1772,6 +1784,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
                 custom_name: None,
                 turns: Vec::new(),
                 agent_provider: None,
+                ..HydratedThread::default()
             },
         ],
     });
@@ -1843,6 +1856,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-2".to_string(),
@@ -1850,6 +1864,7 @@ async fn test_open_config_picker_live_update_delete_close_and_thread_merged_edge
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },

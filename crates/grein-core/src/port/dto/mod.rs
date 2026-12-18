@@ -20,7 +20,8 @@ pub use agent::{
 pub use events::{EngineControlEvent, EngineStreamEvent, TuiEngineEvent};
 pub use pty::{PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot};
 pub use session::{
-    HydratedSession, HydratedThread, HydratedTurn, ServerInfo, SessionSnapshot, ShellCommandResult,
-    ThreadMeta, ThreadSummary, TranscriptEntry, TurnDispatchResult, UserPreferencesSnapshot,
-    WorktreeEntry,
+    EnqueueTurnResult, HydratedSession, HydratedThread, HydratedTurn, QueuedTurnSummary,
+    RemovedQueuedTurn, ServerInfo, SessionSnapshot, ShellCommandResult, ThreadMeta,
+    ThreadQueueSnapshot, ThreadSummary, TranscriptEntry, TurnDispatchResult,
+    UserPreferencesSnapshot, WorktreeEntry,
 };

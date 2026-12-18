@@ -52,6 +52,7 @@ fn seed_two_threads(app: &mut App) {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-branch".to_string(),
@@ -59,6 +60,7 @@ fn seed_two_threads(app: &mut App) {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -284,6 +286,7 @@ fn join_landmark_live_and_hydrated_render_cards_while_join_note_stays_plain() {
                         content: landmark_no_stats,
                     },
                 ],
+                ..HydratedThread::default()
             }],
         },
     );

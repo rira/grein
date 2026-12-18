@@ -645,6 +645,7 @@ async fn runner_dispatches_save_theme_color_override_to_engine() {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 }],
                 active_thread_id: "t1".to_string(),
             })
@@ -930,6 +931,7 @@ async fn runner_dispatches_preferences_through_preferences_port() {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 }],
                 active_thread_id: "t1".to_string(),
             })

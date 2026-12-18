@@ -119,3 +119,79 @@ fn v0120_diff_stats_and_thread_merged_serde_backwards_compat() {
     let decoded: EngineStreamEvent = serde_json::from_str(&encoded).expect("decode enriched");
     assert_eq!(decoded, enriched);
 }
+
+#[test]
+fn turn_queue_dtos_and_events_serde_roundtrip_and_compat() {
+    let legacy_hydrated: HydratedThread = serde_json::from_str(
+        r#"{"id":"t-1","title":"Main","turns":[{"id":"n-1","role":"user","content":"hi"}]}"#,
+    )
+    .expect("decode legacy HydratedThread");
+    assert!(legacy_hydrated.queued_turns.is_empty());
+    assert!(!legacy_hydrated.queue_paused);
+    assert_eq!(legacy_hydrated.active_user_node_id, None);
+    let legacy_json = serde_json::to_string(&legacy_hydrated).expect("encode legacy HydratedThread");
+    assert!(!legacy_json.contains("active_user_node_id"));
+
+    let summary = QueuedTurnSummary {
+        queue_id: "q-1".to_string(),
+        content: "follow up".to_string(),
+        attachment_count: 2,
+        created_at_ms: 1_700_000_000_000,
+    };
+    let summary_decoded: QueuedTurnSummary =
+        serde_json::from_str(&serde_json::to_string(&summary).unwrap()).unwrap();
+    assert_eq!(summary_decoded, summary);
+
+    let enqueue_res = EnqueueTurnResult {
+        queue_id: "q-1".to_string(),
+        started: false,
+    };
+    let enqueue_decoded: EnqueueTurnResult =
+        serde_json::from_str(&serde_json::to_string(&enqueue_res).unwrap()).unwrap();
+    assert_eq!(enqueue_decoded, enqueue_res);
+
+    let removed = RemovedQueuedTurn {
+        queue_id: "q-1".to_string(),
+        content: "follow up".to_string(),
+        attachments: vec![ImageAttachment {
+            mime_type: "image/png".to_string(),
+            data_base64: "AAAA".to_string(),
+            label: Some("shot.png".to_string()),
+        }],
+    };
+    let removed_decoded: RemovedQueuedTurn =
+        serde_json::from_str(&serde_json::to_string(&removed).unwrap()).unwrap();
+    assert_eq!(removed_decoded, removed);
+
+    let user_started = EngineStreamEvent::UserTurnStarted {
+        thread_id: "t-1".to_string(),
+        queue_id: Some("q-1".to_string()),
+        user_node_id: "u-1".to_string(),
+        content: "hello".to_string(),
+        attachment_count: 1,
+    };
+    let user_started_decoded: EngineStreamEvent =
+        serde_json::from_str(&serde_json::to_string(&user_started).unwrap()).unwrap();
+    assert_eq!(user_started_decoded, user_started);
+
+    let queue_updated = EngineStreamEvent::TurnQueueUpdated {
+        thread_id: "t-1".to_string(),
+        queued: vec![summary],
+        paused: true,
+    };
+    let queue_updated_decoded: EngineStreamEvent =
+        serde_json::from_str(&serde_json::to_string(&queue_updated).unwrap()).unwrap();
+    assert_eq!(queue_updated_decoded, queue_updated);
+
+    let transcript_updated = EngineStreamEvent::ThreadTranscriptUpdated {
+        thread_id: "t-1".to_string(),
+        turns: vec![HydratedTurn {
+            id: "n-1".to_string(),
+            role: "user".to_string(),
+            content: "hi".to_string(),
+        }],
+    };
+    let transcript_updated_decoded: EngineStreamEvent =
+        serde_json::from_str(&serde_json::to_string(&transcript_updated).unwrap()).unwrap();
+    assert_eq!(transcript_updated_decoded, transcript_updated);
+}

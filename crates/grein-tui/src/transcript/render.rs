@@ -4,7 +4,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::render_tools::{render_shell_execution, render_tool_call};
-use super::TranscriptBlock;
+use super::{TranscriptBlock, UserTurnStatus};
 
 pub(super) fn trim_trailing_newlines(text: &str) -> &str {
     text.trim_end_matches(['\r', '\n'])
@@ -177,15 +177,44 @@ pub(super) fn render_block_with_theme_tagged(
     out: &mut Vec<WrappableLine>,
 ) {
     match block {
-        TranscriptBlock::UserTurn { content } => {
+        TranscriptBlock::UserTurn {
+            content, status, ..
+        } => {
+            let is_active = *status == UserTurnStatus::Active;
             let mut plain_out = Vec::new();
-            let prompt_style = Style::default()
-                .fg(theme.user_accent)
-                .add_modifier(Modifier::BOLD);
-            let cont_style = Style::default().fg(theme.user_text);
+            let prompt_style = if is_active {
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+                    .fg(theme.user_accent)
+                    .add_modifier(Modifier::BOLD)
+            };
+            let cont_style = if is_active {
+                Style::default().fg(theme.accent)
+            } else {
+                Style::default().fg(theme.user_text)
+            };
+            let active_pill = || {
+                let mut pill_style = Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD);
+                if theme.selection_bg != ratatui::style::Color::Reset {
+                    pill_style = pill_style.bg(theme.selection_bg);
+                }
+                Span::styled(" ● working ", pill_style)
+            };
             let clean = trim_trailing_newlines(content);
             if clean.is_empty() {
-                plain_out.push(Line::from(Span::styled("❯ ", prompt_style)));
+                if is_active {
+                    plain_out.push(Line::from(vec![
+                        Span::styled("❯ ", prompt_style),
+                        active_pill(),
+                    ]));
+                } else {
+                    plain_out.push(Line::from(Span::styled("❯ ", prompt_style)));
+                }
                 push_plain_lines(out, plain_out);
                 return;
             }
@@ -200,7 +229,14 @@ pub(super) fn render_block_with_theme_tagged(
                 } else {
                     md_lines
                 };
-                plain_out.push(Line::from(Span::styled("❯", prompt_style)));
+                if is_active {
+                    plain_out.push(Line::from(vec![
+                        Span::styled("❯ ", prompt_style),
+                        active_pill(),
+                    ]));
+                } else {
+                    plain_out.push(Line::from(Span::styled("❯", prompt_style)));
+                }
                 plain_out.extend(body);
                 push_plain_lines(out, plain_out);
                 return;
@@ -226,17 +262,36 @@ pub(super) fn render_block_with_theme_tagged(
                 }
             };
             if wrapped.is_empty() {
-                out.push(WrappableLine::plain(Line::from(Span::styled("❯ ", prompt_style))));
+                if is_active {
+                    out.push(WrappableLine::plain(Line::from(vec![
+                        Span::styled("❯ ", prompt_style),
+                        active_pill(),
+                    ])));
+                } else {
+                    out.push(WrappableLine::plain(Line::from(Span::styled("❯ ", prompt_style))));
+                }
                 return;
             }
+            let mut appended_pill_inline = false;
+            let total_lines = wrapped.len();
             for (idx, (line, meta)) in wrapped.into_iter().zip(wrapped_meta).enumerate() {
-                let mut spans = Vec::with_capacity(line.spans.len() + 1);
+                let mut spans = Vec::with_capacity(line.spans.len() + 2);
                 if idx == 0 {
                     spans.push(Span::styled("❯ ", prompt_style));
                 } else {
                     spans.push(Span::styled("  ", cont_style));
                 }
                 spans.extend(line.spans);
+                if is_active && idx == total_lines - 1 {
+                    let line_w: usize = spans.iter().map(|s| display_width(s.content.as_ref())).sum();
+                    let pill = active_pill();
+                    let pill_w = display_width(pill.content.as_ref()) + 1;
+                    if width == 0 || line_w + pill_w <= width {
+                        spans.push(Span::raw(" "));
+                        spans.push(pill);
+                        appended_pill_inline = true;
+                    }
+                }
                 let mut w = WrappableLine::plain(Line::from(spans));
                 w.inline_code_ranges = meta
                     .inline_code_ranges
@@ -251,6 +306,12 @@ pub(super) fn render_block_with_theme_tagged(
                 w.joined_by_space = meta.joined_by_space;
                 w.hanging_indent_cols = if idx > 0 && meta.soft_wrapped { 2 } else { 0 };
                 out.push(w);
+            }
+            if is_active && !appended_pill_inline {
+                out.push(WrappableLine::plain(Line::from(vec![
+                    Span::raw("  "),
+                    active_pill(),
+                ])));
             }
         }
         TranscriptBlock::AssistantMarkdown { content } => {

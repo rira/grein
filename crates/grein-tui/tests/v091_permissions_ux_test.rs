@@ -315,6 +315,7 @@ async fn runner_dispatches_resolve_permission_decision_payload() {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 }],
             })
         }

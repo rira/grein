@@ -44,6 +44,7 @@ fn seed_two_agent_and_one_shell_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-b".to_string(),
@@ -51,6 +52,7 @@ fn seed_two_agent_and_one_shell_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-shell".to_string(),
@@ -58,6 +60,7 @@ fn seed_two_agent_and_one_shell_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },

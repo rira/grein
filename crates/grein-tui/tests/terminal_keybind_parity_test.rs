@@ -456,6 +456,7 @@ fn build_parity_app() -> (App, Arc<RecordingClipboard>) {
                     }],
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "c1".to_string(),
@@ -467,6 +468,7 @@ fn build_parity_app() -> (App, Arc<RecordingClipboard>) {
                     }],
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "c2".to_string(),
@@ -474,6 +476,7 @@ fn build_parity_app() -> (App, Arc<RecordingClipboard>) {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "s1".to_string(),
@@ -481,6 +484,7 @@ fn build_parity_app() -> (App, Arc<RecordingClipboard>) {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },

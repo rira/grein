@@ -207,8 +207,15 @@ fn test_sqlite_diverging_trunk_rewrite_prefix_truncation_and_full_replace() {
     let mut app = App::new();
     app.submit_composer_prompt("Q1".to_string());
     app.apply_agent_response("A1");
+    let active_id = app.thread_store.active_thread_id.clone();
+    app.thread_store
+        .thread_statuses
+        .insert(active_id.clone(), "idle".to_string());
     app.submit_composer_prompt("Q2".to_string());
     app.apply_agent_response("A2");
+    app.thread_store
+        .thread_statuses
+        .insert(active_id, "idle".to_string());
     app.persist_state_to_sqlite(&db_path);
 
     let orig_trunk_ids: Vec<NodeId> = {

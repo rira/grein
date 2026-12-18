@@ -55,12 +55,13 @@ When an Agent thread is active and focused, keystrokes first pass through active
 
 | Key | Behavior |
 | :--- | :--- |
-| `Enter` | Submit prompt, `/:<cmd>` Grein command, ACP `/<cmd>`, or `!command` inline shell execution |
-| `Shift+Enter`, `Ctrl+J`, `Alt+Enter`, `Ctrl+Enter` | Insert newline without submitting |
-| `↑` / `↓` | Move cursor up/down across wrapped visual lines inside multiline drafts (`composer_desired_col`); on the top (`↑`) or bottom (`↓`) visual row, cycle sent prompts, `/:cmd`, `!cmd`, and `/cmd` history while stashing and restoring your live draft |
+| `Enter` | Submit prompt (or append to the **Queued Strip** above Composer without interleaving while the active agent is busy), `/:<cmd>` Grein command, ACP `/<cmd>`, or `!command` inline shell execution |
+| `Ctrl+Enter` | Steer busy agent: cancel the active turn and send the prompt immediately (or resume a paused queue when empty); **inserts a newline when idle** |
+| `Shift+Enter`, `Ctrl+J`, `Alt+Enter` | Insert newline without submitting |
+| `↑` / `↓` | On an empty Composer when queued prompts exist, `↑` pops the latest queued item back into Composer for editing; otherwise move cursor up/down across wrapped visual lines (`composer_desired_col`) or, on the top (`↑`) / bottom (`↓`) visual row, cycle sent prompts, `/:cmd`, `!cmd`, and `/cmd` history while stashing and restoring your live draft |
 | `PageUp` / `PageDown` | Scroll active thread transcript up/down (`±10` lines, without `Shift`) |
-| `Ctrl+C` | Cancel active turn if busy (`streaming`/`executing`/`thinking`); otherwise clear non-empty input buffer or pending image attachments; if empty, display hint (`Use Ctrl+G then q (or /:quit) to exit`) |
-| `Esc` | Close active `/:worktree ` or `/` command popup if open; else cancel active turn if busy; else clear active right-pane mouse selection |
+| `Ctrl+C` | Cancel active turn if busy (`streaming`/`executing`/`thinking`) and **pause the turn queue** so queued prompts never fire unexpectedly (resume with `/:resume-queue`); otherwise clear non-empty input buffer or pending image attachments; if empty, display hint (`Use Ctrl+G then q (or /:quit) to exit`) |
+| `Esc` | Close active `/:worktree ` or `/` command popup if open; else cancel active turn if busy (and pause any non-empty turn queue); else clear active right-pane mouse selection |
 
 ### Readline Editing, Clipboard Text & Image Paste
 
@@ -237,6 +238,7 @@ Mouse events are handled when no modal is open (`Permission`, `SessionPicker`, `
 | :--- | :--- | :--- |
 | **Left click** | Sidebar (`Tree`) | Focus `MANAGE`, select clicked thread/worktree row, and load PTY snapshot / diff preview |
 | **Left click** | `Composer` | Focus `WRITE · AGENT` (`Composer`) and clear pane selection |
+| **Left click** | **Queued Strip** (above `Composer`) | Recall the clicked queued prompt back into `Composer` for editing and remove it from the turn queue |
 | **Left drag** | Right pane (`Transcript`, `Terminal`, `WorktreeDiff`) | Pane-scoped cell highlight clamped strictly inside `right_inner` (zero sidebar or `│` border bleed). Freezes a live PTY snapshot during drag, snaps wide CJK/emoji cells, strips trailing spaces, rejoins soft-wrapped lines, defers split focus changes during drag, and displays a transient bottom-bar copy hint (`Selection active · Ctrl+Shift+C / Ctrl+C copy · Esc clear` on Standard, `Selection active · Ctrl+C copy · Esc clear` on macOS). Copy explicitly via `Ctrl+Shift+C`, `Ctrl+C` (when a selection is active), or right-click |
 | **Double-click** | Right pane | Select word run (`alphanumeric`/`_`, whitespace, or symbol run) (`400 ms` click window) |
 | **Triple-click** | Right pane | Select logical line (or wrapped Markdown table cell) |
@@ -270,7 +272,9 @@ In **`WRITE · AGENT` (Composer)**, **all** Grein commands strictly require the 
 | `/:copy` | `:copy` | `/:copy` (last reply or PTY screen), `/:copy code` (last fenced code block), `/:copy all` (full transcript) |
 | `/:commands` | `:commands` | Fetch and display ACP-advertised agent slash commands (`available_commands_update`) |
 | `/:agent` | `:agent`, `:<provider> [title]` | Bare `/:agent` / `:agent` opens **`Select Agent`** modal. With `<provider> [title]` (or `:<provider> [title]` in palette), spawns a sibling thread inheriting `cwd` and sharing `parent_thread_id` (`None` at root depth 0, `Some(parent)` in sub-trees), then focuses `WRITE · AGENT` |
-| `/:resume` | `/:conversation`, `/:conversations`, `:resume`, `:conversation` | Open searchable **`SessionPickerModal`** to list and resume/load ACP agent sessions (`session/list`, `session/load`, `session/resume`) |
+| `/:resume` | `/:conversation`, `/:conversations`, `:resume`, `:conversation` | Open searchable **`SessionPickerModal`** to list and resume/load ACP agent sessions (`session/list`, `session/load`, `session/resume`) and broadcast the resumed transcript across attached instances |
+| `/:resume-queue` | `:resume-queue` | Resume draining a paused thread turn queue (after `Ctrl+C` pause) |
+| `/:unqueue` | `:unqueue` | `[index]` — Pop the latest (or 1-based `[index]`) queued prompt from the active thread's turn queue back into Composer for editing |
 | `/:btw` | `:btw` | `[question]` — Ask a read-only side question with thread context (`/:btw [thread context]`) |
 | `/:ask` | `:ask` | `[question]` — Ask a fresh context-free side question (`/:ask [fresh]`) |
 | `/:profile` | `:profile`, `:profiles` | Bare `:profile` / `/:profile` opens **`Select Profile`** modal. `:profile <name>` / `:profile switch <name>` switches to an existing matching root (or creates one if absent, honoring `prompt_on_enter`); `:profile new <name>` always creates a new root; `:profile default <name>` sets global default |

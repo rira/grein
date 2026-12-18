@@ -41,6 +41,8 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_store.thread_plan_collapsed.clear();
     app.thread_store.thread_active_tools.clear();
     app.thread_store.thread_turn_started_ms.clear();
+    app.thread_store.thread_queued_turns.clear();
+    app.thread_store.thread_queue_paused.clear();
     app.thread_store.pty_screens.clear();
     app.thread_store.pty_exit_codes.clear();
     app.thread_store.last_pty_sizes.clear();
@@ -48,6 +50,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.modals.clear_all_permissions_and_modals();
     app.interaction.settings_modal_hit_map = None;
     app.interaction.side_question_modal_hit_map = None;
+    app.interaction.queued_strip_hit_map = None;
     app.clear_pane_selection();
     app.interaction.frozen_pty_snapshot = None;
     app.render_cache.invalidate();
@@ -89,15 +92,30 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
 
     for t in &session.threads {
         let transcript = render_turns_md(&t.turns);
-        let blocks = build_blocks_from_turns(&t.turns);
+        let blocks = build_blocks_from_turns(&t.turns, t.active_user_node_id.as_deref());
         let anchors = parse_anchors_for_transcript(&transcript);
         app.thread_store.thread_blocks_synced_md
             .insert(t.id.clone(), transcript.clone());
         app.thread_store.thread_blocks.insert(t.id.clone(), blocks);
         app.thread_store.thread_transcripts.insert(t.id.clone(), transcript);
-        app.thread_store.thread_statuses
-            .entry(t.id.clone())
-            .or_insert_with(|| "idle".to_string());
+        if !t.queued_turns.is_empty() {
+            app.thread_store
+                .thread_queued_turns
+                .insert(t.id.clone(), t.queued_turns.clone());
+        }
+        if t.queue_paused {
+            app.thread_store.thread_queue_paused.insert(t.id.clone());
+        }
+        if t.active_user_node_id.is_some() {
+            app.thread_store
+                .thread_statuses
+                .insert(t.id.clone(), "streaming".to_string());
+        } else {
+            app.thread_store
+                .thread_statuses
+                .entry(t.id.clone())
+                .or_insert_with(|| "idle".to_string());
+        }
         if t.agent_provider.is_some() {
             app.thread_store.thread_meta
                 .entry(t.id.clone())
@@ -148,7 +166,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
 
 pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThread, cwd: Option<String>) {
     let transcript = render_turns_md(&thread.turns);
-    let blocks = build_blocks_from_turns(&thread.turns);
+    let blocks = build_blocks_from_turns(&thread.turns, thread.active_user_node_id.as_deref());
     let anchors = parse_anchors_for_transcript(&transcript);
     let incoming_custom = normalize_custom_name(thread.custom_name.as_deref());
     let tid = thread.id.clone();
@@ -157,9 +175,28 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
         .insert(tid.clone(), transcript.clone());
     app.thread_store.thread_blocks.insert(tid.clone(), blocks);
     app.thread_store.thread_transcripts.insert(tid.clone(), transcript.clone());
-    app.thread_store.thread_statuses
-        .entry(tid.clone())
-        .or_insert_with(|| "idle".to_string());
+    if thread.queued_turns.is_empty() {
+        app.thread_store.thread_queued_turns.remove(&tid);
+    } else {
+        app.thread_store
+            .thread_queued_turns
+            .insert(tid.clone(), thread.queued_turns.clone());
+    }
+    if thread.queue_paused {
+        app.thread_store.thread_queue_paused.insert(tid.clone());
+    } else {
+        app.thread_store.thread_queue_paused.remove(&tid);
+    }
+    if thread.active_user_node_id.is_some() {
+        app.thread_store
+            .thread_statuses
+            .insert(tid.clone(), "streaming".to_string());
+    } else {
+        app.thread_store
+            .thread_statuses
+            .entry(tid.clone())
+            .or_insert_with(|| "idle".to_string());
+    }
     app.thread_store.streaming_assistant_threads.remove(&tid);
     app.thread_store.thread_thoughts.remove(&tid);
     app.thread_store.thread_active_tool.remove(&tid);

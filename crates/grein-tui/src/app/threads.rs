@@ -465,6 +465,7 @@ impl App {
         self.composer.composer_desired_col = None;
         self.interaction.pending_g_prefix = false;
         self.clear_pane_selection();
+        self.interaction.queued_strip_hit_map = None;
         if target_thread != self.thread_store.active_thread_id {
             self.interaction.transcript_search.clear();
         }
@@ -687,13 +688,106 @@ impl App {
             .to_string()
     }
 
-    pub fn active_thread_is_busy(&self) -> bool {
+    pub fn is_thread_busy(&self, thread_id: &str) -> bool {
         matches!(
-            self.thread_store.thread_statuses
-                .get(&self.thread_store.active_thread_id)
+            self.thread_store
+                .thread_statuses
+                .get(thread_id)
                 .map(String::as_str),
             Some("streaming" | "executing" | "thinking")
         )
+    }
+
+    pub fn active_thread_is_busy(&self) -> bool {
+        self.is_thread_busy(&self.thread_store.active_thread_id)
+    }
+
+    pub fn thread_has_queued_or_paused(&self, thread_id: &str) -> bool {
+        self.thread_store.thread_queue_paused.contains(thread_id)
+            || self
+                .thread_store
+                .thread_queued_turns
+                .get(thread_id)
+                .is_some_and(|q| !q.is_empty())
+    }
+
+    pub(crate) fn next_local_queue_id(&mut self) -> String {
+        self.thread_store.next_local_queue_seq =
+            self.thread_store.next_local_queue_seq.wrapping_add(1);
+        format!("local-pending-{}", self.thread_store.next_local_queue_seq)
+    }
+
+    pub(crate) fn has_composer_draft_for(&self, thread_id: &str) -> bool {
+        if thread_id == self.thread_store.active_thread_id {
+            !self.composer.input_buffer.is_empty() || !self.composer.pending_attachments.is_empty()
+        } else {
+            self.thread_store
+                .thread_drafts
+                .get(thread_id)
+                .is_some_and(|d| !d.is_empty())
+                || self
+                    .thread_store
+                    .thread_pending_attachments
+                    .get(thread_id)
+                    .is_some_and(|a| !a.is_empty())
+        }
+    }
+
+    pub(crate) fn pop_queued_prompt_by_id(&mut self, thread_id: &str, queue_id: &str) -> bool {
+        let Some(items) = self.thread_store.thread_queued_turns.get(thread_id) else {
+            return false;
+        };
+        if !items.iter().any(|i| i.queue_id == queue_id) {
+            return false;
+        }
+        if self.has_composer_draft_for(thread_id) {
+            self.set_persistent_notice(
+                "Clear or send current draft before recalling a queued prompt",
+            );
+            return false;
+        }
+        if self.pending_actions.iter().any(|a| {
+            matches!(
+                a,
+                AppAction::PopQueuedPrompt {
+                    thread_id: tid,
+                    queue_id: qid,
+                } if tid == thread_id && qid == queue_id
+            )
+        }) {
+            return false;
+        }
+        self.pending_actions.push_back(AppAction::PopQueuedPrompt {
+            thread_id: thread_id.to_string(),
+            queue_id: queue_id.to_string(),
+        });
+        true
+    }
+
+    pub(crate) fn pop_latest_queued_prompt_for_active(&mut self) -> bool {
+        let active_id = self.thread_store.active_thread_id.clone();
+        let Some(queue_id) = self
+            .thread_store
+            .thread_queued_turns
+            .get(&active_id)
+            .and_then(|q| q.last())
+            .map(|item| item.queue_id.clone())
+        else {
+            return false;
+        };
+        self.pop_queued_prompt_by_id(&active_id, &queue_id)
+    }
+
+    pub(crate) fn resume_turn_queue_for(&mut self, thread_id: &str) -> bool {
+        if !self.thread_has_queued_or_paused(thread_id) {
+            return false;
+        }
+        self.thread_store.thread_queue_paused.remove(thread_id);
+        self.pending_actions.push_back(AppAction::ResumeTurnQueue {
+            thread_id: thread_id.to_string(),
+        });
+        self.set_positive_toast("Resuming queued turns");
+        true
     }
 
     pub fn selected_or_active_thread_id(&self) -> String {

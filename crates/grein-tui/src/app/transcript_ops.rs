@@ -155,11 +155,20 @@ impl App {
             Some(blocks) if !blocks.is_empty() => {
                 display_md.is_empty()
                     || self
-                        .thread_store.thread_blocks_synced_md
+                        .thread_store
+                        .thread_blocks_synced_md
                         .get(thread_id)
                         .is_some_and(|synced| synced == display_md)
             }
-            _ => false,
+            Some(_) => {
+                display_md.is_empty()
+                    && self
+                        .thread_store
+                        .thread_blocks_synced_md
+                        .get(thread_id)
+                        .is_some_and(String::is_empty)
+            }
+            None => false,
         }
     }
 

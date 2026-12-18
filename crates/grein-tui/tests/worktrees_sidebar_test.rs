@@ -137,6 +137,7 @@ fn setup_multi_repo_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-auth".to_string(),
@@ -144,6 +145,7 @@ fn setup_multi_repo_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -151,6 +153,7 @@ fn setup_multi_repo_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -825,6 +828,7 @@ impl TuiEnginePort for MockWorktreeEngine {
                 turns: Vec::new(),
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         })
     }

@@ -471,6 +471,9 @@ fn test_composer_command_parsing_and_root_join_guard() {
     assert_eq!(app.interaction.status_notice, None);
 
     app.set_focus(FocusedPane::Composer);
+    app.thread_store
+        .thread_statuses
+        .insert("t-main".to_string(), "idle".to_string());
     app.composer.input_buffer = "explain tree".to_string();
     app.composer.cursor_position = app.composer.input_buffer.len();
     app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));

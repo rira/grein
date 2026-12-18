@@ -266,6 +266,22 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: None,
     },
     CommandSpec {
+        name: "resume-queue",
+        aliases: &[],
+        category: "Session",
+        arg_hint: "",
+        description: "Resume paused prompt queue on active thread",
+        bindable_action: None,
+    },
+    CommandSpec {
+        name: "unqueue",
+        aliases: &[],
+        category: "Session",
+        arg_hint: "[index]",
+        description: "Pop queued prompt back to composer for editing",
+        bindable_action: None,
+    },
+    CommandSpec {
         name: "btw",
         aliases: &[],
         category: "Session",

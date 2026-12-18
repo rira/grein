@@ -94,10 +94,19 @@ impl TranscriptViewport {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UserTurnStatus {
+    Active,
+    #[default]
+    Completed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscriptBlock {
     UserTurn {
         content: String,
+        node_id: Option<String>,
+        status: UserTurnStatus,
     },
     AssistantMarkdown {
         content: String,
@@ -145,6 +154,26 @@ pub struct ThreadTranscript {
     pub blocks: Vec<TranscriptBlock>,
 }
 
+fn is_attachment_placeholder(s: &str) -> bool {
+    let t = s.trim();
+    t.starts_with('[')
+        && t.ends_with(" image attachment(s)]")
+        && t[1..t.len() - " image attachment(s)]".len()]
+            .parse::<usize>()
+            .is_ok_and(|n| n > 0)
+}
+
+fn matches_local_user_turn_content(
+    block_content: &str,
+    raw_content: &str,
+    display_content: &str,
+) -> bool {
+    block_content == display_content
+        || block_content == raw_content
+        || block_content.trim() == raw_content.trim()
+        || (block_content.trim().is_empty() && is_attachment_placeholder(display_content))
+}
+
 impl ThreadTranscript {
     pub fn new() -> Self {
         Self::default()
@@ -159,9 +188,129 @@ impl ThreadTranscript {
     }
 
     pub fn push_user(&mut self, content: impl Into<String>) {
+        self.push_user_with_status(content, None, UserTurnStatus::Completed);
+    }
+
+    pub fn push_user_with_status(
+        &mut self,
+        content: impl Into<String>,
+        node_id: Option<String>,
+        status: UserTurnStatus,
+    ) {
+        if status == UserTurnStatus::Active {
+            self.clear_active_user_turns();
+        }
         self.blocks.push(TranscriptBlock::UserTurn {
             content: content.into(),
+            node_id,
+            status,
         });
+    }
+
+    pub fn clear_active_user_turns(&mut self) {
+        for block in &mut self.blocks {
+            if let TranscriptBlock::UserTurn { status, .. } = block {
+                if *status == UserTurnStatus::Active {
+                    *status = UserTurnStatus::Completed;
+                }
+            }
+        }
+    }
+
+    pub fn active_user_node_id(&self) -> Option<&str> {
+        self.blocks.iter().rev().find_map(|block| match block {
+            TranscriptBlock::UserTurn {
+                node_id: Some(id),
+                status: UserTurnStatus::Active,
+                ..
+            } => Some(id.as_str()),
+            _ => None,
+        })
+    }
+
+    pub fn has_user_turn_node_id(&self, target_node_id: &str) -> bool {
+        self.blocks.iter().any(|block| {
+            matches!(
+                block,
+                TranscriptBlock::UserTurn {
+                    node_id: Some(id),
+                    ..
+                } if id == target_node_id
+            )
+        })
+    }
+
+    pub fn activate_user_turn_by_node_id(&mut self, target_node_id: &str) -> bool {
+        let mut found = false;
+        for block in &mut self.blocks {
+            if let TranscriptBlock::UserTurn {
+                node_id, status, ..
+            } = block
+            {
+                if node_id.as_deref() == Some(target_node_id) {
+                    *status = UserTurnStatus::Active;
+                    found = true;
+                } else if *status == UserTurnStatus::Active {
+                    *status = UserTurnStatus::Completed;
+                }
+            }
+        }
+        found
+    }
+
+    pub fn bind_pending_local_user_turn(
+        &mut self,
+        user_node_id: &str,
+        raw_content: &str,
+        display_content: &str,
+    ) -> bool {
+        let matched_idx = self.blocks.iter().rposition(|block| {
+            matches!(
+                block,
+                TranscriptBlock::UserTurn {
+                    node_id: None,
+                    content,
+                    ..
+                } if matches_local_user_turn_content(content, raw_content, display_content)
+            )
+        });
+        let Some(idx) = matched_idx else {
+            return false;
+        };
+        self.clear_active_user_turns();
+        if let Some(TranscriptBlock::UserTurn {
+            node_id, status, ..
+        }) = self.blocks.get_mut(idx)
+        {
+            *node_id = Some(user_node_id.to_string());
+            *status = UserTurnStatus::Active;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn remove_unconfirmed_local_user_turn(
+        &mut self,
+        raw_content: &str,
+        display_content: &str,
+    ) -> bool {
+        let matched_idx = self.blocks.iter().rposition(|block| {
+            matches!(
+                block,
+                TranscriptBlock::UserTurn {
+                    node_id: None,
+                    content,
+                    ..
+                } if matches_local_user_turn_content(content, raw_content, display_content)
+            )
+        });
+        if let Some(idx) = matched_idx {
+            self.blocks.remove(idx);
+            true
+        } else {
+            false
+        }
     }
 
     pub fn append_assistant_chunk(&mut self, chunk: &str) {
@@ -519,7 +668,7 @@ impl ThreadTranscript {
         let mut parts = Vec::new();
         for block in &self.blocks {
             match block {
-                TranscriptBlock::UserTurn { content } => {
+                TranscriptBlock::UserTurn { content, .. } => {
                     let clean = trim_trailing_newlines(content);
                     let mut out = String::new();
                     for (idx, line) in clean.split('\n').enumerate() {

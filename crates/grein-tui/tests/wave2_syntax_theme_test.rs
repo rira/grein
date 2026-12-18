@@ -361,6 +361,7 @@ fn pty_interior_adapts_rgb_to_256color_and_themes_default_cells() {
                 custom_name: None,
                 agent_provider: None,
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         },
     );
@@ -450,6 +451,7 @@ fn plain_fences_have_dim_weight_parity_and_split_titles_and_borders_show_focus_c
                     custom_name: Some("Alpha".into()),
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "a2".into(),
@@ -457,6 +459,7 @@ fn plain_fences_have_dim_weight_parity_and_split_titles_and_borders_show_focus_c
                     custom_name: Some("Beta".into()),
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -537,6 +540,7 @@ fn split_view_ansi_pty_interior_with_256color_support_emits_no_rgb_cells() {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".into(),
@@ -544,6 +548,7 @@ fn split_view_ansi_pty_interior_with_256color_support_emits_no_rgb_cells() {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -744,6 +749,7 @@ fn tree_navigator_selected_unfocused_contrast_and_syntax_attribute_wcag_aa() {
                     custom_name: Some("ShellBox".into()),
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 }],
             },
         );
@@ -796,6 +802,7 @@ fn panel_bg_reset_with_white_text_emits_zero_white_fg_across_group_checklist_and
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "a1".into(),
@@ -803,6 +810,7 @@ fn panel_bg_reset_with_white_text_emits_zero_white_fg_across_group_checklist_and
                     custom_name: None,
                     agent_provider: Some("agy".into()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },

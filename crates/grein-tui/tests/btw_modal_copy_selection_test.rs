@@ -122,6 +122,7 @@ fn setup_btw_app_with_answer(answer: &str) -> (App, Arc<RecordingClipboard>) {
                 custom_name: None,
                 agent_provider: Some("agy".to_string()),
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         },
     );

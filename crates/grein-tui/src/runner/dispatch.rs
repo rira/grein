@@ -4,10 +4,10 @@ use tokio::sync::mpsc;
 
 use crate::app::{normalize_custom_name, AppAction};
 use crate::engine_port::{
-    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, HydratedSession,
-    HydratedThread, PreferencesPort, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
-    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort,
-    WorktreeEntry,
+    AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EnqueueTurnResult,
+    HydratedSession, HydratedThread, PreferencesPort, ProfileSummary, ProviderQuotaSnapshot,
+    PtyScreenSnapshot, RemovedQueuedTurn, SubagentSnapshot, SubagentTranscriptSnapshot,
+    ThreadMeta, TuiEngineEvent, TuiEnginePort, WorktreeEntry,
 };
 
 use super::dispatch_prefs::try_dispatch_pref_action;
@@ -124,6 +124,68 @@ pub(super) enum RunnerLocalEvent {
         subagent_id: String,
         snapshot: Option<SubagentTranscriptSnapshot>,
     },
+    TurnEnqueueConfirmed {
+        thread_id: String,
+        raw_prompt: String,
+        attachment_count: usize,
+        result: EnqueueTurnResult,
+    },
+    TurnDispatchFailed {
+        thread_id: String,
+        raw_prompt: String,
+        attachment_count: usize,
+        err: String,
+    },
+    PromptEnqueued {
+        thread_id: String,
+        local_id: Option<String>,
+        result: EnqueueTurnResult,
+    },
+    PromptEnqueueFailed {
+        thread_id: String,
+        local_id: Option<String>,
+        err: String,
+    },
+    QueuedPromptPopped {
+        thread_id: String,
+        removed: RemovedQueuedTurn,
+    },
+    QueuedPromptPopFailed {
+        thread_id: String,
+        queue_id: String,
+        err: String,
+    },
+}
+
+pub(super) fn dispatch_enqueue_prompt(
+    engine: Arc<dyn TuiEnginePort>,
+    thread_id: String,
+    prompt: String,
+    attachments: Vec<grein_core::ImageAttachment>,
+    local_id: Option<String>,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+) {
+    tokio::spawn(async move {
+        match engine
+            .enqueue_thread_turn(&thread_id, &prompt, &attachments)
+            .await
+        {
+            Ok(result) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::PromptEnqueued {
+                    thread_id,
+                    local_id,
+                    result,
+                });
+            }
+            Err(err) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::PromptEnqueueFailed {
+                    thread_id,
+                    local_id,
+                    err: err.to_string(),
+                });
+            }
+        }
+    });
 }
 
 pub(super) async fn poll_metadata_to_local(
@@ -168,8 +230,23 @@ pub(super) fn dispatch_action(
     match action {
         AppAction::SendPrompt { thread_id, prompt } => {
             tokio::spawn(async move {
-                if let Err(err) = engine.send_turn(&thread_id, &prompt).await {
-                    let _ = err_tx.send((Some(thread_id), err.to_string()));
+                match engine.enqueue_thread_turn(&thread_id, &prompt, &[]).await {
+                    Ok(result) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::TurnEnqueueConfirmed {
+                            thread_id,
+                            raw_prompt: prompt,
+                            attachment_count: 0,
+                            result,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::TurnDispatchFailed {
+                            thread_id,
+                            raw_prompt: prompt,
+                            attachment_count: 0,
+                            err: err.to_string(),
+                        });
+                    }
                 }
             });
         }
@@ -629,11 +706,79 @@ pub(super) fn dispatch_action(
             attachments,
         } => {
             tokio::spawn(async move {
+                let attachment_count = attachments.len();
+                match engine
+                    .enqueue_thread_turn(&thread_id, &prompt, &attachments)
+                    .await
+                {
+                    Ok(result) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::TurnEnqueueConfirmed {
+                            thread_id,
+                            raw_prompt: prompt,
+                            attachment_count,
+                            result,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::TurnDispatchFailed {
+                            thread_id,
+                            raw_prompt: prompt,
+                            attachment_count,
+                            err: err.to_string(),
+                        });
+                    }
+                }
+            });
+        }
+        AppAction::EnqueuePrompt {
+            thread_id,
+            prompt,
+            attachments,
+        } => {
+            dispatch_enqueue_prompt(engine, thread_id, prompt, attachments, None, local_ev_tx);
+        }
+        AppAction::SteerPrompt {
+            thread_id,
+            prompt,
+            attachments,
+        } => {
+            tokio::spawn(async move {
                 if let Err(err) = engine
-                    .send_turn_with_attachments(&thread_id, &prompt, &attachments)
+                    .steer_thread_turn(&thread_id, &prompt, &attachments)
                     .await
                 {
                     let _ = err_tx.send((Some(thread_id), err.to_string()));
+                }
+            });
+        }
+        AppAction::PopQueuedPrompt {
+            thread_id,
+            queue_id,
+        } => {
+            tokio::spawn(async move {
+                match engine.remove_queued_turn(&thread_id, &queue_id).await {
+                    Ok(removed) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::QueuedPromptPopped {
+                            thread_id,
+                            removed,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::QueuedPromptPopFailed {
+                            thread_id,
+                            queue_id,
+                            err: err.to_string(),
+                        });
+                    }
+                }
+            });
+        }
+        AppAction::ResumeTurnQueue { thread_id } => {
+            tokio::spawn(async move {
+                if let Err(err) = engine.resume_turn_queue(&thread_id).await {
+                    let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                        "Failed to resume queue: {err}"
+                    )));
                 }
             });
         }

@@ -13,12 +13,13 @@ pub struct AppLayout {
 
 pub type WorkspaceLayout = AppLayout;
 
-/// Layout partitioning the workspace panes plus optional docked plan strip, bottom subagent strip, and 1-line status bar.
+/// Layout partitioning the workspace panes plus optional docked plan strip, queued strip, bottom subagent strip, and 1-line status bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChromeLayout {
     pub tree_area: Rect,
     pub transcript_area: Rect,
     pub plan_strip_area: Option<Rect>,
+    pub queued_strip_area: Option<Rect>,
     pub composer_area: Rect,
     pub subagent_strip_area: Option<Rect>,
     pub status_bar_area: Rect,
@@ -108,124 +109,137 @@ pub fn compute_layout_with_plan_and_composer_options(
     sidebar_hidden: bool,
     composer_hidden: bool,
 ) -> ChromeLayout {
+    compute_layout_with_strips_and_composer_options(
+        area,
+        subagent_rows,
+        plan_rows,
+        0,
+        composer_extra_rows,
+        sidebar_hidden,
+        composer_hidden,
+    )
+}
+
+/// Computes the chrome layout with optional docked plan strip, queued strip, and extra Composer rows.
+pub fn compute_layout_with_strips_and_composer_options(
+    area: Rect,
+    subagent_rows: u16,
+    plan_rows: u16,
+    queued_rows: u16,
+    composer_extra_rows: u16,
+    sidebar_hidden: bool,
+    composer_hidden: bool,
+) -> ChromeLayout {
     let status_h = u16::from(area.height > 0);
-    let (top_area, plan_strip_area, composer_area, subagent_strip_area, status_bar_area) =
-        if composer_hidden {
-            if subagent_rows == 0 {
-                let vertical = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([Constraint::Min(0), Constraint::Length(status_h)])
-                    .split(area);
-                (
-                    vertical[0],
-                    None,
-                    Rect::new(area.x, vertical[1].y, area.width, 0),
-                    None,
-                    vertical[1],
-                )
-            } else {
-                let max_strip = area.height.saturating_sub(4).max(1);
-                let strip_h = subagent_rows.min(max_strip);
-                let vertical = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([
-                        Constraint::Min(0),
-                        Constraint::Length(strip_h),
-                        Constraint::Length(status_h),
-                    ])
-                    .split(area);
-                (
-                    vertical[0],
-                    None,
-                    Rect::new(area.x, vertical[1].y, area.width, 0),
-                    Some(vertical[1]),
-                    vertical[2],
-                )
-            }
+    let (
+        top_area,
+        plan_strip_area,
+        queued_strip_area,
+        composer_area,
+        subagent_strip_area,
+        status_bar_area,
+    ) = if composer_hidden {
+        if subagent_rows == 0 {
+            let vertical = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Min(0), Constraint::Length(status_h)])
+                .split(area);
+            (
+                vertical[0],
+                None,
+                None,
+                Rect::new(area.x, vertical[1].y, area.width, 0),
+                None,
+                vertical[1],
+            )
         } else {
-            let strip_h = if subagent_rows == 0 {
-                0
-            } else {
-                let max_strip = area.height.saturating_sub(7).max(1);
-                subagent_rows.min(max_strip)
-            };
-            let avail_extra = area.height.saturating_sub(3 + 3 + strip_h + status_h);
-            let composer_h = 3 + composer_extra_rows.min(avail_extra);
-            let plan_h = if plan_rows == 0 {
-                0
-            } else {
-                let avail_for_plan = area.height.saturating_sub(3 + composer_h + strip_h + status_h);
-                plan_rows.min(avail_for_plan)
-            };
-            match (plan_h > 0, strip_h > 0) {
-                (false, false) => {
-                    let vertical = Layout::default()
-                        .direction(Direction::Vertical)
-                        .constraints([
-                            Constraint::Min(3),
-                            Constraint::Length(composer_h),
-                            Constraint::Length(status_h),
-                        ])
-                        .split(area);
-                    (vertical[0], None, vertical[1], None, vertical[2])
-                }
-                (true, false) => {
-                    let vertical = Layout::default()
-                        .direction(Direction::Vertical)
-                        .constraints([
-                            Constraint::Min(3),
-                            Constraint::Length(plan_h),
-                            Constraint::Length(composer_h),
-                            Constraint::Length(status_h),
-                        ])
-                        .split(area);
-                    (
-                        vertical[0],
-                        Some(vertical[1]),
-                        vertical[2],
-                        None,
-                        vertical[3],
-                    )
-                }
-                (false, true) => {
-                    let vertical = Layout::default()
-                        .direction(Direction::Vertical)
-                        .constraints([
-                            Constraint::Min(3),
-                            Constraint::Length(composer_h),
-                            Constraint::Length(strip_h),
-                            Constraint::Length(status_h),
-                        ])
-                        .split(area);
-                    (
-                        vertical[0],
-                        None,
-                        vertical[1],
-                        Some(vertical[2]),
-                        vertical[3],
-                    )
-                }
-                (true, true) => {
-                    let vertical = Layout::default()
-                        .direction(Direction::Vertical)
-                        .constraints([
-                            Constraint::Min(3),
-                            Constraint::Length(plan_h),
-                            Constraint::Length(composer_h),
-                            Constraint::Length(strip_h),
-                            Constraint::Length(status_h),
-                        ])
-                        .split(area);
-                    (
-                        vertical[0],
-                        Some(vertical[1]),
-                        vertical[2],
-                        Some(vertical[3]),
-                        vertical[4],
-                    )
-                }
-            }
+            let max_strip = area.height.saturating_sub(4).max(1);
+            let strip_h = subagent_rows.min(max_strip);
+            let vertical = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Min(0),
+                    Constraint::Length(strip_h),
+                    Constraint::Length(status_h),
+                ])
+                .split(area);
+            (
+                vertical[0],
+                None,
+                None,
+                Rect::new(area.x, vertical[1].y, area.width, 0),
+                Some(vertical[1]),
+                vertical[2],
+            )
+        }
+    } else {
+        let strip_h = if subagent_rows == 0 {
+            0
+        } else {
+            let max_strip = area.height.saturating_sub(7).max(1);
+            subagent_rows.min(max_strip)
         };
+        let avail_extra = area.height.saturating_sub(3 + 3 + strip_h + status_h);
+        let composer_h = 3 + composer_extra_rows.min(avail_extra);
+        let avail_for_plan = area.height.saturating_sub(3 + composer_h + strip_h + status_h);
+        let plan_h = if plan_rows == 0 {
+            0
+        } else {
+            plan_rows.min(avail_for_plan)
+        };
+        let avail_for_queued = avail_for_plan.saturating_sub(plan_h);
+        let queued_h = if queued_rows == 0 {
+            0
+        } else {
+            queued_rows.min(avail_for_queued)
+        };
+
+        let mut constraints = vec![Constraint::Min(3)];
+        if plan_h > 0 {
+            constraints.push(Constraint::Length(plan_h));
+        }
+        if queued_h > 0 {
+            constraints.push(Constraint::Length(queued_h));
+        }
+        constraints.push(Constraint::Length(composer_h));
+        if strip_h > 0 {
+            constraints.push(Constraint::Length(strip_h));
+        }
+        constraints.push(Constraint::Length(status_h));
+
+        let vertical = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints(constraints)
+            .split(area);
+        let mut idx = 0usize;
+        let top = vertical[idx];
+        idx += 1;
+        let plan = if plan_h > 0 {
+            let r = vertical[idx];
+            idx += 1;
+            Some(r)
+        } else {
+            None
+        };
+        let queued = if queued_h > 0 {
+            let r = vertical[idx];
+            idx += 1;
+            Some(r)
+        } else {
+            None
+        };
+        let comp = vertical[idx];
+        idx += 1;
+        let sub = if strip_h > 0 {
+            let r = vertical[idx];
+            idx += 1;
+            Some(r)
+        } else {
+            None
+        };
+        let status = vertical[idx];
+        (top, plan, queued, comp, sub, status)
+    };
 
     let (tree_area, transcript_area) = if sidebar_hidden {
         (
@@ -240,6 +254,7 @@ pub fn compute_layout_with_plan_and_composer_options(
         tree_area,
         transcript_area,
         plan_strip_area,
+        queued_strip_area,
         composer_area,
         subagent_strip_area,
         status_bar_area,

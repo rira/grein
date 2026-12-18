@@ -67,6 +67,7 @@ fn setup_session_app() -> App {
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-2".to_string(),
@@ -74,6 +75,7 @@ fn setup_session_app() -> App {
                     custom_name: None,
                     agent_provider: Some("claude".to_string()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -142,6 +144,9 @@ fn resume_and_conversation_commands_intercept_and_prefill_query_without_send_tur
         "/resume auth bug",
         "/conversation billing",
     ] {
+        app.thread_store
+            .thread_statuses
+            .insert("t-1".to_string(), "idle".to_string());
         app.pending_actions.clear();
         app.modals.active = None;
         app.submit_composer_prompt(bare);
@@ -429,6 +434,9 @@ fn slash_popup_renders_descriptions_cycles_completes_and_dismisses() {
     assert_eq!(app.selected_slash_popup_index(cands.len()), 0);
 
     // Typing '/res' falls back to /:resume guidance without hijacking Enter
+    app.thread_store
+        .thread_statuses
+        .insert("t-1".to_string(), "idle".to_string());
     app.pending_actions.clear();
     type_str(&mut app, "res");
     assert_eq!(
@@ -436,7 +444,7 @@ fn slash_popup_renders_descriptions_cycles_completes_and_dismisses() {
             .into_iter()
             .map(|c| c.command)
             .collect::<Vec<_>>(),
-        vec!["/:resume"]
+        vec!["/:resume", "/:resume-queue"]
     );
     app.handle_key_event(key(KeyCode::Enter));
     assert!(app.session_picker().is_none());
@@ -448,14 +456,14 @@ fn slash_popup_renders_descriptions_cycles_completes_and_dismisses() {
         })
     );
 
-    // Typing '/:res' narrows to /:resume, Right completes without submitting
+    // Typing '/:res' narrows to /:resume (and /:resume-queue), Right completes without submitting
     type_str(&mut app, "/:res");
     assert_eq!(
         app.slash_popup_candidates()
             .into_iter()
             .map(|c| c.command)
             .collect::<Vec<_>>(),
-        vec!["/:resume"]
+        vec!["/:resume", "/:resume-queue"]
     );
     app.handle_key_event(key(KeyCode::Right));
     assert_eq!(app.composer_input(), "/:resume");
@@ -513,6 +521,7 @@ async fn runner_resumes_reused_and_new_threads_hydrates_commands_eagerly_and_non
                         custom_name: None,
                         agent_provider: Some("agy".to_string()),
                         turns: Vec::new(),
+                        ..HydratedThread::default()
                     },
                     HydratedThread {
                         id: "t-2".to_string(),
@@ -520,6 +529,7 @@ async fn runner_resumes_reused_and_new_threads_hydrates_commands_eagerly_and_non
                         custom_name: None,
                         agent_provider: Some("agy".to_string()),
                         turns: Vec::new(),
+                        ..HydratedThread::default()
                     },
                 ],
             })
@@ -641,6 +651,7 @@ async fn runner_resumes_reused_and_new_threads_hydrates_commands_eagerly_and_non
                         content: format!("Reply in {session_id}"),
                     },
                 ],
+                ..HydratedThread::default()
             })
         }
     }

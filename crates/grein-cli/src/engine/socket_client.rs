@@ -75,6 +75,7 @@ impl UnixSocketEngineClient {
                 | "list_workspace_files"
                 | "session.list_agent_providers"
                 | "list_agent_providers"
+                | "session.list_turn_queues"
         )
     }
 

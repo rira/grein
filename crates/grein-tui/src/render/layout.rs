@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::app::{AppState, FocusedPane, SidebarMode, ThreadItem};
-use crate::layout::{compute_layout_with_plan_and_composer_options, ChromeLayout};
+use crate::layout::{compute_layout_with_strips_and_composer_options, ChromeLayout};
 use crate::theme::{ThemePalette, ThemePreset};
 use crate::ui::tree::TreeNode;
 use crate::ui::build_sidebar_tree_layout_from_app;
@@ -553,11 +553,13 @@ pub(super) fn compute_app_layout_with_home(
     home_dir: Option<&str>,
 ) -> ChromeLayout {
     let plan_rows = crate::render::checklist::plan_strip_height(state, composer_hidden);
+    let queued_rows = crate::render::queued_strip::queued_strip_height(state, composer_hidden);
     let composer_extra_rows = u16::from(!composer_hidden && !state.composer.pending_attachments.is_empty());
-    let mut layout = compute_layout_with_plan_and_composer_options(
+    let mut layout = compute_layout_with_strips_and_composer_options(
         area,
         subagent_rows,
         plan_rows,
+        queued_rows,
         composer_extra_rows,
         state.ui_prefs.sidebar_hidden,
         composer_hidden,
@@ -574,6 +576,10 @@ pub(super) fn compute_app_layout_with_home(
         if let Some(ref mut ps) = layout.plan_strip_area {
             ps.x = right_x;
             ps.width = right_w;
+        }
+        if let Some(ref mut qs) = layout.queued_strip_area {
+            qs.x = right_x;
+            qs.width = right_w;
         }
         if !composer_hidden && layout.composer_area.width > 0 {
             layout.composer_area.x = right_x;
@@ -602,6 +608,9 @@ pub(crate) fn apply_composer_auto_grow(layout: &mut ChromeLayout, visual_line_co
             layout.transcript_area.height = layout.transcript_area.height.saturating_sub(delta);
             if let Some(ref mut ps) = layout.plan_strip_area {
                 ps.y = ps.y.saturating_sub(delta);
+            }
+            if let Some(ref mut qs) = layout.queued_strip_area {
+                qs.y = qs.y.saturating_sub(delta);
             }
             layout.composer_area.y = layout.composer_area.y.saturating_sub(delta);
             layout.composer_area.height += delta;

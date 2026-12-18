@@ -122,6 +122,7 @@ impl TuiEnginePort for SqliteBackedEngine {
                 turns,
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         })
     }
@@ -168,6 +169,7 @@ fn sample_session() -> HydratedSession {
             ],
                           custom_name: None,
                           agent_provider: None,
+                          ..HydratedThread::default()
         }],
     }
 }
@@ -501,6 +503,7 @@ fn test_apply_engine_event_routes_branches_streaming_tools_shell_and_ignores_bla
                 turns: Vec::new(),
                         custom_name: None,
                         agent_provider: None,
+                        ..HydratedThread::default()
             },
         },
     );
