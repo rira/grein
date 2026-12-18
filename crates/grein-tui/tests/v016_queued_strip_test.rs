@@ -433,9 +433,24 @@ fn active_user_turn_pickup_indicator_and_transcript_sync_update_app_view() {
 
 #[tokio::test]
 async fn runner_dispatches_tui_engine_port_queue_methods() {
-    #[derive(Default)]
+    use grein_tui::runner::run_with_engine_events;
+    use std::time::Duration;
+
     struct RecordingQueueEngine {
         calls: Mutex<Vec<String>>,
+        event_tx: mpsc::UnboundedSender<TuiEngineEvent>,
+        event_rx: Mutex<Option<mpsc::UnboundedReceiver<TuiEngineEvent>>>,
+    }
+
+    impl RecordingQueueEngine {
+        fn new() -> Self {
+            let (tx, rx) = mpsc::unbounded_channel();
+            Self {
+                calls: Mutex::new(Vec::new()),
+                event_tx: tx,
+                event_rx: Mutex::new(Some(rx)),
+            }
+        }
     }
 
     #[async_trait::async_trait]
@@ -446,6 +461,7 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
                 threads: vec![HydratedThread {
                     id: "a1".to_string(),
                     title: "Agent One".to_string(),
+                    active_user_node_id: Some("u-0".to_string()),
                     ..HydratedThread::default()
                 }],
             })
@@ -470,8 +486,11 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
             Ok(())
         }
         async fn subscribe_events(&self) -> io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
-            let (_tx, rx) = mpsc::unbounded_channel();
-            Ok(rx)
+            self.event_rx
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or_else(|| io::Error::other("already subscribed"))
         }
         async fn enqueue_thread_turn(
             &self,
@@ -487,18 +506,6 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
                 started: false,
                 queue_id: "q-1".to_string(),
             })
-        }
-        async fn edit_queued_turn(
-            &self,
-            thread_id: &str,
-            queue_id: &str,
-            prompt: &str,
-        ) -> io::Result<()> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("edit:{thread_id}:{queue_id}:{prompt}"));
-            Ok(())
         }
         async fn remove_queued_turn(
             &self,
@@ -536,35 +543,76 @@ async fn runner_dispatches_tui_engine_port_queue_methods() {
         }
     }
 
-    let engine = Arc::new(RecordingQueueEngine::default());
-    let port: Arc<dyn TuiEnginePort> = engine.clone();
-    let enq = port
-        .enqueue_thread_turn("a1", "queued item", &[])
-        .await
-        .expect("enqueue");
-    assert!(!enq.started);
-    port.edit_queued_turn("a1", "q-1", "edited prompt")
-        .await
-        .expect("edit");
-    let removed = port.remove_queued_turn("a1", "q-1").await.expect("remove");
-    assert_eq!(removed.content, "edited prompt");
-    port.resume_turn_queue("a1").await.expect("resume");
-    let steered = port
-        .steer_thread_turn("a1", "steer now", &[])
-        .await
-        .expect("steer");
-    assert!(steered.started);
+    async fn wait_call(engine: &RecordingQueueEngine, expected: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !engine.calls.lock().unwrap().iter().any(|c| c == expected) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for call {expected:?}; got {:?}",
+                *engine.calls.lock().unwrap()
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    let engine = Arc::new(RecordingQueueEngine::new());
+    let (key_tx, key_rx) = mpsc::unbounded_channel();
+    let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
+    let runner = tokio::spawn({
+        let engine = Arc::clone(&engine) as Arc<dyn TuiEnginePort>;
+        async move { run_with_engine_events(&mut terminal, App::new(), engine, key_rx).await }
+    });
+
+    // 1. EnqueuePrompt via Enter while busy
+    for ch in "queued item".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
+    wait_call(&engine, "enqueue:a1:queued item").await;
+
+    // 2. PopQueuedPrompt via Up (also resolves local-pending-* -> q-1)
+    key_tx.send(Event::Key(key(KeyCode::Up, KeyModifiers::NONE))).unwrap();
+    wait_call(&engine, "remove:a1:q-1").await;
+    // Allow QueuedPromptPopped local event to populate composer before Ctrl+Enter
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    // 3. SteerPrompt via Ctrl+Enter
+    key_tx
+        .send(Event::Key(key(KeyCode::Enter, KeyModifiers::CONTROL)))
+        .unwrap();
+    wait_call(&engine, "steer:a1:edited prompt").await;
+
+    // 4. ResumeTurnQueue via /:resume-queue when paused
+    let _ = engine.event_tx.send(TuiEngineEvent::TurnQueueUpdated {
+        thread_id: "a1".to_string(),
+        queued: vec![make_queued_item("q-2", "waiting prompt")],
+        paused: true,
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    for ch in "/:resume-queue".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
+    wait_call(&engine, "resume:a1").await;
+
+    // Quit cleanly (thread a1 is busy, so confirm with 'y')
+    for ch in "/:quit".chars() {
+        key_tx.send(Event::Key(key(KeyCode::Char(ch), KeyModifiers::NONE))).unwrap();
+    }
+    key_tx.send(Event::Key(key(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    key_tx.send(Event::Key(key(KeyCode::Char('y'), KeyModifiers::NONE))).unwrap();
+
+    runner.await.unwrap().unwrap();
 
     let recorded = engine.calls.lock().unwrap().clone();
     assert_eq!(
         recorded,
         vec![
             "enqueue:a1:queued item",
-            "edit:a1:q-1:edited prompt",
             "remove:a1:q-1",
+            "steer:a1:edited prompt",
             "resume:a1",
-            "steer:a1:steer now",
         ]
     );
-    let _ = Event::Resize(100, 30);
 }

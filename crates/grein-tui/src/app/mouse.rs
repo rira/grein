@@ -383,18 +383,16 @@ impl App {
         let Some(hit_map) = self.interaction.queued_strip_hit_map.clone() else {
             return false;
         };
-        if !hit_map.area.contains(pos) {
+        if hit_map.thread_id != self.thread_store.active_thread_id || !hit_map.area.contains(pos) {
             return false;
         }
         if hit_map.resume_rect.is_some_and(|r| r.contains(pos)) {
             self.clear_pane_selection();
-            self.resume_turn_queue_for(&hit_map.thread_id);
-            return true;
+            return self.resume_turn_queue_for(&hit_map.thread_id);
         }
         if let Some(item) = hit_map.items.iter().find(|i| i.rect.contains(pos)) {
             self.clear_pane_selection();
-            self.pop_queued_prompt_by_id(&hit_map.thread_id, &item.queue_id);
-            return true;
+            return self.pop_queued_prompt_by_id(&hit_map.thread_id, &item.queue_id);
         }
         false
     }

@@ -154,6 +154,26 @@ pub struct ThreadTranscript {
     pub blocks: Vec<TranscriptBlock>,
 }
 
+fn is_attachment_placeholder(s: &str) -> bool {
+    let t = s.trim();
+    t.starts_with('[')
+        && t.ends_with(" image attachment(s)]")
+        && t[1..t.len() - " image attachment(s)]".len()]
+            .parse::<usize>()
+            .is_ok_and(|n| n > 0)
+}
+
+fn matches_local_user_turn_content(
+    block_content: &str,
+    raw_content: &str,
+    display_content: &str,
+) -> bool {
+    block_content == display_content
+        || block_content == raw_content
+        || block_content.trim() == raw_content.trim()
+        || (block_content.trim().is_empty() && is_attachment_placeholder(display_content))
+}
+
 impl ThreadTranscript {
     pub fn new() -> Self {
         Self::default()
@@ -251,7 +271,7 @@ impl ThreadTranscript {
                     node_id: None,
                     content,
                     ..
-                } if content == display_content || content == raw_content || content.trim() == raw_content.trim()
+                } if matches_local_user_turn_content(content, raw_content, display_content)
             )
         });
         let Some(idx) = matched_idx else {
@@ -282,7 +302,7 @@ impl ThreadTranscript {
                     node_id: None,
                     content,
                     ..
-                } if content == display_content || content == raw_content || content.trim() == raw_content.trim()
+                } if matches_local_user_turn_content(content, raw_content, display_content)
             )
         });
         if let Some(idx) = matched_idx {

@@ -243,3 +243,140 @@ fn settings_colors_mouse_click_ignores_category_headers_and_selects_scrolled_tok
     }));
     assert_eq!(app.theme_picker().unwrap().color_selected, 7);
 }
+
+#[test]
+fn queued_strip_hit_map_clears_on_switch_and_hydrate_and_refuses_draft_overwrite() {
+    use crate::render::queued_strip::QueuedStripItemHit;
+    use crate::render::QueuedStripHitMap;
+    use crate::engine_port::{HydratedSession, HydratedThread, QueuedTurnSummary};
+    use ratatui::layout::Rect;
+
+    let mut app = App::new();
+    app.thread_store.threads = vec![
+        crate::app::ThreadItem {
+            id: "t1".to_string(),
+            title: "One".to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        },
+        crate::app::ThreadItem {
+            id: "t2".to_string(),
+            title: "Two".to_string(),
+            custom_name: None,
+            anchors: Vec::new(),
+        },
+    ];
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store.thread_queued_turns.insert(
+        "t1".to_string(),
+        vec![QueuedTurnSummary {
+            queue_id: "q-1".to_string(),
+            content: "queued".to_string(),
+            attachment_count: 0,
+            created_at_ms: 1,
+        }],
+    );
+
+    // Non-empty draft blocks pop_queued_prompt_by_id and click recall
+    app.composer.input_buffer = "unsent draft".to_string();
+    app.interaction.queued_strip_hit_map = Some(QueuedStripHitMap {
+        thread_id: "t1".to_string(),
+        area: Rect::new(0, 10, 80, 3),
+        resume_rect: None,
+        items: vec![QueuedStripItemHit {
+            queue_id: "q-1".to_string(),
+            rect: Rect::new(1, 11, 40, 1),
+        }],
+    });
+    assert!(!app.pop_queued_prompt_by_id("t1", "q-1"));
+    assert!(app.pending_actions.is_empty());
+    assert!(app
+        .interaction
+        .status_notice
+        .as_deref()
+        .is_some_and(|n| n.contains("draft")));
+
+    // Stale hit map for thread t1 must not fire when active thread is t2
+    app.composer.input_buffer.clear();
+    app.interaction.queued_strip_hit_map = Some(QueuedStripHitMap {
+        thread_id: "t1".to_string(),
+        area: Rect::new(0, 10, 80, 3),
+        resume_rect: None,
+        items: vec![QueuedStripItemHit {
+            queue_id: "q-1".to_string(),
+            rect: Rect::new(1, 11, 40, 1),
+        }],
+    });
+    app.thread_store.active_thread_id = "t2".to_string();
+    assert!(!app.try_handle_queued_strip_left_press(ratatui::layout::Position::new(2, 11)));
+    assert!(app.pending_actions.is_empty());
+
+    // switch_thread clears queued_strip_hit_map
+    app.interaction.queued_strip_hit_map = Some(QueuedStripHitMap {
+        thread_id: "t2".to_string(),
+        area: Rect::new(0, 10, 80, 3),
+        resume_rect: None,
+        items: Vec::new(),
+    });
+    app.switch_thread("t1");
+    assert!(app.interaction.queued_strip_hit_map.is_none());
+
+    // apply_hydrated_session clears queued_strip_hit_map
+    app.interaction.queued_strip_hit_map = Some(QueuedStripHitMap {
+        thread_id: "t1".to_string(),
+        area: Rect::new(0, 10, 80, 3),
+        resume_rect: None,
+        items: Vec::new(),
+    });
+    crate::runner::apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "t1".to_string(),
+            threads: vec![HydratedThread {
+                id: "t1".to_string(),
+                title: "One".to_string(),
+                ..HydratedThread::default()
+            }],
+        },
+    );
+    assert!(app.interaction.queued_strip_hit_map.is_none());
+}
+
+#[test]
+fn leaving_composer_via_focus_tree_or_set_focus_promotes_deferred_permissions() {
+    let mut app = App::new();
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store.threads = vec![crate::app::ThreadItem {
+        id: "t1".to_string(),
+        title: "One".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    }];
+    app.set_focus(FocusedPane::Composer);
+    app.composer.input_buffer = "typing draft".to_string();
+    let mut p1 = crate::app::PendingPermission::simple("perm-1", "Allow?");
+    p1.thread_id = Some("t1".to_string());
+    app.push_permission(p1);
+    assert!(app.active_permission().is_none(), "must defer while typing in Composer");
+
+    app.set_focus(FocusedPane::Transcript);
+    assert_eq!(
+        app.active_permission().map(|p| p.request_id.as_str()),
+        Some("perm-1")
+    );
+
+    // Also test focus_tree() via set_focus(FocusedPane::Tree)
+    app.modals.take_active_permission();
+    app.set_focus(FocusedPane::Composer);
+    app.composer.input_buffer = "another draft".to_string();
+    let mut p2 = crate::app::PendingPermission::simple("perm-2", "Allow 2?");
+    p2.thread_id = Some("t1".to_string());
+    app.push_permission(p2);
+    assert!(app.active_permission().is_none());
+
+    app.set_focus(FocusedPane::Tree);
+    assert_eq!(
+        app.active_permission().map(|p| p.request_id.as_str()),
+        Some("perm-2")
+    );
+}

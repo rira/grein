@@ -465,6 +465,7 @@ impl App {
         self.composer.composer_desired_col = None;
         self.interaction.pending_g_prefix = false;
         self.clear_pane_selection();
+        self.interaction.queued_strip_hit_map = None;
         if target_thread != self.thread_store.active_thread_id {
             self.interaction.transcript_search.clear();
         }
@@ -716,11 +717,44 @@ impl App {
         format!("local-pending-{}", self.thread_store.next_local_queue_seq)
     }
 
+    pub(crate) fn has_composer_draft_for(&self, thread_id: &str) -> bool {
+        if thread_id == self.thread_store.active_thread_id {
+            !self.composer.input_buffer.is_empty() || !self.composer.pending_attachments.is_empty()
+        } else {
+            self.thread_store
+                .thread_drafts
+                .get(thread_id)
+                .is_some_and(|d| !d.is_empty())
+                || self
+                    .thread_store
+                    .thread_pending_attachments
+                    .get(thread_id)
+                    .is_some_and(|a| !a.is_empty())
+        }
+    }
+
     pub(crate) fn pop_queued_prompt_by_id(&mut self, thread_id: &str, queue_id: &str) -> bool {
         let Some(items) = self.thread_store.thread_queued_turns.get(thread_id) else {
             return false;
         };
         if !items.iter().any(|i| i.queue_id == queue_id) {
+            return false;
+        }
+        if self.has_composer_draft_for(thread_id) {
+            self.set_persistent_notice(
+                "Clear or send current draft before recalling a queued prompt",
+            );
+            return false;
+        }
+        if self.pending_actions.iter().any(|a| {
+            matches!(
+                a,
+                AppAction::PopQueuedPrompt {
+                    thread_id: tid,
+                    queue_id: qid,
+                } if tid == thread_id && qid == queue_id
+            )
+        }) {
             return false;
         }
         self.pending_actions.push_back(AppAction::PopQueuedPrompt {

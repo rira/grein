@@ -248,10 +248,49 @@ pub(super) fn format_user_display_prompt(prompt: &str, attachment_count: usize) 
     let trimmed = prompt.trim();
     if attachment_count == 0 {
         trimmed.to_string()
-    } else if trimmed.is_empty() {
-        format!("[{attachment_count} image attachment(s)]")
     } else {
-        format!("{trimmed}\n[{attachment_count} image attachment(s)]")
+        let placeholder = format!("[{attachment_count} image attachment(s)]");
+        if trimmed.is_empty() || trimmed == placeholder {
+            placeholder
+        } else {
+            format!("{trimmed}\n{placeholder}")
+        }
+    }
+}
+
+pub(super) fn strip_unconfirmed_user_turn_md(
+    buf: &mut String,
+    raw_prompt: &str,
+    display_prompt: &str,
+) {
+    let candidates = [
+        render_node(&AuthorRole::User, display_prompt),
+        render_node(&AuthorRole::User, raw_prompt),
+    ];
+    for candidate in candidates {
+        let trimmed_candidate = candidate.trim_end_matches('\n');
+        let mut search_end = buf.len();
+        while let Some(pos) = buf[..search_end].rfind(trimmed_candidate) {
+            let at_line_start = pos == 0 || buf.as_bytes()[pos - 1] == b'\n';
+            let after_pos = pos + trimmed_candidate.len();
+            let at_line_end =
+                after_pos == buf.len() || buf.as_bytes().get(after_pos) == Some(&b'\n');
+            if at_line_start && at_line_end {
+                let mut remove_end = after_pos;
+                while buf.as_bytes().get(remove_end) == Some(&b'\n') {
+                    remove_end += 1;
+                }
+                buf.replace_range(pos..remove_end, "");
+                let trimmed_len = buf.trim_end_matches('\n').len();
+                buf.truncate(trimmed_len);
+                ensure_paragraph_break(buf);
+                return;
+            }
+            if pos == 0 {
+                break;
+            }
+            search_end = pos;
+        }
     }
 }
 

@@ -9,10 +9,116 @@ use super::dispatch::RunnerLocalEvent;
 use super::engine_events::{apply_engine_event, apply_resumed_thread, apply_user_turn_started};
 use super::reconnect;
 use super::transcript_sync::{
-    ensure_paragraph_break, format_user_display_prompt, sync_thread_blocks_md,
-    with_thread_transcript_mut,
+    ensure_paragraph_break, format_user_display_prompt, parse_anchors_for_transcript,
+    strip_unconfirmed_user_turn_md, sync_thread_blocks_md, with_thread_transcript_mut,
 };
 use super::tree_order::rebuild_tree_nodes as rebuild_nodes;
+use crate::transcript::ThreadTranscript;
+
+fn raw_prompts_match(lhs: &str, rhs: &str, attachment_count: usize) -> bool {
+    let l = lhs.trim();
+    let r = rhs.trim();
+    if l == r {
+        return true;
+    }
+    if attachment_count > 0 {
+        let placeholder = format!("[{attachment_count} image attachment(s)]");
+        return (l.is_empty() || l == placeholder) && (r.is_empty() || r == placeholder);
+    }
+    false
+}
+
+fn clear_thread_queue_tracking(dispatch_state: &mut RunnerDispatchState, thread_id: &str) {
+    dispatch_state.requested_agent_options.remove(thread_id);
+    dispatch_state.pending_local_user_turns.remove(thread_id);
+    dispatch_state
+        .local_to_server_queue_ids
+        .retain(|lid, (tid, sid)| {
+            let drop = tid == thread_id;
+            if drop {
+                dispatch_state.in_flight_pop_queue_ids.remove(lid);
+                dispatch_state.in_flight_pop_queue_ids.remove(sid);
+            }
+            !drop
+        });
+    dispatch_state.deferred_pops.retain(|lid, tid| {
+        let drop = tid == thread_id;
+        if drop {
+            dispatch_state.in_flight_pop_queue_ids.remove(lid);
+        }
+        !drop
+    });
+}
+
+fn prune_queue_id_mapping(
+    dispatch_state: &mut RunnerDispatchState,
+    thread_id: &str,
+    server_queue_id: &str,
+) {
+    dispatch_state
+        .in_flight_pop_queue_ids
+        .remove(server_queue_id);
+    dispatch_state
+        .local_to_server_queue_ids
+        .retain(|lid, (tid, sid)| {
+            let drop = tid == thread_id && sid == server_queue_id;
+            if drop {
+                dispatch_state.deferred_pops.remove(lid);
+                dispatch_state.in_flight_pop_queue_ids.remove(lid);
+            }
+            !drop
+        });
+}
+
+fn cleanup_unconfirmed_local_user_turn(
+    app: &mut App,
+    thread_id: &str,
+    raw_prompt: &str,
+    attachment_count: usize,
+) {
+    let display = format_user_display_prompt(raw_prompt, attachment_count);
+    let removed = app
+        .thread_store
+        .thread_blocks
+        .get_mut(thread_id)
+        .is_some_and(|blocks| blocks.remove_unconfirmed_local_user_turn(raw_prompt, &display));
+    if !removed {
+        return;
+    }
+    let blocks_empty = app
+        .thread_store
+        .thread_blocks
+        .get(thread_id)
+        .is_some_and(ThreadTranscript::is_empty);
+    with_thread_transcript_mut(app, thread_id, |buf| {
+        if blocks_empty {
+            buf.clear();
+        } else {
+            strip_unconfirmed_user_turn_md(buf, raw_prompt, &display);
+        }
+    });
+    sync_thread_blocks_md(app, thread_id);
+    if thread_id == app.thread_store.active_thread_id {
+        app.sync_anchors();
+    } else {
+        let anchors = app
+            .thread_store
+            .thread_transcripts
+            .get(thread_id)
+            .map(|t| parse_anchors_for_transcript(t))
+            .unwrap_or_default();
+        if let Some(thread) = app
+            .thread_store
+            .threads
+            .iter_mut()
+            .find(|t| t.id == thread_id)
+        {
+            thread.anchors = anchors;
+        }
+        rebuild_nodes(app);
+    }
+    app.render_cache.invalidate();
+}
 
 fn take_matching_pending_local_turn(
     state: &mut RunnerDispatchState,
@@ -32,7 +138,7 @@ fn take_matching_pending_local_turn(
         }
         entry.queue_id.is_none()
             && entry.attachment_count == attachment_count
-            && entry.raw_prompt.trim() == raw_prompt.trim()
+            && raw_prompts_match(&entry.raw_prompt, raw_prompt, attachment_count)
     });
     if let Some(pos) = idx {
         entries.remove(pos);
@@ -50,21 +156,8 @@ pub(super) fn process_streamed_engine_event(
     event: TuiEngineEvent,
     dispatch_state: &mut RunnerDispatchState,
 ) {
-    match &event {
-        TuiEngineEvent::ThreadDeleted { thread_id, .. } => {
-            dispatch_state.requested_agent_options.remove(thread_id);
-            dispatch_state.pending_local_user_turns.remove(thread_id);
-        }
-        TuiEngineEvent::TurnCompleted { thread_id, .. }
-        | TuiEngineEvent::ThreadError { thread_id, .. } => {
-            if let Some(entries) = dispatch_state.pending_local_user_turns.get_mut(thread_id) {
-                entries.retain(|e| e.queue_id.is_some());
-                if entries.is_empty() {
-                    dispatch_state.pending_local_user_turns.remove(thread_id);
-                }
-            }
-        }
-        _ => {}
+    if let TuiEngineEvent::ThreadDeleted { thread_id, .. } = &event {
+        clear_thread_queue_tracking(dispatch_state, thread_id);
     }
     if let TuiEngineEvent::UserTurnStarted {
         thread_id,
@@ -74,6 +167,9 @@ pub(super) fn process_streamed_engine_event(
         attachment_count,
     } = event
     {
+        if let Some(ref qid) = queue_id {
+            prune_queue_id_mapping(dispatch_state, &thread_id, qid);
+        }
         let matched = take_matching_pending_local_turn(
             dispatch_state,
             &thread_id,
@@ -118,10 +214,13 @@ pub(super) fn apply_runner_error(app: &mut App, thread_id_opt: Option<String>, m
         ensure_paragraph_break(buf);
         buf.push_str(&format!("Error: {message}\n\n"));
     });
-    app.thread_store.thread_blocks
+    let blocks = app
+        .thread_store
+        .thread_blocks
         .entry(target_thread.clone())
-        .or_default()
-        .push_error(message);
+        .or_default();
+    blocks.clear_active_user_turns();
+    blocks.push_error(message);
     sync_thread_blocks_md(app, &target_thread);
     if target_thread == app.thread_store.active_thread_id {
         app.sync_anchors();
@@ -135,7 +234,12 @@ pub(super) fn process_runner_local_event(
     dispatch_state: &mut RunnerDispatchState,
 ) {
     match local_event {
-        RunnerLocalEvent::Engine(event) => apply_engine_event(app, event),
+        RunnerLocalEvent::Engine(event) => {
+            if let TuiEngineEvent::ThreadDeleted { thread_id, .. } = &event {
+                clear_thread_queue_tracking(dispatch_state, thread_id);
+            }
+            apply_engine_event(app, event);
+        }
         RunnerLocalEvent::OptimisticThreadMeta(meta) => {
             if let Some(existing) = app.thread_store.thread_meta.get_mut(&meta.thread_id) {
                 let mut changed = false;
@@ -320,6 +424,9 @@ pub(super) fn process_runner_local_event(
         RunnerLocalEvent::SessionHydrated { session, meta } => {
             dispatch_state.requested_agent_options.clear();
             dispatch_state.agent_options_retries.clear();
+            dispatch_state.local_to_server_queue_ids.clear();
+            dispatch_state.deferred_pops.clear();
+            dispatch_state.in_flight_pop_queue_ids.clear();
             reconnect::apply_reconnected_session(app, &session, meta);
         }
         RunnerLocalEvent::ClipboardPasted {
@@ -517,7 +624,7 @@ pub(super) fn process_runner_local_event(
                         if let Some(entry) = entries.iter_mut().find(|e| {
                             e.queue_id.is_none()
                                 && e.attachment_count == attachment_count
-                                && e.raw_prompt.trim() == raw_prompt.trim()
+                                && raw_prompts_match(&e.raw_prompt, &raw_prompt, attachment_count)
                         }) {
                             entry.queue_id = Some(result.queue_id);
                         }
@@ -531,10 +638,12 @@ pub(super) fn process_runner_local_event(
                     &raw_prompt,
                     attachment_count,
                 );
-                let display = format_user_display_prompt(&raw_prompt, attachment_count);
-                if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
-                    blocks.remove_unconfirmed_local_user_turn(&raw_prompt, &display);
-                }
+                cleanup_unconfirmed_local_user_turn(
+                    app,
+                    &thread_id,
+                    &raw_prompt,
+                    attachment_count,
+                );
             }
         }
         RunnerLocalEvent::TurnDispatchFailed {
@@ -550,6 +659,7 @@ pub(super) fn process_runner_local_event(
                 &raw_prompt,
                 attachment_count,
             );
+            cleanup_unconfirmed_local_user_turn(app, &thread_id, &raw_prompt, attachment_count);
             apply_runner_error(app, Some(thread_id), err);
         }
         RunnerLocalEvent::PromptEnqueued {
@@ -558,10 +668,18 @@ pub(super) fn process_runner_local_event(
             result,
         } => {
             if let Some(lid) = local_id {
-                if !result.queue_id.is_empty() {
+                let deferred_thread = dispatch_state.deferred_pops.remove(&lid);
+                dispatch_state.in_flight_pop_queue_ids.remove(&lid);
+                if !result.queue_id.is_empty() && !result.started {
                     dispatch_state
                         .local_to_server_queue_ids
-                        .insert(lid.clone(), result.queue_id.clone());
+                        .insert(lid.clone(), (thread_id.clone(), result.queue_id.clone()));
+                    if let Some(pop_tid) = deferred_thread {
+                        app.pending_actions.push_back(AppAction::PopQueuedPrompt {
+                            thread_id: pop_tid,
+                            queue_id: result.queue_id.clone(),
+                        });
+                    }
                 }
                 let mut remove_key = false;
                 if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
@@ -587,6 +705,9 @@ pub(super) fn process_runner_local_event(
             err,
         } => {
             if let Some(lid) = local_id {
+                dispatch_state.deferred_pops.remove(&lid);
+                dispatch_state.in_flight_pop_queue_ids.remove(&lid);
+                dispatch_state.local_to_server_queue_ids.remove(&lid);
                 let mut remove_key = false;
                 if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
                     items.retain(|i| i.queue_id != lid);
@@ -599,6 +720,7 @@ pub(super) fn process_runner_local_event(
             apply_runner_error(app, Some(thread_id), err);
         }
         RunnerLocalEvent::QueuedPromptPopped { thread_id, removed } => {
+            prune_queue_id_mapping(dispatch_state, &thread_id, &removed.queue_id);
             let mut remove_key = false;
             if let Some(items) = app.thread_store.thread_queued_turns.get_mut(&thread_id) {
                 items.retain(|i| i.queue_id != removed.queue_id);
@@ -606,6 +728,12 @@ pub(super) fn process_runner_local_event(
             }
             if remove_key {
                 app.thread_store.thread_queued_turns.remove(&thread_id);
+            }
+            if app.has_composer_draft_for(&thread_id) {
+                app.set_persistent_notice(
+                    "Clear or send current draft before recalling a queued prompt",
+                );
+                return;
             }
             if thread_id == app.thread_store.active_thread_id {
                 app.composer.input_buffer = removed.content;
@@ -638,6 +766,19 @@ pub(super) fn process_runner_local_event(
                         .insert(thread_id, removed.attachments);
                 }
             }
+        }
+        RunnerLocalEvent::QueuedPromptPopFailed {
+            thread_id,
+            queue_id,
+            err,
+        } => {
+            dispatch_state.in_flight_pop_queue_ids.remove(&queue_id);
+            for (lid, (tid, sid)) in &dispatch_state.local_to_server_queue_ids {
+                if tid == &thread_id && sid == &queue_id {
+                    dispatch_state.in_flight_pop_queue_ids.remove(lid);
+                }
+            }
+            app.set_persistent_notice(format!("Failed to recall queued prompt: {err}"));
         }
     }
 }
@@ -678,3 +819,6 @@ fn apply_provider_quota_loaded(
 #[cfg(test)]
 #[path = "local_events_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "local_events_queue_tests.rs"]
+mod queue_tests;

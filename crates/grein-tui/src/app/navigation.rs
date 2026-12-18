@@ -14,6 +14,7 @@ fn step_wrapped(pos: usize, len: usize, forward: bool) -> usize {
 
 impl App {
     pub(super) fn focus_tree(&mut self) {
+        let leaving_composer = self.interaction.focused_pane == FocusedPane::Composer;
         self.interaction.rename_prompt = None;
         if self.modals.is_palette_active() {
             self.modals.active = None;
@@ -27,6 +28,9 @@ impl App {
         self.ui_prefs.sidebar_hidden = false;
         self.ui_prefs.sidebar_unhidden_by_manage = was_hidden;
         self.sync_focus_out();
+        if leaving_composer {
+            self.promote_eligible_deferred_permissions();
+        }
         self.maybe_queue_terminal_resize();
     }
 
@@ -337,6 +341,8 @@ impl App {
         {
             self.focus_tree();
         } else {
+            let leaving_composer = self.interaction.focused_pane == FocusedPane::Composer
+                && pane != FocusedPane::Composer;
             self.interaction.rename_prompt = None;
             if self.modals.is_palette_active() {
                 self.modals.active = None;
@@ -346,6 +352,9 @@ impl App {
             self.ui_prefs.sidebar_unhidden_by_manage = false;
             self.interaction.focused_pane = pane;
             self.sync_focus_out();
+            if leaving_composer {
+                self.promote_eligible_deferred_permissions();
+            }
         }
     }
 
