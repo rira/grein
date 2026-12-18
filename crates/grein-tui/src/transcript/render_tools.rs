@@ -155,7 +155,9 @@ pub(super) fn render_tool_call(
         return;
     }
 
-    let (status_glyph, status_color) = if is_error {
+    let (status_glyph, status_color) = if live_status == Some("cancelled") {
+        ("⊘", theme.warning)
+    } else if is_error {
         ("✗", theme.error)
     } else {
         ("✓", theme.success)

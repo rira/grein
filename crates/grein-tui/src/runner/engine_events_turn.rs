@@ -1,5 +1,5 @@
 use crate::app::render_cache::StatusNoticeKind;
-use crate::app::{write_terminal_escape_if_tty, App, PendingPermission, UnreadBadge};
+use crate::app::{write_terminal_escape_if_tty, App, PendingPermission, UnreadBadge, DEFAULT_TOAST_TTL};
 use crate::engine_port::{PlanEntryStatus, TuiEngineEvent};
 use crate::transcript::TranscriptBlock;
 
@@ -8,6 +8,28 @@ use crate::runner::transcript_sync::{
     with_thread_transcript_mut,
 };
 use crate::runner::tree_order::rebuild_tree_nodes;
+
+fn sync_anchors_or_background_tree(app: &mut App, thread_id: &str) {
+    if thread_id == app.thread_store.active_thread_id {
+        app.sync_anchors();
+    } else {
+        let anchors = app
+            .thread_store
+            .thread_transcripts
+            .get(thread_id)
+            .map(|t| parse_anchors_for_transcript(t))
+            .unwrap_or_default();
+        if let Some(thread) = app
+            .thread_store
+            .threads
+            .iter_mut()
+            .find(|t| t.id == thread_id)
+        {
+            thread.anchors = anchors;
+        }
+        rebuild_tree_nodes(app);
+    }
+}
 
 pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
     match event {
@@ -20,8 +42,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 .thread_thoughts
                 .get(&thread_id)
                 .is_some_and(|t| !t.trim().is_empty());
-            let was_cancelling =
-                app.interaction.status_notice.as_deref() == Some("Cancelling active turn...");
+            let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
+            let was_cancelling = removed_cancel.is_some();
+            app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
             app.thread_store.streaming_assistant_threads.remove(&thread_id);
             app.thread_store.thread_thoughts.remove(&thread_id);
             app.thread_store.thread_active_tool.remove(&thread_id);
@@ -113,19 +136,52 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 .insert(thread_id.clone(), "idle".to_string());
             with_thread_transcript_mut(app, &thread_id, ensure_paragraph_break);
             sync_thread_blocks_md(app, &thread_id);
-            if thread_id == app.thread_store.active_thread_id {
-                app.sync_anchors();
-            } else {
-                let anchors = app
-                    .thread_store.thread_transcripts
-                    .get(&thread_id)
-                    .map(|t| parse_anchors_for_transcript(t))
-                    .unwrap_or_default();
-                if let Some(thread) = app.thread_store.threads.iter_mut().find(|t| t.id == thread_id) {
-                    thread.anchors = anchors;
-                }
-                rebuild_tree_nodes(app);
+            sync_anchors_or_background_tree(app, &thread_id);
+        }
+        TuiEngineEvent::TurnCancelled {
+            thread_id,
+            stop_reason,
+            billed_tokens: _,
+        } => {
+            app.thread_store.cancelling_threads.remove(&thread_id);
+            app.thread_store.streaming_assistant_threads.remove(&thread_id);
+            app.thread_store.thread_thoughts.remove(&thread_id);
+            app.thread_store.thread_active_tool.remove(&thread_id);
+            app.thread_store.thread_active_tools.remove(&thread_id);
+            let (tool_count, _start_ctx_opt, has_assistant_or_tools) =
+                app.dopamine.turn_metrics.finish_turn(&thread_id);
+            let started_ms = app.thread_store.thread_turn_started_ms.remove(&thread_id);
+            let elapsed_ms = started_ms
+                .filter(|&s| s > 0)
+                .map_or(0, |start| now_epoch_ms().saturating_sub(start));
+            let has_turn_activity =
+                if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+                    let closed_tools = blocks.cancel_unfinished_tools();
+                    let trailing_output = blocks.has_output_since_last_user_turn();
+                    blocks.clear_active_user_turns();
+                    has_assistant_or_tools || tool_count > 0 || closed_tools > 0 || trailing_output
+                } else {
+                    has_assistant_or_tools || tool_count > 0
+                };
+            if elapsed_ms >= 200 || has_turn_activity {
+                app.thread_store
+                    .thread_blocks
+                    .entry(thread_id.clone())
+                    .or_default()
+                    .push_turn_cancelled(stop_reason, elapsed_ms);
             }
+            let thread_label = app.display_title_for(&thread_id, &thread_id);
+            app.set_typed_notice(
+                StatusNoticeKind::Warning,
+                format!("⊘ Cancelled [{thread_label}]"),
+                Some(DEFAULT_TOAST_TTL),
+            );
+            app.thread_store
+                .thread_statuses
+                .insert(thread_id.clone(), "idle".to_string());
+            with_thread_transcript_mut(app, &thread_id, ensure_paragraph_break);
+            sync_thread_blocks_md(app, &thread_id);
+            sync_anchors_or_background_tree(app, &thread_id);
         }
         TuiEngineEvent::PermissionRequested {
             request_id,
@@ -284,6 +340,8 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.thread_active_tool.remove(&thread_id);
             app.thread_store.thread_active_tools.remove(&thread_id);
             app.thread_store.thread_turn_started_ms.remove(&thread_id);
+            let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
+            app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
             app.dopamine.turn_metrics.clear_thread(&thread_id);
             if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
                 blocks.clear_active_user_turns();
@@ -318,6 +376,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.thread_active_tool.remove(&active);
             app.thread_store.thread_active_tools.remove(&active);
             app.thread_store.thread_turn_started_ms.remove(&active);
+            app.thread_store.cancelling_threads.remove(&active);
             app.dopamine.turn_metrics.clear_thread(&active);
             if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&active) {
                 blocks.clear_active_user_turns();
@@ -338,3 +397,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+#[path = "engine_events_turn_tests.rs"]
+mod tests;

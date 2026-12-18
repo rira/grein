@@ -766,8 +766,14 @@ fn unfocused_split_drag_defers_focus_and_targeted_flash_highlights_copied_slot_o
     assert!(app.split.hit_for_slot(SlotId::Slot1).unwrap().composer_inner.is_some());
     assert!(app.split.hit_for_slot(SlotId::Slot2).unwrap().composer_inner.is_none());
 
-    // 2. Explicit Ctrl+C copies a2's selection, clears selection, and flashes ONLY Slot2's border!
+    // 2. Plain Ctrl+C does NOT steal unfocused a2's selection; Ctrl+Shift+C copies a2's selection, clears it, and flashes ONLY Slot2's border!
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    assert!(clip.copies().is_empty(), "plain Ctrl+C must not copy unfocused split pane");
+    assert!(app.interaction.pane_selection.is_some());
+    assert!(app.handle_key_event(key(
+        KeyCode::Char('C'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT
+    )));
     assert_eq!(clip.copies(), vec!["beta_pane_word".to_string()]);
     assert!(app.interaction.pane_selection.is_none());
     assert_eq!(app.split.selection_slot, None);

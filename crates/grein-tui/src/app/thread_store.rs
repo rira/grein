@@ -84,6 +84,7 @@ pub struct ThreadStore {
     pub thread_turn_started_ms: HashMap<String, u64>,
     pub thread_queued_turns: HashMap<String, Vec<QueuedTurnSummary>>,
     pub thread_queue_paused: HashSet<String>,
+    pub cancelling_threads: HashMap<String, String>,
     pub next_local_queue_seq: u64,
     pub pty_screens: HashMap<String, PtyScreenSnapshot>,
     pub pty_exit_codes: HashMap<String, Option<i32>>,
@@ -124,6 +125,7 @@ impl Default for ThreadStore {
             thread_turn_started_ms: HashMap::new(),
             thread_queued_turns: HashMap::new(),
             thread_queue_paused: HashSet::new(),
+            cancelling_threads: HashMap::new(),
             next_local_queue_seq: 0,
             pty_screens: HashMap::new(),
             pty_exit_codes: HashMap::new(),
@@ -160,8 +162,10 @@ impl ThreadStore {
         self.thread_plan_collapsed.remove(thread_id);
         self.thread_active_tools.remove(thread_id);
         self.thread_turn_started_ms.remove(thread_id);
+        self.cancelling_threads.remove(thread_id);
         self.thread_queued_turns.remove(thread_id);
         self.thread_queue_paused.remove(thread_id);
+        self.cancelling_threads.remove(thread_id);
         self.pty_screens.remove(thread_id);
         self.pty_exit_codes.remove(thread_id);
         self.last_pty_sizes.remove(thread_id);
@@ -181,6 +185,7 @@ impl ThreadStore {
         self.thread_active_tools.remove(thread_id);
         self.thread_plans.remove(thread_id);
         self.thread_turn_started_ms.remove(thread_id);
+        self.cancelling_threads.remove(thread_id);
         self.pty_screens.remove(thread_id);
         self.pty_exit_codes.remove(thread_id);
         self.last_pty_sizes.remove(thread_id);

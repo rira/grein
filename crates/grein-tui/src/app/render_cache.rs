@@ -433,6 +433,11 @@ pub fn compute_transcript_cache_key_with_theme(
                         ctx_delta_tokens.unwrap_or(u64::MAX).hash(&mut h);
                         billed_tokens.unwrap_or(u64::MAX).hash(&mut h);
                     }
+                    TranscriptBlock::TurnCancelled { reason, elapsed_ms } => {
+                        h.write_u64(8);
+                        reason.as_deref().hash(&mut h);
+                        elapsed_ms.hash(&mut h);
+                    }
                 }
             }
             if has_running {

@@ -56,6 +56,17 @@ pub(crate) fn format_turn_receipt_text(
     out
 }
 
+pub(crate) fn format_turn_cancelled_text(reason: Option<&str>, elapsed_ms: u64) -> String {
+    let duration = format_receipt_duration(elapsed_ms);
+    let clean_reason = reason
+        .map(str::trim)
+        .filter(|r| !r.is_empty() && !r.eq_ignore_ascii_case("cancelled"));
+    match clean_reason {
+        Some(r) => format!("  ⊘ Cancelled ({r}) · {duration}"),
+        None => format!("  ⊘ Cancelled · {duration}"),
+    }
+}
+
 pub(crate) fn format_join_landmark_plain(
     source: &str,
     diff_stats: Option<(usize, usize)>,
@@ -172,4 +183,32 @@ pub(super) fn render_turn_receipt(
         width,
     );
     out.push(WrappableLine::plain(line));
+}
+
+pub(super) fn render_turn_cancelled(
+    reason: Option<&str>,
+    elapsed_ms: u64,
+    width: usize,
+    theme: &ThemePalette,
+    out: &mut Vec<WrappableLine>,
+) {
+    let duration = format_receipt_duration(elapsed_ms);
+    let clean_reason = reason
+        .map(str::trim)
+        .filter(|r| !r.is_empty() && !r.eq_ignore_ascii_case("cancelled"));
+    let mut spans = vec![Span::styled(
+        "  ⊘ Cancelled",
+        Style::default().fg(theme.warning),
+    )];
+    if let Some(r) = clean_reason {
+        spans.push(Span::styled(
+            format!(" ({r})"),
+            Style::default().fg(theme.muted),
+        ));
+    }
+    spans.push(Span::styled(
+        format!(" · {duration}"),
+        Style::default().fg(theme.muted),
+    ));
+    out.push(WrappableLine::plain(truncate_spans_to_width(spans, width)));
 }

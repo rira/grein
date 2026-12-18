@@ -144,6 +144,10 @@ pub enum TranscriptBlock {
         ctx_delta_tokens: Option<u64>,
         billed_tokens: Option<u64>,
     },
+    TurnCancelled {
+        reason: Option<String>,
+        elapsed_ms: u64,
+    },
     ErrorNotice {
         message: String,
     },
@@ -557,6 +561,46 @@ impl ThreadTranscript {
         });
     }
 
+    pub fn push_turn_cancelled(&mut self, reason: Option<String>, elapsed_ms: u64) {
+        self.blocks.push(TranscriptBlock::TurnCancelled {
+            reason,
+            elapsed_ms,
+        });
+    }
+
+    pub fn cancel_unfinished_tools(&mut self) -> usize {
+        let mut closed = 0usize;
+        for block in &mut self.blocks {
+            if let TranscriptBlock::ToolCall {
+                completed,
+                collapsed,
+                live_status,
+                ..
+            } = block
+            {
+                if !*completed {
+                    *completed = true;
+                    *collapsed = true;
+                    *live_status = Some("cancelled".to_string());
+                    closed += 1;
+                }
+            }
+        }
+        closed
+    }
+
+    pub fn has_output_since_last_user_turn(&self) -> bool {
+        self.blocks
+            .iter()
+            .rev()
+            .take_while(|b| !matches!(b, TranscriptBlock::UserTurn { .. }))
+            .any(|b| match b {
+                TranscriptBlock::AssistantMarkdown { content } => !content.trim().is_empty(),
+                TranscriptBlock::ToolCall { .. } | TranscriptBlock::ShellExecution { .. } => true,
+                _ => false,
+            })
+    }
+
     pub fn push_error(&mut self, message: impl Into<String>) {
         self.blocks.push(TranscriptBlock::ErrorNotice {
             message: message.into(),
@@ -766,6 +810,12 @@ impl ThreadTranscript {
                         *billed_tokens,
                     ));
                 }
+                TranscriptBlock::TurnCancelled { reason, elapsed_ms } => {
+                    parts.push(cards::format_turn_cancelled_text(
+                        reason.as_deref(),
+                        *elapsed_ms,
+                    ));
+                }
                 TranscriptBlock::ErrorNotice { message } => {
                     parts.push(format!("✗ Error: {}", trim_trailing_newlines(message)));
                 }
@@ -824,8 +874,10 @@ impl ThreadTranscript {
                     } if !*completed || *collapsed
                 );
                 let cur_is_tool = matches!(self.blocks[idx], TranscriptBlock::ToolCall { .. });
-                let cur_is_receipt =
-                    matches!(self.blocks[idx], TranscriptBlock::TurnReceipt { .. });
+                let cur_is_receipt = matches!(
+                    self.blocks[idx],
+                    TranscriptBlock::TurnReceipt { .. } | TranscriptBlock::TurnCancelled { .. }
+                );
                 if !(prev_compact_tool && cur_is_tool) && !cur_is_receipt {
                     out.push(WrappableLine::plain(Line::raw("")));
                 }

@@ -2,6 +2,7 @@ mod actions;
 mod agent_picker;
 mod command_registry;
 mod bindable_actions;
+mod cancel_ux;
 mod commands;
 mod completion;
 mod composer_state;
@@ -46,6 +47,8 @@ pub mod workspace_label;
 mod worktree_panel;
 mod worktrees;
 
+#[allow(unused_imports)]
+pub(crate) use cancel_ux::truncate_preview_text;
 #[allow(unused_imports)]
 pub(crate) use commands::{parse_config_arg, parse_term_cwd};
 pub use command_registry::{

@@ -43,6 +43,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_store.thread_turn_started_ms.clear();
     app.thread_store.thread_queued_turns.clear();
     app.thread_store.thread_queue_paused.clear();
+    app.thread_store.cancelling_threads.clear();
     app.thread_store.pty_screens.clear();
     app.thread_store.pty_exit_codes.clear();
     app.thread_store.last_pty_sizes.clear();
@@ -202,6 +203,7 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
     app.thread_store.thread_active_tool.remove(&tid);
     app.thread_store.thread_active_tools.remove(&tid);
     app.thread_store.thread_turn_started_ms.remove(&tid);
+    app.thread_store.cancelling_threads.remove(&tid);
     app.clear_thread_subagents_state(&tid);
     app.dopamine.turn_metrics.clear_thread(&tid);
 
