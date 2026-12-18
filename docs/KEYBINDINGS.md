@@ -56,12 +56,12 @@ When an Agent thread is active and focused, keystrokes first pass through active
 | Key | Behavior |
 | :--- | :--- |
 | `Enter` | Submit prompt (or append to the **Queued Strip** above Composer without interleaving while the active agent is busy), `/:<cmd>` Grein command, ACP `/<cmd>`, or `!command` inline shell execution |
-| `Ctrl+Enter` | Steer busy agent: cancel the active turn and send the prompt immediately (or submit immediately when idle) |
+| `Ctrl+Enter` | Steer busy agent: cancel the active turn and send the prompt immediately (or resume a paused queue when empty); **inserts a newline when idle** |
 | `Shift+Enter`, `Ctrl+J`, `Alt+Enter` | Insert newline without submitting |
 | `↑` / `↓` | On an empty Composer when queued prompts exist, `↑` pops the latest queued item back into Composer for editing; otherwise move cursor up/down across wrapped visual lines (`composer_desired_col`) or, on the top (`↑`) / bottom (`↓`) visual row, cycle sent prompts, `/:cmd`, `!cmd`, and `/cmd` history while stashing and restoring your live draft |
 | `PageUp` / `PageDown` | Scroll active thread transcript up/down (`±10` lines, without `Shift`) |
 | `Ctrl+C` | Cancel active turn if busy (`streaming`/`executing`/`thinking`) and **pause the turn queue** so queued prompts never fire unexpectedly (resume with `/:resume-queue`); otherwise clear non-empty input buffer or pending image attachments; if empty, display hint (`Use Ctrl+G then q (or /:quit) to exit`) |
-| `Esc` | Close active `/:worktree ` or `/` command popup if open; else cancel active turn if busy; else clear active right-pane mouse selection |
+| `Esc` | Close active `/:worktree ` or `/` command popup if open; else cancel active turn if busy (and pause any non-empty turn queue); else clear active right-pane mouse selection |
 
 ### Readline Editing, Clipboard Text & Image Paste
 
@@ -274,7 +274,7 @@ In **`WRITE · AGENT` (Composer)**, **all** Grein commands strictly require the 
 | `/:agent` | `:agent`, `:<provider> [title]` | Bare `/:agent` / `:agent` opens **`Select Agent`** modal. With `<provider> [title]` (or `:<provider> [title]` in palette), spawns a sibling thread inheriting `cwd` and sharing `parent_thread_id` (`None` at root depth 0, `Some(parent)` in sub-trees), then focuses `WRITE · AGENT` |
 | `/:resume` | `/:conversation`, `/:conversations`, `:resume`, `:conversation` | Open searchable **`SessionPickerModal`** to list and resume/load ACP agent sessions (`session/list`, `session/load`, `session/resume`) and broadcast the resumed transcript across attached instances |
 | `/:resume-queue` | `:resume-queue` | Resume draining a paused thread turn queue (after `Ctrl+C` pause) |
-| `/:unqueue` | `:unqueue` | Remove queued prompt(s) from the active thread's turn queue before pickup |
+| `/:unqueue` | `:unqueue` | `[index]` — Pop the latest (or 1-based `[index]`) queued prompt from the active thread's turn queue back into Composer for editing |
 | `/:btw` | `:btw` | `[question]` — Ask a read-only side question with thread context (`/:btw [thread context]`) |
 | `/:ask` | `:ask` | `[question]` — Ask a fresh context-free side question (`/:ask [fresh]`) |
 | `/:profile` | `:profile`, `:profiles` | Bare `:profile` / `/:profile` opens **`Select Profile`** modal. `:profile <name>` / `:profile switch <name>` switches to an existing matching root (or creates one if absent, honoring `prompt_on_enter`); `:profile new <name>` always creates a new root; `:profile default <name>` sets global default |

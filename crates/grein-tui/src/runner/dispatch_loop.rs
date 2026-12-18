@@ -32,7 +32,9 @@ pub(super) struct RunnerDispatchState {
     pub(super) pending_local_merges: HashMap<String, usize>,
     pub(super) fallback_applied_merges: HashMap<String, usize>,
     pub(super) pending_local_user_turns: HashMap<String, VecDeque<PendingLocalUserTurn>>,
-    pub(super) local_to_server_queue_ids: HashMap<String, String>,
+    pub(super) local_to_server_queue_ids: HashMap<String, (String, String)>,
+    pub(super) deferred_pops: HashMap<String, String>,
+    pub(super) in_flight_pop_queue_ids: HashSet<String>,
     pub(super) clipboard_tasks: Vec<tokio::task::JoinHandle<()>>,
     pub(super) native_copy_tail: Option<tokio::sync::oneshot::Receiver<()>>,
     pub(super) paste_token_seq: u64,
@@ -201,23 +203,40 @@ pub(super) fn drain_pending_actions(
             );
             continue;
         }
-        let action = match action {
-            AppAction::PopQueuedPrompt {
-                thread_id,
-                queue_id,
-            } => {
-                let resolved = state
-                    .local_to_server_queue_ids
-                    .get(&queue_id)
-                    .cloned()
-                    .unwrap_or(queue_id);
+        if let AppAction::PopQueuedPrompt {
+            thread_id,
+            queue_id,
+        } = action
+        {
+            let resolved_queue_id = if queue_id.starts_with("local-pending-") {
+                if let Some((_, server_id)) = state.local_to_server_queue_ids.get(&queue_id) {
+                    server_id.clone()
+                } else {
+                    if state.in_flight_pop_queue_ids.insert(queue_id.clone()) {
+                        state.deferred_pops.insert(queue_id, thread_id);
+                    }
+                    continue;
+                }
+            } else {
+                queue_id
+            };
+            if !state.in_flight_pop_queue_ids.insert(resolved_queue_id.clone()) {
+                continue;
+            }
+            dispatch_action(
+                Arc::clone(&ports.engine),
+                Arc::clone(&ports.preferences),
+                preference_repo.clone(),
                 AppAction::PopQueuedPrompt {
                     thread_id,
-                    queue_id: resolved,
-                }
-            }
-            other => other,
-        };
+                    queue_id: resolved_queue_id,
+                },
+                ports.local_ev_tx.clone(),
+                ports.err_tx.clone(),
+                &ports.pty_write_tx,
+            );
+            continue;
+        }
         if let AppAction::MergeBranch {
             ref source_thread_id,
             ..

@@ -150,6 +150,11 @@ pub(super) enum RunnerLocalEvent {
         thread_id: String,
         removed: RemovedQueuedTurn,
     },
+    QueuedPromptPopFailed {
+        thread_id: String,
+        queue_id: String,
+        err: String,
+    },
 }
 
 pub(super) fn dispatch_enqueue_prompt(
@@ -759,9 +764,11 @@ pub(super) fn dispatch_action(
                         });
                     }
                     Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Failed to recall queued prompt: {err}"
-                        )));
+                        let _ = local_ev_tx.send(RunnerLocalEvent::QueuedPromptPopFailed {
+                            thread_id,
+                            queue_id,
+                            err: err.to_string(),
+                        });
                     }
                 }
             });

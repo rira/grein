@@ -581,6 +581,87 @@ fn user_turn_pickup_indicator_and_deferred_permission_promotion() {
     );
 }
 
+#[derive(Clone)]
+struct SharedTestBackend(Arc<Mutex<TestBackend>>);
+
+impl SharedTestBackend {
+    fn new(width: u16, height: u16) -> Self {
+        Self(Arc::new(Mutex::new(TestBackend::new(width, height))))
+    }
+
+    fn screen_text(&self) -> String {
+        let guard = self.0.lock().unwrap();
+        let buf = guard.buffer();
+        let mut out = String::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
+impl ratatui::backend::Backend for SharedTestBackend {
+    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+    {
+        self.0.lock().unwrap().draw(content)
+    }
+
+    fn hide_cursor(&mut self) -> io::Result<()> {
+        self.0.lock().unwrap().hide_cursor()
+    }
+
+    fn show_cursor(&mut self) -> io::Result<()> {
+        self.0.lock().unwrap().show_cursor()
+    }
+
+    fn get_cursor_position(&mut self) -> io::Result<ratatui::layout::Position> {
+        self.0.lock().unwrap().get_cursor_position()
+    }
+
+    fn set_cursor_position<P: Into<ratatui::layout::Position>>(
+        &mut self,
+        position: P,
+    ) -> io::Result<()> {
+        self.0.lock().unwrap().set_cursor_position(position)
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        self.0.lock().unwrap().clear()
+    }
+
+    fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> io::Result<()> {
+        self.0.lock().unwrap().clear_region(clear_type)
+    }
+
+    fn size(&self) -> io::Result<ratatui::layout::Size> {
+        self.0.lock().unwrap().size()
+    }
+
+    fn window_size(&mut self) -> io::Result<ratatui::backend::WindowSize> {
+        self.0.lock().unwrap().window_size()
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.lock().unwrap().flush()
+    }
+}
+
+async fn wait_until<F: FnMut() -> bool>(mut cond: F, label: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !cond() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for condition: {label}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 #[tokio::test]
 async fn runner_multi_instance_sync_dedupes_local_and_appends_remote_and_pops_to_composer() {
     let session = HydratedSession {
@@ -596,7 +677,8 @@ async fn runner_multi_instance_sync_dedupes_local_and_appends_remote_and_pops_to
     let calls = Arc::clone(&engine.calls);
 
     let (key_tx, key_rx) = mpsc::unbounded_channel();
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    let shared_backend = SharedTestBackend::new(100, 30);
+    let mut terminal = Terminal::new(shared_backend.clone()).unwrap();
     let app = App::new();
 
     let runner = tokio::spawn({
@@ -609,7 +691,11 @@ async fn runner_multi_instance_sync_dedupes_local_and_appends_remote_and_pops_to
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    wait_until(
+        || !calls.lock().unwrap().enqueued.is_empty() && shared_backend.screen_text().contains("local hi"),
+        "local hi enqueued and rendered",
+    )
+    .await;
 
     // 2. Remote instance (Screen 2) starts a turn -> UserTurnStarted with different prompt
     engine.emit(TuiEngineEvent::UserTurnStarted {
@@ -619,7 +705,22 @@ async fn runner_multi_instance_sync_dedupes_local_and_appends_remote_and_pops_to
         content: "from screen 2".to_string(),
         attachment_count: 0,
     });
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    wait_until(
+        || shared_backend.screen_text().contains("from screen 2"),
+        "remote turn rendered",
+    )
+    .await;
+
+    let mid_screen = shared_backend.screen_text();
+    assert_eq!(
+        mid_screen.matches("local hi").count(),
+        1,
+        "local turn must appear exactly once after dedupe:\n{mid_screen}"
+    );
+    assert!(
+        mid_screen.contains("from screen 2"),
+        "remote turn must be appended:\n{mid_screen}"
+    );
 
     // 3. TurnQueueUpdated puts q-99 in queue, then Up pops it via remove_queued_turn -> composer
     let att = ImageAttachment {
@@ -642,21 +743,53 @@ async fn runner_multi_instance_sync_dedupes_local_and_appends_remote_and_pops_to
         }],
         paused: false,
     });
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    wait_until(
+        || shared_backend.screen_text().contains("Queued (1)"),
+        "queued strip rendered",
+    )
+    .await;
 
-    // Up pops q-99, then Enter submits the recalled prompt + attachment
+    // Up pops q-99 into composer, then Enter submits the recalled prompt + attachment
     engine.set_busy_on_enqueue(true);
     key_tx.send(Event::Key(key(KeyCode::Up))).unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    wait_until(
+        || {
+            !calls.lock().unwrap().removed.is_empty()
+                && !shared_backend.screen_text().contains("Queued (1)")
+                && shared_backend.screen_text().contains("edited queued prompt")
+        },
+        "queued prompt popped into composer",
+    )
+    .await;
+
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    wait_until(
+        || calls.lock().unwrap().enqueued.len() >= 2,
+        "recalled prompt re-submitted",
+    )
+    .await;
+
+    let final_screen = shared_backend.screen_text();
+    assert_eq!(
+        final_screen.matches("local hi").count(),
+        1,
+        "local turn must remain deduped in rendered screen:\n{final_screen}"
+    );
+    assert!(
+        final_screen.contains("from screen 2"),
+        "remote turn must remain in rendered screen:\n{final_screen}"
+    );
 
     // Quit cleanly
     for ch in "/:quit".chars() {
         key_tx.send(Event::Key(key(KeyCode::Char(ch)))).unwrap();
     }
     key_tx.send(Event::Key(key(KeyCode::Enter))).unwrap();
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    wait_until(
+        || shared_backend.screen_text().contains("Quit"),
+        "quit confirmation modal shown",
+    )
+    .await;
     key_tx.send(Event::Key(key(KeyCode::Char('y')))).unwrap();
 
     runner.await.unwrap().unwrap();
