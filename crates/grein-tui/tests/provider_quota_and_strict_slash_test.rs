@@ -48,6 +48,7 @@ impl TuiEnginePort for QuotaMockEngine {
                 custom_name: None,
                 agent_provider: Some("agy".to_string()),
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         })
     }
@@ -259,6 +260,9 @@ fn strict_colon_vs_slash_and_agy_usage_shim_routing() {
 
     // All bare / commands (/model, /clear, /resume, /btw, /ask) forward to ACP
     for raw in ["/model", "/clear", "/resume", "/btw hi", "/ask hi"] {
+        app.thread_store
+            .thread_statuses
+            .insert("t-agy".to_string(), "idle".to_string());
         app.submit_composer_prompt(raw.to_string());
         assert!(
             matches!(

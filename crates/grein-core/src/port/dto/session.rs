@@ -45,6 +45,33 @@ pub struct HydratedTurn {
     pub content: String,
 }
 
+/// A single queued prompt summary for a thread.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct QueuedTurnSummary {
+    pub queue_id: String,
+    pub content: String,
+    #[serde(default)]
+    pub attachment_count: usize,
+    #[serde(default)]
+    pub created_at_ms: u64,
+}
+
+/// Result returned when enqueuing or steering a turn on a thread.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct EnqueueTurnResult {
+    pub queue_id: String,
+    pub started: bool,
+}
+
+/// Payload returned when removing a queued turn for recall/editing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RemovedQueuedTurn {
+    pub queue_id: String,
+    pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<super::agent::ImageAttachment>,
+}
+
 /// A hydrated thread with its trunk transcript.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HydratedThread {
@@ -55,6 +82,12 @@ pub struct HydratedThread {
     #[serde(default)]
     pub agent_provider: Option<String>,
     pub turns: Vec<HydratedTurn>,
+    #[serde(default)]
+    pub queued_turns: Vec<QueuedTurnSummary>,
+    #[serde(default)]
+    pub queue_paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_user_node_id: Option<String>,
 }
 
 /// Full session snapshot used to seed the TUI.

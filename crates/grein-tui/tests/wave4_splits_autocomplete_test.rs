@@ -112,6 +112,7 @@ fn build_multi_app() -> (App, Arc<RecordingClipboard>) {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "a1".to_string(),
@@ -119,6 +120,7 @@ fn build_multi_app() -> (App, Arc<RecordingClipboard>) {
                     turns: long_turns,
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "a2".to_string(),
@@ -130,6 +132,7 @@ fn build_multi_app() -> (App, Arc<RecordingClipboard>) {
                     }],
                     custom_name: None,
                     agent_provider: Some("claude".to_string()),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "s1".to_string(),
@@ -137,6 +140,7 @@ fn build_multi_app() -> (App, Arc<RecordingClipboard>) {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },

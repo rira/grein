@@ -57,6 +57,7 @@ fn setup_app() -> App {
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-2".to_string(),
@@ -64,6 +65,7 @@ fn setup_app() -> App {
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -217,6 +219,9 @@ fn btw_and_ask_open_side_question_modal_stream_followup_copy_and_close() {
 
     // 6. Bare /btw and /ask forward directly to ACP agent without opening SideQuestionModal
     for bare in ["/btw why is sky blue?", "/ask hello"] {
+        app.thread_store
+            .thread_statuses
+            .insert("t-1".to_string(), "idle".to_string());
         app.pending_actions.clear();
         app.submit_composer_prompt(bare);
         assert_eq!(app.top_modal(), None, "{bare} must not open SideQuestionModal");
@@ -295,6 +300,7 @@ async fn runner_dispatches_side_question_and_closes_ephemeral_session() {
                     custom_name: None,
                     agent_provider: Some("agy".into()),
                     turns: vec![],
+                    ..HydratedThread::default()
                 }],
             })
         }
@@ -425,6 +431,9 @@ fn slash_popup_enter_does_not_hijack_to_colon_or_wrong_substring_and_renders_arg
     );
 
     // 3. Typing "/them" (no `/` match, falls back to /:theme guidance) + Enter sends "/them"
+    app.thread_store
+        .thread_statuses
+        .insert("t-1".to_string(), "idle".to_string());
     app.pending_actions.clear();
     type_str(&mut app, "/them");
     assert!(app.slash_popup_candidates().iter().any(|c| c.command == "/:theme"));
@@ -438,6 +447,9 @@ fn slash_popup_enter_does_not_hijack_to_colon_or_wrong_substring_and_renders_arg
     );
 
     // 4. Typing "/compact" with multiple prefix matches (/compact-all, /compact-fast) + Enter sends "/compact"
+    app.thread_store
+        .thread_statuses
+        .insert("t-1".to_string(), "idle".to_string());
     app.pending_actions.clear();
     type_str(&mut app, "/compact");
     app.handle_key_event(key(KeyCode::Enter));
@@ -450,6 +462,9 @@ fn slash_popup_enter_does_not_hijack_to_colon_or_wrong_substring_and_renders_arg
     );
 
     // 5. Navigating with Down + Enter DOES select highlighted item (/compact-fast)
+    app.thread_store
+        .thread_statuses
+        .insert("t-1".to_string(), "idle".to_string());
     app.pending_actions.clear();
     type_str(&mut app, "/compact");
     app.handle_key_event(key(KeyCode::Down));
@@ -554,6 +569,7 @@ async fn runner_recovers_transient_agent_options_error_and_rehydrates_on_provide
                     custom_name: None,
                     agent_provider: Some("agy".into()),
                     turns: vec![],
+                    ..HydratedThread::default()
                 }],
             })
         }

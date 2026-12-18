@@ -123,6 +123,7 @@ impl App {
         self.interaction.last_rendered_meta = output.rendered_meta;
         self.interaction.settings_modal_hit_map = output.settings_modal_hit_map;
         self.interaction.side_question_modal_hit_map = output.side_question_modal_hit_map;
+        self.interaction.queued_strip_hit_map = output.queued_strip_hit_map;
         if let Some(split_panes) = output.split_rendered_panes {
             self.split.rendered_panes = split_panes;
             for (tid, max_s) in output.split_agent_max_scrolls {

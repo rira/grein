@@ -437,6 +437,7 @@ mod tests {
                         role: "user".to_string(),
                         content: "msg on A".to_string(),
                     }],
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "thread-b".to_string(),
@@ -448,6 +449,7 @@ mod tests {
                         role: "user".to_string(),
                         content: "msg on B".to_string(),
                     }],
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "thread-c".to_string(),
@@ -455,6 +457,7 @@ mod tests {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "term-1".to_string(),
@@ -462,6 +465,7 @@ mod tests {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "term-2".to_string(),
@@ -469,6 +473,7 @@ mod tests {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         };
@@ -580,6 +585,7 @@ mod tests {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "thread-b".to_string(),
@@ -587,6 +593,7 @@ mod tests {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         };
@@ -643,6 +650,7 @@ mod tests {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "thread-c".to_string(),
@@ -650,6 +658,7 @@ mod tests {
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         };
@@ -685,6 +694,7 @@ mod tests {
                 custom_name: None,
                 agent_provider: None,
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         };
 

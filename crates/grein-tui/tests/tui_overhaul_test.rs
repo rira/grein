@@ -60,6 +60,7 @@ fn seed_agent_and_terminal(app: &mut App) {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -67,6 +68,7 @@ fn seed_agent_and_terminal(app: &mut App) {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -397,6 +399,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -404,6 +407,7 @@ fn test_tier1_tier2_chrome_smart_labels_overflow_and_sidebar_sizing() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -544,6 +548,7 @@ async fn test_e2e_preferences_load_palette_diff_preview_and_prune() {
                     turns: Vec::new(),
                                   custom_name: None,
                                   agent_provider: None,
+                                  ..HydratedThread::default()
                 }],
             })
         }

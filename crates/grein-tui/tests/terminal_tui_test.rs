@@ -109,6 +109,7 @@ fn test_dual_mode_layout_hides_composer_for_terminal_and_preserves_agent() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -116,6 +117,7 @@ fn test_dual_mode_layout_hides_composer_for_terminal_and_preserves_agent() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -193,6 +195,7 @@ fn test_tree_rendering_terminal_prefix_glyph_and_exit_marker() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-sub-agent".to_string(),
@@ -200,6 +203,7 @@ fn test_tree_rendering_terminal_prefix_glyph_and_exit_marker() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term-live".to_string(),
@@ -207,6 +211,7 @@ fn test_tree_rendering_terminal_prefix_glyph_and_exit_marker() {
                     turns: Vec::new(),
                     custom_name: Some("Shell".to_string()),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term-exit-ok".to_string(),
@@ -214,6 +219,7 @@ fn test_tree_rendering_terminal_prefix_glyph_and_exit_marker() {
                     turns: Vec::new(),
                     custom_name: Some("Logs".to_string()),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term-root-fail".to_string(),
@@ -221,6 +227,7 @@ fn test_tree_rendering_terminal_prefix_glyph_and_exit_marker() {
                     turns: Vec::new(),
                     custom_name: Some("Build".to_string()),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -319,6 +326,7 @@ fn test_live_terminal_rendering_colors_attributes_wide_utf8_and_cursor() {
                 turns: Vec::new(),
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         },
     );
@@ -455,6 +463,7 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -462,6 +471,7 @@ fn test_terminal_focus_ergonomics_tree_preview_and_key_passthrough() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -708,6 +718,7 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
                 turns: Vec::new(),
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         },
     );
@@ -802,6 +813,7 @@ fn test_terminal_hotkeys_slash_commands_worktree_and_clipboard_copy() {
                 turns: Vec::new(),
                         custom_name: None,
                         agent_provider: None,
+                        ..HydratedThread::default()
             },
         },
     );
@@ -938,6 +950,7 @@ impl TuiEnginePort for MockTerminalEngine {
             turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
         };
         g.threads.push(t.clone());
         g.meta.push(ThreadMeta {
@@ -1021,6 +1034,7 @@ async fn test_e2e_cold_reopen_terminal_create_passthrough_zoom_resize_and_worktr
             turns: Vec::new(),
             custom_name: None,
             agent_provider: None,
+            ..HydratedThread::default()
         },
         HydratedThread {
             id: "t-persisted-term".to_string(),
@@ -1028,6 +1042,7 @@ async fn test_e2e_cold_reopen_terminal_create_passthrough_zoom_resize_and_worktr
             turns: Vec::new(),
             custom_name: None,
             agent_provider: None,
+            ..HydratedThread::default()
         },
     ];
     let meta = vec![
@@ -1155,6 +1170,7 @@ async fn test_e2e_startup_on_persisted_terminal_loads_snapshot_and_focuses_termi
         turns: Vec::new(),
                            custom_name: None,
                            agent_provider: None,
+                           ..HydratedThread::default()
     }];
     let meta = vec![ThreadMeta {
         thread_id: "t-term-boot".to_string(),
@@ -1236,6 +1252,7 @@ fn test_key_release_events_are_ignored_while_press_and_repeat_are_handled() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-2".to_string(),
@@ -1243,6 +1260,7 @@ fn test_key_release_events_are_ignored_while_press_and_repeat_are_handled() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -1332,6 +1350,7 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-agent-2".to_string(),
@@ -1339,6 +1358,7 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -1417,6 +1437,7 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term-1".to_string(),
@@ -1424,6 +1445,7 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-agent-2".to_string(),
@@ -1431,6 +1453,7 @@ fn test_alt_t_opens_or_jumps_to_terminal_and_passes_through_inside_terminal() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -1523,6 +1546,7 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -1530,6 +1554,7 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-agent-2".to_string(),
@@ -1537,6 +1562,7 @@ fn test_tree_escape_ctrl_g_right_t_attach_sidebar_unhide_preview_and_exited_pty(
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -1764,6 +1790,7 @@ async fn test_pty_write_serialization_fifo_order() {
                     turns: Vec::new(),
                                   custom_name: None,
                                   agent_provider: None,
+                                  ..HydratedThread::default()
                 }],
             })
         }
@@ -1874,6 +1901,7 @@ fn test_composer_status_bar_and_help_modal_document_terminal_shortcuts() {
                 turns: Vec::new(),
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         },
     );

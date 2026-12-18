@@ -96,6 +96,7 @@ fn setup_app() -> App {
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-agent".to_string(),
@@ -103,6 +104,7 @@ fn setup_app() -> App {
                     custom_name: Some("Auth".to_string()),
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-term".to_string(),
@@ -110,6 +112,7 @@ fn setup_app() -> App {
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -680,6 +683,7 @@ async fn test_runner_hydrates_autocomplete_context_and_creates_root_in_cwd() {
                     custom_name: None,
                     turns: Vec::new(),
                     agent_provider: None,
+                    ..HydratedThread::default()
                 }],
             })
         }
@@ -742,6 +746,7 @@ async fn test_runner_hydrates_autocomplete_context_and_creates_root_in_cwd() {
                 custom_name: None,
                 turns: Vec::new(),
                 agent_provider: None,
+                ..HydratedThread::default()
             })
         }
     }

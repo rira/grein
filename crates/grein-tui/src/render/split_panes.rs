@@ -16,6 +16,9 @@ use crate::split::{SlotId, SplitPaneHit, SplitPaneKind};
 use crate::theme::ThemePalette;
 
 use super::checklist::{plan_strip_height, render_plan_strip_with_theme};
+use super::queued_strip::{
+    queued_strip_height, render_queued_strip_with_theme, QueuedStripHitMap,
+};
 use super::chrome::render_subagent_strip;
 use super::composer::{
     composer_text_width, layout_composer_visual_rows_styled, render_composer_pane,
@@ -84,6 +87,7 @@ pub(super) struct SplitRenderOutput {
     pub(super) worktree_diff_max_scroll: usize,
     pub(super) subagent_max_scroll: Option<usize>,
     pub(super) updated_search: Option<TranscriptSearchState>,
+    pub(super) queued_strip_hit_map: Option<QueuedStripHitMap>,
 }
 
 fn render_empty_stage_pane(
@@ -191,6 +195,7 @@ pub(super) fn render_split_workspace(
     let mut worktree_diff_max_scroll = state.worktree_panel.worktree_diff_max_scroll;
     let mut subagent_max_scroll: Option<usize> = None;
     let mut updated_search = None;
+    let mut queued_strip_hit_map: Option<QueuedStripHitMap> = None;
 
     for slot in slots {
         let pane_focused = focused_slot == Some(slot.slot_id);
@@ -411,78 +416,101 @@ pub(super) fn render_split_workspace(
         };
         let min_transcript = 3u16.min(slot.rect.height);
 
-        let (transcript_area, plan_area, composer_area, subagent_area, composer_layout_opt) =
-            if owns_composer && slot.rect.height >= 6 {
-                let text_w = composer_text_width(slot.rect.width);
-                composer_inner_width = text_w;
-                let comp_layout = layout_composer_visual_rows_styled(
-                    &state.composer.input_buffer,
-                    state.composer.cursor_position,
-                    Some(text_w as usize),
-                    Some(theme),
-                );
-                let chip_rows = u16::from(!state.composer.pending_attachments.is_empty());
-                let vlines = comp_layout.lines.len().max(1) as u16;
-                let desired_comp_h = (vlines + chip_rows + 2).clamp(3, 10);
-                let avail_below = slot.rect.height.saturating_sub(min_transcript);
-                let comp_h = desired_comp_h.min(avail_below);
-                let plan_rows = if !is_preview && tid == active_id {
-                    plan_strip_height(state, false).min(avail_below.saturating_sub(comp_h))
-                } else {
-                    0
-                };
-                let avail_for_strip = avail_below.saturating_sub(comp_h + plan_rows);
-                let strip_h = if desired_strip_h > 0 && avail_for_strip >= 3 {
-                    desired_strip_h.min(avail_for_strip)
-                } else {
-                    0
-                };
-                let transcript_h = slot.rect.height.saturating_sub(comp_h + plan_rows + strip_h);
-                let t_rect = Rect::new(slot.rect.x, slot.rect.y, slot.rect.width, transcript_h);
-                let p_rect = (plan_rows > 0).then(|| {
-                    Rect::new(
-                        slot.rect.x,
-                        slot.rect.y + transcript_h,
-                        slot.rect.width,
-                        plan_rows,
-                    )
-                });
-                let c_rect = (comp_h > 0).then(|| {
-                    Rect::new(
-                        slot.rect.x,
-                        slot.rect.y + transcript_h + plan_rows,
-                        slot.rect.width,
-                        comp_h,
-                    )
-                });
-                let s_rect = (strip_h > 0).then(|| {
-                    Rect::new(
-                        slot.rect.x,
-                        slot.rect.y + transcript_h + plan_rows + comp_h,
-                        slot.rect.width,
-                        strip_h,
-                    )
-                });
-                (t_rect, p_rect, c_rect, s_rect, Some(comp_layout))
+        let (
+            transcript_area,
+            plan_area,
+            queued_area,
+            composer_area,
+            subagent_area,
+            composer_layout_opt,
+        ) = if owns_composer && slot.rect.height >= 6 {
+            let text_w = composer_text_width(slot.rect.width);
+            composer_inner_width = text_w;
+            let comp_layout = layout_composer_visual_rows_styled(
+                &state.composer.input_buffer,
+                state.composer.cursor_position,
+                Some(text_w as usize),
+                Some(theme),
+            );
+            let chip_rows = u16::from(!state.composer.pending_attachments.is_empty());
+            let vlines = comp_layout.lines.len().max(1) as u16;
+            let desired_comp_h = (vlines + chip_rows + 2).clamp(3, 10);
+            let avail_below = slot.rect.height.saturating_sub(min_transcript);
+            let comp_h = desired_comp_h.min(avail_below);
+            let plan_rows = if !is_preview && tid == active_id {
+                plan_strip_height(state, false).min(avail_below.saturating_sub(comp_h))
             } else {
-                let avail_for_strip = slot.rect.height.saturating_sub(min_transcript);
-                let strip_h = if desired_strip_h > 0 && avail_for_strip >= 3 {
-                    desired_strip_h.min(avail_for_strip)
-                } else {
-                    0
-                };
-                let transcript_h = slot.rect.height.saturating_sub(strip_h);
-                let t_rect = Rect::new(slot.rect.x, slot.rect.y, slot.rect.width, transcript_h);
-                let s_rect = (strip_h > 0).then(|| {
-                    Rect::new(
-                        slot.rect.x,
-                        slot.rect.y + transcript_h,
-                        slot.rect.width,
-                        strip_h,
-                    )
-                });
-                (t_rect, None, None, s_rect, None)
+                0
             };
+            let queued_rows = if !is_preview && tid == active_id {
+                queued_strip_height(state, false)
+                    .min(avail_below.saturating_sub(comp_h + plan_rows))
+            } else {
+                0
+            };
+            let avail_for_strip = avail_below.saturating_sub(comp_h + plan_rows + queued_rows);
+            let strip_h = if desired_strip_h > 0 && avail_for_strip >= 3 {
+                desired_strip_h.min(avail_for_strip)
+            } else {
+                0
+            };
+            let transcript_h = slot
+                .rect
+                .height
+                .saturating_sub(comp_h + plan_rows + queued_rows + strip_h);
+            let t_rect = Rect::new(slot.rect.x, slot.rect.y, slot.rect.width, transcript_h);
+            let p_rect = (plan_rows > 0).then(|| {
+                Rect::new(
+                    slot.rect.x,
+                    slot.rect.y + transcript_h,
+                    slot.rect.width,
+                    plan_rows,
+                )
+            });
+            let q_rect = (queued_rows > 0).then(|| {
+                Rect::new(
+                    slot.rect.x,
+                    slot.rect.y + transcript_h + plan_rows,
+                    slot.rect.width,
+                    queued_rows,
+                )
+            });
+            let c_rect = (comp_h > 0).then(|| {
+                Rect::new(
+                    slot.rect.x,
+                    slot.rect.y + transcript_h + plan_rows + queued_rows,
+                    slot.rect.width,
+                    comp_h,
+                )
+            });
+            let s_rect = (strip_h > 0).then(|| {
+                Rect::new(
+                    slot.rect.x,
+                    slot.rect.y + transcript_h + plan_rows + queued_rows + comp_h,
+                    slot.rect.width,
+                    strip_h,
+                )
+            });
+            (t_rect, p_rect, q_rect, c_rect, s_rect, Some(comp_layout))
+        } else {
+            let avail_for_strip = slot.rect.height.saturating_sub(min_transcript);
+            let strip_h = if desired_strip_h > 0 && avail_for_strip >= 3 {
+                desired_strip_h.min(avail_for_strip)
+            } else {
+                0
+            };
+            let transcript_h = slot.rect.height.saturating_sub(strip_h);
+            let t_rect = Rect::new(slot.rect.x, slot.rect.y, slot.rect.width, transcript_h);
+            let s_rect = (strip_h > 0).then(|| {
+                Rect::new(
+                    slot.rect.x,
+                    slot.rect.y + transcript_h,
+                    slot.rect.width,
+                    strip_h,
+                )
+            });
+            (t_rect, None, None, None, s_rect, None)
+        };
 
         let allow_search = !is_preview && tid == search_target_id;
         let show_transcript_footer = composer_area.is_none();
@@ -514,6 +542,12 @@ pub(super) fn render_split_workspace(
 
         if let Some(p_area) = plan_area {
             render_plan_strip_with_theme(f, p_area, state, theme);
+        }
+
+        if let Some(q_area) = queued_area {
+            if let Some(hit_map) = render_queued_strip_with_theme(f, q_area, state, tid, theme) {
+                queued_strip_hit_map = Some(hit_map);
+            }
         }
 
         let slot_composer_inner = if let (Some(c_area), Some(c_layout)) =
@@ -589,6 +623,7 @@ pub(super) fn render_split_workspace(
         worktree_diff_max_scroll,
         subagent_max_scroll,
         updated_search,
+        queued_strip_hit_map,
     }
 }
 

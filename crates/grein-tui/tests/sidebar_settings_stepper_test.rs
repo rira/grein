@@ -210,6 +210,7 @@ fn dynamic_min_and_max_steppers_preserve_invariants_and_update_live_width() {
                 custom_name: None,
                 agent_provider: None,
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         },
     );

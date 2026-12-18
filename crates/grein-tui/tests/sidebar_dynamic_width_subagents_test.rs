@@ -54,6 +54,7 @@ fn build_dynamic_two_root_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "r2".to_string(),
@@ -61,6 +62,7 @@ fn build_dynamic_two_root_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },

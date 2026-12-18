@@ -75,6 +75,7 @@ fn setup_app(attached_to_daemon: bool, markdown: &str) -> (App, Arc<RecordingCli
                 custom_name: None,
                 agent_provider: Some("agy".to_string()),
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         },
     );

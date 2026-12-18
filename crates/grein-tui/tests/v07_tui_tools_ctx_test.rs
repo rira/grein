@@ -52,6 +52,7 @@ fn seed_agent_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-2".to_string(),
@@ -59,6 +60,7 @@ fn seed_agent_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -552,6 +554,7 @@ fn pty_wide_char_vs16_and_vs15_render_cleanly_without_corruption() {
                 turns: Vec::new(),
                 custom_name: None,
                 agent_provider: None,
+                ..HydratedThread::default()
             }],
         },
     );

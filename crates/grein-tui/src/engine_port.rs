@@ -4,14 +4,14 @@ use tokio::sync::mpsc;
 
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentProviderInfo,
-    AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, HydratedSession,
-    HydratedThread, HydratedTurn, ImageAttachment, PermissionDecisionPayload,
+    AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, EnqueueTurnResult,
+    HydratedSession, HydratedThread, HydratedTurn, ImageAttachment, PermissionDecisionPayload,
     PermissionDecisionScope, PermissionOption, PlanEntry, PlanEntryStatus, ProfileSummary,
     ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot, PtyCell, PtyColor,
-    PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, SideQuestionContextMode,
-    SideQuestionDispatchResult, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
-    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, ThreadMeta, ThreadStatus,
-    TuiEngineEvent, UserPreferencesSnapshot, WorktreeEntry,
+    PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, QueuedTurnSummary, RemovedQueuedTurn,
+    SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot, SubagentStatus,
+    SubagentTranscriptEntry, SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, ThreadMeta,
+    ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot, WorktreeEntry,
 };
 
 /// Service provider interface for loading and persisting user preferences.
@@ -62,9 +62,7 @@ pub trait TuiEnginePort: Send + Sync {
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or("Branch")
                 .to_string(),
-            custom_name: None,
-            agent_provider: None,
-            turns: Vec::new(),
+            ..HydratedThread::default()
         })
     }
 
@@ -421,6 +419,62 @@ pub trait TuiEnginePort: Send + Sync {
         _subagent_id: &str,
     ) -> io::Result<Option<SubagentTranscriptSnapshot>> {
         Ok(None)
+    }
+
+    async fn enqueue_thread_turn(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        attachments: &[ImageAttachment],
+    ) -> io::Result<EnqueueTurnResult> {
+        self.send_turn_with_attachments(thread_id, prompt, attachments)
+            .await?;
+        Ok(EnqueueTurnResult {
+            queue_id: String::new(),
+            started: true,
+        })
+    }
+
+    async fn edit_queued_turn(
+        &self,
+        _thread_id: &str,
+        _queue_id: &str,
+        _prompt: &str,
+    ) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "edit_queued_turn not supported",
+        ))
+    }
+
+    async fn remove_queued_turn(
+        &self,
+        _thread_id: &str,
+        _queue_id: &str,
+    ) -> io::Result<RemovedQueuedTurn> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "remove_queued_turn not supported",
+        ))
+    }
+
+    async fn resume_turn_queue(&self, _thread_id: &str) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "resume_turn_queue not supported",
+        ))
+    }
+
+    async fn steer_thread_turn(
+        &self,
+        _thread_id: &str,
+        _prompt: &str,
+        _attachments: &[ImageAttachment],
+    ) -> io::Result<EnqueueTurnResult> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "steer_thread_turn not supported",
+        ))
     }
 }
 

@@ -294,6 +294,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
                     }],
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-2".to_string(),
@@ -301,6 +302,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -464,6 +466,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
                 turns: Vec::new(),
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         },
     );
@@ -480,6 +483,7 @@ fn test_structured_thread_blocks_wiring_ctrl_o_toggle_and_markdown_fallback() {
                 }],
                         custom_name: None,
                         agent_provider: None,
+                        ..HydratedThread::default()
             },
         },
     );
@@ -541,6 +545,7 @@ fn test_exact_transcript_scroll_no_bottom_clipping_and_submit_auto_scroll() {
                 turns: Vec::new(),
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         },
     );
@@ -692,6 +697,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
                 turns: Vec::new(),
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         },
     );
@@ -801,6 +807,7 @@ async fn test_config_picker_modal_arguments_commands_and_status_bar() {
             turns: Vec::new(),
                           custom_name: None,
                           agent_provider: None,
+                          ..HydratedThread::default()
         }],
     };
     let engine = ConfigMockEngine::new(session);
@@ -992,6 +999,7 @@ fn test_borderless_sides_zoom_layout_and_clipboard_copy_modes() {
                 ],
                               custom_name: None,
                               agent_provider: None,
+                              ..HydratedThread::default()
             }],
         },
     );
@@ -1124,6 +1132,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
                     }],
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "b1".to_string(),
@@ -1131,6 +1140,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "r2".to_string(),
@@ -1138,6 +1148,7 @@ fn test_os_safe_keymap_ctrl_b_tree_keys_and_scrollable_help_modal() {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },

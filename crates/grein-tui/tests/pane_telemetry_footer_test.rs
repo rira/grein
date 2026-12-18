@@ -53,6 +53,7 @@ fn seed_rich_app() -> App {
                     }],
                     custom_name: None,
                     agent_provider: Some("agy".to_string()),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "a2".to_string(),
@@ -64,6 +65,7 @@ fn seed_rich_app() -> App {
                     }],
                     custom_name: None,
                     agent_provider: Some("claude".to_string()),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "s1".to_string(),
@@ -71,6 +73,7 @@ fn seed_rich_app() -> App {
                     turns: Vec::new(),
                     custom_name: None,
                     agent_provider: None,
+                    ..HydratedThread::default()
                 },
             ],
         },

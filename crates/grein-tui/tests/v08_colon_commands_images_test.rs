@@ -123,6 +123,7 @@ impl TuiEnginePort for RecordingEngine {
                 custom_name: None,
                 agent_provider: None,
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         })
     }
@@ -233,6 +234,9 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
         "/ask fresh check",
         "/custom-skill arg1",
     ] {
+        app.thread_store
+            .thread_statuses
+            .insert("t-1".to_string(), "idle".to_string());
         app.pending_actions.clear();
         if app.is_help_active() { app.modals.active = None; }
         app.modals.active = None;
@@ -263,6 +267,9 @@ fn composer_colon_routes_grein_commands_and_forwards_plain_slashes_to_acp() {
         ("/ask hi", "Sent /ask to agent (tip: use /:ask for Grein's command)"),
         ("/model", "Sent /model to agent (tip: use /:model for Grein's command)"),
     ] {
+        app.thread_store
+            .thread_statuses
+            .insert("t-1".to_string(), "idle".to_string());
         app.pending_actions.clear();
         app.submit_composer_prompt(slash);
         assert_eq!(
@@ -697,6 +704,9 @@ fn clipboard_image_paste_super_v_ctrl_v_empty_paste_backspace_and_submit() {
     );
 
     // 7. Enter on empty input_buffer with attachment still submits SendPromptWithAttachments
+    app.thread_store
+        .thread_statuses
+        .insert(expected_tid.clone(), "idle".to_string());
     app.composer.pending_attachments.push(png_att.clone());
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert!(app.composer.pending_attachments.is_empty());
@@ -878,6 +888,7 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-2".to_string(),
@@ -885,6 +896,7 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
                 HydratedThread {
                     id: "t-3".to_string(),
@@ -892,6 +904,7 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
                     custom_name: None,
                     agent_provider: None,
                     turns: Vec::new(),
+                    ..HydratedThread::default()
                 },
             ],
         },
@@ -966,6 +979,7 @@ fn per_thread_pending_attachments_isolated_across_switch_clear_delete_and_hydrat
                 custom_name: None,
                 agent_provider: None,
                 turns: Vec::new(),
+                ..HydratedThread::default()
             }],
         },
     );

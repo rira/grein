@@ -12,6 +12,7 @@ mod panes;
 mod permission_modal;
 mod pin_modal;
 mod profile_modal;
+pub mod queued_strip;
 pub mod quick_switcher_modal;
 mod session_picker;
 mod settings_modal;
@@ -43,6 +44,7 @@ pub use layout::{
 pub(crate) use layout::contrast_fg_for_bg;
 pub use panes::{build_transcript_wrapped_lines, build_transcript_wrapped_lines_with_meta};
 pub(crate) use profile_modal::badge_tone_color;
+pub use queued_strip::{queued_strip_height, QueuedStripHitMap, QueuedStripItemHit};
 pub use settings_modal::SettingsModalHitMap;
 pub use side_question_modal::SideQuestionModalHitMap;
 pub use sidebar::render_tree_view;
@@ -80,6 +82,7 @@ use modals::{
 };
 use panes::{render_agent_transcript_pane, render_terminal_pane_with_color_support, render_worktree_diff_pane};
 use permission_modal::render_permission_modal;
+use queued_strip::render_queued_strip_with_theme;
 use quick_switcher_modal::render_quick_switcher_modal;
 use session_picker::render_session_picker_modal;
 use sidebar::{render_tree_view_inner_with_theme, selected_tree_thread, TreeRenderResult};
@@ -123,6 +126,7 @@ pub struct FrameLayoutOutput {
     pub rendered_meta: Arc<Vec<LineMeta>>,
     pub settings_modal_hit_map: Option<SettingsModalHitMap>,
     pub side_question_modal_hit_map: Option<SideQuestionModalHitMap>,
+    pub queued_strip_hit_map: Option<QueuedStripHitMap>,
     pub split_rendered_panes: Option<Vec<SplitPaneHit>>,
     pub split_terminal_sizes: Vec<(String, u16, u16)>,
     pub split_agent_max_scrolls: Vec<(String, usize)>,
@@ -369,6 +373,7 @@ fn render_app_inner(
             rendered_meta: split_out.primary_meta,
             settings_modal_hit_map,
             side_question_modal_hit_map,
+            queued_strip_hit_map: split_out.queued_strip_hit_map,
             split_rendered_panes: Some(split_out.rendered_panes),
             split_terminal_sizes: split_out.terminal_sizes,
             split_agent_max_scrolls: split_out.agent_max_scrolls,
@@ -554,6 +559,12 @@ fn render_app_inner(
         render_plan_strip_with_theme(f, plan_area, state, theme);
     }
 
+    let queued_strip_hit_map = if let Some(queued_area) = layout.queued_strip_area {
+        render_queued_strip_with_theme(f, queued_area, state, active_id, theme)
+    } else {
+        None
+    };
+
     let mut composer_scroll_y = state.composer.composer_scroll_y;
     let mut composer_inner: Option<Rect> = None;
     if let Some(composer_layout) = composer_layout {
@@ -636,6 +647,7 @@ fn render_app_inner(
         rendered_meta,
         settings_modal_hit_map,
         side_question_modal_hit_map,
+        queued_strip_hit_map,
         split_rendered_panes: None,
         split_terminal_sizes: Vec::new(),
         split_agent_max_scrolls: Vec::new(),
