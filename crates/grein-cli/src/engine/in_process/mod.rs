@@ -55,6 +55,8 @@ mod task_tracker;
 #[cfg(test)]
 mod tests_listener;
 #[cfg(test)]
+mod tests_phase_cancel;
+#[cfg(test)]
 mod tests_listener_ctx_policy;
 #[cfg(test)]
 mod tests_pty;
@@ -82,7 +84,7 @@ use profile_service::ProfileService;
 pub(crate) use profile_spawn::{profile_policy_patch, DefaultPolicyResolver};
 use pty_service::PtyTerminalService;
 use quota_service::QuotaService;
-use registries::{DriverRegistry, ThreadLockRegistry};
+use registries::{DriverRegistry, StartupCancelRegistry, StartupCancelToken, ThreadLockRegistry};
 use shell_service::ShellService;
 use side_question_service::SideQuestionService;
 use thread_service::ThreadService;
@@ -166,6 +168,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(in crate::engine::in_process) policy_resolver: Arc<dyn PolicyResolverPort>,
     pub(in crate::engine::in_process) state: Mutex<EngineState>,
     pub(in crate::engine::in_process) thread_locks: ThreadLockRegistry,
+    pub(in crate::engine::in_process) startup_cancels: StartupCancelRegistry,
     pub(in crate::engine::in_process) turn_queues: TurnQueueRegistry,
     pub(in crate::engine::in_process) event_bus: Arc<EventBus>,
     pub(super) next_perm_seq: AtomicU64,
@@ -401,6 +404,7 @@ impl InProcessEngine {
                 ..Default::default()
             }),
             thread_locks: ThreadLockRegistry::default(),
+            startup_cancels: StartupCancelRegistry::default(),
             turn_queues: TurnQueueRegistry::default(),
             event_bus,
             next_perm_seq: AtomicU64::new(1),

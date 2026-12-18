@@ -133,7 +133,7 @@ async fn test_send_turn_for_thread_without_acp_persists_user_and_errors_cleanly(
     assert!(seen.iter().any(|e| matches!(
         e,
         TuiEngineEvent::ThreadStatusChanged { thread_id, status }
-            if thread_id == &main.thread_id && status == "streaming"
+            if thread_id == &main.thread_id && status == "connecting"
     )));
     assert!(seen.iter().any(|e| matches!(
         e,

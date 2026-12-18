@@ -27,6 +27,7 @@ enum TurnPhase {
     Solicited {
         done_tx: Option<oneshot::Sender<Result<NodeId, EngineError>>>,
         accumulated_text: String,
+        streaming_emitted: bool,
     },
     Unsolicited {
         accumulated_text: String,
@@ -189,6 +190,7 @@ impl ListenerContext {
                 self.phase = TurnPhase::Solicited {
                     done_tx: Some(done_tx),
                     accumulated_text: String::new(),
+                    streaming_emitted: false,
                 };
                 let _ = ack_tx.send(());
             }
@@ -279,8 +281,21 @@ impl ListenerContext {
         let timeout = self.runtime.quiet_timeout();
         match &mut self.phase {
             TurnPhase::Solicited {
-                accumulated_text, ..
+                accumulated_text,
+                streaming_emitted,
+                ..
             } => {
+                if !*streaming_emitted {
+                    *streaming_emitted = true;
+                    let _ = self
+                        .runtime
+                        .storage
+                        .update_thread_status(&self.tid, ThreadStatus::Streaming);
+                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                        thread_id: self.thread_id.clone(),
+                        status: "streaming".to_string(),
+                    });
+                }
                 accumulated_text.push_str(&text);
             }
             TurnPhase::Unsolicited {
@@ -591,6 +606,12 @@ impl ListenerContext {
                         },
                     );
                 }
+                if let TurnPhase::Solicited {
+                    streaming_emitted, ..
+                } = &mut self.phase
+                {
+                    *streaming_emitted = false;
+                }
                 let _ = self
                     .runtime
                     .storage
@@ -607,7 +628,11 @@ impl ListenerContext {
                     options: mapped_options,
                 });
             }
-            DriverEvent::PromptCompleted { usage, .. } => {
+            DriverEvent::PromptCompleted {
+                stop_reason,
+                usage,
+                ..
+            } => {
                 self.user_chunk_buf.clear();
                 let prev = std::mem::replace(&mut self.phase, TurnPhase::idle());
                 let is_solicited = prev.is_solicited();
@@ -615,6 +640,7 @@ impl ListenerContext {
                     TurnPhase::Solicited {
                         done_tx,
                         accumulated_text,
+                        ..
                     } => (done_tx, accumulated_text),
                     TurnPhase::Unsolicited {
                         accumulated_text, ..
@@ -652,10 +678,18 @@ impl ListenerContext {
                     .runtime
                     .storage
                     .update_thread_status(&self.tid, ThreadStatus::Idle);
-                self.runtime.emit_tui(EngineStreamEvent::TurnCompleted {
-                    thread_id: self.thread_id.clone(),
-                    billed_tokens,
-                });
+                if is_cancel_stop_reason(&stop_reason) {
+                    self.runtime.emit_tui(EngineStreamEvent::TurnCancelled {
+                        thread_id: self.thread_id.clone(),
+                        stop_reason: Some(stop_reason),
+                        billed_tokens,
+                    });
+                } else {
+                    self.runtime.emit_tui(EngineStreamEvent::TurnCompleted {
+                        thread_id: self.thread_id.clone(),
+                        billed_tokens,
+                    });
+                }
                 self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
                     thread_id: self.thread_id.clone(),
                     status: "idle".to_string(),
@@ -747,6 +781,13 @@ impl ListenerContext {
             }
         }
     }
+}
+
+fn is_cancel_stop_reason(reason: &str) -> bool {
+    matches!(
+        reason.trim().to_ascii_lowercase().as_str(),
+        "cancelled" | "canceled" | "interrupted" | "user_cancelled" | "abort" | "aborted"
+    )
 }
 
 fn drain_local_command_outputs(buf: &mut String, chunk: &str) -> Option<String> {

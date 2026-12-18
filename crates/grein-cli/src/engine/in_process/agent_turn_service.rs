@@ -16,7 +16,7 @@ use super::super::types::{
     TurnDispatchResult,
 };
 use super::profile_service::ProfileService;
-use super::{ActiveSessionHandle, EngineRuntime, SessionListenerCmd};
+use super::{ActiveSessionHandle, EngineRuntime, SessionListenerCmd, StartupCancelToken};
 
 fn is_llm_inline_image_mime(mime_type: &str) -> bool {
     let base = mime_type
@@ -76,6 +76,49 @@ fn save_attachments_to_state_dir(
         paths.push(file_path);
     }
     Ok(paths)
+}
+
+struct StartupCancelGuard {
+    runtime: Arc<EngineRuntime>,
+    thread_id: String,
+    token: Arc<StartupCancelToken>,
+    active: bool,
+}
+
+impl StartupCancelGuard {
+    fn new(runtime: Arc<EngineRuntime>, thread_id: &str) -> Self {
+        let token = runtime.startup_cancels.register(thread_id);
+        Self {
+            runtime,
+            thread_id: thread_id.to_string(),
+            token,
+            active: true,
+        }
+    }
+
+    async fn cancelled(&self) {
+        self.token.cancelled().await;
+    }
+
+    fn clear_and_check_cancelled(&mut self) -> bool {
+        if self.active {
+            self.active = false;
+            self.runtime
+                .startup_cancels
+                .remove_if_same(&self.thread_id, &self.token);
+        }
+        self.token.is_cancelled()
+    }
+}
+
+impl Drop for StartupCancelGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.runtime
+                .startup_cancels
+                .remove_if_same(&self.thread_id, &self.token);
+        }
+    }
 }
 
 pub(super) struct AgentTurnService {
@@ -262,6 +305,8 @@ impl AgentTurnService {
             let _ = cmd_tx.send(SessionListenerCmd::SyncLeaf(user_node_id));
         }
 
+        let mut startup_cancel = StartupCancelGuard::new(Arc::clone(&self.runtime), thread_id);
+
         self.runtime.emit_tui(EngineStreamEvent::UserTurnStarted {
             thread_id: thread_id.to_string(),
             queue_id,
@@ -271,7 +316,7 @@ impl AgentTurnService {
         });
         self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
             thread_id: thread_id.to_string(),
-            status: "streaming".to_string(),
+            status: "connecting".to_string(),
         });
 
         let provider_opt = match self
@@ -295,32 +340,37 @@ impl AgentTurnService {
             return Err(EngineError::Transport(msg));
         };
 
-        let (driver_scope_key, prepared) = match self
-            .runtime
-            .prepare_profile_spawn_for_thread(&thread, &cfg)
-            .await
-        {
-            Ok(res) => res,
-            Err(err) => {
-                self.runtime
-                    .mark_thread_error(tid, thread_id, &err.to_string());
-                return Err(err);
+        let (driver_scope_key, prepared) = tokio::select! {
+            biased;
+            _ = startup_cancel.cancelled() => {
+                return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+            }
+            res = self.runtime.prepare_profile_spawn_for_thread(&thread, &cfg) => match res {
+                Ok(res) => res,
+                Err(err) => {
+                    self.runtime
+                        .mark_thread_error(tid, thread_id, &err.to_string());
+                    return Err(err);
+                }
             }
         };
 
-        let (driver, driver_gen, _, _) = match provider
-            .ensure_driver(
+        let (driver, driver_gen, _, _) = tokio::select! {
+            biased;
+            _ = startup_cancel.cancelled() => {
+                return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+            }
+            res = provider.ensure_driver(
                 &driver_scope_key,
                 &prepared.spawn_config,
                 self.runtime.driver_registry.next_generation_seq(),
-            )
-            .await
-        {
-            Ok(pair) => pair,
-            Err(err) => {
-                self.runtime
-                    .mark_thread_error(tid, thread_id, &err.to_string());
-                return Err(err);
+            ) => match res {
+                Ok(pair) => pair,
+                Err(err) => {
+                    self.runtime
+                        .mark_thread_error(tid, thread_id, &err.to_string());
+                    return Err(err);
+                }
             }
         };
 
@@ -383,9 +433,12 @@ impl AgentTurnService {
                 (handle, prompt_text)
             }
             None => {
-                match self
-                    .runtime
-                    .ensure_acp_session_for_thread(
+                tokio::select! {
+                    biased;
+                    _ = startup_cancel.cancelled() => {
+                        return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+                    }
+                    res = self.runtime.ensure_acp_session_for_thread(
                         &provider,
                         &cfg,
                         &driver_scope_key,
@@ -395,14 +448,13 @@ impl AgentTurnService {
                         user_node_id,
                         Some(user_node_id),
                         true,
-                    )
-                    .await
-                {
-                    Ok((_, handle)) => (handle, prompt.to_string()),
-                    Err(err) => {
-                        self.runtime
-                            .mark_thread_error(tid, thread_id, &err.to_string());
-                        return Err(err);
+                    ) => match res {
+                        Ok((_, handle)) => (handle, prompt.to_string()),
+                        Err(err) => {
+                            self.runtime
+                                .mark_thread_error(tid, thread_id, &err.to_string());
+                            return Err(err);
+                        }
                     }
                 }
             }
@@ -446,6 +498,15 @@ impl AgentTurnService {
                 outgoing_prompt = format!("{prefix}{outgoing_prompt}");
             }
         }
+
+        if startup_cancel.clear_and_check_cancelled() {
+            return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+        }
+
+        self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+            thread_id: thread_id.to_string(),
+            status: "waiting".to_string(),
+        });
 
         let (done_tx, mut done_rx) = oneshot::channel();
         let (ack_tx, ack_rx) = oneshot::channel();
@@ -592,13 +653,86 @@ impl AgentTurnService {
             .respond_permission(record.json_rpc_id, Some(&option_id))
             .await
             .map_err(|e| EngineError::Transport(format!("respond_permission failed: {e}")))?;
+        if decision.allow {
+            self.restore_waiting_after_permission(&record.thread_id, &record.session_id);
+        }
         Ok(EngineEvent::PermissionResolved {
             request_id: decision.request_id,
             allow: decision.allow,
         })
     }
 
+    fn finish_startup_cancelled(
+        &self,
+        tid: ThreadId,
+        thread_id: &str,
+        user_node_id: NodeId,
+    ) -> TurnDispatchResult {
+        let _ = self
+            .runtime
+            .storage
+            .update_thread_status(&tid, ThreadStatus::Idle);
+        self.runtime.emit_tui(EngineStreamEvent::TurnCancelled {
+            thread_id: thread_id.to_string(),
+            stop_reason: Some("cancelled".to_string()),
+            billed_tokens: None,
+        });
+        self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+            thread_id: thread_id.to_string(),
+            status: "idle".to_string(),
+        });
+        self.runtime.reconcile_parent_idle(thread_id, true);
+        TurnDispatchResult {
+            node_id: user_node_id.0.to_string(),
+        }
+    }
+
+    fn restore_waiting_after_permission(&self, thread_id: &str, session_id: &str) {
+        let should_restore = self
+            .runtime
+            .lock()
+            .map(|state| {
+                let has_other_pending = state
+                    .pending_permissions
+                    .values()
+                    .any(|p| p.thread_id == thread_id);
+                let session_active = state
+                    .active_acp_sessions
+                    .get(thread_id)
+                    .is_some_and(|s| s.session_id == session_id);
+                !has_other_pending && session_active
+            })
+            .unwrap_or(false);
+        if !should_restore || self.runtime.startup_cancels.is_cancelled(thread_id) {
+            return;
+        }
+        let Some(tid) = parse_typed_id::<ThreadId>(thread_id) else {
+            return;
+        };
+        let is_active = self
+            .runtime
+            .storage
+            .get_thread(&tid)
+            .ok()
+            .flatten()
+            .is_some_and(|t| !matches!(t.status, ThreadStatus::Idle | ThreadStatus::Error));
+        if is_active {
+            let _ = self
+                .runtime
+                .storage
+                .update_thread_status(&tid, ThreadStatus::Streaming);
+            self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                thread_id: thread_id.to_string(),
+                status: "waiting".to_string(),
+            });
+        }
+    }
+
     pub(super) async fn cancel_acp_session_only(&self, thread_id: &str) -> Result<(), EngineError> {
+        if self.runtime.startup_cancels.trigger(thread_id) {
+            self.runtime.reconcile_parent_idle(thread_id, true);
+            return Ok(());
+        }
         let session_info = {
             let state = self.runtime.lock()?;
             state.active_acp_sessions.get(thread_id).map(|s| {

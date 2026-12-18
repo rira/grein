@@ -195,3 +195,29 @@ fn turn_queue_dtos_and_events_serde_roundtrip_and_compat() {
         serde_json::from_str(&serde_json::to_string(&transcript_updated).unwrap()).unwrap();
     assert_eq!(transcript_updated_decoded, transcript_updated);
 }
+
+#[test]
+fn turn_cancelled_event_serde_roundtrip_and_compat() {
+    let full = EngineStreamEvent::TurnCancelled {
+        thread_id: "t-1".to_string(),
+        stop_reason: Some("cancelled".to_string()),
+        billed_tokens: Some(420),
+    };
+    let full_json = serde_json::to_string(&full).expect("encode full TurnCancelled");
+    let full_decoded: EngineStreamEvent =
+        serde_json::from_str(&full_json).expect("decode full TurnCancelled");
+    assert_eq!(full_decoded, full);
+
+    let minimal = EngineStreamEvent::TurnCancelled {
+        thread_id: "t-2".to_string(),
+        stop_reason: None,
+        billed_tokens: None,
+    };
+    let min_json = serde_json::to_string(&minimal).expect("encode minimal TurnCancelled");
+    assert!(!min_json.contains("stop_reason"));
+    assert!(!min_json.contains("billed_tokens"));
+    let legacy_decoded: EngineStreamEvent =
+        serde_json::from_str(r#"{"TurnCancelled":{"thread_id":"t-2"}}"#)
+            .expect("decode minimal TurnCancelled");
+    assert_eq!(legacy_decoded, minimal);
+}
