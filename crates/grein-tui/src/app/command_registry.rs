@@ -333,7 +333,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         name: "tower",
         aliases: &["dashboard", "fleet"],
         category: "View",
-        arg_hint: "[all|attention|busy|close]",
+        arg_hint: "[all|attention|busy|group|close]",
         description: "Toggle fleet Control Tower dashboard",
         bindable_action: Some(BindableAction::ToggleTower),
     },
@@ -568,7 +568,7 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
         }
         "tower" | "dashboard" | "fleet" => {
             if prior.is_empty() {
-                for sub in ["all", "attention", "busy", "close"] {
+                for sub in ["all", "attention", "busy", "group", "close"] {
                     out.push(sub.to_string());
                 }
             }

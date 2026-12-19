@@ -95,7 +95,7 @@ pub(super) struct SplitRenderOutput {
     pub(super) subagent_max_scroll: Option<usize>,
     pub(super) trace_max_scroll: Option<usize>,
     pub(super) trace_scroll_y: usize,
-    pub(super) tower_max_scroll: usize,
+    pub(super) tower_max_scroll: Option<usize>,
     pub(super) tower_scroll_y: usize,
     pub(super) tower_hit_map: Vec<TowerHitRow>,
     pub(super) updated_search: Option<TranscriptSearchState>,
@@ -212,7 +212,7 @@ pub(super) fn render_split_workspace(
     let mut subagent_max_scroll: Option<usize> = None;
     let mut trace_max_scroll: Option<usize> = None;
     let mut trace_scroll_y = 0usize;
-    let mut tower_max_scroll = 0usize;
+    let mut tower_max_scroll: Option<usize> = None;
     let mut tower_scroll_y = 0usize;
     let mut tower_hit_map = Vec::new();
     let mut updated_search = None;
@@ -378,7 +378,7 @@ pub(super) fn render_split_workspace(
                         Some(slot.label.as_str()),
                         home_dir,
                     );
-                    tower_max_scroll = tw_res.max_scroll;
+                    tower_max_scroll = Some(tw_res.max_scroll);
                     tower_scroll_y = tw_res.scroll_y;
                     tower_hit_map = tw_res.hit_map;
                     if pane_focused || right_inner_fallback.is_none() {

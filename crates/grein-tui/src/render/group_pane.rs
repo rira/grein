@@ -468,7 +468,7 @@ pub(super) fn render_group_pane_with_borders(
             }
         });
     if max_scroll > 0 {
-        let scroll_hint = format!(" [scroll {}/{} · j/k] ", scroll_y, max_scroll);
+        let scroll_hint = format!(" [scroll {}/{} · PgUp/Dn] ", scroll_y, max_scroll);
         block = block.title_bottom(
             Line::from(Span::styled(scroll_hint, Style::default().fg(theme.muted)))
                 .right_aligned(),

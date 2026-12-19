@@ -134,6 +134,7 @@ pub struct TowerProjectionInput<'a> {
     pub pinned_threads: &'a HashSet<String>,
     pub active_thread_id: &'a str,
     pub unread_attention_or_dirty: &'a HashSet<String>,
+    pub profile_overrides: &'a HashMap<String, (Option<String>, Option<String>, bool)>,
 }
 
 pub fn collect_group_descendants(
@@ -331,6 +332,17 @@ pub fn build_tower_snapshot(
             .get(&thread.id)
             .and_then(|(m, _, _)| non_empty_trimmed(m.as_deref()));
 
+        let (profile_badge, profile_badge_tone, profile_prompt_on_enter) =
+            if let Some((badge, tone, prompt_on_enter)) = input.profile_overrides.get(&thread.id) {
+                (badge.clone(), tone.clone(), *prompt_on_enter)
+            } else {
+                (
+                    meta.and_then(|m| non_empty_trimmed(m.profile_badge.as_deref())),
+                    meta.and_then(|m| non_empty_trimmed(m.profile_badge_tone.as_deref())),
+                    meta.is_some_and(|m| m.profile_prompt_on_enter),
+                )
+            };
+
         rows.push(TowerRow {
             thread_id: thread.id.clone(),
             title: display_thread_title(thread, meta),
@@ -338,10 +350,9 @@ pub fn build_tower_snapshot(
             provider: meta.and_then(|m| non_empty_trimmed(m.agent_provider.as_deref())),
             model,
             is_terminal,
-            profile_badge: meta.and_then(|m| non_empty_trimmed(m.profile_badge.as_deref())),
-            profile_badge_tone: meta
-                .and_then(|m| non_empty_trimmed(m.profile_badge_tone.as_deref())),
-            profile_prompt_on_enter: meta.is_some_and(|m| m.profile_prompt_on_enter),
+            profile_badge,
+            profile_badge_tone,
+            profile_prompt_on_enter,
             urgency_rank,
             phase_label,
             phase_tone,
@@ -486,6 +497,7 @@ mod tests {
         let agent_meta = HashMap::new();
         let pinned = HashSet::new();
         let unread = HashSet::new();
+        let profile_overrides = HashMap::new();
 
         let input = TowerProjectionInput {
             threads: &threads,
@@ -502,6 +514,7 @@ mod tests {
             pinned_threads: &pinned,
             active_thread_id: "t-idle-active",
             unread_attention_or_dirty: &unread,
+            profile_overrides: &profile_overrides,
         };
 
         let snapshot = build_tower_snapshot(&input, &TowerScope::Workspace, TowerFilter::All);
@@ -573,6 +586,7 @@ mod tests {
         let pending = HashMap::new();
         let pinned = HashSet::new();
         let unread = HashSet::new();
+        let profile_overrides = HashMap::new();
 
         let input = TowerProjectionInput {
             threads: &threads,
@@ -589,6 +603,7 @@ mod tests {
             pinned_threads: &pinned,
             active_thread_id: "t-idle",
             unread_attention_or_dirty: &unread,
+            profile_overrides: &profile_overrides,
         };
 
         let attn = build_tower_snapshot(&input, &TowerScope::Workspace, TowerFilter::Attention);

@@ -163,10 +163,8 @@ impl ThreadStore {
         self.thread_plan_collapsed.remove(thread_id);
         self.thread_active_tools.remove(thread_id);
         self.thread_turn_started_ms.remove(thread_id);
-        self.cancelling_threads.remove(thread_id);
         self.thread_queued_turns.remove(thread_id);
         self.thread_queue_paused.remove(thread_id);
-        self.cancelling_threads.remove(thread_id);
         self.pty_screens.remove(thread_id);
         self.pty_exit_codes.remove(thread_id);
         self.last_pty_sizes.remove(thread_id);
@@ -186,7 +184,6 @@ impl ThreadStore {
         self.thread_active_tools.remove(thread_id);
         self.thread_plans.remove(thread_id);
         self.thread_turn_started_ms.remove(thread_id);
-        self.cancelling_threads.remove(thread_id);
         self.pty_screens.remove(thread_id);
         self.pty_exit_codes.remove(thread_id);
         self.last_pty_sizes.remove(thread_id);

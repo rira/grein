@@ -222,10 +222,10 @@ Toggle `TOWER · LIVE` in the right `Stage` pane with `Ctrl+Shift+G` (`WRITE`), 
 | :--- | :--- |
 | `j` / `↓` and `k` / `↑` | Move selection down / up across urgency-sorted fleet rows (updating the mandatory bottom command-preview strip) |
 | `Enter` *(or double-click)* | Jump to the selected thread (focusing its pinned split slot or opening it on `Stage`) |
-| `y` / `a` / `n` | Triage selected row's pending permission (`y` allow once, `a` allow session, `n` deny); guarded profiles (`prompt_on_enter`) arm first and execute on pressing the same key a second time (`Esc` cancels arming) |
+| `y` / `a` (`s`) / `n` | Triage selected row's pending permission (`y` allow once, `a` or `s` allow session, `n` deny); guarded profiles (`prompt_on_enter`) arm first and execute on pressing the same key a second time (`Esc` cancels arming) |
 | `t` / `d` / `p` / `x` | Open `INSPECT · TRACE` (`t`), view diff (`d`), pin into split (`p`), or cancel active turn (`x`) on selected row |
 | `f` / `g` / `r` | Cycle filter (`All` → `Attention` → `Active`), toggle scope (`Workspace` ↔ `Group`), or refresh (`r`) |
-| `Esc` | Cancel armed protected-profile confirmation if active, otherwise close `TOWER · LIVE` |
+| `Esc` / `q` / `c` | Cancel armed protected-profile confirmation if active (`Esc`), otherwise close `TOWER · LIVE` |
 
 ### Execution Waterfall & Compact Trace Inspector (`INSPECT · TRACE`)
 

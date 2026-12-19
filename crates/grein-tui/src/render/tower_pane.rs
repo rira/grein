@@ -627,6 +627,15 @@ pub fn render_control_tower_pane(
     home_dir: Option<&str>,
 ) -> TowerPaneRenderResult {
     let snapshot = state.build_current_tower_snapshot(&tower.scope, tower.filter);
+    let selected_row = tower
+        .selected_thread_id
+        .as_deref()
+        .and_then(|tid| snapshot.rows.iter().position(|r| r.thread_id == tid))
+        .unwrap_or_else(|| {
+            tower
+                .selected_row
+                .min(snapshot.rows.len().saturating_sub(1))
+        });
     let scope_label = match &tower.scope {
         TowerScope::Workspace => "Workspace".to_string(),
         TowerScope::Group(gid) => {
@@ -647,7 +656,7 @@ pub fn render_control_tower_pane(
         &TowerViewInput {
             scope_label: &scope_label,
             filter: tower.filter,
-            selected_row: tower.selected_row,
+            selected_row,
             armed_protected_approval: tower.armed_protected_approval.as_ref(),
             scroll_y: tower.scroll_y,
             ensure_selected_visible: tower.ensure_selected_visible,

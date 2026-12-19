@@ -120,7 +120,7 @@ pub struct FrameLayoutOutput {
     pub subagent_max_scroll: Option<usize>,
     pub trace_max_scroll: Option<usize>,
     pub trace_scroll_y: usize,
-    pub tower_max_scroll: usize,
+    pub tower_max_scroll: Option<usize>,
     pub tower_scroll_y: usize,
     pub tower_hit_map: Vec<TowerHitRow>,
     pub transcript_inner_height: u16,
@@ -485,7 +485,7 @@ fn render_app_inner(
     let mut subagent_max_scroll: Option<usize> = None;
     let mut trace_max_scroll: Option<usize> = None;
     let mut trace_scroll_y = 0usize;
-    let mut tower_max_scroll = 0usize;
+    let mut tower_max_scroll: Option<usize> = None;
     let mut tower_scroll_y = 0usize;
     let mut tower_hit_map = Vec::new();
     let right_inner: Option<Rect>;
@@ -614,7 +614,7 @@ fn render_app_inner(
             None,
             home_dir,
         );
-        tower_max_scroll = tw_res.max_scroll;
+        tower_max_scroll = Some(tw_res.max_scroll);
         tower_scroll_y = tw_res.scroll_y;
         tower_hit_map = tw_res.hit_map;
         max_scroll_usize = tw_res.max_scroll;
