@@ -359,7 +359,8 @@ impl ListenerContext {
                 name,
                 title,
                 args,
-                claude_tool_name, kind,
+                claude_tool_name,
+                kind,
                 raw_input,
                 parent_tool_use_id,
                 ..
@@ -407,7 +408,8 @@ impl ListenerContext {
                 title,
                 status,
                 output,
-                claude_tool_name, kind,
+                claude_tool_name,
+                kind: _,
                 raw_input,
                 parent_tool_use_id,
                 ..

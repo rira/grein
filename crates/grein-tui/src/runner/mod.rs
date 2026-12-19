@@ -483,6 +483,17 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
             app.interaction.status_notice = Some(format!("Races sync failed: {err}"));
         }
     }
+    let active_tid = app.thread_store.active_thread_id.clone();
+    if !active_tid.is_empty()
+        && !app.is_terminal_thread(&active_tid)
+        && !app.is_group_thread(&active_tid)
+    {
+        if let Ok(snapshots) = engine.list_snapshots(Some(&active_tid)).await {
+            if !snapshots.is_empty() {
+                app.apply_snapshots_loaded(&active_tid, snapshots);
+            }
+        }
+    }
 
     let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel::<RunnerLocalEvent>();
     if startup_meta_populated {

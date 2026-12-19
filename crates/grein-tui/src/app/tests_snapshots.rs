@@ -129,10 +129,14 @@ fn stage_view_id_snapshots_descriptor_and_prefs_opt_out() {
     let mut app = App::new();
     let tid = ThreadId::new_v7();
     let t_str = tid.to_string();
-    app.thread_store.threads = vec![make_thread(&t_str, "Main")];
+    let t2_str = ThreadId::new_v7().to_string();
+    app.thread_store.threads = vec![make_thread(&t_str, "Main"), make_thread(&t2_str, "Second")];
     app.thread_store
         .thread_meta
         .insert(t_str.clone(), make_meta(&t_str, ThreadKind::Agent));
+    app.thread_store
+        .thread_meta
+        .insert(t2_str.clone(), make_meta(&t2_str, ThreadKind::Agent));
     app.thread_store.active_thread_id = t_str.clone();
 
     let mut ui = BTreeMap::new();
@@ -367,10 +371,14 @@ fn hidden_layout_preserves_snapshots_scroll_and_hit_map_and_mouse_click() {
     let mut app = App::new();
     let tid = ThreadId::new_v7();
     let t_str = tid.to_string();
-    app.thread_store.threads = vec![make_thread(&t_str, "Main")];
+    let t2_str = ThreadId::new_v7().to_string();
+    app.thread_store.threads = vec![make_thread(&t_str, "Main"), make_thread(&t2_str, "Second")];
     app.thread_store
         .thread_meta
         .insert(t_str.clone(), make_meta(&t_str, ThreadKind::Agent));
+    app.thread_store
+        .thread_meta
+        .insert(t2_str.clone(), make_meta(&t2_str, ThreadKind::Agent));
     app.thread_store.active_thread_id = t_str.clone();
     rebuild_tree_nodes(&mut app);
 
@@ -425,10 +433,14 @@ fn trace_inspector_f_and_s_and_snapshot_matching() {
     let mut app = App::new();
     let tid = ThreadId::new_v7();
     let t_str = tid.to_string();
-    app.thread_store.threads = vec![make_thread(&t_str, "Main")];
+    let t2_str = ThreadId::new_v7().to_string();
+    app.thread_store.threads = vec![make_thread(&t_str, "Main"), make_thread(&t2_str, "Second")];
     app.thread_store
         .thread_meta
         .insert(t_str.clone(), make_meta(&t_str, ThreadKind::Agent));
+    app.thread_store
+        .thread_meta
+        .insert(t2_str.clone(), make_meta(&t2_str, ThreadKind::Agent));
     app.thread_store.active_thread_id = t_str.clone();
 
     let node_id = NodeId::new_v7();
@@ -515,10 +527,14 @@ fn snapshots_checkpoint_commands_and_palette_entries() {
     let mut app = App::new();
     let tid = ThreadId::new_v7();
     let t_str = tid.to_string();
-    app.thread_store.threads = vec![make_thread(&t_str, "Main")];
+    let t2_str = ThreadId::new_v7().to_string();
+    app.thread_store.threads = vec![make_thread(&t_str, "Main"), make_thread(&t2_str, "Second")];
     app.thread_store
         .thread_meta
         .insert(t_str.clone(), make_meta(&t_str, ThreadKind::Agent));
+    app.thread_store
+        .thread_meta
+        .insert(t2_str.clone(), make_meta(&t2_str, ThreadKind::Agent));
     app.thread_store.active_thread_id = t_str.clone();
 
     let entries = app.palette_entries();
@@ -642,7 +658,7 @@ fn snapshot_events_created_pruned_deleted_and_hydrated() {
     assert!(app.snapshots_for_thread(&t_str).is_empty());
     assert!(!app.is_snapshots_visible());
 
-    // Hydration clears thread_snapshots and queues ListSnapshots for active thread
+    // Hydration clears thread_snapshots cleanly without queueing spurious pending_actions
     let s_other = make_snapshot(tid2, None, None, None, SnapshotTrigger::Manual, None, 50);
     app.apply_snapshot_created(s_other);
     assert_eq!(app.snapshots_for_thread(&t2_str).len(), 1);
@@ -661,8 +677,5 @@ fn snapshot_events_created_pruned_deleted_and_hydrated() {
     );
     assert!(app.snapshots_for_thread(&t2_str).is_empty());
     assert!(!app.is_snapshots_visible());
-    assert_eq!(
-        app.pending_actions.pop_front(),
-        Some(AppAction::ListSnapshots { thread_id: t2_str })
-    );
+    assert!(app.pending_actions.is_empty());
 }

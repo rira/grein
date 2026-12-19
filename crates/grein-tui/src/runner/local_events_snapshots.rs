@@ -5,7 +5,7 @@ use super::dispatch::RunnerLocalEvent;
 pub(super) fn try_handle_snapshot_local_event(
     app: &mut App,
     event: RunnerLocalEvent,
-) -> Result<(), RunnerLocalEvent> {
+) -> Option<RunnerLocalEvent> {
     match event {
         RunnerLocalEvent::SnapshotsLoaded {
             thread_id,
@@ -15,7 +15,7 @@ pub(super) fn try_handle_snapshot_local_event(
             if app.interaction.status_notice.as_deref() == Some("Refreshing snapshots...") {
                 app.clear_status_notice();
             }
-            Ok(())
+            None
         }
         RunnerLocalEvent::SnapshotCreated(snapshot) => {
             let label = snapshot.label.clone();
@@ -25,15 +25,15 @@ pub(super) fn try_handle_snapshot_local_event(
                 None => "✓ Saved checkpoint".to_string(),
             };
             app.set_positive_toast(msg);
-            Ok(())
+            None
         }
         RunnerLocalEvent::SnapshotDiffLoaded(diff) => {
             app.apply_snapshot_diff_loaded(*diff);
-            Ok(())
+            None
         }
         RunnerLocalEvent::SnapshotDiffFailed { snapshot_id, err } => {
             app.apply_snapshot_diff_failed(snapshot_id, &err);
-            Ok(())
+            None
         }
         RunnerLocalEvent::SnapshotRewoundAndForked(result) => {
             let new_tid = result.thread_id.to_string();
@@ -47,7 +47,7 @@ pub(super) fn try_handle_snapshot_local_event(
                 thread_id: new_tid,
             });
             app.set_positive_toast(format!("✓ Forked from snapshot -> {title}"));
-            Ok(())
+            None
         }
         RunnerLocalEvent::SnapshotRestored(result) => {
             let tid = result.snapshot.thread_id.to_string();
@@ -59,8 +59,8 @@ pub(super) fn try_handle_snapshot_local_event(
                 thread_id: tid,
             });
             app.set_positive_toast(summary);
-            Ok(())
+            None
         }
-        other => Err(other),
+        other => Some(other),
     }
 }

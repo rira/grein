@@ -537,7 +537,7 @@ pub(crate) fn render_snapshots_timeline_with_list(
     }
 
     if let Some(d_area) = diff_area {
-        render_diff_box(f, d_area, timeline.diff_preview.as_ref(), timeline.diff_loading, timeline.diff_scroll_y, tick_count, theme);
+        render_diff_box(f, d_area, timeline.diff_preview.as_ref(), timeline.diff_loading.is_some(), timeline.diff_scroll_y, tick_count, theme);
     }
     if bottom_area.height > 0 {
         render_bottom_strip(f, bottom_area, selected_snap, timeline.armed_action.as_ref(), theme);

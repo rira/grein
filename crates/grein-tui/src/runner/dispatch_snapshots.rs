@@ -23,7 +23,7 @@ pub(super) fn try_dispatch_snapshot_action(
             let engine = Arc::clone(engine);
             let local_ev_tx = local_ev_tx.clone();
             tokio::spawn(async move {
-                match engine.list_snapshots(&thread_id).await {
+                match engine.list_snapshots(Some(&thread_id)).await {
                     Ok(snapshots) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::SnapshotsLoaded {
                             thread_id,

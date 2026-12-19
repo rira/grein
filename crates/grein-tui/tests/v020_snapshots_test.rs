@@ -47,6 +47,7 @@ fn submit_composer(app: &mut App, text: &str) {
     assert!(app.handle_key_event(key(KeyCode::Enter)));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_snapshot(
     thread_id: ThreadId,
     trigger: SnapshotTrigger,
@@ -225,8 +226,8 @@ fn snapshots_and_checkpoint_commands_render_across_breakpoints_and_split_panes()
     assert!(!screen_64.contains('\u{2716}'));
 
     // Split pane mounting on Stage alongside pinned pane
-    app.split.pin_next_available(&t2.to_string()).unwrap();
-    app.split.sync_active_selection(&t1.to_string());
+    app.split.pin_next_available(t2.to_string()).unwrap();
+    app.split.sync_active_selection(t1.to_string());
     let mut split_term = Terminal::new(TestBackend::new(120, 36)).unwrap();
     let mut split_out = None;
     split_term
@@ -246,8 +247,8 @@ fn snapshots_and_checkpoint_commands_render_across_breakpoints_and_split_panes()
         "Stage slot must mount StageViewId::Snapshots"
     );
 
-    // Closing resets snapshots_max_scroll to None
-    submit_composer(&mut app, "/:snapshots close");
+    // Closing via palette/:snapshots close resets snapshots_max_scroll to None
+    assert!(app.execute_slash_command("/snapshots close", true));
     assert!(!app.is_snapshots_visible());
     let mut closed_out = None;
     term_120
@@ -297,13 +298,13 @@ fn snapshots_inline_diff_arming_strips_and_stage_view_prefs_opt_out() {
 
     if let Some(ref mut tl) = app.interaction.snapshots_timeline {
         tl.show_diff = true;
-        tl.diff_loading = true;
+        tl.diff_loading = Some(snap_id);
     }
     term.draw(|f| render_with_color_support(f, &app, true)).unwrap();
     assert!(buffer_text(&term).contains("Loading snapshot diff"));
 
     if let Some(ref mut tl) = app.interaction.snapshots_timeline {
-        tl.diff_loading = false;
+        tl.diff_loading = None;
         tl.diff_preview = Some(SnapshotDiffSummary {
             snapshot_id: snap_id,
             compare_to_snapshot_id: None,
@@ -495,8 +496,8 @@ fn split_snapshots_mouse_click_and_scroll_operate_in_stage_pane() {
     app.interaction
         .thread_snapshots
         .insert(t1.to_string(), snaps.clone());
-    app.split.pin_next_available(&t2.to_string()).unwrap();
-    app.split.sync_active_selection(&t1.to_string());
+    app.split.pin_next_available(t2.to_string()).unwrap();
+    app.split.sync_active_selection(t1.to_string());
 
     submit_composer(&mut app, "/:snapshots");
     assert!(app.is_snapshots_visible());

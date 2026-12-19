@@ -148,7 +148,14 @@ impl App {
                 s.turn_id.as_deref() == Some(trace_id)
                     || s.node_id.is_some_and(|nid| nid.to_string() == trace_id)
             })
-            .max_by_key(|s| (s.created_at_ms, s.id))
+            .max_by_key(|s| {
+                (
+                    s.tool_call_id.is_none(),
+                    s.trigger == grein_core::SnapshotTrigger::TurnStart,
+                    s.created_at_ms,
+                    s.id,
+                )
+            })
     }
 
     pub fn apply_snapshots_loaded(&mut self, thread_id: &str, mut snapshots: Vec<WorkspaceSnapshot>) {

@@ -242,11 +242,11 @@ pub(super) fn process_runner_local_event(
     engine_events: &mut mpsc::UnboundedReceiver<TuiEngineEvent>,
     dispatch_state: &mut RunnerDispatchState,
 ) {
-    let local_event =
-        match super::local_events_snapshots::try_handle_snapshot_local_event(app, local_event) {
-            Ok(()) => return,
-            Err(rest) => rest,
-        };
+    let Some(local_event) =
+        super::local_events_snapshots::try_handle_snapshot_local_event(app, local_event)
+    else {
+        return;
+    };
     match local_event {
         RunnerLocalEvent::Engine(event) => {
             if let TuiEngineEvent::ThreadDeleted { thread_id, .. } = &event {

@@ -12,12 +12,11 @@ use grein_acp::{
     AcpSpawnConfig, AgentDriver, AgentDriverError, AgentDriverFactory, DriverEvent,
     PermissionDecision, PolicyDecision, ToolInvocationRequest,
 };
-use grein_cli::bootstrap::adapter::EngineClientPort;
+use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode};
 use grein_cli::daemon::run_daemon_with_engine;
 use grein_cli::engine::{
     dispatch_json_rpc, AcpBackendConfig, AgentTurnPort, EngineDependencies, EngineError,
-    EngineEventPort, GreinEngine, InProcessEngine, SnapshotUseCasePort, ThreadUseCasePort,
-    UnixSocketEngineClient,
+    GreinEngine, InProcessEngine, SnapshotUseCasePort, ThreadUseCasePort, UnixSocketEngineClient,
 };
 use grein_core::model::{SnapshotId, ThreadId};
 use grein_core::port::dto::{
@@ -461,7 +460,7 @@ async fn auto_turn_start_pre_edit_dedup_and_manual_pinned_snapshot() {
     let main = engine.ensure_main_thread().await.expect("ensure main");
     let pre_turn_leaf = main.active_leaf_id.clone();
 
-    let turn = engine
+    let _turn = engine
         .send_turn_for_thread(&main.thread_id, "turn-1")
         .await
         .expect("send turn-1");
@@ -494,7 +493,17 @@ async fn auto_turn_start_pre_edit_dedup_and_manual_pinned_snapshot() {
         turn_start.node_id.map(|n| n.0.to_string()).as_deref(),
         Some(pre_turn_leaf.as_str())
     );
-    assert_eq!(turn_start.turn_id.as_deref(), Some(turn.node_id.as_str()));
+    let turn_user_node_id = events
+        .iter()
+        .find_map(|ev| match ev {
+            EngineStreamEvent::UserTurnStarted { user_node_id, .. } => Some(user_node_id.clone()),
+            _ => None,
+        })
+        .expect("UserTurnStarted emitted");
+    assert_eq!(
+        turn_start.turn_id.as_deref(),
+        Some(turn_user_node_id.as_str())
+    );
     assert_eq!(turn_start.backend, SnapshotBackend::GitTree);
     assert!(!turn_start.pinned);
 
@@ -513,7 +522,7 @@ async fn auto_turn_start_pre_edit_dedup_and_manual_pinned_snapshot() {
         .any(|s| s.tool_call_id.as_deref() == Some("edit-1")));
 
     // Manual snapshots must always capture and persist, even when tree_oid matches previous manual snapshot.
-    let tid: ThreadId = main.thread_id.parse().expect("parse tid");
+    let tid: ThreadId = serde_json::from_value(json!(&main.thread_id)).expect("parse tid");
     let manual_1 = engine
         .create_snapshot(CreateSnapshotRequest {
             thread_id: tid,
@@ -638,7 +647,7 @@ async fn snapshot_diff_rewind_and_fork_and_restore_with_conversation_and_gitigno
     // into main with a snapshot belonging to an unrelated branch must fail DAG validation.
     let main_after_turn2 = engine
         .create_snapshot(CreateSnapshotRequest {
-            thread_id: main.thread_id.parse().expect("main tid"),
+            thread_id: serde_json::from_value(json!(&main.thread_id)).expect("main tid"),
             label: Some("after turn 2".to_string()),
             pinned: false,
         })
@@ -650,12 +659,10 @@ async fn snapshot_diff_rewind_and_fork_and_restore_with_conversation_and_gitigno
     let mut bad_snap = main_after_turn2.clone();
     bad_snap.id = SnapshotId::new_v7();
     bad_snap.thread_id = child_tid;
-    bad_snap.node_id = pre_edit.node_id; // equals child.parent_node_id; create a deeper sibling node instead:
-    let main_thread = storage
-        .get_thread(&main.thread_id.parse().expect("tid"))
-        .expect("get main")
-        .expect("main exists");
-    bad_snap.node_id = Some(main_thread.active_leaf_id);
+    // turn_start.node_id is strictly above forked.parent_node_id (pre_edit.node_id),
+    // so restoring child's conversation to it must fail DAG ancestry validation.
+    bad_snap.node_id = turn_start.node_id;
+    let _ = storage;
     storage.insert_snapshot(&bad_snap).expect("insert bad snap");
     let dag_err = engine
         .restore_snapshot(RestoreSnapshotRequest {
@@ -727,7 +734,7 @@ async fn retention_pruning_and_thread_delete_cleanup() {
         .fork_thread_with_title(None, Some("Retention Thread"))
         .await
         .expect("fork child");
-    let child_tid: ThreadId = child.thread_id.parse().expect("parse child tid");
+    let child_tid: ThreadId = serde_json::from_value(json!(&child.thread_id)).expect("parse child tid");
 
     let pinned = engine
         .create_snapshot(CreateSnapshotRequest {
@@ -913,7 +920,7 @@ async fn json_rpc_roundtrip_and_stale_daemon_fallback() {
         .expect("stale list_snapshots falls back to empty")
         .is_empty());
 
-    let tui_port = EngineClientPort::new(stale_client);
+    let tui_port = EngineClientPort::new_with_mode(stale_client, InitialSessionMode::Agent);
     assert!(tui_port
         .list_snapshots(None)
         .await

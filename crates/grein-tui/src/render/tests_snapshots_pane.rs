@@ -74,7 +74,7 @@ fn empty_timeline(thread_id: &str) -> SnapshotsTimelineState {
         ensure_selected_visible: true,
         hit_map: Vec::new(),
         diff_preview: None,
-        diff_loading: false,
+        diff_loading: None,
         diff_scroll_y: 0,
         show_diff: false,
         armed_action: None,
@@ -194,7 +194,7 @@ fn renders_inline_diff_states_empty_state_and_arming_confirmations() {
     // Loading diff
     let mut tl = empty_timeline(&tid.to_string());
     tl.show_diff = true;
-    tl.diff_loading = true;
+    tl.diff_loading = Some(snap.id);
     term.draw(|f| {
         let _ = render_snapshots_timeline_with_list(
             f,
@@ -215,7 +215,7 @@ fn renders_inline_diff_states_empty_state_and_arming_confirmations() {
     assert!(loading_screen.contains("Loading snapshot diff"), "{loading_screen}");
 
     // Empty diff
-    tl.diff_loading = false;
+    tl.diff_loading = None;
     tl.diff_preview = Some(SnapshotDiffSummary {
         snapshot_id: snap.id,
         compare_to_snapshot_id: None,
