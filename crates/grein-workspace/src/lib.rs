@@ -6,6 +6,7 @@ pub mod environment;
 pub mod files;
 pub mod git;
 pub mod git_status;
+pub(crate) mod patch_apply;
 pub mod port;
 pub(crate) mod process_runner;
 pub mod pty_session;
@@ -28,7 +29,8 @@ pub use grein_core::port::dto::{
     PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
 };
 pub use port::{
+    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, ApplyPreflightStatus,
     GitInspectorPort, PtySpawnerPort, ShellExecOptions, ShellExecutorPort, TerminalPtyHandle,
-    WorkspaceIsolationPort,
+    WorkspaceIsolationPort, WorktreeDeltaStats, WorktreePatchPort,
 };
 pub use routing::RoutingWorkspaceIsolator;

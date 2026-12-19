@@ -45,4 +45,9 @@ pub trait GitInspectorPort: Send + Sync {
     fn remote_org_repo(&self, _path: &Path) -> Option<String> {
         None
     }
+
+    fn resolve_head_commit(&self, path: &Path) -> Option<String> {
+        let _ = path;
+        None
+    }
 }

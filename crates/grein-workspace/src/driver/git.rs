@@ -3,15 +3,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use async_trait::async_trait;
+
 use crate::allocator::{validate_thread_id, ThreadId, WorkspaceError, WorktreeAllocator};
 use crate::files::list_workspace_files;
 use crate::git::{inspect_git_remote_org_repo, GitError, GitRepository};
 use crate::git_status::{inspect_git_status, RepoGitStatus};
-use crate::port::{GitInspectorPort, WorkspaceIsolationPort};
+use crate::port::{
+    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, GitInspectorPort,
+    WorkspaceIsolationPort, WorktreeDeltaStats, WorktreePatchPort,
+};
 use crate::worktrees::{
     list_worktrees_across_paths_with, prune_worktrees as git_prune_worktrees,
-    remove_worktree as git_remove_worktree, resolve_primary_repo_root, resolve_worktree_toplevel,
-    worktree_diff_preview, DiscoveredWorktree,
+    remove_worktree_with_base as git_remove_worktree_with_base,
+    resolve_head_commit as git_resolve_head_commit, resolve_primary_repo_root,
+    resolve_worktree_toplevel, worktree_diff_preview, DiscoveredWorktree,
 };
 
 pub type EnvLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -145,11 +151,71 @@ impl WorkspaceIsolationPort for GitWorktreeDriver {
         force: bool,
         delete_branch: bool,
     ) -> Result<Option<String>, WorkspaceError> {
-        git_remove_worktree(repo_root, target_path, force, delete_branch)
+        let override_dir =
+            resolve_primary_repo_root(repo_root).map(|root| self.worktrees_dir_for_repo(&root));
+        git_remove_worktree_with_base(
+            repo_root,
+            target_path,
+            force,
+            delete_branch,
+            override_dir.as_deref(),
+        )
     }
 
     fn prune_worktrees(&self, repo_hint: &Path) -> Result<String, WorkspaceError> {
         git_prune_worktrees(repo_hint)
+    }
+}
+
+#[async_trait]
+impl WorktreePatchPort for GitWorktreeDriver {
+    async fn create_worktree_at_ref(
+        &self,
+        primary_root: &Path,
+        slug: &str,
+        branch_name: &str,
+        base_ref: Option<&str>,
+    ) -> Result<AllocatedWorktree, WorkspaceError> {
+        let base_dir = self.resolve_worktrees_base_dir();
+        crate::patch_apply::create_worktree_at_ref(
+            &base_dir,
+            primary_root,
+            slug,
+            branch_name,
+            base_ref,
+        )
+    }
+
+    async fn compute_delta_from_base(
+        &self,
+        worktree_dir: &Path,
+        base_ref: Option<&str>,
+    ) -> Result<WorktreeDeltaStats, WorkspaceError> {
+        crate::patch_apply::compute_delta_from_base(worktree_dir, base_ref)
+    }
+
+    async fn preview_apply_3way(
+        &self,
+        target_dir: &Path,
+        base_ref: Option<&str>,
+        racer_dir: &Path,
+    ) -> Result<ApplyPreflightReport, WorkspaceError> {
+        crate::patch_apply::preview_apply_3way(target_dir, base_ref, racer_dir)
+    }
+
+    async fn apply_winner_3way(
+        &self,
+        target_dir: &Path,
+        base_ref: Option<&str>,
+        racer_dir: &Path,
+        allow_dirty_target: bool,
+    ) -> Result<ApplyOutcome, WorkspaceError> {
+        crate::patch_apply::apply_winner_3way(
+            target_dir,
+            base_ref,
+            racer_dir,
+            allow_dirty_target,
+        )
     }
 }
 
@@ -182,6 +248,10 @@ impl GitInspectorPort for GitCliInspector {
 
     fn remote_org_repo(&self, path: &Path) -> Option<String> {
         inspect_git_remote_org_repo(path)
+    }
+
+    fn resolve_head_commit(&self, path: &Path) -> Option<String> {
+        git_resolve_head_commit(path)
     }
 }
 
