@@ -232,6 +232,7 @@ impl ListenerContext {
                 );
             }
         }
+        self.runtime.span_collector.on_stream_closed(&self.thread_id);
     }
 
     fn push_stream_text(&mut self, text: String) {
@@ -517,6 +518,7 @@ impl ListenerContext {
             }
             DriverEvent::PermissionRequested {
                 request_id,
+                tool_call_id,
                 tool_name,
                 title,
                 args,
@@ -657,6 +659,7 @@ impl ListenerContext {
                     thread_id: self.thread_id.clone(),
                     status: "permission_required".to_string(),
                 });
+                self.runtime.span_collector.note_permission_tool_call(&self.thread_id, &request_key, &tool_call_id);
                 self.runtime.emit_tui(EngineStreamEvent::PermissionRequested {
                     request_id: request_key,
                     description,
@@ -731,6 +734,7 @@ impl ListenerContext {
                 }
                 let is_cancelled = is_cancel_stop_reason(&stop_reason);
                 if !was_idle {
+                    self.runtime.span_collector.record_turn_usage(&self.thread_id, usage.as_ref());
                     let billed_tokens = extract_billed_tokens(usage);
                     let _ = self
                         .runtime

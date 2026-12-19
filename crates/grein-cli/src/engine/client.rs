@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    EnqueueTurnResult, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
+    EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
     RemovedQueuedTurn, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
     SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeEntry,
 };
@@ -401,6 +401,12 @@ impl AgentTurnPort for EngineClient {
         subagent_id: &str,
     ) -> Result<Option<SubagentTranscriptSnapshot>, EngineError> {
         self.inner.subagent_transcript(thread_id, subagent_id).await
+    }
+    async fn list_execution_spans(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<ExecutionSpan>, EngineError> {
+        self.inner.list_execution_spans(thread_id).await
     }
 }
 

@@ -9,7 +9,7 @@ use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
 use grein_core::model::{ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    EnqueueTurnResult, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
+    EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
     RemovedQueuedTurn, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
     SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeEntry,
 };
@@ -416,6 +416,12 @@ pub trait AgentTurnPort: Send + Sync {
         _subagent_id: &str,
     ) -> Result<Option<SubagentTranscriptSnapshot>, EngineError> {
         Ok(None)
+    }
+    async fn list_execution_spans(
+        &self,
+        _thread_id: &str,
+    ) -> Result<Vec<ExecutionSpan>, EngineError> {
+        Ok(Vec::new())
     }
 }
 

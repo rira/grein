@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use super::stream_bridge::spawn_event_bridge;
 use super::turn_error_dedup::{dispatch_turn_via_guard, TurnErrorDedup};
 use crate::engine::{EngineError, GreinEngine, PermissionDecisionPayload};
+use grein_core::port::dto::ExecutionSpan;
 use grein_core::port::outbound::PreferenceRepository;
 use grein_tui::engine_port::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EnqueueTurnResult,
@@ -98,6 +99,18 @@ impl<E: GreinEngine> EngineClientPort<E> {
             Err(err) => return Err(to_io(err)),
         };
         Ok(self.finish_created_root(created).await)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) async fn fetch_execution_spans(
+        &self,
+        thread_id: &str,
+    ) -> io::Result<Vec<ExecutionSpan>> {
+        match self.client.list_execution_spans(thread_id).await {
+            Ok(spans) => Ok(spans),
+            Err(err) if is_unsupported_engine_error(&err) => Ok(Vec::new()),
+            Err(err) => Err(to_io(err)),
+        }
     }
 
     pub(super) async fn dispatch_turn_via_guard<F, Fut>(

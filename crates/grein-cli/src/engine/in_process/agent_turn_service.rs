@@ -767,6 +767,7 @@ impl AgentTurnService {
             .respond_permission(record.json_rpc_id, Some(&option_id))
             .await
             .map_err(|e| EngineError::Transport(format!("respond_permission failed: {e}")))?;
+        self.runtime.span_collector.on_permission_resolved(&record.thread_id, &decision.request_id, decision.allow, decision.scope);
         if decision.allow {
             self.send_permission_listener_cmd(
                 &record.thread_id,
@@ -837,6 +838,7 @@ impl AgentTurnService {
     }
 
     pub(super) async fn cancel_acp_session_only(&self, thread_id: &str) -> Result<(), EngineError> {
+        self.runtime.span_collector.on_cancel_requested(thread_id);
         if self.runtime.startup_cancels.trigger(thread_id) {
             self.runtime.reconcile_parent_idle(thread_id, true);
             return Ok(());

@@ -76,6 +76,8 @@ impl UnixSocketEngineClient {
                 | "session.list_agent_providers"
                 | "list_agent_providers"
                 | "session.list_turn_queues"
+                | "session.execution_spans"
+                | "execution_spans"
         )
     }
 
