@@ -653,4 +653,14 @@ impl SnapshotUseCasePort for InProcessEngine {
     ) -> Result<RestoreSnapshotResult, EngineError> {
         self.snapshot_service.restore_snapshot(req).await
     }
+
+    async fn set_snapshot_pinned(
+        &self,
+        snapshot_id: SnapshotId,
+        pinned: bool,
+    ) -> Result<bool, EngineError> {
+        self.snapshot_service
+            .set_snapshot_pinned(snapshot_id, pinned)
+            .await
+    }
 }

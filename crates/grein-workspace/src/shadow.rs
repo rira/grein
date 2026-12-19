@@ -86,6 +86,22 @@ impl ShadowSnapshot {
         shadow_base: impl AsRef<Path>,
         entry_id: &str,
     ) -> std::io::Result<Self> {
+        Self::create_in_base_with_meta_root_and_cache_base(
+            source_dir,
+            meta_primary_root,
+            shadow_base,
+            entry_id,
+            &grein_core::paths::cache_base_dir(),
+        )
+    }
+
+    pub(crate) fn create_in_base_with_meta_root_and_cache_base(
+        source_dir: impl AsRef<Path>,
+        meta_primary_root: impl AsRef<Path>,
+        shadow_base: impl AsRef<Path>,
+        entry_id: &str,
+        cache_base: &Path,
+    ) -> std::io::Result<Self> {
         validate_thread_id(entry_id)?;
         let source_path = source_dir.as_ref().to_path_buf();
         let source_canon = fs::canonicalize(&source_path).unwrap_or_else(|_| source_path.clone());
@@ -107,7 +123,12 @@ impl ShadowSnapshot {
             .prefix(&format!("{SHADOW_STAGING_PREFIX}{entry_id}-"))
             .tempdir_in(&shadow_base)?;
 
-        let mut exclude_paths = build_copy_exclude_paths(&source_canon, &shadow_base, &shadow_path);
+        let mut exclude_paths = build_copy_exclude_paths_with_cache_base(
+            &source_canon,
+            &shadow_base,
+            &shadow_path,
+            cache_base,
+        );
         push_exclude_path(&mut exclude_paths, staging_dir.path());
         let same_fs = is_same_filesystem(&source_canon, &shadow_base);
         copy_directory_recursive(&source_canon, staging_dir.path(), &exclude_paths, same_fs)?;
@@ -142,21 +163,41 @@ impl ShadowSnapshot {
             fs::canonicalize(&self.primary_path).unwrap_or_else(|_| self.primary_path.clone());
         let shadow_canon =
             fs::canonicalize(&self.shadow_path).unwrap_or_else(|_| self.shadow_path.clone());
+        let delete_excludes = if let Some(shadow_base) = shadow_canon.parent() {
+            build_copy_exclude_paths(&primary_canon, shadow_base, &shadow_canon)
+        } else {
+            let mut excludes = Vec::new();
+            push_exclude_path(&mut excludes, &shadow_canon);
+            excludes
+        };
+        self.merge_back_with_excludes(&delete_excludes)
+    }
+
+    pub(crate) fn merge_back_with_excludes(
+        &self,
+        delete_excludes: &[PathBuf],
+    ) -> std::io::Result<()> {
+        let primary_canon =
+            fs::canonicalize(&self.primary_path).unwrap_or_else(|_| self.primary_path.clone());
+        let shadow_canon =
+            fs::canonicalize(&self.shadow_path).unwrap_or_else(|_| self.shadow_path.clone());
         let same_fs = is_same_filesystem(&shadow_canon, &primary_canon);
         copy_directory_recursive(&shadow_canon, &primary_canon, &[], same_fs)?;
 
-        let mut delete_excludes = Vec::new();
-        if let Some(shadow_base) = shadow_canon.parent() {
-            delete_excludes =
-                build_copy_exclude_paths(&primary_canon, shadow_base, &shadow_canon);
-        } else {
-            push_exclude_path(&mut delete_excludes, &shadow_canon);
+        let mut effective_excludes = delete_excludes.to_vec();
+        if effective_excludes.is_empty() {
+            if let Some(shadow_base) = shadow_canon.parent() {
+                effective_excludes =
+                    build_copy_exclude_paths(&primary_canon, shadow_base, &shadow_canon);
+            } else {
+                push_exclude_path(&mut effective_excludes, &shadow_canon);
+            }
         }
         remove_deleted_entries(
             &primary_canon,
             &shadow_canon,
             &primary_canon,
-            &delete_excludes,
+            &effective_excludes,
         )?;
         Ok(())
     }
