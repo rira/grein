@@ -252,11 +252,15 @@ impl App {
             return false;
         }
         let title = self.display_title_for(thread_id, thread_id);
-        preview.is_some_and(|p| notice.contains(&format!("\"{p}\"")))
-            || notice.contains(&format!("[{title}]"))
+        if notice.contains(&format!("[{title}]"))
             || notice.contains(&format!("· {title}]"))
             || (thread_id == self.thread_store.active_thread_id
                 && notice == "Cancelling active turn...")
+        {
+            return true;
+        }
+        // Only fall back to preview substring when no scope bracket matched another thread.
+        !notice.contains('[') && preview.is_some_and(|p| notice.contains(&format!("\"{p}\"")))
     }
 
     pub(crate) fn clear_cancelling_notice_for(&mut self, thread_id: &str, preview: Option<&str>) {

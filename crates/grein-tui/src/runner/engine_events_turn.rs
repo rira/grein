@@ -359,6 +359,7 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.thread_turn_started_ms.remove(&thread_id);
             let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
             app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
+            app.purge_permissions_for_thread(&thread_id);
             app.dopamine.turn_metrics.clear_thread(&thread_id);
             if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
                 blocks.clear_active_user_turns();

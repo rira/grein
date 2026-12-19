@@ -668,9 +668,16 @@ impl AgentTurnService {
                         }
                     }
                     PopOutcome::Run { item, event } => {
+                        let startup_cancel =
+                            StartupCancelGuard::new(Arc::clone(&runtime), &thread_id);
                         runtime.emit_tui(event);
                         if service
-                            .execute_queued_turn_with_guard(&thread_id, item, guard, None)
+                            .execute_queued_turn_with_guard(
+                                &thread_id,
+                                item,
+                                guard,
+                                Some(startup_cancel),
+                            )
                             .await
                             .is_err()
                         {

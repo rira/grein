@@ -473,8 +473,9 @@ pub(super) fn render_status_bar_with_theme(
         && !active_is_group
         && (matches!(
             status,
-            "streaming" | "executing" | "thinking" | "connecting" | "waiting"
-        ) || active_tool.is_some()
+            "streaming" | "executing" | "thinking" | "connecting" | "waiting" | "cancelling"
+        ) || state.thread_store.cancelling_threads.contains_key(active_id)
+            || active_tool.is_some()
             || thought.is_some());
 
     let inspecting_subagent = !tree_focused
