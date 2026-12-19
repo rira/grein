@@ -35,6 +35,9 @@ pub(super) enum SessionListenerCmd {
     AbortSolicited {
         ack_tx: oneshot::Sender<bool>,
     },
+    RestoreWaitingAfterPermission {
+        session_id: String,
+    },
     SyncLeaf(NodeId),
 }
 
@@ -265,6 +268,53 @@ impl StartupCancelRegistry {
             if guard.get(thread_id).is_some_and(|t| Arc::ptr_eq(t, token)) {
                 guard.remove(thread_id);
             }
+        }
+    }
+}
+
+pub(super) struct StartupCancelGuard {
+    runtime: Arc<super::EngineRuntime>,
+    thread_id: String,
+    token: Arc<StartupCancelToken>,
+    active: bool,
+}
+
+impl StartupCancelGuard {
+    pub(super) fn new(runtime: Arc<super::EngineRuntime>, thread_id: &str) -> Self {
+        let token = runtime.startup_cancels.register(thread_id);
+        Self {
+            runtime,
+            thread_id: thread_id.to_string(),
+            token,
+            active: true,
+        }
+    }
+
+    pub(super) async fn cancelled(&self) {
+        self.token.cancelled().await;
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.token.is_cancelled()
+    }
+
+    pub(super) fn clear_and_check_cancelled(&mut self) -> bool {
+        if self.active {
+            self.active = false;
+            self.runtime
+                .startup_cancels
+                .remove_if_same(&self.thread_id, &self.token);
+        }
+        self.token.is_cancelled()
+    }
+}
+
+impl Drop for StartupCancelGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.runtime
+                .startup_cancels
+                .remove_if_same(&self.thread_id, &self.token);
         }
     }
 }

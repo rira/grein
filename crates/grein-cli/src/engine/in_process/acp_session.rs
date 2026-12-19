@@ -51,6 +51,42 @@ pub(super) struct ReplaySessionSeed {
     pub(super) context_usage: Option<ContextUsage>,
 }
 
+struct PartialSessionGuard {
+    runtime: Arc<EngineRuntime>,
+    thread_id: String,
+    session_id: String,
+    driver_gen: u64,
+    armed: bool,
+}
+
+impl PartialSessionGuard {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PartialSessionGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Ok(mut state) = self.runtime.lock() {
+            let matches = state
+                .active_acp_sessions
+                .get(&self.thread_id)
+                .is_some_and(|e| e.session_id == self.session_id && e.driver_gen == self.driver_gen);
+            if matches {
+                state.active_acp_sessions.remove(&self.thread_id);
+                EngineRuntime::prune_pending_permissions_locked(
+                    &mut state,
+                    Some(&self.thread_id),
+                    Some(&self.session_id),
+                );
+            }
+        }
+    }
+}
+
 impl EngineRuntime {
     pub(super) async fn apply_config_to_driver(
         driver: &dyn AgentDriver,
@@ -294,6 +330,14 @@ impl EngineRuntime {
             merged.into_iter().collect()
         };
 
+        let mut partial_guard = PartialSessionGuard {
+            runtime: Arc::clone(self),
+            thread_id: thread_id.to_string(),
+            session_id: info.session_id.clone(),
+            driver_gen,
+            armed: true,
+        };
+
         let events_rx = events_rx.unwrap_or_else(|| driver.subscribe_session(&info.session_id));
         provider
             .subagent_observer
@@ -393,6 +437,7 @@ impl EngineRuntime {
             )?;
         }
 
+        partial_guard.disarm();
         Ok(handle)
     }
 

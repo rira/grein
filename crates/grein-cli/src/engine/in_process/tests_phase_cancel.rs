@@ -178,6 +178,7 @@ impl AgentDriver for PhaseCancelStubDriver {
                 },
             );
             self.perm_responded.notified().await;
+            tokio::time::sleep(Duration::from_millis(15)).await;
             self.emit(
                 session_id,
                 DriverEvent::StreamChunk {

@@ -124,14 +124,13 @@ impl EngineRuntime {
 
         let state_dir = self.state_dir();
         let scope_for_task = scope_key.clone();
+        self.driver_registry.track_pod_scope(scope_key);
         let prepared = tokio::task::spawn_blocking(move || {
             isolation.prepare_spawn(&cfg, &scope_for_task, &workspace_dir, base_spawn, &state_dir)
         })
         .await
         .map_err(|e| EngineError::Transport(format!("prepare_spawn task panicked: {e}")))?
         .map_err(EngineError::Transport)?;
-
-        self.driver_registry.track_pod_scope(scope_key);
 
         Ok((driver_scope_key, prepared))
     }

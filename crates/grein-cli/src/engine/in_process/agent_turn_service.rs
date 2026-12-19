@@ -16,7 +16,7 @@ use super::super::types::{
     TurnDispatchResult,
 };
 use super::profile_service::ProfileService;
-use super::{ActiveSessionHandle, EngineRuntime, SessionListenerCmd, StartupCancelToken};
+use super::{ActiveSessionHandle, EngineRuntime, SessionListenerCmd, StartupCancelGuard};
 
 fn is_llm_inline_image_mime(mime_type: &str) -> bool {
     let base = mime_type
@@ -76,49 +76,6 @@ fn save_attachments_to_state_dir(
         paths.push(file_path);
     }
     Ok(paths)
-}
-
-struct StartupCancelGuard {
-    runtime: Arc<EngineRuntime>,
-    thread_id: String,
-    token: Arc<StartupCancelToken>,
-    active: bool,
-}
-
-impl StartupCancelGuard {
-    fn new(runtime: Arc<EngineRuntime>, thread_id: &str) -> Self {
-        let token = runtime.startup_cancels.register(thread_id);
-        Self {
-            runtime,
-            thread_id: thread_id.to_string(),
-            token,
-            active: true,
-        }
-    }
-
-    async fn cancelled(&self) {
-        self.token.cancelled().await;
-    }
-
-    fn clear_and_check_cancelled(&mut self) -> bool {
-        if self.active {
-            self.active = false;
-            self.runtime
-                .startup_cancels
-                .remove_if_same(&self.thread_id, &self.token);
-        }
-        self.token.is_cancelled()
-    }
-}
-
-impl Drop for StartupCancelGuard {
-    fn drop(&mut self) {
-        if self.active {
-            self.runtime
-                .startup_cancels
-                .remove_if_same(&self.thread_id, &self.token);
-        }
-    }
 }
 
 pub(super) struct AgentTurnService {
@@ -213,7 +170,7 @@ impl AgentTurnService {
         let (_, canonical_id) = self.canonical_agent_thread_id(thread_id)?;
         let _direct_guard = self.begin_direct_turn_guard(&canonical_id);
         let turn_guard = self.runtime.acquire_thread_turn_lock(&canonical_id).await?;
-        self.send_turn_inner_with_guard(&canonical_id, prompt, attachments, None, turn_guard)
+        self.send_turn_inner_with_guard(&canonical_id, prompt, attachments, None, turn_guard, None)
             .await
     }
 
@@ -224,6 +181,7 @@ impl AgentTurnService {
         attachments: &[ImageAttachment],
         queue_id: Option<String>,
         _turn_guard: tokio::sync::OwnedMutexGuard<()>,
+        pre_registered_cancel: Option<StartupCancelGuard>,
     ) -> Result<TurnDispatchResult, EngineError> {
         if prompt.is_empty() && attachments.is_empty() {
             return Err(EngineError::InvalidParams(
@@ -247,6 +205,8 @@ impl AgentTurnService {
         }
 
         let active_turn_guard = self.begin_active_turn_guard(thread_id);
+        let mut startup_cancel = pre_registered_cancel
+            .unwrap_or_else(|| StartupCancelGuard::new(Arc::clone(&self.runtime), thread_id));
 
         let existing_cmd_tx = {
             let state = self.runtime.lock()?;
@@ -261,7 +221,17 @@ impl AgentTurnService {
                 .send(SessionListenerCmd::PrepareSolicited { reply_tx })
                 .is_ok()
             {
-                let _ = reply_rx.await;
+                tokio::select! {
+                    biased;
+                    _ = startup_cancel.cancelled() => {
+                        return Ok(self.finish_startup_cancelled(
+                            tid,
+                            thread_id,
+                            existing_thread.active_leaf_id,
+                        ));
+                    }
+                    _ = reply_rx => {}
+                }
             }
         }
 
@@ -305,8 +275,6 @@ impl AgentTurnService {
             let _ = cmd_tx.send(SessionListenerCmd::SyncLeaf(user_node_id));
         }
 
-        let mut startup_cancel = StartupCancelGuard::new(Arc::clone(&self.runtime), thread_id);
-
         self.runtime.emit_tui(EngineStreamEvent::UserTurnStarted {
             thread_id: thread_id.to_string(),
             queue_id,
@@ -314,6 +282,9 @@ impl AgentTurnService {
             content: prompt.to_string(),
             attachment_count: attachments.len(),
         });
+        if startup_cancel.is_cancelled() {
+            return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+        }
         self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
             thread_id: thread_id.to_string(),
             status: "connecting".to_string(),
@@ -499,7 +470,7 @@ impl AgentTurnService {
             }
         }
 
-        if startup_cancel.clear_and_check_cancelled() {
+        if startup_cancel.is_cancelled() {
             return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
         }
 
@@ -518,11 +489,48 @@ impl AgentTurnService {
                 ack_tx,
             })
             .is_err()
-            || ack_rx.await.is_err()
         {
             let msg = "ACP session listener stopped before prompt dispatch".to_string();
             self.runtime.mark_thread_error(tid, thread_id, &msg);
             return Err(EngineError::Transport(msg));
+        }
+        let ack_res = tokio::select! {
+            biased;
+            _ = startup_cancel.cancelled() => {
+                let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
+                if session_handle
+                    .cmd_tx
+                    .send(SessionListenerCmd::AbortSolicited {
+                        ack_tx: abort_ack_tx,
+                    })
+                    .is_ok()
+                {
+                    let _ = abort_ack_rx.await;
+                }
+                return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+            }
+            res = ack_rx => res,
+        };
+        if ack_res.is_err() {
+            if startup_cancel.is_cancelled() {
+                return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+            }
+            let msg = "ACP session listener stopped before prompt dispatch".to_string();
+            self.runtime.mark_thread_error(tid, thread_id, &msg);
+            return Err(EngineError::Transport(msg));
+        }
+        if startup_cancel.clear_and_check_cancelled() {
+            let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
+            if session_handle
+                .cmd_tx
+                .send(SessionListenerCmd::AbortSolicited {
+                    ack_tx: abort_ack_tx,
+                })
+                .is_ok()
+            {
+                let _ = abort_ack_rx.await;
+            }
+            return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
         }
 
         let driver_for_submit = Arc::clone(&driver);
@@ -688,42 +696,19 @@ impl AgentTurnService {
     }
 
     fn restore_waiting_after_permission(&self, thread_id: &str, session_id: &str) {
-        let should_restore = self
-            .runtime
-            .lock()
-            .map(|state| {
-                let has_other_pending = state
-                    .pending_permissions
-                    .values()
-                    .any(|p| p.thread_id == thread_id);
-                let session_active = state
-                    .active_acp_sessions
-                    .get(thread_id)
-                    .is_some_and(|s| s.session_id == session_id);
-                !has_other_pending && session_active
-            })
-            .unwrap_or(false);
-        if !should_restore || self.runtime.startup_cancels.is_cancelled(thread_id) {
+        if self.runtime.startup_cancels.is_cancelled(thread_id) {
             return;
         }
-        let Some(tid) = parse_typed_id::<ThreadId>(thread_id) else {
-            return;
-        };
-        let is_active = self
-            .runtime
-            .storage
-            .get_thread(&tid)
-            .ok()
-            .flatten()
-            .is_some_and(|t| !matches!(t.status, ThreadStatus::Idle | ThreadStatus::Error));
-        if is_active {
-            let _ = self
-                .runtime
-                .storage
-                .update_thread_status(&tid, ThreadStatus::Streaming);
-            self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                thread_id: thread_id.to_string(),
-                status: "waiting".to_string(),
+        let cmd_tx = self.runtime.lock().ok().and_then(|state| {
+            state
+                .active_acp_sessions
+                .get(thread_id)
+                .filter(|s| s.session_id == session_id)
+                .map(|s| s.cmd_tx.clone())
+        });
+        if let Some(tx) = cmd_tx {
+            let _ = tx.send(SessionListenerCmd::RestoreWaitingAfterPermission {
+                session_id: session_id.to_string(),
             });
         }
     }
@@ -733,16 +718,36 @@ impl AgentTurnService {
             self.runtime.reconcile_parent_idle(thread_id, true);
             return Ok(());
         }
-        let session_info = {
-            let state = self.runtime.lock()?;
-            state.active_acp_sessions.get(thread_id).map(|s| {
+        let (session_info, drained_perms) = {
+            let mut state = self.runtime.lock()?;
+            let session_info = state.active_acp_sessions.get(thread_id).map(|s| {
                 (
                     s.session_id.clone(),
                     s.provider_id.clone(),
                     s.driver_scope_key.clone(),
                 )
-            })
+            });
+            let sid_opt = session_info.as_ref().map(|(sid, _, _)| sid.clone());
+            let keys: Vec<String> = state
+                .pending_permissions
+                .iter()
+                .filter(|(_, rec)| {
+                    rec.thread_id == thread_id
+                        || sid_opt.as_deref() == Some(rec.session_id.as_str())
+                })
+                .map(|(k, _)| k.clone())
+                .collect();
+            let mut drained = Vec::with_capacity(keys.len());
+            for k in keys {
+                if let Some(rec) = state.pending_permissions.remove(&k) {
+                    drained.push(rec);
+                }
+            }
+            (session_info, drained)
         };
+        for rec in drained_perms {
+            let _ = rec.driver.respond_permission(rec.json_rpc_id, None).await;
+        }
         let Some((sid, provider_id, driver_scope_key)) = session_info else {
             self.runtime.reconcile_parent_idle(thread_id, true);
             return Ok(());

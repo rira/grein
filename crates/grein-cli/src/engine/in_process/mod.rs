@@ -53,6 +53,10 @@ mod side_question_service;
 mod subagent_ops;
 mod task_tracker;
 #[cfg(test)]
+mod tests_permission_and_listener_fixes;
+#[cfg(test)]
+mod tests_startup_cancel_fixes;
+#[cfg(test)]
 mod tests_listener;
 #[cfg(test)]
 mod tests_phase_cancel;
@@ -84,7 +88,9 @@ use profile_service::ProfileService;
 pub(crate) use profile_spawn::{profile_policy_patch, DefaultPolicyResolver};
 use pty_service::PtyTerminalService;
 use quota_service::QuotaService;
-use registries::{DriverRegistry, StartupCancelRegistry, StartupCancelToken, ThreadLockRegistry};
+use registries::{
+    DriverRegistry, StartupCancelGuard, StartupCancelRegistry, ThreadLockRegistry,
+};
 use shell_service::ShellService;
 use side_question_service::SideQuestionService;
 use thread_service::ThreadService;
@@ -201,6 +207,17 @@ impl EngineRuntime {
         self.state
             .lock()
             .map_err(|_| EngineError::Storage("engine state poisoned".to_string()))
+    }
+
+    pub(super) fn has_pending_permission_for(&self, thread_id: &str) -> bool {
+        self.lock()
+            .map(|state| {
+                state
+                    .pending_permissions
+                    .values()
+                    .any(|p| p.thread_id == thread_id)
+            })
+            .unwrap_or(false)
     }
 
     pub(super) async fn acquire_thread_turn_lock(
