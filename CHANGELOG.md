@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-19
+
+### Added
+- **Live Multi-Agent Control Tower (`TOWER · LIVE`, `grein-tui`, `grein-core`):**
+  - Added the interactive **`TOWER · LIVE`** Stage view toggled via **`Ctrl+Shift+G`** (`WRITE` mode), **`c`** (`MANAGE · GREIN`), **`/:tower`** / **`:tower`**, or selecting **`Open Control Tower`** in the Command Palette—available as a single-pane Stage overlay and auto-mounted split `Stage` pane across `1`, `1+1`, `1+2`, `2+1`, and `2×2` grid layouts.
+  - Projects workspace-wide or group-scoped thread fleets sorted strictly by urgency (`WaitingPermission` → `Running`/`Tool`/`Connecting`/`Cancelling` → `Queued` → `Error`/`Disconnected` → `Idle`/`Paused` → unread completions) with single-line rows carrying profile pill, tree indentation, status glyph + live phase, active subagent pill, elapsed time, worktree diff counters (`+add -del`), token burn (`in / out`), and status summary.
+  - Added single-key and mouse permission triage (`y` allow once, `a` allow session, `n` deny) with a dedicated bottom **Command Preview Strip** (`shell` command, arguments, and cwd), a 300ms row-rebind/selection grace guard (`TOWER_APPROVAL_GRACE`), two-step arming confirmation for `prompt_on_enter`-protected profiles (including inherited child profiles), `Enter` jump to transcript, `t` open Trace Inspector, `d` open worktree diff, `x` cancel active turn, and `f` workspace/group scope cycling.
+- **Recursive `Group Overview` Fleet Table (`grein-tui`):**
+  - Replaced the flat `Group Overview` thread list with the shared Control Tower fleet renderer, surfacing recursive descendant summaries across nested groups alongside live phases, subagents, worktree diff stats, token burn, and keyboard/mouse navigation (`Enter`, `y/a/n`, `t`, `d`, `x`, `PgUp/Dn`).
+- **Modular `StageViewRegistry` & Opt-In View Preferences (`grein-core`, `grein-tui`):**
+  - Introduced the compiled-in `StageViewRegistry` contract (`StageViewId`, `StageViewDescriptor`, split-mounting & key-routing traits) unblocking clean Stage composition without footer or pane sprawl.
+  - Added `StageViewPrefs` (`disabled_stage_views` in `grein.db`) so optional Stage views such as `tower` can be toggled off cleanly while hiding their chrome hints.
+- **Event-Driven Worktree Diff Stats & Engine RPC (`grein-workspace`, `grein-cli`, `grein-core`):**
+  - Extended `GitStatusSummary` with bounded `lines_added` and `lines_deleted` calculations (numstat parsing plus symlink-safe, `O_NOFOLLOW`, binary-guarded untracked file line counting capped cleanly).
+  - Added `DiffStatRefreshHost` (`Notify` + burst-debounced worker with `ThreadDeleted` sequence-guard eviction) emitting `EngineStreamEvent::WorktreeDiffStatsUpdated` deltas after file-mutating tool finishes, turn completions/cancellations, and shell output, alongside the daemon JSON-RPC method `session.worktree_diff_stats` (alias `worktree_diff_stats`).
+
 ## [0.17.0] - 2026-12-19
 
 ### Added
