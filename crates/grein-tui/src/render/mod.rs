@@ -27,6 +27,7 @@ mod split_panes;
 mod subagent_pane;
 mod terminal_pane;
 pub(crate) mod trace_bars;
+pub(crate) mod trace_pane;
 #[cfg(test)]
 mod tests;
 
