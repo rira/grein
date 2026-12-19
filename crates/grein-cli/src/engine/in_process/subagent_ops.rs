@@ -104,7 +104,6 @@ impl EngineRuntime {
         self.emit_layer1_transcript_update(thread_id, subagent_id, update);
     }
 
-    #[allow(dead_code)]
     pub(super) fn append_layer1_text_delta(
         &self,
         thread_id: &str,

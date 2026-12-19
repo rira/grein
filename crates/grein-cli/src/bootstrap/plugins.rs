@@ -222,7 +222,19 @@ pub struct CustomAcpAgentPlugin {
     args: Vec<String>,
     auth_method: Option<String>,
     driver_factory: Arc<dyn AgentDriverFactory>,
-    observer: Arc<NoopSubagentObserver>,
+    observer: Arc<dyn SubagentObserverPort>,
+}
+
+fn observer_for_acp_kind(kind: AcpAgentKind) -> Arc<dyn SubagentObserverPort> {
+    match kind {
+        AcpAgentKind::Agy => {
+            let brain_root = AntigravityBrainObserver::default_brain_root()
+                .unwrap_or_else(|| grein_core::paths::state_base_dir().join("brain_missing"));
+            AntigravityBrainObserver::unattached(brain_root)
+        }
+        AcpAgentKind::Claude => ClaudeSubagentObserver::unattached_default(),
+        AcpAgentKind::Custom => Arc::new(NoopSubagentObserver::new()),
+    }
 }
 
 impl CustomAcpAgentPlugin {
@@ -240,7 +252,7 @@ impl CustomAcpAgentPlugin {
             args,
             auth_method,
             driver_factory: Arc::new(StdioAgentDriverFactory::new()),
-            observer: Arc::new(NoopSubagentObserver::new()),
+            observer: observer_for_acp_kind(kind),
         }
     }
 
@@ -345,6 +357,11 @@ impl LifecyclePlugin for CustomAcpAgentPlugin {
     fn id(&self) -> &str {
         &self.id
     }
+
+    async fn shutdown(&self) -> Result<(), RegistryError> {
+        self.observer.shutdown();
+        Ok(())
+    }
 }
 
 impl AgentPlugin for CustomAcpAgentPlugin {
@@ -383,7 +400,7 @@ impl AgentPlugin for CustomAcpAgentPlugin {
     }
 
     fn subagent_observer(&self) -> Arc<dyn SubagentObserverPort> {
-        Arc::clone(&self.observer) as Arc<dyn SubagentObserverPort>
+        Arc::clone(&self.observer)
     }
 
     fn quota_provider(&self) -> Option<Arc<dyn ProviderQuotaPort>> {

@@ -220,6 +220,7 @@ impl SubagentWatcher {
             emit: Mutex::new(emit),
             poll_interval,
             stale_quiet_threshold: Mutex::new(stale_quiet_threshold),
+            poll_mutex: Mutex::new(()),
             state: Arc::clone(&state),
             shutdown_notify: Arc::new(Notify::new()),
             poll_handle: Mutex::new(None),
@@ -253,6 +254,7 @@ impl SubagentWatcher {
             guard.next_gen += 1;
             let key = subagent_key(thread_id, &snapshot.id);
             let completed_at_ms = (snapshot.status != SubagentStatus::Running).then(now_epoch_ms);
+            guard.emitted_rich_logs.remove(&key);
             guard.entries.insert(
                 key,
                 TrackedEntry {
@@ -287,14 +289,43 @@ impl SubagentWatcher {
             return;
         };
         let key = subagent_key(thread_id, subagent_id);
-        let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-        if guard.entries.contains_key(&key) {
+        let poll_target = {
+            let mut guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            if guard.shut_down || !guard.entries.contains_key(&key) {
+                return;
+            }
             let cid = discovered.conversation_id;
             guard.seen_child_ids.insert(cid.clone());
             guard.child_to_subagent.insert(cid.clone(), key.clone());
-            if let Some(entry) = guard.entries.get_mut(&key) {
-                entry.child_conversation_id = Some(cid);
+            let c_path = child_transcript_path(&self.shared.brain_root, &cid);
+            let prev_offset = guard
+                .child_cursors
+                .get(&c_path)
+                .map(|c| c.offset)
+                .unwrap_or(0);
+            let already_rich = guard.emitted_rich_logs.contains(&key);
+            let is_initial = if let Some(entry) = guard.entries.get_mut(&key) {
+                let first_link =
+                    entry.child_conversation_id.as_deref() != Some(cid.as_str()) || !already_rich;
+                entry.child_conversation_id = Some(cid.clone());
                 entry.last_activity_at = SystemTime::now();
+                first_link
+            } else {
+                false
+            };
+            Some((key, cid, prev_offset, is_initial))
+        };
+        if let Some((sub_key, cid, prev_offset, is_initial)) = poll_target {
+            if tokio::runtime::Handle::try_current()
+                .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+            {
+                tokio::task::block_in_place(|| {
+                    self.shared
+                        .poll_linked_child(&sub_key, &cid, prev_offset, is_initial);
+                });
+            } else {
+                self.shared
+                    .poll_linked_child(&sub_key, &cid, prev_offset, is_initial);
             }
         }
     }
@@ -538,11 +569,14 @@ impl SubagentWatcher {
         let mut updated = Vec::new();
         for (key, expected_gen) in stale_keys {
             let next_seq = guard.next_gen;
-            if let Some(entry) = guard
-                .entries
-                .get_mut(&key)
-                .filter(|e| e.generation == expected_gen && e.snapshot.status == SubagentStatus::Running)
-            {
+            if let Some(entry) = guard.entries.get_mut(&key).filter(|e| {
+                e.generation == expected_gen
+                    && e.snapshot.status == SubagentStatus::Running
+                    && now
+                        .duration_since(e.last_activity_at)
+                        .unwrap_or(Duration::ZERO)
+                        >= threshold
+            }) {
                 entry.snapshot.status = SubagentStatus::Failed;
                 entry.snapshot.activity = Some(activity.clone());
                 entry.completed_at_ms = Some(now_epoch_ms());
@@ -649,6 +683,7 @@ impl SubagentWatcher {
         let mut out = Vec::new();
         for k in keys {
             guard.transcript_seqs.remove(&k);
+            guard.emitted_rich_logs.remove(&k);
             if let Some(entry) = guard.entries.remove(&k) {
                 if let Some(cid) = entry.child_conversation_id {
                     guard.child_to_subagent.remove(&cid);
@@ -666,6 +701,7 @@ impl SubagentWatcher {
             guard.polling_active = false;
             guard.entries.clear();
             guard.transcript_seqs.clear();
+            guard.emitted_rich_logs.clear();
             guard.child_to_subagent.clear();
             guard.session_to_thread.clear();
             guard.thread_to_session.clear();
@@ -778,10 +814,7 @@ impl SubagentObserverPort for SubagentWatcher {
     fn has_linked_transcript(&self, thread_id: &str, subagent_id: &str) -> bool {
         let key = subagent_key(thread_id, subagent_id);
         let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-        guard
-            .entries
-            .get(&key)
-            .is_some_and(|e| e.child_conversation_id.is_some())
+        guard.emitted_rich_logs.contains(&key)
     }
 
     fn shutdown(&self) {

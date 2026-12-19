@@ -222,7 +222,7 @@ mod tests {
     use crate::subagent_watch::retention::{
         Layer1SubagentStore, MAX_LAYER1_ENTRY_CHARS, MAX_LAYER1_TRANSCRIPT_ENTRIES,
     };
-    use crate::subagent_watch::NoopSubagentObserver;
+    use crate::subagent_watch::{NoopSubagentObserver, SubagentObserverPort};
 
     #[test]
     fn layer1_store_ring_buffer_caps_at_500_and_coalesces_deltas_with_char_cap() {
@@ -269,11 +269,16 @@ mod tests {
             )
             .expect("thought 2 coalesced");
         assert_eq!(u2.seq, 3);
-        assert!(u2.replace);
-        assert_eq!(u2.entries.len(), 2);
-        assert_eq!(u2.entries[1].detail.as_deref(), Some("First second"));
+        assert!(!u2.replace, "coalesced delta must emit incremental replace=false");
+        assert_eq!(u2.entries.len(), 1);
+        assert_eq!(u2.entries[0].detail.as_deref(), Some("second"));
 
-        // Per-entry length cap
+        let mid_snap = store
+            .synthesize_transcript("t-1", "sa-1")
+            .expect("mid snap");
+        assert_eq!(mid_snap.entries[1].detail.as_deref(), Some("First second"));
+
+        // Per-entry length cap + overflow starts a new entry instead of dropping
         let big = "a".repeat(MAX_LAYER1_ENTRY_CHARS + 200);
         let u3 = store
             .append_text_delta(
@@ -285,12 +290,13 @@ mod tests {
                 Some(103),
             )
             .expect("capped message");
+        assert!(!u3.replace);
         assert_eq!(
             u3.entries[0].detail.as_ref().unwrap().chars().count(),
             MAX_LAYER1_ENTRY_CHARS
         );
         assert!(u3.entries[0].detail.as_ref().unwrap().ends_with('…'));
-        assert!(store
+        let u4 = store
             .append_text_delta(
                 "t-1",
                 "sa-1",
@@ -299,7 +305,35 @@ mod tests {
                 "extra",
                 Some(104),
             )
-            .is_none());
+            .expect("overflow must start new entry instead of returning None");
+        assert!(!u4.replace);
+        assert_eq!(u4.entries.len(), 1);
+        assert_eq!(u4.entries[0].detail.as_deref(), Some("extra"));
+
+        // Near-capacity overflow (cur + delta > MAX_LAYER1_ENTRY_CHARS) also splits cleanly
+        let near = "b".repeat(MAX_LAYER1_ENTRY_CHARS - 5);
+        store
+            .append_text_delta(
+                "t-1",
+                "sa-1",
+                SubagentTranscriptEntryKind::Thought,
+                "Thought",
+                &near,
+                Some(105),
+            )
+            .expect("near cap");
+        let u5 = store
+            .append_text_delta(
+                "t-1",
+                "sa-1",
+                SubagentTranscriptEntryKind::Thought,
+                "Thought",
+                "tail-overflow",
+                Some(106),
+            )
+            .expect("near cap overflow starts new entry");
+        assert!(!u5.replace);
+        assert_eq!(u5.entries[0].detail.as_deref(), Some("tail-overflow"));
 
         // Ring buffer truncation at 500 entries
         for i in 0..510 {
@@ -459,6 +493,191 @@ mod tests {
             .entries
             .iter()
             .any(|e| e.kind == SubagentTranscriptEntryKind::Message && e.title == "Result"));
+    }
+
+    #[tokio::test]
+    async fn zombie_reconciled_subagent_is_not_resurrected_and_non_empty_pid_never_misattributes() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let storage = Arc::new(grein_core::storage::sqlite::SqliteStorage::in_memory().unwrap());
+        let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+        deps.subagent_observer = Arc::new(NoopSubagentObserver::new());
+        let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+        let observer = NoopSubagentObserver::new();
+        let mut tracker = ListenerToolTracker::new();
+        let ctx = ListenerToolContext {
+            runtime: &engine.runtime,
+            observer: &observer,
+            thread_id: "t-zombie",
+            session_id: "s-zombie",
+            solicited_in_flight: true,
+            solicited_turn_seq: 1,
+            wakeup_seq: 0,
+        };
+
+        tracker.handle_tool_call(
+            &ctx,
+            ToolCallInput {
+                tool_call_id: "sa-bg".into(),
+                name: "Agent".into(),
+                title: "BG".into(),
+                args: json!({"prompt": "Run background", "run_in_background": true}),
+                claude_tool_name: Some("Agent".into()),
+                raw_input: None,
+                parent_tool_use_id: None,
+            },
+        );
+        tracker.handle_tool_call_update(
+            &ctx,
+            ToolCallUpdateInput {
+                tool_call_id: "sa-bg".into(),
+                name: "Agent".into(),
+                title: None,
+                status: "completed".into(),
+                output: "backgrounded".into(),
+                claude_tool_name: Some("Agent".into()),
+                raw_input: None,
+                parent_tool_use_id: None,
+            },
+        );
+
+        // Reconcile parent idle -> marks sa-bg Failed in Layer 1 outside tracker
+        engine.runtime.reconcile_parent_idle("t-zombie", true);
+        assert_eq!(
+            engine.runtime.layer1_subagent_status("t-zombie", "sa-bg"),
+            Some(SubagentStatus::Failed)
+        );
+
+        // Late child chunk + activity must NOT resurrect sa-bg back to Running
+        tracker.handle_child_stream_chunk(&ctx, "sa-bg", "late text");
+        tracker.handle_tool_call(
+            &ctx,
+            ToolCallInput {
+                tool_call_id: "tc-late".into(),
+                name: "Read".into(),
+                title: "Read".into(),
+                args: json!({"file_path": "a.rs"}),
+                claude_tool_name: Some("Read".into()),
+                raw_input: None,
+                parent_tool_use_id: Some("sa-bg".into()),
+            },
+        );
+        assert_eq!(
+            engine.runtime.layer1_subagent_status("t-zombie", "sa-bg"),
+            Some(SubagentStatus::Failed)
+        );
+
+        // Register one unrelated active subagent; non-empty finished pid must NOT misattribute to it
+        tracker.handle_tool_call(
+            &ctx,
+            ToolCallInput {
+                tool_call_id: "sa-other".into(),
+                name: "Agent".into(),
+                title: "Other".into(),
+                args: json!({"prompt": "Other task"}),
+                claude_tool_name: Some("Agent".into()),
+                raw_input: None,
+                parent_tool_use_id: None,
+            },
+        );
+        tracker.handle_child_stream_chunk(&ctx, "sa-finished-nonexistent", "must not leak");
+        let other_snap = engine
+            .runtime
+            .subagent_transcript("t-zombie", "sa-other")
+            .await
+            .expect("other snap");
+        assert!(
+            !other_snap
+                .entries
+                .iter()
+                .any(|e| e.detail.as_deref().is_some_and(|d| d.contains("must not leak"))),
+            "non-empty unknown pid must not fall back to unrelated single active subagent"
+        );
+    }
+
+    #[test]
+    fn finalize_eligible_subagents_preserves_confirmed_running_background_claude_agent() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let projects_root = temp.path().join("projects");
+        let cwd = "/tmp/repo-m9";
+        let encoded = crate::subagent_watch::claude_observer::encode_claude_project_dir(cwd);
+        let agent_file = projects_root
+            .join(encoded)
+            .join("sess-m9")
+            .join("subagents")
+            .join("agent-bg99.jsonl");
+        std::fs::create_dir_all(agent_file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &agent_file,
+            format!(
+                "{}\n",
+                json!({
+                    "type": "user",
+                    "sessionId": "sess-m9",
+                    "message": {"role": "user", "content": "Watch logs"}
+                })
+            ),
+        )
+        .unwrap();
+
+        let observer = crate::subagent_watch::ClaudeSubagentObserver::unattached(projects_root);
+        observer.bind_thread_session("t-m9", "sess-m9", Some(cwd));
+
+        let storage = Arc::new(grein_core::storage::sqlite::SqliteStorage::in_memory().unwrap());
+        let mut deps = EngineDependencies::for_storage(storage, temp.path().to_path_buf(), None);
+        deps.subagent_observer = observer.clone();
+        let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+
+        let mut tracker = ListenerToolTracker::new();
+        let ctx = ListenerToolContext {
+            runtime: &engine.runtime,
+            observer: observer.as_ref(),
+            thread_id: "t-m9",
+            session_id: "sess-m9",
+            solicited_in_flight: true,
+            solicited_turn_seq: 1,
+            wakeup_seq: 0,
+        };
+        tracker.handle_tool_call(
+            &ctx,
+            ToolCallInput {
+                tool_call_id: "sa-bg-claude".into(),
+                name: "Agent".into(),
+                title: "BG Claude".into(),
+                args: json!({"prompt": "Watch logs", "run_in_background": true}),
+                claude_tool_name: Some("Agent".into()),
+                raw_input: None,
+                parent_tool_use_id: None,
+            },
+        );
+        tracker.handle_tool_call_update(
+            &ctx,
+            ToolCallUpdateInput {
+                tool_call_id: "sa-bg-claude".into(),
+                name: "Agent".into(),
+                title: None,
+                status: "completed".into(),
+                output: "agentId: bg99".into(),
+                claude_tool_name: Some("Agent".into()),
+                raw_input: None,
+                parent_tool_use_id: None,
+            },
+        );
+
+        // Next unrelated turn boundary: observer confirms bg99 is actively linked & running
+        tracker.finalize_eligible_subagents(
+            &engine.runtime,
+            observer.as_ref(),
+            "t-m9",
+            2,
+            0,
+            false,
+        );
+        assert_eq!(
+            observer.subagent_status("t-m9", "sa-bg-claude"),
+            Some(SubagentStatus::Running),
+            "confirmed running background ClaudeAgent must NOT be force-completed"
+        );
+        observer.shutdown();
     }
 }
 
