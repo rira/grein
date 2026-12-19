@@ -594,26 +594,34 @@ impl SubagentWatcher {
         thread_id: &str,
         subagent_id: &str,
     ) -> Option<SubagentTranscriptSnapshot> {
-        let (snapshot, child_cid, seq) = {
-            let key = subagent_key(thread_id, subagent_id);
-            let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-            let entry = guard.entries.get(&key)?;
-            let seq = guard.transcript_seqs.get(&key).copied().unwrap_or(0);
-            (
-                entry.snapshot.clone(),
-                entry.child_conversation_id.clone(),
-                seq,
-            )
-        };
-        let mut snap = transcript::load_subagent_transcript(
-            self.shared.brain_root.clone(),
-            thread_id.to_string(),
-            snapshot,
-            child_cid,
-        )
-        .await;
-        snap.seq = seq;
-        Some(snap)
+        let shared = Arc::clone(&self.shared);
+        let thread_id = thread_id.to_string();
+        let subagent_id = subagent_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            let _poll_guard = shared.poll_mutex.lock().unwrap_or_else(|p| p.into_inner());
+            let (snapshot, child_cid, seq) = {
+                let key = subagent_key(&thread_id, &subagent_id);
+                let guard = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+                let entry = guard.entries.get(&key)?;
+                let seq = guard.transcript_seqs.get(&key).copied().unwrap_or(0);
+                (
+                    entry.snapshot.clone(),
+                    entry.child_conversation_id.clone(),
+                    seq,
+                )
+            };
+            let mut snap = transcript::read_subagent_transcript_blocking(
+                &shared.brain_root,
+                &thread_id,
+                &snapshot,
+                child_cid.as_deref(),
+            );
+            snap.seq = seq;
+            Some(snap)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     pub fn bind_thread_session(&self, thread_id: &str, session_id: &str, cwd: Option<&str>) {

@@ -1419,6 +1419,7 @@ fn subagent_transcript_dtos_roundtrip_and_default_optional_fields() {
     .expect("deserialize minimal transcript snapshot");
     assert_eq!(minimal.model, None);
     assert_eq!(minimal.activity, None);
+    assert_eq!(minimal.seq, 0);
     assert!(minimal.entries.is_empty());
     assert!(!minimal.truncated);
 }

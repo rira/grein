@@ -106,36 +106,6 @@ pub(crate) fn synthesize_transcript_snapshot(
     }
 }
 
-pub(super) async fn load_subagent_transcript(
-    brain_root: std::path::PathBuf,
-    thread_id: String,
-    snapshot: SubagentSnapshot,
-    child_conversation_id: Option<String>,
-) -> SubagentTranscriptSnapshot {
-    tokio::task::spawn_blocking(move || {
-        read_subagent_transcript_blocking(
-            &brain_root,
-            &thread_id,
-            &snapshot,
-            child_conversation_id.as_deref(),
-        )
-    })
-    .await
-    .unwrap_or_else(|_| SubagentTranscriptSnapshot {
-        thread_id: String::new(),
-        subagent_id: String::new(),
-        role: String::new(),
-        agent_type: String::new(),
-        model: None,
-        status: SubagentStatus::Failed,
-        started_at_ms: 0,
-        activity: None,
-        has_rich_log: false, seq: 0,
-        entries: Vec::new(),
-        truncated: false,
-    })
-}
-
 pub(super) fn read_subagent_transcript_blocking(
     brain_root: &Path,
     thread_id: &str,
