@@ -13,6 +13,25 @@ fn default_schema_version() -> String {
     EXECUTION_SPAN_SCHEMA_VERSION.to_string()
 }
 
+pub fn validate_schema_version(version: &str) -> crate::error::Result<()> {
+    if version == EXECUTION_SPAN_SCHEMA_VERSION {
+        Ok(())
+    } else {
+        Err(CoreError::Validation(format!(
+            "Unsupported execution span schema_version: {version}"
+        )))
+    }
+}
+
+fn deserialize_schema_version<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let version = String::deserialize(deserializer)?;
+    validate_schema_version(&version).map_err(serde::de::Error::custom)?;
+    Ok(version)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpanKind {
@@ -124,7 +143,10 @@ impl FromStr for SpanPhase {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutionSpan {
-    #[serde(default = "default_schema_version")]
+    #[serde(
+        default = "default_schema_version",
+        deserialize_with = "deserialize_schema_version"
+    )]
     pub schema_version: String,
     pub trace_id: String,
     pub span_id: String,
@@ -154,6 +176,10 @@ pub struct ExecutionSpan {
 }
 
 impl ExecutionSpan {
+    pub fn from_ndjson_line(line: &str) -> std::result::Result<Self, serde_json::Error> {
+        serde_json::from_str(line.trim())
+    }
+
     pub fn duration_ms(&self, now_ms: u64) -> u64 {
         self.ended_at_ms
             .unwrap_or(now_ms)
@@ -182,7 +208,7 @@ pub fn decode_spans_ndjson(raw: &str) -> std::result::Result<Vec<ExecutionSpan>,
         if trimmed.is_empty() {
             continue;
         }
-        spans.push(serde_json::from_str(trimmed)?);
+        spans.push(ExecutionSpan::from_ndjson_line(trimmed)?);
     }
     Ok(spans)
 }
@@ -381,6 +407,11 @@ mod tests {
         let decoded = decode_spans_ndjson(&with_blanks).expect("decode ndjson");
         assert_eq!(decoded, vec![s1, s2]);
         assert!(decode_spans_ndjson("{not-json}").is_err());
+
+        let bad_version = r#"{"schema_version":"grein.span/v2","trace_id":"t","span_id":"s","thread_id":"th","kind":"tool","name":"Read","phase":"completed","started_at_ms":10}"#;
+        assert!(ExecutionSpan::from_ndjson_line(bad_version).is_err());
+        assert!(decode_spans_ndjson(bad_version).is_err());
+        assert!(serde_json::from_str::<ExecutionSpan>(bad_version).is_err());
     }
 
     #[test]

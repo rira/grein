@@ -131,6 +131,11 @@ pub trait SpanRepository: Send + Sync {
         max_turns: usize,
         max_spans: usize,
     ) -> Result<usize>;
+    fn delete_execution_spans_by_parent(
+        &self,
+        thread_id: &str,
+        parent_span_id: &str,
+    ) -> Result<usize>;
 }
 
 /// Outbound persistence facade for session DAG nodes, threads, anchors, and blackboard state.
@@ -253,6 +258,14 @@ pub trait SessionRepository: DagStorage + Send + Sync {
         _thread_id: &str,
         _max_turns: usize,
         _max_spans: usize,
+    ) -> Result<usize> {
+        Ok(0)
+    }
+
+    fn delete_execution_spans_by_parent(
+        &self,
+        _thread_id: &str,
+        _parent_span_id: &str,
     ) -> Result<usize> {
         Ok(0)
     }
@@ -513,5 +526,13 @@ impl<T: SessionRepository + ?Sized> SpanRepository for T {
         max_spans: usize,
     ) -> Result<usize> {
         SessionRepository::prune_execution_spans(self, thread_id, max_turns, max_spans)
+    }
+
+    fn delete_execution_spans_by_parent(
+        &self,
+        thread_id: &str,
+        parent_span_id: &str,
+    ) -> Result<usize> {
+        SessionRepository::delete_execution_spans_by_parent(self, thread_id, parent_span_id)
     }
 }

@@ -479,6 +479,14 @@ impl SessionRepository for SqliteStorage {
     ) -> Result<usize> {
         SqliteStorage::prune_execution_spans(self, thread_id, max_turns, max_spans)
     }
+
+    fn delete_execution_spans_by_parent(
+        &self,
+        thread_id: &str,
+        parent_span_id: &str,
+    ) -> Result<usize> {
+        SqliteStorage::delete_execution_spans_by_parent(self, thread_id, parent_span_id)
+    }
 }
 
 impl DagStorage for SqliteStorage {

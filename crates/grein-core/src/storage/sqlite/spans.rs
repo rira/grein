@@ -1,7 +1,10 @@
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
 use rusqlite::{params, TransactionBehavior};
 
 use crate::error::{CoreError, Result};
-use crate::port::dto::{ExecutionSpan, SpanKind, SpanPhase};
+use crate::port::dto::{validate_schema_version, ExecutionSpan, SpanKind, SpanPhase};
 
 use super::{conversion_error, SqliteStorage};
 
@@ -16,6 +19,7 @@ fn span_from_row(row: &rusqlite::Row<'_>) -> Result<ExecutionSpan> {
     let trace_id: String = row.get(2)?;
     let parent_span_id: Option<String> = row.get(3)?;
     let schema_version: String = row.get(4)?;
+    validate_schema_version(&schema_version)?;
     let kind_str: String = row.get(5)?;
     let name: String = row.get(6)?;
     let phase_str: String = row.get(7)?;
@@ -65,6 +69,152 @@ fn span_from_row(row: &rusqlite::Row<'_>) -> Result<ExecutionSpan> {
         exit_code,
         error,
     })
+}
+
+fn topological_order_spans(spans: Vec<ExecutionSpan>) -> Vec<ExecutionSpan> {
+    let n = spans.len();
+    if n <= 1 {
+        return spans;
+    }
+
+    let id_to_idx: HashMap<&str, usize> = spans
+        .iter()
+        .enumerate()
+        .map(|(idx, span)| (span.span_id.as_str(), idx))
+        .collect();
+
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut in_degree = vec![0usize; n];
+    for (idx, span) in spans.iter().enumerate() {
+        if let Some(parent_id) = span.parent_span_id.as_deref() {
+            if let Some(&parent_idx) = id_to_idx.get(parent_id) {
+                if parent_idx != idx {
+                    children[parent_idx].push(idx);
+                    in_degree[idx] = 1;
+                }
+            }
+        }
+    }
+
+    let mut ready = BinaryHeap::new();
+    for (idx, &deg) in in_degree.iter().enumerate() {
+        if deg == 0 {
+            ready.push(Reverse(idx));
+        }
+    }
+
+    let mut ordered_indices = Vec::with_capacity(n);
+    let mut emitted = vec![false; n];
+    while let Some(Reverse(idx)) = ready.pop() {
+        emitted[idx] = true;
+        ordered_indices.push(idx);
+        for &child_idx in &children[idx] {
+            in_degree[child_idx] -= 1;
+            if in_degree[child_idx] == 0 {
+                ready.push(Reverse(child_idx));
+            }
+        }
+    }
+
+    if ordered_indices.len() < n {
+        for (idx, &was_emitted) in emitted.iter().enumerate() {
+            if !was_emitted {
+                ordered_indices.push(idx);
+            }
+        }
+    }
+
+    let mut slots: Vec<Option<ExecutionSpan>> = spans.into_iter().map(Some).collect();
+    ordered_indices
+        .into_iter()
+        .filter_map(|idx| slots[idx].take())
+        .collect()
+}
+
+fn prune_excess_spans_tx(
+    tx: &rusqlite::Transaction<'_>,
+    thread_id: &str,
+    max_spans: usize,
+) -> Result<usize> {
+    let mut trace_counts = Vec::new();
+    let mut total_spans = 0usize;
+    {
+        let mut stmt = tx.prepare(
+            "SELECT trace_id, COUNT(*)
+             FROM execution_spans
+             WHERE thread_id = ?1
+             GROUP BY trace_id
+             ORDER BY MIN(started_at_ms) ASC, trace_id ASC",
+        )?;
+        let mut rows = stmt.query(params![thread_id])?;
+        while let Some(row) = rows.next()? {
+            let trace_id: String = row.get(0)?;
+            let count_raw: i64 = row.get(1)?;
+            let count = usize::try_from(count_raw).unwrap_or(0);
+            total_spans = total_spans.saturating_add(count);
+            trace_counts.push((trace_id, count));
+        }
+    }
+
+    let mut deleted = 0usize;
+    let mut trace_count = trace_counts.len();
+    for (trace_id, count) in trace_counts {
+        if total_spans <= max_spans || trace_count <= 1 {
+            break;
+        }
+        let removed = tx.execute(
+            "DELETE FROM execution_spans WHERE thread_id = ?1 AND trace_id = ?2",
+            params![thread_id, trace_id],
+        )?;
+        deleted += removed;
+        total_spans = total_spans.saturating_sub(count);
+        trace_count = trace_count.saturating_sub(1);
+    }
+
+    while total_spans > max_spans {
+        let leaf_removed = tx.execute(
+            "DELETE FROM execution_spans
+             WHERE thread_id = ?1
+               AND span_id = (
+                   SELECT span_id
+                   FROM execution_spans
+                   WHERE thread_id = ?1
+                     AND span_id NOT IN (
+                         SELECT parent_span_id
+                         FROM execution_spans
+                         WHERE thread_id = ?1
+                           AND parent_span_id IS NOT NULL
+                     )
+                   ORDER BY (kind = 'turn') ASC, started_at_ms ASC, span_id ASC
+                   LIMIT 1
+               )",
+            params![thread_id],
+        )?;
+        let removed = if leaf_removed > 0 {
+            leaf_removed
+        } else {
+            tx.execute(
+                "DELETE FROM execution_spans
+                 WHERE thread_id = ?1
+                   AND span_id = (
+                       SELECT span_id
+                       FROM execution_spans
+                       WHERE thread_id = ?1
+                         AND kind != 'turn'
+                       ORDER BY started_at_ms ASC, span_id ASC
+                       LIMIT 1
+                   )",
+                params![thread_id],
+            )?
+        };
+        if removed == 0 {
+            break;
+        }
+        deleted += removed;
+        total_spans = total_spans.saturating_sub(removed);
+    }
+
+    Ok(deleted)
 }
 
 impl SqliteStorage {
@@ -158,17 +308,30 @@ impl SqliteStorage {
                    FROM execution_spans
                    WHERE thread_id = ?1
                    GROUP BY trace_id
-                   ORDER BY MAX(started_at_ms) DESC, trace_id DESC
+                   ORDER BY MIN(started_at_ms) DESC, trace_id DESC
                    LIMIT ?2
                )
-             ORDER BY started_at_ms ASC, span_id ASC",
+             ORDER BY started_at_ms ASC, (parent_span_id IS NOT NULL) ASC, span_id ASC",
         )?;
         let mut rows = stmt.query(params![thread_id, limit])?;
         let mut spans = Vec::new();
         while let Some(row) = rows.next()? {
             spans.push(span_from_row(row)?);
         }
-        Ok(spans)
+        Ok(topological_order_spans(spans))
+    }
+
+    pub fn delete_execution_spans_by_parent(
+        &self,
+        thread_id: &str,
+        parent_span_id: &str,
+    ) -> Result<usize> {
+        let conn = self.lock()?;
+        let deleted = conn.execute(
+            "DELETE FROM execution_spans WHERE thread_id = ?1 AND parent_span_id = ?2",
+            params![thread_id, parent_span_id],
+        )?;
+        Ok(deleted)
     }
 
     pub fn prune_execution_spans(
@@ -195,7 +358,7 @@ impl SqliteStorage {
                        FROM execution_spans
                        WHERE thread_id = ?1
                        GROUP BY trace_id
-                       ORDER BY MAX(started_at_ms) DESC, trace_id DESC
+                       ORDER BY MIN(started_at_ms) DESC, trace_id DESC
                        LIMIT ?2
                    )",
                 params![thread_id, limit],
@@ -208,19 +371,7 @@ impl SqliteStorage {
                 params![thread_id],
             )?
         } else {
-            let limit = i64::try_from(max_spans).unwrap_or(i64::MAX);
-            tx.execute(
-                "DELETE FROM execution_spans
-                 WHERE thread_id = ?1
-                   AND span_id NOT IN (
-                       SELECT span_id
-                       FROM execution_spans
-                       WHERE thread_id = ?1
-                       ORDER BY started_at_ms DESC, span_id DESC
-                       LIMIT ?2
-                   )",
-                params![thread_id, limit],
-            )?
+            prune_excess_spans_tx(&tx, thread_id, max_spans)?
         };
 
         tx.commit()?;
@@ -256,14 +407,26 @@ mod tests {
         started_at_ms: u64,
         phase: SpanPhase,
     ) -> ExecutionSpan {
+        make_span_with(thread_id, trace_id, span_id, None, SpanKind::Tool, started_at_ms, phase)
+    }
+
+    fn make_span_with(
+        thread_id: &str,
+        trace_id: &str,
+        span_id: &str,
+        parent_span_id: Option<&str>,
+        kind: SpanKind,
+        started_at_ms: u64,
+        phase: SpanPhase,
+    ) -> ExecutionSpan {
         ExecutionSpan {
             schema_version: EXECUTION_SPAN_SCHEMA_VERSION.to_string(),
             trace_id: trace_id.to_string(),
             span_id: span_id.to_string(),
-            parent_span_id: None,
+            parent_span_id: parent_span_id.map(str::to_string),
             thread_id: thread_id.to_string(),
-            kind: SpanKind::Tool,
-            name: "Read".to_string(),
+            kind,
+            name: kind.as_str().to_string(),
             phase,
             started_at_ms,
             ended_at_ms: None,
@@ -275,6 +438,15 @@ mod tests {
             exit_code: None,
             error: None,
         }
+    }
+
+    fn span_ids(storage: &SqliteStorage, thread_id: &str, max_turns: usize) -> Vec<String> {
+        storage
+            .list_execution_spans(thread_id, max_turns)
+            .expect("list spans")
+            .into_iter()
+            .map(|s| s.span_id)
+            .collect()
     }
 
     #[test]
@@ -335,16 +507,68 @@ mod tests {
             storage.upsert_execution_span(s).expect("upsert");
         }
 
-        assert!(storage
-            .list_execution_spans(&thread_id, 0)
-            .expect("list 0 turns")
-            .is_empty());
+        assert!(span_ids(&storage, &thread_id, 0).is_empty());
+        assert_eq!(span_ids(&storage, &thread_id, 2), vec!["s3a", "s3b", "s4"]);
+    }
 
-        let latest_two = storage
-            .list_execution_spans(&thread_id, 2)
-            .expect("list 2 turns");
-        let ids: Vec<&str> = latest_two.iter().map(|s| s.span_id.as_str()).collect();
-        assert_eq!(ids, vec!["s3a", "s3b", "s4"]);
+    #[test]
+    fn list_execution_spans_orders_multi_level_same_ms_parent_before_child() {
+        let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+        let thread_id = setup_thread(&storage);
+
+        let turn = make_span_with(&thread_id, "t1", "z-turn", None, SpanKind::Turn, 500, SpanPhase::Running);
+        let sub = make_span_with(&thread_id, "t1", "m-sub", Some("z-turn"), SpanKind::Subagent, 500, SpanPhase::Running);
+        let tool = make_span_with(&thread_id, "t1", "a-tool", Some("m-sub"), SpanKind::Tool, 500, SpanPhase::Completed);
+        for span in [&tool, &sub, &turn] {
+            storage.upsert_execution_span(span).expect("upsert");
+        }
+
+        assert_eq!(span_ids(&storage, &thread_id, 10), vec!["z-turn", "m-sub", "a-tool"]);
+    }
+
+    #[test]
+    fn delete_execution_spans_by_parent_deletes_direct_children_only() {
+        let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+        let thread_a = setup_thread(&storage);
+        let thread_b = setup_thread(&storage);
+
+        let spans = [
+            make_span_with(&thread_a, "t1", "p-a", None, SpanKind::Subagent, 100, SpanPhase::Running),
+            make_span_with(&thread_a, "t1", "c-1", Some("p-a"), SpanKind::Tool, 110, SpanPhase::Completed),
+            make_span_with(&thread_a, "t1", "c-2", Some("p-a"), SpanKind::Tool, 120, SpanPhase::Completed),
+            make_span_with(&thread_a, "t1", "s-other", Some("p-b"), SpanKind::Tool, 130, SpanPhase::Completed),
+            make_span_with(&thread_b, "t1", "c-other-thread", Some("p-a"), SpanKind::Tool, 110, SpanPhase::Completed),
+        ];
+        for span in &spans {
+            storage.upsert_execution_span(span).expect("upsert");
+        }
+
+        let repo: &dyn SpanRepository = &storage;
+        assert_eq!(
+            repo.delete_execution_spans_by_parent(&thread_a, "p-a")
+                .expect("delete children"),
+            2
+        );
+        assert_eq!(span_ids(&storage, &thread_a, 10), vec!["p-a", "s-other"]);
+        assert_eq!(span_ids(&storage, &thread_b, 10), vec!["c-other-thread"]);
+    }
+
+    #[test]
+    fn list_execution_spans_rejects_unsupported_schema_version() {
+        let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+        let thread_id = setup_thread(&storage);
+        {
+            let conn = storage.lock().expect("lock sqlite");
+            conn.execute(
+                "INSERT INTO execution_spans (
+                    thread_id, span_id, trace_id, parent_span_id, schema_version,
+                    kind, name, phase, started_at_ms
+                ) VALUES (?1, ?2, ?3, NULL, ?4, 'tool', 'Read', 'completed', 100)",
+                params![thread_id, "bad-s1", "t1", "grein.span/v99"],
+            )
+            .expect("insert unsupported schema_version row");
+        }
+        assert!(storage.list_execution_spans(&thread_id, 10).is_err());
     }
 
     #[test]
@@ -362,18 +586,8 @@ mod tests {
 
         let parsed_a = ThreadId(Uuid::parse_str(&thread_a).expect("uuid"));
         assert!(storage.delete_thread(parsed_a).expect("delete thread_a"));
-
-        assert!(storage
-            .list_execution_spans(&thread_a, 10)
-            .expect("list thread_a")
-            .is_empty());
-        assert_eq!(
-            storage
-                .list_execution_spans(&thread_b, 10)
-                .expect("list thread_b")
-                .len(),
-            1
-        );
+        assert!(span_ids(&storage, &thread_a, 10).is_empty());
+        assert_eq!(span_ids(&storage, &thread_b, 10), vec!["sb"]);
     }
 
     #[test]
@@ -381,57 +595,40 @@ mod tests {
         let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
         let thread_id = setup_thread(&storage);
 
-        for (trace, span, ts) in [
-            ("t1", "s1", 100),
-            ("t1", "s2", 110),
-            ("t2", "s3", 200),
-            ("t2", "s4", 210),
-            ("t3", "s5", 300),
-            ("t3", "s6", 310),
+        // (a) Multi-turn pruning drops whole oldest traces without orphaning children.
+        for (trace, parent_id, child_id, ts) in [
+            ("t1", "p1", "c1", 100),
+            ("t2", "p2", "c2", 200),
+            ("t3", "p3", "c3", 300),
         ] {
-            storage
-                .upsert_execution_span(&make_span(
-                    &thread_id,
-                    trace,
-                    span,
-                    ts,
-                    SpanPhase::Completed,
-                ))
-                .expect("upsert");
+            let parent = make_span_with(&thread_id, trace, parent_id, None, SpanKind::Turn, ts, SpanPhase::Completed);
+            let child = make_span_with(&thread_id, trace, child_id, Some(parent_id), SpanKind::Tool, ts + 10, SpanPhase::Completed);
+            storage.upsert_execution_span(&parent).expect("upsert parent");
+            storage.upsert_execution_span(&child).expect("upsert child");
         }
 
-        // First drop t1 via max_turns = 2 (2 deleted), then drop s3 via max_spans = 3 (1 deleted).
-        let deleted = storage
-            .prune_execution_spans(&thread_id, 2, 3)
-            .expect("prune turns and spans");
-        assert_eq!(deleted, 3);
-        let remaining_ids: Vec<String> = storage
-            .list_execution_spans(&thread_id, 10)
-            .expect("list remaining")
-            .into_iter()
-            .map(|s| s.span_id)
-            .collect();
-        assert_eq!(remaining_ids, vec!["s4", "s5", "s6"]);
+        assert_eq!(storage.prune_execution_spans(&thread_id, 2, 3).expect("prune turns/spans"), 4);
+        assert_eq!(span_ids(&storage, &thread_id, 10), vec!["p3", "c3"]);
 
-        let cleared_by_zero_spans = storage
-            .prune_execution_spans(&thread_id, 10, 0)
-            .expect("prune max_spans=0");
-        assert_eq!(cleared_by_zero_spans, 3);
-        assert!(storage
-            .list_execution_spans(&thread_id, 10)
-            .expect("empty after max_spans=0")
-            .is_empty());
+        // (c) 0-bound clear via max_spans = 0.
+        assert_eq!(storage.prune_execution_spans(&thread_id, 10, 0).expect("prune max_spans=0"), 2);
+        assert!(span_ids(&storage, &thread_id, 10).is_empty());
 
-        storage
-            .upsert_execution_span(&make_span(&thread_id, "t4", "s7", 400, SpanPhase::Running))
-            .expect("upsert s7");
-        let cleared_by_zero_turns = storage
-            .prune_execution_spans(&thread_id, 0, 10)
-            .expect("prune max_turns=0");
-        assert_eq!(cleared_by_zero_turns, 1);
-        assert!(storage
-            .list_execution_spans(&thread_id, 10)
-            .expect("empty after max_turns=0")
-            .is_empty());
+        // (b) Single-trace leaf-first overflow pruning keeps ancestor Turn and Subagent intact.
+        let t4 = [
+            make_span_with(&thread_id, "t4", "t4-turn", None, SpanKind::Turn, 400, SpanPhase::Running),
+            make_span_with(&thread_id, "t4", "t4-sub", Some("t4-turn"), SpanKind::Subagent, 410, SpanPhase::Running),
+            make_span_with(&thread_id, "t4", "t4-tool1", Some("t4-sub"), SpanKind::Tool, 420, SpanPhase::Completed),
+            make_span_with(&thread_id, "t4", "t4-tool2", Some("t4-sub"), SpanKind::Tool, 430, SpanPhase::Completed),
+        ];
+        for span in &t4 {
+            storage.upsert_execution_span(span).expect("upsert t4");
+        }
+        assert_eq!(storage.prune_execution_spans(&thread_id, 10, 2).expect("prune overflow"), 2);
+        assert_eq!(span_ids(&storage, &thread_id, 10), vec!["t4-turn", "t4-sub"]);
+
+        // (c) 0-bound clear via max_turns = 0.
+        assert_eq!(storage.prune_execution_spans(&thread_id, 0, 10).expect("prune max_turns=0"), 2);
+        assert!(span_ids(&storage, &thread_id, 10).is_empty());
     }
 }
