@@ -367,7 +367,8 @@ impl ModalFeatureComponent for SideQuestionFeature {
         } else {
             String::new()
         };
-        handle_modal_key(modal, &next_qid, key, host)
+        let outcome = handle_modal_key(modal, &next_qid, key, host);
+        self.finalize_close_if_requested(outcome)
     }
 
     fn on_mouse(&mut self, mouse: MouseEvent, host: &HostView<'_>) -> FeatureEventOutcome {
@@ -375,7 +376,7 @@ impl ModalFeatureComponent for SideQuestionFeature {
             return FeatureEventOutcome::unhandled();
         };
         let pos = Position::new(mouse.column, mouse.row);
-        match mouse.kind {
+        let outcome = match mouse.kind {
             MouseEventKind::ScrollUp => {
                 scroll_modal(modal, -3, host);
                 FeatureEventOutcome::handled_empty()
@@ -395,7 +396,8 @@ impl ModalFeatureComponent for SideQuestionFeature {
                 }
             }
             _ => FeatureEventOutcome::unhandled(),
-        }
+        };
+        self.finalize_close_if_requested(outcome)
     }
 
     fn render(&mut self, f: &mut Frame<'_>, area: Rect, host: &HostView<'_>) {
@@ -412,5 +414,18 @@ impl ModalFeatureComponent for SideQuestionFeature {
             host.keymap.preset,
             host.theme,
         );
+    }
+}
+
+impl SideQuestionFeature {
+    fn finalize_close_if_requested(&mut self, mut outcome: FeatureEventOutcome) -> FeatureEventOutcome {
+        if outcome
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, HostEffect::CloseSelf))
+        {
+            outcome.effects.extend(self.close());
+        }
+        outcome
     }
 }

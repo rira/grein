@@ -184,7 +184,9 @@ fn selection_aware_esc_ctrl_c_and_copy_fallbacks() {
 
     let esc_no_sel = feature.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &base_host);
     assert_eq!(esc_no_sel.effects, vec![HostEffect::CloseSelf]);
+    assert!(!feature.is_active());
 
+    feature.open(SideQuestionContextMode::Btw, None, &base_host);
     let ctrl_c_with_sel = feature.on_key(
         KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
         &sel_host,
@@ -199,6 +201,9 @@ fn selection_aware_esc_ctrl_c_and_copy_fallbacks() {
         &base_host,
     );
     assert_eq!(ctrl_c_no_sel.effects, vec![HostEffect::CloseSelf]);
+    assert!(!feature.is_active());
+
+    feature.open(SideQuestionContextMode::Btw, None, &base_host);
 
     let ctrl_y_no_answer = feature.on_key(
         KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL),
@@ -355,6 +360,15 @@ fn scroll_keys_mouse_and_render_update_scroll_offset_and_auto_follow() {
     assert!(!feature.modal().unwrap().auto_follow);
     assert_eq!(feature.modal().unwrap().scroll_offset, max_scroll - 3);
 
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| {
+            let area = f.area();
+            feature.render(f, area, &host);
+        })
+        .unwrap();
+
     let outside_click = feature.on_mouse(
         MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -364,14 +378,10 @@ fn scroll_keys_mouse_and_render_update_scroll_offset_and_auto_follow() {
         },
         &host,
     );
-    assert_eq!(outside_click.effects, vec![HostEffect::CloseSelf]);
-
-    let backend = TestBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal
-        .draw(|f| {
-            let area = f.area();
-            feature.render(f, area, &host);
-        })
-        .unwrap();
+    assert_eq!(outside_click.effects[0], HostEffect::CloseSelf);
+    assert!(matches!(
+        outside_click.effects.get(1),
+        Some(HostEffect::QueueAction(AppAction::CloseSideQuestion { .. }))
+    ));
+    assert!(!feature.is_active());
 }
