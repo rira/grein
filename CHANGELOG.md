@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-19
+
+### Fixed
+- **Nix Sandbox Workspace Path Resolution (`grein-cli`):** Fixed `EngineDependencies::for_storage` and `InProcessEngine::with_dependencies` so `worktrees_base_dir`, `shadow_base_dir`, and `snapshots_base_dir` overrides are honored instead of eagerly falling back to `$HOME`, derived `--sandbox` snapshot directories from `shadow_base_dir`, and isolated `v019` race integration tests from `$HOME` so `nix build` / `nix run` succeed cleanly inside the Nix sandbox.
+
 ## [0.20.1] - 2026-12-19
 
 ### Fixed
