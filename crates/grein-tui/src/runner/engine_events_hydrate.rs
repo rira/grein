@@ -11,6 +11,18 @@ use crate::engine_port::{HydratedSession, HydratedThread, HydratedTurn, ThreadMe
 use crate::runner::transcript_sync::{
     build_blocks_from_turns, parse_anchors_for_transcript, prune_split_for_threads, render_node,
 };
+use crate::transcript::{ThreadTranscript, TranscriptBlock};
+
+fn sum_receipt_billed_tokens(blocks: &ThreadTranscript) -> u64 {
+    blocks
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            TranscriptBlock::TurnReceipt { billed_tokens, .. } => *billed_tokens,
+            _ => None,
+        })
+        .sum()
+}
 
 pub fn hydration_thread_status_str(thread: &HydratedThread) -> &'static str {
     if thread.status != crate::engine_port::ThreadStatus::Idle {
@@ -203,6 +215,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.thread_store.thread_subagents.clear();
     app.thread_store.thread_agent_meta.clear();
     app.thread_store.thread_context_usage.clear();
+    app.thread_store.thread_billed_tokens.clear();
     app.thread_store.thread_config_options.clear();
     app.thread_store.thread_commands.clear();
     app.thread_store.thread_active_tool.clear();
@@ -279,6 +292,12 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
                 .insert(t.id.clone());
         }
         let blocks = build_blocks_from_turns(&t.turns, t.active_user_node_id.as_deref());
+        let billed = sum_receipt_billed_tokens(&blocks);
+        if billed > 0 {
+            app.thread_store
+                .thread_billed_tokens
+                .insert(t.id.clone(), billed);
+        }
         let anchors = parse_anchors_for_transcript(&transcript);
         app.thread_store.thread_blocks_synced_md
             .insert(t.id.clone(), transcript.clone());
@@ -354,6 +373,12 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
 pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThread, cwd: Option<String>) {
     let transcript = render_turns_md(&thread.turns);
     let blocks = build_blocks_from_turns(&thread.turns, thread.active_user_node_id.as_deref());
+    let billed = sum_receipt_billed_tokens(&blocks);
+    if billed > 0 {
+        app.thread_store.thread_billed_tokens.insert(tid.clone(), billed);
+    } else {
+        app.thread_store.thread_billed_tokens.remove(&tid);
+    }
     let anchors = parse_anchors_for_transcript(&transcript);
     let incoming_custom = normalize_custom_name(thread.custom_name.as_deref());
     let tid = thread.id.clone();

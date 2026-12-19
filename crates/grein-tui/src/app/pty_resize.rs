@@ -13,7 +13,9 @@ pub(crate) fn visible_split_terminal_sizes(app: &App, area: Rect) -> Vec<(String
         .compute_split_rects_with_preview(layout.transcript_area, stage_preview_active);
     let showing_worktrees_diff = app.is_worktree_diff_preview();
     let has_stage_preview = app.stage_override_preview_id().is_some();
-    let showing_inspector = app.is_subagent_inspector_visible() || app.is_trace_inspector_visible();
+    let showing_inspector = app.is_subagent_inspector_visible()
+        || app.is_trace_inspector_visible()
+        || app.is_control_tower_visible();
 
     let mut out = Vec::new();
     for slot in slots {
@@ -115,6 +117,11 @@ impl App {
                 .apply_max_scroll(sub_max);
         }
         self.apply_trace_inspector_max_scroll(output.trace_max_scroll, output.trace_scroll_y);
+        self.apply_control_tower_layout(
+            output.tower_max_scroll,
+            output.tower_scroll_y,
+            output.tower_hit_map,
+        );
         self.interaction.transcript_viewport_height = output.transcript_inner_height;
         self.composer.composer_scroll_y = output.composer_scroll_y;
         self.composer.last_composer_inner_width = output.composer_inner_width;

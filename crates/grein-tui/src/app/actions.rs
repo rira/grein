@@ -344,6 +344,9 @@ pub enum AppAction {
     FetchWorktreeDiff {
         path: String,
     },
+    FetchWorktreeDiffStats {
+        thread_ids: Option<Vec<String>>,
+    },
     PruneWorktrees,
     SaveThemePreference {
         theme: String,

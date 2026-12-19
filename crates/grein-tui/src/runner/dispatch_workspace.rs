@@ -266,6 +266,23 @@ pub(super) fn try_dispatch_workspace_action(
             });
             Ok(())
         }
+        AppAction::FetchWorktreeDiffStats { thread_ids } => {
+            let engine = Arc::clone(engine);
+            let local_ev_tx = local_ev_tx.clone();
+            tokio::spawn(async move {
+                match engine.worktree_diff_stats(thread_ids.as_deref()).await {
+                    Ok(stats) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::WorktreeDiffStatsLoaded(stats));
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Worktree stats failed: {err}"
+                        )));
+                    }
+                }
+            });
+            Ok(())
+        }
         AppAction::PruneWorktrees => {
             let engine = Arc::clone(engine);
             let local_ev_tx = local_ev_tx.clone();

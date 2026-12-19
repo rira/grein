@@ -17,6 +17,7 @@ impl App {
                 | BindableAction::ToggleZoom
                 | BindableAction::ToggleWorktrees
                 | BindableAction::ToggleTrace
+                | BindableAction::ToggleTower
                 | BindableAction::ScrollUp
                 | BindableAction::ScrollDown
                 | BindableAction::FocusNextPane
@@ -165,6 +166,16 @@ impl App {
             FocusedPane::Terminal | FocusedPane::Composer
         ) {
             self.interaction.pending_g_prefix = false;
+            if self.is_focused_control_tower_active() {
+                if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                    if Self::is_subagent_inspector_allowed_action(action) {
+                        self.execute_bindable_action(action);
+                        self.sync_focus_out();
+                        return true;
+                    }
+                }
+                return self.handle_key_control_tower(key);
+            }
             if self.is_focused_trace_inspector_active() {
                 if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
                     if Self::is_subagent_inspector_allowed_action(action) {
@@ -635,6 +646,8 @@ impl App {
                             self.clear_pane_selection();
                         } else if !self.interaction.transcript_search.query.is_empty() {
                             self.interaction.transcript_search.clear();
+                        } else if self.interaction.control_tower.is_some() {
+                            self.exit_control_tower();
                         } else if self.interaction.trace_inspector.is_some() {
                             self.exit_trace_inspector();
                         } else if self.interaction.inspected_subagent.is_some() {
@@ -673,6 +686,16 @@ impl App {
         if self.interaction.transcript_search.editing {
             self.handle_key_transcript_search(key);
             return true;
+        }
+        if self.is_focused_control_tower_active() {
+            if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                if Self::is_subagent_inspector_allowed_action(action) {
+                    self.execute_bindable_action(action);
+                    self.sync_focus_out();
+                    return true;
+                }
+            }
+            return self.handle_key_control_tower(key);
         }
         if self.is_focused_trace_inspector_active() {
             if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {

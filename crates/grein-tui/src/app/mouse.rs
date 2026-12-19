@@ -319,6 +319,9 @@ impl App {
     }
 
     fn handle_right_pane_press(&mut self, pos: Position, right_inner: Rect) -> bool {
+        if self.is_control_tower_visible() {
+            return self.handle_control_tower_press(pos);
+        }
         let (pane, display_thread_id) = self.visible_right_pane_target();
         if !matches!(
             pane,
@@ -392,6 +395,7 @@ impl App {
                     _ => {
                         self.clear_inspected_subagent();
                         self.reset_trace_inspector_state();
+                        self.reset_control_tower_state();
                         let (sel_id, _) = self.selected_tree_thread_info();
                         if was_selected
                             && self.is_group_thread(&sel_id)
@@ -536,6 +540,15 @@ impl App {
 
         if over_tree_pane {
             return self.handle_tree_scroll(is_up);
+        }
+
+        if self.is_control_tower_visible() {
+            if is_up {
+                self.scroll_control_tower_up(3);
+            } else {
+                self.scroll_control_tower_down(3);
+            }
+            return true;
         }
 
         let (pane, display_thread_id) = self.visible_right_pane_target();

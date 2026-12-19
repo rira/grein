@@ -123,6 +123,14 @@ impl App {
             }
             return;
         }
+        if self.interaction.control_tower.is_some() {
+            if forward {
+                self.scroll_control_tower_down(lines);
+            } else {
+                self.scroll_control_tower_up(lines);
+            }
+            return;
+        }
         if self.interaction.trace_inspector.is_some() {
             if forward {
                 self.scroll_trace_inspector_down(lines);

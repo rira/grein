@@ -330,6 +330,14 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: Some(BindableAction::ToggleTrace),
     },
     CommandSpec {
+        name: "tower",
+        aliases: &["dashboard", "fleet"],
+        category: "View",
+        arg_hint: "[all|attention|busy|close]",
+        description: "Toggle fleet Control Tower dashboard",
+        bindable_action: Some(BindableAction::ToggleTower),
+    },
+    CommandSpec {
         name: "pin",
         aliases: &[],
         category: "View",
@@ -556,6 +564,13 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
         "reload" => {
             if prior.is_empty() {
                 out.push("--server".to_string());
+            }
+        }
+        "tower" | "dashboard" | "fleet" => {
+            if prior.is_empty() {
+                for sub in ["all", "attention", "busy", "close"] {
+                    out.push(sub.to_string());
+                }
             }
         }
         "term" | "terminal" | "zsh" | "sh" | "shell" | "bash" => {

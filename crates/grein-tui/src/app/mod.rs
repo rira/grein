@@ -6,6 +6,7 @@ mod cancel_ux;
 mod commands;
 mod completion;
 mod composer_state;
+mod control_tower;
 mod dopamine;
 mod editing;
 mod paste;
@@ -58,6 +59,7 @@ pub(crate) use commands::{parse_config_arg, parse_term_cwd};
 pub use command_registry::{
     resolve_arg_candidates, resolve_composer_arg_candidates, CommandSpec, COMMAND_SPECS,
 };
+pub use control_tower::{ArmedProtectedApproval, ControlTowerState, TOWER_APPROVAL_GRACE};
 pub use dopamine::{
     CopyFlashState, DopamineState, TurnMetricsTracker, UnreadBadge, DEFAULT_COPY_FLASH_TTL,
 };
@@ -294,6 +296,8 @@ impl App {
     }
 }
 
+#[cfg(test)]
+mod tests_control_tower;
 #[cfg(test)]
 mod tests_threads;
 #[cfg(test)]
