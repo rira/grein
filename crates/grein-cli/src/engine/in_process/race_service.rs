@@ -186,32 +186,35 @@ impl RaceService {
             }
 
             if spec.model_override.is_some() || spec.effort_override.is_some() {
-                let mut state = match self.runtime.lock() {
-                    Ok(state) => state,
-                    Err(err) => {
-                        self.rollback_partial_race(&created).await;
-                        return Err(err);
+                let lock_err = match self.runtime.lock() {
+                    Ok(mut state) => {
+                        let cfg = state
+                            .pending_thread_config
+                            .entry(racer_tid.0.to_string())
+                            .or_default();
+                        if let Some(model) = spec
+                            .model_override
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            cfg.insert("model".to_string(), model.to_string());
+                        }
+                        if let Some(effort) = spec
+                            .effort_override
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            cfg.insert("effort".to_string(), effort.to_string());
+                        }
+                        None
                     }
+                    Err(err) => Some(err),
                 };
-                let cfg = state
-                    .pending_thread_config
-                    .entry(racer_tid.0.to_string())
-                    .or_default();
-                if let Some(model) = spec
-                    .model_override
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    cfg.insert("model".to_string(), model.to_string());
-                }
-                if let Some(effort) = spec
-                    .effort_override
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    cfg.insert("effort".to_string(), effort.to_string());
+                if let Some(err) = lock_err {
+                    self.rollback_partial_race(&created).await;
+                    return Err(err);
                 }
             }
 

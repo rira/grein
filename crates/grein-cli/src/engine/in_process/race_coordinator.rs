@@ -174,16 +174,19 @@ impl RaceCoordinatorHost {
                     guard.races.insert(race.id, race);
                 }
             }
-            let race = guard.races.get_mut(race_id)?;
-            let changed = mutator(race);
+            let (snapshot, changed) = {
+                let race = guard.races.get_mut(race_id)?;
+                let changed = mutator(race);
+                (race.clone(), changed)
+            };
             if changed {
-                for racer in &race.racers {
+                for racer in &snapshot.racers {
                     guard
                         .thread_to_race
-                        .insert(racer.thread_id.0.to_string(), race.id);
+                        .insert(racer.thread_id.0.to_string(), snapshot.id);
                 }
             }
-            (race.clone(), changed)
+            (snapshot, changed)
         };
 
         if changed {
