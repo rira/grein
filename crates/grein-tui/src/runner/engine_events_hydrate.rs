@@ -23,8 +23,7 @@ pub fn hydration_thread_status_str(thread: &HydratedThread) -> &'static str {
 }
 
 pub fn hydration_thread_is_active(thread: &HydratedThread) -> bool {
-    thread.active_user_node_id.is_some()
-        || !matches!(hydration_thread_status_str(thread), "idle" | "error")
+    !matches!(hydration_thread_status_str(thread), "idle" | "error")
 }
 
 pub(in crate::runner) struct ReconnectRuntimeSnapshot {
@@ -125,7 +124,17 @@ impl ReconnectRuntimeSnapshot {
                     .thread_turn_started_ms
                     .insert(tid.to_string(), started_ms);
             }
-            if self.streaming_assistant_threads.contains(tid) {
+            if self.streaming_assistant_threads.contains(tid)
+                && session
+                    .threads
+                    .iter()
+                    .find(|t| t.id == tid)
+                    .is_some_and(|t| {
+                        t.turns
+                            .last()
+                            .is_some_and(|turn| turn.role.eq_ignore_ascii_case("assistant"))
+                    })
+            {
                 app.thread_store
                     .streaming_assistant_threads
                     .insert(tid.to_string());
@@ -154,6 +163,9 @@ impl ReconnectRuntimeSnapshot {
         }
         for (perm, mut meta) in self.deferred_permissions {
             if keep_perm(&perm) && !app.modals.has_permission_id(&perm.request_id) {
+                if let Some(ref tid) = perm.thread_id {
+                    app.mark_unread_badge(tid, crate::app::UnreadBadge::Attention);
+                }
                 meta.deferred = true;
                 app.modals
                     .permission_meta
@@ -245,13 +257,26 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.interaction.expanded_subagent_groups.clear();
     app.interaction.subagent_transcript_seqs.clear();
     app.interaction.subagent_transcript_generations.clear();
+    app.interaction.subagent_latest_dispatch_ids.clear();
     app.reset_subagent_inspector_state();
     app.dopamine.unread_badges.clear();
     app.dopamine.copy_flash = None;
     app.dopamine.turn_metrics.clear();
 
     for t in &session.threads {
-        let transcript = render_turns_md(&t.turns);
+        let last_is_assistant = t
+            .turns
+            .last()
+            .is_some_and(|turn| turn.role.eq_ignore_ascii_case("assistant"));
+        let mut transcript = render_turns_md(&t.turns);
+        if hydration_thread_is_active(t) && last_is_assistant {
+            if let Some(stripped) = transcript.strip_suffix("\n\n") {
+                transcript.truncate(stripped.len());
+            }
+            app.thread_store
+                .streaming_assistant_threads
+                .insert(t.id.clone());
+        }
         let blocks = build_blocks_from_turns(&t.turns, t.active_user_node_id.as_deref());
         let anchors = parse_anchors_for_transcript(&transcript);
         app.thread_store.thread_blocks_synced_md

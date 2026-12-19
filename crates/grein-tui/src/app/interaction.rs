@@ -174,6 +174,7 @@ pub struct InteractionState {
     pub subagent_fetch_watermark: Option<((String, String), u64, u64)>,
     pub subagent_fetch_dispatch_seq: u64,
     pub subagent_fetch_in_flight_id: Option<((String, String), u64)>,
+    pub subagent_latest_dispatch_ids: HashMap<(String, String), u64>,
 }
 
 impl Default for InteractionState {
@@ -215,6 +216,7 @@ impl Default for InteractionState {
             subagent_fetch_watermark: None,
             subagent_fetch_dispatch_seq: 0,
             subagent_fetch_in_flight_id: None,
+            subagent_latest_dispatch_ids: HashMap::new(),
         }
     }
 }

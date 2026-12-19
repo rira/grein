@@ -903,6 +903,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             let key = (thread_id.clone(), subagent_id.clone());
             app.interaction.subagent_transcript_seqs.remove(&key);
             app.interaction.subagent_transcript_generations.remove(&key);
+            app.interaction.subagent_latest_dispatch_ids.remove(&key);
             if let Some(list) = app.thread_store.thread_subagents.get_mut(&thread_id) {
                 list.retain(|s| s.id != subagent_id);
                 if list.is_empty() {

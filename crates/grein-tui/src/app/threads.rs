@@ -623,6 +623,9 @@ impl App {
         self.interaction
             .subagent_transcript_generations
             .retain(|(tid, _), _| tid != thread_id);
+        self.interaction
+            .subagent_latest_dispatch_ids
+            .retain(|(tid, _), _| tid != thread_id);
         if self
             .interaction
             .subagent_fetch_watermark
