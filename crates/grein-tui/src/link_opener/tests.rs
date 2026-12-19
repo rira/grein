@@ -1,5 +1,8 @@
-use super::providers::{plan_open_commands_for, OsLinkOpener, TargetOs};
+use super::providers::{
+    plan_open_commands_for, run_open_plans_with, LinkOpenCommand, OsLinkOpener, TargetOs,
+};
 use super::{prepare_link_target, LinkOpenerPort, NoopLinkOpener, ValidatedLinkTarget};
+use std::io;
 use std::path::PathBuf;
 
 #[test]
@@ -52,9 +55,26 @@ fn prepare_link_target_rejects_disallowed_schemes_controls_and_remote_file_hosts
         "https://example.com/\x07bell",
         "https://example.com/\x7fdel",
         "https://",
+        "https:///",
+        "https://?q=1",
+        "https://#frag",
+        "https://user@/",
         "http:///no-host",
         "mailto:",
+        "mailto:dev team@example.com",
         "https://example.com/has space",
+        "http://example.com/tab\there",
+        "file:////attacker.example/share",
+        "file://localhost//attacker.example/share",
+        "file:///%2f/attacker.example/share",
+        "file:///%2F/attacker.example/share",
+        "file:///\\\\server\\share",
+        "file:///\\server\\share",
+        "file:///%5cserver/share",
+        "file:///C:",
+        "file:///C:relative.txt",
+        "file:///C|/Windows/win.ini",
+        "file://C:/Windows/System32/cmd.exe",
     ] {
         assert!(
             prepare_link_target(bad).is_err(),
@@ -110,12 +130,157 @@ fn platform_command_plans_match_os_and_wsl_expectations() {
     assert_eq!(file_linux[0].args, vec!["/tmp/hello world.rs"]);
 
     let win = plan_open_commands_for(&simple_web, TargetOs::Windows, false);
-    assert_eq!(win[0].program, "cmd");
+    assert_eq!(win.len(), 1);
+    assert_eq!(win[0].program, "powershell.exe");
     assert_eq!(
         win[0].args,
-        vec!["/c", "start", "", "https://example.com/docs"]
+        vec![
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            "Start-Process -FilePath $env:GREIN_LINK_TARGET",
+        ]
+    );
+    assert_eq!(
+        win[0].env,
+        vec![(
+            "GREIN_LINK_TARGET".to_string(),
+            "https://example.com/docs".to_string()
+        )]
     );
 
     let other = plan_open_commands_for(&simple_web, TargetOs::Other, false);
     assert_eq!(other[0].program, "xdg-open");
+}
+
+#[test]
+fn windows_and_wsl_reject_cmd_shell_injection_vectors() {
+    for raw in [
+        "https://example.com/a?x=1&y=2",
+        "https://example.com/%COMSPEC%",
+        "https://example.com/!COMSPEC!",
+        "https://example.com/a^b",
+    ] {
+        let target = prepare_link_target(raw).unwrap();
+
+        let win = plan_open_commands_for(&target, TargetOs::Windows, false);
+        assert_eq!(win.len(), 1);
+        assert_ne!(win[0].program.to_ascii_lowercase(), "cmd");
+        assert_ne!(win[0].program.to_ascii_lowercase(), "cmd.exe");
+        assert!(!win[0].args.iter().any(|a| a.eq_ignore_ascii_case("/c")));
+        assert!(!win[0].args.iter().any(|a| a.eq_ignore_ascii_case("start")));
+        assert_eq!(win[0].program, "powershell.exe");
+        assert_eq!(
+            win[0].env,
+            vec![("GREIN_LINK_TARGET".to_string(), raw.to_string())]
+        );
+
+        let wsl = plan_open_commands_for(&target, TargetOs::Linux, true);
+        assert_eq!(
+            wsl.iter().map(|c| c.program.as_str()).collect::<Vec<_>>(),
+            vec!["wslview", "xdg-open"],
+            "cmd.exe fallback must be skipped for {raw:?}"
+        );
+    }
+}
+
+#[test]
+fn wsl_falls_through_on_nonzero_exit_while_non_wsl_stays_strict() {
+    let plans = vec![
+        LinkOpenCommand {
+            program: "wslview".to_string(),
+            args: vec!["https://example.com".to_string()],
+            env: Vec::new(),
+        },
+        LinkOpenCommand {
+            program: "xdg-open".to_string(),
+            args: vec!["https://example.com".to_string()],
+            env: Vec::new(),
+        },
+        LinkOpenCommand {
+            program: "cmd.exe".to_string(),
+            args: vec![
+                "/c".to_string(),
+                "start".to_string(),
+                String::new(),
+                "https://example.com".to_string(),
+            ],
+            env: Vec::new(),
+        },
+    ];
+
+    let mut tried = Vec::new();
+    let wsl_res = run_open_plans_with(&plans, true, |plan| {
+        tried.push(plan.program.clone());
+        if plan.program == "cmd.exe" {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("{} exited 1", plan.program)))
+        }
+    });
+    assert!(wsl_res.is_ok());
+    assert_eq!(tried, vec!["wslview", "xdg-open", "cmd.exe"]);
+
+    let mut tried_fail = Vec::new();
+    let wsl_all_fail = run_open_plans_with(&plans, true, |plan| {
+        tried_fail.push(plan.program.clone());
+        Err(io::Error::other(format!("{} failed", plan.program)))
+    });
+    assert_eq!(tried_fail, vec!["wslview", "xdg-open", "cmd.exe"]);
+    assert!(wsl_all_fail
+        .unwrap_err()
+        .to_string()
+        .contains("cmd.exe failed"));
+
+    let mut non_wsl_tried = Vec::new();
+    let non_wsl_res = run_open_plans_with(&plans, false, |plan| {
+        non_wsl_tried.push(plan.program.clone());
+        Err(io::Error::other(format!("{} exited 1", plan.program)))
+    });
+    assert_eq!(non_wsl_tried, vec!["wslview"]);
+    assert!(non_wsl_res
+        .unwrap_err()
+        .to_string()
+        .contains("wslview exited 1"));
+
+    let mut not_found_tried = Vec::new();
+    let not_found_fallthrough = run_open_plans_with(&plans, false, |plan| {
+        not_found_tried.push(plan.program.clone());
+        if plan.program == "wslview" {
+            Err(io::Error::new(io::ErrorKind::NotFound, "missing"))
+        } else {
+            Ok(())
+        }
+    });
+    assert!(not_found_fallthrough.is_ok());
+    assert_eq!(not_found_tried, vec!["wslview", "xdg-open"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn spawn_and_check_handles_fast_exit_failure_and_long_lived_reaper() {
+    use super::providers::spawn_and_check;
+
+    let ok_plan = LinkOpenCommand {
+        program: "true".to_string(),
+        args: Vec::new(),
+        env: Vec::new(),
+    };
+    assert!(spawn_and_check(&ok_plan).is_ok());
+
+    let err_plan = LinkOpenCommand {
+        program: "false".to_string(),
+        args: Vec::new(),
+        env: Vec::new(),
+    };
+    assert!(spawn_and_check(&err_plan).is_err());
+
+    let long_lived = LinkOpenCommand {
+        program: "sh".to_string(),
+        args: vec!["-c".to_string(), "sleep 0.6".to_string()],
+        env: Vec::new(),
+    };
+    assert!(spawn_and_check(&long_lived).is_ok());
 }

@@ -105,6 +105,20 @@ fn percent_decode_file_path(raw_path: &str) -> io::Result<PathBuf> {
     if utf8.is_empty() || !utf8.starts_with('/') {
         return Err(invalid_input("file URL must resolve to an absolute local path"));
     }
+    if utf8.starts_with("//") || utf8.starts_with("/\\") {
+        return Err(invalid_input(
+            "file URL UNC or network share path is rejected",
+        ));
+    }
+    let decoded_bytes = utf8.as_bytes();
+    if decoded_bytes.len() >= 3
+        && decoded_bytes[0] == b'/'
+        && decoded_bytes[1].is_ascii_alphabetic()
+        && (decoded_bytes[2] == b'|'
+            || (decoded_bytes[2] == b':' && decoded_bytes.get(3) != Some(&b'/')))
+    {
+        return Err(invalid_input("file URL contains invalid drive-letter path"));
+    }
     Ok(PathBuf::from(utf8))
 }
 
@@ -115,7 +129,10 @@ fn prepare_http_or_https(trimmed: &str, scheme: &str) -> io::Result<ValidatedLin
     }
     let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
-    if authority.is_empty() {
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if host.is_empty() {
         return Err(invalid_input("HTTP(S) URL missing host"));
     }
     Ok(ValidatedLinkTarget::Url(format!("{scheme}{rest}")))
