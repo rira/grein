@@ -14,6 +14,7 @@
 | **`WRITE`** | `WRITE · SHELL` or `WRITE · AGENT` | Embedded `>_` Terminal PTY or Agent `Composer` | Primary workspace input (`Ctrl+G manage · /:help` compact footer by default) |
 | **`MANAGE`** | `MANAGE · GREIN`, `MANAGE · GROUP`, or `MANAGE · WORKTREES` | `ᛇ Grein` context tree (with `Group Overview` when a `Group` is active, showing `GROUP` pill if unfocused) or `⎇ Worktrees` list | Sidebar tree navigation & actions |
 | **`INSPECT`** | `INSPECT · SUBAGENT` | Read-only Subagent Live Inspector (`READ-ONLY`, Composer disabled) | Subagent transcript viewport (`Esc`/`w` exits back to parent) |
+| **`INSPECT`** | `INSPECT · TRACE` | Execution Waterfall & Compact Trace Inspector (right `Stage` pane; auto-mounts in `2×2` grid) | Trace waterfall & ~12-line drill-down card (`Esc`/`t` closes) |
 
 > Running with `grein --sandbox` also adds a bold **`SANDBOX`** badge pill right after the mode pill; when attached to the global background server and the event stream drops, a **`disconnected · reconnecting`** (or **`reconnecting`** on narrow panes) badge appears while auto-reconnecting.
 
@@ -36,6 +37,7 @@ On **macOS** and **Linux**, Grein avoids terminal-conflicting `Alt+1..9` and `Al
 | `Ctrl+Shift+↑/↓/←/→` (`Ctrl+Shift+Arrows`) | `focus_pane_up/down/left/right` | Move split focus geometrically in the chosen direction across visible split panes (`SplitDirection`: Up, Down, Left, Right). Users on Kitty/WezTerm can `:bind focus_pane_left alt+shift+left` etc. if preferred. |
 | `Ctrl+G z` / `Ctrl+G+z` *(customizable via `toggle_zoom`)* | `toggle_zoom` | Unbound by default (`Alt+Z` removed to avoid collisions). `Ctrl+G` then `z` (or `Ctrl+Z`) toggles sidebar zoom symmetrically: it hides the sidebar and returns to `WRITE`, and when `Ctrl+G` just unhid a hidden sidebar, pressing `z`/`Ctrl+Z` immediately returns to `WRITE` while keeping the sidebar visible. |
 | `Ctrl+O` | `toggle_cards` | Expand or collapse all tool-call and shell-execution cards in the active transcript and toggle the live plan checklist (`WRITE · AGENT` and `MANAGE`; passes straight through to the PTY in `WRITE · SHELL`). |
+| `Ctrl+Shift+T` / `Alt+T` | *(built-in)* | Toggle **`INSPECT · TRACE`** Execution Waterfall & Compact Trace Inspector in the right `Stage` pane (`WRITE` mode; also `t` in `MANAGE · GREIN` or `/:trace` / `/:trace close`). |
 | `Ctrl+G 1..9` | *(built-in)* | Jump directly to depth-0 root thread `1..9` and immediately return to `WRITE`. |
 | `PageUp` / `PageDown` *(customizable via `scroll_up` / `scroll_down`)* | `scroll_up` / `scroll_down` | Unbound by default (`Alt+K`/`Alt+J` removed to avoid collisions). `PageUp`/`PageDown` scroll transcripts (`WRITE · AGENT`) and previews (`MANAGE`), while `Ctrl+U/D/B/F` scroll right-pane previews in `MANAGE` (`WRITE · SHELL` forwards `PageUp`/`PageDown` to the PTY). |
 | `Shift+↑` / `Shift+↓` | `tree_up` / `tree_down` | Step to the previous or next sibling thread at the current `parent_thread_id` depth (wraps around) and switch `sidebar_view` to `ᛇ Grein` (`prev_sibling`/`next_sibling` are unbound by default). |
@@ -196,6 +198,7 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 | `f` | Fork a child Agent branch under the selected thread (or create a child Agent inside a selected `Group`; guarded on virtual `◈` subagent rows) |
 | `s` | Spawn a sibling `>_` Terminal inheriting the selected thread's `parent_thread_id` and `cwd` (or a child `>_` Terminal inside a selected `Group`; guarded on virtual `◈` subagent rows) |
 | `p` | Pin selected Agent or Shell thread into a split pane via the visual **Pin Slot Picker** modal (up to 3 pinned panes + 1 Active Stage), or unpin it if already pinned (`Group` folders and virtual `◈` subagent rows cannot be pinned) |
+| `t` | Toggle **`INSPECT · TRACE`** Execution Waterfall & Compact Trace Inspector for the selected thread in the right `Stage` pane (auto-mounting `Stage` in 3-pin `2×2` grids) |
 | `o` | Open global `fzf`-style **Quick-Switcher** across threads, shells & groups (`Ctrl+G o` from `WRITE`) |
 | `w` | Cycle focus to the next split pane (`Pinned` / `Active Stage`) and enter `WRITE` (or enter `WRITE` on the active thread when unsplit; `Ctrl+G w` from `WRITE`) |
 | `/` | Open forward transcript search (`n` next match, `N` prev match, `Esc` clear) |
@@ -207,6 +210,20 @@ Pressing `Tab` in `MANAGE` mode toggles between `ᛇ Grein` (`MANAGE · GREIN`) 
 > - Active and recent retained subagents (`◈ ● <role>`, `◈ ✓ <role>`, `◈ ✗ <role>`) are strictly in-memory virtual rows (zero SQLite persistence) and do not consume `1..9` root shortcuts.
 > - Pinned/focused parents (including while inspecting a subagent) show all `Running` + up to `8` recent completed/failed subagents inline (`▸ ◈ +N older`); background parents fold completed ones behind `▸ ◈ N completed`.
 > - Inside the Read-Only Live Inspector, scrolling up (`PgUp`/`Ctrl+U`/`Ctrl+B`/wheel) pauses sticky-bottom auto-follow, while `End`/`G` jumps to the bottom and resumes auto-follow.
+
+### Execution Waterfall & Compact Trace Inspector (`INSPECT · TRACE`)
+
+Toggle `INSPECT · TRACE` in the right `Stage` pane with `t` (`MANAGE · GREIN`), `Ctrl+Shift+T` / `Alt+T` (`WRITE`), or `/:trace` / `/:trace close`. Turns for the active thread group with proportional latency bars, `in / out` token counts, collapsed 1-line subagent rollups (`Read(3) · Edit(2) ✓`), and bounded SQLite retention (latest 50 turns / 5,000 spans per thread).
+
+| Key | Behavior |
+| :--- | :--- |
+| `j` / `↓` and `k` / `↑` | Move selection down / up across turns, tool/wait spans, and collapsed subagent rollups |
+| `←` / `h` and `→` / `l` | Collapse (`←`/`h`) or expand (`→`/`l`) turn groups, tool/wait children, and subagent rollups |
+| `Enter` | Toggle a compact ~12-line drill-down card for the selected span (with clickable `file://` path links) |
+| `y` / `c` | Copy the selected span's full raw detail to the clipboard |
+| `g` | Jump from the selected span to its Subagent Inspector (`INSPECT · SUBAGENT`) or transcript turn |
+| `e` | Export the thread's spans locally in `grein.span/v1` NDJSON format (equivalent to `/:trace export [path]`) |
+| `t` / `Esc` | Close `INSPECT · TRACE` (`/:trace close`) and return to the previous view |
 
 ### `⎇ Worktrees` Sidebar & Live `⎇ Diff` Preview Keys
 
@@ -271,6 +288,7 @@ In **`WRITE · AGENT` (Composer)**, **all** Grein commands strictly require the 
 | `/:switch` | `:switch`, `:go`, `:jump`, `/:go`, `/:jump` | Open `fzf`-style **Quick-Switcher** modal across Agents, `>_` Shells, and Groups |
 | `/:unpin` | `:unpin` | `[thread\|1..4]` — Unpin active/selected thread, `[thread]`, or slot `1..4` from split layout (auto-collapsing `4→3→2→1`) |
 | `/:unpin-all` | `/:unpinall`, `:unpin-all`, `:unpinall` | Unpin all split panes and return to single-pane `Active Stage` |
+| `/:trace` | `/:trace close`, `/:trace export [path]`, `:trace` | Toggle `INSPECT · TRACE` Execution Waterfall (`/:trace`, `/:trace close`) or export local `grein.span/v1` NDJSON (`/:trace export [path]`) |
 | `/:copy` | `:copy` | `/:copy` (last reply or PTY screen), `/:copy code` (last fenced code block), `/:copy all` (full transcript) |
 | `/:commands` | `:commands` | Fetch and display ACP-advertised agent slash commands (`available_commands_update`) |
 | `/:agent` | `:agent`, `:<provider> [title]` | Bare `/:agent` / `:agent` opens **`Select Agent`** modal. With `<provider> [title]` (or `:<provider> [title]` in palette), spawns a sibling thread inheriting `cwd` and sharing `parent_thread_id` (`None` at root depth 0, `Some(parent)` in sub-trees), then focuses `WRITE · AGENT` |
