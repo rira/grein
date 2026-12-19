@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 
 use crate::app::{App, AppAction};
 use crate::engine_port::{AgentOptionsSnapshot, PreferencesPort, TuiEngineEvent, TuiEnginePort};
+use crate::link_opener::LinkOpenerPort;
 
 use super::dispatch::{dispatch_action, RunnerLocalEvent};
 use super::engine_events::apply_engine_event;
@@ -44,6 +45,29 @@ pub(super) struct RunnerDispatchState {
     pub(super) agent_options_retries: HashMap<String, (u8, std::time::Instant)>,
 }
 
+fn spawn_open_link(
+    link_opener: Arc<dyn LinkOpenerPort>,
+    url: String,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let result = tokio::task::spawn_blocking(move || link_opener.open_url(&url)).await;
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                    "Open link failed: {err}"
+                )));
+            }
+            Err(join_err) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                    "Open link failed: {join_err}"
+                )));
+            }
+        }
+    })
+}
+
 pub(super) fn drain_pending_actions(
     app: &mut App,
     ports: &RunnerDispatchPorts,
@@ -60,6 +84,14 @@ pub(super) fn drain_pending_actions(
                     )));
                 }
             }
+            continue;
+        }
+        if let AppAction::OpenLink { url } = action {
+            state.clipboard_tasks.push(spawn_open_link(
+                Arc::clone(&app.services.link_opener),
+                url,
+                ports.local_ev_tx.clone(),
+            ));
             continue;
         }
         if let AppAction::CopyToClipboard {

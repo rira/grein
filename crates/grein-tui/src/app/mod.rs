@@ -17,6 +17,7 @@ mod interaction;
 mod modal_host;
 mod modal_mouse;
 mod mouse;
+mod mouse_links;
 mod mouse_selection;
 mod navigation;
 mod palette;

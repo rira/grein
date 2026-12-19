@@ -257,7 +257,12 @@ impl App {
         true
     }
 
-    fn finish_drag_selection(&mut self, right_inner: Option<Rect>, pos: Position) -> bool {
+    fn finish_drag_selection(
+        &mut self,
+        right_inner: Option<Rect>,
+        pos: Position,
+        modifiers: KeyModifiers,
+    ) -> bool {
         let Some(mut sel) = self.interaction.pane_selection.take() else {
             self.interaction.frozen_pty_snapshot = None;
             return false;
@@ -275,12 +280,19 @@ impl App {
             sel.anchor,
             sel.focus,
         );
+        let click_count = self.interaction.last_click_info.map(|(_, _, _, count)| count);
         if !sel.drag_moved {
             self.interaction.frozen_pty_snapshot = None;
             if right_inner.is_some_and(|r| r.contains(pos)) {
                 let (pane, display_thread_id) = self.visible_right_pane_target();
                 if pane == SelectionPane::Terminal && display_thread_id == self.thread_store.active_thread_id {
                     self.set_focus(FocusedPane::Terminal);
+                } else if pane != SelectionPane::Terminal
+                    && sel.pane == pane
+                    && !self.is_queued_strip_hit_at(pos)
+                {
+                    let meta = std::sync::Arc::clone(&self.interaction.last_rendered_meta);
+                    let _ = self.maybe_queue_link_click(&meta, sel.anchor, modifiers, click_count);
                 }
             }
             return true;
@@ -397,7 +409,12 @@ impl App {
         false
     }
 
-    fn handle_left_press(&mut self, pos: Position, rects: PaneRects) -> bool {
+    fn handle_left_press(
+        &mut self,
+        pos: Position,
+        rects: PaneRects,
+        modifiers: KeyModifiers,
+    ) -> bool {
         if let Some(tree_inner) = rects.tree_inner {
             if tree_inner.contains(pos) {
                 self.handle_tree_left_press(pos, tree_inner);
@@ -421,7 +438,11 @@ impl App {
 
         if let Some(right_inner) = rects.right_inner {
             if right_inner.contains(pos) {
-                return self.handle_right_pane_press(pos, right_inner);
+                let handled = self.handle_right_pane_press(pos, right_inner);
+                if modifiers != KeyModifiers::NONE {
+                    self.interaction.last_click_info = None;
+                }
+                return handled;
             }
         }
 
@@ -745,7 +766,7 @@ impl App {
                     return handled;
                 }
                 MouseEventKind::Up(MouseButton::Left) => {
-                    let handled = self.finish_drag_selection(rects.right_inner, pos);
+                    let handled = self.finish_drag_selection(rects.right_inner, pos, mouse.modifiers);
                     self.sync_focus_out();
                     return handled;
                 }
@@ -790,7 +811,9 @@ impl App {
         }
 
         let handled = match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) => self.handle_left_press(pos, rects),
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.handle_left_press(pos, rects, mouse.modifiers)
+            }
             MouseEventKind::Down(MouseButton::Middle) => self.handle_middle_press(pos, rects),
             _ => false,
         };
