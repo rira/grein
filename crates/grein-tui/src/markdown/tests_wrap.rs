@@ -15,6 +15,7 @@ fn lm(soft_wrapped: bool, joined_by_space: bool, hanging_indent_cols: usize) -> 
         hanging_indent_cols,
         table_row: None,
         inline_code_ranges: Vec::new(),
+        link_ranges: Vec::new(),
     }
 }
 

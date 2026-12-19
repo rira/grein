@@ -845,6 +845,7 @@ fn test_assistant_markdown_line_zero_prose_preserves_soft_wrap_meta_and_selectio
                 hanging_indent_cols: 0,
                 table_row: None,
                 inline_code_ranges: vec![],
+                link_ranges: Vec::new(),
             },
             grein_tui::markdown::LineMeta {
                 soft_wrapped: true,
@@ -852,6 +853,7 @@ fn test_assistant_markdown_line_zero_prose_preserves_soft_wrap_meta_and_selectio
                 hanging_indent_cols: 0,
                 table_row: None,
                 inline_code_ranges: vec![],
+                link_ranges: Vec::new(),
             },
         ]
     );

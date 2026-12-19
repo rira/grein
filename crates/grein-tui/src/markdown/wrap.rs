@@ -1,10 +1,14 @@
+use std::sync::Arc;
+
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::table_meta::push_or_extend_inline_code_range;
+use super::table_meta::{
+    push_or_extend_inline_code_range, push_or_extend_link_range, InlineRanges,
+};
 #[allow(unused_imports)]
-pub use super::table_meta::{InlineCodeRange, TableCellMeta, TableRowMeta};
+pub use super::table_meta::{InlineCodeRange, LinkRange, TableCellMeta, TableRowMeta};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LineMeta {
@@ -13,6 +17,16 @@ pub struct LineMeta {
     pub hanging_indent_cols: usize,
     pub table_row: Option<Box<TableRowMeta>>,
     pub inline_code_ranges: Vec<InlineCodeRange>,
+    pub link_ranges: Vec<LinkRange>,
+}
+
+impl LineMeta {
+    pub fn link_at(&self, col: usize) -> Option<&str> {
+        self.link_ranges
+            .iter()
+            .find(|r| col >= r.col_start && col <= r.col_end)
+            .map(|r| r.url.as_ref())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +35,7 @@ pub struct WrappableLine {
     pub is_list_item: bool,
     pub table_row: Option<TableRowMeta>,
     pub inline_code_ranges: Vec<InlineCodeRange>,
+    pub link_ranges: Vec<LinkRange>,
     pub(crate) soft_wrapped: bool,
     pub(crate) joined_by_space: bool,
     pub(crate) hanging_indent_cols: usize,
@@ -34,6 +49,7 @@ impl WrappableLine {
             is_list_item: false,
             table_row: None,
             inline_code_ranges: Vec::new(),
+            link_ranges: Vec::new(),
             soft_wrapped: false,
             joined_by_space: false,
             hanging_indent_cols: 0,
@@ -46,6 +62,7 @@ impl WrappableLine {
 struct SpanChunk {
     span: Span<'static>,
     code_id: Option<u32>,
+    link: Option<(u32, Arc<str>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,7 +74,8 @@ enum CellSegment {
 struct MetaTracker<'a> {
     out_meta: &'a mut Vec<LineMeta>,
     next_meta: LineMeta,
-    cur_ranges: Vec<InlineCodeRange>,
+    cur_code_ranges: Vec<InlineCodeRange>,
+    cur_link_ranges: Vec<LinkRange>,
     hanging_indent_cols: usize,
 }
 
@@ -188,12 +206,18 @@ pub(super) fn push_merged_span(target: &mut Vec<Span<'static>>, text: &str, styl
     target.push(Span::styled(text.to_string(), style));
 }
 
-fn push_chunk(target: &mut Vec<SpanChunk>, text: &str, style: Style, code_id: Option<u32>) {
+fn push_chunk(
+    target: &mut Vec<SpanChunk>,
+    text: &str,
+    style: Style,
+    code_id: Option<u32>,
+    link: Option<(u32, Arc<str>)>,
+) {
     if text.is_empty() {
         return;
     }
     if let Some(last) = target.last_mut() {
-        if last.span.style == style && last.code_id == code_id {
+        if last.span.style == style && last.code_id == code_id && last.link == link {
             last.span.content.to_mut().push_str(text);
             return;
         }
@@ -201,22 +225,31 @@ fn push_chunk(target: &mut Vec<SpanChunk>, text: &str, style: Style, code_id: Op
     target.push(SpanChunk {
         span: Span::styled(text.to_string(), style),
         code_id,
+        link,
     });
 }
 
 fn append_chunks_to_line(
     cur_line: &mut Vec<Span<'static>>,
-    tracker: Option<&mut MetaTracker<'_>>,
+    mut tracker: Option<&mut MetaTracker<'_>>,
     cur_w: &mut usize,
     chunks: Vec<SpanChunk>,
 ) {
-    let cur_ranges = tracker.map(|t| &mut t.cur_ranges);
-    let mut ranges_opt = cur_ranges;
     for chunk in chunks {
         let w = str_display_width(chunk.span.content.as_ref());
         if w > 0 {
-            if let (Some(ranges), Some(id)) = (ranges_opt.as_deref_mut(), chunk.code_id) {
-                push_or_extend_inline_code_range(ranges, id, *cur_w, *cur_w + w - 1);
+            if let Some(t) = tracker.as_deref_mut() {
+                if let Some(id) = chunk.code_id {
+                    push_or_extend_inline_code_range(
+                        &mut t.cur_code_ranges,
+                        id,
+                        *cur_w,
+                        *cur_w + w - 1,
+                    );
+                }
+                if let Some((id, url)) = &chunk.link {
+                    push_or_extend_link_range(&mut t.cur_link_ranges, *id, url, *cur_w, *cur_w + w - 1);
+                }
             }
             *cur_w += w;
         }
@@ -226,14 +259,16 @@ fn append_chunks_to_line(
 
 fn tag_spans_with_ranges(
     spans: Vec<Span<'static>>,
-    ranges: &[InlineCodeRange],
+    code_ranges: &[InlineCodeRange],
+    link_ranges: &[LinkRange],
 ) -> Vec<SpanChunk> {
-    if ranges.is_empty() {
+    if code_ranges.is_empty() && link_ranges.is_empty() {
         return spans
             .into_iter()
             .map(|span| SpanChunk {
                 span,
                 code_id: None,
+                link: None,
             })
             .collect();
     }
@@ -242,27 +277,45 @@ fn tag_spans_with_ranges(
     for sp in spans {
         let style = sp.style;
         let mut buf = String::new();
-        let mut active_id: Option<u32> = None;
+        let mut active_code_id: Option<u32> = None;
+        let mut active_link: Option<(u32, Arc<str>)> = None;
         for ch in sp.content.chars() {
             let cw = char_display_width(ch);
-            let ch_id = if cw > 0 {
-                ranges
+            let ch_code_id = if cw > 0 {
+                code_ranges
                     .iter()
                     .find(|r| col >= r.col_start && col <= r.col_end)
                     .map(|r| r.id)
             } else {
-                active_id
+                active_code_id
             };
-            if ch_id != active_id && !buf.is_empty() {
-                push_chunk(&mut out, &buf, style, active_id);
+            let found_link = if cw > 0 {
+                link_ranges
+                    .iter()
+                    .find(|r| col >= r.col_start && col <= r.col_end)
+            } else {
+                None
+            };
+            let link_changed = if cw > 0 {
+                found_link.map(|r| (r.id, r.url.as_ref()))
+                    != active_link.as_ref().map(|(id, u)| (*id, u.as_ref()))
+            } else {
+                false
+            };
+
+            if (ch_code_id != active_code_id || link_changed) && !buf.is_empty() {
+                push_chunk(&mut out, &buf, style, active_code_id, active_link.clone());
                 buf.clear();
             }
-            active_id = ch_id;
+            active_code_id = ch_code_id;
+            if link_changed {
+                active_link = found_link.map(|r| (r.id, Arc::clone(&r.url)));
+            }
             buf.push(ch);
             col += cw;
         }
         if !buf.is_empty() {
-            push_chunk(&mut out, &buf, style, active_id);
+            push_chunk(&mut out, &buf, style, active_code_id, active_link);
         }
     }
     out
@@ -270,13 +323,15 @@ fn tag_spans_with_ranges(
 
 fn tokenize_spans(
     spans: Vec<Span<'static>>,
-    ranges: &[InlineCodeRange],
+    code_ranges: &[InlineCodeRange],
+    link_ranges: &[LinkRange],
     normalize_ws: bool,
 ) -> Vec<CellSegment> {
     let mut segments: Vec<CellSegment> = Vec::new();
-    for chunk in tag_spans_with_ranges(spans, ranges) {
+    for chunk in tag_spans_with_ranges(spans, code_ranges, link_ranges) {
         let style = chunk.span.style;
         let code_id = chunk.code_id;
+        let link = chunk.link;
         let text = chunk.span.content.as_ref();
         let mut cur_start = 0usize;
         let mut cur_is_ws: Option<bool> = None;
@@ -295,6 +350,7 @@ fn tokenize_spans(
                         prev_ws,
                         style,
                         code_id,
+                        link.clone(),
                         normalize_ws,
                     );
                     cur_is_ws = Some(is_ws);
@@ -310,6 +366,7 @@ fn tokenize_spans(
                 prev_ws,
                 style,
                 code_id,
+                link,
                 normalize_ws,
             );
         }
@@ -323,6 +380,7 @@ fn append_token_slice(
     is_ws: bool,
     style: Style,
     code_id: Option<u32>,
+    link: Option<(u32, Arc<str>)>,
     normalize_ws: bool,
 ) {
     if slice.is_empty() {
@@ -336,13 +394,14 @@ fn append_token_slice(
         };
         let w = str_display_width(&text);
         if let Some(CellSegment::Space(chunks, total_w)) = segments.last_mut() {
-            push_chunk(chunks, &text, style, code_id);
+            push_chunk(chunks, &text, style, code_id, link);
             *total_w += w;
         } else {
             segments.push(CellSegment::Space(
                 vec![SpanChunk {
                     span: Span::styled(text, style),
                     code_id,
+                    link,
                 }],
                 w,
             ));
@@ -350,13 +409,14 @@ fn append_token_slice(
     } else {
         let w = str_display_width(slice);
         if let Some(CellSegment::Word(chunks, total_w)) = segments.last_mut() {
-            push_chunk(chunks, slice, style, code_id);
+            push_chunk(chunks, slice, style, code_id, link);
             *total_w += w;
         } else {
             segments.push(CellSegment::Word(
                 vec![SpanChunk {
                     span: Span::styled(slice.to_string(), style),
                     code_id,
+                    link,
                 }],
                 w,
             ));
@@ -378,9 +438,11 @@ fn push_wrapped_line(
             hanging_indent_cols: t.hanging_indent_cols,
             table_row: None,
             inline_code_ranges: Vec::new(),
+            link_ranges: Vec::new(),
         };
         let mut finished = std::mem::replace(&mut t.next_meta, next_meta);
-        finished.inline_code_ranges = std::mem::take(&mut t.cur_ranges);
+        finished.inline_code_ranges = std::mem::take(&mut t.cur_code_ranges);
+        finished.link_ranges = std::mem::take(&mut t.cur_link_ranges);
         t.out_meta.push(finished);
     }
 }
@@ -411,8 +473,24 @@ fn push_spans_char_wrapped(
                 begin_continuation_row(cur_line, cur_w, hanging_indent_cols);
             }
             if gw > 0 {
-                if let (Some(t), Some(id)) = (tracker.as_deref_mut(), chunk.code_id) {
-                    push_or_extend_inline_code_range(&mut t.cur_ranges, id, *cur_w, *cur_w + gw - 1);
+                if let Some(t) = tracker.as_deref_mut() {
+                    if let Some(id) = chunk.code_id {
+                        push_or_extend_inline_code_range(
+                            &mut t.cur_code_ranges,
+                            id,
+                            *cur_w,
+                            *cur_w + gw - 1,
+                        );
+                    }
+                    if let Some((id, url)) = &chunk.link {
+                        push_or_extend_link_range(
+                            &mut t.cur_link_ranges,
+                            *id,
+                            url,
+                            *cur_w,
+                            *cur_w + gw - 1,
+                        );
+                    }
                 }
             }
             push_merged_span(cur_line, grapheme, chunk.span.style);
@@ -435,23 +513,25 @@ pub(super) fn wrap_spans_to_width_with_meta(
     spans: Vec<Span<'static>>,
     col_width: usize,
 ) -> (Vec<Vec<Span<'static>>>, Vec<bool>) {
-    let (lines, joined, _) = wrap_spans_to_width_with_ranges(spans, &[], col_width);
+    let (lines, joined, _) =
+        wrap_spans_to_width_with_ranges(spans, &InlineRanges::default(), col_width);
     (lines, joined)
 }
 
 pub(super) fn wrap_spans_to_width_with_ranges(
     spans: Vec<Span<'static>>,
-    ranges: &[InlineCodeRange],
+    ranges: &InlineRanges,
     col_width: usize,
-) -> (Vec<Vec<Span<'static>>>, Vec<bool>, Vec<Vec<InlineCodeRange>>) {
+) -> (Vec<Vec<Span<'static>>>, Vec<bool>, Vec<InlineRanges>) {
     let max_w = col_width.max(1);
-    let segments = tokenize_spans(spans, ranges, true);
+    let segments = tokenize_spans(spans, &ranges.code, &ranges.links, true);
     let mut lines: Vec<Vec<Span<'static>>> = Vec::new();
     let mut out_meta: Vec<LineMeta> = Vec::new();
     let mut tracker = MetaTracker {
         out_meta: &mut out_meta,
         next_meta: LineMeta::default(),
-        cur_ranges: Vec::new(),
+        cur_code_ranges: Vec::new(),
+        cur_link_ranges: Vec::new(),
         hanging_indent_cols: 0,
     };
     let mut cur_line: Vec<Span<'static>> = Vec::new();
@@ -465,7 +545,13 @@ pub(super) fn wrap_spans_to_width_with_ranges(
                     match &mut pending_space {
                         Some((existing, existing_w)) => {
                             for ch in sp_chunks {
-                                push_chunk(existing, ch.span.content.as_ref(), ch.span.style, ch.code_id);
+                                push_chunk(
+                                    existing,
+                                    ch.span.content.as_ref(),
+                                    ch.span.style,
+                                    ch.code_id,
+                                    ch.link,
+                                );
                             }
                             *existing_w += sp_w;
                         }
@@ -523,7 +609,10 @@ pub(super) fn wrap_spans_to_width_with_ranges(
     let mut line_ranges = Vec::with_capacity(out_meta.len());
     for m in out_meta {
         joined_by_space.push(m.joined_by_space);
-        line_ranges.push(m.inline_code_ranges);
+        line_ranges.push(InlineRanges {
+            code: m.inline_code_ranges,
+            links: m.link_ranges,
+        });
     }
     (lines, joined_by_space, line_ranges)
 }
@@ -546,6 +635,7 @@ pub fn wrap_tagged_lines_with_meta(
                 hanging_indent_cols: item.hanging_indent_cols,
                 table_row: item.table_row.map(Box::new),
                 inline_code_ranges: item.inline_code_ranges,
+                link_ranges: item.link_ranges,
             });
             continue;
         }
@@ -553,6 +643,7 @@ pub fn wrap_tagged_lines_with_meta(
         let (fragments, mut meta) = wrap_styled_line_with_meta_opt(
             item.line,
             &item.inline_code_ranges,
+            &item.link_ranges,
             max_width,
             is_list_item,
         );
@@ -628,7 +719,7 @@ pub fn wrap_styled_line_with_meta(
     line: Line<'static>,
     max_width: usize,
 ) -> (Vec<Line<'static>>, Vec<LineMeta>) {
-    wrap_styled_line_with_meta_opt(line, &[], max_width, true)
+    wrap_styled_line_with_meta_opt(line, &[], &[], max_width, true)
 }
 
 fn can_fast_path_line(line: &Line<'_>, max_width: usize) -> bool {
@@ -645,6 +736,7 @@ fn can_fast_path_line(line: &Line<'_>, max_width: usize) -> bool {
 fn wrap_styled_line_with_meta_opt(
     line: Line<'static>,
     inline_code_ranges: &[InlineCodeRange],
+    link_ranges: &[LinkRange],
     max_width: usize,
     allow_list_format: bool,
 ) -> (Vec<Line<'static>>, Vec<LineMeta>) {
@@ -653,6 +745,7 @@ fn wrap_styled_line_with_meta_opt(
             vec![line],
             vec![LineMeta {
                 inline_code_ranges: inline_code_ranges.to_vec(),
+                link_ranges: link_ranges.to_vec(),
                 ..LineMeta::default()
             }],
         );
@@ -671,13 +764,14 @@ fn wrap_styled_line_with_meta_opt(
 
     let line_style = line.style;
     let line_alignment = line.alignment;
-    let segments = tokenize_spans(line.spans, inline_code_ranges, false);
+    let segments = tokenize_spans(line.spans, inline_code_ranges, link_ranges, false);
     let mut out: Vec<Vec<Span<'static>>> = Vec::new();
     let mut out_meta: Vec<LineMeta> = Vec::new();
     let mut tracker = MetaTracker {
         out_meta: &mut out_meta,
         next_meta: LineMeta::default(),
-        cur_ranges: Vec::new(),
+        cur_code_ranges: Vec::new(),
+        cur_link_ranges: Vec::new(),
         hanging_indent_cols,
     };
     let mut cur_line: Vec<Span<'static>> = Vec::new();
@@ -692,7 +786,13 @@ fn wrap_styled_line_with_meta_opt(
                     match &mut pending_ws {
                         Some((existing, existing_w)) => {
                             for ch in sp_chunks {
-                                push_chunk(existing, ch.span.content.as_ref(), ch.span.style, ch.code_id);
+                                push_chunk(
+                                    existing,
+                                    ch.span.content.as_ref(),
+                                    ch.span.style,
+                                    ch.code_id,
+                                    ch.link,
+                                );
                             }
                             *existing_w += sp_w;
                         }

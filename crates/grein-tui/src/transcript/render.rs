@@ -254,6 +254,7 @@ pub(super) fn render_block_with_theme_tagged(
                         .iter()
                         .map(|w| crate::markdown::LineMeta {
                             inline_code_ranges: w.inline_code_ranges.clone(),
+                            link_ranges: w.link_ranges.clone(),
                             ..Default::default()
                         })
                         .collect();
@@ -302,6 +303,15 @@ pub(super) fn render_block_with_theme_tagged(
                         r
                     })
                     .collect();
+                w.link_ranges = meta
+                    .link_ranges
+                    .into_iter()
+                    .map(|mut r| {
+                        r.col_start += 2;
+                        r.col_end += 2;
+                        r
+                    })
+                    .collect();
                 w.soft_wrapped = idx > 0 && meta.soft_wrapped;
                 w.joined_by_space = meta.joined_by_space;
                 w.hanging_indent_cols = if idx > 0 && meta.soft_wrapped { 2 } else { 0 };
@@ -340,6 +350,10 @@ pub(super) fn render_block_with_theme_tagged(
                     spans.extend(first.line.spans);
                     first.line.spans = spans;
                     for r in &mut first.inline_code_ranges {
+                        r.col_start += 2;
+                        r.col_end += 2;
+                    }
+                    for r in &mut first.link_ranges {
                         r.col_start += 2;
                         r.col_end += 2;
                     }

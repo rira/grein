@@ -1,10 +1,14 @@
+use std::sync::Arc;
+
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::theme::ThemePalette;
 
 use super::inline::parse_inline_spans_with_ranges;
-use super::table_meta::{InlineCodeRange, TableCellMeta, TableRowMeta};
+use super::table_meta::{
+    InlineCodeRange, InlineRanges, LinkRange, TableCellMeta, TableRowMeta,
+};
 use super::wrap::{
     next_grapheme_len, spans_display_width, str_display_width, wrap_spans_to_width_with_ranges,
     WrappableLine,
@@ -13,7 +17,7 @@ use super::{
     is_horizontal_rule, parse_opening_fence, strip_blockquote_prefix, strip_heading_prefix,
 };
 
-type WrappedCell = (Vec<Vec<Span<'static>>>, Vec<bool>, Vec<Vec<InlineCodeRange>>);
+type WrappedCell = (Vec<Vec<Span<'static>>>, Vec<bool>, Vec<InlineRanges>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Alignment {
@@ -261,7 +265,7 @@ pub(super) fn render_table(
     let border_style = Style::default().fg(theme.table_border);
     let arrow_color = Some(theme.accent_secondary);
 
-    let parsed_header: Vec<(Vec<Span<'static>>, Vec<InlineCodeRange>)> = table
+    let parsed_header: Vec<(Vec<Span<'static>>, InlineRanges)> = table
         .header
         .iter()
         .map(|cell| {
@@ -276,7 +280,7 @@ pub(super) fn render_table(
         })
         .collect();
 
-    let parsed_rows: Vec<Vec<(Vec<Span<'static>>, Vec<InlineCodeRange>)>> = table
+    let parsed_rows: Vec<Vec<(Vec<Span<'static>>, InlineRanges)>> = table
         .rows
         .iter()
         .map(|row| {
@@ -492,6 +496,7 @@ fn build_table_content_line(
     let mut cur_col = 1usize;
     let mut cells = Vec::with_capacity(col_widths.len());
     let mut row_inline_ranges = Vec::new();
+    let mut row_link_ranges = Vec::new();
 
     for (c, &col_w) in col_widths.iter().enumerate() {
         let (cell_lines, cell_joined, cell_ranges_all) = &wrapped_row[c];
@@ -513,12 +518,22 @@ fn build_table_content_line(
         let content_cols = (cell_w > 0).then(|| (content_start, content_start + cell_w - 1));
         if let Some(cell_ranges) = cell_ranges_all.get(subline) {
             let cell_ns = ((c as u32) + 1) << 16;
-            for r in cell_ranges {
+            for r in &cell_ranges.code {
                 if r.col_start < cell_w {
                     row_inline_ranges.push(InlineCodeRange {
                         id: cell_ns | (r.id & 0xffff),
                         col_start: r.col_start + content_start,
                         col_end: r.col_end.min(cell_w.saturating_sub(1)) + content_start,
+                    });
+                }
+            }
+            for r in &cell_ranges.links {
+                if r.col_start < cell_w {
+                    row_link_ranges.push(LinkRange {
+                        id: cell_ns | (r.id & 0xffff),
+                        col_start: r.col_start + content_start,
+                        col_end: r.col_end.min(cell_w.saturating_sub(1)) + content_start,
+                        url: Arc::clone(&r.url),
                     });
                 }
             }
@@ -547,6 +562,7 @@ fn build_table_content_line(
         cells,
     });
     w.inline_code_ranges = row_inline_ranges;
+    w.link_ranges = row_link_ranges;
     w
 }
 

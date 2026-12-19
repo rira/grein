@@ -1,5 +1,6 @@
 mod ansi;
 mod inline;
+mod links;
 mod parser;
 mod table;
 mod table_meta;
@@ -7,7 +8,8 @@ mod wrap;
 
 pub use ansi::{default_ansi_renderer, render_ansi_text, render_ansi_text_with_theme, AnsiLineRenderer};
 pub use inline::parse_inline_spans;
-pub use table_meta::{InlineCodeRange, TableCellMeta, TableRowMeta};
+pub use links::is_allowed_link_url;
+pub use table_meta::{InlineCodeRange, LinkRange, TableCellMeta, TableRowMeta};
 pub(crate) use wrap::{char_display_width, next_grapheme_len, str_display_width};
 pub use wrap::{
     wrap_styled_line, wrap_styled_line_with_meta, wrap_styled_lines,
@@ -371,5 +373,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod tests_links;
 #[cfg(test)]
 mod tests_wrap;
