@@ -235,11 +235,11 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
     let (copy_keys, copy_desc) = match km.preset {
         KeymapPreset::MacOs => (
             "Cmd+C, Ctrl+Shift+C, Fn+drag".to_string(),
-            "Copy; plain-click link (Shift/Ctrl/Alt selects)".to_string(),
+            "Ctrl+Shift+C any, Ctrl+C focused, right-click/link".to_string(),
         ),
         KeymapPreset::Standard => (
             "Ctrl+Shift+C, Cmd+C, Fn+drag".to_string(),
-            "Copy; plain-click link (Shift/Ctrl/Alt selects)".to_string(),
+            "Ctrl+Shift+C any, Ctrl+C focused, right-click/link".to_string(),
         ),
     };
 
@@ -287,14 +287,14 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: "Ctrl+Enter, Esc / Ctrl+C".to_string(),
-            description: "Steer/resume queue; cancel; Shift+Enter newline".to_string(),
+            keys: "Ctrl+J, Ctrl+Enter, Esc".to_string(),
+            description: "Newline; steer/queue; Ctrl+C cancel".to_string(),
             keywords: "keybind newline enter send steer resume queue cancel clear esc ctrl+c shift+enter ctrl+j turn composer",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: "Ctrl+A/E/B/F/W/U/K/Y, Ctrl+V".to_string(),
-            description: "Readline; ↑ recall queue/lines; paste text/image".to_string(),
+            description: "Readline; ↑ queue/line; paste text/image".to_string(),
             keywords: "keybind readline cursor kill yank move line up recall queued prompt history paste image ctrl+v",
         },
         HelpEntry {
@@ -319,7 +319,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             section: WRITE_SEC,
             keys: copy_keys,
             description: copy_desc,
-            keywords: "keybind copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c fn+drag :mouse off focused pane link url open click shift ctrl alt select",
+            keywords: "keybind link copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c fn+drag :mouse off focused pane",
         },
     ];
 
@@ -386,8 +386,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:agent /:model /:mode".to_string(),
-            description: "/:effort /:commands · /:btw /:ask (side Q)".to_string(),
-            keywords: "agent provider model mode thinking effort reasoning config commands btw ask /:btw /:ask",
+            description: "/:effort /:commands · /:btw /:ask /:zoom".to_string(),
+            keywords: "agent provider model mode thinking effort reasoning config commands btw ask /:btw /:ask zoom",
         },
         HelpEntry {
             section: CMD_SEC,
@@ -398,7 +398,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:<cmd> /:clear /:unqueue".to_string(),
-            description: "/:resume-queue /:copy /:usage /:pin /:zoom /:quit".to_string(),
+            description: "/:resume-queue /:copy /:usage /:quit".to_string(),
             keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued",
         },
     ]);
