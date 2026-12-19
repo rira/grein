@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-19
+
+### Fixed
+- **Active Prompt Working Indicator (`grein-tui`):** Rendered the inline `● working` indicator as foreground-only (`theme.accent` + bold) without the `selection_bg` background fill rectangle.
+- **Composer Placeholder Clutter (`grein-tui`):** Simplified the empty Composer placeholder to `Message agent... (/:)` (`Message...` on narrow panes), avoiding duplication of the shortcuts already shown in the empty transcript onboarding hints.
+
 ## [0.20.0] - 2026-12-19
 
 ### Added
