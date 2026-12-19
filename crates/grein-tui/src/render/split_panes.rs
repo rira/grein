@@ -90,6 +90,7 @@ pub(super) struct SplitRenderOutput {
     pub(super) updated_search: Option<TranscriptSearchState>,
     pub(super) queued_strip_hit_map: Option<QueuedStripHitMap>,
     pub(super) link_runs: Vec<ScreenLinkRun>,
+    pub(super) occluded_rects: Vec<Rect>,
 }
 
 fn render_empty_stage_pane(
@@ -200,6 +201,7 @@ pub(super) fn render_split_workspace(
     let mut queued_strip_hit_map: Option<QueuedStripHitMap> = None;
     let collect_links = state.interaction.screen_link_overlay.is_some();
     let mut link_runs = Vec::new();
+    let mut occluded_rects = Vec::new();
 
     for slot in slots {
         let pane_focused = focused_slot == Some(slot.slot_id);
@@ -578,7 +580,7 @@ pub(super) fn render_split_workspace(
             (composer_area, composer_layout_opt)
         {
             let composer_focused = pane_focused && !tree_focused && state.focused_pane() == FocusedPane::Composer;
-            let (c_scroll, c_inner) = render_composer_pane(
+            let c_res = render_composer_pane(
                 f,
                 c_area,
                 state,
@@ -587,9 +589,12 @@ pub(super) fn render_split_workspace(
                 composer_focused,
                 c_layout,
             );
-            composer_scroll_y = c_scroll;
-            composer_inner = c_inner;
-            c_inner
+            composer_scroll_y = c_res.scroll_y;
+            composer_inner = c_res.inner;
+            if let Some(popup_rect) = c_res.popup_area {
+                occluded_rects.push(popup_rect);
+            }
+            c_res.inner
         } else {
             None
         };
@@ -649,6 +654,7 @@ pub(super) fn render_split_workspace(
         updated_search,
         queued_strip_hit_map,
         link_runs,
+        occluded_rects,
     }
 }
 
