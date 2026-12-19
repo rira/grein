@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-19
+
+### Added
+- **Fork-and-Race Parallel Execution (`grein-core`, `grein-workspace`, `grein-cli`, `grein-tui`):**
+  - Fork 2–3 concurrent agent racers from any active thread onto isolated git worktrees anchored cleanly at the parent's `base_ref` (`WorktreePatchPort::create_worktree_at_ref` / non-git shadow snapshot fallback), supporting cross-provider or same-provider per-slot model and effort overrides.
+  - Added `/:race` (plus `:race new`, `open`, `close`, `cancel`, `--providers p1,p2[,p3]`), Command Palette actions (`Start Fork-and-Race`, `Open Race Scorecard`), and the `OverlayModal::RaceLaunch` setup modal with 2–3 configurable slots and UTF-8 prompt editing.
+  - Added SQLite `race_sessions` and `race_racers` tables (`RaceRepository` with defensive optional-JSON fallback and cascade deletes), per-race serialization locks, and `RaceCoordinatorHost` streaming `EngineStreamEvent::RaceUpdated` with debounced `compute_delta_from_base` diff stats across committed, staged, unstaged, and untracked edits.
+  - Added daemon JSON-RPC routes `session.start_race`, `session.list_races`, `session.preflight_race_winner`, `session.resolve_race_winner`, and `session.cancel_race` (with graceful `-32601` fallback for `list_races`).
+- **Safe 3-Way Winner Resolution & `RACE · SCORECARD` (`grein-workspace`, `grein-tui`, `grein-cli`):**
+  - Added `preview_apply_3way` (`git merge-tree --write-tree` / `--check --3way` fallback) and `apply_winner_3way` (isolated temp `GIT_INDEX_FILE` + patch file `git apply --3way`) with dirty-target refusal, conflict detection and preservation (retaining the winner worktree on conflicts), `Adopt` (switching parent `cwd` and appending a `DecisionLandmark`), `Keep`, and `Discard`/`Cancel`.
+  - Registered `StageViewId::RaceScorecard` (`"race"`) into `StageViewRegistry` & `StageViewPrefs` (`disabled_stage_views = "race"`) with responsive width/height comparison columns, live preflight/diff/burn telemetry, confirmation arming strips (including two-step dirty-target override), `d` diff tree-cursor sync, `t` trace jump, and split-pane mouse routing.
+
+### Fixed
+- **Custom Worktree Branch Teardown (`grein-workspace`):**
+  - Updated `find_worktree_for_removal` to honor custom `worktrees_dir_override` roots so temporary racer and managed branches delete cleanly under custom `worktrees_base` overrides.
+
 ## [0.18.0] - 2026-12-19
 
 ### Added
