@@ -234,6 +234,12 @@ impl App {
             && !show_trace_on_stage
             && !show_tower_on_stage
             && self.interaction.race_scorecard.is_some();
+        let show_snapshots_on_stage = !self.is_worktree_diff_preview()
+            && !show_subagent_on_stage
+            && !show_trace_on_stage
+            && !show_tower_on_stage
+            && !show_race_on_stage
+            && self.interaction.snapshots_timeline.is_some();
         slots
             .into_iter()
             .map(|slot| {
@@ -241,12 +247,17 @@ impl App {
                 let is_trace_stage = show_trace_on_stage && slot.slot_id == stage_slot_id;
                 let is_tower_stage = show_tower_on_stage && slot.slot_id == stage_slot_id;
                 let is_race_stage = show_race_on_stage && slot.slot_id == stage_slot_id;
-                let tid =
-                    if is_subagent_stage || is_trace_stage || is_tower_stage || is_race_stage {
-                        None
-                    } else {
-                        slot.thread_id.clone()
-                    };
+                let is_snapshots_stage = show_snapshots_on_stage && slot.slot_id == stage_slot_id;
+                let tid = if is_subagent_stage
+                    || is_trace_stage
+                    || is_tower_stage
+                    || is_race_stage
+                    || is_snapshots_stage
+                {
+                    None
+                } else {
+                    slot.thread_id.clone()
+                };
                 let kind = if is_subagent_stage {
                     SplitPaneKind::SubagentInspector
                 } else if is_trace_stage {
@@ -255,6 +266,8 @@ impl App {
                     SplitPaneKind::StageView(crate::stage_views::StageViewId::ControlTower)
                 } else if is_race_stage {
                     SplitPaneKind::StageView(crate::stage_views::StageViewId::RaceScorecard)
+                } else if is_snapshots_stage {
+                    SplitPaneKind::StageView(crate::stage_views::StageViewId::Snapshots)
                 } else {
                     match tid.as_deref() {
                         None => SplitPaneKind::EmptyStage,
@@ -285,6 +298,11 @@ impl App {
                         .race_scorecard
                         .as_ref()
                         .map_or(0, |r| r.scroll_y)
+                } else if is_snapshots_stage {
+                    self.interaction
+                        .snapshots_timeline
+                        .as_ref()
+                        .map_or(0, |s| s.scroll_y)
                 } else {
                     tid.as_deref()
                         .map(|id| self.transcript_viewport(id).scroll_offset())
@@ -498,6 +516,14 @@ impl App {
                     }
                     return true;
                 }
+                SplitPaneKind::StageView(crate::stage_views::StageViewId::Snapshots) => {
+                    if is_up {
+                        self.scroll_snapshots_timeline_up(3);
+                    } else {
+                        self.scroll_snapshots_timeline_down(3);
+                    }
+                    return true;
+                }
                 SplitPaneKind::EmptyStage => return true,
             }
         }
@@ -592,6 +618,9 @@ impl App {
                             }
                             crate::stage_views::StageViewId::RaceScorecard => {
                                 self.handle_race_scorecard_press(pos)
+                            }
+                            crate::stage_views::StageViewId::Snapshots => {
+                                self.handle_snapshots_timeline_press(pos)
                             }
                         };
                     }

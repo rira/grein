@@ -289,6 +289,8 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.reset_subagent_inspector_state();
     app.interaction.races.clear();
     app.reset_race_scorecard_state();
+    app.interaction.thread_snapshots.clear();
+    app.reset_snapshots_timeline_state();
     app.dopamine.unread_badges.clear();
     app.dopamine.copy_flash = None;
     app.dopamine.turn_metrics.clear();
@@ -384,6 +386,18 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.select_active_thread_in_tree();
     app.interaction.pending_paste_targets.clear();
     app.bump_paste_context_generation();
+    if !app.thread_store.active_thread_id.is_empty()
+        && !app.is_terminal_thread(&app.thread_store.active_thread_id)
+        && !app.is_group_thread(&app.thread_store.active_thread_id)
+    {
+        let active_id = app.thread_store.active_thread_id.clone();
+        if !app.pending_actions.iter().any(|a| {
+            matches!(a, crate::app::AppAction::ListSnapshots { thread_id } if thread_id == &active_id)
+        }) {
+            app.pending_actions
+                .push_back(crate::app::AppAction::ListSnapshots { thread_id: active_id });
+        }
+    }
 }
 
 pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThread, cwd: Option<String>) {

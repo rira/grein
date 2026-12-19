@@ -1,5 +1,7 @@
 #[path = "engine_events_hydrate.rs"]
 mod hydrate;
+#[path = "engine_events_snapshots.rs"]
+mod snapshots;
 #[path = "engine_events_subagent.rs"]
 mod subagent;
 #[path = "engine_events_trace.rs"]
@@ -704,6 +706,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.remove_thread(&thread_id);
             app.clear_thread_subagents_state(&thread_id);
             trace::on_thread_deleted(app, &thread_id);
+            snapshots::on_thread_deleted(app, &thread_id);
             app.render_cache.remove_thread(&thread_id);
             app.split.remove_thread(&thread_id);
             app.clear_unread_badge(&thread_id);
@@ -950,6 +953,10 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         }
         TuiEngineEvent::RaceUpdated { race } => {
             app.upsert_race_snapshot(*race);
+        }
+        TuiEngineEvent::SnapshotCreated { snapshot } => snapshots::on_snapshot_created(app, *snapshot),
+        TuiEngineEvent::SnapshotPruned { thread_id, snapshot_ids } => {
+            snapshots::on_snapshot_pruned(app, &thread_id, &snapshot_ids);
         }
         TuiEngineEvent::SideQuestionChunk {
             question_id,

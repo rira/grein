@@ -6,6 +6,7 @@ use ratatui::layout::Rect;
 pub enum StageViewId {
     ControlTower,
     RaceScorecard,
+    Snapshots,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,12 +18,13 @@ pub struct StageViewDescriptor {
 }
 
 impl StageViewId {
-    pub const ALL: [StageViewId; 2] = [Self::ControlTower, Self::RaceScorecard];
+    pub const ALL: [StageViewId; 3] = [Self::ControlTower, Self::RaceScorecard, Self::Snapshots];
 
     pub const fn slug(self) -> &'static str {
         match self {
             Self::ControlTower => "tower",
             Self::RaceScorecard => "race",
+            Self::Snapshots => "snapshots",
         }
     }
 
@@ -32,6 +34,9 @@ impl StageViewId {
                 Some(Self::ControlTower)
             }
             "race" | "race_scorecard" | "race-scorecard" | "scorecard" => Some(Self::RaceScorecard),
+            "snapshots" | "snapshot" | "checkpoint" | "checkpoints" | "timeline" | "rewind" => {
+                Some(Self::Snapshots)
+            }
             _ => None,
         }
     }
@@ -49,6 +54,12 @@ impl StageViewId {
                 slug: "race",
                 badge: "RACE · SCORECARD",
                 footer_hint: "Enter jump · a apply · o adopt · s keep · d diff · t trace · x cancel · Esc close",
+            },
+            Self::Snapshots => StageViewDescriptor {
+                id: self,
+                slug: "snapshots",
+                badge: "SNAPSHOTS · TIMELINE",
+                footer_hint: "f fork · r restore · d diff · s save · Esc close",
             },
         }
     }
@@ -129,6 +140,16 @@ mod tests {
         for raw in ["race", " RACE ", "race_scorecard", "Race-Scorecard", "scorecard"] {
             assert_eq!(StageViewId::from_slug(raw), Some(StageViewId::RaceScorecard));
         }
+        for raw in [
+            "snapshots",
+            " SNAPSHOT ",
+            "checkpoint",
+            "Checkpoints",
+            "timeline",
+            "rewind",
+        ] {
+            assert_eq!(StageViewId::from_slug(raw), Some(StageViewId::Snapshots));
+        }
         assert_eq!(StageViewId::from_slug("unknown"), None);
         assert_eq!(StageViewId::from_slug("   "), None);
     }
@@ -138,35 +159,43 @@ mod tests {
         let registry = StageViewRegistry::new();
         assert!(registry.is_enabled(StageViewId::ControlTower));
         assert!(registry.is_enabled(StageViewId::RaceScorecard));
+        assert!(registry.is_enabled(StageViewId::Snapshots));
         assert!(registry.disabled_slugs().is_empty());
 
         let views = registry.enabled_views();
-        assert_eq!(views.len(), 2);
+        assert_eq!(views.len(), 3);
         assert_eq!(views[0].id, StageViewId::ControlTower);
         assert_eq!(views[0].slug, "tower");
         assert_eq!(views[0].badge, " TOWER · LIVE ");
         assert_eq!(views[1].id, StageViewId::RaceScorecard);
         assert_eq!(views[1].slug, "race");
         assert_eq!(views[1].badge, "RACE · SCORECARD");
+        assert_eq!(views[2].id, StageViewId::Snapshots);
+        assert_eq!(views[2].slug, "snapshots");
+        assert_eq!(views[2].badge, "SNAPSHOTS · TIMELINE");
     }
 
     #[test]
     fn registry_startup_disabling_and_reenabling() {
-        let mut registry = StageViewRegistry::from_disabled_slugs([" CONTROL-TOWER ", "race", "ignored"]);
+        let mut registry =
+            StageViewRegistry::from_disabled_slugs([" CONTROL-TOWER ", "race", "snapshots", "ignored"]);
         assert!(!registry.is_enabled(StageViewId::ControlTower));
         assert!(!registry.is_enabled(StageViewId::RaceScorecard));
-        assert_eq!(registry.disabled_slugs(), vec!["tower", "race"]);
+        assert!(!registry.is_enabled(StageViewId::Snapshots));
+        assert_eq!(registry.disabled_slugs(), vec!["tower", "race", "snapshots"]);
         assert!(registry.enabled_views().is_empty());
 
         registry.set_enabled(StageViewId::ControlTower, true);
         assert!(registry.is_enabled(StageViewId::ControlTower));
-        assert_eq!(registry.disabled_slugs(), vec!["race"]);
+        assert_eq!(registry.disabled_slugs(), vec!["race", "snapshots"]);
         assert_eq!(registry.enabled_views().len(), 1);
 
         registry.set_enabled(StageViewId::RaceScorecard, true);
+        registry.set_enabled(StageViewId::Snapshots, true);
         assert!(registry.is_enabled(StageViewId::RaceScorecard));
+        assert!(registry.is_enabled(StageViewId::Snapshots));
         assert!(registry.disabled_slugs().is_empty());
-        assert_eq!(registry.enabled_views().len(), 2);
+        assert_eq!(registry.enabled_views().len(), 3);
 
         registry.set_enabled(StageViewId::ControlTower, false);
         assert!(!registry.is_enabled(StageViewId::ControlTower));

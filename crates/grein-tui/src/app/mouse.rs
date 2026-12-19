@@ -325,6 +325,9 @@ impl App {
         if self.is_race_scorecard_visible() {
             return self.handle_race_scorecard_press(pos);
         }
+        if self.is_snapshots_visible() {
+            return self.handle_snapshots_timeline_press(pos);
+        }
         let (pane, display_thread_id) = self.visible_right_pane_target();
         if !matches!(
             pane,
@@ -556,6 +559,14 @@ impl App {
                 self.scroll_race_scorecard_up(3);
             } else {
                 self.scroll_race_scorecard_down(3);
+            }
+            return true;
+        }
+        if self.is_snapshots_visible() {
+            if is_up {
+                self.scroll_snapshots_timeline_up(3);
+            } else {
+                self.scroll_snapshots_timeline_down(3);
             }
             return true;
         }

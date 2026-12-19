@@ -188,6 +188,8 @@ pub struct InteractionState {
     pub control_tower: Option<super::control_tower::ControlTowerState>,
     pub races: Vec<grein_core::RaceSnapshot>,
     pub race_scorecard: Option<super::race_scorecard::RaceScorecardState>,
+    pub thread_snapshots: HashMap<String, Vec<grein_core::WorkspaceSnapshot>>,
+    pub snapshots_timeline: Option<super::snapshots::SnapshotsTimelineState>,
 }
 
 impl Default for InteractionState {
@@ -238,6 +240,8 @@ impl Default for InteractionState {
             control_tower: None,
             races: Vec::new(),
             race_scorecard: None,
+            thread_snapshots: HashMap::new(),
+            snapshots_timeline: None,
         }
     }
 }

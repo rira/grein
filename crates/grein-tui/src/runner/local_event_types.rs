@@ -162,4 +162,16 @@ pub(crate) enum RunnerLocalEvent {
     RaceStarted(Box<grein_core::RaceSnapshot>),
     RaceUpdated(Box<grein_core::RaceSnapshot>),
     RaceResolved(Box<grein_core::ResolveRaceWinnerResult>),
+    SnapshotsLoaded {
+        thread_id: String,
+        snapshots: Vec<grein_core::WorkspaceSnapshot>,
+    },
+    SnapshotCreated(Box<grein_core::WorkspaceSnapshot>),
+    SnapshotDiffLoaded(Box<grein_core::SnapshotDiffSummary>),
+    SnapshotDiffFailed {
+        snapshot_id: grein_core::SnapshotId,
+        err: String,
+    },
+    SnapshotRewoundAndForked(Box<grein_core::RewindAndForkResult>),
+    SnapshotRestored(Box<grein_core::RestoreSnapshotResult>),
 }

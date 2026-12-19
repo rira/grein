@@ -156,6 +156,10 @@ impl App {
             .push_back(AppAction::FetchExecutionTrace {
                 thread_id: thread_id.to_string(),
             });
+        self.pending_actions
+            .push_back(AppAction::ListSnapshots {
+                thread_id: thread_id.to_string(),
+            });
 
         if self.split.is_split() {
             let stage_slot = self.split.stage_slot_id();
@@ -500,6 +504,15 @@ impl App {
                 self.sync_focus_out();
                 return true;
             }
+            (KeyCode::Char('f'), false, false, false) => {
+                self.trace_rewind_and_fork_selected();
+                self.sync_focus_out();
+                return true;
+            }
+            (KeyCode::Char('s'), false, false, false) => {
+                self.trace_open_snapshots_timeline();
+                return true;
+            }
             _ => {}
         }
 
@@ -578,6 +591,53 @@ impl App {
             }
             None => {}
         }
+    }
+
+    fn selected_trace_snapshot_match(&self) -> Option<(String, Option<grein_core::SnapshotId>)> {
+        let trace = self.interaction.trace_inspector.as_ref()?;
+        let rows = trace.display_rows();
+        let row = rows.get(trace.selected_row)?;
+        let (trace_id, tool_call_id) = match row {
+            TraceDisplayRow::TurnHeader(t) => (t.trace_id.as_str(), None),
+            TraceDisplayRow::SpanRow { span, .. } => {
+                (span.trace_id.as_str(), span.span_id.strip_prefix("tool:"))
+            }
+        };
+        let snap_id = self
+            .find_snapshot_for_trace_row(&trace.thread_id, trace_id, tool_call_id)
+            .map(|s| s.id);
+        Some((trace.thread_id.clone(), snap_id))
+    }
+
+    fn trace_rewind_and_fork_selected(&mut self) {
+        let snap_id = self.selected_trace_snapshot_match().and_then(|(_, id)| id);
+        if let Some(snapshot_id) = snap_id {
+            self.pending_actions
+                .push_back(AppAction::RewindAndForkSnapshot {
+                    snapshot_id,
+                    title: None,
+                });
+            self.set_typed_notice(
+                super::render_cache::StatusNoticeKind::Info,
+                "Rewinding & forking from snapshot...",
+                None,
+            );
+        } else {
+            self.set_typed_notice(
+                super::render_cache::StatusNoticeKind::Info,
+                "No snapshot recorded for this step — press s to inspect timeline",
+                None,
+            );
+        }
+    }
+
+    fn trace_open_snapshots_timeline(&mut self) {
+        let Some(trace) = self.interaction.trace_inspector.as_ref() else {
+            return;
+        };
+        let thread_id = trace.thread_id.clone();
+        let matched = self.selected_trace_snapshot_match().and_then(|(_, id)| id);
+        self.open_snapshots_timeline(Some(&thread_id), matched);
     }
 
     fn trace_copy_selected(&mut self) {

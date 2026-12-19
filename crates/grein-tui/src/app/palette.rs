@@ -21,6 +21,16 @@ const RACE_PALETTE_ENTRIES: &[(&str, &str, &str)] = &[
         "View",
         "Open live Race Scorecard stage view (:race open)",
     ),
+    (
+        "Open Snapshots Timeline",
+        "View",
+        "Open workspace snapshots timeline (:snapshots open)",
+    ),
+    (
+        "Save Checkpoint",
+        "Session",
+        "Save a pinned workspace checkpoint snapshot (:checkpoint)",
+    ),
 ];
 
 pub fn palette_command_specs() -> &'static [(&'static str, &'static str)] {
@@ -314,6 +324,14 @@ impl App {
         }
         if trimmed.eq_ignore_ascii_case("Open Race Scorecard") {
             self.execute_race_command("open", from_palette);
+            return;
+        }
+        if trimmed.eq_ignore_ascii_case("Open Snapshots Timeline") {
+            self.execute_snapshots_command("open", from_palette);
+            return;
+        }
+        if trimmed.eq_ignore_ascii_case("Save Checkpoint") {
+            self.execute_checkpoint_command("", from_palette);
             return;
         }
         let raw_slash = format!("/{trimmed}");
