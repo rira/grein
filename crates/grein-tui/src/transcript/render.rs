@@ -226,13 +226,12 @@ pub(super) fn render_block_with_theme_tagged(
                 Style::default().fg(theme.user_text)
             };
             let active_pill = || {
-                let mut pill_style = Style::default()
-                    .fg(theme.accent)
-                    .add_modifier(Modifier::BOLD);
-                if theme.selection_bg != ratatui::style::Color::Reset {
-                    pill_style = pill_style.bg(theme.selection_bg);
-                }
-                Span::styled(" ● working ", pill_style)
+                Span::styled(
+                    "● working",
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                )
             };
             let clean = trim_trailing_newlines(content);
             if clean.is_empty() {

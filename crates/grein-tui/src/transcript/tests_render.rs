@@ -2,6 +2,7 @@ use super::*;
 use crate::markdown::{wrap_tagged_lines_with_meta, LineMeta};
 use crate::selection::extract_lines_selection;
 use crate::transcript::ThreadTranscript;
+use ratatui::style::Modifier;
 
 fn plain(lines: &[Line<'_>]) -> Vec<String> {
     lines
@@ -71,4 +72,46 @@ fn test_assistant_markdown_first_line_bullet_preserves_meta_and_adaptive_spacing
         ]
     );
     assert_eq!(meta3[3], LineMeta::default());
+}
+
+#[test]
+fn test_active_user_turn_working_indicator_uses_foreground_only_across_themes() {
+    let presets = [
+        ThemePreset::TokyoNight,
+        ThemePreset::MochaDark,
+        ThemePreset::CatppuccinLatte,
+        ThemePreset::GruvboxLight,
+    ];
+
+    for preset in presets {
+        let palette = ThemePalette::from_preset(preset);
+
+        let mut tr = ThreadTranscript::new();
+        tr.push_user_with_status("hello", None, UserTurnStatus::Active);
+        let lines = tr.render_lines_with_theme(80, &palette);
+        assert_eq!(plain(&lines), vec!["❯ hello ● working"]);
+
+        let pill = lines[0]
+            .spans
+            .iter()
+            .find(|s| s.content.as_ref() == "● working")
+            .expect("expected active working span without outer padding");
+        assert_eq!(pill.style.fg, Some(palette.accent));
+        assert_eq!(pill.style.bg, None);
+        assert!(pill.style.add_modifier.contains(Modifier::BOLD));
+
+        let mut wrapped_tr = ThreadTranscript::new();
+        wrapped_tr.push_user_with_status("alpha beta", None, UserTurnStatus::Active);
+        let wrapped_lines = wrapped_tr.render_lines_with_theme(14, &palette);
+        assert_eq!(plain(&wrapped_lines), vec!["❯ alpha beta", "  ● working"]);
+
+        let wrapped_pill = wrapped_lines[1]
+            .spans
+            .iter()
+            .find(|s| s.content.as_ref() == "● working")
+            .expect("expected wrapped working span without outer padding");
+        assert_eq!(wrapped_pill.style.fg, Some(palette.accent));
+        assert_eq!(wrapped_pill.style.bg, None);
+        assert!(wrapped_pill.style.add_modifier.contains(Modifier::BOLD));
+    }
 }
