@@ -499,7 +499,8 @@ fn composer_hints_slash_colon_guidance_bang_mode_and_empty_placeholders() {
     let empty_screen = render_full(&term);
     assert!(empty_screen.contains("Alt+G"), "onboarding hint must read Keymap dynamically:\n{empty_screen}");
     assert!(empty_screen.contains("@ for repo files"), "{empty_screen}");
-    assert!(empty_screen.contains("@ file"), "{empty_screen}");
+    assert!(empty_screen.contains("Message agent... (/:)"), "{empty_screen}");
+    assert!(!empty_screen.contains("Ctrl+G nav"), "{empty_screen}");
 
     // !cmd mode indicator on Composer frame
     type_str(&mut app, "!git status");

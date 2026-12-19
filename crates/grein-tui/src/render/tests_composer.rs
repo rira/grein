@@ -554,3 +554,77 @@ fn busy_composer_top_border_cjk_emoji_preview_never_collides_with_busy_hint() {
         "cancelling emoji preview must not collide with right busy_hint: {cancel_row:?}"
     );
 }
+
+#[test]
+fn empty_composer_placeholder_respects_width_tiers_and_hides_when_typed() {
+    use crate::app::AppState;
+
+    let render_text_row = |app: &AppState, width: u16| -> (String, Color, Modifier) {
+        let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+        let text_w = composer_text_width(width);
+        let mut term = Terminal::new(TestBackend::new(width, 3)).unwrap();
+        term.draw(|f| {
+            let layout = layout_composer_visual_rows_styled(
+                &app.composer.input_buffer,
+                app.composer.cursor_position,
+                Some(text_w),
+                Some(&theme),
+            );
+            render_composer_pane(f, Rect::new(0, 0, width, 3), app, &theme, "t1", true, layout);
+        })
+        .unwrap();
+        let buf = term.backend().buffer();
+        let mut row = String::new();
+        let mut x = 0u16;
+        while x < width {
+            let sym = buf[(x, 1)].symbol();
+            row.push_str(sym);
+            let w = crate::markdown::str_display_width(sym).max(1) as u16;
+            x += w;
+        }
+        let cell = &buf[(3, 1)];
+        (row, cell.fg, cell.modifier)
+    };
+
+    let mut app = AppState::default();
+    let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+
+    for width in [60u16, 40, 28] {
+        let (row, fg, modifier) = render_text_row(&app, width);
+        assert!(
+            row.contains("Message agent... (/:)"),
+            "width {width} (text_area >= 24) should show full minimal placeholder: {row:?}"
+        );
+        assert_eq!(fg, theme.muted);
+        assert!(modifier.contains(Modifier::ITALIC));
+    }
+
+    for width in [27u16, 20, 16] {
+        let (row, fg, modifier) = render_text_row(&app, width);
+        assert!(
+            row.contains("Message..."),
+            "width {width} (text_area in 12..24) should show compact placeholder: {row:?}"
+        );
+        assert!(
+            !row.contains("Message agent... (/:)"),
+            "width {width} must not show full placeholder: {row:?}"
+        );
+        assert_eq!(fg, theme.muted);
+        assert!(modifier.contains(Modifier::ITALIC));
+    }
+
+    let (too_narrow, _, _) = render_text_row(&app, 15);
+    assert!(
+        !too_narrow.contains("Message"),
+        "width 15 (text_area < 12) should omit placeholder: {too_narrow:?}"
+    );
+
+    app.composer.input_buffer = "hi".to_string();
+    app.composer.cursor_position = 2;
+    let (typed_row, _, _) = render_text_row(&app, 40);
+    assert!(typed_row.contains("hi"), "{typed_row:?}");
+    assert!(
+        !typed_row.contains("Message"),
+        "placeholder must hide when input_buffer is non-empty: {typed_row:?}"
+    );
+}
