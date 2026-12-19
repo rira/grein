@@ -41,6 +41,7 @@ mod tests;
 mod tests_v0102;
 mod thread_store;
 mod threads;
+pub mod tower_rows;
 pub mod trace_inspector;
 mod trace_rows;
 mod transcript_ops;
