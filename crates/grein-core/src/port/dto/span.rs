@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::fmt;
 use std::str::FromStr;
 
@@ -267,6 +269,66 @@ pub fn summarize_subagent_children(children: &[&ExecutionSpan]) -> String {
     format!("{grouped} {marker}")
 }
 
+pub fn topological_order_spans(spans: Vec<ExecutionSpan>) -> Vec<ExecutionSpan> {
+    let n = spans.len();
+    if n <= 1 {
+        return spans;
+    }
+
+    let id_to_idx: HashMap<&str, usize> = spans
+        .iter()
+        .enumerate()
+        .map(|(idx, span)| (span.span_id.as_str(), idx))
+        .collect();
+
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut in_degree = vec![0usize; n];
+    for (idx, span) in spans.iter().enumerate() {
+        if let Some(parent_id) = span.parent_span_id.as_deref() {
+            if let Some(&parent_idx) = id_to_idx.get(parent_id) {
+                if parent_idx != idx {
+                    children[parent_idx].push(idx);
+                    in_degree[idx] = 1;
+                }
+            }
+        }
+    }
+
+    let mut ready = BinaryHeap::new();
+    for (idx, &deg) in in_degree.iter().enumerate() {
+        if deg == 0 {
+            ready.push(Reverse(idx));
+        }
+    }
+
+    let mut ordered_indices = Vec::with_capacity(n);
+    let mut emitted = vec![false; n];
+    while let Some(Reverse(idx)) = ready.pop() {
+        emitted[idx] = true;
+        ordered_indices.push(idx);
+        for &child_idx in &children[idx] {
+            in_degree[child_idx] -= 1;
+            if in_degree[child_idx] == 0 {
+                ready.push(Reverse(child_idx));
+            }
+        }
+    }
+
+    if ordered_indices.len() < n {
+        for (idx, &was_emitted) in emitted.iter().enumerate() {
+            if !was_emitted {
+                ordered_indices.push(idx);
+            }
+        }
+    }
+
+    let mut slots: Vec<Option<ExecutionSpan>> = spans.into_iter().map(Some).collect();
+    ordered_indices
+        .into_iter()
+        .filter_map(|idx| slots[idx].take())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,5 +508,28 @@ mod tests {
         let sh_cancel = sample_span("t-7", SpanKind::Shell, "Bash", SpanPhase::Cancelled);
         let cancel_summary = summarize_subagent_children(&[&r1, &sh_cancel]);
         assert_eq!(cancel_summary, "Read(1) · Bash(1) ⊘");
+    }
+
+    #[test]
+    fn topological_order_spans_orders_parents_before_children_and_handles_cycles() {
+        assert!(topological_order_spans(Vec::new()).is_empty());
+
+        let turn = sample_span("z-turn", SpanKind::Turn, "turn", SpanPhase::Running);
+        let mut sub = sample_span("m-sub", SpanKind::Subagent, "sub", SpanPhase::Running);
+        sub.parent_span_id = Some("z-turn".to_string());
+        let mut tool = sample_span("a-tool", SpanKind::Tool, "Read", SpanPhase::Completed);
+        tool.parent_span_id = Some("m-sub".to_string());
+
+        let ordered = topological_order_spans(vec![tool, sub, turn]);
+        let ids: Vec<&str> = ordered.iter().map(|s| s.span_id.as_str()).collect();
+        assert_eq!(ids, vec!["z-turn", "m-sub", "a-tool"]);
+
+        let mut c1 = sample_span("c-1", SpanKind::Tool, "A", SpanPhase::Running);
+        c1.parent_span_id = Some("c-2".to_string());
+        let mut c2 = sample_span("c-2", SpanKind::Tool, "B", SpanPhase::Running);
+        c2.parent_span_id = Some("c-1".to_string());
+        let cycle_ordered = topological_order_spans(vec![c1, c2]);
+        let cycle_ids: Vec<&str> = cycle_ordered.iter().map(|s| s.span_id.as_str()).collect();
+        assert_eq!(cycle_ids, vec!["c-1", "c-2"]);
     }
 }

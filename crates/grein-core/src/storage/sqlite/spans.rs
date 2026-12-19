@@ -1,10 +1,9 @@
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
-
 use rusqlite::{params, TransactionBehavior};
 
 use crate::error::{CoreError, Result};
-use crate::port::dto::{validate_schema_version, ExecutionSpan, SpanKind, SpanPhase};
+use crate::port::dto::{
+    topological_order_spans, validate_schema_version, ExecutionSpan, SpanKind, SpanPhase,
+};
 
 use super::{conversion_error, SqliteStorage};
 
@@ -69,66 +68,6 @@ fn span_from_row(row: &rusqlite::Row<'_>) -> Result<ExecutionSpan> {
         exit_code,
         error,
     })
-}
-
-fn topological_order_spans(spans: Vec<ExecutionSpan>) -> Vec<ExecutionSpan> {
-    let n = spans.len();
-    if n <= 1 {
-        return spans;
-    }
-
-    let id_to_idx: HashMap<&str, usize> = spans
-        .iter()
-        .enumerate()
-        .map(|(idx, span)| (span.span_id.as_str(), idx))
-        .collect();
-
-    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut in_degree = vec![0usize; n];
-    for (idx, span) in spans.iter().enumerate() {
-        if let Some(parent_id) = span.parent_span_id.as_deref() {
-            if let Some(&parent_idx) = id_to_idx.get(parent_id) {
-                if parent_idx != idx {
-                    children[parent_idx].push(idx);
-                    in_degree[idx] = 1;
-                }
-            }
-        }
-    }
-
-    let mut ready = BinaryHeap::new();
-    for (idx, &deg) in in_degree.iter().enumerate() {
-        if deg == 0 {
-            ready.push(Reverse(idx));
-        }
-    }
-
-    let mut ordered_indices = Vec::with_capacity(n);
-    let mut emitted = vec![false; n];
-    while let Some(Reverse(idx)) = ready.pop() {
-        emitted[idx] = true;
-        ordered_indices.push(idx);
-        for &child_idx in &children[idx] {
-            in_degree[child_idx] -= 1;
-            if in_degree[child_idx] == 0 {
-                ready.push(Reverse(child_idx));
-            }
-        }
-    }
-
-    if ordered_indices.len() < n {
-        for (idx, &was_emitted) in emitted.iter().enumerate() {
-            if !was_emitted {
-                ordered_indices.push(idx);
-            }
-        }
-    }
-
-    let mut slots: Vec<Option<ExecutionSpan>> = spans.into_iter().map(Some).collect();
-    ordered_indices
-        .into_iter()
-        .filter_map(|idx| slots[idx].take())
-        .collect()
 }
 
 fn prune_excess_spans_tx(
@@ -219,6 +158,7 @@ fn prune_excess_spans_tx(
 
 impl SqliteStorage {
     pub fn upsert_execution_span(&self, span: &ExecutionSpan) -> Result<()> {
+        validate_schema_version(&span.schema_version)?;
         let started_at_ms = u64_to_i64(span.started_at_ms, "started_at_ms")?;
         let ended_at_ms = span
             .ended_at_ms
@@ -569,6 +509,20 @@ mod tests {
             .expect("insert unsupported schema_version row");
         }
         assert!(storage.list_execution_spans(&thread_id, 10).is_err());
+    }
+
+    #[test]
+    fn upsert_execution_span_rejects_unsupported_schema_version() {
+        let storage = SqliteStorage::in_memory().expect("in-memory sqlite");
+        let thread_id = setup_thread(&storage);
+        let mut span = make_span(&thread_id, "t1", "bad-write", 100, SpanPhase::Completed);
+        span.schema_version = "grein.span/v99".to_string();
+
+        let err = storage
+            .upsert_execution_span(&span)
+            .expect_err("reject unsupported schema_version");
+        assert!(matches!(err, CoreError::Validation(_)));
+        assert!(span_ids(&storage, &thread_id, 10).is_empty());
     }
 
     #[test]
