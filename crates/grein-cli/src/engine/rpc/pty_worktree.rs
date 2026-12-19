@@ -183,6 +183,15 @@ pub(super) async fn route(
             } else {
                 parse_params(params)?
             };
+            if args
+                .thread_ids
+                .as_ref()
+                .is_some_and(|ids| ids.iter().any(|id| id.trim().is_empty()))
+            {
+                return Err(EngineError::InvalidParams(
+                    "thread_ids entries must be non-empty".to_string(),
+                ));
+            }
             to_json(
                 &engine
                     .worktree_diff_stats(args.thread_ids.as_deref())

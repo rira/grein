@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,10 +12,9 @@ use grein_acp::{
 };
 use grein_cli::bootstrap::adapter::{EngineClientPort, InitialSessionMode, LazyPrefsRepository};
 use grein_cli::engine::{
-    dispatch_json_rpc, EngineDependencies, InProcessEngine, RegisteredAgentProvider,
-    ThreadUseCasePort, UnixSocketEngineClient, WorktreeUseCasePort,
+    dispatch_json_rpc, AgentTurnPort, EngineDependencies, InProcessEngine, RegisteredAgentProvider,
+    ShellUseCasePort, ThreadUseCasePort, UnixSocketEngineClient, WorktreeUseCasePort,
 };
-use grein_cli::engine::AgentTurnPort;
 use grein_cli::subagent_watch::NoopSubagentObserver;
 use grein_core::port::dto::{EngineStreamEvent, WorktreeDiffStat};
 use grein_core::port::outbound::SessionRepository;
@@ -57,6 +56,7 @@ fn init_git_repo(dir: &Path) -> PathBuf {
 
 struct ScriptedDiffDriver {
     running: AtomicBool,
+    next_session_seq: AtomicUsize,
     repo_dir: PathBuf,
     subscribers: Mutex<HashMap<String, Vec<mpsc::UnboundedSender<DriverEvent>>>>,
     early_events: Mutex<HashMap<String, Vec<DriverEvent>>>,
@@ -67,6 +67,7 @@ impl ScriptedDiffDriver {
     fn new(repo_dir: PathBuf) -> Self {
         Self {
             running: AtomicBool::new(true),
+            next_session_seq: AtomicUsize::new(1),
             repo_dir,
             subscribers: Mutex::new(HashMap::new()),
             early_events: Mutex::new(HashMap::new()),
@@ -118,8 +119,9 @@ impl AgentDriver for ScriptedDiffDriver {
         _cwd: &Path,
         _system_prompt_append: Option<&str>,
     ) -> Result<AcpSessionInfo, AgentDriverError> {
+        let seq = self.next_session_seq.fetch_add(1, Ordering::Relaxed);
         Ok(AcpSessionInfo {
-            session_id: "diff-sess-1".into(),
+            session_id: format!("diff-sess-{seq}"),
             ..Default::default()
         })
     }
@@ -238,6 +240,40 @@ impl AgentDriver for ScriptedDiffDriver {
                 );
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
+            self.emit(
+                session_id,
+                DriverEvent::PromptCompleted {
+                    session_id: session_id.to_string(),
+                    stop_reason: "end_turn".into(),
+                    usage: None,
+                },
+            );
+            return Ok(());
+        }
+
+        if prompt == "cancelled_write" {
+            std::fs::write(
+                self.repo_dir.join("README.md"),
+                "line1\nline2\ncancelled\n",
+            )
+            .expect("modify README during cancelled turn");
+            self.emit(
+                session_id,
+                DriverEvent::PromptCompleted {
+                    session_id: session_id.to_string(),
+                    stop_reason: "cancelled".into(),
+                    usage: None,
+                },
+            );
+            return Ok(());
+        }
+
+        if prompt == "followup_write" {
+            std::fs::write(
+                self.repo_dir.join("README.md"),
+                "line1\nline2\nline3\nline4\n",
+            )
+            .expect("modify README during followup turn");
             self.emit(
                 session_id,
                 DriverEvent::PromptCompleted {
@@ -517,5 +553,259 @@ async fn worktree_diff_stats_rpc_is_readonly_and_client_degrades_cleanly_on_meth
     assert!(tui_stats.is_empty());
 
     server.abort();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn worktree_diff_stats_rpc_rejects_empty_or_whitespace_thread_ids_with_invalid_params() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo = init_git_repo(&temp.path().join("repo"));
+    let driver = Arc::new(ScriptedDiffDriver::new(repo.clone()));
+    let engine = build_engine(&repo, Arc::clone(&driver));
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+
+    for (method, bad_ids) in [
+        ("session.worktree_diff_stats", json!([""])),
+        ("session.worktree_diff_stats", json!(["   "])),
+        ("worktree_diff_stats", json!([main.thread_id, ""])),
+        ("worktree_diff_stats", json!([main.thread_id, " \t "])),
+    ] {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": {"thread_ids": bad_ids},
+        });
+        let resp_raw = dispatch_json_rpc(engine.as_ref(), &req.to_string()).await;
+        let resp: Value = serde_json::from_str(&resp_raw).expect("valid json");
+        assert_eq!(
+            resp["error"]["code"].as_i64(),
+            Some(-32602),
+            "expected -32602 for {method} with {bad_ids}, got {resp}"
+        );
+    }
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn sibling_threads_sharing_dirty_cwd_both_receive_worktree_diff_stats_updated() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo = init_git_repo(&temp.path().join("repo"));
+    let driver = Arc::new(ScriptedDiffDriver::new(repo.clone()));
+    let engine = build_engine(&repo, Arc::clone(&driver));
+
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let repo_str = repo.to_string_lossy().into_owned();
+    let sibling = engine
+        .create_root_thread_in_cwd(Some("Sibling"), Some(&repo_str))
+        .await
+        .expect("create sibling thread");
+    let mut rx = engine.subscribe_tui_events();
+
+    engine
+        .send_turn_for_thread(&main.thread_id, "burst_write")
+        .await
+        .expect("burst turn");
+
+    let stats = timeout(Duration::from_secs(3), async {
+        loop {
+            match rx.recv().await {
+                Some(EngineStreamEvent::WorktreeDiffStatsUpdated { stats }) => break stats,
+                Some(_) => continue,
+                None => panic!("event stream closed before WorktreeDiffStatsUpdated"),
+            }
+        }
+    })
+    .await
+    .expect("WorktreeDiffStatsUpdated arrived");
+
+    for tid in [&main.thread_id, &sibling.thread_id] {
+        let entry = stats
+            .iter()
+            .find(|s| &s.thread_id == tid)
+            .unwrap_or_else(|| panic!("expected stat for thread {tid} in {stats:?}"));
+        assert!(entry.dirty, "expected dirty=true for {tid}");
+        assert_eq!(entry.files_changed, 2);
+        assert_eq!(entry.insertions, 5);
+        assert_eq!(entry.deletions, 0);
+    }
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn thread_deleted_evicts_last_emitted_and_subsequent_turn_does_not_leak_deleted_thread() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo = init_git_repo(&temp.path().join("repo"));
+    let driver = Arc::new(ScriptedDiffDriver::new(repo.clone()));
+    let engine = build_engine(&repo, Arc::clone(&driver));
+
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let repo_str = repo.to_string_lossy().into_owned();
+    let sibling = engine
+        .create_root_thread_in_cwd(Some("Ephemeral"), Some(&repo_str))
+        .await
+        .expect("create sibling thread");
+    let mut rx = engine.subscribe_tui_events();
+
+    engine
+        .send_turn_for_thread(&main.thread_id, "burst_write")
+        .await
+        .expect("burst turn");
+
+    let initial_stats = timeout(Duration::from_secs(3), async {
+        loop {
+            match rx.recv().await {
+                Some(EngineStreamEvent::WorktreeDiffStatsUpdated { stats }) => break stats,
+                Some(_) => continue,
+                None => panic!("event stream closed before initial WorktreeDiffStatsUpdated"),
+            }
+        }
+    })
+    .await
+    .expect("initial WorktreeDiffStatsUpdated");
+    assert!(initial_stats.iter().any(|s| s.thread_id == sibling.thread_id));
+
+    engine
+        .delete_thread(&sibling.thread_id)
+        .await
+        .expect("delete sibling thread");
+
+    timeout(Duration::from_secs(2), async {
+        loop {
+            match rx.recv().await {
+                Some(EngineStreamEvent::ThreadDeleted { thread_id, .. })
+                    if thread_id == sibling.thread_id =>
+                {
+                    break
+                }
+                Some(_) => continue,
+                None => panic!("event stream closed before ThreadDeleted"),
+            }
+        }
+    })
+    .await
+    .expect("ThreadDeleted observed");
+
+    engine
+        .send_turn_for_thread(&main.thread_id, "followup_write")
+        .await
+        .expect("followup turn");
+
+    let followup_stats = timeout(Duration::from_secs(3), async {
+        loop {
+            match rx.recv().await {
+                Some(EngineStreamEvent::WorktreeDiffStatsUpdated { stats }) => break stats,
+                Some(_) => continue,
+                None => panic!("event stream closed before followup WorktreeDiffStatsUpdated"),
+            }
+        }
+    })
+    .await
+    .expect("followup WorktreeDiffStatsUpdated");
+
+    assert!(
+        followup_stats
+            .iter()
+            .all(|s| s.thread_id != sibling.thread_id),
+        "deleted thread must not leak into subsequent WorktreeDiffStatsUpdated: {followup_stats:?}"
+    );
+    let main_stat = followup_stats
+        .iter()
+        .find(|s| s.thread_id == main.thread_id)
+        .expect("main thread stat after followup");
+    assert_eq!(main_stat.insertions, 6);
+
+    let rpc_stats = WorktreeUseCasePort::worktree_diff_stats(engine.as_ref(), None)
+        .await
+        .expect("worktree_diff_stats");
+    assert!(rpc_stats.iter().all(|s| s.thread_id != sibling.thread_id));
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn shell_output_and_turn_cancelled_trigger_debounced_diff_stat_refresh() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo = init_git_repo(&temp.path().join("repo"));
+    let driver = Arc::new(ScriptedDiffDriver::new(repo.clone()));
+    let engine = build_engine(&repo, Arc::clone(&driver));
+
+    let main = engine.ensure_main_thread().await.expect("ensure main");
+    let mut rx = engine.subscribe_tui_events();
+
+    let shell_res = ShellUseCasePort::run_shell_command(
+        engine.as_ref(),
+        &main.thread_id,
+        "printf 'shell_line\\n' >> README.md",
+    )
+    .await
+    .expect("run_shell_command");
+    assert_eq!(shell_res.exit_code, 0);
+
+    let mut saw_shell_output = false;
+    let shell_stats = timeout(Duration::from_secs(3), async {
+        loop {
+            match rx.recv().await {
+                Some(EngineStreamEvent::ShellOutput { thread_id, .. })
+                    if thread_id == main.thread_id =>
+                {
+                    saw_shell_output = true;
+                }
+                Some(EngineStreamEvent::WorktreeDiffStatsUpdated { stats }) if saw_shell_output => {
+                    break stats;
+                }
+                Some(_) => continue,
+                None => panic!("event stream closed during shell diff-stat test"),
+            }
+        }
+    })
+    .await
+    .expect("WorktreeDiffStatsUpdated after ShellOutput");
+
+    let shell_entry = shell_stats
+        .iter()
+        .find(|s| s.thread_id == main.thread_id)
+        .expect("main stat after ShellOutput");
+    assert!(shell_entry.dirty);
+    assert_eq!(shell_entry.files_changed, 1);
+    assert_eq!(shell_entry.insertions, 1);
+
+    engine
+        .send_turn_for_thread(&main.thread_id, "cancelled_write")
+        .await
+        .expect("cancelled turn");
+
+    let mut saw_turn_cancelled = false;
+    let cancel_stats = timeout(Duration::from_secs(3), async {
+        loop {
+            match rx.recv().await {
+                Some(EngineStreamEvent::TurnCancelled { thread_id, .. })
+                    if thread_id == main.thread_id =>
+                {
+                    saw_turn_cancelled = true;
+                }
+                Some(EngineStreamEvent::WorktreeDiffStatsUpdated { stats })
+                    if saw_turn_cancelled =>
+                {
+                    break stats;
+                }
+                Some(_) => continue,
+                None => panic!("event stream closed during TurnCancelled diff-stat test"),
+            }
+        }
+    })
+    .await
+    .expect("WorktreeDiffStatsUpdated after TurnCancelled");
+
+    let cancel_entry = cancel_stats
+        .iter()
+        .find(|s| s.thread_id == main.thread_id)
+        .expect("main stat after TurnCancelled");
+    assert!(cancel_entry.dirty);
+    assert_eq!(cancel_entry.files_changed, 1);
+    assert_eq!(cancel_entry.insertions, 2);
+
     engine.shutdown().await;
 }
