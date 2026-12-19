@@ -2,19 +2,11 @@ use std::sync::Arc;
 
 use ratatui::layout::Rect;
 
-use crate::markdown::LineMeta;
+use crate::markdown::{LineMeta, LinkRange};
 use crate::terminal::{sanitize_osc8_url, ScreenLinkOverlay, ScreenLinkRun};
 
-#[allow(dead_code)]
-struct PlaceholderLinkRange {
-    col_start: usize,
-    col_end: usize,
-    url: Arc<str>,
-}
-
-fn line_link_ranges(_line_meta: &LineMeta) -> &[PlaceholderLinkRange] {
-    // Integration hook: replace with `&line_meta.link_ranges` once `LineMeta.link_ranges` lands.
-    &[]
+fn line_link_ranges(line_meta: &LineMeta) -> &[LinkRange] {
+    &line_meta.link_ranges
 }
 
 pub(crate) fn project_link_run(

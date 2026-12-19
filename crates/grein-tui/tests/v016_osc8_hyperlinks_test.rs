@@ -342,4 +342,22 @@ fn render_pipeline_syncs_and_clears_screen_link_overlay_across_modals() {
         .draw(|f| render_mut(f, &mut app))
         .unwrap();
     assert!(collect_screen_link_runs_from_meta(Rect::new(0, 0, 40, 10), 0, &[LineMeta::default()]).is_empty());
+
+    // Real Markdown links rendered in transcript populate ScreenLinkOverlay & emit OSC 8 via Osc8Backend.
+    app.modals.active = None;
+    app.thread_store.active_transcript_md =
+        "## Assistant\nOpen [Grein Site](https://grein.dev) and skip [xss](javascript:alert(1)).\n"
+            .to_string();
+    app.render_cache.invalidate();
+
+    let spy_backend = Osc8Backend::new(SpyOscBackend::new(100, 30), overlay.clone(), true);
+    let mut osc_term = Terminal::new(spy_backend).unwrap();
+    osc_term.draw(|f| render_mut(f, &mut app)).unwrap();
+    let runs = overlay.snapshot();
+    assert_eq!(runs.len(), 1, "only valid https link should produce a ScreenLinkRun: {runs:?}");
+    assert_eq!(runs[0].url.as_ref(), "https://grein.dev");
+    let emitted = osc_term.backend().inner().stream_str();
+    assert!(emitted.contains("\x1b]8;;https://grein.dev\x1b\\"), "{emitted:?}");
+    assert!(emitted.contains("\x1b]8;;\x1b\\"), "{emitted:?}");
+    assert!(!emitted.contains("javascript:"), "{emitted:?}");
 }

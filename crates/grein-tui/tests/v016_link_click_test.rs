@@ -548,4 +548,85 @@ fn split_pane_and_side_question_modal_click_release_guards_prevent_spurious_open
         .pending_actions
         .iter()
         .any(|a| matches!(a, AppAction::OpenLink { .. })));
+
+    // Plain non-drag click directly on the rendered bare URL inside /btw modal DOES queue OpenLink!
+    let (url_col, url_row) = find_row_col(&render_screen(&terminal), "https://example.com")
+        .expect("bare URL visible in /btw modal");
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        url_col + 2,
+        url_row,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        url_col + 2,
+        url_row,
+        KeyModifiers::NONE,
+    ));
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::OpenLink { url } if url == "https://example.com"
+    )));
+    app.pending_actions.clear();
+    app.modals.active = None;
+
+    // Full Markdown rendering end-to-end: [label](https://...), bare URL with balanced parens,
+    // file://#L... link, and rejected javascript: link.
+    app.thread_store.active_thread_id = "a1".to_string();
+    app.thread_store.active_transcript_md = concat!(
+        "## Assistant\n",
+        "Check [Grein Docs](https://grein.dev/docs), bare https://example.org/wiki/Rust_(lang), ",
+        "[source](file:///tmp/demo.rs#L10-L20), and [bad](javascript:alert(1)).\n",
+    )
+    .to_string();
+    app.render_cache.invalidate();
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let md_screen = render_screen(&terminal);
+
+    // 1. Click on [Grein Docs]
+    let (dc, dr) = find_row_col(&md_screen, "Grein Docs").expect("Grein Docs visible");
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::OpenLink { url } if url == "https://grein.dev/docs"
+    )));
+    app.pending_actions.clear();
+
+    // 2. Click on trailing closing ')' of bare URL with balanced parens
+    let (bc, br) = find_row_col(&md_screen, "https://example.org/wiki/Rust_(lang)")
+        .expect("bare URL visible");
+    let end_col = bc + ("https://example.org/wiki/Rust_(lang)".len() - 1) as u16;
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), end_col, br, KeyModifiers::NONE));
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), end_col, br, KeyModifiers::NONE));
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::OpenLink { url } if url == "https://example.org/wiki/Rust_(lang)"
+    )));
+    app.pending_actions.clear();
+
+    // 3. Click on file:// link
+    let (fc, fr) = find_row_col(&md_screen, "source").expect("source link visible");
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), fc + 1, fr, KeyModifiers::NONE));
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), fc + 1, fr, KeyModifiers::NONE));
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::OpenLink { url } if url == "file:///tmp/demo.rs#L10-L20"
+    )));
+    app.pending_actions.clear();
+
+    // 4. Double-click at same coordinate selects word on second click and must NOT open link
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
+    app.pending_actions.clear();
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), dc + 1, dr, KeyModifiers::NONE));
+    assert!(!app.pending_actions.iter().any(|a| matches!(a, AppAction::OpenLink { .. })));
+
+    // 5. Rejected javascript: link never queues OpenLink
+    let (bad_c, bad_r) = find_row_col(&md_screen, "bad").expect("bad text visible");
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), bad_c + 1, bad_r, KeyModifiers::NONE));
+    app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), bad_c + 1, bad_r, KeyModifiers::NONE));
+    assert!(!app.pending_actions.iter().any(|a| matches!(a, AppAction::OpenLink { .. })));
 }

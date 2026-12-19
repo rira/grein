@@ -247,9 +247,9 @@ impl<B> Osc8Backend<B>
 where
     B: Backend + RawOscWriter,
 {
-    fn flush_batch<'a>(
+    fn flush_batch(
         &mut self,
-        batch: &mut Vec<(u16, u16, &'a Cell)>,
+        batch: &mut Vec<(u16, u16, &Cell)>,
         osc_open: &mut bool,
     ) -> io::Result<()> {
         if !batch.is_empty() {

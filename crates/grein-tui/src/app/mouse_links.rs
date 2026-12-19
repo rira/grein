@@ -5,9 +5,8 @@ use crate::markdown::LineMeta;
 
 use super::types::{App, AppAction};
 
-pub(super) fn line_meta_link_at(_meta: &LineMeta, _col: usize) -> Option<&str> {
-    // Integration hook for w4-md: replace with `meta.link_at(col)`.
-    None
+pub(super) fn line_meta_link_at(meta: &LineMeta, col: usize) -> Option<&str> {
+    meta.link_at(col)
 }
 
 impl App {
