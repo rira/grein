@@ -6,5 +6,5 @@ pub use prefs::{
 };
 pub use session::{
     AnchorRepository, BlackboardRepository, LegacyMigrationPort, NodeRepository, SessionRepository,
-    ThreadRepository,
+    SpanRepository, ThreadRepository,
 };

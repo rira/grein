@@ -11,6 +11,7 @@ pub enum SelectionPane {
     Terminal,
     WorktreeDiff,
     SubagentInspector,
+    TraceInspector,
     SideQuestion,
 }
 
@@ -52,6 +53,7 @@ pub fn selection_thread_id(pane: SelectionPane, display_thread_id: &str) -> Opti
     match pane {
         SelectionPane::WorktreeDiff
         | SelectionPane::SubagentInspector
+        | SelectionPane::TraceInspector
         | SelectionPane::SideQuestion => None,
         SelectionPane::Transcript | SelectionPane::Terminal => Some(display_thread_id.to_string()),
     }

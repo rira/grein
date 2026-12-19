@@ -2,6 +2,8 @@
 mod hydrate;
 #[path = "engine_events_subagent.rs"]
 mod subagent;
+#[path = "engine_events_trace.rs"]
+mod trace;
 #[path = "engine_events_turn.rs"]
 mod turn;
 
@@ -701,6 +703,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         } => {
             app.thread_store.remove_thread(&thread_id);
             app.clear_thread_subagents_state(&thread_id);
+            trace::on_thread_deleted(app, &thread_id);
             app.render_cache.remove_thread(&thread_id);
             app.split.remove_thread(&thread_id);
             app.clear_unread_badge(&thread_id);
@@ -941,6 +944,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 replace,
                 has_rich_log,
             );
+        }
+        TuiEngineEvent::ExecutionSpanUpdated { thread_id, span } => {
+            trace::on_execution_span_updated(app, &thread_id, *span);
         }
         TuiEngineEvent::SideQuestionChunk {
             question_id,

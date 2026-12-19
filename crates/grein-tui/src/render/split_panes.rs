@@ -60,7 +60,7 @@ pub fn visible_split_subagent_count(state: &AppState) -> usize {
             total += running_count(tid);
         }
     }
-    if stage_visible && !showing_worktrees_diff {
+    if stage_visible && !showing_worktrees_diff && !state.is_trace_inspector_visible() {
         if let Some(tid) = preview_tid.or(state.split.active_stage.as_deref()) {
             if !state.is_terminal_thread(tid) && !state.is_group_thread(tid) && seen.insert(tid) {
                 total += running_count(tid);
@@ -87,6 +87,8 @@ pub(super) struct SplitRenderOutput {
     pub(super) worktree_diff_scroll: usize,
     pub(super) worktree_diff_max_scroll: usize,
     pub(super) subagent_max_scroll: Option<usize>,
+    pub(super) trace_max_scroll: Option<usize>,
+    pub(super) trace_scroll_y: usize,
     pub(super) updated_search: Option<TranscriptSearchState>,
     pub(super) queued_strip_hit_map: Option<QueuedStripHitMap>,
     pub(super) link_runs: Vec<ScreenLinkRun>,
@@ -138,7 +140,7 @@ fn effective_focused_slot(state: &AppState, tree_focused: bool) -> Option<SlotId
     if tree_focused {
         return None;
     }
-    if state.interaction.inspected_subagent.is_some()
+    if (state.interaction.inspected_subagent.is_some() || state.is_trace_inspector_visible())
         && !state.is_worktree_diff_preview()
         && state.split.is_stage_focused()
     {
@@ -197,6 +199,8 @@ pub(super) fn render_split_workspace(
     let mut worktree_diff_scroll = state.worktree_panel.worktree_diff_scroll;
     let mut worktree_diff_max_scroll = state.worktree_panel.worktree_diff_max_scroll;
     let mut subagent_max_scroll: Option<usize> = None;
+    let mut trace_max_scroll: Option<usize> = None;
+    let mut trace_scroll_y = 0usize;
     let mut updated_search = None;
     let mut queued_strip_hit_map: Option<QueuedStripHitMap> = None;
     let collect_links = state.interaction.screen_link_overlay.is_some();
@@ -292,6 +296,55 @@ pub(super) fn render_split_workspace(
                     },
                     rendered_meta: if capture_lines {
                         sub_res.meta
+                    } else {
+                        Arc::new(Vec::new())
+                    },
+                });
+                continue;
+            }
+            if let Some(ref trace) = state.interaction.trace_inspector {
+                let tr_res = super::trace_pane::render_state_trace_pane(
+                    f,
+                    slot.rect,
+                    state,
+                    theme,
+                    trace,
+                    Borders::ALL,
+                    pane_focused,
+                    capture_lines || collect_links,
+                );
+                if collect_links {
+                    if let Some(rect) = tr_res.inner_rect {
+                        link_runs.extend(super::screen_links::collect_screen_link_runs_from_meta(
+                            rect,
+                            tr_res.scroll_y,
+                            &tr_res.meta,
+                        ));
+                    }
+                }
+                trace_max_scroll = Some(tr_res.max_scroll);
+                trace_scroll_y = tr_res.scroll_y;
+                if pane_focused || right_inner_fallback.is_none() {
+                    right_inner_fallback = tr_res.inner_rect;
+                }
+                rendered_panes.push(SplitPaneHit {
+                    slot_id: slot.slot_id,
+                    outer_rect: slot.rect,
+                    content_inner: tr_res.inner_rect,
+                    composer_inner: None,
+                    thread_id: None,
+                    kind: SplitPaneKind::TraceInspector,
+                    is_pinned: false,
+                    is_focused: pane_focused,
+                    is_preview: false,
+                    scroll_y: tr_res.scroll_y,
+                    rendered_lines: if capture_lines {
+                        tr_res.lines
+                    } else {
+                        Arc::new(Vec::new())
+                    },
+                    rendered_meta: if capture_lines {
+                        tr_res.meta
                     } else {
                         Arc::new(Vec::new())
                     },
@@ -651,6 +704,8 @@ pub(super) fn render_split_workspace(
         worktree_diff_scroll,
         worktree_diff_max_scroll,
         subagent_max_scroll,
+        trace_max_scroll,
+        trace_scroll_y,
         updated_search,
         queued_strip_hit_map,
         link_runs,

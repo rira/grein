@@ -504,6 +504,7 @@ impl App {
             .unwrap_or_default();
         let active_id = self.thread_store.active_thread_id.clone();
         self.reset_subagent_inspector_state();
+        self.reset_trace_inspector_state();
         self.transcript_viewport_mut(&active_id);
         self.split.sync_active_selection(active_id.clone());
         self.clear_unread_badge(&active_id);
@@ -586,6 +587,7 @@ impl App {
         let subagent_id = subagent_id.into();
         let next = Some((parent_id.clone(), subagent_id.clone()));
         if self.interaction.inspected_subagent != next {
+            self.reset_trace_inspector_state();
             self.reset_subagent_inspector_state();
             self.interaction.inspected_subagent = next;
             self.queue_subagent_transcript_fetch(&parent_id, &subagent_id, false);

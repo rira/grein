@@ -41,6 +41,8 @@ mod tests;
 mod tests_v0102;
 mod thread_store;
 mod threads;
+pub mod trace_inspector;
+mod trace_rows;
 mod transcript_ops;
 mod types;
 mod ui_prefs;
@@ -112,6 +114,9 @@ pub use types::{
 pub use workspace_label::{
     compute_root_agent_sidebar_labels, effective_thread_workspace_path,
     root_workspace_label_with_home, SidebarAgentRowLabels,
+};
+pub use trace_inspector::{
+    build_trace_display_rows, TraceDisplayRow, TraceInspectorState, TraceTurnSummary,
 };
 #[allow(unused_imports)]
 pub(crate) use worktrees::{parse_worktree_autocomplete_query, worktree_matches_autocomplete};
@@ -290,3 +295,5 @@ impl App {
 
 #[cfg(test)]
 mod tests_threads;
+#[cfg(test)]
+mod tests_trace_inspector;

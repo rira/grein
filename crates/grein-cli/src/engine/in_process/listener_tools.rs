@@ -97,6 +97,7 @@ impl ListenerToolTracker {
             ev.raw_input.as_ref(),
             &ev.args,
         );
+        ctx.runtime.span_collector.note_tool_metadata(ctx.thread_id, &ev.tool_call_id, ev.raw_input.as_ref(), &ev.args);
         ctx.runtime.emit_tui(EngineStreamEvent::ToolInvoked {
             thread_id: ctx.thread_id.to_string(),
             tool_name: tool_name.clone(),

@@ -88,6 +88,10 @@ impl App {
                 self.open_quick_switcher_with_query(rest);
                 true
             }
+            "/trace" | "/waterfall" => {
+                self.execute_trace_command(rest, from_palette);
+                true
+            }
             "/pin" => {
                 self.execute_pin_command(rest, from_palette);
                 true

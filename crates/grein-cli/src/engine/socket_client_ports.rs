@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
-    EnqueueTurnResult, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
+    EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
     RemovedQueuedTurn, SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot,
     SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeEntry,
 };
@@ -595,6 +595,14 @@ impl AgentTurnPort for UnixSocketEngineClient {
             }),
         )
         .await
+    }
+
+    async fn list_execution_spans(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<ExecutionSpan>, EngineError> {
+        self.call_dedicated_typed("session.execution_spans", json!({"thread_id": thread_id}))
+            .await
     }
 }
 

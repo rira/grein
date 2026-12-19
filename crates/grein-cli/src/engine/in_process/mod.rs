@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use grein_acp::{AgentDriverFactory, PermissionPolicyPort, StdioAgentDriverFactory};
 use grein_core::model::{AuthorRole, ConversationNode, NodeId, ThreadId};
-use grein_core::port::dto::EngineStreamEvent;
+use grein_core::port::dto::{EngineStreamEvent, ExecutionSpan};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::profiles::DEFAULT_PROFILE_NAME;
 use grein_core::storage::sqlite::SqliteStorage;
@@ -21,7 +21,8 @@ use tokio::sync::{mpsc, OwnedMutexGuard};
 
 use super::ports::{AgentIsolationPort, EngineEventPort, IsolationBackendKey, PolicyResolverPort};
 use super::types::{
-    storage_err, AcpBackendConfig, EngineError, RegisteredAgentProvider, UNSOLICITED_QUIET_TIMEOUT,
+    parse_typed_id, storage_err, AcpBackendConfig, EngineError, RegisteredAgentProvider,
+    UNSOLICITED_QUIET_TIMEOUT,
 };
 use crate::skills_discovery::AgentCommandDiscoveryPort;
 use crate::subagent_watch::{
@@ -51,6 +52,7 @@ mod registries;
 mod session_replay;
 mod shell_service;
 mod side_question_service;
+mod span_collector;
 mod subagent_ops;
 mod task_tracker;
 #[cfg(test)]
@@ -99,6 +101,7 @@ use registries::{
 };
 use shell_service::ShellService;
 use side_question_service::SideQuestionService;
+use span_collector::SpanCollectorHost;
 use thread_service::ThreadService;
 use turn_queue::TurnQueueRegistry;
 use worktree_service::WorktreeService;
@@ -184,6 +187,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(in crate::engine::in_process) in_flight_turns: InFlightTurnRegistry,
     pub(in crate::engine::in_process) turn_queues: TurnQueueRegistry,
     pub(in crate::engine::in_process) event_bus: Arc<EventBus>,
+    pub(super) span_collector: Arc<SpanCollectorHost>,
     pub(super) next_perm_seq: AtomicU64,
     pub(super) unsolicited_quiet_timeout: Mutex<Duration>,
     pub(super) subagent_stale_quiet_threshold: Mutex<Duration>,
@@ -433,6 +437,14 @@ impl InProcessEngine {
             .or_else(|| nodes.last().map(|n| n.id));
 
         let event_bus = Arc::new(EventBus::new());
+        let span_collector = Arc::new(SpanCollectorHost::new(
+            Arc::clone(&deps.storage),
+            event_bus.raw_emitter_callback(),
+        ));
+        let tap_collector = Arc::clone(&span_collector);
+        event_bus.set_tap(Arc::new(move |ev| {
+            tap_collector.on_stream_event(ev);
+        }));
         let driver_registry = DriverRegistry::from_deps(&deps, &event_bus);
         let default_state_dir = crate::daemon::resolve_state_dir(&deps.cwd);
         let started_at = workspace_roots::format_utc_timestamp_now();
@@ -469,6 +481,7 @@ impl InProcessEngine {
             in_flight_turns: InFlightTurnRegistry::default(),
             turn_queues: TurnQueueRegistry::default(),
             event_bus,
+            span_collector,
             next_perm_seq: AtomicU64::new(1),
             unsolicited_quiet_timeout: Mutex::new(UNSOLICITED_QUIET_TIMEOUT),
             subagent_stale_quiet_threshold: Mutex::new(DEFAULT_STALE_QUIET_THRESHOLD),
@@ -606,6 +619,16 @@ impl InProcessEngine {
 
     pub fn subscribe_tui_events(&self) -> mpsc::UnboundedReceiver<EngineStreamEvent> {
         self.runtime.event_bus.subscribe()
+    }
+
+    pub fn list_execution_spans(&self, thread_id: &str) -> Result<Vec<ExecutionSpan>, EngineError> {
+        let canonical = parse_typed_id::<ThreadId>(thread_id)
+            .map(|tid| tid.0.to_string())
+            .unwrap_or_else(|| thread_id.to_string());
+        self.runtime
+            .span_collector
+            .list_spans(&canonical)
+            .map_err(storage_err)
     }
 
     pub async fn shutdown(&self) {

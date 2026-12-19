@@ -299,7 +299,7 @@ pub(super) fn process_runner_local_event(
             }
         }
         RunnerLocalEvent::StatusNotice(notice) => {
-            if notice.starts_with("Copied ") {
+            if notice.starts_with("Copied ") || notice.starts_with("Exported ") {
                 app.set_positive_toast(notice);
             } else {
                 app.set_persistent_notice(notice);
@@ -630,6 +630,9 @@ pub(super) fn process_runner_local_event(
                 snapshot,
                 Some((fetch_seq, fetch_gen, dispatch_id)),
             );
+        }
+        RunnerLocalEvent::ExecutionTraceLoaded { thread_id, spans } => {
+            app.apply_execution_spans_loaded(&thread_id, spans);
         }
         RunnerLocalEvent::TurnEnqueueConfirmed {
             thread_id,

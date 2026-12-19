@@ -81,6 +81,8 @@ pub(super) fn is_idempotent_rpc(method: &str) -> bool {
             | "list_subagents"
             | "session.subagent_transcript"
             | "subagent_transcript"
+            | "session.execution_spans"
+            | "execution_spans"
             | "session.list_worktrees"
             | "list_worktrees"
             | "session.worktree_diff_preview"

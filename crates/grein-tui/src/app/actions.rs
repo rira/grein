@@ -431,6 +431,13 @@ pub enum AppAction {
         thread_id: String,
         subagent_id: String,
     },
+    FetchExecutionTrace {
+        thread_id: String,
+    },
+    ExportExecutionTrace {
+        path: std::path::PathBuf,
+        spans: Vec<grein_core::ExecutionSpan>,
+    },
     OpenLink {
         url: String,
     },

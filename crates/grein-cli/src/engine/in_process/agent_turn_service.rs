@@ -106,7 +106,6 @@ impl AgentTurnService {
 
     pub(super) async fn send_turn(&self, prompt: &str) -> Result<TurnDispatchResult, EngineError> {
         if !self.runtime.driver_registry.has_any_available_provider() {
-            let mut state = self.runtime.lock()?;
             let threads = self.runtime.storage.list_threads().map_err(storage_err)?;
             let target_agent = threads.iter().find(|t| t.kind == ThreadKind::Agent);
             if let Some(first_thread) = threads
@@ -120,7 +119,10 @@ impl AgentTurnService {
                     first_thread.kind
                 )));
             }
-            let parent = target_agent.map(|t| t.active_leaf_id).or(state.last_node);
+            let parent = match target_agent {
+                Some(agent_thread) => Some(agent_thread.active_leaf_id),
+                None => self.runtime.lock()?.last_node,
+            };
             let node_id = NodeId::new();
             let node = ConversationNode::new(node_id, parent, AuthorRole::User, prompt.to_string());
             self.runtime
@@ -132,6 +134,9 @@ impl AgentTurnService {
                     .storage
                     .update_thread_leaf(&agent_thread.id, &node_id)
                     .map_err(storage_err)?;
+            }
+            self.runtime.lock()?.last_node = Some(node_id);
+            if let Some(agent_thread) = target_agent {
                 self.runtime.emit_tui(EngineStreamEvent::UserTurnStarted {
                     thread_id: agent_thread.id.0.to_string(),
                     queue_id: None,
@@ -140,7 +145,6 @@ impl AgentTurnService {
                     attachment_count: 0,
                 });
             }
-            state.last_node = Some(node_id);
             return Ok(TurnDispatchResult {
                 node_id: node_id.0.to_string(),
             });
@@ -767,6 +771,7 @@ impl AgentTurnService {
             .respond_permission(record.json_rpc_id, Some(&option_id))
             .await
             .map_err(|e| EngineError::Transport(format!("respond_permission failed: {e}")))?;
+        self.runtime.span_collector.on_permission_resolved(&record.thread_id, &decision.request_id, decision.allow, decision.scope);
         if decision.allow {
             self.send_permission_listener_cmd(
                 &record.thread_id,
@@ -838,6 +843,7 @@ impl AgentTurnService {
 
     pub(super) async fn cancel_acp_session_only(&self, thread_id: &str) -> Result<(), EngineError> {
         if self.runtime.startup_cancels.trigger(thread_id) {
+            self.runtime.span_collector.on_cancel_requested(thread_id);
             self.runtime.reconcile_parent_idle(thread_id, true);
             return Ok(());
         }
@@ -874,11 +880,14 @@ impl AgentTurnService {
                 cmd_tx,
             )
         };
+        let in_flight = self.runtime.in_flight_turns.get(thread_id);
+        if session_info.is_some() || in_flight.is_some() {
+            self.runtime.span_collector.on_cancel_requested(thread_id);
+        }
         for rec in drained_perms {
             let _ = rec.driver.respond_permission(rec.json_rpc_id, None).await;
         }
         self.runtime.reconcile_parent_idle(thread_id, true);
-        let in_flight = self.runtime.in_flight_turns.get(thread_id);
         let grace = self.runtime.in_flight_turns.grace_timeout();
         let mut cancel_err: Option<EngineError> = None;
         if let Some((sid, provider_id, driver_scope_key)) = session_info {
