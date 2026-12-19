@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-19
+
+### Added
+- **Explicit Daemon Turn Queue, Multi-Instance Prompt Sync, Recall & Steer (`grein-core`, `grein-cli`, `grein-tui`):**
+  - Persisted queued, active, and completed user prompts (`UserTurnStatus`, `QueueState`) across connected TUI instances so two screens attached to the same workspace stay synchronized on every user prompt and active queue item.
+  - Added the interactive **Queued Strip** above the Composer showing queued prompts and a clickable **`[Resume]`** pill when paused, plus **`↑`** on an empty Composer (no pending attachments) to recall and edit unpicked queued turns, **`Ctrl+Enter`** to steer mid-turn or resume a paused queue, and **`/:resume-queue`** / **`/:unqueue`** commands.
+- **Granular Live Execution Phases & Scoped `Ctrl+C` Cancellation (`grein-core`, `grein-cli`, `grein-tui`):**
+  - Replaced generic busy indicators with structured `LiveThreadPhase` telemetry (`Connecting`, `Thinking`, `RunningTool`, `WaitingPermission`, `Cancelling`) surfaced live in transcripts and chrome headers.
+  - Focused `Ctrl+C` cancellation UX clearly distinguishes copyable active selections from cancelling the focused running turn, pausing the queue on scoped cancel and rendering timed feedback + turn-cancelled markers.
+- **Live Claude Subagent Transcript Streaming (`grein-cli`, `grein-tui`):**
+  - Added `ClaudeSubagentObserver` alongside `SubagentWatcher` Layer-1 ring buffer & push events so `INSPECT · SUBAGENT` and split inspector panes stream Claude subagent reasoning/tool steps live as they execute.
+- **Clickable Markdown Links & Native `OSC 8` Terminal Hyperlinks (`grein-tui`):**
+  - Added strict scheme-allowlisted (`http`, `https`, `mailto`, `file`) Markdown `[label](url)` links and bare `http://`/`https://` autolinking across single-pane transcripts, split panes, `SubagentInspector`, and the `/btw` (`SideQuestion`) modal.
+  - Implemented Two-Tier `LinkOpenerPort` + `OsLinkOpener` (macOS `open`, Linux `xdg-open`, Windows `PowerShell Start-Process` via env binding, WSL fallthrough) on plain non-drag single left-click (`Shift`/`Ctrl`/`Alt` and multi-clicks select cleanly), paired with `Osc8Backend<B>` native terminal hyperlinks gated by `TerminalCapabilities::osc8_hyperlinks` and `ScreenLinkOverlay` occlusion clipping against modals, `/btw`, autocomplete popups, and sidebar overlays.
+
+### Fixed
+- **Parent Hang, Unsolicited Stream Race & Reconnect Hardening (`grein-acp`, `grein-cli`, `grein-tui`):**
+  - Added `child.wait()` process exit monitoring, bounded `cancel_turn` grace aborts, `SessionRouter::alias_session` routing across remapped ACP session IDs, scope-gate handshake safety, and `HydratedThread.status` preservation across daemon reconnects so parent threads no longer hang or detach behind subagents or out-of-order prompt sync.
+- **Post-Wave 4 Quality, Line-Headroom & Docs Alignment (`grein-acp`, `grein-cli`, `grein-workspace`, `grein-tui`, `docs/`):**
+  - Split near-1,000-line test/module hotspots (`profile_runtime`, `stdio/tests`, `shell/tests`, `in_process_hardening`), extended Two-Tier `arch_rules_test` Rule 6/7 guards to Wave 4 `link_opener` & `osc8_backend` boundaries, pruned dead helpers, and aligned Help modal, `README.md`, `docs/FEATURES.md`, and `docs/KEYBINDINGS.md`.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added
