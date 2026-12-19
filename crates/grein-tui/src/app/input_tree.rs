@@ -51,6 +51,7 @@ impl App {
 
     fn after_tree_cursor_moved(&mut self) {
         self.clear_pane_selection();
+        self.reset_trace_inspector_state();
         let selected_node = self
             .thread_store
             .tree

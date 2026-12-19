@@ -37,7 +37,7 @@ On **macOS** and **Linux**, Grein avoids terminal-conflicting `Alt+1..9` and `Al
 | `Ctrl+Shift+↑/↓/←/→` (`Ctrl+Shift+Arrows`) | `focus_pane_up/down/left/right` | Move split focus geometrically in the chosen direction across visible split panes (`SplitDirection`: Up, Down, Left, Right). Users on Kitty/WezTerm can `:bind focus_pane_left alt+shift+left` etc. if preferred. |
 | `Ctrl+G z` / `Ctrl+G+z` *(customizable via `toggle_zoom`)* | `toggle_zoom` | Unbound by default (`Alt+Z` removed to avoid collisions). `Ctrl+G` then `z` (or `Ctrl+Z`) toggles sidebar zoom symmetrically: it hides the sidebar and returns to `WRITE`, and when `Ctrl+G` just unhid a hidden sidebar, pressing `z`/`Ctrl+Z` immediately returns to `WRITE` while keeping the sidebar visible. |
 | `Ctrl+O` | `toggle_cards` | Expand or collapse all tool-call and shell-execution cards in the active transcript and toggle the live plan checklist (`WRITE · AGENT` and `MANAGE`; passes straight through to the PTY in `WRITE · SHELL`). |
-| `Ctrl+Shift+T` | *(built-in)* | Toggle **`INSPECT · TRACE`** Execution Waterfall & Compact Trace Inspector in the right `Stage` pane (`WRITE` mode; also `t` in `MANAGE · GREIN` or `/:trace` / `/:trace close`). |
+| `Ctrl+Shift+T` | `toggle_trace` | Toggle **`INSPECT · TRACE`** Execution Waterfall & Compact Trace Inspector in the right `Stage` pane (`WRITE` mode; also `t` in `MANAGE · GREIN` or `/:trace` / `/:trace close`). |
 | `Ctrl+G 1..9` | *(built-in)* | Jump directly to depth-0 root thread `1..9` and immediately return to `WRITE`. |
 | `PageUp` / `PageDown` *(customizable via `scroll_up` / `scroll_down`)* | `scroll_up` / `scroll_down` | Unbound by default (`Alt+K`/`Alt+J` removed to avoid collisions). `PageUp`/`PageDown` scroll transcripts (`WRITE · AGENT`) and previews (`MANAGE`), while `Ctrl+U/D/B/F` scroll right-pane previews in `MANAGE` (`WRITE · SHELL` forwards `PageUp`/`PageDown` to the PTY). |
 | `Shift+↑` / `Shift+↓` | `tree_up` / `tree_down` | Step to the previous or next sibling thread at the current `parent_thread_id` depth (wraps around) and switch `sidebar_view` to `ᛇ Grein` (`prev_sibling`/`next_sibling` are unbound by default). |
@@ -143,7 +143,7 @@ Embedded terminal sessions spawn `$SHELL` (falling back to `/bin/sh`) with `GREI
 
 While the PTY child process is running:
 
-- **Intercept Allowlist:** Only active `write` keymap chords (defaults: `Ctrl+G`, `Ctrl+Shift+P`, `Shift+↑/↓/←/→`, minus `Ctrl+O` and the `alternate_screen` passthrough set when applicable) are intercepted by Grein.
+- **Intercept Allowlist:** Only active `write` keymap chords (defaults: `Ctrl+G`, `Ctrl+Shift+P`, `Ctrl+Shift+O`, `Ctrl+Shift+T`, `Ctrl+Shift+↑/↓/←/→`, and `Shift+↑/↓/←/→`, minus `Ctrl+O` and the `alternate_screen` passthrough set when applicable) are intercepted by Grein.
 - **Native Shell Passthrough:** `Tab`, `Shift+Tab`, `PageUp`, `PageDown`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Y`, `Ctrl+N`, `Ctrl+P`, `Ctrl+E`, `Ctrl+T`, `Ctrl+Q`, `Ctrl+F`, `Ctrl+C`, `Esc`, `?`, and all `F1..F12`/navigation keys pass straight to `vt_input::encode_key_event` (respecting `application_cursor` `CSI`/`SS3` mode, sending `\x1b[5~` / `\x1b[6~` for `PageUp` / `PageDown`). Embedded PTYs scrub `COLUMNS`/`LINES` and multiplexer env vars and emulate `CSI F/E/s/u/?1047/?1048`, `CSI 3 J`, `CSI ?2026` synchronized output, and `\r` overwrites cleanly.
 - **Swedish & International `AltGr`:** Printable non-control, non-ASCII-alphabetic characters arriving with `CONTROL | ALT` (such as `@`, `£`, `$`, `{`, `}`, `[`, `]`, `\`, `|`, `~`, `€`, `µ`) encode directly as raw UTF-8 bytes instead of being mangled into `Esc+Ctrl` sequences.
 - **`Ctrl+V` Raw `\x16` Preservation vs. `Cmd+V` / Bracketed Paste:** `FocusedPane::Terminal` does **not** intercept `Ctrl+V` as a clipboard paste shortcut; it forwards raw `0x16` (`\x16`) to the PTY so shell `quoted-insert` and Vim visual-block mode work natively. Paste into a live PTY using `Cmd+V` (`SUPER+V`), terminal bracketed paste (`\x1b[200~...\x1b[201~`), or middle-click.
@@ -221,7 +221,7 @@ Toggle `INSPECT · TRACE` in the right `Stage` pane with `t` (`MANAGE · GREIN`)
 | `←` / `h` and `→` / `l` | Collapse (`←`/`h`) or expand (`→`/`l`) turn groups, tool/wait children, and subagent rollups |
 | `Enter` | Toggle a compact ~12-line drill-down card for the selected span (with clickable `file://` path links) |
 | `y` / `c` | Copy the selected span's full raw detail to the clipboard |
-| `g` | Jump from the selected span to its Subagent Inspector (`INSPECT · SUBAGENT`) or transcript turn |
+| `g` | Jump to `INSPECT · SUBAGENT` when on a subagent (or subagent-child) row, or close `INSPECT · TRACE` back to the transcript on non-subagent rows |
 | `e` | Export the thread's spans locally in `grein.span/v1` NDJSON format (equivalent to `/:trace export [path]`) |
 | `t` / `Esc` | Close `INSPECT · TRACE` (`/:trace close`) and return to the previous view |
 
@@ -256,7 +256,7 @@ Mouse events are handled when no modal is open (`Permission`, `SessionPicker`, `
 | :--- | :--- | :--- |
 | **Left click** | Sidebar (`Tree`) | Focus `MANAGE`, select clicked thread/worktree row, and load PTY snapshot / diff preview |
 | **Left click** | `Composer` | Focus `WRITE · AGENT` (`Composer`) and clear pane selection |
-| **Left click** | Markdown / bare URL (`Transcript`, `SubagentInspector`, `/btw`) | Plain single left-click (`modifiers == NONE`, `click_count == 1`, non-drag) opens bare `http://`/`https://` URLs and Markdown `[label](url)` links (`http://`, `https://`, `mailto:`, `file://`); dragging, `Shift`/`Ctrl`/`Alt` clicks, and double/triple clicks select cleanly without triggering links. On **Ghostty, Kitty, WezTerm, iTerm2, Alacritty**, `Osc8Backend` also emits native `\x1b]8;;` hyperlinks for `Cmd+click` / hover |
+| **Left click** | Markdown / bare URL (`Transcript`, `SubagentInspector`, `TraceInspector`, `/btw`) | Plain single left-click (`modifiers == NONE`, `click_count == 1`, non-drag) opens bare `http://`/`https://` URLs and Markdown `[label](url)` links (`http://`, `https://`, `mailto:`, `file://`); dragging, `Shift`/`Ctrl`/`Alt` clicks, and double/triple clicks select cleanly without triggering links. On **Ghostty, Kitty, WezTerm, iTerm2, Alacritty**, `Osc8Backend` also emits native `\x1b]8;;` hyperlinks for `Cmd+click` / hover |
 | **Left click** | **Queued Strip** (above `Composer`) | Clicking the `[Resume]` pill resumes draining a paused turn queue; clicking a queued prompt recalls it back into `Composer` for editing and removes it from the turn queue |
 | **Left drag** | Right pane (`Transcript`, `Terminal`, `WorktreeDiff`) | Pane-scoped cell highlight clamped strictly inside `right_inner` (zero sidebar or `│` border bleed). Freezes a live PTY snapshot during drag, snaps wide CJK/emoji cells, strips trailing spaces, rejoins soft-wrapped lines, defers split focus changes during drag, and displays a transient bottom-bar copy hint (`Selection active · Ctrl+Shift+C / Right-click copy · Esc clear` on Standard, `Selection active · Cmd+C / Right-click copy · Esc clear` on macOS). Copy explicitly via `Ctrl+Shift+C` (any pane), `Ctrl+C` (focused pane/slot only), or right-click |
 | **Double-click** | Right pane | Select word run (`alphanumeric`/`_`, whitespace, or symbol run) (`400 ms` click window) |
@@ -436,6 +436,7 @@ Use `:bind <action> <chords>` or `/:bind <action> <chords>` to bind one or more 
 | `quick_switch` | `switch`, `jump` | `ctrl+shift+o,alt+o` | Open `fzf`-style thread/shell/group Quick-Switcher (`o` in `MANAGE`, `Ctrl+G o`, `:switch` / `:go`) |
 | `help` | `show_help` | `unbound` | Open help modal |
 | `toggle_cards` | `cards` | `ctrl+o` | Toggle tool/shell cards |
+| `toggle_trace` | `trace`, `waterfall` | `ctrl+shift+t` | Toggle execution trace waterfall |
 | `copy_reply` | `copy` | `unbound` | Copy last reply or terminal screen |
 | `quit` | `exit` | `unbound` | Quit Grein |
 | `focus_next_pane` | `next_pane`, `split_next` | `unbound` | Cycle focus to next split pane |

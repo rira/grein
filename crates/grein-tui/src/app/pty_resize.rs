@@ -114,7 +114,7 @@ impl App {
                 .subagent_inspector_scroll
                 .apply_max_scroll(sub_max);
         }
-        self.apply_trace_inspector_max_scroll(output.trace_max_scroll);
+        self.apply_trace_inspector_max_scroll(output.trace_max_scroll, output.trace_scroll_y);
         self.interaction.transcript_viewport_height = output.transcript_inner_height;
         self.composer.composer_scroll_y = output.composer_scroll_y;
         self.composer.last_composer_inner_width = output.composer_inner_width;
@@ -165,10 +165,14 @@ impl App {
         }
     }
 
-    pub(crate) fn apply_trace_inspector_max_scroll(&mut self, trace_max_scroll: Option<usize>) {
+    pub(crate) fn apply_trace_inspector_max_scroll(
+        &mut self,
+        trace_max_scroll: Option<usize>,
+        trace_scroll_y: usize,
+    ) {
         if let Some(max_scroll) = trace_max_scroll {
             if let Some(ref mut trace) = self.interaction.trace_inspector {
-                trace.apply_max_scroll(max_scroll);
+                trace.apply_layout(max_scroll, trace_scroll_y);
             }
         }
     }

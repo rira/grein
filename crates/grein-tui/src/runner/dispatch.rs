@@ -887,6 +887,12 @@ pub(super) fn dispatch_action(
                 let write_res = tokio::task::spawn_blocking(move || {
                     let ndjson =
                         grein_core::encode_spans_ndjson(&spans).map_err(std::io::Error::other)?;
+                    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "Refusing to export trace through symlink",
+                        ));
+                    }
                     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                         if !parent.exists() {
                             std::fs::create_dir_all(parent)?;

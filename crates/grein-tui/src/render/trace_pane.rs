@@ -1,4 +1,6 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use grein_core::{summarize_subagent_children, ExecutionSpan, SpanKind, SpanPhase};
@@ -30,6 +32,8 @@ pub struct TracePaneRenderInput<'a> {
     pub drilldown_open: bool,
     pub scroll_y: usize,
     pub auto_follow: bool,
+    pub ensure_selected_visible: bool,
+    pub thread_cwd: Option<String>,
     pub now_ms: u64,
     pub loading: bool,
     pub capture_lines: bool,
@@ -129,16 +133,25 @@ fn group_turns<'a>(spans: &'a [ExecutionSpan], now_ms: u64) -> Vec<TurnGroup<'a>
     let mut groups: Vec<TurnGroup<'a>> = by_trace.into_iter().map(|(trace_id, mut trace_spans)| {
         trace_spans.sort_by(|a, b| a.started_at_ms.cmp(&b.started_at_ms).then_with(|| a.span_id.cmp(&b.span_id)));
         let turn_span = trace_spans.iter().copied().find(|s| s.kind == SpanKind::Turn);
-        let turn_span_id = turn_span.map(|s| s.span_id.as_str());
         let start_ms = turn_span.map(|s| s.started_at_ms).or_else(|| trace_spans.iter().map(|s| s.started_at_ms).min()).unwrap_or(0);
         let max_end_ms = trace_spans.iter().map(|s| s.ended_at_ms.unwrap_or(now_ms)).max().unwrap_or(start_ms);
         let turn_end_ms = turn_span.map(|s| s.ended_at_ms.unwrap_or(now_ms)).unwrap_or(max_end_ms);
         let duration_ms = turn_span.map(|s| s.duration_ms(now_ms)).unwrap_or_else(|| max_end_ms.saturating_sub(start_ms));
         let span_ms = turn_end_ms.max(max_end_ms).saturating_sub(start_ms).max(1);
-        let (input_tokens, output_tokens) = match turn_span {
-            Some(ts) if ts.input_tokens.is_some() || ts.output_tokens.is_some() => (ts.input_tokens.unwrap_or(0), ts.output_tokens.unwrap_or(0)),
-            _ => trace_spans.iter().fold((0u64, 0u64), |(ai, ao), s| (ai.saturating_add(s.input_tokens.unwrap_or(0)), ao.saturating_add(s.output_tokens.unwrap_or(0)))),
-        };
+        let input_tokens = turn_span.and_then(|s| s.input_tokens).unwrap_or_else(|| {
+            trace_spans
+                .iter()
+                .filter(|s| s.kind != SpanKind::Turn)
+                .filter_map(|s| s.input_tokens)
+                .fold(0u64, u64::saturating_add)
+        });
+        let output_tokens = turn_span.and_then(|s| s.output_tokens).unwrap_or_else(|| {
+            trace_spans
+                .iter()
+                .filter(|s| s.kind != SpanKind::Turn)
+                .filter_map(|s| s.output_tokens)
+                .fold(0u64, u64::saturating_add)
+        });
         let subagent_count = trace_spans.iter().filter(|s| s.kind == SpanKind::Subagent).count();
         let wait_count = trace_spans.iter().filter(|s| s.kind == SpanKind::WaitPermission).count();
         let subagent_ids: HashSet<&str> = trace_spans
@@ -148,7 +161,7 @@ fn group_turns<'a>(spans: &'a [ExecutionSpan], now_ms: u64) -> Vec<TurnGroup<'a>
             .collect();
         let (mut children_by_parent, mut direct_children): (HashMap<&'a str, Vec<&'a ExecutionSpan>>, Vec<&'a ExecutionSpan>) = (HashMap::new(), Vec::new());
         for &span in &trace_spans {
-            if Some(span.span_id.as_str()) == turn_span_id { continue; }
+            if span.kind == SpanKind::Turn { continue; }
             match span.parent_span_id.as_deref() {
                 Some(pid) if pid != span.span_id && subagent_ids.contains(pid) => {
                     children_by_parent.entry(pid).or_default().push(span)
@@ -334,18 +347,99 @@ fn render_span_waterfall_line(
     WrappableLine::plain(line)
 }
 
-fn file_url_for_path(path: &str) -> Option<String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+fn is_rfc3986_path_unreserved_or_slash(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/')
+}
+
+fn percent_encode_file_path(path: &str, preserve_valid_escapes: bool) -> String {
+    let bytes = path.as_bytes();
+    let mut out = String::with_capacity(bytes.len() + 8);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if preserve_valid_escapes
+            && b == b'%'
+            && i + 2 < bytes.len()
+            && bytes[i + 1].is_ascii_hexdigit()
+            && bytes[i + 2].is_ascii_hexdigit()
+        {
+            out.push('%');
+            out.push((bytes[i + 1] as char).to_ascii_uppercase());
+            out.push((bytes[i + 2] as char).to_ascii_uppercase());
+            i += 3;
+            continue;
+        }
+        if is_rfc3986_path_unreserved_or_slash(b) {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+        i += 1;
+    }
+    out
+}
+
+fn normalize_lexical_abs_path(path: &Path) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for comp in path.components() {
+        match comp {
+            Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop();
+            }
+            Component::Normal(seg) => {
+                let s = seg.to_str()?;
+                if !s.is_empty() {
+                    parts.push(s.to_string());
+                }
+            }
+            Component::Prefix(_) => return None,
+        }
+    }
+    if parts.is_empty() {
         return None;
     }
-    if trimmed.starts_with("file://") {
-        Some(trimmed.to_string())
-    } else if trimmed.starts_with('/') {
-        Some(format!("file://{trimmed}"))
-    } else {
-        Some(format!("file:///{}", trimmed.trim_start_matches("./")))
+    Some(format!("/{}", parts.join("/")))
+}
+
+fn file_url_for_path(raw: &str, thread_cwd: Option<&str>) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
     }
+    if let Some(after_scheme) = trimmed
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("file://"))
+        .and_then(|_| trimmed.get(7..))
+    {
+        let rest = after_scheme
+            .strip_prefix("localhost")
+            .filter(|r| r.is_empty() || r.starts_with('/'))
+            .unwrap_or(after_scheme);
+        if !rest.starts_with('/') {
+            return None;
+        }
+        let normalized = normalize_lexical_abs_path(Path::new(rest))?;
+        return Some(format!("file://{}", percent_encode_file_path(&normalized, true)));
+    }
+    if matches!(trimmed, "." | "./" | ".." | "../")
+        || trimmed.ends_with("/.")
+        || trimmed.ends_with("/..")
+    {
+        return None;
+    }
+    let abs_path = if Path::new(trimmed).is_absolute() {
+        PathBuf::from(trimmed)
+    } else {
+        let cwd = thread_cwd.map(str::trim).filter(|c| !c.is_empty())?;
+        let cwd_path = Path::new(cwd);
+        if !cwd_path.is_absolute() {
+            return None;
+        }
+        cwd_path.join(trimmed)
+    };
+    let normalized = normalize_lexical_abs_path(&abs_path)?;
+    Some(format!("file://{}", percent_encode_file_path(&normalized, false)))
 }
 
 fn rail_row(rail: Style, rest: Vec<Span<'static>>) -> WrappableLine {
@@ -357,6 +451,7 @@ fn rail_row(rail: Style, rest: Vec<Span<'static>>) -> WrappableLine {
 
 fn push_drilldown_card_lines(
     span: &ExecutionSpan,
+    thread_cwd: Option<&str>,
     now_ms: u64,
     theme: &ThemePalette,
     next_link_id: &mut u32,
@@ -402,7 +497,7 @@ fn push_drilldown_card_lines(
     let link_style = rail.add_modifier(Modifier::UNDERLINED);
     let mut file_idx = 0usize;
     for path in &span.file_paths {
-        let Some(url) = file_url_for_path(path) else { continue };
+        let Some(url) = file_url_for_path(path, thread_cwd) else { continue };
         let prefix_label = if file_idx == 0 { "File:      " } else { "           " };
         file_idx += 1;
         let col_start = str_display_width("   │ ") + str_display_width(prefix_label);
@@ -454,7 +549,7 @@ fn build_trace_body_lines(input: &TracePaneRenderInput<'_>, inner_width: usize) 
         }
         if is_selected && input.drilldown_open {
             if let Some(span) = row.target_span {
-                push_drilldown_card_lines(span, input.now_ms, input.theme, &mut next_link_id, &mut out);
+                push_drilldown_card_lines(span, input.thread_cwd.as_deref(), input.now_ms, input.theme, &mut next_link_id, &mut out);
             }
         }
         if is_selected {
@@ -494,6 +589,8 @@ pub fn render_state_trace_pane(
             drilldown_open: trace.drilldown_open,
             scroll_y: trace.scroll_y,
             auto_follow: trace.auto_follow,
+            ensure_selected_visible: trace.ensure_selected_visible,
+            thread_cwd: state.effective_thread_cwd(&trace.thread_id),
             now_ms: crate::status::now_epoch_ms(),
             loading: trace.loading,
             capture_lines,
@@ -520,24 +617,44 @@ pub fn render_trace_pane(f: &mut Frame, area: Rect, input: TracePaneRenderInput<
     f.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 { return empty_render_result(); }
 
-    let (raw_lines, selected_raw_range) = build_trace_body_lines(&input, inner.width as usize);
-    let wrapped_line_counts: Vec<usize> = if input.auto_follow && selected_raw_range.is_some() {
-        raw_lines.iter().map(|w| wrap_tagged_lines_with_meta(vec![w.clone()], inner.width as usize).0.len().max(1)).collect()
-    } else {
-        Vec::new()
-    };
-    let (wrapped, meta) = wrap_tagged_lines_with_meta(raw_lines, inner.width as usize);
+    let width = inner.width as usize;
+    let (raw_lines, selected_raw_range) = build_trace_body_lines(&input, width);
+    let mut wrapped = Vec::with_capacity(raw_lines.len());
+    let mut meta = Vec::with_capacity(raw_lines.len());
+    let mut raw_wrapped_ranges = Vec::with_capacity(raw_lines.len());
+    for wline in raw_lines {
+        let start = wrapped.len();
+        let (mut w, mut m) = wrap_tagged_lines_with_meta(vec![wline], width);
+        wrapped.append(&mut w);
+        meta.append(&mut m);
+        raw_wrapped_ranges.push((start, wrapped.len().saturating_sub(1)));
+    }
     let viewport_h = inner.height as usize;
     let max_scroll = wrapped.len().saturating_sub(viewport_h);
-    let scroll_y = if input.auto_follow {
-        if let Some((raw_start, raw_end)) = selected_raw_range {
-            let sel_start: usize = wrapped_line_counts[..raw_start].iter().sum();
-            let sel_end: usize = wrapped_line_counts[..=raw_end].iter().sum::<usize>().saturating_sub(1);
-            if sel_end >= viewport_h { sel_end.saturating_add(1).saturating_sub(viewport_h).min(sel_start).min(max_scroll) } else { 0 }
-        } else { 0 }
+    let mut scroll_y = if input.auto_follow && input.selected_row == 0 {
+        0
     } else {
         input.scroll_y.min(max_scroll)
     };
+    if input.auto_follow || input.ensure_selected_visible {
+        if let Some((raw_start, raw_end)) = selected_raw_range {
+            if let (Some(&(sel_start, _)), Some(&(_, sel_end))) = (
+                raw_wrapped_ranges.get(raw_start),
+                raw_wrapped_ranges.get(raw_end),
+            ) {
+                if sel_end >= scroll_y.saturating_add(viewport_h) {
+                    scroll_y = sel_end
+                        .saturating_add(1)
+                        .saturating_sub(viewport_h)
+                        .min(sel_start);
+                }
+                if sel_start < scroll_y {
+                    scroll_y = sel_start;
+                }
+                scroll_y = scroll_y.min(max_scroll);
+            }
+        }
+    }
     let start = scroll_y.min(wrapped.len());
     let end = start.saturating_add(viewport_h).min(wrapped.len());
     f.render_widget(Paragraph::new(wrapped[start..end].to_vec()).scroll((0, 0)), inner);
@@ -585,6 +702,7 @@ mod tests {
         TracePaneRenderInput {
             thread_title, spans, expanded_turns, expanded_subagents,
             selected_row: 0, drilldown_open: false, scroll_y: 0, auto_follow: true,
+            ensure_selected_visible: true, thread_cwd: Some("/repo".to_string()),
             now_ms: 8_000, loading: false, capture_lines: false, is_focused: true, borders: Borders::ALL, theme,
         }
     }
@@ -672,7 +790,7 @@ mod tests {
         let (_, res) = render_to_string(90, 18, input);
 
         let plain_lines: Vec<String> = res.lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
-        for expected_url in ["file:///crates/grein-tui/src/lib.rs", "file:///workspace/src/main.rs"] {
+        for expected_url in ["file:///repo/crates/grein-tui/src/lib.rs", "file:///workspace/src/main.rs"] {
             assert!(sanitize_osc8_url(expected_url).is_some());
             let idx = plain_lines.iter().position(|l| l.contains(expected_url)).expect("file link line missing");
             let col_start = str_display_width(&plain_lines[idx][..plain_lines[idx].find(expected_url).unwrap()]);
@@ -701,5 +819,37 @@ mod tests {
 
         let (zero_out, zero_res) = render_to_string(0, 0, base_input("Zero", &[], &empty_turns, &empty_sa, &theme));
         assert!(zero_out.is_empty() && zero_res.inner_rect.is_none());
+    }
+
+    #[test]
+    fn file_url_for_path_normalizes_encodes_and_rejects_invalid_targets() {
+        assert_eq!(file_url_for_path("/tmp/100% ok#1.rs", None).as_deref(), Some("file:///tmp/100%25%20ok%231.rs"));
+        assert_eq!(file_url_for_path("file:///tmp/100%25%20ok%231.rs", None).as_deref(), Some("file:///tmp/100%25%20ok%231.rs"));
+        assert_eq!(file_url_for_path("src/a?b=1.rs", Some("/repo")).as_deref(), Some("file:///repo/src/a%3Fb%3D1.rs"));
+        assert_eq!(file_url_for_path("src/lib.rs", None), None);
+        assert_eq!(file_url_for_path("src/lib.rs", Some("relative/cwd")), None);
+        assert_eq!(file_url_for_path("", Some("/repo")), None);
+        assert_eq!(file_url_for_path(".", Some("/repo")), None);
+        assert_eq!(file_url_for_path("./", Some("/repo")), None);
+        assert_eq!(file_url_for_path("..", Some("/repo")), None);
+        assert_eq!(file_url_for_path("file://", Some("/repo")), None);
+        assert_eq!(file_url_for_path("file:///", Some("/repo")), None);
+    }
+
+    #[test]
+    fn group_turns_sums_child_output_tokens_when_turn_lacks_output_tokens_and_excludes_extra_turns() {
+        let mut t_primary = mk_span("tr-1", "t-1", None, SpanKind::Turn, "turn", SpanPhase::Completed, 100, Some(500));
+        t_primary.input_tokens = Some(500);
+        t_primary.output_tokens = None;
+        let t_extra = mk_span("tr-1", "t-extra", None, SpanKind::Turn, "extra turn", SpanPhase::Completed, 200, Some(400));
+        let mut tool = mk_span("tr-1", "tl-1", Some("t-1"), SpanKind::Tool, "Edit", SpanPhase::Completed, 150, Some(300));
+        (tool.input_tokens, tool.output_tokens) = (Some(999), Some(42));
+        let spans = vec![t_primary, t_extra, tool];
+        let groups = group_turns(&spans, 1_000);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].input_tokens, 500);
+        assert_eq!(groups[0].output_tokens, 42);
+        assert_eq!(groups[0].direct_children.len(), 1);
+        assert_eq!(groups[0].direct_children[0].span_id, "tl-1");
     }
 }

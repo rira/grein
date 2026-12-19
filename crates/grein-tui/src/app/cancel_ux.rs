@@ -75,9 +75,14 @@ impl App {
                 if self.interaction.inspected_subagent.is_some() {
                     return sel.pane == SelectionPane::SubagentInspector;
                 }
+                if self.interaction.trace_inspector.is_some() {
+                    return sel.pane == SelectionPane::TraceInspector;
+                }
                 if matches!(
                     sel.pane,
-                    SelectionPane::WorktreeDiff | SelectionPane::SubagentInspector
+                    SelectionPane::WorktreeDiff
+                        | SelectionPane::SubagentInspector
+                        | SelectionPane::TraceInspector
                 ) {
                     return false;
                 }
@@ -107,6 +112,17 @@ impl App {
                     && self.interaction.inspected_subagent.is_some()
                     && self.split.is_stage_focused();
             }
+            if sel.pane == SelectionPane::TraceInspector {
+                return self.interaction.focused_pane == FocusedPane::Transcript
+                    && self.interaction.trace_inspector.is_some()
+                    && self.split.is_stage_focused();
+            }
+            if self.interaction.focused_pane == FocusedPane::Transcript
+                && (self.is_focused_subagent_inspector_active()
+                    || self.is_focused_trace_inspector_active())
+            {
+                return false;
+            }
             if self.interaction.focused_pane == FocusedPane::Terminal
                 && sel.pane != SelectionPane::Terminal
             {
@@ -128,6 +144,11 @@ impl App {
         {
             return sel.pane == SelectionPane::SubagentInspector;
         }
+        if self.interaction.focused_pane != FocusedPane::Tree
+            && self.is_focused_trace_inspector_active()
+        {
+            return sel.pane == SelectionPane::TraceInspector;
+        }
 
         match self.interaction.focused_pane {
             FocusedPane::Tree => {
@@ -135,9 +156,13 @@ impl App {
                     sel.pane == SelectionPane::WorktreeDiff
                 } else if self.interaction.inspected_subagent.is_some() {
                     sel.pane == SelectionPane::SubagentInspector
+                } else if self.interaction.trace_inspector.is_some() {
+                    sel.pane == SelectionPane::TraceInspector
                 } else if matches!(
                     sel.pane,
-                    SelectionPane::WorktreeDiff | SelectionPane::SubagentInspector
+                    SelectionPane::WorktreeDiff
+                        | SelectionPane::SubagentInspector
+                        | SelectionPane::TraceInspector
                 ) {
                     false
                 } else {
@@ -157,6 +182,8 @@ impl App {
             FocusedPane::Transcript => {
                 if self.interaction.inspected_subagent.is_some() {
                     sel.pane == SelectionPane::SubagentInspector
+                } else if self.interaction.trace_inspector.is_some() {
+                    sel.pane == SelectionPane::TraceInspector
                 } else {
                     sel.pane == SelectionPane::Transcript
                         && sel
