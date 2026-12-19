@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-19
+
+### Added
+- **Execution Waterfall Inspector (`grein-tui`, `grein-cli`, `grein-core`):**
+  - Added the read-only `INSPECT · TRACE` execution waterfall view toggled via **`Ctrl+Shift+T`** (`WRITE` mode), **`t`** (`MANAGE · GREIN`), **`/:trace`**, or clicking/drilling into live turns, subagents, phases, tools, permissions, shell steps, and subagent timeline events.
+  - Renders newest-first turn groups with wall-clock / relative `[+offset • duration]` bars, status badges, collapsible turn trees (`Enter`/`←`/`→`), row selection (`↑`/`↓`/`j`/`k`), drill-down card (`Enter`) with `Summary`, `Detail`, `Error`, `Exit`, and clickable `file://` path links (plus `OSC 8` terminal hyperlinks), and jump-to-subagent (`g`) directly into `INSPECT · SUBAGENT`.
+  - Supports text selection and cross-platform copy (`Ctrl+C`/`Cmd+C`/`Ctrl+Shift+C`/right-click) in both single-pane and split views, plus synchronized Stage preview mounting in split mode.
+- **Open `grein.span/v1` NDJSON Trace Schema & Export (`grein-core`, `grein-tui`):**
+  - Added the versioned `ExecutionSpan` data model (`schema_version = "grein.span/v1"`) with strict read/write schema validation, cyclic-safe `topological_order_spans` parent-before-child ordering, and lossless NDJSON round-trip encoding/decoding.
+  - Added `/:trace export [path]` (`DEFAULT_MAX_TRACE_TURNS = 50`, `DEFAULT_MAX_TRACE_SPANS_PER_THREAD = 5_000`) with case-insensitive `export`, quoted path handling, `~/...` expansion, symlink-target guards, and non-destructive directory creation.
+- **SQLite Execution Span Persistence, Live Collector & JSON-RPC (`grein-core`, `grein-cli`):**
+  - Added the SQLite `execution_spans` table (schema v9) with cascading thread cleanup, whole-trace oldest-first turn/span pruning (preserving parent ancestors), and `delete_execution_spans_by_parent` cleanup on subagent replacement transcripts (`replace: true`).
+  - Added `SpanCollectorHost` & `ThreadSpanTracker` streaming `EngineStreamEvent::ExecutionSpanUpdated` deltas across tools, thoughts, permissions (restoring parent turns on denial without leaving stuck `WaitingPermission` state), subagents (preserving terminal state against late observer events), cancellations, and session resets.
+  - Added daemon JSON-RPC method `session.execution_spans` (plus alias `execution_spans`) with backward-compatible empty-list fallback on older daemons.
+
 ## [0.16.0] - 2026-12-19
 
 ### Added
