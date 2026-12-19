@@ -108,7 +108,7 @@ fn linked_worktree_reports_worktree_flag_and_isolated_dirty_count() {
             branch: Some("wt-branch".to_string()),
             dirty_count: 1,
             is_worktree: true,
-            added_lines: 0,
+            added_lines: 1,
             deleted_lines: 0,
         }
     );
