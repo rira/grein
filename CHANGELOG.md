@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-12-19
+
+### Fixed
+- **Racy-Git Snapshot Capture Consistency (`grein-workspace`):** Preserved the real `.git/index` modification timestamp on the temporary `GIT_INDEX_FILE` inside `capture_worktree_tree` (falling back to a fresh index if copying or preserving the timestamp fails) so same-size overwrites written within the commit mtime tick are reliably detected and captured.
+
 ## [0.20.2] - 2026-12-19
 
 ### Fixed
