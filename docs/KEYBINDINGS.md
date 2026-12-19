@@ -17,6 +17,7 @@
 | **`INSPECT`** | `INSPECT · TRACE` | Execution Waterfall & Compact Trace Inspector (right `Stage` pane; auto-mounts in `2×2` grid) | Trace waterfall & ~12-line drill-down card (`Esc`/`t` closes) |
 | **`TOWER`** | `TOWER · LIVE` | Live Multi-Agent Control Tower (`StageViewId::ControlTower` in right `Stage` pane) | Fleet triage table & bottom command-preview strip (`Esc` closes) |
 | **`RACE`** | `RACE · SCORECARD` | Fork-and-Race Scorecard (`StageViewId::RaceScorecard` in right `Stage` pane) | Parallel racer comparison, preflight status & armed resolution (`Esc` closes) |
+| **`SNAPSHOTS`** | `SNAPSHOTS · TIMELINE` | Time-Travel Snapshots & Checkpoints (`StageViewId::Snapshots` in right `Stage` pane) | Checkpoint timeline, inline diff preview (`d`) & armed rewind/restore (`Esc` closes) |
 
 > Running with `grein --sandbox` also adds a bold **`SANDBOX`** badge pill right after the mode pill; when attached to the global background server and the event stream drops, a **`disconnected · reconnecting`** (or **`reconnecting`** on narrow panes) badge appears while auto-reconnecting.
 
@@ -242,16 +243,35 @@ Launch parallel isolated races with `/:race` (`:race` in the Command Palette) an
 | `d` / `t` | Open worktree diff preview (`d`) or `INSPECT · TRACE` (`t`) for the selected racer |
 | `Esc` / `q` | Disarm pending confirmation if active, otherwise close `RACE · SCORECARD` |
 
+### Time-Travel Snapshots (`SNAPSHOTS · TIMELINE`)
+
+Open the thread checkpoint timeline in the right `Stage` pane with `/:snapshots` (`:snapshots`, `s` in `INSPECT · TRACE`, or `/:snapshots close`; can be disabled at startup via `disabled_stage_views = "snapshots"`), and save manual checkpoints anytime via `/:checkpoint [label]` (`:checkpoint`):
+
+| Key | Behavior |
+| :--- | :--- |
+| `j` / `↓` and `k` / `↑` *(or click)* | Move selection across captured checkpoints (`Turn`, `Edit`, `Manual`, `Safety`, `Fork`) |
+| `s` | Capture a new manual checkpoint (`CreateSnapshot`) |
+| `p` | Toggle `📌` pin protection (pinned checkpoints are excluded from auto-pruning) |
+| `d` | Toggle inline colorized diff preview vs current workspace (`DiffSnapshot`) |
+| `Ctrl+U` / `Ctrl+D`, `PgUp` / `PgDn` | Scroll checkpoint list (or inline diff preview when open) |
+| `f` | Arm **Rewind & Fork** from the selected checkpoint into a new child branch |
+| `r` | Arm **In-Place File Restore** (automatically captures a `Safety` checkpoint first) |
+| `R` | Arm **Restore Files + Conversation** (rewinds workspace files and conversation head) |
+| `y` / `n` *(or `Esc`)* | Confirm (`y`) or disarm (`n` / `Esc`) the armed confirmation strip |
+| `Esc` / `q` | Disarm pending confirmation if active, otherwise close `SNAPSHOTS · TIMELINE` |
+
 ### Execution Waterfall & Compact Trace Inspector (`INSPECT · TRACE`)
 
-Toggle `INSPECT · TRACE` in the right `Stage` pane with `t` (`MANAGE · GREIN`), `Ctrl+Shift+T` (`WRITE`), or `/:trace` / `/:trace close`. Turns for the active thread group with proportional latency bars, `in / out` token counts, collapsed 1-line subagent rollups (`Read(3) · Edit(2) ✓`), and bounded SQLite retention (latest 50 turns / 5,000 spans per thread).
+Toggle `INSPECT · TRACE` in the right `Stage` pane with `t` (`MANAGE · GREIN`), `Ctrl+Shift+T` (`WRITE`), or `/:trace` / `/:trace close`. Turns for the active thread group with proportional latency bars, `in / out` token counts, collapsed 1-line subagent rollups (`Read(3) · Edit(2) ✓`), `⟲` checkpoint badges on turns/tools, and bounded SQLite retention (latest 50 turns / 5,000 spans per thread).
 
 | Key | Behavior |
 | :--- | :--- |
 | `j` / `↓` and `k` / `↑` | Move selection down / up across turns, tool/wait spans, and collapsed subagent rollups |
 | `←` / `h` and `→` / `l` | Collapse (`←`/`h`) or expand (`→`/`l`) turn groups, tool/wait children, and subagent rollups |
-| `Enter` | Toggle a compact ~12-line drill-down card for the selected span (with clickable `file://` path links) |
+| `Enter` | Toggle a compact ~12-line drill-down card for the selected span (with `"Checkpoint:"` details & clickable `file://` path links) |
 | `y` / `c` | Copy the selected span's full raw detail to the clipboard |
+| `f` | Rewind & Fork directly from the checkpoint attached to the selected turn or tool span |
+| `s` | Open `SNAPSHOTS · TIMELINE` for the traced thread |
 | `g` | Jump to `INSPECT · SUBAGENT` when on a subagent (or subagent-child) row, or close `INSPECT · TRACE` back to the transcript on non-subagent rows |
 | `e` | Export the thread's spans locally in `grein.span/v1` NDJSON format (equivalent to `/:trace export [path]`) |
 | `t` / `Esc` | Close `INSPECT · TRACE` (`/:trace close`) and return to the previous view |
@@ -322,6 +342,8 @@ In **`WRITE · AGENT` (Composer)**, **all** Grein commands strictly require the 
 | `/:trace` | `/:trace close`, `/:trace export [path]`, `:trace` | Toggle `INSPECT · TRACE` Execution Waterfall (`/:trace`, `/:trace close`) or export local `grein.span/v1` NDJSON (`/:trace export [path]`) |
 | `/:tower` | `/:tower close`, `:tower` | Toggle `TOWER · LIVE` Live Multi-Agent Control Tower fleet triage dashboard (`Ctrl+Shift+G` in `WRITE`, `c` in `MANAGE`) |
 | `/:race` | `:race`, `/:race [prompt]` | Open **Fork & Race** launcher modal (`2–3` isolated parallel racer branches) or reopen `RACE · SCORECARD` |
+| `/:snapshots` | `/:snapshots close`, `:snapshots`, `:snaps` | Toggle **`SNAPSHOTS · TIMELINE`** Time-Travel Checkpoints & Snapshots in `Stage` |
+| `/:checkpoint` | `/:checkpoint [label]`, `:checkpoint` | Capture a manual workspace checkpoint (`GitTree` or `ShadowCopy`) for the active thread |
 | `/:copy` | `:copy` | `/:copy` (last reply or PTY screen), `/:copy code` (last fenced code block), `/:copy all` (full transcript) |
 | `/:commands` | `:commands` | Fetch and display ACP-advertised agent slash commands (`available_commands_update`) |
 | `/:agent` | `:agent`, `:<provider> [title]` | Bare `/:agent` / `:agent` opens **`Select Agent`** modal. With `<provider> [title]` (or `:<provider> [title]` in palette), spawns a sibling thread inheriting `cwd` and sharing `parent_thread_id` (`None` at root depth 0, `Some(parent)` in sub-trees), then focuses `WRITE · AGENT` |

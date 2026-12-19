@@ -6,7 +6,7 @@ use ratatui::widgets::Borders;
 use ratatui::Frame;
 
 use crate::app::tower_rows::TowerHitRow;
-use crate::app::{AppState, RaceHitRow, TranscriptRenderCache};
+use crate::app::{AppState, RaceHitRow, SnapshotHitRow, TranscriptRenderCache};
 use crate::markdown::LineMeta;
 use crate::search::TranscriptSearchState;
 use crate::split::{SlotId, SplitPaneKind};
@@ -19,7 +19,7 @@ use super::panes::{
     render_agent_transcript_pane, render_terminal_pane_with_color_support,
     render_worktree_diff_pane, render_worktree_diff_pane_opts,
 };
-use super::{race_pane, screen_links, subagent_pane, tower_pane, trace_pane};
+use super::{race_pane, screen_links, snapshots_pane, subagent_pane, tower_pane, trace_pane};
 
 pub(super) struct SinglePaneOverlayFlags {
     pub(super) show_composer: bool,
@@ -47,10 +47,13 @@ pub(super) fn single_pane_overlay_flags(
         && state.interaction.control_tower.is_some();
     let showing_race_scorecard = active_stage_view == Some(StageViewId::RaceScorecard)
         && state.interaction.race_scorecard.is_some();
+    let showing_snapshots = active_stage_view == Some(StageViewId::Snapshots)
+        && state.interaction.snapshots_timeline.is_some();
     let any_inspector_or_stage_view = showing_subagent_inspector
         || showing_trace_inspector
         || showing_control_tower
-        || showing_race_scorecard;
+        || showing_race_scorecard
+        || showing_snapshots;
     SinglePaneOverlayFlags {
         show_composer: !active_is_terminal
             && !display_is_terminal
@@ -84,6 +87,7 @@ pub(super) struct StageOverlayRender {
     pub(super) link_runs: Vec<ScreenLinkRun>,
     pub(super) tower_hit_map: Vec<TowerHitRow>,
     pub(super) race_hit_map: Vec<RaceHitRow>,
+    pub(super) snapshots_hit_map: Vec<SnapshotHitRow>,
 }
 
 pub(super) fn try_render_stage_overlay(
@@ -125,6 +129,7 @@ pub(super) fn try_render_stage_overlay(
             link_runs: Vec::new(),
             tower_hit_map: Vec::new(),
             race_hit_map: Vec::new(),
+            snapshots_hit_map: Vec::new(),
         });
     }
 
@@ -173,6 +178,7 @@ pub(super) fn try_render_stage_overlay(
             link_runs,
             tower_hit_map: Vec::new(),
             race_hit_map: Vec::new(),
+            snapshots_hit_map: Vec::new(),
         });
     }
 
@@ -215,6 +221,7 @@ pub(super) fn try_render_stage_overlay(
             link_runs,
             tower_hit_map: Vec::new(),
             race_hit_map: Vec::new(),
+            snapshots_hit_map: Vec::new(),
         });
     }
 
@@ -242,6 +249,7 @@ pub(super) fn try_render_stage_overlay(
                     link_runs: Vec::new(),
                     tower_hit_map: tw_res.hit_map,
                     race_hit_map: Vec::new(),
+                    snapshots_hit_map: Vec::new(),
                 });
             }
         }
@@ -267,6 +275,34 @@ pub(super) fn try_render_stage_overlay(
                     link_runs: Vec::new(),
                     tower_hit_map: Vec::new(),
                     race_hit_map: rc_res.hit_map,
+                    snapshots_hit_map: Vec::new(),
+                });
+            }
+        }
+        Some(StageViewId::Snapshots) => {
+            if let Some(ref timeline) = state.interaction.snapshots_timeline {
+                let sn_res = snapshots_pane::render_snapshots_timeline_pane(
+                    f,
+                    ctx.area,
+                    state,
+                    theme,
+                    timeline,
+                    ctx.borders,
+                    ctx.pane_focused,
+                    ctx.slot_badge,
+                    ctx.home_dir,
+                );
+                return Some(StageOverlayRender {
+                    kind: SplitPaneKind::StageView(StageViewId::Snapshots),
+                    inner_rect: sn_res.inner_rect,
+                    scroll_y: sn_res.scroll_y,
+                    max_scroll: sn_res.max_scroll,
+                    lines: Arc::new(Vec::new()),
+                    meta: Arc::new(Vec::new()),
+                    link_runs: Vec::new(),
+                    tower_hit_map: Vec::new(),
+                    race_hit_map: Vec::new(),
+                    snapshots_hit_map: sn_res.hit_map,
                 });
             }
         }
@@ -310,6 +346,9 @@ pub(super) struct SinglePaneRightOutput {
     pub(super) race_max_scroll: Option<usize>,
     pub(super) race_scroll_y: usize,
     pub(super) race_hit_map: Vec<RaceHitRow>,
+    pub(super) snapshots_max_scroll: Option<usize>,
+    pub(super) snapshots_scroll_y: usize,
+    pub(super) snapshots_hit_map: Vec<SnapshotHitRow>,
     pub(super) right_inner: Option<Rect>,
     pub(super) transcript_scroll_y: usize,
     pub(super) rendered_lines: Arc<Vec<Line<'static>>>,
@@ -340,6 +379,9 @@ pub(super) fn render_single_pane_right_pane(
         race_max_scroll: None,
         race_scroll_y: 0,
         race_hit_map: Vec::new(),
+        snapshots_max_scroll: None,
+        snapshots_scroll_y: 0,
+        snapshots_hit_map: Vec::new(),
         right_inner: None,
         transcript_scroll_y: 0,
         rendered_lines: Arc::new(Vec::new()),
@@ -406,6 +448,13 @@ pub(super) fn render_single_pane_right_pane(
                 out.race_max_scroll = Some(overlay.max_scroll);
                 out.race_scroll_y = overlay.scroll_y;
                 out.race_hit_map = overlay.race_hit_map;
+                out.max_scroll = overlay.max_scroll;
+                out.transcript_scroll_y = overlay.scroll_y;
+            }
+            SplitPaneKind::StageView(StageViewId::Snapshots) => {
+                out.snapshots_max_scroll = Some(overlay.max_scroll);
+                out.snapshots_scroll_y = overlay.scroll_y;
+                out.snapshots_hit_map = overlay.snapshots_hit_map;
                 out.max_scroll = overlay.max_scroll;
                 out.transcript_scroll_y = overlay.scroll_y;
             }
