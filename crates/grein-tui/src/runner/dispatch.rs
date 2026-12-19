@@ -97,6 +97,7 @@ pub(super) enum RunnerLocalEvent {
         err: String,
     },
     WorktreesPruned(String),
+    WorktreeDiffStatsLoaded(Vec<grein_core::WorktreeDiffStat>),
     AutocompleteContextLoaded {
         cwd: Option<String>,
         generation: u64,
@@ -933,6 +934,7 @@ pub(super) fn dispatch_action(
         | AppAction::SwitchThreadWorktree { .. }
         | AppAction::RemoveWorktree { .. }
         | AppAction::FetchWorktreeDiff { .. }
+        | AppAction::FetchWorktreeDiffStats { .. }
         | AppAction::PruneWorktrees
         | AppAction::SaveDefaultAgentProvider { .. }
         | AppAction::SaveThemePreference { .. }

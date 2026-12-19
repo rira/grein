@@ -219,3 +219,18 @@ pub struct WorktreeEntry {
     pub deleted_lines: usize,
     pub attached_thread_ids: Vec<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct WorktreeDiffStat {
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub files_changed: usize,
+    #[serde(default)]
+    pub insertions: usize,
+    #[serde(default)]
+    pub deletions: usize,
+    #[serde(default)]
+    pub dirty: bool,
+}

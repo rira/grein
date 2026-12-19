@@ -251,3 +251,23 @@ impl Default for UiPrefsState {
         }
     }
 }
+
+impl super::types::App {
+    pub fn apply_stage_view_prefs(&mut self, prefs: &grein_core::prefs::StageViewPrefs) {
+        self.interaction.stage_views =
+            crate::stage_views::StageViewRegistry::from_disabled_slugs(&prefs.disabled_stage_views);
+        if !self
+            .interaction
+            .stage_views
+            .is_enabled(crate::stage_views::StageViewId::ControlTower)
+            && self.is_control_tower_visible()
+        {
+            self.exit_control_tower();
+        }
+    }
+
+    pub fn sync_stage_views_from_ui_prefs(&mut self, ui: &BTreeMap<String, String>) {
+        let prefs = grein_core::prefs::StageViewPrefs::from_entries(ui);
+        self.apply_stage_view_prefs(&prefs);
+    }
+}

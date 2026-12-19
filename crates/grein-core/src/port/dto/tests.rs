@@ -221,3 +221,43 @@ fn turn_cancelled_event_serde_roundtrip_and_compat() {
             .expect("decode minimal TurnCancelled");
     assert_eq!(legacy_decoded, minimal);
 }
+
+#[test]
+fn worktree_diff_stat_and_event_serde_roundtrip() {
+    let minimal: WorktreeDiffStat =
+        serde_json::from_str(r#"{"thread_id":"t-1"}"#).expect("decode minimal WorktreeDiffStat");
+    assert_eq!(
+        minimal,
+        WorktreeDiffStat {
+            thread_id: "t-1".to_string(),
+            branch: None,
+            files_changed: 0,
+            insertions: 0,
+            deletions: 0,
+            dirty: false,
+        }
+    );
+    let min_json = serde_json::to_string(&minimal).expect("encode minimal WorktreeDiffStat");
+    assert!(!min_json.contains("branch"));
+
+    let full = WorktreeDiffStat {
+        thread_id: "t-2".to_string(),
+        branch: Some("feat/diff".to_string()),
+        files_changed: 3,
+        insertions: 42,
+        deletions: 7,
+        dirty: true,
+    };
+    let full_json = serde_json::to_string(&full).expect("encode full WorktreeDiffStat");
+    let full_decoded: WorktreeDiffStat =
+        serde_json::from_str(&full_json).expect("decode full WorktreeDiffStat");
+    assert_eq!(full_decoded, full);
+
+    let event = EngineStreamEvent::WorktreeDiffStatsUpdated {
+        stats: vec![full, minimal],
+    };
+    let event_json = serde_json::to_string(&event).expect("encode WorktreeDiffStatsUpdated");
+    let event_decoded: EngineStreamEvent =
+        serde_json::from_str(&event_json).expect("decode WorktreeDiffStatsUpdated");
+    assert_eq!(event_decoded, event);
+}

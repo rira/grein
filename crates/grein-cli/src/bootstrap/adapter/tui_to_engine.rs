@@ -13,7 +13,7 @@ use grein_tui::engine_port::{
     HydratedSession, HydratedThread, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
     RemovedQueuedTurn, SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot,
     SubagentTranscriptSnapshot, ThreadMeta, TuiEngineEvent, TuiEnginePort, UserPreferencesSnapshot,
-    WorktreeEntry,
+    WorktreeDiffStat, WorktreeEntry,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -623,6 +623,17 @@ where
 
     async fn worktree_diff_preview(&self, path: &str) -> io::Result<String> {
         self.client.worktree_diff_preview(path).await.map_err(to_io)
+    }
+
+    async fn worktree_diff_stats(
+        &self,
+        thread_ids: Option<&[String]>,
+    ) -> Result<Vec<WorktreeDiffStat>, String> {
+        match self.client.worktree_diff_stats(thread_ids).await {
+            Ok(stats) => Ok(stats),
+            Err(err) if is_unsupported_engine_error(&err) => Ok(Vec::new()),
+            Err(err) => Err(err.to_string()),
+        }
     }
 
     async fn prune_worktrees(&self) -> io::Result<String> {

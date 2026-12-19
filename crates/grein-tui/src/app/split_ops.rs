@@ -72,6 +72,7 @@ impl App {
         if self.is_worktree_diff_preview()
             || self.interaction.inspected_subagent.is_some()
             || self.interaction.trace_inspector.is_some()
+            || self.interaction.control_tower.is_some()
         {
             return true;
         }
@@ -339,6 +340,9 @@ impl App {
             if self.interaction.trace_inspector.is_some() {
                 self.exit_trace_inspector();
             }
+            if self.interaction.control_tower.is_some() {
+                self.exit_control_tower();
+            }
             if !self.active_is_group() {
                 self.interaction.focused_pane = if self.active_is_terminal() {
                     FocusedPane::Terminal
@@ -355,6 +359,7 @@ impl App {
         }
         self.clear_inspected_subagent();
         self.reset_trace_inspector_state();
+        self.reset_control_tower_state();
         if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
             if !self.thread_store.threads.iter().any(|t| t.id == tid) {
                 return false;
@@ -424,6 +429,9 @@ impl App {
             }
             if self.interaction.trace_inspector.is_some() {
                 self.exit_trace_inspector();
+            }
+            if self.interaction.control_tower.is_some() {
+                self.exit_control_tower();
             }
             if self.interaction.focused_pane == FocusedPane::Tree && !self.active_is_group() {
                 self.interaction.focused_pane = if self.active_is_terminal() {

@@ -20,6 +20,7 @@ pub mod runner;
 pub mod search;
 pub mod selection;
 pub mod split;
+pub mod stage_views;
 pub mod state;
 pub mod status;
 pub mod syntax;

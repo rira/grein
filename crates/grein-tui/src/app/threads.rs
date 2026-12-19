@@ -505,6 +505,7 @@ impl App {
         let active_id = self.thread_store.active_thread_id.clone();
         self.reset_subagent_inspector_state();
         self.reset_trace_inspector_state();
+        self.reset_control_tower_state();
         self.transcript_viewport_mut(&active_id);
         self.split.sync_active_selection(active_id.clone());
         self.clear_unread_badge(&active_id);

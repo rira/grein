@@ -8,7 +8,8 @@ use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
     EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
     RemovedQueuedTurn, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
-    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeEntry,
+    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
+    WorktreeDiffStat, WorktreeEntry,
 };
 use tokio::sync::mpsc;
 
@@ -443,6 +444,12 @@ impl<T: WorktreeUseCasePort + ?Sized> WorktreeUseCasePort for Arc<T> {
     }
     async fn worktree_diff_preview(&self, path: &str) -> Result<String, EngineError> {
         (**self).worktree_diff_preview(path).await
+    }
+    async fn worktree_diff_stats(
+        &self,
+        thread_ids: Option<&[String]>,
+    ) -> Result<Vec<WorktreeDiffStat>, EngineError> {
+        (**self).worktree_diff_stats(thread_ids).await
     }
     async fn prune_worktrees(&self) -> Result<String, EngineError> {
         (**self).prune_worktrees().await

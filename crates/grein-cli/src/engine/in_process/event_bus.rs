@@ -8,7 +8,7 @@ type EventTap = Arc<dyn Fn(&EngineStreamEvent) + Send + Sync>;
 #[derive(Default)]
 pub(super) struct EventBus {
     subscribers: Arc<Mutex<Vec<mpsc::UnboundedSender<EngineStreamEvent>>>>,
-    tap: Arc<Mutex<Option<EventTap>>>,
+    taps: Arc<Mutex<Vec<EventTap>>>,
 }
 
 impl EventBus {
@@ -17,44 +17,51 @@ impl EventBus {
     }
 
     pub(super) fn set_tap(&self, tap: EventTap) {
-        if let Ok(mut guard) = self.tap.lock() {
-            *guard = Some(tap);
-        }
+        let mut guard = self.taps.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = vec![tap];
+    }
+
+    pub(super) fn add_tap(&self, tap: EventTap) {
+        let mut guard = self.taps.lock().unwrap_or_else(|e| e.into_inner());
+        guard.push(tap);
     }
 
     fn dispatch(
         subscribers: &Mutex<Vec<mpsc::UnboundedSender<EngineStreamEvent>>>,
-        tap: Option<&Mutex<Option<EventTap>>>,
+        taps: Option<&Mutex<Vec<EventTap>>>,
         event: EngineStreamEvent,
     ) {
-        if let Ok(mut subs) = subscribers.lock() {
+        {
+            let mut subs = subscribers.lock().unwrap_or_else(|e| e.into_inner());
             subs.retain(|tx| tx.send(event.clone()).is_ok());
         }
-        if let Some(tap_lock) = tap {
-            let tap_fn = tap_lock.lock().ok().and_then(|g| g.clone());
-            if let Some(cb) = tap_fn {
+        if let Some(taps_lock) = taps {
+            let tap_fns: Vec<EventTap> = {
+                let guard = taps_lock.lock().unwrap_or_else(|e| e.into_inner());
+                guard.clone()
+            };
+            for cb in tap_fns {
                 cb(&event);
             }
         }
     }
 
     pub(super) fn emit(&self, event: EngineStreamEvent) {
-        Self::dispatch(&self.subscribers, Some(&self.tap), event);
+        Self::dispatch(&self.subscribers, Some(&self.taps), event);
     }
 
     pub(super) fn subscribe(&self) -> mpsc::UnboundedReceiver<EngineStreamEvent> {
         let (tx, rx) = mpsc::unbounded_channel();
-        if let Ok(mut subs) = self.subscribers.lock() {
-            subs.push(tx);
-        }
+        let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
+        subs.push(tx);
         rx
     }
 
     pub(super) fn emitter_callback(&self) -> Arc<dyn Fn(EngineStreamEvent) + Send + Sync> {
         let subs_ref = Arc::clone(&self.subscribers);
-        let tap_ref = Arc::clone(&self.tap);
+        let taps_ref = Arc::clone(&self.taps);
         Arc::new(move |ev| {
-            Self::dispatch(&subs_ref, Some(&tap_ref), ev);
+            Self::dispatch(&subs_ref, Some(&taps_ref), ev);
         })
     }
 
@@ -66,8 +73,7 @@ impl EventBus {
     }
 
     pub(super) fn clear(&self) {
-        if let Ok(mut subs) = self.subscribers.lock() {
-            subs.clear();
-        }
+        let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
+        subs.clear();
     }
 }

@@ -259,6 +259,7 @@ impl App {
         self.thread_store.thread_plans.remove(&target_id);
         self.thread_store.thread_plan_collapsed.remove(&target_id);
         self.thread_store.thread_context_usage.remove(&target_id);
+        self.thread_store.thread_billed_tokens.remove(&target_id);
         self.thread_store.thread_thoughts.remove(&target_id);
         self.thread_store.thread_active_tool.remove(&target_id);
         self.thread_store.thread_active_tools.remove(&target_id);

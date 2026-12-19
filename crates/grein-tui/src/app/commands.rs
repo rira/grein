@@ -89,7 +89,12 @@ impl App {
                 true
             }
             "/trace" | "/waterfall" => {
+                self.reset_control_tower_state();
                 self.execute_trace_command(rest, from_palette);
+                true
+            }
+            "/tower" | "/dashboard" | "/fleet" => {
+                self.execute_tower_command(rest, from_palette);
                 true
             }
             "/pin" => {

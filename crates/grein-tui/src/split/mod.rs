@@ -4,6 +4,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 
 use crate::markdown::LineMeta;
+use crate::stage_views::StageViewId;
 
 pub const MAX_PINNED_PANES: usize = 3;
 
@@ -139,7 +140,17 @@ pub enum SplitPaneKind {
     WorktreeDiff,
     SubagentInspector,
     TraceInspector,
+    StageView(StageViewId),
     EmptyStage,
+}
+
+impl SplitPaneKind {
+    pub const fn is_interactive_inspector(self) -> bool {
+        matches!(
+            self,
+            Self::SubagentInspector | Self::TraceInspector | Self::StageView(_)
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

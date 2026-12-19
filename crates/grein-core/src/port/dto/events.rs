@@ -5,7 +5,9 @@ use super::agent::{
     SideQuestionContextMode, SubagentSnapshot, SubagentTranscriptEntry,
 };
 use super::pty::PtyScreenSnapshot;
-use super::session::{HydratedThread, HydratedTurn, QueuedTurnSummary, ThreadMeta};
+use super::session::{
+    HydratedThread, HydratedTurn, QueuedTurnSummary, ThreadMeta, WorktreeDiffStat,
+};
 use super::span::ExecutionSpan;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +139,9 @@ pub enum EngineStreamEvent {
     },
     ThreadMetadataUpdated {
         meta: Vec<ThreadMeta>,
+    },
+    WorktreeDiffStatsUpdated {
+        stats: Vec<WorktreeDiffStat>,
     },
     ThreadDeleted {
         thread_id: String,

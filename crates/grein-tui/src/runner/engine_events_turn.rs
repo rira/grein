@@ -51,6 +51,14 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             app.thread_store.thread_active_tools.remove(&thread_id);
             let (tool_count, start_ctx_opt, has_assistant_or_tools) =
                 app.dopamine.turn_metrics.finish_turn(&thread_id);
+            if let Some(tokens) = billed_tokens {
+                if tokens > 0 {
+                    *app.thread_store
+                        .thread_billed_tokens
+                        .entry(thread_id.clone())
+                        .or_insert(0) += tokens;
+                }
+            }
             if !has_assistant_or_tools && !had_thoughts && !was_cancelling {
                 if let Some(TranscriptBlock::UserTurn { content, .. }) = app
                     .thread_store
@@ -144,8 +152,16 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
         TuiEngineEvent::TurnCancelled {
             thread_id,
             stop_reason,
-            billed_tokens: _,
+            billed_tokens,
         } => {
+            if let Some(tokens) = billed_tokens {
+                if tokens > 0 {
+                    *app.thread_store
+                        .thread_billed_tokens
+                        .entry(thread_id.clone())
+                        .or_insert(0) += tokens;
+                }
+            }
             let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
             let was_cancelling = removed_cancel.is_some();
             let notice_is_cancelling_this_thread =

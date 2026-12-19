@@ -11,7 +11,8 @@ use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
     EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
     RemovedQueuedTurn, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
-    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeEntry,
+    SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
+    WorktreeDiffStat, WorktreeEntry,
 };
 use grein_core::profiles::{IsolationBackend, ProfileConfig, DEFAULT_PROFILE_NAME};
 use tokio::sync::mpsc;
@@ -517,6 +518,12 @@ pub trait WorktreeUseCasePort: Send + Sync {
         Err(EngineError::Protocol(
             "worktree_diff_preview not supported".to_string(),
         ))
+    }
+    async fn worktree_diff_stats(
+        &self,
+        _thread_ids: Option<&[String]>,
+    ) -> Result<Vec<WorktreeDiffStat>, EngineError> {
+        Ok(Vec::new())
     }
     async fn prune_worktrees(&self) -> Result<String, EngineError> {
         Err(EngineError::Protocol(

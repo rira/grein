@@ -75,6 +75,7 @@ pub struct ThreadStore {
     pub thread_subagents: HashMap<String, Vec<SubagentSnapshot>>,
     pub thread_agent_meta: HashMap<String, ThreadAgentMetaTuple>,
     pub thread_context_usage: HashMap<String, grein_core::port::dto::ContextUsage>,
+    pub thread_billed_tokens: HashMap<String, u64>,
     pub thread_config_options: HashMap<String, Vec<AgentConfigOption>>,
     pub thread_commands: HashMap<String, Vec<AgentSlashCommand>>,
     pub thread_active_tool: HashMap<String, Option<String>>,
@@ -115,6 +116,7 @@ impl Default for ThreadStore {
             thread_subagents: HashMap::new(),
             thread_agent_meta: HashMap::new(),
             thread_context_usage: HashMap::new(),
+            thread_billed_tokens: HashMap::new(),
             thread_config_options: HashMap::new(),
             thread_commands: HashMap::new(),
             thread_active_tool: HashMap::new(),
@@ -153,6 +155,7 @@ impl ThreadStore {
         self.thread_subagents.remove(thread_id);
         self.thread_agent_meta.remove(thread_id);
         self.thread_context_usage.remove(thread_id);
+        self.thread_billed_tokens.remove(thread_id);
         self.thread_config_options.remove(thread_id);
         self.thread_commands.remove(thread_id);
         self.thread_active_tool.remove(thread_id);
@@ -160,10 +163,8 @@ impl ThreadStore {
         self.thread_plan_collapsed.remove(thread_id);
         self.thread_active_tools.remove(thread_id);
         self.thread_turn_started_ms.remove(thread_id);
-        self.cancelling_threads.remove(thread_id);
         self.thread_queued_turns.remove(thread_id);
         self.thread_queue_paused.remove(thread_id);
-        self.cancelling_threads.remove(thread_id);
         self.pty_screens.remove(thread_id);
         self.pty_exit_codes.remove(thread_id);
         self.last_pty_sizes.remove(thread_id);
@@ -183,7 +184,6 @@ impl ThreadStore {
         self.thread_active_tools.remove(thread_id);
         self.thread_plans.remove(thread_id);
         self.thread_turn_started_ms.remove(thread_id);
-        self.cancelling_threads.remove(thread_id);
         self.pty_screens.remove(thread_id);
         self.pty_exit_codes.remove(thread_id);
         self.last_pty_sizes.remove(thread_id);

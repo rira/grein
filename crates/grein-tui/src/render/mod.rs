@@ -26,10 +26,13 @@ mod slash_popup;
 mod split_panes;
 mod subagent_pane;
 mod terminal_pane;
+pub mod tower_pane;
 pub(crate) mod trace_bars;
 pub(crate) mod trace_pane;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_tower_pane;
 
 pub use checklist::{plan_strip_height, render_plan_strip};
 pub(crate) use chrome::format_elapsed_ms;
@@ -58,6 +61,7 @@ use std::borrow::Cow;
 use std::io::IsTerminal;
 use std::sync::{Arc, OnceLock};
 
+use crate::app::tower_rows::TowerHitRow;
 use crate::app::{
     AppState, FocusedPane, OverlayModal, PaneFocus, TranscriptRenderCache, UrgentModal,
 };
@@ -116,6 +120,9 @@ pub struct FrameLayoutOutput {
     pub subagent_max_scroll: Option<usize>,
     pub trace_max_scroll: Option<usize>,
     pub trace_scroll_y: usize,
+    pub tower_max_scroll: Option<usize>,
+    pub tower_scroll_y: usize,
+    pub tower_hit_map: Vec<TowerHitRow>,
     pub transcript_inner_height: u16,
     pub composer_scroll_y: u16,
     pub composer_inner_width: u16,
@@ -374,6 +381,9 @@ fn render_app_inner(
             subagent_max_scroll: split_out.subagent_max_scroll,
             trace_max_scroll: split_out.trace_max_scroll,
             trace_scroll_y: split_out.trace_scroll_y,
+            tower_max_scroll: split_out.tower_max_scroll,
+            tower_scroll_y: split_out.tower_scroll_y,
+            tower_hit_map: split_out.tower_hit_map,
             transcript_inner_height: split_out.primary_transcript_inner_height,
             composer_scroll_y: split_out.composer_scroll_y,
             composer_inner_width: split_out.composer_inner_width,
@@ -408,15 +418,21 @@ fn render_app_inner(
     let showing_trace_inspector = !showing_worktrees_diff
         && !showing_subagent_inspector
         && state.is_trace_inspector_visible();
+    let showing_control_tower = !showing_worktrees_diff
+        && !showing_subagent_inspector
+        && !showing_trace_inspector
+        && state.is_control_tower_visible();
     let show_composer = !active_is_terminal
         && !display_is_terminal
         && !display_is_group
         && !showing_worktrees_diff
         && !showing_subagent_inspector
-        && !showing_trace_inspector;
+        && !showing_trace_inspector
+        && !showing_control_tower;
     let strip_h = if state.ui_prefs.chrome_visibility.show_subagents
         && !showing_subagent_inspector
         && !showing_trace_inspector
+        && !showing_control_tower
     {
         subagent_strip_height(active_subagents.len())
     } else {
@@ -469,6 +485,9 @@ fn render_app_inner(
     let mut subagent_max_scroll: Option<usize> = None;
     let mut trace_max_scroll: Option<usize> = None;
     let mut trace_scroll_y = 0usize;
+    let mut tower_max_scroll: Option<usize> = None;
+    let mut tower_scroll_y = 0usize;
+    let mut tower_hit_map = Vec::new();
     let right_inner: Option<Rect>;
     let mut transcript_scroll_y_usize = 0usize;
     let mut rendered_lines: Arc<Vec<Line<'static>>> = Arc::new(Vec::new());
@@ -573,6 +592,34 @@ fn render_app_inner(
             rendered_lines = tr_res.lines;
             rendered_meta = tr_res.meta;
         }
+    } else if let Some(tower) = state
+        .interaction
+        .control_tower
+        .as_ref()
+        .filter(|_| showing_control_tower)
+    {
+        let borders = if state.ui_prefs.sidebar_hidden {
+            Borders::TOP | Borders::BOTTOM
+        } else {
+            Borders::ALL
+        };
+        let tw_res = tower_pane::render_control_tower_pane(
+            f,
+            layout.transcript_area,
+            state,
+            theme,
+            tower,
+            borders,
+            !tree_focused,
+            None,
+            home_dir,
+        );
+        tower_max_scroll = Some(tw_res.max_scroll);
+        tower_scroll_y = tw_res.scroll_y;
+        tower_hit_map = tw_res.hit_map;
+        max_scroll_usize = tw_res.max_scroll;
+        transcript_scroll_y_usize = tw_res.scroll_y;
+        right_inner = tw_res.inner_rect;
     } else if display_is_terminal {
         right_inner = render_terminal_pane_with_color_support(
             f,
@@ -726,6 +773,9 @@ fn render_app_inner(
         subagent_max_scroll,
         trace_max_scroll,
         trace_scroll_y,
+        tower_max_scroll,
+        tower_scroll_y,
+        tower_hit_map,
         transcript_inner_height,
         composer_scroll_y,
         composer_inner_width,

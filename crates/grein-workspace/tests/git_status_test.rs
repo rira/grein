@@ -108,7 +108,7 @@ fn linked_worktree_reports_worktree_flag_and_isolated_dirty_count() {
             branch: Some("wt-branch".to_string()),
             dirty_count: 1,
             is_worktree: true,
-            added_lines: 0,
+            added_lines: 1,
             deleted_lines: 0,
         }
     );
@@ -216,4 +216,74 @@ fn dirty_tracked_and_staged_unborn_repos_report_numstat_line_counts() {
     assert_eq!(unborn_status.dirty_count, 1);
     assert_eq!(unborn_status.added_lines, 2);
     assert_eq!(unborn_status.deleted_lines, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn untracked_external_symlink_is_skipped_and_not_counted() {
+    let repo = init_git_repo();
+    let outside = TempDir::new().expect("create outside dir");
+    let secret = outside.path().join("secret.txt");
+    fs::write(&secret, "secret1\nsecret2\nsecret3\n").expect("write external file");
+
+    std::os::unix::fs::symlink(&secret, repo.path().join("leak.txt")).expect("create symlink");
+
+    let status = inspect_git_status(repo.path()).expect("inspect repo with external symlink");
+    assert_eq!(status.dirty_count, 1);
+    assert_eq!(status.added_lines, 0);
+    assert_eq!(status.deleted_lines, 0);
+}
+
+#[test]
+fn gitignored_file_inside_untracked_subdir_is_excluded() {
+    let repo = init_git_repo();
+    fs::write(repo.path().join(".gitignore"), "*.log\n").expect("write gitignore");
+    run_git(repo.path(), &["add", ".gitignore"]);
+    run_git(repo.path(), &["commit", "-m", "Add gitignore"]);
+
+    let sub = repo.path().join("untracked_sub");
+    fs::create_dir_all(&sub).expect("create untracked subdir");
+    fs::write(sub.join("kept.txt"), "one\ntwo\n").expect("write tracked-eligible untracked file");
+    fs::write(sub.join("ignored.log"), "skip1\nskip2\nskip3\nskip4\n")
+        .expect("write gitignored file");
+
+    let status = inspect_git_status(repo.path()).expect("inspect repo with ignored file in subdir");
+    assert_eq!(status.dirty_count, 1);
+    assert_eq!(status.added_lines, 2);
+    assert_eq!(status.deleted_lines, 0);
+}
+
+#[test]
+fn octal_quoted_utf8_filename_triggers_ls_files_expansion() {
+    let repo = init_git_repo();
+    run_git(repo.path(), &["config", "core.quotePath", "true"]);
+    fs::write(repo.path().join("café.txt"), "un\ndeux\ntrois\n").expect("write utf8 filename");
+
+    let status = inspect_git_status(repo.path()).expect("inspect repo with utf8 filename");
+    assert_eq!(status.dirty_count, 1);
+    assert_eq!(status.added_lines, 3);
+    assert_eq!(status.deleted_lines, 0);
+}
+
+#[test]
+fn zero_byte_and_excess_untracked_files_are_bounded_cleanly() {
+    let zero_repo = init_git_repo();
+    fs::write(zero_repo.path().join("empty.txt"), b"").expect("write zero-byte file");
+    let zero_status = inspect_git_status(zero_repo.path()).expect("inspect zero-byte file");
+    assert_eq!(zero_status.dirty_count, 1);
+    assert_eq!(zero_status.added_lines, 0);
+    assert_eq!(zero_status.deleted_lines, 0);
+
+    let many_repo = init_git_repo();
+    let many_dir = many_repo.path().join("many");
+    fs::create_dir_all(&many_dir).expect("create many dir");
+    for idx in 0..140 {
+        fs::write(many_dir.join(format!("file_{idx:03}.txt")), "line\n")
+            .expect("write bounded untracked file");
+    }
+
+    let many_status = inspect_git_status(many_repo.path()).expect("inspect bounded untracked dir");
+    assert_eq!(many_status.dirty_count, 1);
+    assert_eq!(many_status.added_lines, 128);
+    assert_eq!(many_status.deleted_lines, 0);
 }

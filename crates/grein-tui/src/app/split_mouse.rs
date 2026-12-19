@@ -225,12 +225,17 @@ impl App {
         let show_trace_on_stage = !self.is_worktree_diff_preview()
             && !show_subagent_on_stage
             && self.interaction.trace_inspector.is_some();
+        let show_tower_on_stage = !self.is_worktree_diff_preview()
+            && !show_subagent_on_stage
+            && !show_trace_on_stage
+            && self.interaction.control_tower.is_some();
         slots
             .into_iter()
             .map(|slot| {
                 let is_subagent_stage = show_subagent_on_stage && slot.slot_id == stage_slot_id;
                 let is_trace_stage = show_trace_on_stage && slot.slot_id == stage_slot_id;
-                let tid = if is_subagent_stage || is_trace_stage {
+                let is_tower_stage = show_tower_on_stage && slot.slot_id == stage_slot_id;
+                let tid = if is_subagent_stage || is_trace_stage || is_tower_stage {
                     None
                 } else {
                     slot.thread_id.clone()
@@ -239,6 +244,8 @@ impl App {
                     SplitPaneKind::SubagentInspector
                 } else if is_trace_stage {
                     SplitPaneKind::TraceInspector
+                } else if is_tower_stage {
+                    SplitPaneKind::StageView(crate::stage_views::StageViewId::ControlTower)
                 } else {
                     match tid.as_deref() {
                         None => SplitPaneKind::EmptyStage,
@@ -257,6 +264,11 @@ impl App {
                 } else if is_trace_stage {
                     self.interaction
                         .trace_inspector
+                        .as_ref()
+                        .map_or(0, |t| t.scroll_y)
+                } else if is_tower_stage {
+                    self.interaction
+                        .control_tower
                         .as_ref()
                         .map_or(0, |t| t.scroll_y)
                 } else {
@@ -286,16 +298,14 @@ impl App {
         if hit.is_preview {
             return;
         }
-        if matches!(
-            hit.kind,
-            SplitPaneKind::SubagentInspector | SplitPaneKind::TraceInspector
-        ) {
+        if hit.kind.is_interactive_inspector() {
             self.split.focus_slot(hit.slot_id);
             self.set_focus(FocusedPane::Transcript);
             return;
         }
         self.clear_inspected_subagent();
         self.reset_trace_inspector_state();
+        self.reset_control_tower_state();
         let Some(ref tid) = hit.thread_id else {
             self.split.focus_slot(hit.slot_id);
             self.focus_tree();
@@ -460,6 +470,14 @@ impl App {
                     }
                     return true;
                 }
+                SplitPaneKind::StageView(_) => {
+                    if is_up {
+                        self.scroll_control_tower_up(3);
+                    } else {
+                        self.scroll_control_tower_down(3);
+                    }
+                    return true;
+                }
                 SplitPaneKind::EmptyStage => return true,
             }
         }
@@ -545,6 +563,11 @@ impl App {
                     return true;
                 }
                 if let Some(inner) = hit.content_inner.filter(|r| r.contains(pos)) {
+                    if matches!(hit.kind, SplitPaneKind::StageView(_)) {
+                        self.clear_pane_selection();
+                        self.focus_split_slot_from_mouse(&hit);
+                        return self.handle_control_tower_press(pos);
+                    }
                     if matches!(hit.kind, SplitPaneKind::EmptyStage | SplitPaneKind::Group) {
                         self.clear_pane_selection();
                         self.focus_split_slot_from_mouse(&hit);

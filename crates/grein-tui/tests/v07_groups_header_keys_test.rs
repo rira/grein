@@ -295,11 +295,19 @@ fn test_group_creation_children_keys_and_slash_commands() {
         })
     );
 
-    // In MANAGE · GREIN on non-group r1: retired 'c' is no-op; ':group' in palette creates top-level Group
+    // In MANAGE · GREIN on non-group r1: 'c' toggles Control Tower (no CreateGroup); ':group' in palette creates top-level Group
     app.set_focus(FocusedPane::Tree);
     app.pending_actions.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('c'))));
-    assert!(app.pending_actions.is_empty());
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::CreateGroup { .. })));
+    if app.is_control_tower_visible() {
+        app.exit_control_tower();
+        app.pending_actions.clear();
+        app.set_focus(FocusedPane::Tree);
+    }
     app.open_command_palette("group");
     assert!(app.handle_key_event(key(KeyCode::Enter)));
     assert_eq!(
@@ -438,9 +446,9 @@ fn test_group_sidebar_rendering_overview_pane_and_interaction_guards() {
     let collapsed = render_screen(&terminal);
     assert!(collapsed.contains("▸ [Backend] (+2)"), "{collapsed}");
 
-    // Retired w, c, o, y on Group do not queue actions; :worktree & :join commands guard Group
+    // Retired/unbound w, b, o, y on Group do not queue workspace actions; :worktree & :join commands guard Group
     app.pending_actions.clear();
-    for ch in ['w', 'c', 'o', 'y'] {
+    for ch in ['w', 'b', 'o', 'y'] {
         assert!(app.handle_key_event(key(KeyCode::Char(ch))));
         assert!(
             app.pending_actions.is_empty(),
