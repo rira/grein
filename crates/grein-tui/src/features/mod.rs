@@ -1,9 +1,12 @@
 pub mod host;
 pub mod keybinds;
+pub mod race;
 pub mod side_question;
 pub mod snapshots;
 pub mod spi;
 
+#[cfg(test)]
+mod tests_race_feature;
 #[cfg(test)]
 mod tests_side_question;
 #[cfg(test)]
@@ -17,6 +20,7 @@ pub use keybinds::{
     verify_descriptor_collisions, verify_no_default_collisions, CoreReservedChord,
     ScopedKeybindConflict,
 };
+pub use race::{RaceFeature, RACE_DESCRIPTOR};
 pub use side_question::{SideQuestionFeature, SIDE_QUESTION_DESCRIPTOR};
 pub use snapshots::{SnapshotsFeature, SNAPSHOTS_DESCRIPTOR};
 pub use spi::{
