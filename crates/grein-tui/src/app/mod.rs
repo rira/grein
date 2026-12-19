@@ -73,7 +73,7 @@ pub use dopamine::{
 pub(crate) use dopamine::write_terminal_escape_if_tty;
 pub use palette::{palette_command_specs, PaletteEntry};
 #[allow(unused_imports)]
-pub(crate) use editing::is_altgr_char;
+pub(crate) use editing::{is_altgr_char, is_paste_key};
 pub use editing::{line_end, line_start, next_word_boundary, prev_word_boundary};
 pub use history::ComposerHistory;
 #[allow(unused_imports)]

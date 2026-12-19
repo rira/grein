@@ -1,6 +1,7 @@
 use crate::engine_port::SideQuestionContextMode;
 use crate::features::{FeatureId, HostEffect, HostView, NoticeKind};
 
+use super::modal_host::ModalHost;
 use super::render_cache::StatusNoticeKind;
 use super::tower_rows::TowerScope;
 use super::types::{App, FocusedPane};
@@ -26,6 +27,39 @@ impl App {
             full_page_lines: self.full_page_scroll_lines(),
             last_frame_area: self.interaction.last_frame_area,
         }
+    }
+
+    pub(crate) fn host_view_for_modals(&mut self) -> (HostView<'_>, &mut ModalHost) {
+        let active_is_group = self.active_is_group();
+        let active_is_terminal = self.active_is_terminal();
+        let is_split = self.split.is_split();
+        let stage_focused = self.split.is_stage_focused();
+        let has_active_modal = self.has_active_modal();
+        let has_pane_selection = self.interaction.pane_selection.is_some();
+        let has_copyable_selection = self
+            .interaction
+            .pane_selection
+            .as_ref()
+            .is_some_and(|s| s.is_copyable());
+        let half_page_lines = self.half_page_scroll_lines();
+        let full_page_lines = self.full_page_scroll_lines();
+        let last_frame_area = self.interaction.last_frame_area;
+        let host = HostView {
+            active_thread_id: &self.thread_store.active_thread_id,
+            active_is_group,
+            active_is_terminal,
+            is_split,
+            stage_focused,
+            has_active_modal,
+            has_pane_selection,
+            has_copyable_selection,
+            theme: &self.ui_prefs.theme_palette,
+            keymap: &self.ui_prefs.keymap,
+            half_page_lines,
+            full_page_lines,
+            last_frame_area,
+        };
+        (host, &mut self.modals)
     }
 
     pub fn apply_host_effects(&mut self, effects: Vec<HostEffect>) {
