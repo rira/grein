@@ -1,110 +1,19 @@
-use std::time::{Duration, Instant};
-
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use grein_core::{SnapshotDiffSummary, SnapshotId, WorkspaceSnapshot};
 use ratatui::layout::Position;
 
+use crate::features::snapshots::{
+    handle_timeline_key, handle_timeline_press, sort_snapshots_newest_first,
+    sync_timeline_selection,
+};
+pub use crate::features::snapshots::{
+    ArmedSnapshotAction, ArmedSnapshotActionKind, SnapshotHitRow, SnapshotsTimelineState,
+};
+use crate::features::FeatureId;
 use crate::stage_views::StageViewId;
 
 use super::render_cache::StatusNoticeKind;
 use super::types::{App, AppAction, FocusedPane, SidebarView};
-
-const SNAPSHOT_DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(500);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SnapshotHitRow {
-    pub screen_y: u16,
-    pub snapshot_id: SnapshotId,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArmedSnapshotActionKind {
-    RewindAndFork,
-    RestoreFilesOnly,
-    RestoreWithConversation,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArmedSnapshotAction {
-    pub snapshot_id: SnapshotId,
-    pub kind: ArmedSnapshotActionKind,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SnapshotsTimelineState {
-    pub thread_id: String,
-    pub selected_row: usize,
-    pub selected_snapshot_id: Option<SnapshotId>,
-    pub scroll_y: usize,
-    pub max_scroll: usize,
-    pub ensure_selected_visible: bool,
-    pub hit_map: Vec<SnapshotHitRow>,
-    pub diff_preview: Option<SnapshotDiffSummary>,
-    pub diff_loading: Option<SnapshotId>,
-    pub diff_scroll_y: usize,
-    pub show_diff: bool,
-    pub armed_action: Option<ArmedSnapshotAction>,
-    pub last_clicked_id: Option<(SnapshotId, Instant)>,
-}
-
-impl SnapshotsTimelineState {
-    pub fn new(thread_id: impl Into<String>) -> Self {
-        Self {
-            thread_id: thread_id.into(),
-            selected_row: 0,
-            selected_snapshot_id: None,
-            scroll_y: 0,
-            max_scroll: 0,
-            ensure_selected_visible: true,
-            hit_map: Vec::new(),
-            diff_preview: None,
-            diff_loading: None,
-            diff_scroll_y: 0,
-            show_diff: false,
-            armed_action: None,
-            last_clicked_id: None,
-        }
-    }
-
-    pub fn scroll_up(&mut self, lines: usize) {
-        if self.show_diff {
-            self.diff_scroll_y = self.diff_scroll_y.saturating_sub(lines);
-        } else {
-            self.scroll_y = self.scroll_y.saturating_sub(lines);
-            self.ensure_selected_visible = false;
-        }
-    }
-
-    pub fn scroll_down(&mut self, lines: usize) {
-        if self.show_diff {
-            let max_diff_scroll = self
-                .diff_preview
-                .as_ref()
-                .map(|d| {
-                    let count = d.diff_text.lines().count() + usize::from(d.truncated);
-                    count.saturating_sub(1)
-                })
-                .unwrap_or(0);
-            self.diff_scroll_y = self.diff_scroll_y.saturating_add(lines).min(max_diff_scroll);
-        } else {
-            self.scroll_y = self.scroll_y.saturating_add(lines).min(self.max_scroll);
-            self.ensure_selected_visible = false;
-        }
-    }
-
-    fn clear_diff_preview(&mut self) {
-        self.diff_preview = None;
-        self.diff_scroll_y = 0;
-    }
-}
-
-fn sort_snapshots_newest_first(snapshots: &mut [WorkspaceSnapshot]) {
-    snapshots.sort_by(|a, b| {
-        b.created_at_ms
-            .cmp(&a.created_at_ms)
-            .then_with(|| b.id.cmp(&a.id))
-    });
-}
 
 pub(crate) fn find_snapshot_for_turn_in<'a>(
     snapshots: &'a [WorkspaceSnapshot],
@@ -268,13 +177,21 @@ impl App {
         }
         if let Some(ref mut tl) = self.interaction.snapshots_timeline {
             if tl.thread_id == thread_id {
-                if tl.diff_preview.as_ref().is_some_and(|d| snapshot_ids.contains(&d.snapshot_id)) {
+                if tl
+                    .diff_preview
+                    .as_ref()
+                    .is_some_and(|d| snapshot_ids.contains(&d.snapshot_id))
+                {
                     tl.clear_diff_preview();
                 }
                 if tl.diff_loading.is_some_and(|id| snapshot_ids.contains(&id)) {
                     tl.diff_loading = None;
                 }
-                if tl.armed_action.as_ref().is_some_and(|a| snapshot_ids.contains(&a.snapshot_id)) {
+                if tl
+                    .armed_action
+                    .as_ref()
+                    .is_some_and(|a| snapshot_ids.contains(&a.snapshot_id))
+                {
                     tl.armed_action = None;
                 }
             }
@@ -303,7 +220,11 @@ impl App {
                 tl.diff_scroll_y = 0;
             }
         }
-        self.set_typed_notice(StatusNoticeKind::Warning, format!("Snapshot diff failed: {err}"), None);
+        self.set_typed_notice(
+            StatusNoticeKind::Warning,
+            format!("Snapshot diff failed: {err}"),
+            None,
+        );
     }
 
     fn sync_snapshots_timeline_selection(&mut self) {
@@ -313,28 +234,7 @@ impl App {
         let Some(list) = self.interaction.thread_snapshots.get(&tl.thread_id) else {
             return;
         };
-        if list.is_empty() {
-            tl.selected_row = 0;
-            tl.selected_snapshot_id = None;
-            tl.armed_action = None;
-            tl.diff_loading = None;
-            tl.clear_diff_preview();
-            return;
-        }
-        let matched = tl.selected_snapshot_id.and_then(|id| list.iter().position(|s| s.id == id));
-        let new_idx = matched.unwrap_or_else(|| tl.selected_row.min(list.len() - 1));
-        let new_id = list[new_idx].id;
-        tl.selected_row = new_idx;
-        tl.selected_snapshot_id = Some(new_id);
-        if tl.armed_action.as_ref().is_some_and(|a| a.snapshot_id != new_id) {
-            tl.armed_action = None;
-        }
-        if tl.diff_preview.as_ref().is_some_and(|d| d.snapshot_id != new_id) {
-            tl.clear_diff_preview();
-        }
-        if tl.diff_loading.is_some_and(|id| id != new_id) {
-            tl.diff_loading = None;
-        }
+        sync_timeline_selection(tl, list);
     }
 
     pub fn open_snapshots_timeline(
@@ -383,7 +283,9 @@ impl App {
         }
         self.interaction.focused_pane = FocusedPane::Transcript;
         self.sync_focus_out();
-        self.pending_actions.push_back(AppAction::ListSnapshots { thread_id: target_tid });
+        self.pending_actions.push_back(AppAction::ListSnapshots {
+            thread_id: target_tid,
+        });
     }
 
     pub fn exit_snapshots_timeline(&mut self) {
@@ -411,323 +313,43 @@ impl App {
         scroll_y: usize,
         hit_map: Vec<SnapshotHitRow>,
     ) {
-        let Some(max_scroll) = max_scroll else { return; };
-        let Some(ref mut tl) = self.interaction.snapshots_timeline else { return; };
+        let Some(max_scroll) = max_scroll else {
+            return;
+        };
+        let Some(ref mut tl) = self.interaction.snapshots_timeline else {
+            return;
+        };
         tl.max_scroll = max_scroll;
         tl.scroll_y = scroll_y.min(max_scroll);
         tl.hit_map = hit_map;
         tl.ensure_selected_visible = false;
     }
 
-    fn selected_snapshot_id_in_timeline(&self) -> Option<SnapshotId> {
-        let tl = self.interaction.snapshots_timeline.as_ref()?;
-        let list = self.snapshots_for_thread(&tl.thread_id);
-        if list.is_empty() {
-            return tl.selected_snapshot_id;
-        }
-        tl.selected_snapshot_id
-            .filter(|id| list.iter().any(|s| s.id == *id))
-            .or_else(|| list.get(tl.selected_row).map(|s| s.id))
-    }
-
-    fn move_snapshots_row(&mut self, target_row: usize) {
-        let count = self.active_snapshots_list().len();
-        let mut diff_to_fetch: Option<SnapshotId> = None;
-        {
-            let Some(ref mut tl) = self.interaction.snapshots_timeline else { return; };
-            if count == 0 {
-                tl.selected_row = 0;
-                tl.selected_snapshot_id = None;
-                tl.armed_action = None;
-                tl.diff_loading = None;
-                tl.clear_diff_preview();
-                return;
-            }
-            let clamped = target_row.min(count - 1);
-            let new_id = self
-                .interaction
-                .thread_snapshots
-                .get(&tl.thread_id)
-                .and_then(|list| list.get(clamped))
-                .map(|s| s.id);
-            let changed = new_id != tl.selected_snapshot_id;
-            tl.selected_row = clamped;
-            tl.selected_snapshot_id = new_id;
-            tl.ensure_selected_visible = true;
-            if changed {
-                tl.armed_action = None;
-                if tl.diff_preview.as_ref().map(|d| d.snapshot_id) != new_id {
-                    tl.clear_diff_preview();
-                }
-                if tl.show_diff {
-                    if let Some(id) = new_id {
-                        if tl.diff_preview.as_ref().is_none_or(|d| d.snapshot_id != id)
-                            && tl.diff_loading != Some(id)
-                        {
-                            tl.diff_loading = Some(id);
-                            diff_to_fetch = Some(id);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(snapshot_id) = diff_to_fetch {
-            self.pending_actions.push_back(AppAction::PreviewSnapshotDiff {
-                snapshot_id,
-                compare_to: None,
-            });
-        }
-    }
-
-    fn toggle_selected_snapshot_diff(&mut self) {
-        let Some(selected_id) = self.selected_snapshot_id_in_timeline() else {
-            self.set_typed_notice(StatusNoticeKind::Info, "No snapshot selected", None);
-            return;
-        };
-        let mut fetch_id: Option<SnapshotId> = None;
-        if let Some(ref mut tl) = self.interaction.snapshots_timeline {
-            if tl.show_diff {
-                tl.show_diff = false;
-                tl.diff_scroll_y = 0;
-            } else {
-                tl.show_diff = true;
-                tl.diff_scroll_y = 0;
-                if !tl.diff_preview.as_ref().is_some_and(|d| d.snapshot_id == selected_id) {
-                    tl.diff_preview = None;
-                    tl.diff_loading = Some(selected_id);
-                    fetch_id = Some(selected_id);
-                }
-            }
-        }
-        if let Some(snapshot_id) = fetch_id {
-            self.pending_actions.push_back(AppAction::PreviewSnapshotDiff {
-                snapshot_id,
-                compare_to: None,
-            });
-        }
-    }
-
-    fn arm_snapshot_action(&mut self, kind: ArmedSnapshotActionKind) {
-        let Some(snapshot_id) = self.selected_snapshot_id_in_timeline() else {
-            self.set_typed_notice(StatusNoticeKind::Info, "No snapshot selected", None);
-            return;
-        };
-        if let Some(ref mut tl) = self.interaction.snapshots_timeline {
-            tl.armed_action = Some(ArmedSnapshotAction { snapshot_id, kind });
-        }
-        let (notice_kind, msg) = match kind {
-            ArmedSnapshotActionKind::RewindAndFork => (
-                StatusNoticeKind::Info,
-                "Rewind & fork armed — press y to confirm or n/Esc to cancel",
-            ),
-            ArmedSnapshotActionKind::RestoreFilesOnly => (
-                StatusNoticeKind::Warning,
-                "Restore files only armed — press y to confirm or n/Esc to cancel",
-            ),
-            ArmedSnapshotActionKind::RestoreWithConversation => (
-                StatusNoticeKind::Warning,
-                "Restore files & conversation armed — press y to confirm or n/Esc to cancel",
-            ),
-        };
-        self.set_typed_notice(notice_kind, msg, None);
-    }
-
-    fn confirm_armed_snapshot_action(&mut self) -> bool {
-        let Some(armed) = self
-            .interaction
-            .snapshots_timeline
-            .as_mut()
-            .and_then(|tl| tl.armed_action.take())
-        else {
-            return false;
-        };
-        let (action, msg) = match armed.kind {
-            ArmedSnapshotActionKind::RewindAndFork => (
-                AppAction::RewindAndForkSnapshot {
-                    snapshot_id: armed.snapshot_id,
-                    title: None,
-                },
-                "Rewinding & forking workspace...",
-            ),
-            ArmedSnapshotActionKind::RestoreFilesOnly => (
-                AppAction::RestoreSnapshot {
-                    snapshot_id: armed.snapshot_id,
-                    restore_conversation: false,
-                },
-                "Restoring workspace files from snapshot...",
-            ),
-            ArmedSnapshotActionKind::RestoreWithConversation => (
-                AppAction::RestoreSnapshot {
-                    snapshot_id: armed.snapshot_id,
-                    restore_conversation: true,
-                },
-                "Restoring workspace files & conversation...",
-            ),
-        };
-        self.pending_actions.push_back(action);
-        self.set_typed_notice(StatusNoticeKind::Info, msg, None);
-        true
-    }
-
     pub(super) fn handle_key_snapshots_timeline(&mut self, key: KeyEvent) -> bool {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        let no_ctrl_alt = !ctrl && !alt;
-        if self.interaction.snapshots_timeline.is_none() {
+        let Some(mut tl) = self.interaction.snapshots_timeline.take() else {
             return false;
-        }
-        if (key.code == KeyCode::Esc && no_ctrl_alt)
-            || (key.code == KeyCode::Char('n') && no_ctrl_alt && !shift)
-        {
-            if self.interaction.snapshots_timeline.as_mut().is_some_and(|tl| tl.armed_action.take().is_some()) {
-                self.set_typed_notice(StatusNoticeKind::Info, "Snapshot action disarmed", None);
-            } else if key.code == KeyCode::Esc && self.interaction.pane_selection.is_some() {
-                self.clear_pane_selection();
-            } else if self.interaction.snapshots_timeline.as_ref().is_some_and(|tl| tl.show_diff) {
-                if let Some(ref mut tl) = self.interaction.snapshots_timeline {
-                    tl.show_diff = false;
-                    tl.diff_scroll_y = 0;
-                }
-            } else {
-                self.exit_snapshots_timeline();
-            }
-            self.sync_focus_out();
-            return true;
-        }
-        if key.code == KeyCode::Char('q') && no_ctrl_alt && !shift {
-            self.exit_snapshots_timeline();
-            self.sync_focus_out();
-            return true;
-        }
-        if !matches!((key.code, ctrl, alt, shift), (KeyCode::Char('y'), false, false, false)) {
-            if let Some(ref mut tl) = self.interaction.snapshots_timeline {
-                tl.armed_action = None;
-            }
-        }
-
-        match (key.code, ctrl, alt, shift) {
-            (KeyCode::PageUp, false, false, false) | (KeyCode::Char('u' | 'U'), true, false, _) => {
-                let step = self.half_page_scroll_lines();
-                self.scroll_snapshots_timeline_up(step);
-            }
-            (KeyCode::PageDown, false, false, false) | (KeyCode::Char('d' | 'D'), true, false, _) => {
-                let step = self.half_page_scroll_lines();
-                self.scroll_snapshots_timeline_down(step);
-            }
-            (KeyCode::Char('b' | 'B'), true, false, _) => {
-                let step = self.full_page_scroll_lines();
-                self.scroll_snapshots_timeline_up(step);
-            }
-            (KeyCode::Char('f' | 'F'), true, false, _) => {
-                let step = self.full_page_scroll_lines();
-                self.scroll_snapshots_timeline_down(step);
-            }
-            (KeyCode::Up, false, false, false) | (KeyCode::Char('k'), false, false, false) => {
-                let cur = self.interaction.snapshots_timeline.as_ref().map_or(0, |tl| tl.selected_row);
-                self.move_snapshots_row(cur.saturating_sub(1));
-            }
-            (KeyCode::Down, false, false, false) | (KeyCode::Char('j'), false, false, false) => {
-                let cur = self.interaction.snapshots_timeline.as_ref().map_or(0, |tl| tl.selected_row);
-                self.move_snapshots_row(cur.saturating_add(1));
-            }
-            (KeyCode::Home, false, false, false) => self.move_snapshots_row(0),
-            (KeyCode::End, false, false, false) => {
-                let last = self.active_snapshots_list().len().saturating_sub(1);
-                self.move_snapshots_row(last);
-            }
-            (KeyCode::Char('d'), false, false, false) => self.toggle_selected_snapshot_diff(),
-            (KeyCode::Char('p'), false, false, false) => {
-                let toggle = self.selected_snapshot_id_in_timeline().and_then(|sid| {
-                    let tid = self
-                        .interaction
-                        .snapshots_timeline
-                        .as_ref()
-                        .map(|tl| tl.thread_id.clone())?;
-                    let cur_pinned = self
-                        .snapshots_for_thread(&tid)
-                        .iter()
-                        .find(|s| s.id == sid)
-                        .map(|s| s.pinned)?;
-                    Some((tid, sid, !cur_pinned))
-                });
-                if let Some((thread_id, snapshot_id, pinned)) = toggle {
-                    self.pending_actions.push_back(AppAction::SetSnapshotPinned {
-                        thread_id,
-                        snapshot_id,
-                        pinned,
-                    });
-                    self.set_typed_notice(
-                        StatusNoticeKind::Info,
-                        "Updating checkpoint pin...",
-                        None,
-                    );
-                } else {
-                    self.set_typed_notice(StatusNoticeKind::Info, "No snapshot selected", None);
-                }
-            }
-            (KeyCode::Char('f'), false, false, false) | (KeyCode::Enter, false, false, false) => {
-                self.arm_snapshot_action(ArmedSnapshotActionKind::RewindAndFork);
-            }
-            (KeyCode::Char('r'), false, false, false) => {
-                self.arm_snapshot_action(ArmedSnapshotActionKind::RestoreFilesOnly);
-            }
-            (KeyCode::Char('R'), false, false, _) => {
-                self.arm_snapshot_action(ArmedSnapshotActionKind::RestoreWithConversation);
-            }
-            (KeyCode::Char('s'), false, false, false) => {
-                if let Some(tid) = self.interaction.snapshots_timeline.as_ref().map(|tl| tl.thread_id.clone()) {
-                    self.pending_actions.push_back(AppAction::CreateSnapshot {
-                        thread_id: tid,
-                        label: None,
-                        pinned: true,
-                    });
-                    self.set_typed_notice(StatusNoticeKind::Info, "Saving checkpoint...", None);
-                }
-            }
-            (KeyCode::Char('y'), false, false, false) => {
-                let _ = self.confirm_armed_snapshot_action();
-            }
-            _ => {
-                if no_ctrl_alt && matches!(key.code, KeyCode::Char(_)) {
-                    self.set_persistent_notice(
-                        "Snapshots timeline is read-only — press Esc to return",
-                    );
-                }
-            }
-        }
-        self.sync_focus_out();
-        true
+        };
+        let outcome = {
+            let host = self.host_view();
+            let snapshots = self.snapshots_for_thread(&tl.thread_id);
+            handle_timeline_key(&mut tl, snapshots, key, &host)
+        };
+        self.interaction.snapshots_timeline = Some(tl);
+        self.apply_host_effects_for(Some(FeatureId::TimeTravelSnapshots), outcome.effects);
+        outcome.handled
     }
 
     pub(super) fn handle_snapshots_timeline_press(&mut self, pos: Position) -> bool {
-        let Some(hit_id) = self
-            .interaction
-            .snapshots_timeline
-            .as_ref()
-            .and_then(|tl| tl.hit_map.iter().find(|h| h.screen_y == pos.y))
-            .map(|h| h.snapshot_id)
-        else {
+        let Some(mut tl) = self.interaction.snapshots_timeline.take() else {
             self.clear_pane_selection();
-            return self.is_snapshots_visible();
+            return false;
         };
-        let is_double_click = self
-            .interaction
-            .snapshots_timeline
-            .as_ref()
-            .and_then(|tl| tl.last_clicked_id)
-            .is_some_and(|(prev_id, prev_at)| {
-                prev_id == hit_id && prev_at.elapsed() <= SNAPSHOT_DOUBLE_CLICK_WINDOW
-            });
-        if let Some(row) = self.active_snapshots_list().iter().position(|s| s.id == hit_id) {
-            self.move_snapshots_row(row);
-        }
-        if let Some(ref mut tl) = self.interaction.snapshots_timeline {
-            tl.last_clicked_id = Some((hit_id, Instant::now()));
-        }
-        if is_double_click {
-            self.toggle_selected_snapshot_diff();
-        }
-        true
+        let outcome = {
+            let snapshots = self.snapshots_for_thread(&tl.thread_id);
+            handle_timeline_press(&mut tl, snapshots, pos)
+        };
+        self.interaction.snapshots_timeline = Some(tl);
+        self.apply_host_effects_for(Some(FeatureId::TimeTravelSnapshots), outcome.effects);
+        self.is_snapshots_visible()
     }
 }
