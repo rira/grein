@@ -268,6 +268,14 @@ impl App {
         self.thread_store.thread_queue_paused.remove(&target_id);
         self.thread_store.cancelling_threads.remove(&target_id);
         self.clear_thread_subagents_state(&target_id);
+        if self
+            .interaction
+            .trace_inspector
+            .as_ref()
+            .is_some_and(|t| t.thread_id == target_id)
+        {
+            self.reset_trace_inspector_state();
+        }
         self.render_cache.remove_thread(&target_id);
         self.clear_unread_badge(&target_id);
         self.dopamine.turn_metrics.clear_thread(&target_id);

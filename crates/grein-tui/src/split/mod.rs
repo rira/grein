@@ -138,6 +138,7 @@ pub enum SplitPaneKind {
     Group,
     WorktreeDiff,
     SubagentInspector,
+    TraceInspector,
     EmptyStage,
 }
 

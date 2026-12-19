@@ -123,6 +123,14 @@ impl App {
             }
             return;
         }
+        if self.interaction.trace_inspector.is_some() {
+            if forward {
+                self.scroll_trace_inspector_down(lines);
+            } else {
+                self.scroll_trace_inspector_up(lines);
+            }
+            return;
+        }
         let target_id = self.transcript_scroll_target_id();
         if self.is_group_thread(&target_id) {
             let action = if forward {
@@ -424,6 +432,7 @@ impl App {
             crate::selection::SelectionPane::Transcript
             | crate::selection::SelectionPane::WorktreeDiff
             | crate::selection::SelectionPane::SubagentInspector
+            | crate::selection::SelectionPane::TraceInspector
             | crate::selection::SelectionPane::SideQuestion => FocusedPane::Transcript,
         };
         let text = match sel.selected_text.clone() {
@@ -459,6 +468,7 @@ impl App {
                 crate::selection::SelectionPane::Transcript
                 | crate::selection::SelectionPane::WorktreeDiff
                 | crate::selection::SelectionPane::SubagentInspector
+                | crate::selection::SelectionPane::TraceInspector
                 | crate::selection::SelectionPane::SideQuestion,
             ) => FocusedPane::Transcript,
             None => {

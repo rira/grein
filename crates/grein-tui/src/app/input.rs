@@ -16,6 +16,7 @@ impl App {
             BindableAction::EnterManageMode
                 | BindableAction::ToggleZoom
                 | BindableAction::ToggleWorktrees
+                | BindableAction::ToggleTrace
                 | BindableAction::ScrollUp
                 | BindableAction::ScrollDown
                 | BindableAction::FocusNextPane
@@ -59,12 +60,14 @@ impl App {
             let in_terminal = !self.has_active_modal()
                 && !self.active_is_group()
                 && !self.is_focused_subagent_inspector_active()
+                && !self.is_focused_trace_inspector_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Terminal
                 && !self.is_terminal_exited(&self.thread_store.active_thread_id);
             let in_composer = !self.has_active_modal()
                 && !self.active_is_group()
                 && !self.is_focused_subagent_inspector_active()
+                && !self.is_focused_trace_inspector_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Composer;
             if in_color_input
@@ -162,6 +165,16 @@ impl App {
             FocusedPane::Terminal | FocusedPane::Composer
         ) {
             self.interaction.pending_g_prefix = false;
+            if self.is_focused_trace_inspector_active() {
+                if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                    if Self::is_subagent_inspector_allowed_action(action) {
+                        self.execute_bindable_action(action);
+                        self.sync_focus_out();
+                        return true;
+                    }
+                }
+                return self.handle_key_trace_inspector(key);
+            }
             if self.is_focused_subagent_inspector_active() {
                 if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
                     if Self::is_subagent_inspector_allowed_action(action) {
@@ -476,6 +489,16 @@ impl App {
                 self.sync_focus_out();
                 return true;
             }
+            if self.worktree_panel.sidebar_view == SidebarView::Grein
+                && no_ctrl_alt
+                && !shift
+                && key.code == KeyCode::Char('t')
+            {
+                self.ui_prefs.sidebar_unhidden_by_manage = false;
+                self.toggle_trace_inspector();
+                self.sync_focus_out();
+                return true;
+            }
 
             // Quit (with confirm if busy agents or live PTYs)
             if (no_ctrl_alt && !shift && key.code == KeyCode::Char('q'))
@@ -612,6 +635,8 @@ impl App {
                             self.clear_pane_selection();
                         } else if !self.interaction.transcript_search.query.is_empty() {
                             self.interaction.transcript_search.clear();
+                        } else if self.interaction.trace_inspector.is_some() {
+                            self.exit_trace_inspector();
                         } else if self.interaction.inspected_subagent.is_some() {
                             self.exit_subagent_inspector();
                         } else if self.ui_prefs.sidebar_hidden {
@@ -648,6 +673,16 @@ impl App {
         if self.interaction.transcript_search.editing {
             self.handle_key_transcript_search(key);
             return true;
+        }
+        if self.is_focused_trace_inspector_active() {
+            if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                if Self::is_subagent_inspector_allowed_action(action) {
+                    self.execute_bindable_action(action);
+                    self.sync_focus_out();
+                    return true;
+                }
+            }
+            return self.handle_key_trace_inspector(key);
         }
         if self.is_focused_subagent_inspector_active() {
             if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {

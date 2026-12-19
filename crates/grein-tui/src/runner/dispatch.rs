@@ -127,6 +127,10 @@ pub(super) enum RunnerLocalEvent {
         fetch_gen: u64,
         dispatch_id: u64,
     },
+    ExecutionTraceLoaded {
+        thread_id: String,
+        spans: Vec<crate::engine_port::ExecutionSpan>,
+    },
     TurnEnqueueConfirmed {
         thread_id: String,
         raw_prompt: String,
@@ -855,6 +859,61 @@ pub(super) fn dispatch_action(
                 0,
                 local_ev_tx,
             );
+        }
+        AppAction::FetchExecutionTrace { thread_id } => {
+            tokio::spawn(async move {
+                match engine.list_execution_spans(&thread_id).await {
+                    Ok(spans) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::ExecutionTraceLoaded {
+                            thread_id,
+                            spans,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::ExecutionTraceLoaded {
+                            thread_id,
+                            spans: Vec::new(),
+                        });
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Failed to load execution trace: {err}"
+                        )));
+                    }
+                }
+            });
+        }
+        AppAction::ExportExecutionTrace { path, spans } => {
+            let count = spans.len();
+            tokio::spawn(async move {
+                let ndjson = grein_core::encode_spans_ndjson(&spans);
+                let write_res = tokio::task::spawn_blocking(move || {
+                    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                        if !parent.exists() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                    }
+                    std::fs::write(&path, ndjson)?;
+                    Ok::<_, std::io::Error>(path)
+                })
+                .await;
+                match write_res {
+                    Ok(Ok(saved_path)) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Exported {count} spans to {}",
+                            saved_path.display()
+                        )));
+                    }
+                    Ok(Err(err)) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Failed to export trace: {err}"
+                        )));
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Failed to export trace: {err}"
+                        )));
+                    }
+                }
+            });
         }
         AppAction::CreateTerminal { .. }
         | AppAction::PtyWrite { .. }

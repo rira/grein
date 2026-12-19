@@ -5,13 +5,14 @@ use tokio::sync::mpsc;
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentProviderInfo,
     AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, EnqueueTurnResult,
-    HydratedSession, HydratedThread, HydratedTurn, ImageAttachment, PermissionDecisionPayload,
-    PermissionDecisionScope, PermissionOption, PlanEntry, PlanEntryStatus, ProfileSummary,
-    ProviderQuotaBucket, ProviderQuotaGroup, ProviderQuotaSnapshot, PtyCell, PtyColor,
-    PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot, QueuedTurnSummary, RemovedQueuedTurn,
-    SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot, SubagentStatus,
-    SubagentTranscriptEntry, SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, ThreadMeta,
-    ThreadQueueSnapshot, ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot, WorktreeEntry,
+    ExecutionSpan, HydratedSession, HydratedThread, HydratedTurn, ImageAttachment,
+    PermissionDecisionPayload, PermissionDecisionScope, PermissionOption, PlanEntry,
+    PlanEntryStatus, ProfileSummary, ProviderQuotaBucket, ProviderQuotaGroup,
+    ProviderQuotaSnapshot, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
+    QueuedTurnSummary, RemovedQueuedTurn, SideQuestionContextMode, SideQuestionDispatchResult,
+    SpanKind, SpanPhase, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
+    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
+    ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot, WorktreeEntry,
 };
 
 /// Service provider interface for loading and persisting user preferences.
@@ -475,6 +476,10 @@ pub trait TuiEnginePort: Send + Sync {
         _subagent_id: &str,
     ) -> io::Result<Option<SubagentTranscriptSnapshot>> {
         Ok(None)
+    }
+
+    async fn list_execution_spans(&self, _thread_id: &str) -> io::Result<Vec<ExecutionSpan>> {
+        Ok(Vec::new())
     }
 }
 

@@ -182,6 +182,7 @@ pub struct InteractionState {
     pub subagent_pending_deltas: HashMap<(String, String), Vec<PendingSubagentDelta>>,
     pub subagent_snapshot_is_provisional: bool,
     pub screen_link_overlay: Option<crate::terminal::ScreenLinkOverlay>,
+    pub trace_inspector: Option<super::trace_inspector::TraceInspectorState>,
 }
 
 impl Default for InteractionState {
@@ -227,6 +228,7 @@ impl Default for InteractionState {
             subagent_pending_deltas: HashMap::new(),
             subagent_snapshot_is_provisional: false,
             screen_link_overlay: None,
+            trace_inspector: None,
         }
     }
 }
