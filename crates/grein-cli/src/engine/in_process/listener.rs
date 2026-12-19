@@ -7,7 +7,7 @@ use grein_acp::{
 };
 use grein_core::model::{NodeId, ThreadId, ThreadStatus};
 use grein_core::port::dto::{ContextUsage, EngineStreamEvent, PermissionOption, PlanEntry, PlanEntryStatus};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 use crate::subagent_watch::SubagentObserverPort;
 
@@ -21,94 +21,28 @@ use super::listener_tools::{
     sync_session_plan_entries, ListenerToolContext, ListenerToolTracker, ToolCallInput,
     ToolCallUpdateInput,
 };
+use super::listener_unsolicited::{TurnPhase, UnsolicitedActivityTracker};
 use super::{EngineRuntime, PendingPermissionRecord, SessionListenerCmd};
-
-enum TurnPhase {
-    Idle {
-        last_solicited_error_emitted: bool,
-    },
-    Solicited {
-        done_tx: Option<oneshot::Sender<Result<NodeId, EngineError>>>,
-        accumulated_text: String,
-        streaming_emitted: bool,
-    },
-    Unsolicited {
-        accumulated_text: String,
-        streaming_emitted: bool,
-        quiet_deadline: Option<tokio::time::Instant>,
-        wakeup_active: bool,
-    },
-}
-
-impl TurnPhase {
-    fn idle() -> Self {
-        Self::Idle {
-            last_solicited_error_emitted: false,
-        }
-    }
-
-    fn is_solicited(&self) -> bool {
-        matches!(self, Self::Solicited { .. })
-    }
-
-    fn quiet_deadline(&self) -> Option<tokio::time::Instant> {
-        match self {
-            Self::Unsolicited { quiet_deadline, .. } => *quiet_deadline,
-            _ => None,
-        }
-    }
-}
 
 pub(super) struct ListenerContext {
     pub(super) runtime: Arc<EngineRuntime>,
-    subagent_observer: Arc<dyn SubagentObserverPort>,
+    pub(super) subagent_observer: Arc<dyn SubagentObserverPort>,
     pub(super) tid: ThreadId,
     pub(super) thread_id: String,
     pub(super) session_id: String,
     driver: Arc<dyn AgentDriver>,
-    current_leaf_id: NodeId,
-    solicited_turn_seq: u64,
-    wakeup_seq: u64,
-    phase: TurnPhase,
-    awaiting_permission: bool,
-    user_chunk_buf: String,
-    tool_tracker: ListenerToolTracker,
+    pub(super) current_leaf_id: NodeId,
+    pub(super) solicited_turn_seq: u64,
+    pub(super) wakeup_seq: u64,
+    pub(super) phase: TurnPhase,
+    pub(super) awaiting_permission: bool,
+    pub(super) user_chunk_buf: String,
+    pub(super) tool_tracker: ListenerToolTracker,
+    pub(super) unsolicited_tracker: UnsolicitedActivityTracker,
 }
 
 impl ListenerContext {
-    fn enter_unsolicited_if_idle(&mut self) {
-        if matches!(self.phase, TurnPhase::Idle { .. }) {
-            self.phase = TurnPhase::Unsolicited {
-                accumulated_text: String::new(),
-                streaming_emitted: false,
-                quiet_deadline: None,
-                wakeup_active: false,
-            };
-        }
-    }
-
-    fn refresh_unsolicited_quiet_if_armed(&mut self) {
-        let timeout = self.runtime.quiet_timeout();
-        if let TurnPhase::Unsolicited {
-            quiet_deadline: Some(deadline),
-            ..
-        } = &mut self.phase
-        {
-            *deadline = tokio::time::Instant::now() + timeout;
-        }
-    }
-
-    fn record_unsolicited_wakeup(&mut self) {
-        self.enter_unsolicited_if_idle();
-        if let TurnPhase::Unsolicited { wakeup_active, .. } = &mut self.phase {
-            if !*wakeup_active {
-                *wakeup_active = true;
-                self.wakeup_seq += 1;
-            }
-        }
-    }
-
-    fn reload_active_leaf_or_current(&self) -> NodeId {
+    pub(super) fn reload_active_leaf_or_current(&self) -> NodeId {
         self.runtime
             .storage
             .get_thread(&self.tid)
@@ -118,48 +52,31 @@ impl ListenerContext {
             .unwrap_or(self.current_leaf_id)
     }
 
-    fn finalize_unsolicited_text(&mut self, accumulated_text: String) {
-        if !accumulated_text.trim().is_empty() {
-            let parent_leaf = self.reload_active_leaf_or_current();
-            if let Ok(new_leaf) = self.runtime.persist_assistant_node(
-                self.tid,
-                parent_leaf,
-                accumulated_text,
-            ) {
-                self.current_leaf_id = new_leaf;
+    fn abort_solicited_with_reason(
+        &mut self,
+        ack_tx: tokio::sync::oneshot::Sender<bool>,
+        reason: &str,
+    ) {
+        let already_emitted = matches!(
+            self.phase,
+            TurnPhase::Idle {
+                last_solicited_error_emitted: true
             }
-        }
-        let _ = self
-            .runtime
-            .storage
-            .update_thread_status(&self.tid, ThreadStatus::Idle);
-        self.runtime.emit_tui(EngineStreamEvent::TurnCompleted {
-            thread_id: self.thread_id.clone(),
-            billed_tokens: None,
-        });
-        self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-            thread_id: self.thread_id.clone(),
-            status: "idle".to_string(),
-        });
-        self.tool_tracker.finalize_eligible_subagents(
-            &self.runtime,
-            self.subagent_observer.as_ref(),
-            &self.thread_id,
-            self.solicited_turn_seq,
-            self.wakeup_seq,
-            true,
         );
-        self.runtime.reconcile_parent_idle(&self.thread_id, false);
-    }
-
-    fn finalize_unsolicited(&mut self) {
-        let prev = std::mem::replace(&mut self.phase, TurnPhase::idle());
-        if let TurnPhase::Unsolicited {
-            accumulated_text, ..
-        } = prev
-        {
-            self.finalize_unsolicited_text(accumulated_text);
+        self.awaiting_permission = false;
+        self.user_chunk_buf.clear();
+        self.unsolicited_tracker.reset();
+        if !already_emitted {
+            self.tool_tracker.fail_active_subagents(
+                &self.runtime,
+                self.subagent_observer.as_ref(),
+                &self.thread_id,
+                reason,
+                false,
+            );
         }
+        self.phase = TurnPhase::idle();
+        let _ = ack_tx.send(already_emitted);
     }
 
     fn handle_cmd(&mut self, cmd: SessionListenerCmd) {
@@ -168,12 +85,14 @@ impl ListenerContext {
                 if let TurnPhase::Unsolicited {
                     accumulated_text,
                     streaming_emitted,
+                    wakeup_active,
                     ..
                 } = &self.phase
                 {
-                    if !accumulated_text.trim().is_empty() || *streaming_emitted {
+                    if !accumulated_text.trim().is_empty() || *streaming_emitted || *wakeup_active {
                         self.finalize_unsolicited();
                     } else {
+                        self.unsolicited_tracker.reset();
                         self.phase = TurnPhase::idle();
                     }
                 }
@@ -191,6 +110,7 @@ impl ListenerContext {
                 self.current_leaf_id = user_node_id;
                 self.awaiting_permission = false;
                 self.user_chunk_buf.clear();
+                self.unsolicited_tracker.reset();
                 self.tool_tracker.on_start_solicited();
                 self.phase = TurnPhase::Solicited {
                     done_tx: Some(done_tx),
@@ -200,25 +120,13 @@ impl ListenerContext {
                 let _ = ack_tx.send(());
             }
             SessionListenerCmd::AbortSolicited { ack_tx } => {
-                let already_emitted = matches!(
-                    self.phase,
-                    TurnPhase::Idle {
-                        last_solicited_error_emitted: true
-                    }
-                );
-                self.awaiting_permission = false;
-                self.user_chunk_buf.clear();
-                if !already_emitted {
-                    self.tool_tracker.fail_active_subagents(
-                        &self.runtime,
-                        self.subagent_observer.as_ref(),
-                        &self.thread_id,
-                        "turn aborted",
-                        false,
-                    );
-                }
-                self.phase = TurnPhase::idle();
-                let _ = ack_tx.send(already_emitted);
+                self.abort_solicited_with_reason(ack_tx, "turn aborted");
+            }
+            SessionListenerCmd::CancelSolicited { ack_tx } => {
+                self.abort_solicited_with_reason(ack_tx, "cancelled");
+            }
+            SessionListenerCmd::CancelUnsolicited => {
+                self.cancel_unsolicited_if_active();
             }
             SessionListenerCmd::RestoreWaitingAfterPermission { session_id } => {
                 if self.awaiting_permission
@@ -244,6 +152,17 @@ impl ListenerContext {
                             status: "waiting".to_string(),
                         });
                     }
+                    self.arm_unsolicited_quiet();
+                }
+            }
+            SessionListenerCmd::RearmUnsolicitedAfterPermission { session_id } => {
+                if self.awaiting_permission
+                    && self.session_id == session_id
+                    && !self.runtime.has_pending_permission_for(&self.thread_id)
+                    && !self.runtime.startup_cancels.is_cancelled(&self.thread_id)
+                {
+                    self.awaiting_permission = false;
+                    self.arm_unsolicited_quiet();
                 }
             }
             SessionListenerCmd::SyncLeaf(leaf_id) => {
@@ -255,6 +174,7 @@ impl ListenerContext {
     fn handle_stream_closed(&mut self) {
         self.awaiting_permission = false;
         self.user_chunk_buf.clear();
+        self.unsolicited_tracker.reset();
         if let Ok(mut state) = self.runtime.lock() {
             EngineRuntime::prune_pending_permissions_locked(
                 &mut state,
@@ -286,8 +206,9 @@ impl ListenerContext {
             TurnPhase::Unsolicited {
                 accumulated_text,
                 streaming_emitted,
+                wakeup_active,
                 ..
-            } if !accumulated_text.trim().is_empty() || streaming_emitted => {
+            } if !accumulated_text.trim().is_empty() || streaming_emitted || wakeup_active => {
                 self.finalize_unsolicited_text(accumulated_text);
                 self.tool_tracker.fail_active_subagents(
                     &self.runtime,
@@ -360,21 +281,6 @@ impl ListenerContext {
         });
     }
 
-    fn handle_quiet_timeout(&mut self) {
-        if let TurnPhase::Unsolicited {
-            accumulated_text,
-            streaming_emitted,
-            ..
-        } = &self.phase
-        {
-            if !accumulated_text.trim().is_empty() || *streaming_emitted {
-                self.finalize_unsolicited();
-            } else {
-                self.phase = TurnPhase::idle();
-            }
-        }
-    }
-
     async fn handle_event(&mut self, ev: DriverEvent) {
         match ev {
             DriverEvent::UserMessageChunk { text, .. } => {
@@ -388,7 +294,7 @@ impl ListenerContext {
             DriverEvent::ThoughtChunk { text, .. } => {
                 if !self.phase.is_solicited() {
                     self.record_unsolicited_wakeup();
-                    self.refresh_unsolicited_quiet_if_armed();
+                    self.arm_unsolicited_quiet();
                 }
                 self.runtime.emit_tui(EngineStreamEvent::ThoughtChunk {
                     thread_id: self.thread_id.clone(),
@@ -405,16 +311,24 @@ impl ListenerContext {
                 parent_tool_use_id,
                 ..
             } => {
-                if !self.phase.is_solicited() {
+                let is_solicited = self.phase.is_solicited();
+                if !is_solicited {
                     self.record_unsolicited_wakeup();
-                    self.refresh_unsolicited_quiet_if_armed();
+                    self.arm_unsolicited_quiet();
                 }
+                self.unsolicited_tracker.on_tool_call(
+                    &tool_call_id,
+                    &name,
+                    claude_tool_name.as_deref(),
+                    parent_tool_use_id.as_deref(),
+                    is_solicited,
+                );
                 let ctx = ListenerToolContext {
                     runtime: &self.runtime,
                     observer: self.subagent_observer.as_ref(),
                     thread_id: &self.thread_id,
                     session_id: &self.session_id,
-                    solicited_in_flight: self.phase.is_solicited(),
+                    solicited_in_flight: is_solicited,
                     solicited_turn_seq: self.solicited_turn_seq,
                     wakeup_seq: self.wakeup_seq,
                 };
@@ -442,13 +356,22 @@ impl ListenerContext {
                 parent_tool_use_id,
                 ..
             } => {
-                self.refresh_unsolicited_quiet_if_armed();
+                let is_solicited = self.phase.is_solicited();
+                if !is_solicited {
+                    self.record_unsolicited_wakeup();
+                    self.arm_unsolicited_quiet();
+                }
+                self.unsolicited_tracker.on_tool_call_update(
+                    &tool_call_id,
+                    &status,
+                    parent_tool_use_id.as_deref(),
+                );
                 let ctx = ListenerToolContext {
                     runtime: &self.runtime,
                     observer: self.subagent_observer.as_ref(),
                     thread_id: &self.thread_id,
                     session_id: &self.session_id,
-                    solicited_in_flight: self.phase.is_solicited(),
+                    solicited_in_flight: is_solicited,
                     solicited_turn_seq: self.solicited_turn_seq,
                     wakeup_seq: self.wakeup_seq,
                 };
@@ -490,15 +413,30 @@ impl ListenerContext {
                 if parent_tool_use_id.is_some() {
                     return;
                 }
-                if let TurnPhase::Unsolicited {
-                    accumulated_text, ..
-                } = &self.phase
-                {
-                    if !accumulated_text.trim().is_empty() {
-                        self.finalize_unsolicited();
+                let finalized_unsolicited = if matches!(self.phase, TurnPhase::Unsolicited { .. }) {
+                    if self.unsolicited_has_active_work() {
+                        self.arm_unsolicited_quiet();
+                        false
+                    } else if let TurnPhase::Unsolicited {
+                        accumulated_text, ..
+                    } = &self.phase
+                    {
+                        if !accumulated_text.trim().is_empty() {
+                            self.finalize_unsolicited();
+                            true
+                        } else {
+                            self.arm_unsolicited_quiet();
+                            false
+                        }
+                    } else {
+                        false
                     }
+                } else {
+                    false
+                };
+                if !finalized_unsolicited {
+                    self.enter_unsolicited_if_idle();
                 }
-                self.enter_unsolicited_if_idle();
                 let resolved_usage = if let Ok(mut state) = self.runtime.lock() {
                     match state.active_acp_sessions.get_mut(&self.thread_id) {
                         Some(entry) if entry.session_id == self.session_id => {
@@ -676,6 +614,7 @@ impl ListenerContext {
             } => {
                 self.user_chunk_buf.clear();
                 self.awaiting_permission = false;
+                self.unsolicited_tracker.reset();
                 if let Ok(mut state) = self.runtime.lock() {
                     EngineRuntime::prune_pending_permissions_locked(
                         &mut state,
@@ -802,6 +741,7 @@ impl ListenerContext {
             DriverEvent::Error { message, .. } => {
                 self.user_chunk_buf.clear();
                 self.awaiting_permission = false;
+                self.unsolicited_tracker.reset();
                 if let Ok(mut state) = self.runtime.lock() {
                     EngineRuntime::prune_pending_permissions_locked(
                         &mut state,
@@ -840,7 +780,7 @@ impl ListenerContext {
                 self.apply_available_commands_update(commands).await;
             }
             DriverEvent::PlanUpdate { entries, .. } => {
-                self.refresh_unsolicited_quiet_if_armed();
+                self.arm_unsolicited_quiet();
                 let converted: Vec<PlanEntry> = entries
                     .into_iter()
                     .map(|entry| PlanEntry {
@@ -915,6 +855,7 @@ pub(super) fn spawn_session_listener_with_observer(
             awaiting_permission: false,
             user_chunk_buf: String::new(),
             tool_tracker,
+            unsolicited_tracker: UnsolicitedActivityTracker::default(),
         };
 
         loop {
