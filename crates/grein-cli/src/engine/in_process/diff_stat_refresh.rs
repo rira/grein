@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -10,29 +11,38 @@ use grein_core::port::outbound::SessionRepository;
 use grein_core::Result as CoreResult;
 use grein_workspace::git_status::RepoGitStatus;
 use grein_workspace::port::GitInspectorPort;
-use tokio::sync::mpsc;
+use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 
 use super::super::types::parse_typed_id;
 
 const DIFF_STAT_DEBOUNCE_QUIET: Duration = Duration::from_millis(350);
 const DIFF_STAT_MAX_BURST_WAIT: Duration = Duration::from_millis(1500);
+const MAX_DELETED_SEQ_ENTRIES: usize = 1024;
+const RETAINED_DELETED_SEQ_WINDOW: u64 = 512;
 
 pub(super) type EventEmitter = Arc<dyn Fn(EngineStreamEvent) + Send + Sync>;
+
+#[derive(Default)]
+struct DiffStatCache {
+    last_emitted: HashMap<String, WorktreeDiffStat>,
+    delete_seq: u64,
+    deleted_at_seq: HashMap<String, u64>,
+}
 
 struct DiffStatShared {
     storage: Arc<dyn SessionRepository>,
     git_inspector: Arc<dyn GitInspectorPort>,
     fallback_workspace_root: PathBuf,
     emitter: EventEmitter,
-    last_emitted: Mutex<HashMap<String, WorktreeDiffStat>>,
+    cache: Mutex<DiffStatCache>,
     dirty_threads: Mutex<HashSet<String>>,
+    notify: Notify,
+    shutdown: AtomicBool,
 }
 
 pub(in crate::engine) struct DiffStatRefreshHost {
     shared: Arc<DiffStatShared>,
-    tx: mpsc::UnboundedSender<String>,
-    rx: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
     worker: Mutex<Option<AbortHandle>>,
 }
 
@@ -49,18 +59,17 @@ impl DiffStatRefreshHost {
         fallback_workspace_root: PathBuf,
         emitter: EventEmitter,
     ) -> Self {
-        let (tx, rx) = mpsc::unbounded_channel();
         Self {
             shared: Arc::new(DiffStatShared {
                 storage,
                 git_inspector,
                 fallback_workspace_root,
                 emitter,
-                last_emitted: Mutex::new(HashMap::new()),
+                cache: Mutex::new(DiffStatCache::default()),
                 dirty_threads: Mutex::new(HashSet::new()),
+                notify: Notify::new(),
+                shutdown: AtomicBool::new(false),
             }),
-            tx,
-            rx: Mutex::new(Some(rx)),
             worker: Mutex::new(None),
         }
     }
@@ -70,13 +79,27 @@ impl DiffStatRefreshHost {
             EngineStreamEvent::ThreadDeleted { thread_id, .. } => {
                 let canonical = normalize_thread_id(thread_id);
                 {
-                    let mut last = self
+                    let mut cache = self
                         .shared
-                        .last_emitted
+                        .cache
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
-                    last.remove(&canonical);
-                    last.remove(thread_id);
+                    cache.delete_seq = cache.delete_seq.saturating_add(1);
+                    let seq = cache.delete_seq;
+                    if !canonical.is_empty() {
+                        cache.deleted_at_seq.insert(canonical.clone(), seq);
+                        cache.last_emitted.remove(&canonical);
+                    }
+                    if !thread_id.is_empty() && thread_id != &canonical {
+                        cache.deleted_at_seq.insert(thread_id.clone(), seq);
+                        cache.last_emitted.remove(thread_id);
+                    }
+                    if cache.deleted_at_seq.len() > MAX_DELETED_SEQ_ENTRIES {
+                        let cutoff = seq.saturating_sub(RETAINED_DELETED_SEQ_WINDOW);
+                        cache
+                            .deleted_at_seq
+                            .retain(|_, recorded_seq| *recorded_seq > cutoff);
+                    }
                 }
                 {
                     let mut dirty = self
@@ -113,6 +136,8 @@ impl DiffStatRefreshHost {
     }
 
     pub(super) fn shutdown(&self) {
+        self.shared.shutdown.store(true, Ordering::Release);
+        self.shared.notify.notify_waiters();
         let mut guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(handle) = guard.take() {
             handle.abort();
@@ -120,6 +145,9 @@ impl DiffStatRefreshHost {
     }
 
     fn enqueue_dirty_thread(&self, thread_id: &str) {
+        if self.shared.shutdown.load(Ordering::Acquire) {
+            return;
+        }
         let canonical = normalize_thread_id(thread_id);
         if canonical.trim().is_empty() {
             return;
@@ -130,9 +158,9 @@ impl DiffStatRefreshHost {
                 .dirty_threads
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            dirty.insert(canonical.clone());
+            dirty.insert(canonical);
         }
-        let _ = self.tx.send(canonical);
+        self.shared.notify.notify_one();
         self.ensure_worker_started();
     }
 
@@ -141,16 +169,15 @@ impl DiffStatRefreshHost {
             return;
         };
         let mut worker_guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+        if self.shared.shutdown.load(Ordering::Acquire) {
+            return;
+        }
         if worker_guard.as_ref().is_some_and(|h| !h.is_finished()) {
             return;
         }
-        let rx_opt = self.rx.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let Some(rx) = rx_opt else {
-            return;
-        };
         let weak_shared = Arc::downgrade(&self.shared);
         let join_handle = handle.spawn(async move {
-            run_coalesce_worker(weak_shared, rx).await;
+            run_coalesce_worker(weak_shared).await;
         });
         *worker_guard = Some(join_handle.abort_handle());
     }
@@ -294,59 +321,63 @@ async fn compute_stats_for_threads_shared(
     .map_err(|e| CoreError::Internal(format!("diff stat task panicked: {e}")))?
 }
 
-async fn run_coalesce_worker(
-    weak: Weak<DiffStatShared>,
-    mut rx: mpsc::UnboundedReceiver<String>,
-) {
-    while let Some(first_tid) = rx.recv().await {
-        let mut pending_ids = HashSet::new();
-        pending_ids.insert(first_tid);
-        while let Ok(tid) = rx.try_recv() {
-            pending_ids.insert(tid);
+async fn run_coalesce_worker(weak: Weak<DiffStatShared>) {
+    loop {
+        let Some(shared) = weak.upgrade() else {
+            break;
+        };
+        if shared.shutdown.load(Ordering::Acquire) {
+            break;
+        }
+
+        let mut pending_ids: HashSet<String> = {
+            let mut dirty = shared
+                .dirty_threads
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            dirty.drain().collect()
+        };
+        if pending_ids.is_empty() {
+            shared.notify.notified().await;
+            continue;
         }
 
         let burst_deadline = tokio::time::Instant::now() + DIFF_STAT_MAX_BURST_WAIT;
-        let mut channel_closed = false;
         loop {
+            if shared.shutdown.load(Ordering::Acquire) {
+                return;
+            }
             let now = tokio::time::Instant::now();
             if now >= burst_deadline {
                 break;
             }
             let wait = DIFF_STAT_DEBOUNCE_QUIET.min(burst_deadline.saturating_duration_since(now));
-            match tokio::time::timeout(wait, rx.recv()).await {
-                Ok(Some(tid)) => {
-                    pending_ids.insert(tid);
-                    while let Ok(more) = rx.try_recv() {
-                        pending_ids.insert(more);
+            match tokio::time::timeout(wait, shared.notify.notified()).await {
+                Ok(()) => {
+                    if shared.shutdown.load(Ordering::Acquire) {
+                        return;
                     }
-                }
-                Ok(None) => {
-                    channel_closed = true;
-                    break;
+                    let mut dirty = shared
+                        .dirty_threads
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    pending_ids.extend(dirty.drain());
                 }
                 Err(_) => break,
             }
         }
 
-        while let Ok(tid) = rx.try_recv() {
-            pending_ids.insert(tid);
-        }
-        let Some(shared) = weak.upgrade() else {
+        if shared.shutdown.load(Ordering::Acquire) {
             break;
-        };
+        }
         {
             let mut dirty = shared
                 .dirty_threads
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            for tid in dirty.drain() {
-                pending_ids.insert(tid);
-            }
+            pending_ids.extend(dirty.drain());
         }
         flush_dirty_threads(&shared, &pending_ids).await;
-        if channel_closed {
-            break;
-        }
     }
 }
 
@@ -354,6 +385,11 @@ async fn flush_dirty_threads(shared: &Arc<DiffStatShared>, pending_ids: &HashSet
     if pending_ids.is_empty() {
         return;
     }
+    let pre_seq = shared
+        .cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .delete_seq;
     let ids: Vec<String> = pending_ids.iter().cloned().collect();
     let stats = match compute_stats_for_threads_shared(shared, Some(&ids)).await {
         Ok(s) => s,
@@ -366,14 +402,21 @@ async fn flush_dirty_threads(shared: &Arc<DiffStatShared>, pending_ids: &HashSet
         return;
     }
     let changed: Vec<WorktreeDiffStat> = {
-        let mut last = shared
-            .last_emitted
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut cache = shared.cache.lock().unwrap_or_else(|e| e.into_inner());
         let mut diff = Vec::new();
         for stat in stats {
-            if last.get(&stat.thread_id) != Some(&stat) {
-                last.insert(stat.thread_id.clone(), stat.clone());
+            if cache
+                .deleted_at_seq
+                .get(&stat.thread_id)
+                .copied()
+                .is_some_and(|seq| seq > pre_seq)
+            {
+                continue;
+            }
+            if cache.last_emitted.get(&stat.thread_id) != Some(&stat) {
+                cache
+                    .last_emitted
+                    .insert(stat.thread_id.clone(), stat.clone());
                 diff.push(stat);
             }
         }
@@ -452,5 +495,184 @@ mod tests {
                 dirty: true,
             }
         );
+    }
+
+    struct StubGitInspector {
+        status: RepoGitStatus,
+        entered: Option<Arc<Notify>>,
+        gate: Option<Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>>,
+    }
+
+    impl GitInspectorPort for StubGitInspector {
+        fn resolve_primary_repo_root(&self, _path: &Path) -> Option<PathBuf> {
+            None
+        }
+
+        fn resolve_worktree_toplevel(&self, _path: &Path) -> Option<PathBuf> {
+            None
+        }
+
+        fn inspect_git_status(&self, _path: &Path) -> Option<RepoGitStatus> {
+            if let Some(entered) = &self.entered {
+                entered.notify_one();
+            }
+            if let Some(gate) = &self.gate {
+                let (lock, cvar) = &**gate;
+                let mut open = lock.lock().expect("gate lock");
+                while !*open {
+                    open = cvar.wait(open).expect("gate wait");
+                }
+            }
+            Some(self.status.clone())
+        }
+
+        fn list_workspace_files(&self, _root: &Path, _max_entries: usize) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    fn seed_thread(storage: &grein_core::storage::sqlite::SqliteStorage, cwd: &Path) -> String {
+        let root = grein_core::model::ConversationNode::new_root(
+            grein_core::model::AuthorRole::System,
+            "",
+        );
+        storage.insert_node(&root).expect("insert root node");
+        let tid = ThreadId::new();
+        let mut thread = Thread::new(
+            tid,
+            root.id,
+            grein_core::model::AnchorId::new(),
+            root.id,
+            grein_core::model::ThreadStatus::Idle,
+        );
+        thread.cwd = Some(cwd.to_string_lossy().into_owned());
+        storage.insert_thread(&thread).expect("insert thread");
+        tid.0.to_string()
+    }
+
+    #[tokio::test]
+    async fn worker_restarts_cleanly_after_prior_worker_finished() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let storage = Arc::new(
+            grein_core::storage::sqlite::SqliteStorage::in_memory().expect("in_memory sqlite"),
+        );
+        let tid = seed_thread(&storage, temp.path());
+        let inspector = Arc::new(StubGitInspector {
+            status: RepoGitStatus {
+                branch: Some("main".into()),
+                dirty_count: 1,
+                is_worktree: false,
+                added_lines: 4,
+                deleted_lines: 1,
+            },
+            entered: None,
+            gate: None,
+        });
+        let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
+        let emitter: EventEmitter = Arc::new(move |ev| {
+            let _ = ev_tx.send(ev);
+        });
+        let host = DiffStatRefreshHost::new(
+            storage,
+            inspector,
+            temp.path().to_path_buf(),
+            emitter,
+        );
+
+        let dead_worker = tokio::spawn(async {});
+        let dead_abort = dead_worker.abort_handle();
+        let _ = dead_worker.await;
+        assert!(dead_abort.is_finished(), "prior worker handle must be finished");
+        *host.worker.lock().expect("worker lock") = Some(dead_abort);
+
+        host.on_stream_event(&EngineStreamEvent::TurnCompleted {
+            thread_id: tid.clone(),
+            billed_tokens: None,
+        });
+
+        let ev = tokio::time::timeout(Duration::from_secs(2), ev_rx.recv())
+            .await
+            .expect("timed out waiting for restarted worker")
+            .expect("event channel open");
+        match ev {
+            EngineStreamEvent::WorktreeDiffStatsUpdated { stats } => {
+                assert_eq!(stats.len(), 1);
+                assert_eq!(stats[0].thread_id, tid);
+                assert_eq!(stats[0].files_changed, 1);
+                assert_eq!(stats[0].insertions, 4);
+                assert_eq!(stats[0].deletions, 1);
+            }
+            other => panic!("expected WorktreeDiffStatsUpdated, got {other:?}"),
+        }
+        host.shutdown();
+    }
+
+    #[tokio::test]
+    async fn thread_deleted_during_in_flight_flush_is_not_emitted_or_cached() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let storage = Arc::new(
+            grein_core::storage::sqlite::SqliteStorage::in_memory().expect("in_memory sqlite"),
+        );
+        let tid = seed_thread(&storage, temp.path());
+        let entered = Arc::new(Notify::new());
+        let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let inspector = Arc::new(StubGitInspector {
+            status: RepoGitStatus {
+                branch: Some("main".into()),
+                dirty_count: 2,
+                is_worktree: false,
+                added_lines: 7,
+                deleted_lines: 2,
+            },
+            entered: Some(Arc::clone(&entered)),
+            gate: Some(Arc::clone(&gate)),
+        });
+        let emitted = Arc::new(Mutex::new(Vec::<EngineStreamEvent>::new()));
+        let emitted_sink = Arc::clone(&emitted);
+        let emitter: EventEmitter = Arc::new(move |ev| {
+            emitted_sink.lock().expect("emitted lock").push(ev);
+        });
+        let host = Arc::new(DiffStatRefreshHost::new(
+            storage,
+            inspector,
+            temp.path().to_path_buf(),
+            emitter,
+        ));
+
+        let mut pending = HashSet::new();
+        pending.insert(tid.clone());
+        let shared = Arc::clone(&host.shared);
+        let flush_task = tokio::spawn(async move {
+            flush_dirty_threads(&shared, &pending).await;
+        });
+
+        tokio::time::timeout(Duration::from_secs(2), entered.notified())
+            .await
+            .expect("inspect_git_status entered");
+
+        host.on_stream_event(&EngineStreamEvent::ThreadDeleted {
+            thread_id: tid.clone(),
+            next_active_thread_id: String::new(),
+        });
+
+        {
+            let (lock, cvar) = &*gate;
+            let mut open = lock.lock().expect("gate lock");
+            *open = true;
+            cvar.notify_all();
+        }
+        flush_task.await.expect("flush task");
+
+        assert!(
+            emitted.lock().expect("emitted lock").is_empty(),
+            "deleted thread must not emit WorktreeDiffStatsUpdated after racing with flush"
+        );
+        let cache = host.shared.cache.lock().expect("cache lock");
+        assert!(
+            !cache.last_emitted.contains_key(&tid),
+            "deleted thread must not be inserted into last_emitted"
+        );
+        drop(cache);
+        host.shutdown();
     }
 }
