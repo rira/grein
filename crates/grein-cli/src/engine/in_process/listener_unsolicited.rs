@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use grein_core::model::{NodeId, ThreadStatus};
 use grein_core::port::dto::{EngineStreamEvent, SubagentStatus};
@@ -12,6 +12,7 @@ use super::listener::ListenerContext;
 pub(super) enum TurnPhase {
     Idle {
         last_solicited_error_emitted: bool,
+        last_solicited_completed_emitted: bool,
     },
     Solicited {
         done_tx: Option<oneshot::Sender<Result<NodeId, EngineError>>>,
@@ -30,6 +31,14 @@ impl TurnPhase {
     pub(super) fn idle() -> Self {
         Self::Idle {
             last_solicited_error_emitted: false,
+            last_solicited_completed_emitted: false,
+        }
+    }
+
+    pub(super) fn idle_after_solicited_completed() -> Self {
+        Self::Idle {
+            last_solicited_error_emitted: false,
+            last_solicited_completed_emitted: true,
         }
     }
 
@@ -48,7 +57,7 @@ impl TurnPhase {
 #[derive(Default)]
 pub(super) struct UnsolicitedActivityTracker {
     active_parent_tools: HashSet<String>,
-    active_child_tools: HashSet<String>,
+    active_child_tools: HashMap<String, HashSet<String>>,
     current_wakeup_subagents: HashSet<String>,
 }
 
@@ -87,16 +96,21 @@ impl UnsolicitedActivityTracker {
         parent_tool_use_id: Option<&str>,
         is_solicited: bool,
     ) {
-        if parent_tool_use_id.is_some_and(|p| !p.trim().is_empty()) {
-            if !tool_call_id.is_empty() {
-                self.active_child_tools.insert(tool_call_id.to_string());
+        if let Some(parent_id) = parent_tool_use_id.map(str::trim).filter(|p| !p.is_empty()) {
+            if !tool_call_id.trim().is_empty() {
+                self.active_child_tools
+                    .entry(parent_id.to_string())
+                    .or_default()
+                    .insert(tool_call_id.to_string());
             }
             return;
         }
-        self.active_parent_tools.insert(tool_call_id.to_string());
-        if !is_solicited && is_subagent_tool(name, claude_tool_name) && !tool_call_id.is_empty() {
-            self.current_wakeup_subagents
-                .insert(tool_call_id.to_string());
+        if !tool_call_id.trim().is_empty() {
+            self.active_parent_tools.insert(tool_call_id.to_string());
+            if !is_solicited && is_subagent_tool(name, claude_tool_name) {
+                self.current_wakeup_subagents
+                    .insert(tool_call_id.to_string());
+            }
         }
     }
 
@@ -107,14 +121,20 @@ impl UnsolicitedActivityTracker {
         parent_tool_use_id: Option<&str>,
     ) {
         let terminal = is_terminal_tool_status(status);
-        if parent_tool_use_id.is_some_and(|p| !p.trim().is_empty()) {
-            if terminal && !tool_call_id.is_empty() {
-                self.active_child_tools.remove(tool_call_id);
+        if let Some(parent_id) = parent_tool_use_id.map(str::trim).filter(|p| !p.is_empty()) {
+            if terminal && !tool_call_id.trim().is_empty() {
+                if let Some(children) = self.active_child_tools.get_mut(parent_id) {
+                    children.remove(tool_call_id);
+                    if children.is_empty() {
+                        self.active_child_tools.remove(parent_id);
+                    }
+                }
             }
             return;
         }
-        if terminal {
+        if terminal && !tool_call_id.trim().is_empty() {
             self.active_parent_tools.remove(tool_call_id);
+            self.active_child_tools.remove(tool_call_id);
             if is_failed_tool_status(status) {
                 self.current_wakeup_subagents.remove(tool_call_id);
             }
@@ -129,7 +149,7 @@ impl UnsolicitedActivityTracker {
     ) -> bool {
         awaiting_permission
             || !self.active_parent_tools.is_empty()
-            || !self.active_child_tools.is_empty()
+            || self.active_child_tools.values().any(|c| !c.is_empty())
             || self.current_wakeup_subagents.iter().any(|id| {
                 observer.subagent_status(thread_id, id) == Some(SubagentStatus::Running)
                     && observer.is_confirmed_running(thread_id, id)

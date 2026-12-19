@@ -56,6 +56,8 @@ mod task_tracker;
 #[cfg(test)]
 mod tests_hang_hardening;
 #[cfg(test)]
+mod tests_hang_remediation;
+#[cfg(test)]
 mod tests_permission_and_listener_fixes;
 #[cfg(test)]
 mod tests_startup_cancel_fixes;
@@ -329,6 +331,43 @@ impl EngineRuntime {
         })
         .await
         .unwrap_or_default()
+    }
+
+    pub(super) async fn invalidate_wedged_session(
+        &self,
+        thread_id: &str,
+        session_id: &str,
+        driver_gen: u64,
+    ) {
+        let removed = if let Ok(mut state) = self.lock() {
+            let matches = state
+                .active_acp_sessions
+                .get(thread_id)
+                .is_some_and(|s| s.session_id == session_id && s.driver_gen == driver_gen);
+            let entry = if matches {
+                state.active_acp_sessions.remove(thread_id).map(|s| {
+                    (
+                        s.session_id.clone(),
+                        s.driver_gen,
+                        s.provider_id.clone(),
+                        s.driver_scope_key.clone(),
+                    )
+                })
+            } else {
+                None
+            };
+            Self::prune_pending_permissions_locked(&mut state, Some(thread_id), Some(session_id));
+            entry
+        } else {
+            None
+        };
+        if let Some((sid, dgen, provider_id, scope_key)) = removed {
+            if let Some(provider) = self.driver_registry.get(&provider_id) {
+                provider
+                    .close_session_if_running(&scope_key, &sid, dgen)
+                    .await;
+            }
+        }
     }
 }
 

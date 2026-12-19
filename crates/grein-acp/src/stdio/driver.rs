@@ -210,6 +210,11 @@ impl AcpStdioDriver {
             .subscribe_session(session_id, self.rpc.sender_handle())
     }
 
+    pub fn alias_session(&self, alias_session_id: &str, target_session_id: &str) {
+        self.router
+            .alias_session(alias_session_id, target_session_id);
+    }
+
     pub async fn cancel_session(&self, session_id: &str) -> Result<(), StdioRunnerError> {
         self.rpc
             .send_notification(
@@ -506,6 +511,11 @@ impl AgentDriver for AcpStdioDriver {
 
     fn subscribe_session(&self, session_id: &str) -> mpsc::UnboundedReceiver<DriverEvent> {
         AcpStdioDriver::subscribe_session(self, session_id)
+    }
+
+    async fn alias_session(&self, alias_session_id: &str, target_session_id: &str) -> bool {
+        AcpStdioDriver::alias_session(self, alias_session_id, target_session_id);
+        true
     }
 
     async fn submit_prompt(&self, session_id: &str, prompt: &str) -> Result<(), AgentDriverError> {

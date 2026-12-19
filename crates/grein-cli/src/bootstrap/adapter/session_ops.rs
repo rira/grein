@@ -187,6 +187,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
                     title: main.title.clone(),
                     custom_name: main.custom_name.clone(),
                     agent_provider: main.agent_provider.clone(),
+                    status: main.status,
                     turns,
                     ..HydratedThread::default()
                 });

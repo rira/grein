@@ -17,6 +17,7 @@ impl<E: GreinEngine> EngineClientPort<E> {
             title: forked.title,
             custom_name: forked.custom_name,
             agent_provider: forked.agent_provider,
+            status: forked.status,
             turns,
             ..HydratedThread::default()
         };

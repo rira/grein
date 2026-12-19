@@ -704,45 +704,33 @@ impl AgentTurnService {
         submit_handle: &mut tokio::task::JoinHandle<Result<(), grein_acp::AgentDriverError>>,
         done_rx: &mut oneshot::Receiver<Result<NodeId, EngineError>>,
     ) -> Result<TurnDispatchResult, EngineError> {
-        if let Ok(done_res) = done_rx.try_recv() {
-            return match done_res {
-                Ok(leaf_id) => Ok(TurnDispatchResult {
-                    node_id: leaf_id.0.to_string(),
-                }),
-                Err(err) => Err(err),
-            };
+        let try_recv_done = |rx: &mut oneshot::Receiver<Result<NodeId, EngineError>>| match rx.try_recv() {
+            Ok(Ok(leaf_id)) => Some(Ok(TurnDispatchResult { node_id: leaf_id.0.to_string() })),
+            Ok(Err(err)) => Some(Err(err)),
+            Err(_) => None,
+        };
+        if let Some(res) = try_recv_done(done_rx) {
+            return res;
         }
         submit_handle.abort();
         if let Ok(mut state) = self.runtime.lock() {
-            EngineRuntime::prune_pending_permissions_locked(
-                &mut state,
-                Some(thread_id),
-                Some(&session_handle.session_id),
-            );
+            EngineRuntime::prune_pending_permissions_locked(&mut state, Some(thread_id), Some(&session_handle.session_id));
         }
         let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
-        let already_emitted = if session_handle
-            .cmd_tx
-            .send(SessionListenerCmd::CancelSolicited {
-                ack_tx: abort_ack_tx,
-            })
-            .is_ok()
-        {
-            tokio::time::timeout(Duration::from_millis(500), abort_ack_rx)
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .unwrap_or(false)
+        let already_emitted = if session_handle.cmd_tx.send(SessionListenerCmd::CancelSolicited { ack_tx: abort_ack_tx }).is_ok() {
+            tokio::time::timeout(Duration::from_millis(500), abort_ack_rx).await.ok().and_then(Result::ok).unwrap_or(false)
         } else {
             false
         };
+        if let Some(res) = try_recv_done(done_rx) {
+            return res;
+        }
         if !already_emitted {
+            self.runtime.invalidate_wedged_session(thread_id, &session_handle.session_id, session_handle.driver_gen).await;
             return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
         }
         self.runtime.reconcile_parent_idle(thread_id, true);
-        Ok(TurnDispatchResult {
-            node_id: user_node_id.0.to_string(),
-        })
+        Ok(TurnDispatchResult { node_id: user_node_id.0.to_string() })
     }
 
     pub(super) async fn resolve_permission(

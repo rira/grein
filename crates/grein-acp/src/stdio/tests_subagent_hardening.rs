@@ -11,7 +11,7 @@ use super::lock;
 use super::parser::{parse_permission_request, translate_session_update};
 use super::process::{StdioProcessConfig, StdioProcessRunner, MAX_FRAME_BYTES};
 use super::protocol::{
-    DriverEvent, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse,
+    AgentDriver, DriverEvent, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse,
     StdioRunnerError, JSONRPC_VERSION,
 };
 use super::{AcpStdioDriver, JsonRpcTransport};
@@ -605,4 +605,136 @@ async fn child_exit_monitor_unblocks_when_grandchild_inherits_stdout() {
         }
     }
     let _ = std::fs::remove_file(&pid_file);
+}
+
+#[tokio::test]
+async fn alias_session_routes_remapped_events_and_cleans_up_on_close() {
+    let (transport, mut server_rx, server_tx) = TestTransport::pair();
+    let driver = Arc::new(AcpStdioDriver::from_transport(transport));
+
+    let mut rx = driver.subscribe_session("req-sess-1");
+
+    server_tx
+        .send(JsonRpcMessage::Notification(JsonRpcNotification {
+            jsonrpc: JSONRPC_VERSION.into(),
+            method: "session/update".into(),
+            params: Some(json!({
+                "sessionId": "remap-sess-2",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "early-remap" }
+                }
+            })),
+        }))
+        .await
+        .expect("send early remap notification");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(rx.try_recv().is_err(), "early event on alias must wait until alias_session");
+
+    assert!(AgentDriver::alias_session(driver.as_ref(), "remap-sess-2", "req-sess-1").await);
+    let ev1 = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("early remap delivered")
+        .expect("ev1");
+    assert!(matches!(ev1, DriverEvent::StreamChunk { ref text, .. } if text == "early-remap"));
+
+    server_tx
+        .send(JsonRpcMessage::Notification(JsonRpcNotification {
+            jsonrpc: JSONRPC_VERSION.into(),
+            method: "session/update".into(),
+            params: Some(json!({
+                "sessionId": "remap-sess-2",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "live-remap" }
+                }
+            })),
+        }))
+        .await
+        .expect("send live remap");
+    server_tx
+        .send(JsonRpcMessage::Notification(JsonRpcNotification {
+            jsonrpc: JSONRPC_VERSION.into(),
+            method: "session/update".into(),
+            params: Some(json!({
+                "sessionId": "req-sess-1",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "live-req" }
+                }
+            })),
+        }))
+        .await
+        .expect("send live req");
+
+    let ev2 = timeout(Duration::from_secs(2), rx.recv()).await.expect("ev2").expect("ev2");
+    let ev3 = timeout(Duration::from_secs(2), rx.recv()).await.expect("ev3").expect("ev3");
+    assert!(matches!(ev2, DriverEvent::StreamChunk { ref text, .. } if text == "live-remap"));
+    assert!(matches!(ev3, DriverEvent::StreamChunk { ref text, .. } if text == "live-req"));
+
+    let driver_for_prompt = Arc::clone(&driver);
+    let prompt_task = tokio::spawn(async move {
+        driver_for_prompt.submit_prompt("remap-sess-2", "hi").await
+    });
+    let prompt_req = timeout(Duration::from_secs(2), server_rx.recv())
+        .await
+        .expect("prompt req")
+        .expect("req");
+    let prompt_id = match prompt_req {
+        JsonRpcMessage::Request(req) => req.id,
+        other => panic!("expected Request, got {other:?}"),
+    };
+    server_tx
+        .send(JsonRpcMessage::Response(JsonRpcResponse {
+            jsonrpc: JSONRPC_VERSION.into(),
+            id: prompt_id,
+            result: json!({ "stopReason": "end_turn" }),
+        }))
+        .await
+        .expect("send prompt response");
+    timeout(Duration::from_secs(2), prompt_task)
+        .await
+        .expect("prompt join")
+        .expect("join ok")
+        .expect("prompt ok");
+
+    let completed = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("PromptCompleted")
+        .expect("ev");
+    assert!(matches!(
+        completed,
+        DriverEvent::PromptCompleted { ref session_id, .. } if session_id == "remap-sess-2"
+    ));
+
+    let driver_for_close = Arc::clone(&driver);
+    let close_task = tokio::spawn(async move {
+        driver_for_close.close_session("remap-sess-2").await
+    });
+    let close_req = timeout(Duration::from_secs(2), server_rx.recv())
+        .await
+        .expect("close req")
+        .expect("req");
+    let close_id = match close_req {
+        JsonRpcMessage::Request(req) => req.id,
+        other => panic!("expected Request, got {other:?}"),
+    };
+    server_tx
+        .send(JsonRpcMessage::Response(JsonRpcResponse {
+            jsonrpc: JSONRPC_VERSION.into(),
+            id: close_id,
+            result: json!({}),
+        }))
+        .await
+        .expect("send close response");
+    timeout(Duration::from_secs(2), close_task)
+        .await
+        .expect("close join")
+        .expect("join ok")
+        .expect("close ok");
+
+    let closed = timeout(Duration::from_secs(2), rx.recv()).await.expect("closed");
+    assert!(closed.is_none(), "close_session on alias must remove canonical sink");
+
+    driver.shutdown().await.expect("shutdown");
 }

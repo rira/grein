@@ -9,6 +9,7 @@ use grein_core::port::dto::AgentProviderInfo;
 use tokio::sync::Mutex as AsyncMutex;
 
 const ACP_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+const DRIVER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2500);
 
 use super::super::ports::ProviderQuotaPort;
 use super::super::types::{
@@ -188,11 +189,11 @@ impl AcpProviderRuntime {
             Ok(Ok(res)) => res,
             Ok(Err(e)) => {
                 let msg = format_driver_failure("ACP initialize failed", &e, driver.as_ref());
-                let _ = tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.shutdown()).await;
+                let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, driver.shutdown()).await;
                 return Err(EngineError::Transport(msg));
             }
             Err(_) => {
-                let _ = tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.shutdown()).await;
+                let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, driver.shutdown()).await;
                 return Err(EngineError::Transport(format!(
                     "ACP initialize timed out for `{}`",
                     spawn_cfg.command
@@ -205,11 +206,11 @@ impl AcpProviderRuntime {
                 Ok(Err(e)) => {
                     let prefix = format!("ACP authenticate ({method}) failed");
                     let msg = format_driver_failure(&prefix, &e, driver.as_ref());
-                    let _ = tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.shutdown()).await;
+                    let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, driver.shutdown()).await;
                     return Err(EngineError::Transport(msg));
                 }
                 Err(_) => {
-                    let _ = tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.shutdown()).await;
+                    let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, driver.shutdown()).await;
                     return Err(EngineError::Transport(format!(
                         "ACP authenticate ({method}) timed out"
                     )));
@@ -232,7 +233,7 @@ impl AcpProviderRuntime {
                     existing.caps,
                 );
                 drop(guard);
-                let _ = tokio::time::timeout(CLOSE_SESSION_TIMEOUT, driver.shutdown()).await;
+                let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, driver.shutdown()).await;
                 return Ok(result);
             }
         }
@@ -311,18 +312,22 @@ impl AcpProviderRuntime {
     }
 
     pub(super) async fn shutdown_driver_for_scope(&self, scope_key: &str) {
+        let gate = self.scope_gate(scope_key);
+        let gate_guard = gate.lock().await;
         let slot = {
             let mut guard = self.acp_drivers.lock().await;
             guard.remove(scope_key)
         };
+        if let Some(slot) = slot {
+            if slot.driver.is_running() {
+                let _ = tokio::time::timeout(DRIVER_SHUTDOWN_TIMEOUT, slot.driver.shutdown()).await;
+            }
+        }
+        drop(gate_guard);
+        drop(gate);
         if let Ok(mut gates) = self.scope_gates.lock() {
             if gates.get(scope_key).is_some_and(|g| Arc::strong_count(g) == 1) {
                 gates.remove(scope_key);
-            }
-        }
-        if let Some(slot) = slot {
-            if slot.driver.is_running() {
-                let _ = tokio::time::timeout(CLOSE_SESSION_TIMEOUT, slot.driver.shutdown()).await;
             }
         }
     }

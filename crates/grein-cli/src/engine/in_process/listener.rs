@@ -60,7 +60,11 @@ impl ListenerContext {
         let already_emitted = matches!(
             self.phase,
             TurnPhase::Idle {
-                last_solicited_error_emitted: true
+                last_solicited_error_emitted: true,
+                ..
+            } | TurnPhase::Idle {
+                last_solicited_completed_emitted: true,
+                ..
             }
         );
         self.awaiting_permission = false;
@@ -77,6 +81,36 @@ impl ListenerContext {
         }
         self.phase = TurnPhase::idle();
         let _ = ack_tx.send(already_emitted);
+    }
+
+    fn finish_permission_wait(&mut self, session_id: &str, restore_waiting_status: bool) {
+        if self.awaiting_permission
+            && self.session_id == session_id
+            && !self.runtime.has_pending_permission_for(&self.thread_id)
+            && !self.runtime.startup_cancels.is_cancelled(&self.thread_id)
+        {
+            self.awaiting_permission = false;
+            if restore_waiting_status {
+                let is_perm_required = self
+                    .runtime
+                    .storage
+                    .get_thread(&self.tid)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| t.status == ThreadStatus::PermissionRequired);
+                if is_perm_required {
+                    let _ = self
+                        .runtime
+                        .storage
+                        .update_thread_status(&self.tid, ThreadStatus::Streaming);
+                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                        thread_id: self.thread_id.clone(),
+                        status: "waiting".to_string(),
+                    });
+                }
+            }
+            self.arm_unsolicited_quiet();
+        }
     }
 
     fn handle_cmd(&mut self, cmd: SessionListenerCmd) {
@@ -129,41 +163,11 @@ impl ListenerContext {
                 self.cancel_unsolicited_if_active();
             }
             SessionListenerCmd::RestoreWaitingAfterPermission { session_id } => {
-                if self.awaiting_permission
-                    && self.session_id == session_id
-                    && !self.runtime.has_pending_permission_for(&self.thread_id)
-                    && !self.runtime.startup_cancels.is_cancelled(&self.thread_id)
-                {
-                    self.awaiting_permission = false;
-                    let is_perm_required = self
-                        .runtime
-                        .storage
-                        .get_thread(&self.tid)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|t| t.status == ThreadStatus::PermissionRequired);
-                    if is_perm_required {
-                        let _ = self
-                            .runtime
-                            .storage
-                            .update_thread_status(&self.tid, ThreadStatus::Streaming);
-                        self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                            thread_id: self.thread_id.clone(),
-                            status: "waiting".to_string(),
-                        });
-                    }
-                    self.arm_unsolicited_quiet();
-                }
+                self.finish_permission_wait(&session_id, true);
             }
             SessionListenerCmd::RearmUnsolicitedAfterPermission { session_id } => {
-                if self.awaiting_permission
-                    && self.session_id == session_id
-                    && !self.runtime.has_pending_permission_for(&self.thread_id)
-                    && !self.runtime.startup_cancels.is_cancelled(&self.thread_id)
-                {
-                    self.awaiting_permission = false;
-                    self.arm_unsolicited_quiet();
-                }
+                let is_unsolicited = matches!(self.phase, TurnPhase::Unsolicited { .. });
+                self.finish_permission_wait(&session_id, is_unsolicited);
             }
             SessionListenerCmd::SyncLeaf(leaf_id) => {
                 self.current_leaf_id = leaf_id;
@@ -557,6 +561,7 @@ impl ListenerContext {
                             .driver
                             .respond_permission(request_id, Some(&option_id))
                             .await;
+                        self.arm_unsolicited_quiet();
                         return;
                     }
                     PolicyDecision::Deny => {
@@ -565,6 +570,7 @@ impl ListenerContext {
                             .driver
                             .respond_permission(request_id, Some(&option_id))
                             .await;
+                        self.arm_unsolicited_quiet();
                         return;
                     }
                     PolicyDecision::PromptUser => {
@@ -581,6 +587,7 @@ impl ListenerContext {
                                 .driver
                                 .respond_permission(request_id, Some(&option_id))
                                 .await;
+                            self.arm_unsolicited_quiet();
                             return;
                         }
                     }
@@ -626,6 +633,9 @@ impl ListenerContext {
                             policy_gate,
                         },
                     );
+                }
+                if matches!(self.phase, TurnPhase::Idle { .. }) {
+                    self.record_unsolicited_wakeup();
                 }
                 match &mut self.phase {
                     TurnPhase::Solicited {
@@ -707,6 +717,7 @@ impl ListenerContext {
                                 .mark_thread_error(self.tid, &self.thread_id, &msg);
                             self.phase = TurnPhase::Idle {
                                 last_solicited_error_emitted: true,
+                                last_solicited_completed_emitted: false,
                             };
                             if let Some(tx) = done_tx.take() {
                                 let _ = tx.send(Err(err));
@@ -714,6 +725,9 @@ impl ListenerContext {
                             return;
                         }
                     }
+                }
+                if is_solicited {
+                    self.phase = TurnPhase::idle_after_solicited_completed();
                 }
                 let is_cancelled = is_cancel_stop_reason(&stop_reason);
                 if !was_idle {
@@ -813,6 +827,7 @@ impl ListenerContext {
                 {
                     self.phase = TurnPhase::Idle {
                         last_solicited_error_emitted: true,
+                        last_solicited_completed_emitted: false,
                     };
                     let _ = tx.send(Err(EngineError::Transport(message)));
                 }

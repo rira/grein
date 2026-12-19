@@ -524,8 +524,12 @@ impl AgentSessionService {
             };
 
             let mut events_rx = if !info.session_id.is_empty() && info.session_id != session_id {
-                let remapped_rx = driver.subscribe_session(&info.session_id);
-                merge_remapped_session_streams(requested_rx, remapped_rx)
+                if driver.alias_session(&info.session_id, session_id).await {
+                    requested_rx
+                } else {
+                    let remapped_rx = driver.subscribe_session(&info.session_id);
+                    merge_remapped_session_streams(requested_rx, remapped_rx)
+                }
             } else {
                 requested_rx
             };
@@ -584,9 +588,13 @@ impl AgentSessionService {
         };
 
         let events_rx = if !info.session_id.is_empty() && info.session_id != session_id {
-            let requested_rx = driver.subscribe_session(session_id);
             let remapped_rx = driver.subscribe_session(&info.session_id);
-            Some(merge_remapped_session_streams(requested_rx, remapped_rx))
+            if driver.alias_session(session_id, &info.session_id).await {
+                Some(remapped_rx)
+            } else {
+                let requested_rx = driver.subscribe_session(session_id);
+                Some(merge_remapped_session_streams(requested_rx, remapped_rx))
+            }
         } else {
             None
         };

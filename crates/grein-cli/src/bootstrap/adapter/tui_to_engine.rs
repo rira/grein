@@ -525,6 +525,7 @@ where
             title: created.title,
             custom_name: created.custom_name,
             agent_provider: created.agent_provider,
+            status: created.status,
             turns: Vec::new(),
             ..HydratedThread::default()
         };
