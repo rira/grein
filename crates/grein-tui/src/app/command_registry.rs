@@ -338,6 +338,14 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: Some(BindableAction::ToggleTower),
     },
     CommandSpec {
+        name: "race",
+        aliases: &[],
+        category: "Agents",
+        arg_hint: "[open|new|close|cancel|--providers]",
+        description: "Launch fork-and-race or open Race Scorecard",
+        bindable_action: None,
+    },
+    CommandSpec {
         name: "pin",
         aliases: &[],
         category: "View",
@@ -570,6 +578,17 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
             if prior.is_empty() {
                 for sub in ["all", "attention", "busy", "group", "close"] {
                     out.push(sub.to_string());
+                }
+            }
+        }
+        "race" => {
+            if prior.is_empty() {
+                for sub in ["open", "new", "close", "cancel", "--providers"] {
+                    out.push(sub.to_string());
+                }
+            } else if prior.last().is_some_and(|t| *t == "--providers") {
+                for provider in &app.ui_prefs.agent_providers {
+                    push_unique_ci(&mut out, provider.id.clone());
                 }
             }
         }

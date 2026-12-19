@@ -10,6 +10,19 @@ use super::command_registry::{resolve_arg_candidates, COMMAND_SPECS};
 use super::editing::is_paste_key;
 use super::types::{App, OverlayModal, PaletteModalState};
 
+const RACE_PALETTE_ENTRIES: &[(&str, &str, &str)] = &[
+    (
+        "Start Fork-and-Race",
+        "Agents",
+        "Launch a fork-and-race across providers (:race new)",
+    ),
+    (
+        "Open Race Scorecard",
+        "View",
+        "Open live Race Scorecard stage view (:race open)",
+    ),
+];
+
 pub fn palette_command_specs() -> &'static [(&'static str, &'static str)] {
     super::command_registry::palette_command_specs()
 }
@@ -120,6 +133,17 @@ impl App {
                     desc_match_positions: Vec::new(),
                 })
                 .collect();
+            for &(name, category, desc) in RACE_PALETTE_ENTRIES {
+                out.push(PaletteEntry {
+                    name: name.to_string(),
+                    category,
+                    arg_hint: "",
+                    description: desc.to_string(),
+                    bindable_action: None,
+                    name_match_positions: Vec::new(),
+                    desc_match_positions: Vec::new(),
+                });
+            }
             for (cmd, desc) in provider_pairs {
                 out.push(PaletteEntry {
                     name: cmd,
@@ -159,7 +183,28 @@ impl App {
             }
         }
 
-        let base_idx = COMMAND_SPECS.len();
+        let race_base_idx = COMMAND_SPECS.len();
+        for (offset, &(name, category, desc)) in RACE_PALETTE_ENTRIES.iter().enumerate() {
+            if let Some((score, name_pos, desc_pos)) =
+                score_command_match(name, &[], category, desc, needle)
+            {
+                scored.push((
+                    score,
+                    race_base_idx + offset,
+                    PaletteEntry {
+                        name: name.to_string(),
+                        category,
+                        arg_hint: "",
+                        description: desc.to_string(),
+                        bindable_action: None,
+                        name_match_positions: name_pos,
+                        desc_match_positions: desc_pos,
+                    },
+                ));
+            }
+        }
+
+        let base_idx = COMMAND_SPECS.len() + RACE_PALETTE_ENTRIES.len();
         for (offset, (cmd, desc)) in provider_pairs.into_iter().enumerate() {
             if let Some((score, name_pos, desc_pos)) =
                 score_command_match(&cmd, &[], "Agents", &desc, needle)
@@ -261,6 +306,14 @@ impl App {
     pub(crate) fn execute_palette_command(&mut self, raw: &str, from_palette: bool) {
         let trimmed = raw.trim().trim_start_matches([':', '/']).trim();
         if trimmed.is_empty() {
+            return;
+        }
+        if trimmed.eq_ignore_ascii_case("Start Fork-and-Race") {
+            self.execute_race_command("new", from_palette);
+            return;
+        }
+        if trimmed.eq_ignore_ascii_case("Open Race Scorecard") {
+            self.execute_race_command("open", from_palette);
             return;
         }
         let raw_slash = format!("/{trimmed}");

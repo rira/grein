@@ -2,6 +2,7 @@ mod dispatch;
 mod dispatch_loop;
 mod dispatch_clipboard;
 mod dispatch_prefs;
+mod dispatch_race;
 mod dispatch_workspace;
 mod engine_events;
 pub mod key_inspector;
@@ -467,6 +468,16 @@ pub async fn run_with_engine_events_with_mouse_exit<B: Backend>(
         }
         Err(err) => {
             app.interaction.status_notice = Some(format!("Subagents sync failed: {err}"));
+        }
+    }
+    match engine.list_races().await {
+        Ok(races) => {
+            if !races.is_empty() {
+                app.apply_races_listed(races);
+            }
+        }
+        Err(err) => {
+            app.interaction.status_notice = Some(format!("Races sync failed: {err}"));
         }
     }
 

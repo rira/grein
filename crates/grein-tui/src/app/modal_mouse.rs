@@ -292,6 +292,21 @@ impl App {
                 _ => false,
             },
             ActiveModal::SideQuestion => self.handle_side_question_modal_mouse(mouse, area),
+            ActiveModal::RaceLaunch => match mouse.kind {
+                MouseEventKind::ScrollUp => {
+                    if let Some(modal) = self.modals.race_launch_mut() {
+                        modal.focus_row = modal.focus_row.saturating_sub(1);
+                    }
+                    true
+                }
+                MouseEventKind::ScrollDown => {
+                    if let Some(modal) = self.modals.race_launch_mut() {
+                        modal.focus_row = (modal.focus_row + 1).min(modal.slots.len());
+                    }
+                    true
+                }
+                _ => false,
+            },
             ActiveModal::PinSlotPicker => {
                 let geom = area.and_then(|a| {
                     self.modals

@@ -330,7 +330,7 @@ pub(super) fn drain_pending_actions(
                 .map(|(_, id)| *id)
                 .or_else(|| app.interaction.subagent_latest_dispatch_ids.get(&key).copied())
                 .unwrap_or(0);
-            super::dispatch::dispatch_fetch_subagent_transcript(
+            dispatch_fetch_subagent_transcript(
                 Arc::clone(&ports.engine),
                 thread_id,
                 subagent_id,
@@ -394,4 +394,42 @@ pub(super) fn handle_streamed_engine_event(
         }
     }
     apply_engine_event(app, event);
+}
+
+pub(super) fn dispatch_fetch_subagent_transcript(
+    engine: Arc<dyn TuiEnginePort>,
+    thread_id: String,
+    subagent_id: String,
+    fetch_seq: u64,
+    fetch_gen: u64,
+    dispatch_id: u64,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+) {
+    tokio::spawn(async move {
+        match engine.subagent_transcript(&thread_id, &subagent_id).await {
+            Ok(snapshot) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::SubagentTranscriptLoaded {
+                    thread_id,
+                    subagent_id,
+                    snapshot,
+                    fetch_seq,
+                    fetch_gen,
+                    dispatch_id,
+                });
+            }
+            Err(err) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::SubagentTranscriptLoaded {
+                    thread_id,
+                    subagent_id,
+                    snapshot: None,
+                    fetch_seq,
+                    fetch_gen,
+                    dispatch_id,
+                });
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                    "Failed to load subagent transcript: {err}"
+                )));
+            }
+        }
+    });
 }
