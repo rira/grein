@@ -8,6 +8,7 @@ use crate::ui::SingleLineInput;
 use super::permissions::{PendingPermission, PermissionUiMeta};
 use super::profiles::{PendingProfileEnterConfirm, ProfilePickerModal};
 use super::quick_switcher::QuickSwitcherModal;
+use super::race_modal::RaceLaunchModalState;
 use super::session_picker::SessionPickerModal;
 use super::side_question::SideQuestionModal;
 use super::worktree_panel::PendingWorktreeDelete;
@@ -30,6 +31,7 @@ pub enum ActiveModal {
     PinSlotPicker,
     Help,
     SideQuestion,
+    RaceLaunch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +143,7 @@ pub enum OverlayModal {
     PinSlotPicker(PinSlotPickerModal),
     Help(HelpModalState),
     SideQuestion(SideQuestionModal),
+    RaceLaunch(RaceLaunchModalState),
 }
 
 impl OverlayModal {
@@ -156,6 +159,7 @@ impl OverlayModal {
             Self::PinSlotPicker(_) => ActiveModal::PinSlotPicker,
             Self::Help(_) => ActiveModal::Help,
             Self::SideQuestion(_) => ActiveModal::SideQuestion,
+            Self::RaceLaunch(_) => ActiveModal::RaceLaunch,
         }
     }
 }
@@ -593,6 +597,20 @@ impl ModalHost {
         }
     }
 
+    pub fn race_launch(&self) -> Option<&RaceLaunchModalState> {
+        match self.active.as_ref() {
+            Some(OverlayModal::RaceLaunch(r)) => Some(r),
+            _ => None,
+        }
+    }
+
+    pub fn race_launch_mut(&mut self) -> Option<&mut RaceLaunchModalState> {
+        match self.active.as_mut() {
+            Some(OverlayModal::RaceLaunch(r)) => Some(r),
+            _ => None,
+        }
+    }
+
     pub(crate) fn next_side_question_seq(&mut self) -> u64 {
         self.side_question_seq = self.side_question_seq.wrapping_add(1);
         self.side_question_seq
@@ -634,6 +652,7 @@ impl ModalHost {
             Some(OverlayModal::AgentPicker(p)) => p.target_thread_id == thread_id,
             Some(OverlayModal::SessionPicker(p)) => p.thread_id == thread_id,
             Some(OverlayModal::PinSlotPicker(p)) => p.target_thread_id == thread_id,
+            Some(OverlayModal::RaceLaunch(r)) => r.parent_thread_id == thread_id,
             _ => false,
         };
         if clear_overlay {

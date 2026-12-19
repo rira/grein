@@ -948,6 +948,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
         TuiEngineEvent::ExecutionSpanUpdated { thread_id, span } => {
             trace::on_execution_span_updated(app, &thread_id, *span);
         }
+        TuiEngineEvent::RaceUpdated { race } => {
+            app.upsert_race_snapshot(*race);
+        }
         TuiEngineEvent::SideQuestionChunk {
             question_id,
             text,

@@ -36,6 +36,12 @@ impl App {
                         || self.split.is_stage_focused())
                 {
                     self.scroll_control_tower_up(10);
+                } else if self.is_race_scorecard_visible()
+                    && (!self.split.is_split()
+                        || self.interaction.focused_pane == FocusedPane::Tree
+                        || self.split.is_stage_focused())
+                {
+                    self.scroll_race_scorecard_up(10);
                 } else if self.is_trace_inspector_visible()
                     && (!self.split.is_split()
                         || self.interaction.focused_pane == FocusedPane::Tree
@@ -74,6 +80,12 @@ impl App {
                         || self.split.is_stage_focused())
                 {
                     self.scroll_control_tower_down(10);
+                } else if self.is_race_scorecard_visible()
+                    && (!self.split.is_split()
+                        || self.interaction.focused_pane == FocusedPane::Tree
+                        || self.split.is_stage_focused())
+                {
+                    self.scroll_race_scorecard_down(10);
                 } else if self.is_trace_inspector_visible()
                     && (!self.split.is_split()
                         || self.interaction.focused_pane == FocusedPane::Tree
@@ -206,6 +218,7 @@ impl App {
             }
             BindableAction::ToggleTrace => {
                 self.reset_control_tower_state();
+                self.reset_race_scorecard_state();
                 self.toggle_trace_inspector();
             }
             BindableAction::ToggleTower => {

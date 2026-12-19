@@ -5,6 +5,6 @@ pub use prefs::{
     KvPreferenceStore, PreferenceRepository, ProfileRepository, SettingsCodec, SettingsTransferPort,
 };
 pub use session::{
-    AnchorRepository, BlackboardRepository, LegacyMigrationPort, NodeRepository, SessionRepository,
-    SpanRepository, ThreadRepository,
+    AnchorRepository, BlackboardRepository, LegacyMigrationPort, NodeRepository, RaceRepository,
+    SessionRepository, SpanRepository, ThreadRepository,
 };

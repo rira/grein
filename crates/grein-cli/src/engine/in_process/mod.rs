@@ -11,12 +11,13 @@ use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::profiles::DEFAULT_PROFILE_NAME;
 use grein_core::storage::sqlite::SqliteStorage;
 use grein_workspace::driver::{
-    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner,
+    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner,
 };
 use grein_workspace::port::{
     GitInspectorPort, PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle,
-    WorkspaceIsolationPort,
+    WorktreePatchPort, WorkspaceIsolationPort,
 };
+use grein_workspace::RoutingWorkspaceIsolator;
 use tokio::sync::{mpsc, OwnedMutexGuard};
 
 use super::ports::{AgentIsolationPort, EngineEventPort, IsolationBackendKey, PolicyResolverPort};
@@ -49,6 +50,8 @@ mod providers;
 mod pty_notifier;
 mod pty_service;
 mod quota_service;
+mod race_coordinator;
+mod race_service;
 mod registries;
 mod session_replay;
 mod shell_service;
@@ -97,6 +100,8 @@ use profile_service::ProfileService;
 pub(crate) use profile_spawn::{profile_policy_patch, DefaultPolicyResolver};
 use pty_service::PtyTerminalService;
 use quota_service::QuotaService;
+use race_coordinator::RaceCoordinatorHost;
+use race_service::RaceService;
 use registries::{
     DriverRegistry, InFlightTurnRegistry, StartupCancelGuard, StartupCancelRegistry,
     ThreadLockRegistry,
@@ -191,6 +196,9 @@ pub(in crate::engine) struct EngineRuntime {
     pub(in crate::engine::in_process) event_bus: Arc<EventBus>,
     pub(super) span_collector: Arc<SpanCollectorHost>,
     pub(super) diff_stat_refresh: Arc<DiffStatRefreshHost>,
+    pub(super) worktree_patch: Arc<dyn WorktreePatchPort>,
+    pub(super) worktree_patch_isolator: Arc<RoutingWorkspaceIsolator>,
+    pub(super) race_coordinator: Arc<RaceCoordinatorHost>,
     pub(super) next_perm_seq: AtomicU64,
     pub(super) unsolicited_quiet_timeout: Mutex<Duration>,
     pub(super) subagent_stale_quiet_threshold: Mutex<Duration>,
@@ -390,10 +398,12 @@ pub struct InProcessEngine {
     shell_service: ShellService,
     side_question_service: SideQuestionService,
     quota_service: QuotaService,
+    race_service: RaceService,
 }
 
 impl Drop for InProcessEngine {
     fn drop(&mut self) {
+        self.runtime.race_coordinator.shutdown();
         self.runtime.diff_stat_refresh.shutdown();
         self.runtime.turn_queues.abort_all_workers();
         if let Ok(mut state) = self.runtime.state.lock() {
@@ -459,6 +469,26 @@ impl InProcessEngine {
         event_bus.add_tap(Arc::new(move |ev| {
             tap_diff_stat.on_stream_event(ev);
         }));
+        let git_patch = match deps.worktrees_base_dir.as_ref() {
+            Some(base) => Arc::new(GitWorktreeDriver::with_worktrees_base(base.clone())),
+            None => Arc::new(GitWorktreeDriver::new()),
+        };
+        let shadow_patch = match deps.shadow_base_dir.as_ref() {
+            Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
+            None => Arc::new(ShadowCopyIsolator::new()),
+        };
+        let worktree_patch_isolator =
+            Arc::new(RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch));
+        let worktree_patch: Arc<dyn WorktreePatchPort> = worktree_patch_isolator.clone();
+        let race_coordinator = Arc::new(RaceCoordinatorHost::new(
+            Arc::clone(&deps.storage),
+            Arc::clone(&worktree_patch),
+            event_bus.raw_emitter_callback(),
+        ));
+        let tap_race = Arc::clone(&race_coordinator);
+        event_bus.add_tap(Arc::new(move |ev| {
+            tap_race.on_stream_event(ev);
+        }));
         let driver_registry = DriverRegistry::from_deps(&deps, &event_bus);
         let default_state_dir = crate::daemon::resolve_state_dir(&deps.cwd);
         let started_at = workspace_roots::format_utc_timestamp_now();
@@ -497,6 +527,9 @@ impl InProcessEngine {
             event_bus,
             span_collector,
             diff_stat_refresh,
+            worktree_patch,
+            worktree_patch_isolator,
+            race_coordinator,
             next_perm_seq: AtomicU64::new(1),
             unsolicited_quiet_timeout: Mutex::new(UNSOLICITED_QUIET_TIMEOUT),
             subagent_stale_quiet_threshold: Mutex::new(DEFAULT_STALE_QUIET_THRESHOLD),
@@ -525,6 +558,11 @@ impl InProcessEngine {
         let shell_service = ShellService::new(Arc::clone(&runtime));
         let side_question_service = SideQuestionService::new(Arc::clone(&runtime));
         let quota_service = QuotaService::new(Arc::clone(&runtime));
+        let race_service = RaceService::new(
+            Arc::clone(&runtime),
+            thread_service.clone(),
+            agent_turn_service.clone(),
+        );
 
         Ok(Self {
             runtime,
@@ -537,6 +575,7 @@ impl InProcessEngine {
             shell_service,
             side_question_service,
             quota_service,
+            race_service,
         })
     }
 
@@ -647,6 +686,7 @@ impl InProcessEngine {
     }
 
     pub async fn shutdown(&self) {
+        self.runtime.race_coordinator.shutdown();
         self.runtime.diff_stat_refresh.shutdown();
         self.runtime.turn_queues.abort_all_workers();
         if let Ok(mut state) = self.runtime.state.lock() {

@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use grein_acp::{AcpMcpServer, AcpSpawnConfig, SecurityPolicy};
-use grein_core::model::{ThreadId, ThreadKind};
+use grein_core::model::{RaceId, ThreadId, ThreadKind};
 use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
     EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
-    RemovedQueuedTurn, ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult,
+    RaceSnapshot, RemovedQueuedTurn, ResolveRaceWinnerRequest, ResolveRaceWinnerResult,
+    ServerInfo, SideQuestionContextMode, SideQuestionDispatchResult, StartRaceRequest,
     SubagentSnapshot, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
     WorktreeDiffStat, WorktreeEntry,
 };
@@ -555,11 +556,43 @@ pub trait EngineEventPort: Send + Sync {
     }
 }
 
+#[async_trait]
+pub trait RaceUseCasePort: Send + Sync {
+    async fn start_race(&self, _req: StartRaceRequest) -> Result<RaceSnapshot, EngineError> {
+        Err(EngineError::Protocol("start_race not supported".to_string()))
+    }
+    async fn list_races(&self) -> Result<Vec<RaceSnapshot>, EngineError> {
+        Ok(Vec::new())
+    }
+    async fn preflight_race_winner(
+        &self,
+        _race_id: &RaceId,
+        _winner_thread_id: &ThreadId,
+    ) -> Result<RaceSnapshot, EngineError> {
+        Err(EngineError::Protocol(
+            "preflight_race_winner not supported".to_string(),
+        ))
+    }
+    async fn resolve_race_winner(
+        &self,
+        _req: ResolveRaceWinnerRequest,
+    ) -> Result<ResolveRaceWinnerResult, EngineError> {
+        Err(EngineError::Protocol(
+            "resolve_race_winner not supported".to_string(),
+        ))
+    }
+    async fn cancel_race(&self, _race_id: &RaceId) -> Result<RaceSnapshot, EngineError> {
+        Err(EngineError::Protocol(
+            "cancel_race not supported".to_string(),
+        ))
+    }
+}
+
 pub trait UtcClockPort: Send + Sync {
     fn now_rfc3339(&self) -> String;
 }
 
-/// Composed inbound engine port combining all 10 segregated use-case ports.
+/// Composed inbound engine port combining all 11 segregated use-case ports.
 pub trait GreinEngine:
     ThreadUseCasePort
     + ProfileUseCasePort
@@ -571,6 +604,7 @@ pub trait GreinEngine:
     + WorktreeUseCasePort
     + AutocompleteContextPort
     + EngineEventPort
+    + RaceUseCasePort
     + Send
     + Sync
 {
@@ -587,6 +621,7 @@ impl<T> GreinEngine for T where
         + WorktreeUseCasePort
         + AutocompleteContextPort
         + EngineEventPort
+        + RaceUseCasePort
         + Send
         + Sync
         + ?Sized

@@ -50,6 +50,7 @@ impl App {
             let in_help_filter = self.top_modal() == Some(ActiveModal::Help)
                 && self.modals.help().is_some_and(|h| h.filter_active);
             let in_side_question = self.top_modal() == Some(ActiveModal::SideQuestion);
+            let in_race_launch = self.top_modal() == Some(ActiveModal::RaceLaunch);
             let in_search = !self.has_active_modal() && self.interaction.transcript_search.editing;
             let in_rename = !self.has_active_modal()
                 && self.interaction.focused_pane == FocusedPane::Tree
@@ -62,6 +63,8 @@ impl App {
                 && !self.active_is_group()
                 && !self.is_focused_subagent_inspector_active()
                 && !self.is_focused_trace_inspector_active()
+                && !self.is_focused_control_tower_active()
+                && !self.is_focused_race_scorecard_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Terminal
                 && !self.is_terminal_exited(&self.thread_store.active_thread_id);
@@ -69,6 +72,8 @@ impl App {
                 && !self.active_is_group()
                 && !self.is_focused_subagent_inspector_active()
                 && !self.is_focused_trace_inspector_active()
+                && !self.is_focused_control_tower_active()
+                && !self.is_focused_race_scorecard_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Composer;
             if in_color_input
@@ -77,6 +82,7 @@ impl App {
                 || in_quick_switcher
                 || in_help_filter
                 || in_side_question
+                || in_race_launch
                 || in_search
                 || in_rename
                 || in_wt_filter
@@ -175,6 +181,16 @@ impl App {
                     }
                 }
                 return self.handle_key_control_tower(key);
+            }
+            if self.is_focused_race_scorecard_active() {
+                if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                    if Self::is_subagent_inspector_allowed_action(action) {
+                        self.execute_bindable_action(action);
+                        self.sync_focus_out();
+                        return true;
+                    }
+                }
+                return self.handle_key_race_scorecard(key);
             }
             if self.is_focused_trace_inspector_active() {
                 if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
@@ -658,6 +674,8 @@ impl App {
                             self.interaction.transcript_search.clear();
                         } else if self.interaction.control_tower.is_some() {
                             self.exit_control_tower();
+                        } else if self.interaction.race_scorecard.is_some() {
+                            self.exit_race_scorecard();
                         } else if self.interaction.trace_inspector.is_some() {
                             self.exit_trace_inspector();
                         } else if self.interaction.inspected_subagent.is_some() {
@@ -706,6 +724,16 @@ impl App {
                 }
             }
             return self.handle_key_control_tower(key);
+        }
+        if self.is_focused_race_scorecard_active() {
+            if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                if Self::is_subagent_inspector_allowed_action(action) {
+                    self.execute_bindable_action(action);
+                    self.sync_focus_out();
+                    return true;
+                }
+            }
+            return self.handle_key_race_scorecard(key);
         }
         if self.is_focused_trace_inspector_active() {
             if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {

@@ -128,6 +128,7 @@ impl App {
 
         self.clear_inspected_subagent();
         self.reset_trace_inspector_state();
+        self.reset_race_scorecard_state();
         self.clear_pane_selection();
         self.worktree_panel.sidebar_view = SidebarView::Grein;
 

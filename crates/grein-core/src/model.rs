@@ -81,6 +81,7 @@ define_id!(NodeId);
 define_id!(ThreadId);
 define_id!(AnchorId);
 define_id!(BlackboardEntryId);
+define_id!(RaceId);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

@@ -4,6 +4,7 @@ mod providers;
 mod session_ops;
 mod stream_bridge;
 mod tui_to_engine;
+mod tui_to_engine_race;
 mod turn_error_dedup;
 
 #[cfg(test)]
@@ -381,6 +382,7 @@ macro_rules! impl_default_auxiliary_ports {
         impl crate::engine::AgentSessionPort for $ty {}
         impl crate::engine::TerminalPtyUseCasePort for $ty {}
         impl crate::engine::WorktreeUseCasePort for $ty {}
+        impl crate::engine::RaceUseCasePort for $ty {}
         impl crate::engine::AutocompleteContextPort for $ty {}
     };
 }

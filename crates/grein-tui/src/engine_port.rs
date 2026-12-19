@@ -2,17 +2,21 @@ use std::io;
 
 use tokio::sync::mpsc;
 
+pub use grein_core::RaceId;
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentProviderInfo,
     AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, EnqueueTurnResult,
     ExecutionSpan, HydratedSession, HydratedThread, HydratedTurn, ImageAttachment,
-    PermissionDecisionPayload, PermissionDecisionScope, PermissionOption, PlanEntry,
-    PlanEntryStatus, ProfileSummary, ProviderQuotaBucket, ProviderQuotaGroup,
-    ProviderQuotaSnapshot, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode, PtyScreenSnapshot,
-    QueuedTurnSummary, RemovedQueuedTurn, SideQuestionContextMode, SideQuestionDispatchResult,
-    SpanKind, SpanPhase, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
-    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
-    ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot, WorktreeDiffStat, WorktreeEntry,
+    LiveThreadPhase as CoreLiveThreadPhase, PermissionDecisionPayload, PermissionDecisionScope,
+    PermissionOption, PlanEntry, PlanEntryStatus, ProfileSummary, ProviderQuotaBucket,
+    ProviderQuotaGroup, ProviderQuotaSnapshot, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode,
+    PtyScreenSnapshot, QueuedTurnSummary, RaceApplyPreflight, RaceResolutionMode,
+    RaceSnapshot, RaceStatus, RacerSnapshot, RacerSpec, RacerStatus, RemovedQueuedTurn,
+    ResolveRaceWinnerRequest, ResolveRaceWinnerResult, SideQuestionContextMode,
+    SideQuestionDispatchResult, SpanKind, SpanPhase, StartRaceRequest, SubagentSnapshot,
+    SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
+    SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, ThreadStatus, TuiEngineEvent,
+    UserPreferencesSnapshot, WorktreeDiffStat, WorktreeEntry,
 };
 
 /// Service provider interface for loading and persisting user preferences.
@@ -487,6 +491,33 @@ pub trait TuiEnginePort: Send + Sync {
 
     async fn list_execution_spans(&self, _thread_id: &str) -> io::Result<Vec<ExecutionSpan>> {
         Ok(Vec::new())
+    }
+
+    async fn start_race(&self, _req: StartRaceRequest) -> Result<RaceSnapshot, String> {
+        Err("start_race not supported".to_string())
+    }
+
+    async fn list_races(&self) -> Result<Vec<RaceSnapshot>, String> {
+        Ok(Vec::new())
+    }
+
+    async fn preflight_race_winner(
+        &self,
+        _race_id: &RaceId,
+        _winner_thread_id: &str,
+    ) -> Result<RaceSnapshot, String> {
+        Err("preflight_race_winner not supported".to_string())
+    }
+
+    async fn resolve_race_winner(
+        &self,
+        _req: ResolveRaceWinnerRequest,
+    ) -> Result<ResolveRaceWinnerResult, String> {
+        Err("resolve_race_winner not supported".to_string())
+    }
+
+    async fn cancel_race(&self, _race_id: &RaceId) -> Result<RaceSnapshot, String> {
+        Err("cancel_race not supported".to_string())
     }
 }
 

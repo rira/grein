@@ -43,6 +43,56 @@ pub enum LiveThreadPhase {
     Idle,
 }
 
+impl From<&grein_core::LiveThreadPhase> for LiveThreadPhase {
+    fn from(phase: &grein_core::LiveThreadPhase) -> Self {
+        match phase {
+            grein_core::LiveThreadPhase::Cancelling => Self::Cancelling,
+            grein_core::LiveThreadPhase::PermissionRequired { tool_name } => {
+                Self::PermissionRequired {
+                    tool_name: tool_name.clone(),
+                }
+            }
+            grein_core::LiveThreadPhase::RunningTools {
+                primary_name,
+                summary,
+                extra_count,
+                live_status,
+                elapsed_s,
+            } => Self::RunningTools {
+                primary_name: primary_name.clone(),
+                summary: summary.clone(),
+                extra_count: *extra_count,
+                live_status: live_status.clone(),
+                elapsed_s: *elapsed_s,
+            },
+            grein_core::LiveThreadPhase::Thinking { snippet, elapsed_s } => Self::Thinking {
+                snippet: snippet.clone(),
+                elapsed_s: *elapsed_s,
+            },
+            grein_core::LiveThreadPhase::RunningSubagents {
+                count,
+                primary_activity,
+                elapsed_s,
+            } => Self::RunningSubagents {
+                count: *count,
+                primary_activity: primary_activity.clone(),
+                elapsed_s: *elapsed_s,
+            },
+            grein_core::LiveThreadPhase::Responding { elapsed_s } => Self::Responding {
+                elapsed_s: *elapsed_s,
+            },
+            grein_core::LiveThreadPhase::Connecting { elapsed_s } => Self::Connecting {
+                elapsed_s: *elapsed_s,
+            },
+            grein_core::LiveThreadPhase::WaitingForModel { elapsed_s } => Self::WaitingForModel {
+                elapsed_s: *elapsed_s,
+            },
+            grein_core::LiveThreadPhase::Error => Self::Error,
+            grein_core::LiveThreadPhase::Idle => Self::Idle,
+        }
+    }
+}
+
 impl LiveThreadPhase {
     pub fn is_busy(&self) -> bool {
         !matches!(self, Self::Error | Self::Idle)

@@ -17,16 +17,18 @@ pub use blackboard::{
     BoundedScratchpad, DecisionLandmark, KnowledgeImport, ParsedDecisionLandmark,
 };
 pub use error::{CoreError, Result};
-pub use model::ThreadKind;
+pub use model::{NodeId, RaceId, ThreadId, ThreadKind};
+pub use port::dto::race::*;
 pub use port::dto::span::*;
 pub use port::dto::{
-    ContextUsage, ImageAttachment, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
-    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, WorktreeDiffStat,
+    ContextUsage, ImageAttachment, LiveThreadPhase, SubagentSnapshot, SubagentStatus,
+    SubagentTranscriptEntry, SubagentTranscriptEntryKind, SubagentTranscriptSnapshot,
+    WorktreeDiffStat,
 };
 pub use port::outbound::{
     AnchorRepository, BlackboardRepository, KvPreferenceStore, LegacyMigrationPort, NodeRepository,
-    PreferenceRepository, ProfileRepository, SessionRepository, SettingsCodec, SettingsTransferPort,
-    SpanRepository, ThreadRepository,
+    PreferenceRepository, ProfileRepository, RaceRepository, SessionRepository, SettingsCodec,
+    SettingsTransferPort, SpanRepository, ThreadRepository,
 };
 pub use prefs::{
     default_prefs_db_path, ChromeVisibilityPrefs, ImportReport, JsonSettingsCodec, SectionPatch,

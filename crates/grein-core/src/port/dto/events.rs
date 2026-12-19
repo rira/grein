@@ -5,10 +5,61 @@ use super::agent::{
     SideQuestionContextMode, SubagentSnapshot, SubagentTranscriptEntry,
 };
 use super::pty::PtyScreenSnapshot;
+use super::race::RaceSnapshot;
 use super::session::{
     HydratedThread, HydratedTurn, QueuedTurnSummary, ThreadMeta, WorktreeDiffStat,
 };
 use super::span::ExecutionSpan;
+
+/// Live execution phase reported for an active thread or racer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub enum LiveThreadPhase {
+    Cancelling,
+    PermissionRequired {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_name: Option<String>,
+    },
+    RunningTools {
+        primary_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        #[serde(default)]
+        extra_count: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        live_status: Option<String>,
+        #[serde(default)]
+        elapsed_s: u64,
+    },
+    Thinking {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snippet: Option<String>,
+        #[serde(default)]
+        elapsed_s: u64,
+    },
+    RunningSubagents {
+        #[serde(default)]
+        count: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        primary_activity: Option<String>,
+        #[serde(default)]
+        elapsed_s: u64,
+    },
+    Responding {
+        #[serde(default)]
+        elapsed_s: u64,
+    },
+    Connecting {
+        #[serde(default)]
+        elapsed_s: u64,
+    },
+    WaitingForModel {
+        #[serde(default)]
+        elapsed_s: u64,
+    },
+    Error,
+    Idle,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -187,6 +238,9 @@ pub enum EngineStreamEvent {
     ExecutionSpanUpdated {
         thread_id: String,
         span: Box<ExecutionSpan>,
+    },
+    RaceUpdated {
+        race: Box<RaceSnapshot>,
     },
     ToolActivityUpdated {
         thread_id: String,

@@ -322,6 +322,9 @@ impl App {
         if self.is_control_tower_visible() {
             return self.handle_control_tower_press(pos);
         }
+        if self.is_race_scorecard_visible() {
+            return self.handle_race_scorecard_press(pos);
+        }
         let (pane, display_thread_id) = self.visible_right_pane_target();
         if !matches!(
             pane,
@@ -396,6 +399,7 @@ impl App {
                         self.clear_inspected_subagent();
                         self.reset_trace_inspector_state();
                         self.reset_control_tower_state();
+                        self.reset_race_scorecard_state();
                         let (sel_id, _) = self.selected_tree_thread_info();
                         if was_selected
                             && self.is_group_thread(&sel_id)
@@ -550,6 +554,14 @@ impl App {
             }
             return true;
         }
+        if self.is_race_scorecard_visible() {
+            if is_up {
+                self.scroll_race_scorecard_up(3);
+            } else {
+                self.scroll_race_scorecard_down(3);
+            }
+            return true;
+        }
 
         let (pane, display_thread_id) = self.visible_right_pane_target();
         if pane == SelectionPane::SubagentInspector {
@@ -617,6 +629,7 @@ impl App {
             self.clear_pane_selection();
             self.reset_trace_inspector_state();
             self.reset_control_tower_state();
+            self.reset_race_scorecard_state();
             let landed_node = self
                 .thread_store
                 .tree

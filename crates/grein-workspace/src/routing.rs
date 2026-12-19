@@ -4,19 +4,26 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use async_trait::async_trait;
+
 use crate::allocator::WorkspaceError;
 use crate::driver::{GitWorktreeDriver, ShadowCopyIsolator};
-use crate::port::WorkspaceIsolationPort;
+use crate::port::{
+    AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, WorkspaceIsolationPort,
+    WorktreeDeltaStats, WorktreePatchPort,
+};
 use crate::shadow::detect_git_environment;
 use crate::worktrees::{resolve_primary_repo_root, worktree_sort_key, DiscoveredWorktree};
 
-/// Hybrid [`WorkspaceIsolationPort`] router that dispatches git repositories to
-/// a git collaborator (default [`GitWorktreeDriver`]) and non-git directories to
-/// a shadow collaborator (default [`ShadowCopyIsolator`]).
+/// Hybrid [`WorkspaceIsolationPort`] and [`WorktreePatchPort`] router that dispatches
+/// git repositories to a git collaborator (default [`GitWorktreeDriver`]) and non-git
+/// directories to a shadow collaborator (default [`ShadowCopyIsolator`]).
 #[derive(Clone)]
 pub struct RoutingWorkspaceIsolator {
     git: Arc<dyn WorkspaceIsolationPort>,
     shadow: Arc<dyn WorkspaceIsolationPort>,
+    git_patch: Arc<dyn WorktreePatchPort>,
+    shadow_patch: Arc<dyn WorktreePatchPort>,
 }
 
 impl fmt::Debug for RoutingWorkspaceIsolator {
@@ -34,17 +41,49 @@ impl Default for RoutingWorkspaceIsolator {
 
 impl RoutingWorkspaceIsolator {
     pub fn new() -> Self {
-        Self::with_collaborators(
+        Self::with_drivers(
             Arc::new(GitWorktreeDriver::new()),
             Arc::new(ShadowCopyIsolator::new()),
         )
+    }
+
+    pub fn with_drivers<G, S>(git: Arc<G>, shadow: Arc<S>) -> Self
+    where
+        G: WorkspaceIsolationPort + WorktreePatchPort + 'static,
+        S: WorkspaceIsolationPort + WorktreePatchPort + 'static,
+    {
+        Self {
+            git: git.clone(),
+            shadow: shadow.clone(),
+            git_patch: git,
+            shadow_patch: shadow,
+        }
     }
 
     pub fn with_collaborators(
         git: Arc<dyn WorkspaceIsolationPort>,
         shadow: Arc<dyn WorkspaceIsolationPort>,
     ) -> Self {
-        Self { git, shadow }
+        Self {
+            git,
+            shadow,
+            git_patch: Arc::new(GitWorktreeDriver::new()),
+            shadow_patch: Arc::new(ShadowCopyIsolator::new()),
+        }
+    }
+
+    pub fn with_patch_collaborators(
+        git: Arc<dyn WorkspaceIsolationPort>,
+        shadow: Arc<dyn WorkspaceIsolationPort>,
+        git_patch: Arc<dyn WorktreePatchPort>,
+        shadow_patch: Arc<dyn WorktreePatchPort>,
+    ) -> Self {
+        Self {
+            git,
+            shadow,
+            git_patch,
+            shadow_patch,
+        }
     }
 
     fn is_shadow_workspace(path: &Path) -> bool {
@@ -149,6 +188,78 @@ impl WorkspaceIsolationPort for RoutingWorkspaceIsolator {
             self.git.prune_worktrees(repo_hint)
         } else {
             self.shadow.prune_worktrees(repo_hint)
+        }
+    }
+}
+
+#[async_trait]
+impl WorktreePatchPort for RoutingWorkspaceIsolator {
+    async fn create_worktree_at_ref(
+        &self,
+        primary_root: &Path,
+        slug: &str,
+        branch_name: &str,
+        base_ref: Option<&str>,
+    ) -> Result<AllocatedWorktree, WorkspaceError> {
+        if Self::is_git_workspace(primary_root) {
+            self.git_patch
+                .create_worktree_at_ref(primary_root, slug, branch_name, base_ref)
+                .await
+        } else {
+            self.shadow_patch
+                .create_worktree_at_ref(primary_root, slug, branch_name, base_ref)
+                .await
+        }
+    }
+
+    async fn compute_delta_from_base(
+        &self,
+        worktree_dir: &Path,
+        base_ref: Option<&str>,
+    ) -> Result<WorktreeDeltaStats, WorkspaceError> {
+        if Self::is_git_workspace(worktree_dir) {
+            self.git_patch
+                .compute_delta_from_base(worktree_dir, base_ref)
+                .await
+        } else {
+            self.shadow_patch
+                .compute_delta_from_base(worktree_dir, base_ref)
+                .await
+        }
+    }
+
+    async fn preview_apply_3way(
+        &self,
+        target_dir: &Path,
+        base_ref: Option<&str>,
+        racer_dir: &Path,
+    ) -> Result<ApplyPreflightReport, WorkspaceError> {
+        if Self::is_git_workspace(target_dir) {
+            self.git_patch
+                .preview_apply_3way(target_dir, base_ref, racer_dir)
+                .await
+        } else {
+            self.shadow_patch
+                .preview_apply_3way(target_dir, base_ref, racer_dir)
+                .await
+        }
+    }
+
+    async fn apply_winner_3way(
+        &self,
+        target_dir: &Path,
+        base_ref: Option<&str>,
+        racer_dir: &Path,
+        allow_dirty_target: bool,
+    ) -> Result<ApplyOutcome, WorkspaceError> {
+        if Self::is_git_workspace(target_dir) {
+            self.git_patch
+                .apply_winner_3way(target_dir, base_ref, racer_dir, allow_dirty_target)
+                .await
+        } else {
+            self.shadow_patch
+                .apply_winner_3way(target_dir, base_ref, racer_dir, allow_dirty_target)
+                .await
         }
     }
 }

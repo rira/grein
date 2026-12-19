@@ -12,6 +12,7 @@ use super::super::types::{
 use super::profile_service::ProfileService;
 use super::EngineRuntime;
 
+#[derive(Clone)]
 pub(super) struct ThreadService {
     pub(super) runtime: Arc<EngineRuntime>,
     profile_service: ProfileService,

@@ -375,6 +375,7 @@ async fn test_daemon_subscribe_events_errors_before_sending_ack() {
     impl AgentSessionPort for SubMockEngine {}
     impl TerminalPtyUseCasePort for SubMockEngine {}
     impl WorktreeUseCasePort for SubMockEngine {}
+    impl crate::engine::RaceUseCasePort for SubMockEngine {}
     impl AutocompleteContextPort for SubMockEngine {}
     #[async_trait::async_trait]
     impl EngineEventPort for SubMockEngine {

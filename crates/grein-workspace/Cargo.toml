@@ -9,6 +9,7 @@ homepage.workspace = true
 repository.workspace = true
 
 [dependencies]
+async-trait = "0.1"
 grein-core = { path = "../grein-core" }
 ignore = "0.4"
 libc = "0.2"
@@ -23,3 +24,6 @@ vt100 = "0.15"
 wait-timeout = "0.2"
 walkdir = "2"
 which = "7"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

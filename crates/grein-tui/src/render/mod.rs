@@ -15,6 +15,8 @@ mod pin_modal;
 mod profile_modal;
 pub mod queued_strip;
 pub mod quick_switcher_modal;
+mod race_modal;
+pub mod race_pane;
 pub mod screen_links;
 mod session_picker;
 mod settings_modal;
@@ -31,6 +33,8 @@ pub(crate) mod trace_bars;
 pub(crate) mod trace_pane;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_race_pane;
 #[cfg(test)]
 mod tests_tower_pane;
 
@@ -63,7 +67,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::app::tower_rows::TowerHitRow;
 use crate::app::{
-    AppState, FocusedPane, OverlayModal, PaneFocus, TranscriptRenderCache, UrgentModal,
+    AppState, FocusedPane, OverlayModal, PaneFocus, RaceHitRow, TranscriptRenderCache, UrgentModal,
 };
 use crate::engine_port::{SubagentSnapshot, SubagentStatus};
 use crate::layout::subagent_strip_height;
@@ -123,6 +127,9 @@ pub struct FrameLayoutOutput {
     pub tower_max_scroll: Option<usize>,
     pub tower_scroll_y: usize,
     pub tower_hit_map: Vec<TowerHitRow>,
+    pub race_max_scroll: Option<usize>,
+    pub race_scroll_y: usize,
+    pub race_hit_map: Vec<RaceHitRow>,
     pub transcript_inner_height: u16,
     pub composer_scroll_y: u16,
     pub composer_inner_width: u16,
@@ -384,6 +391,9 @@ fn render_app_inner(
             tower_max_scroll: split_out.tower_max_scroll,
             tower_scroll_y: split_out.tower_scroll_y,
             tower_hit_map: split_out.tower_hit_map,
+            race_max_scroll: split_out.race_max_scroll,
+            race_scroll_y: split_out.race_scroll_y,
+            race_hit_map: split_out.race_hit_map,
             transcript_inner_height: split_out.primary_transcript_inner_height,
             composer_scroll_y: split_out.composer_scroll_y,
             composer_inner_width: split_out.composer_inner_width,
@@ -418,21 +428,30 @@ fn render_app_inner(
     let showing_trace_inspector = !showing_worktrees_diff
         && !showing_subagent_inspector
         && state.is_trace_inspector_visible();
-    let showing_control_tower = !showing_worktrees_diff
+    let active_stage_view = (!showing_worktrees_diff
         && !showing_subagent_inspector
-        && !showing_trace_inspector
-        && state.is_control_tower_visible();
+        && !showing_trace_inspector)
+        .then(|| state.active_stage_view())
+        .flatten();
+    let showing_control_tower =
+        active_stage_view == Some(crate::stage_views::StageViewId::ControlTower)
+            && state.interaction.control_tower.is_some();
+    let showing_race_scorecard =
+        active_stage_view == Some(crate::stage_views::StageViewId::RaceScorecard)
+            && state.interaction.race_scorecard.is_some();
     let show_composer = !active_is_terminal
         && !display_is_terminal
         && !display_is_group
         && !showing_worktrees_diff
         && !showing_subagent_inspector
         && !showing_trace_inspector
-        && !showing_control_tower;
+        && !showing_control_tower
+        && !showing_race_scorecard;
     let strip_h = if state.ui_prefs.chrome_visibility.show_subagents
         && !showing_subagent_inspector
         && !showing_trace_inspector
         && !showing_control_tower
+        && !showing_race_scorecard
     {
         subagent_strip_height(active_subagents.len())
     } else {
@@ -488,6 +507,9 @@ fn render_app_inner(
     let mut tower_max_scroll: Option<usize> = None;
     let mut tower_scroll_y = 0usize;
     let mut tower_hit_map = Vec::new();
+    let mut race_max_scroll: Option<usize> = None;
+    let mut race_scroll_y = 0usize;
+    let mut race_hit_map = Vec::new();
     let right_inner: Option<Rect>;
     let mut transcript_scroll_y_usize = 0usize;
     let mut rendered_lines: Arc<Vec<Line<'static>>> = Arc::new(Vec::new());
@@ -620,6 +642,33 @@ fn render_app_inner(
         max_scroll_usize = tw_res.max_scroll;
         transcript_scroll_y_usize = tw_res.scroll_y;
         right_inner = tw_res.inner_rect;
+    } else if let Some(scorecard) = state
+        .interaction
+        .race_scorecard
+        .as_ref()
+        .filter(|_| showing_race_scorecard)
+    {
+        let borders = if state.ui_prefs.sidebar_hidden {
+            Borders::TOP | Borders::BOTTOM
+        } else {
+            Borders::ALL
+        };
+        let rc_res = race_pane::render_race_scorecard_pane(
+            f,
+            layout.transcript_area,
+            state,
+            theme,
+            scorecard,
+            borders,
+            !tree_focused,
+            None,
+        );
+        race_max_scroll = Some(rc_res.max_scroll);
+        race_scroll_y = rc_res.scroll_y;
+        race_hit_map = rc_res.hit_map;
+        max_scroll_usize = rc_res.max_scroll;
+        transcript_scroll_y_usize = rc_res.scroll_y;
+        right_inner = rc_res.inner_rect;
     } else if display_is_terminal {
         right_inner = render_terminal_pane_with_color_support(
             f,
@@ -776,6 +825,9 @@ fn render_app_inner(
         tower_max_scroll,
         tower_scroll_y,
         tower_hit_map,
+        race_max_scroll,
+        race_scroll_y,
+        race_hit_map,
         transcript_inner_height,
         composer_scroll_y,
         composer_inner_width,
@@ -912,6 +964,9 @@ fn render_active_modal_overlay(
             OverlayModal::SideQuestion(sq) => {
                 side_question_modal_hit_map =
                     side_question_modal::render_side_question_modal(f, f.area(), sq, state, theme);
+            }
+            OverlayModal::RaceLaunch(race_modal) => {
+                race_modal::render_race_launch_modal(f, f.area(), race_modal, state, theme);
             }
         }
     }

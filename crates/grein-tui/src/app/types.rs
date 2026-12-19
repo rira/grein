@@ -11,6 +11,7 @@ pub use super::modal_host::{
     PaletteModalState, PendingQuitConfirm, PendingThreadDelete, UrgentModal,
 };
 pub use super::permissions::PendingPermission;
+use super::race_modal::RaceLaunchModalState;
 pub use super::thread_store::{
     ActiveToolActivity, AnchorItem, ThreadDisplayParts, ThreadItem, ThreadStore, TreeAction,
 };
@@ -97,6 +98,10 @@ impl App {
 
     pub fn active_permission(&self) -> Option<&PendingPermission> {
         self.modals.active_permission()
+    }
+
+    pub fn race_launch(&self) -> Option<&RaceLaunchModalState> {
+        self.modals.race_launch()
     }
 }
 

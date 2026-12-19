@@ -1,5 +1,6 @@
 mod agent;
 mod pty_worktree;
+mod races;
 mod spans;
 #[cfg(test)]
 mod tests;
@@ -46,6 +47,9 @@ async fn route(
         return Ok(Some(result));
     }
     if let Some(result) = spans::route(engine, method, params).await? {
+        return Ok(Some(result));
+    }
+    if let Some(result) = races::route(engine, method, params).await? {
         return Ok(Some(result));
     }
     if method == "session.ping" {

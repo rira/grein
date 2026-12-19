@@ -108,6 +108,7 @@ pub enum PasteModalTag {
     QuickSwitcher,
     HelpFilter,
     SideQuestion,
+    RaceLaunch,
     ConfigPicker,
     AgentPicker,
     RenamePrompt,
@@ -185,6 +186,8 @@ pub struct InteractionState {
     pub trace_inspector: Option<super::trace_inspector::TraceInspectorState>,
     pub stage_views: crate::stage_views::StageViewRegistry,
     pub control_tower: Option<super::control_tower::ControlTowerState>,
+    pub races: Vec<grein_core::RaceSnapshot>,
+    pub race_scorecard: Option<super::race_scorecard::RaceScorecardState>,
 }
 
 impl Default for InteractionState {
@@ -233,6 +236,8 @@ impl Default for InteractionState {
             trace_inspector: None,
             stage_views: crate::stage_views::StageViewRegistry::new(),
             control_tower: None,
+            races: Vec::new(),
+            race_scorecard: None,
         }
     }
 }

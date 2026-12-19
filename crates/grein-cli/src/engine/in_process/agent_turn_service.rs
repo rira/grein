@@ -91,6 +91,7 @@ fn save_attachments_to_state_dir(
     Ok(paths)
 }
 
+#[derive(Clone)]
 pub(super) struct AgentTurnService {
     pub(super) runtime: Arc<EngineRuntime>,
     pub(super) profile_service: ProfileService,

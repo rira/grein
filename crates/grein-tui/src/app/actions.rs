@@ -444,4 +444,23 @@ pub enum AppAction {
     OpenLink {
         url: String,
     },
+    StartRace {
+        parent_thread_id: String,
+        prompt: String,
+        racers: Vec<grein_core::RacerSpec>,
+    },
+    PreflightRaceWinner {
+        race_id: grein_core::RaceId,
+        winner_thread_id: String,
+    },
+    ResolveRaceWinner {
+        race_id: grein_core::RaceId,
+        winner_thread_id: String,
+        mode: grein_core::RaceResolutionMode,
+        allow_dirty_target: bool,
+        prune_losers: bool,
+    },
+    CancelRace {
+        race_id: grein_core::RaceId,
+    },
 }
