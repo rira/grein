@@ -366,10 +366,12 @@ impl App {
                 if !self.has_active_modal() {
                     self.interaction.last_click_info = saved_click_info;
                 }
-                if !matches!(
-                    hit.kind,
-                    SplitPaneKind::Terminal | SplitPaneKind::EmptyStage | SplitPaneKind::Group
-                ) && !self.is_queued_strip_hit_at(pos)
+                if !self.has_active_modal()
+                    && !matches!(
+                        hit.kind,
+                        SplitPaneKind::Terminal | SplitPaneKind::EmptyStage | SplitPaneKind::Group
+                    )
+                    && !self.is_queued_strip_hit_at(pos)
                 {
                     let _ = self.maybe_queue_link_click(
                         &hit.rendered_meta,

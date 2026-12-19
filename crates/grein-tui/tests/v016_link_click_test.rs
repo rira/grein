@@ -1,6 +1,7 @@
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crossterm::event::{
@@ -8,7 +9,7 @@ use crossterm::event::{
 };
 use grein_core::ThreadKind;
 use grein_tui::app::{
-    App, AppAction, FocusedPane, SideQuestionExchange,
+    ActiveModal, App, AppAction, FocusedPane, SideQuestionExchange,
 };
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, HydratedTurn, SideQuestionContextMode, ThreadMeta,
@@ -629,4 +630,279 @@ fn split_pane_and_side_question_modal_click_release_guards_prevent_spurious_open
     app.handle_mouse_event(mouse_ev(MouseEventKind::Down(MouseButton::Left), bad_c + 1, bad_r, KeyModifiers::NONE));
     app.handle_mouse_event(mouse_ev(MouseEventKind::Up(MouseButton::Left), bad_c + 1, bad_r, KeyModifiers::NONE));
     assert!(!app.pending_actions.iter().any(|a| matches!(a, AppAction::OpenLink { .. })));
+}
+
+#[test]
+fn single_pane_drag_and_modified_clicks_directly_over_rendered_link_never_open() {
+    let mut app = build_agent_app("Open [Grein Docs](https://grein.dev/docs) now.");
+    let mut terminal = Terminal::new(TestBackend::new(110, 26)).unwrap();
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    app.pending_actions.clear();
+
+    let screen = render_screen(&terminal);
+    let (col, row) = find_row_col(&screen, "Grein Docs").expect("Grein Docs link visible");
+    let link_col = col + 2;
+
+    // Baseline: plain single click on the rendered link queues OpenLink
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        link_col,
+        row,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        link_col,
+        row,
+        KeyModifiers::NONE,
+    ));
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::OpenLink { url } if url == "https://grein.dev/docs"
+    )));
+    app.pending_actions.clear();
+    app.clear_pane_selection();
+
+    // 1) Drag away from link and release back on the exact link cell -> never opens
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        link_col,
+        row,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Drag(MouseButton::Left),
+        link_col + 4,
+        row,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        link_col,
+        row,
+        KeyModifiers::NONE,
+    ));
+    assert!(app
+        .interaction
+        .pane_selection
+        .as_ref()
+        .is_some_and(|s| s.drag_moved));
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::OpenLink { .. })));
+    app.clear_pane_selection();
+
+    // 2) SHIFT, CONTROL, and ALT clicks directly on the link row/cols -> never open
+    for modifier in [
+        KeyModifiers::SHIFT,
+        KeyModifiers::CONTROL,
+        KeyModifiers::ALT,
+    ] {
+        // Modifier held across Down + Up
+        app.handle_mouse_event(mouse_ev(
+            MouseEventKind::Down(MouseButton::Left),
+            link_col,
+            row,
+            modifier,
+        ));
+        assert!(app.interaction.last_click_info.is_none());
+        app.handle_mouse_event(mouse_ev(
+            MouseEventKind::Up(MouseButton::Left),
+            link_col,
+            row,
+            modifier,
+        ));
+        assert!(
+            !app.pending_actions
+                .iter()
+                .any(|a| matches!(a, AppAction::OpenLink { .. })),
+            "modifier {modifier:?} held across click must not open link"
+        );
+        app.clear_pane_selection();
+
+        // Modifier held on Down, released before Up
+        app.handle_mouse_event(mouse_ev(
+            MouseEventKind::Down(MouseButton::Left),
+            link_col,
+            row,
+            modifier,
+        ));
+        assert!(app.interaction.last_click_info.is_none());
+        app.handle_mouse_event(mouse_ev(
+            MouseEventKind::Up(MouseButton::Left),
+            link_col,
+            row,
+            KeyModifiers::NONE,
+        ));
+        assert!(
+            !app.pending_actions
+                .iter()
+                .any(|a| matches!(a, AppAction::OpenLink { .. })),
+            "modifier {modifier:?} on mouse down must not open link on release"
+        );
+        app.clear_pane_selection();
+    }
+}
+
+#[test]
+fn split_pane_unfocused_click_opening_profile_confirm_never_opens_link_underneath() {
+    let mut app = App::new();
+    apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "a1".to_string(),
+            threads: vec![
+                HydratedThread {
+                    id: "a1".to_string(),
+                    title: "Agent One".to_string(),
+                    custom_name: None,
+                    agent_provider: Some("agy".to_string()),
+                    turns: vec![HydratedTurn {
+                        id: "t-1".to_string(),
+                        role: "Assistant".to_string(),
+                        content: "Primary pane content".to_string(),
+                    }],
+                    ..HydratedThread::default()
+                },
+                HydratedThread {
+                    id: "a2".to_string(),
+                    title: "Agent Two".to_string(),
+                    custom_name: None,
+                    agent_provider: Some("agy".to_string()),
+                    turns: vec![HydratedTurn {
+                        id: "t-2".to_string(),
+                        role: "Assistant".to_string(),
+                        content: "Visit [Split Link](https://example.com/split) here.".to_string(),
+                    }],
+                    ..HydratedThread::default()
+                },
+            ],
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadMetadataUpdated {
+            meta: vec![
+                ThreadMeta {
+                    thread_id: "a1".to_string(),
+                    kind: ThreadKind::Agent,
+                    cwd: Some("/repos/grein".to_string()),
+                    agent_provider: Some("agy".to_string()),
+                    ..ThreadMeta::default()
+                },
+                ThreadMeta {
+                    thread_id: "a2".to_string(),
+                    kind: ThreadKind::Agent,
+                    cwd: Some("/repos/grein".to_string()),
+                    agent_provider: Some("agy".to_string()),
+                    profile_id: Some("isolated".to_string()),
+                    profile_prompt_on_enter: true,
+                    ..ThreadMeta::default()
+                },
+            ],
+        },
+    );
+    app.set_focus(FocusedPane::Composer);
+    app.execute_sidebar_command(":pin a2 1");
+    app.pending_actions.clear();
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 28)).unwrap();
+    draw_frame_mut(&mut terminal, &mut app).unwrap();
+    let screen = render_screen(&terminal);
+    let (col, row) = find_row_col(&screen, "Split Link").expect("Split Link visible in pinned pane");
+
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Down(MouseButton::Left),
+        col + 2,
+        row,
+        KeyModifiers::NONE,
+    ));
+    app.handle_mouse_event(mouse_ev(
+        MouseEventKind::Up(MouseButton::Left),
+        col + 2,
+        row,
+        KeyModifiers::NONE,
+    ));
+
+    assert_eq!(app.top_modal(), Some(ActiveModal::ProfileEnterConfirm));
+    assert!(
+        !app.pending_actions
+            .iter()
+            .any(|a| matches!(a, AppAction::OpenLink { .. })),
+        "opening ProfileEnterConfirm on unfocused split pane click must not also launch the link underneath"
+    );
+}
+
+#[tokio::test]
+async fn runner_caps_concurrent_in_flight_link_opens() {
+    struct GatedLinkOpener {
+        gate: Arc<(Mutex<bool>, Condvar)>,
+        in_flight: AtomicUsize,
+        max_in_flight: AtomicUsize,
+        opened: Mutex<Vec<String>>,
+    }
+
+    impl LinkOpenerPort for GatedLinkOpener {
+        fn open_url(&self, url: &str) -> io::Result<()> {
+            let current = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_in_flight.fetch_max(current, Ordering::SeqCst);
+            let (lock, cvar) = &*self.gate;
+            let guard = lock.lock().expect("gate lock");
+            let _ = cvar.wait_timeout_while(guard, Duration::from_secs(2), |released| !*released);
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            self.opened
+                .lock()
+                .expect("opened lock")
+                .push(url.to_string());
+            Ok(())
+        }
+    }
+
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let opener = Arc::new(GatedLinkOpener {
+        gate: Arc::clone(&gate),
+        in_flight: AtomicUsize::new(0),
+        max_in_flight: AtomicUsize::new(0),
+        opened: Mutex::new(Vec::new()),
+    });
+    let services = TuiServices::default().with_link_opener(opener.clone());
+    let engine: Arc<dyn TuiEnginePort> = Arc::new(MinimalEngine);
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+    let (key_tx, key_rx) = mpsc::unbounded_channel();
+
+    let mut app = App::new();
+    for idx in 0..8 {
+        app.pending_actions.push_back(AppAction::OpenLink {
+            url: format!("https://example.com/item-{idx}"),
+        });
+    }
+
+    let gate_release = Arc::clone(&gate);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        {
+            let (lock, cvar) = &*gate_release;
+            let mut released = lock.lock().expect("gate lock");
+            *released = true;
+            cvar.notify_all();
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let _ = key_tx.send(Event::Key(KeyEvent::new(
+            KeyCode::Char('g'),
+            KeyModifiers::CONTROL,
+        )));
+        let _ = key_tx.send(Event::Key(KeyEvent::new(
+            KeyCode::Char('q'),
+            KeyModifiers::NONE,
+        )));
+    });
+
+    run_with_engine_events_and_services(&mut terminal, app, engine, services, key_rx)
+        .await
+        .unwrap();
+
+    let opened_count = opener.opened.lock().expect("opened lock").len();
+    assert_eq!(opened_count, 4, "excess rapid clicks beyond cap must be dropped");
+    assert!(opener.max_in_flight.load(Ordering::SeqCst) <= 4);
 }
