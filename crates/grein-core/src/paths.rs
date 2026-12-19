@@ -504,6 +504,18 @@ pub fn shadow_dir_for_workspace(workspace_root: &Path) -> PathBuf {
     shadow_dir_for_workspace_with_base(&shadow_base_dir(), workspace_root)
 }
 
+pub fn snapshots_base_dir() -> PathBuf {
+    cache_base_dir().join("snapshots")
+}
+
+pub fn snapshots_dir_for_workspace_with_base(base: &Path, primary_root: &Path) -> PathBuf {
+    base.join(WorkspaceKey::from_anchor(primary_root).dir_name())
+}
+
+pub fn snapshots_dir_for_workspace(primary_root: &Path) -> PathBuf {
+    snapshots_dir_for_workspace_with_base(&snapshots_base_dir(), primary_root)
+}
+
 fn is_sep(b: u8) -> bool {
     b == b'/' || b == b'\\'
 }
