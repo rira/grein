@@ -128,6 +128,10 @@ impl DiffStatRefreshHost {
         }
     }
 
+    pub(super) fn trigger_refresh(&self, thread_id: &str) {
+        self.enqueue_dirty_thread(thread_id);
+    }
+
     pub(super) async fn compute_stats_for_threads(
         &self,
         filter_thread_ids: Option<&[String]>,

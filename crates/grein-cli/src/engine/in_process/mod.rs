@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,7 +15,7 @@ use grein_workspace::driver::{
 };
 use grein_workspace::port::{
     GitInspectorPort, PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle,
-    WorktreePatchPort, WorkspaceIsolationPort,
+    WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreePatchPort,
 };
 use grein_workspace::RoutingWorkspaceIsolator;
 use tokio::sync::{mpsc, OwnedMutexGuard};
@@ -56,6 +56,7 @@ mod registries;
 mod session_replay;
 mod shell_service;
 mod side_question_service;
+mod snapshot_service;
 mod span_collector;
 mod subagent_ops;
 mod task_tracker;
@@ -108,6 +109,7 @@ use registries::{
 };
 use shell_service::ShellService;
 use side_question_service::SideQuestionService;
+use snapshot_service::SnapshotService;
 use span_collector::SpanCollectorHost;
 use thread_service::ThreadService;
 use turn_queue::TurnQueueRegistry;
@@ -197,7 +199,9 @@ pub(in crate::engine) struct EngineRuntime {
     pub(super) span_collector: Arc<SpanCollectorHost>,
     pub(super) diff_stat_refresh: Arc<DiffStatRefreshHost>,
     pub(super) worktree_patch: Arc<dyn WorktreePatchPort>,
+    pub(super) worktree_snapshot: Arc<dyn WorkspaceSnapshotPort>,
     pub(super) worktree_patch_isolator: Arc<RoutingWorkspaceIsolator>,
+    pub(super) snapshot_dedup: Mutex<VecDeque<(String, String)>>,
     pub(super) race_coordinator: Arc<RaceCoordinatorHost>,
     pub(super) next_perm_seq: AtomicU64,
     pub(super) unsolicited_quiet_timeout: Mutex<Duration>,
@@ -399,6 +403,7 @@ pub struct InProcessEngine {
     side_question_service: SideQuestionService,
     quota_service: QuotaService,
     race_service: RaceService,
+    snapshot_service: SnapshotService,
 }
 
 impl Drop for InProcessEngine {
@@ -477,9 +482,12 @@ impl InProcessEngine {
             Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
             None => Arc::new(ShadowCopyIsolator::new()),
         };
-        let worktree_patch_isolator =
-            Arc::new(RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch));
+        let worktree_patch_isolator = Arc::new(
+            RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch)
+                .with_snapshots_base_dir(grein_core::paths::snapshots_base_dir()),
+        );
         let worktree_patch: Arc<dyn WorktreePatchPort> = worktree_patch_isolator.clone();
+        let worktree_snapshot: Arc<dyn WorkspaceSnapshotPort> = worktree_patch_isolator.clone();
         let race_coordinator = Arc::new(RaceCoordinatorHost::new(
             Arc::clone(&deps.storage),
             Arc::clone(&worktree_patch),
@@ -528,7 +536,9 @@ impl InProcessEngine {
             span_collector,
             diff_stat_refresh,
             worktree_patch,
+            worktree_snapshot,
             worktree_patch_isolator,
+            snapshot_dedup: Mutex::new(VecDeque::new()),
             race_coordinator,
             next_perm_seq: AtomicU64::new(1),
             unsolicited_quiet_timeout: Mutex::new(UNSOLICITED_QUIET_TIMEOUT),
@@ -563,6 +573,7 @@ impl InProcessEngine {
             thread_service.clone(),
             agent_turn_service.clone(),
         );
+        let snapshot_service = SnapshotService::new(Arc::clone(&runtime));
 
         Ok(Self {
             runtime,
@@ -576,6 +587,7 @@ impl InProcessEngine {
             side_question_service,
             quota_service,
             race_service,
+            snapshot_service,
         })
     }
 

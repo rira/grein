@@ -303,6 +303,9 @@ impl AgentTurnService {
         if startup_cancel.is_cancelled() {
             return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
         }
+        self.runtime
+            .capture_pre_turn_snapshot(&thread, user_node_id, thread.active_leaf_id)
+            .await;
         self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
             thread_id: thread_id.to_string(),
             status: "connecting".to_string(),

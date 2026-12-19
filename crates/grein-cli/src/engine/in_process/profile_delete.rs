@@ -153,6 +153,9 @@ impl ThreadService {
                     .map_err(storage_err)?;
             }
             self.runtime
+                .cleanup_thread_snapshots_on_delete(&victim)
+                .await;
+            self.runtime
                 .storage
                 .delete_thread(&victim.id)
                 .map_err(storage_err)?;

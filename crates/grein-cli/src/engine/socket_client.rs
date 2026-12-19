@@ -82,6 +82,8 @@ impl UnixSocketEngineClient {
                 | "worktree_diff_stats"
                 | "session.list_races"
                 | "list_races"
+                | "session.list_snapshots"
+                | "list_snapshots"
         )
     }
 

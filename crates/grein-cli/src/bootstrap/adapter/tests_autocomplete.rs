@@ -247,6 +247,7 @@ async fn test_engine_client_port_graceful_fallback_on_32601_and_unsupported() {
     impl TerminalPtyUseCasePort for StaleMockEngine {}
     impl WorktreeUseCasePort for StaleMockEngine {}
     impl crate::engine::RaceUseCasePort for StaleMockEngine {}
+    impl crate::engine::SnapshotUseCasePort for StaleMockEngine {}
 
     #[async_trait::async_trait]
     impl AutocompleteContextPort for StaleMockEngine {
