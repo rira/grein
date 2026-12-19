@@ -1,8 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use grein_core::port::dto::{
-    ExecutionSpan, PermissionDecisionScope, SpanKind, SpanPhase, DEFAULT_MAX_TRACE_TURNS,
-    EXECUTION_SPAN_SCHEMA_VERSION,
+    ExecutionSpan, PermissionDecisionScope, SpanKind, SpanPhase,
+    DEFAULT_MAX_TRACE_SPANS_PER_THREAD, DEFAULT_MAX_TRACE_TURNS, EXECUTION_SPAN_SCHEMA_VERSION,
 };
 use serde_json::Value;
 
@@ -23,6 +24,7 @@ pub(super) enum StatusTransition {
 pub(super) struct PendingEffects {
     pub(super) emit: Vec<ExecutionSpan>,
     pub(super) persist: Vec<ExecutionSpan>,
+    pub delete_children_of: Vec<(String, String)>,
     pub(super) prune_thread: Option<String>,
 }
 
@@ -49,7 +51,7 @@ pub(super) struct ThreadSpanTracker {
     pub(super) subagent_transcript_seq: HashMap<String, u64>,
     pub(super) subagent_child_next_idx: HashMap<String, u64>,
     pub(super) subagent_last_child_id: HashMap<String, String>,
-    pub(super) turn_order: Vec<String>,
+    pub(super) turn_order: VecDeque<String>,
     pub(super) spans: HashMap<String, ExecutionSpan>,
 }
 
@@ -141,6 +143,7 @@ impl ThreadSpanTracker {
         now: u64,
         fx: &mut PendingEffects,
     ) {
+        let persisted_before = fx.persist.len();
         self.close_all_open(SpanPhase::Completed, None, now, fx);
         self.perm_to_tool_call.clear();
         self.pending_usage = None;
@@ -160,18 +163,28 @@ impl ThreadSpanTracker {
         self.active_trace_id = Some(trace_id.clone());
         self.active_turn_span_id = Some(span_id.clone());
         if !self.turn_order.contains(&trace_id) {
-            self.turn_order.push(trace_id);
+            self.turn_order.push_back(trace_id);
         }
         self.spans.insert(span_id, span.clone());
         fx.emit_only(span);
+
+        if fx.persist.len() > persisted_before
+            || self.turn_order.len() > DEFAULT_MAX_TRACE_TURNS
+            || self.spans.len() > DEFAULT_MAX_TRACE_SPANS_PER_THREAD
+        {
+            self.trim_in_memory_turns();
+            fx.prune_thread = Some(thread_id.to_string());
+        }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn transition_phase(
         &mut self,
         thread_id: &str,
         name: String,
         phase: SpanPhase,
         summary: Option<String>,
+        detail: Option<String>,
         now: u64,
         fx: &mut PendingEffects,
     ) {
@@ -194,6 +207,7 @@ impl ThreadSpanTracker {
             now,
         );
         span.summary = summary;
+        span.detail = detail;
         self.active_phase_span_id = Some(span_id.clone());
         self.spans.insert(span_id, span.clone());
         fx.emit_only(span);
@@ -256,33 +270,91 @@ impl ThreadSpanTracker {
     }
 
     pub(super) fn trim_in_memory_turns(&mut self) {
-        if self.turn_order.len() <= DEFAULT_MAX_TRACE_TURNS {
-            return;
-        }
-        let drop_count = self.turn_order.len() - DEFAULT_MAX_TRACE_TURNS;
-        let dropped: HashSet<String> = self.turn_order.drain(..drop_count).collect();
-        let mut dropped_subagents = Vec::new();
-        self.spans.retain(|_, span| {
-            let keep = !dropped.contains(&span.trace_id);
-            if !keep && span.kind == SpanKind::Subagent {
-                if let Some(id) = span.span_id.strip_prefix("subagent:") {
-                    dropped_subagents.push(id.to_string());
+        if self.turn_order.len() > DEFAULT_MAX_TRACE_TURNS
+            || self.spans.len() > DEFAULT_MAX_TRACE_SPANS_PER_THREAD
+        {
+            let mut trace_counts: HashMap<String, usize> = HashMap::new();
+            for span in self.spans.values() {
+                *trace_counts.entry(span.trace_id.clone()).or_insert(0) += 1;
+            }
+            let mut remaining_spans = self.spans.len();
+            let mut dropped: HashSet<String> = HashSet::new();
+            while self.turn_order.len() > DEFAULT_MAX_TRACE_TURNS
+                || (remaining_spans > DEFAULT_MAX_TRACE_SPANS_PER_THREAD
+                    && self.turn_order.len() > 1)
+            {
+                let Some(trace_id) = self.turn_order.pop_front() else {
+                    break;
+                };
+                remaining_spans =
+                    remaining_spans.saturating_sub(trace_counts.remove(&trace_id).unwrap_or(0));
+                dropped.insert(trace_id);
+            }
+            if !dropped.is_empty() {
+                let mut dropped_subagents = Vec::new();
+                self.spans.retain(|_, span| {
+                    let keep = !dropped.contains(&span.trace_id);
+                    if !keep && span.kind == SpanKind::Subagent {
+                        if let Some(id) = span.span_id.strip_prefix("subagent:") {
+                            dropped_subagents.push(id.to_string());
+                        }
+                    }
+                    keep
+                });
+                for sid in dropped_subagents {
+                    self.subagent_transcript_seq.remove(&sid);
+                    self.subagent_child_next_idx.remove(&sid);
+                    self.subagent_last_child_id.remove(&sid);
                 }
             }
-            keep
-        });
-        for sid in dropped_subagents {
-            self.subagent_transcript_seq.remove(&sid);
-            self.subagent_child_next_idx.remove(&sid);
-            self.subagent_last_child_id.remove(&sid);
+        }
+
+        if self.spans.len() > DEFAULT_MAX_TRACE_SPANS_PER_THREAD {
+            let mut child_counts: HashMap<String, usize> = HashMap::new();
+            for span in self.spans.values() {
+                if let Some(parent_id) = &span.parent_span_id {
+                    *child_counts.entry(parent_id.clone()).or_insert(0) += 1;
+                }
+            }
+            let mut heap: BinaryHeap<Reverse<(u64, String)>> = self
+                .spans
+                .values()
+                .filter(|s| s.phase.is_terminal() && !child_counts.contains_key(&s.span_id))
+                .map(|s| Reverse((s.started_at_ms, s.span_id.clone())))
+                .collect();
+            while self.spans.len() > DEFAULT_MAX_TRACE_SPANS_PER_THREAD {
+                let Some(Reverse((_, span_id))) = heap.pop() else {
+                    break;
+                };
+                if let Some(removed) = self.spans.remove(&span_id) {
+                    if let Some(parent_id) = removed.parent_span_id {
+                        if let Some(cnt) = child_counts.get_mut(&parent_id) {
+                            *cnt -= 1;
+                            if *cnt == 0 {
+                                child_counts.remove(&parent_id);
+                                if let Some(parent) = self.spans.get(&parent_id) {
+                                    if parent.phase.is_terminal() {
+                                        heap.push(Reverse((
+                                            parent.started_at_ms,
+                                            parent.span_id.clone(),
+                                        )));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            self.subagent_last_child_id
+                .retain(|_, cid| self.spans.contains_key(cid));
         }
     }
 
     pub(super) fn find_open_tool_span_id(&self, tool_call_id: Option<&str>, tool_name: &str) -> Option<String> {
         if let Some(tc_id) = tool_call_id.map(str::trim).filter(|s| !s.is_empty()) {
             let candidate = format!("tool:{tc_id}");
-            if self.spans.contains_key(&candidate) {
-                return Some(candidate);
+            if let Some(span) = self.spans.get(&candidate) {
+                return (!span.phase.is_terminal()).then_some(candidate);
             }
         }
         self.spans
@@ -336,12 +408,17 @@ impl ThreadSpanTracker {
                 return;
             }
         }
-        self.transition_phase(thread_id, "Thinking".into(), SpanPhase::Thinking, concise_summary(content), now, fx);
-        if let Some(span) = self.active_phase_span_id.clone().and_then(|id| self.spans.get_mut(&id)) {
-            if !content.trim().is_empty() {
-                span.detail = Some(truncate_bytes_utf8(content, MAX_DETAIL_BYTES));
-            }
-        }
+        let detail = (!content.trim().is_empty())
+            .then(|| truncate_bytes_utf8(content, MAX_DETAIL_BYTES));
+        self.transition_phase(
+            thread_id,
+            "Thinking".into(),
+            SpanPhase::Thinking,
+            concise_summary(content),
+            detail,
+            now,
+            fx,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -510,7 +587,7 @@ impl ThreadSpanTracker {
             span.error = Some(format!("exit code {exit_code}"));
         }
         if !has_active_turn && !self.turn_order.contains(&trace_id) {
-            self.turn_order.push(trace_id);
+            self.turn_order.push_back(trace_id);
             self.trim_in_memory_turns();
             fx.prune_thread = Some(thread_id.to_string());
         }
@@ -594,4 +671,152 @@ pub(super) fn extract_file_paths(raw_input: Option<&Value>, args: &Value) -> Vec
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_turn_trims_to_max_turns_and_requests_prune() {
+        let mut tracker = ThreadSpanTracker::default();
+        let mut fx = PendingEffects::default();
+        for idx in 0..(DEFAULT_MAX_TRACE_TURNS + 3) {
+            tracker.open_turn("t-1", format!("u-{idx}"), None, idx as u64, &mut fx);
+        }
+
+        assert_eq!(tracker.turn_order.len(), DEFAULT_MAX_TRACE_TURNS);
+        assert!(!tracker.spans.contains_key("turn:u-0"));
+        assert!(!tracker.spans.contains_key("turn:u-1"));
+        assert!(!tracker.spans.contains_key("turn:u-2"));
+        assert!(tracker.spans.contains_key("turn:u-3"));
+        assert!(tracker
+            .spans
+            .contains_key(&format!("turn:u-{}", DEFAULT_MAX_TRACE_TURNS + 2)));
+        assert_eq!(fx.prune_thread.as_deref(), Some("t-1"));
+    }
+
+    #[test]
+    fn trim_in_memory_turns_enforces_max_spans_per_thread() {
+        let mut tracker = ThreadSpanTracker::default();
+        let mut fx = PendingEffects::default();
+        tracker.open_turn("t-1", "u-1".into(), None, 1, &mut fx);
+        for i in 0..3_000 {
+            let mut s = ThreadSpanTracker::make_span(
+                "t-1",
+                "u-1".into(),
+                format!("tool:old-{i}"),
+                Some("turn:u-1".into()),
+                SpanKind::Tool,
+                "Read".into(),
+                SpanPhase::Completed,
+                10 + i as u64,
+            );
+            s.ended_at_ms = Some(11 + i as u64);
+            tracker.spans.insert(s.span_id.clone(), s);
+        }
+
+        tracker.open_turn("t-1", "u-2".into(), None, 4_000, &mut fx);
+        for i in 0..2_500 {
+            let mut s = ThreadSpanTracker::make_span(
+                "t-1",
+                "u-2".into(),
+                format!("tool:new-{i}"),
+                Some("turn:u-2".into()),
+                SpanKind::Tool,
+                "Read".into(),
+                SpanPhase::Completed,
+                4_010 + i as u64,
+            );
+            s.ended_at_ms = Some(4_011 + i as u64);
+            tracker.spans.insert(s.span_id.clone(), s);
+        }
+
+        tracker.trim_in_memory_turns();
+        assert_eq!(tracker.turn_order.len(), 1);
+        assert!(!tracker.spans.contains_key("turn:u-1"));
+        assert!(tracker.spans.len() <= DEFAULT_MAX_TRACE_SPANS_PER_THREAD);
+
+        // Single-turn overflow must evict oldest terminal leaf spans down to the cap.
+        for i in 2_500..(DEFAULT_MAX_TRACE_SPANS_PER_THREAD + 40) {
+            let mut s = ThreadSpanTracker::make_span(
+                "t-1",
+                "u-2".into(),
+                format!("tool:new-{i}"),
+                Some("turn:u-2".into()),
+                SpanKind::Tool,
+                "Read".into(),
+                SpanPhase::Completed,
+                4_010 + i as u64,
+            );
+            s.ended_at_ms = Some(4_011 + i as u64);
+            tracker.spans.insert(s.span_id.clone(), s);
+        }
+        assert!(tracker.spans.len() > DEFAULT_MAX_TRACE_SPANS_PER_THREAD);
+
+        tracker.trim_in_memory_turns();
+        assert_eq!(tracker.spans.len(), DEFAULT_MAX_TRACE_SPANS_PER_THREAD);
+        assert!(tracker.spans.contains_key("turn:u-2"));
+        assert!(!tracker.spans.contains_key("tool:new-0"));
+    }
+
+    #[test]
+    fn find_open_tool_span_id_skips_terminal_spans() {
+        let mut tracker = ThreadSpanTracker::default();
+        let mut closed = ThreadSpanTracker::make_span(
+            "t-1",
+            "u-1".into(),
+            "tool:tc-1".into(),
+            Some("turn:u-1".into()),
+            SpanKind::Tool,
+            "Bash".into(),
+            SpanPhase::Completed,
+            10,
+        );
+        closed.ended_at_ms = Some(20);
+        tracker.spans.insert(closed.span_id.clone(), closed);
+
+        let open = ThreadSpanTracker::make_span(
+            "t-1",
+            "u-1".into(),
+            "tool:tc-2".into(),
+            Some("turn:u-1".into()),
+            SpanKind::Tool,
+            "Bash".into(),
+            SpanPhase::Running,
+            30,
+        );
+        tracker.spans.insert(open.span_id.clone(), open);
+
+        assert_eq!(
+            tracker.find_open_tool_span_id(Some("tc-1"), "Bash"),
+            None
+        );
+        assert_eq!(
+            tracker.find_open_tool_span_id(Some("tc-2"), "Bash").as_deref(),
+            Some("tool:tc-2")
+        );
+        assert_eq!(
+            tracker.find_open_tool_span_id(None, "Bash").as_deref(),
+            Some("tool:tc-2")
+        );
+    }
+
+    #[test]
+    fn on_thought_chunk_emits_initial_detail() {
+        let mut tracker = ThreadSpanTracker::default();
+        let mut fx = PendingEffects::default();
+        tracker.open_turn("t-1", "u-1".into(), None, 10, &mut fx);
+        fx.emit.clear();
+
+        tracker.on_thought_chunk("t-1", "first thought", 20, &mut fx);
+
+        let thinking = fx
+            .emit
+            .iter()
+            .find(|s| s.kind == SpanKind::Phase && s.phase == SpanPhase::Thinking)
+            .expect("thinking span emitted");
+        assert_eq!(thinking.detail.as_deref(), Some("first thought"));
+        assert_eq!(thinking.summary.as_deref(), Some("first thought"));
+    }
 }

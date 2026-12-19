@@ -74,7 +74,7 @@ impl SpanCollectorHost {
                             tracker.close_active_phase(SpanPhase::Failed, now, &mut fx);
                         }
                         StatusTransition::Phase(name, phase) => {
-                            tracker.transition_phase(thread_id, name, phase, None, now, &mut fx);
+                            tracker.transition_phase(thread_id, name, phase, None, None, now, &mut fx);
                         }
                         StatusTransition::Ignore => {}
                     }
@@ -308,12 +308,30 @@ impl SpanCollectorHost {
                     .and_then(|id| tracker.spans.get(id))
                     .is_some_and(|s| s.phase == SpanPhase::WaitingPermission)
                 {
-                    tracker.close_active_phase(SpanPhase::Completed, now, &mut fx);
+                    let phase_close = if allow {
+                        SpanPhase::Completed
+                    } else {
+                        SpanPhase::Cancelled
+                    };
+                    tracker.close_active_phase(phase_close, now, &mut fx);
+                }
+                if let Some(turn_id) = tracker.active_turn_span_id.clone() {
+                    if let Some(turn) = tracker.spans.get_mut(&turn_id) {
+                        if turn.phase == SpanPhase::WaitingPermission {
+                            turn.phase = SpanPhase::Running;
+                            fx.emit_only(turn.clone());
+                        }
+                    }
                 }
             }
             fx
         };
         self.flush_effects(fx);
+    }
+
+    pub fn clear_thread(&self, thread_id: &str) {
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        guard.remove(thread_id);
     }
 
     pub fn on_cancel_requested(&self, thread_id: &str) {
@@ -327,6 +345,7 @@ impl SpanCollectorHost {
                         thread_id,
                         "Cancelling".into(),
                         SpanPhase::Cancelling,
+                        None,
                         None,
                         now,
                         &mut fx,
@@ -445,6 +464,9 @@ impl SpanCollectorHost {
     }
 
     fn flush_effects(&self, fx: PendingEffects) {
+        for (tid, parent_id) in fx.delete_children_of {
+            let _ = (&tid, &parent_id); // wired to delete_execution_spans_by_parent on core merge
+        }
         for span in &fx.persist {
             if let Err(err) = self.storage.upsert_execution_span(span) {
                 tracing::debug!(error = %err, span_id = %span.span_id, "failed to upsert execution span");
@@ -717,5 +739,84 @@ mod tests {
         assert!(spans.iter().all(|s| s.phase.is_terminal()));
         let turn = spans.iter().find(|s| s.span_id == "turn:u-cancel").unwrap();
         assert_eq!(turn.phase, SpanPhase::Cancelled);
+    }
+
+    #[test]
+    fn clear_thread_removes_in_memory_state() {
+        let (_storage, tid, host, _emitted) = setup_collector();
+        host.on_stream_event(&EngineStreamEvent::UserTurnStarted {
+            thread_id: tid.clone(),
+            queue_id: None,
+            user_node_id: "u-mem".into(),
+            content: "hello".into(),
+            attachment_count: 0,
+        });
+        host.on_stream_event(&EngineStreamEvent::ToolInvoked {
+            thread_id: tid.clone(),
+            tool_name: "Read".into(),
+            tool_call_id: Some("tc-mem".into()),
+            summary: None,
+            started_at_ms: Some(10),
+        });
+        assert_eq!(host.list_spans(&tid).expect("spans").len(), 2);
+
+        host.clear_thread(&tid);
+        assert!(host.list_spans(&tid).expect("spans after clear").is_empty());
+    }
+
+    #[test]
+    fn permission_denied_closes_waiting_phase_as_cancelled_and_restores_turn_running() {
+        let (_storage, tid, host, emitted) = setup_collector();
+        host.on_stream_event(&EngineStreamEvent::UserTurnStarted {
+            thread_id: tid.clone(),
+            queue_id: None,
+            user_node_id: "u-perm".into(),
+            content: "run".into(),
+            attachment_count: 0,
+        });
+        host.on_stream_event(&EngineStreamEvent::ThreadStatusChanged {
+            thread_id: tid.clone(),
+            status: "permission_required".into(),
+        });
+        host.on_stream_event(&EngineStreamEvent::PermissionRequested {
+            request_id: "req-deny".into(),
+            description: "Confirm".into(),
+            thread_id: Some(tid.clone()),
+            tool_name: Some("Bash".into()),
+            options: Vec::new(),
+        });
+        let mid_spans = host.list_spans(&tid).expect("mid_spans");
+        assert_eq!(
+            mid_spans.iter().find(|s| s.span_id == "turn:u-perm").unwrap().phase,
+            SpanPhase::WaitingPermission
+        );
+
+        host.on_permission_resolved(&tid, "req-deny", false, Some(PermissionDecisionScope::Deny));
+
+        let spans = host.list_spans(&tid).expect("spans");
+        let perm = spans.iter().find(|s| s.span_id == "perm:req-deny").expect("perm");
+        assert_eq!(perm.phase, SpanPhase::Cancelled);
+        let wait_phase = spans
+            .iter()
+            .find(|s| s.kind == grein_core::port::dto::SpanKind::Phase && s.name == "WaitingPermission")
+            .expect("waiting phase");
+        assert_eq!(wait_phase.phase, SpanPhase::Cancelled);
+        let turn = spans.iter().find(|s| s.span_id == "turn:u-perm").expect("turn");
+        assert_eq!(turn.phase, SpanPhase::Running);
+
+        let last_turn_ev = emitted
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|ev| match ev {
+                EngineStreamEvent::ExecutionSpanUpdated { span, .. }
+                    if span.span_id == "turn:u-perm" =>
+                {
+                    Some(span.phase)
+                }
+                _ => None,
+            });
+        assert_eq!(last_turn_ev, Some(SpanPhase::Running));
     }
 }
