@@ -68,6 +68,19 @@ impl FeatureHost {
         Self::default()
     }
 
+    pub fn with_pilot_features() -> Self {
+        let mut host = Self::new();
+        host.register_modal(Box::new(super::side_question::SideQuestionFeature::new()))
+            .expect("SideQuestionFeature registers cleanly");
+        host.register_stage(Box::new(super::snapshots::SnapshotsFeature::new()))
+            .expect("SnapshotsFeature registers cleanly");
+        host
+    }
+
+    pub fn with_builtin_features() -> Self {
+        Self::with_pilot_features()
+    }
+
     pub fn register_descriptor(
         &mut self,
         descriptor: &'static FeatureDescriptor,

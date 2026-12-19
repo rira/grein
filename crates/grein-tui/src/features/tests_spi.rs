@@ -491,3 +491,20 @@ fn feature_host_close_all_collects_effects_from_active_components() {
     assert!(!host.has_active_modal());
     assert!(!host.has_active_stage());
 }
+
+#[test]
+fn builtin_pilot_features_register_with_zero_keybind_collisions() {
+    let host = FeatureHost::with_builtin_features();
+    assert_eq!(host.descriptors().len(), 2);
+    assert!(host.descriptor(FeatureId::SideQuestions).is_some());
+    assert!(host.descriptor(FeatureId::TimeTravelSnapshots).is_some());
+    assert!(host.resolve_command("btw").is_some());
+    assert!(host.resolve_command("ask").is_some());
+    assert!(host.resolve_command("snapshots").is_some());
+    assert!(host.resolve_command("checkpoint").is_some());
+    assert!(
+        host.verify_keybinds().is_ok(),
+        "built-in pilot descriptors must have zero scoped keybind collisions: {:?}",
+        host.verify_keybinds()
+    );
+}
