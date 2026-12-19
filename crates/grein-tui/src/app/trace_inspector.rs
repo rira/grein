@@ -27,6 +27,7 @@ pub struct TraceInspectorState {
     pub loading: bool,
     pub last_dispatched_thread: Option<String>,
     pub user_toggled_turns: bool,
+    pub ensure_selected_visible: bool,
 }
 
 impl TraceInspectorState {
@@ -45,6 +46,7 @@ impl TraceInspectorState {
             auto_follow: true,
             loading: true,
             user_toggled_turns: false,
+            ensure_selected_visible: true,
         }
     }
 
@@ -52,13 +54,10 @@ impl TraceInspectorState {
         build_trace_display_rows(&self.spans, &self.expanded_turns, &self.expanded_subagents)
     }
 
-    pub fn apply_max_scroll(&mut self, max_scroll: usize) {
+    pub fn apply_layout(&mut self, max_scroll: usize, rendered_scroll_y: usize) {
         self.max_scroll = max_scroll;
-        if self.auto_follow {
-            self.scroll_y = max_scroll;
-        } else {
-            self.scroll_y = self.scroll_y.min(max_scroll);
-        }
+        self.scroll_y = rendered_scroll_y.min(max_scroll);
+        self.ensure_selected_visible = false;
     }
 
     pub fn scroll_up(&mut self, lines: usize) {
@@ -67,6 +66,7 @@ impl TraceInspectorState {
         }
         self.scroll_y = self.scroll_y.saturating_sub(lines);
         self.auto_follow = false;
+        self.ensure_selected_visible = false;
     }
 
     pub fn scroll_down(&mut self, lines: usize) {
@@ -74,15 +74,15 @@ impl TraceInspectorState {
             return;
         }
         self.scroll_y = self.scroll_y.saturating_add(lines).min(self.max_scroll);
-        if self.scroll_y >= self.max_scroll {
-            self.auto_follow = true;
-        }
+        self.auto_follow = false;
+        self.ensure_selected_visible = false;
     }
 
     pub fn scroll_to_top(&mut self) {
         self.scroll_y = 0;
         self.selected_row = 0;
         self.auto_follow = false;
+        self.ensure_selected_visible = true;
     }
 
     pub fn scroll_to_bottom(&mut self) {
@@ -90,6 +90,7 @@ impl TraceInspectorState {
         self.selected_row = row_count.saturating_sub(1);
         self.scroll_y = self.max_scroll;
         self.auto_follow = true;
+        self.ensure_selected_visible = true;
     }
 
     fn clamp_selected_row(&mut self, row_count: usize) {
@@ -147,6 +148,7 @@ impl App {
         } else if let Some(ref mut trace) = self.interaction.trace_inspector {
             trace.loading = true;
             trace.last_dispatched_thread = Some(thread_id.to_string());
+            trace.ensure_selected_visible = true;
         }
 
         self.pending_actions
@@ -201,6 +203,17 @@ impl App {
         self.thread_store.active_thread_id.clone()
     }
 
+    fn restore_focus_for_active_thread(&mut self) -> FocusedPane {
+        if self.active_is_group() {
+            self.ui_prefs.sidebar_hidden = false;
+            FocusedPane::Tree
+        } else if self.active_is_terminal() {
+            FocusedPane::Terminal
+        } else {
+            FocusedPane::Composer
+        }
+    }
+
     pub fn exit_trace_inspector(&mut self) {
         let Some(prev) = self.interaction.trace_inspector.take() else {
             return;
@@ -241,18 +254,14 @@ impl App {
                     }
                 }
             }
+            if self.interaction.focused_pane == FocusedPane::Transcript {
+                self.interaction.focused_pane = self.restore_focus_for_active_thread();
+            }
         } else if matches!(
             self.interaction.focused_pane,
             FocusedPane::Transcript | FocusedPane::Composer | FocusedPane::Terminal
         ) {
-            self.interaction.focused_pane = if self.active_is_group() {
-                self.ui_prefs.sidebar_hidden = false;
-                FocusedPane::Tree
-            } else if self.active_is_terminal() {
-                FocusedPane::Terminal
-            } else {
-                FocusedPane::Composer
-            };
+            self.interaction.focused_pane = self.restore_focus_for_active_thread();
         }
     }
 
@@ -283,6 +292,7 @@ impl App {
         trace.spans = spans;
         trace.loading = false;
         trace.auto_expand_newest_turn(false);
+        trace.ensure_selected_visible = true;
         let row_count = trace.display_rows().len();
         trace.clamp_selected_row(row_count);
     }
@@ -294,6 +304,17 @@ impl App {
         if trace.thread_id != thread_id {
             return;
         }
+        let anchor_identity = if trace.drilldown_open || !trace.auto_follow || trace.selected_row > 0
+        {
+            trace.display_rows().get(trace.selected_row).map(|row| match row {
+                TraceDisplayRow::TurnHeader(t) => (t.trace_id.clone(), None),
+                TraceDisplayRow::SpanRow { span, .. } => {
+                    (span.trace_id.clone(), Some(span.span_id.clone()))
+                }
+            })
+        } else {
+            None
+        };
         let is_new_trace = !trace.spans.iter().any(|s| s.trace_id == span.trace_id);
         if let Some(existing) = trace.spans.iter_mut().find(|s| s.span_id == span.span_id) {
             *existing = span;
@@ -306,9 +327,42 @@ impl App {
                 .then_with(|| a.span_id.cmp(&b.span_id))
         });
         trace.loading = false;
-        trace.auto_expand_newest_turn(is_new_trace);
-        let row_count = trace.display_rows().len();
-        trace.clamp_selected_row(row_count);
+        if anchor_identity.is_none() {
+            trace.auto_expand_newest_turn(is_new_trace);
+        } else if trace.auto_follow && !trace.drilldown_open {
+            if let Some(latest) = newest_trace_id(&trace.spans) {
+                if !trace.user_toggled_turns {
+                    trace.expanded_turns.insert(latest);
+                }
+            }
+        }
+        let rows = trace.display_rows();
+        if let Some((ref target_trace_id, ref target_span_id)) = anchor_identity {
+            if let Some(new_idx) = rows
+                .iter()
+                .position(|row| match (row, target_span_id) {
+                    (TraceDisplayRow::SpanRow { span, .. }, Some(sid)) => {
+                        span.trace_id == *target_trace_id && span.span_id == *sid
+                    }
+                    (TraceDisplayRow::TurnHeader(t), None) => t.trace_id == *target_trace_id,
+                    _ => false,
+                })
+                .or_else(|| {
+                    rows.iter().position(|row| {
+                        matches!(row, TraceDisplayRow::TurnHeader(t) if t.trace_id == *target_trace_id)
+                    })
+                })
+            {
+                trace.selected_row = new_idx;
+                if trace.drilldown_open {
+                    trace.ensure_selected_visible = true;
+                }
+            } else {
+                trace.clamp_selected_row(rows.len());
+            }
+        } else {
+            trace.clamp_selected_row(rows.len());
+        }
     }
 
     pub(super) fn handle_key_trace_inspector(&mut self, key: KeyEvent) -> bool {
@@ -316,6 +370,12 @@ impl App {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let no_ctrl_alt = !ctrl && !alt;
+
+        if key.code == KeyCode::Char('t') && no_ctrl_alt && !shift {
+            self.exit_trace_inspector();
+            self.sync_focus_out();
+            return true;
+        }
 
         if (key.code == KeyCode::Esc && no_ctrl_alt)
             || (key.code == KeyCode::Char('q') && no_ctrl_alt && !shift)
@@ -330,6 +390,7 @@ impl App {
             {
                 if let Some(ref mut trace) = self.interaction.trace_inspector {
                     trace.drilldown_open = false;
+                    trace.ensure_selected_visible = true;
                 }
             } else {
                 self.exit_trace_inspector();
@@ -371,6 +432,7 @@ impl App {
                     trace.clamp_selected_row(row_count);
                     trace.selected_row = trace.selected_row.saturating_sub(1);
                     trace.auto_follow = false;
+                    trace.ensure_selected_visible = true;
                 }
                 self.sync_focus_out();
                 return true;
@@ -382,6 +444,7 @@ impl App {
                         trace.selected_row = (trace.selected_row + 1).min(row_count - 1);
                     }
                     trace.auto_follow = false;
+                    trace.ensure_selected_visible = true;
                 }
                 self.sync_focus_out();
                 return true;
@@ -405,6 +468,7 @@ impl App {
                     let rows = trace.display_rows();
                     if !rows.is_empty() {
                         trace.drilldown_open = !trace.drilldown_open;
+                        trace.ensure_selected_visible = true;
                     }
                 }
                 self.sync_focus_out();
@@ -453,12 +517,15 @@ impl App {
             Some(TraceDisplayRow::TurnHeader(t)) => {
                 trace.user_toggled_turns = true;
                 trace.expanded_turns.insert(t.trace_id.clone());
+                trace.ensure_selected_visible = true;
             }
             Some(TraceDisplayRow::SpanRow { span, .. }) if span.kind == SpanKind::Subagent => {
                 trace.expanded_subagents.insert(span.span_id.clone());
+                trace.ensure_selected_visible = true;
             }
             Some(TraceDisplayRow::SpanRow { .. }) => {
                 trace.drilldown_open = true;
+                trace.ensure_selected_visible = true;
             }
             None => {}
         }
@@ -470,6 +537,7 @@ impl App {
         };
         if trace.drilldown_open {
             trace.drilldown_open = false;
+            trace.ensure_selected_visible = true;
             return;
         }
         let rows = trace.display_rows();
@@ -478,6 +546,7 @@ impl App {
             Some(TraceDisplayRow::TurnHeader(t)) => {
                 trace.user_toggled_turns = true;
                 trace.expanded_turns.remove(&t.trace_id);
+                trace.ensure_selected_visible = true;
             }
             Some(TraceDisplayRow::SpanRow {
                 span,
@@ -485,6 +554,7 @@ impl App {
                 is_expanded,
                 ..
             }) => {
+                trace.ensure_selected_visible = true;
                 if span.kind == SpanKind::Subagent && *is_expanded {
                     trace.expanded_subagents.remove(&span.span_id);
                 } else if *depth > 0 {
@@ -544,6 +614,11 @@ impl App {
         if let Some((thread_id, subagent_id)) = subagent_target {
             self.exit_trace_inspector();
             self.inspect_subagent(thread_id, subagent_id);
+            if self.split.is_split() {
+                let stage_slot = self.split.stage_slot_id();
+                let _ = self.split.focus_slot(stage_slot);
+                self.interaction.focused_pane = FocusedPane::Transcript;
+            }
         } else {
             self.exit_trace_inspector();
         }
@@ -586,7 +661,9 @@ impl App {
             return;
         }
         if let Some(arg) = trimmed
-            .strip_prefix("export")
+            .get(..6)
+            .filter(|prefix| prefix.eq_ignore_ascii_case("export"))
+            .and_then(|_| trimmed.get(6..))
             .filter(|s| s.starts_with(char::is_whitespace))
             .map(str::trim)
         {
@@ -612,21 +689,54 @@ impl App {
             .unwrap_or_else(|| PathBuf::from("."))
     }
 
-    fn resolve_trace_export_path(&self, raw: &str, thread_id: &str) -> Result<PathBuf, String> {
-        let cleaned = raw.trim();
+    pub(crate) fn resolve_trace_export_path(
+        &self,
+        raw: &str,
+        thread_id: &str,
+    ) -> Result<PathBuf, String> {
+        let home = std::env::var("HOME").ok();
+        self.resolve_trace_export_path_with_home(raw, thread_id, home.as_deref())
+    }
+
+    pub(crate) fn resolve_trace_export_path_with_home(
+        &self,
+        raw: &str,
+        thread_id: &str,
+        home: Option<&str>,
+    ) -> Result<PathBuf, String> {
+        let mut cleaned = raw.trim();
+        if cleaned.len() >= 2
+            && ((cleaned.starts_with('"') && cleaned.ends_with('"'))
+                || (cleaned.starts_with('\'') && cleaned.ends_with('\'')))
+        {
+            cleaned = &cleaned[1..cleaned.len() - 1];
+        }
         if cleaned.is_empty() {
             return Err("Export path cannot be empty".to_string());
         }
         if cleaned.contains('\0') {
             return Err("Export path contains invalid NUL byte".to_string());
         }
+        if cleaned == "~" {
+            return Err("Export path must include a filename, not '~'".to_string());
+        }
+        if matches!(cleaned, "." | "..")
+            || cleaned.ends_with("/.")
+            || cleaned.ends_with("/..")
+            || cleaned.ends_with("\\.")
+            || cleaned.ends_with("\\..")
+        {
+            return Err("Export path must name a target file".to_string());
+        }
         if cleaned.ends_with('/') || cleaned.ends_with('\\') {
             return Err("Export path must include a filename, not a directory".to_string());
         }
         let expanded = if let Some(rest) = cleaned.strip_prefix("~/") {
-            let home = std::env::var("HOME")
-                .map_err(|_| "Cannot expand '~/': HOME is not set".to_string())?;
-            PathBuf::from(home).join(rest)
+            let home_dir = home
+                .map(str::trim)
+                .filter(|h| !h.is_empty())
+                .ok_or_else(|| "Cannot expand '~/': HOME is not set".to_string())?;
+            PathBuf::from(home_dir).join(rest)
         } else {
             PathBuf::from(cleaned)
         };

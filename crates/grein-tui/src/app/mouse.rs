@@ -602,6 +602,7 @@ impl App {
         }
         if self.thread_store.tree.selected_index() != prev {
             self.clear_pane_selection();
+            self.reset_trace_inspector_state();
             let landed_node = self
                 .thread_store
                 .tree

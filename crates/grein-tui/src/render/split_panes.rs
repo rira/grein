@@ -88,6 +88,7 @@ pub(super) struct SplitRenderOutput {
     pub(super) worktree_diff_max_scroll: usize,
     pub(super) subagent_max_scroll: Option<usize>,
     pub(super) trace_max_scroll: Option<usize>,
+    pub(super) trace_scroll_y: usize,
     pub(super) updated_search: Option<TranscriptSearchState>,
     pub(super) queued_strip_hit_map: Option<QueuedStripHitMap>,
     pub(super) link_runs: Vec<ScreenLinkRun>,
@@ -199,6 +200,7 @@ pub(super) fn render_split_workspace(
     let mut worktree_diff_max_scroll = state.worktree_panel.worktree_diff_max_scroll;
     let mut subagent_max_scroll: Option<usize> = None;
     let mut trace_max_scroll: Option<usize> = None;
+    let mut trace_scroll_y = 0usize;
     let mut updated_search = None;
     let mut queued_strip_hit_map: Option<QueuedStripHitMap> = None;
     let collect_links = state.interaction.screen_link_overlay.is_some();
@@ -321,6 +323,7 @@ pub(super) fn render_split_workspace(
                     }
                 }
                 trace_max_scroll = Some(tr_res.max_scroll);
+                trace_scroll_y = tr_res.scroll_y;
                 if pane_focused || right_inner_fallback.is_none() {
                     right_inner_fallback = tr_res.inner_rect;
                 }
@@ -702,6 +705,7 @@ pub(super) fn render_split_workspace(
         worktree_diff_max_scroll,
         subagent_max_scroll,
         trace_max_scroll,
+        trace_scroll_y,
         updated_search,
         queued_strip_hit_map,
         link_runs,

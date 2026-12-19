@@ -115,6 +115,7 @@ pub struct FrameLayoutOutput {
     pub worktree_diff_max_scroll: usize,
     pub subagent_max_scroll: Option<usize>,
     pub trace_max_scroll: Option<usize>,
+    pub trace_scroll_y: usize,
     pub transcript_inner_height: u16,
     pub composer_scroll_y: u16,
     pub composer_inner_width: u16,
@@ -372,6 +373,7 @@ fn render_app_inner(
             worktree_diff_max_scroll: split_out.worktree_diff_max_scroll,
             subagent_max_scroll: split_out.subagent_max_scroll,
             trace_max_scroll: split_out.trace_max_scroll,
+            trace_scroll_y: split_out.trace_scroll_y,
             transcript_inner_height: split_out.primary_transcript_inner_height,
             composer_scroll_y: split_out.composer_scroll_y,
             composer_inner_width: split_out.composer_inner_width,
@@ -466,6 +468,7 @@ fn render_app_inner(
     let mut worktree_diff_max_scroll = state.worktree_panel.worktree_diff_max_scroll;
     let mut subagent_max_scroll: Option<usize> = None;
     let mut trace_max_scroll: Option<usize> = None;
+    let mut trace_scroll_y = 0usize;
     let right_inner: Option<Rect>;
     let mut transcript_scroll_y_usize = 0usize;
     let mut rendered_lines: Arc<Vec<Line<'static>>> = Arc::new(Vec::new());
@@ -553,6 +556,7 @@ fn render_app_inner(
             capture_lines || collect_links,
         );
         trace_max_scroll = Some(tr_res.max_scroll);
+        trace_scroll_y = tr_res.scroll_y;
         max_scroll_usize = tr_res.max_scroll;
         transcript_scroll_y_usize = tr_res.scroll_y;
         right_inner = tr_res.inner_rect;
@@ -721,6 +725,7 @@ fn render_app_inner(
         worktree_diff_max_scroll,
         subagent_max_scroll,
         trace_max_scroll,
+        trace_scroll_y,
         transcript_inner_height,
         composer_scroll_y,
         composer_inner_width,

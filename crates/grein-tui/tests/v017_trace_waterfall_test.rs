@@ -488,3 +488,115 @@ async fn trace_runner_fetches_spans_and_exports_valid_ndjson_file() {
     assert_eq!(decoded[0].schema_version, EXECUTION_SPAN_SCHEMA_VERSION);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn single_pane_auto_follow_renders_from_top_so_clicks_align_and_navigation_stays_smooth() {
+    let mut app = App::new();
+    apply_hydrated_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "t1".to_string(),
+            threads: vec![HydratedThread {
+                id: "t1".to_string(),
+                title: "Scroll Test".to_string(),
+                agent_provider: Some("claude".to_string()),
+                ..HydratedThread::default()
+            }],
+        },
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::ThreadMetadataUpdated {
+            meta: vec![ThreadMeta {
+                thread_id: "t1".to_string(),
+                cwd: Some("/repo".to_string()),
+                agent_provider: Some("claude".to_string()),
+                ..ThreadMeta::default()
+            }],
+        },
+    );
+
+    let mut spans = vec![span("turn:1", "tr-1", None, SpanKind::Turn, "Turn 1", SpanPhase::Completed, 100, Some(2_000))];
+    for i in 0..14 {
+        let mut t = span(
+            &format!("tool:{i}"),
+            "tr-1",
+            Some("turn:1"),
+            SpanKind::Tool,
+            &format!("Step{i}"),
+            SpanPhase::Completed,
+            110 + i * 50,
+            Some(150 + i * 50),
+        );
+        t.file_paths = vec!["crates/grein-tui/src/lib.rs".to_string()];
+        spans.push(t);
+    }
+
+    app.open_trace_inspector("t1");
+    app.apply_execution_spans_loaded("t1", spans);
+
+    let mut term = Terminal::new(TestBackend::new(100, 12)).unwrap();
+    draw_frame_mut(&mut term, &mut app).unwrap();
+
+    let trace = app.interaction.trace_inspector.as_ref().unwrap();
+    assert!(trace.max_scroll > 0, "expected scrollable waterfall");
+    assert_eq!(trace.scroll_y, 0, "auto_follow must stay at top (scroll_y = 0)");
+
+    // Stepping down to row 1 stays near top rather than jumping to bottom
+    app.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    let trace = app.interaction.trace_inspector.as_ref().unwrap();
+    assert_eq!(trace.selected_row, 1);
+    assert!(trace.scroll_y < trace.max_scroll);
+
+    // Opening drilldown card scrolls it cleanly into view and click hit-testing matches link
+    app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    draw_frame_mut(&mut term, &mut app).unwrap();
+    let screen = render_text(&term);
+    let (col, row) = find_row_col(&screen, "file:///repo/crates/grein-tui/src/lib.rs")
+        .expect("file:// link visible in drilldown");
+    app.pending_actions.clear();
+    app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: col + 2,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+    app.handle_mouse_event(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: col + 2,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::OpenLink { url } if url == "file:///repo/crates/grein-tui/src/lib.rs"
+    )));
+}
+
+#[test]
+fn split_mode_trace_close_and_tree_switch_clear_inspector_cleanly() {
+    let mut app = seed_four_threads_app();
+    app.execute_sidebar_command(":pin t2 1");
+    app.switch_thread("t1");
+
+    assert!(app.execute_slash_command("/trace", false));
+    assert_eq!(app.interaction.focused_pane, FocusedPane::Transcript);
+
+    // Plain 't' exits TraceInspector and restores Composer focus in split mode
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE)));
+    assert!(!app.is_trace_inspector_visible());
+    assert_eq!(app.interaction.focused_pane, FocusedPane::Composer);
+
+    // 'q' goes to Composer, not quit
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(!app.should_quit());
+    assert_eq!(app.composer.input_buffer, "q");
+
+    // Tree 'j' navigation clears an open TraceInspector
+    assert!(app.execute_slash_command("/trace", false));
+    assert!(app.is_trace_inspector_visible());
+    app.set_focus(FocusedPane::Tree);
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)));
+    assert!(!app.is_trace_inspector_visible());
+}
