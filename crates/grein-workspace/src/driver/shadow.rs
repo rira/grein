@@ -10,12 +10,13 @@ use super::git::EnvLookup;
 use crate::allocator::{validate_thread_id, WorkspaceError};
 use crate::diff::{
     compute_directory_diff_stats_with_excludes, compute_directory_diff_with_excludes,
-    count_dirty_files,
+    compute_directory_restore_counts, count_dirty_files,
 };
 use crate::git_status::inspect_git_status;
 use crate::port::{
     AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, ApplyPreflightStatus,
-    WorkspaceIsolationPort, WorktreeDeltaStats, WorktreePatchPort,
+    CapturedSnapshot, SnapshotDiffOutput, SnapshotHandle, SnapshotRestoreStats,
+    WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreeDeltaStats, WorktreePatchPort,
 };
 use crate::shadow::{
     build_diff_exclude_paths_with_cache_base, detect_git_environment, ShadowSnapshot,
@@ -26,6 +27,7 @@ use crate::worktrees::{path_basename, truncate_diff_preview, DiscoveredWorktree}
 #[derive(Clone, Default)]
 pub struct ShadowCopyIsolator {
     shadow_base: Option<PathBuf>,
+    snapshots_base_dir: Option<PathBuf>,
     env_lookup: Option<EnvLookup>,
 }
 
@@ -33,6 +35,7 @@ impl fmt::Debug for ShadowCopyIsolator {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ShadowCopyIsolator")
             .field("shadow_base", &self.shadow_base)
+            .field("snapshots_base_dir", &self.snapshots_base_dir)
             .field("has_env_lookup", &self.env_lookup.is_some())
             .finish()
     }
@@ -46,6 +49,7 @@ impl ShadowCopyIsolator {
     pub fn with_shadow_base(base: impl Into<PathBuf>) -> Self {
         Self {
             shadow_base: Some(base.into()),
+            snapshots_base_dir: None,
             env_lookup: None,
         }
     }
@@ -53,8 +57,14 @@ impl ShadowCopyIsolator {
     pub fn with_env_lookup(env_lookup: EnvLookup) -> Self {
         Self {
             shadow_base: None,
+            snapshots_base_dir: None,
             env_lookup: Some(env_lookup),
         }
+    }
+
+    pub fn with_snapshots_base_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.snapshots_base_dir = Some(dir.into());
+        self
     }
 
     fn resolve_cache_base_dir(&self) -> PathBuf {
@@ -88,6 +98,25 @@ impl ShadowCopyIsolator {
         grein_core::paths::shadow_dir_for_workspace_with_base(
             &self.resolve_shadow_base_dir(),
             workspace_root,
+        )
+    }
+
+    fn resolve_snapshots_base_dir(&self) -> PathBuf {
+        if let Some(dir) = &self.snapshots_base_dir {
+            return dir.clone();
+        }
+        let shadow_base = self.resolve_shadow_base_dir();
+        if shadow_base.file_name().is_some() {
+            shadow_base.with_file_name("snapshots")
+        } else {
+            shadow_base.join("snapshots")
+        }
+    }
+
+    fn snapshots_dir_for_workspace(&self, primary_root: &Path) -> PathBuf {
+        grein_core::paths::shadow_dir_for_workspace_with_base(
+            &self.resolve_snapshots_base_dir(),
+            primary_root,
         )
     }
 
@@ -482,6 +511,260 @@ impl WorktreePatchPort for ShadowCopyIsolator {
             conflicting_files: Vec::new(),
             summary: format!("Synced {files_changed} file(s) from shadow workspace"),
         })
+    }
+}
+
+#[async_trait]
+impl WorkspaceSnapshotPort for ShadowCopyIsolator {
+    async fn capture_snapshot(
+        &self,
+        worktree_dir: &Path,
+        snapshot_id: &str,
+    ) -> Result<CapturedSnapshot, WorkspaceError> {
+        let snapshot_id = crate::snapshot_git::validate_snapshot_id(snapshot_id)?;
+        if !worktree_dir.is_dir() {
+            return Err(WorkspaceError::GitError(format!(
+                "Workspace directory not found: {}",
+                worktree_dir.display()
+            )));
+        }
+        let worktree_canon =
+            fs::canonicalize(worktree_dir).unwrap_or_else(|_| worktree_dir.to_path_buf());
+        let primary_root = Self::resolve_shadow_pair(&worktree_canon)
+            .map(|(primary, _)| primary)
+            .unwrap_or_else(|| worktree_canon.clone());
+        let snapshots_dir = self.snapshots_dir_for_workspace(&primary_root);
+
+        let snap = ShadowSnapshot::create_in_base_with_meta_root(
+            &worktree_canon,
+            &primary_root,
+            &snapshots_dir,
+            snapshot_id,
+        )?;
+        let snap_path =
+            fs::canonicalize(snap.shadow_path()).unwrap_or_else(|_| snap.shadow_path().to_path_buf());
+
+        let (files_changed, insertions, deletions) = if worktree_canon != primary_root {
+            let cache_base = self.resolve_cache_base_dir();
+            let excludes =
+                build_diff_exclude_paths_with_cache_base(&primary_root, &snap_path, &cache_base);
+            compute_directory_diff_stats_with_excludes(&primary_root, &snap_path, &excludes)?
+        } else {
+            (0, 0, 0)
+        };
+
+        Ok(CapturedSnapshot {
+            handle: SnapshotHandle {
+                snapshot_id: snapshot_id.to_string(),
+                backend_is_git: false,
+                git_ref: None,
+                commit_oid: None,
+                tree_oid: None,
+                shadow_path: Some(snap_path),
+            },
+            base_head_oid: None,
+            base_branch: None,
+            files_changed,
+            insertions,
+            deletions,
+        })
+    }
+
+    async fn restore_snapshot_in_place(
+        &self,
+        worktree_dir: &Path,
+        handle: &SnapshotHandle,
+    ) -> Result<SnapshotRestoreStats, WorkspaceError> {
+        if handle.backend_is_git {
+            return Err(WorkspaceError::GitError(
+                "Snapshot handle belongs to the git backend, not the shadow backend".to_string(),
+            ));
+        }
+        if !worktree_dir.is_dir() {
+            return Err(WorkspaceError::GitError(format!(
+                "Workspace directory not found: {}",
+                worktree_dir.display()
+            )));
+        }
+        let snap_path = handle.shadow_path.as_deref().ok_or_else(|| {
+            WorkspaceError::GitError("Shadow snapshot handle missing shadow_path".to_string())
+        })?;
+        if !snap_path.is_dir() {
+            return Err(WorkspaceError::GitError(format!(
+                "Snapshot directory not found: {}",
+                snap_path.display()
+            )));
+        }
+
+        let worktree_canon =
+            fs::canonicalize(worktree_dir).unwrap_or_else(|_| worktree_dir.to_path_buf());
+        let snap_canon = fs::canonicalize(snap_path).unwrap_or_else(|_| snap_path.to_path_buf());
+        let cache_base = self.resolve_cache_base_dir();
+        let excludes =
+            build_diff_exclude_paths_with_cache_base(&worktree_canon, &snap_canon, &cache_base);
+
+        let (files_restored, files_removed) =
+            compute_directory_restore_counts(&worktree_canon, &snap_canon, &excludes)?;
+        if files_restored == 0 && files_removed == 0 {
+            return Ok(SnapshotRestoreStats {
+                files_restored: 0,
+                files_removed: 0,
+                was_noop: true,
+            });
+        }
+
+        ShadowSnapshot::from_paths(worktree_canon, snap_canon).merge_back()?;
+        Ok(SnapshotRestoreStats {
+            files_restored,
+            files_removed,
+            was_noop: false,
+        })
+    }
+
+    async fn fork_worktree_from_snapshot(
+        &self,
+        primary_root: &Path,
+        handle: &SnapshotHandle,
+        slug: &str,
+        _branch_name: &str,
+    ) -> Result<AllocatedWorktree, WorkspaceError> {
+        if handle.backend_is_git {
+            return Err(WorkspaceError::GitError(
+                "Snapshot handle belongs to the git backend, not the shadow backend".to_string(),
+            ));
+        }
+        let sid = Self::validate_thread_id(slug)?;
+        let actual_primary = Self::resolve_primary_dir(primary_root)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "workspace root not found"))?;
+        let snap_path = handle.shadow_path.as_deref().ok_or_else(|| {
+            WorkspaceError::GitError("Shadow snapshot handle missing shadow_path".to_string())
+        })?;
+        if !snap_path.is_dir() {
+            return Err(WorkspaceError::GitError(format!(
+                "Snapshot directory not found: {}",
+                snap_path.display()
+            )));
+        }
+        let snap_canon = fs::canonicalize(snap_path).unwrap_or_else(|_| snap_path.to_path_buf());
+        let shadow_base = self.shadow_dir_for_workspace(&actual_primary);
+        let dest = shadow_base.join(sid);
+        if fs::symlink_metadata(&dest).is_ok() {
+            return Err(WorkspaceError::GitError(format!(
+                "Shadow workspace already exists: {}",
+                dest.display()
+            )));
+        }
+        let forked = ShadowSnapshot::create_in_base_with_meta_root(
+            &snap_canon,
+            &actual_primary,
+            &shadow_base,
+            sid,
+        )?;
+        let path = fs::canonicalize(forked.shadow_path())
+            .unwrap_or_else(|_| forked.shadow_path().to_path_buf());
+        Ok(AllocatedWorktree {
+            primary_root: actual_primary,
+            path,
+            branch: None,
+            base_ref: None,
+        })
+    }
+
+    async fn diff_snapshots(
+        &self,
+        worktree_dir: &Path,
+        from: &SnapshotHandle,
+        to: Option<&SnapshotHandle>,
+        max_lines: usize,
+    ) -> Result<SnapshotDiffOutput, WorkspaceError> {
+        if from.backend_is_git || to.is_some_and(|t| t.backend_is_git) {
+            return Err(WorkspaceError::GitError(
+                "Snapshot handle belongs to the git backend, not the shadow backend".to_string(),
+            ));
+        }
+        let from_path = from.shadow_path.as_deref().ok_or_else(|| {
+            WorkspaceError::GitError("Shadow snapshot handle missing shadow_path".to_string())
+        })?;
+        if !from_path.is_dir() {
+            return Err(WorkspaceError::GitError(format!(
+                "Snapshot directory not found: {}",
+                from_path.display()
+            )));
+        }
+        let to_path = match to {
+            Some(target) => target.shadow_path.as_deref().ok_or_else(|| {
+                WorkspaceError::GitError("Shadow snapshot handle missing shadow_path".to_string())
+            })?,
+            None => worktree_dir,
+        };
+        if !to_path.is_dir() {
+            return Err(WorkspaceError::GitError(format!(
+                "Target directory not found: {}",
+                to_path.display()
+            )));
+        }
+
+        let from_canon = fs::canonicalize(from_path).unwrap_or_else(|_| from_path.to_path_buf());
+        let to_canon = fs::canonicalize(to_path).unwrap_or_else(|_| to_path.to_path_buf());
+        let cache_base = self.resolve_cache_base_dir();
+        let excludes =
+            build_diff_exclude_paths_with_cache_base(&from_canon, &to_canon, &cache_base);
+
+        let (files_changed, insertions, deletions) =
+            compute_directory_diff_stats_with_excludes(&from_canon, &to_canon, &excludes)?;
+        let raw_diff = compute_directory_diff_with_excludes(&from_canon, &to_canon, &excludes)?;
+        let truncated = raw_diff.lines().count() > max_lines.max(1);
+        let diff_text = if raw_diff.is_empty() {
+            String::new()
+        } else {
+            truncate_diff_preview(raw_diff, max_lines)
+        };
+
+        Ok(SnapshotDiffOutput {
+            files_changed,
+            insertions,
+            deletions,
+            diff_text,
+            truncated,
+        })
+    }
+
+    async fn delete_snapshot(
+        &self,
+        primary_root: &Path,
+        handle: &SnapshotHandle,
+    ) -> Result<(), WorkspaceError> {
+        if handle.backend_is_git {
+            return Err(WorkspaceError::GitError(
+                "Snapshot handle belongs to the git backend, not the shadow backend".to_string(),
+            ));
+        }
+        let snapshot_id = crate::snapshot_git::validate_snapshot_id(&handle.snapshot_id)?;
+        let Some(snap_path) = handle.shadow_path.as_deref() else {
+            return Ok(());
+        };
+        if snap_path.file_name().and_then(|n| n.to_str()) != Some(snapshot_id) {
+            return Err(WorkspaceError::InvalidPath);
+        }
+        if let Some(actual_primary) = Self::resolve_primary_dir(primary_root) {
+            let snap_canon =
+                fs::canonicalize(snap_path).unwrap_or_else(|_| snap_path.to_path_buf());
+            if snap_canon == actual_primary {
+                return Err(WorkspaceError::InvalidPath);
+            }
+        }
+        match fs::symlink_metadata(snap_path) {
+            Ok(meta) => {
+                if meta.file_type().is_dir() {
+                    fs::remove_dir_all(snap_path)?;
+                } else {
+                    fs::remove_file(snap_path)?;
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(WorkspaceError::Io(err)),
+        }
+        Ok(())
     }
 }
 
