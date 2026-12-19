@@ -284,7 +284,7 @@ fn foreign_keys_cascade_on_thread_delete_and_set_null_on_node_delete() {
         NodeId::new_v7(),
         Some(root_a),
         AuthorRole::Assistant,
-        "child response",
+        "child response".to_string(),
     );
     storage.insert_node(&extra_node).expect("insert child node");
 
