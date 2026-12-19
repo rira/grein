@@ -14,7 +14,7 @@ use crate::port::{
 use crate::process_runner::{self, ProcessError, ProcessOutput, ProcessRunOptions};
 use crate::worktrees::{resolve_head_commit, resolve_primary_repo_root};
 
-fn git_stderr_or_status(output: &ProcessOutput, label: &str) -> String {
+pub(crate) fn git_stderr_or_status(output: &ProcessOutput, label: &str) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if stderr.is_empty() {
         format!("{label} failed with status {}", output.status)
@@ -23,7 +23,7 @@ fn git_stderr_or_status(output: &ProcessOutput, label: &str) -> String {
     }
 }
 
-fn run_git_capture(
+pub(crate) fn run_git_capture(
     dir: &Path,
     args: &[&OsStr],
     extra_env: &[(&str, &OsStr)],
@@ -58,7 +58,7 @@ fn run_git_capture(
     })
 }
 
-fn validate_git_ref(git_ref: &str) -> Result<&str, WorkspaceError> {
+pub(crate) fn validate_git_ref(git_ref: &str) -> Result<&str, WorkspaceError> {
     let trimmed = git_ref.trim();
     if trimmed.is_empty()
         || trimmed != git_ref
@@ -104,7 +104,7 @@ fn validate_branch_name(repo_root: &Path, branch_name: &str) -> Result<(), Works
     Ok(())
 }
 
-fn resolve_git_ref_oid(repo_dir: &Path, git_ref: &str) -> Result<String, WorkspaceError> {
+pub(crate) fn resolve_git_ref_oid(repo_dir: &Path, git_ref: &str) -> Result<String, WorkspaceError> {
     let valid_ref = validate_git_ref(git_ref)?;
     let out = run_git_capture(
         repo_dir,
@@ -133,7 +133,7 @@ fn resolve_git_ref_oid(repo_dir: &Path, git_ref: &str) -> Result<String, Workspa
 
 /// Captures the full working-tree snapshot (committed + staged + unstaged + untracked)
 /// as a git tree OID without mutating `worktree_dir`'s real git index.
-fn capture_worktree_tree(worktree_dir: &Path) -> Result<String, WorkspaceError> {
+pub(crate) fn capture_worktree_tree(worktree_dir: &Path) -> Result<String, WorkspaceError> {
     let tmp_dir = tempfile::tempdir()?;
     let tmp_index = tmp_dir.path().join("index");
 
@@ -203,7 +203,7 @@ fn capture_worktree_tree(worktree_dir: &Path) -> Result<String, WorkspaceError> 
     Ok(tree_oid)
 }
 
-fn parse_numstat_with_files(stdout: &str) -> (usize, usize, usize) {
+pub(crate) fn parse_numstat_with_files(stdout: &str) -> (usize, usize, usize) {
     let mut files_changed = 0usize;
     let mut insertions = 0usize;
     let mut deletions = 0usize;
@@ -303,7 +303,7 @@ fn parse_apply_check_conflicts(stderr: &str) -> Vec<String> {
     seen.into_iter().collect()
 }
 
-fn diff_tree_binary(
+pub(crate) fn diff_tree_binary(
     repo_dir: &Path,
     base_ref: &str,
     racer_tree: &str,
@@ -333,7 +333,7 @@ fn diff_tree_binary(
     Ok(out.stdout)
 }
 
-fn count_diff_files_between(
+pub(crate) fn count_diff_files_between(
     repo_dir: &Path,
     base_ref: &str,
     racer_tree: &str,

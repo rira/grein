@@ -74,29 +74,43 @@ impl ShadowSnapshot {
         shadow_base: impl AsRef<Path>,
         thread_id: &str,
     ) -> std::io::Result<Self> {
-        validate_thread_id(thread_id)?;
-        let primary_path = primary_dir.as_ref().to_path_buf();
-        let primary_canon =
-            fs::canonicalize(&primary_path).unwrap_or_else(|_| primary_path.clone());
+        let primary_ref = primary_dir.as_ref();
+        Self::create_in_base_with_meta_root(primary_ref, primary_ref, shadow_base, thread_id)
+    }
+
+    /// Creates a shadow directory at `<shadow_base>/<entry_id>` copying from `source_dir`
+    /// while recording `meta_primary_root` in `.grein-workspace.json`.
+    pub(crate) fn create_in_base_with_meta_root(
+        source_dir: impl AsRef<Path>,
+        meta_primary_root: impl AsRef<Path>,
+        shadow_base: impl AsRef<Path>,
+        entry_id: &str,
+    ) -> std::io::Result<Self> {
+        validate_thread_id(entry_id)?;
+        let source_path = source_dir.as_ref().to_path_buf();
+        let source_canon = fs::canonicalize(&source_path).unwrap_or_else(|_| source_path.clone());
+        let meta_primary = meta_primary_root.as_ref();
+        let meta_primary_canon =
+            fs::canonicalize(meta_primary).unwrap_or_else(|_| meta_primary.to_path_buf());
         let shadow_base = shadow_base.as_ref().to_path_buf();
-        let shadow_path = shadow_base.join(thread_id);
+        let shadow_path = shadow_base.join(entry_id);
 
         fs::create_dir_all(&shadow_base)?;
 
         let meta = ShadowWorkspaceMeta {
-            primary_root: primary_canon.clone(),
+            primary_root: meta_primary_canon,
         };
         let meta_bytes = serde_json::to_vec_pretty(&meta).map_err(std::io::Error::other)?;
         write_meta_atomic(&shadow_base.join(SHADOW_META_FILE), &meta_bytes)?;
 
         let staging_dir = tempfile::Builder::new()
-            .prefix(&format!("{SHADOW_STAGING_PREFIX}{thread_id}-"))
+            .prefix(&format!("{SHADOW_STAGING_PREFIX}{entry_id}-"))
             .tempdir_in(&shadow_base)?;
 
-        let mut exclude_paths = build_copy_exclude_paths(&primary_canon, &shadow_base, &shadow_path);
+        let mut exclude_paths = build_copy_exclude_paths(&source_canon, &shadow_base, &shadow_path);
         push_exclude_path(&mut exclude_paths, staging_dir.path());
-        let same_fs = is_same_filesystem(&primary_canon, &shadow_base);
-        copy_directory_recursive(&primary_canon, staging_dir.path(), &exclude_paths, same_fs)?;
+        let same_fs = is_same_filesystem(&source_canon, &shadow_base);
+        copy_directory_recursive(&source_canon, staging_dir.path(), &exclude_paths, same_fs)?;
 
         remove_path_if_present(&shadow_path)?;
         let staging_path = staging_dir.keep();
@@ -106,7 +120,7 @@ impl ShadowSnapshot {
         }
 
         Ok(Self {
-            primary_path,
+            primary_path: source_path,
             shadow_path,
         })
     }

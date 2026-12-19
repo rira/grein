@@ -13,6 +13,7 @@ pub mod pty_session;
 pub mod routing;
 pub mod shadow;
 pub mod shell;
+pub(crate) mod snapshot_git;
 pub mod teardown;
 pub mod worktrees;
 
@@ -30,7 +31,8 @@ pub use grein_core::port::dto::{
 };
 pub use port::{
     AllocatedWorktree, ApplyOutcome, ApplyPreflightReport, ApplyPreflightStatus,
-    GitInspectorPort, PtySpawnerPort, ShellExecOptions, ShellExecutorPort, TerminalPtyHandle,
-    WorkspaceIsolationPort, WorktreeDeltaStats, WorktreePatchPort,
+    CapturedSnapshot, GitInspectorPort, PtySpawnerPort, ShellExecOptions, ShellExecutorPort,
+    SnapshotDiffOutput, SnapshotHandle, SnapshotRestoreStats, TerminalPtyHandle,
+    WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreeDeltaStats, WorktreePatchPort,
 };
 pub use routing::RoutingWorkspaceIsolator;
