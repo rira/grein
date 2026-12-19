@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-19
+
+### Added
+- **Time-Travel Checkpoints & Snapshots (`grein-core`, `grein-workspace`, `grein-cli`, `grein-tui`):**
+  - Added `WorkspaceSnapshot` domain model, `WorkspaceSnapshotPort`, SQLite `workspace_snapshots` persistence (with cascade cleanup and pin preservation during retention pruning), and a `git commit-tree` snapshot driver (`refs/grein/snapshots/<id>`) supporting non-destructive in-place restore preserving `.gitignore`d build/cache directories alongside isolated worktree forking from snapshot commits (`ShadowCopyIsolator` fallback for non-git workspaces).
+  - Added automatic pre-turn and pre-tool checkpoint capture (write/edit/command tool filtering, bounded deduplication, and redundant tree cleanup) plus manual `/:checkpoint [label]` creation and daemon JSON-RPC routes `snapshots.list`, `snapshots.create`, `snapshots.diff`, `snapshots.rewind_fork`, `snapshots.restore`, and `snapshots.pin`.
+  - Added `StageViewId::Snapshots` (`"snapshots"`, toggled via `/:snapshots` / `:snaps` / `:timeline` / `:rewind`) featuring chronological timeline navigation, inline unified diff preview (`d`), manual checkpoint save (`s`), pin/unpin protection (`p`), two-step confirmed files-only restore (`r`) or full conversation rewind (`R`, always capturing a `PreRestore` safety checkpoint first and validating DAG ancestry), and isolated worktree rewind-and-fork (`f` / `Enter`).
+  - Integrated checkpoint (`⟲`) badges and metadata into `INSPECT · TRACE` (`s` jumps to the snapshot timeline at the matched checkpoint; `f` rewinds and forks directly from a turn or tool span).
+
 ## [0.19.0] - 2026-12-19
 
 ### Added
