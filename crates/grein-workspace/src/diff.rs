@@ -170,6 +170,77 @@ pub fn count_dirty_files(
     Ok(dirty)
 }
 
+pub fn compute_directory_diff_stats_with_excludes(
+    primary: &Path,
+    shadow: &Path,
+    exclude_paths: &[PathBuf],
+) -> io::Result<(usize, usize, usize)> {
+    let primary_files = collect_all_relative_files(primary, exclude_paths)?;
+    let shadow_files = collect_all_relative_files(shadow, exclude_paths)?;
+    let all_files: BTreeSet<_> = primary_files.union(&shadow_files).cloned().collect();
+
+    let mut files_changed = 0usize;
+    let mut insertions = 0usize;
+    let mut deletions = 0usize;
+
+    for rel_path in all_files {
+        let in_primary = primary_files.contains(&rel_path);
+        let in_shadow = shadow_files.contains(&rel_path);
+        let p_path = primary.join(&rel_path);
+        let s_path = shadow.join(&rel_path);
+
+        let p_len = if in_primary {
+            regular_file_len(&p_path)?
+        } else {
+            None
+        };
+        let s_len = if in_shadow {
+            regular_file_len(&s_path)?
+        } else {
+            None
+        };
+        if in_primary && in_shadow && p_len == s_len && files_equal(&p_path, &s_path)? {
+            continue;
+        }
+
+        files_changed = files_changed.saturating_add(1);
+
+        if p_len.is_some_and(|l| l > MAX_DIFF_FILE_BYTES as u64)
+            || s_len.is_some_and(|l| l > MAX_DIFF_FILE_BYTES as u64)
+        {
+            continue;
+        }
+
+        let p_bytes = if in_primary {
+            read_or_empty(&p_path)?
+        } else {
+            Vec::new()
+        };
+        let s_bytes = if in_shadow {
+            read_or_empty(&s_path)?
+        } else {
+            Vec::new()
+        };
+
+        if let (Some(p_text), Some(s_text)) = (as_text(&p_bytes), as_text(&s_bytes)) {
+            let diff = similar::TextDiff::from_lines(p_text, s_text);
+            for change in diff.iter_all_changes() {
+                match change.tag() {
+                    similar::ChangeTag::Insert => {
+                        insertions = insertions.saturating_add(1);
+                    }
+                    similar::ChangeTag::Delete => {
+                        deletions = deletions.saturating_add(1);
+                    }
+                    similar::ChangeTag::Equal => {}
+                }
+            }
+        }
+    }
+
+    Ok((files_changed, insertions, deletions))
+}
+
 pub fn compute_directory_diff(primary: &Path, shadow: &Path) -> io::Result<String> {
     compute_directory_diff_with_excludes(primary, shadow, &[])
 }

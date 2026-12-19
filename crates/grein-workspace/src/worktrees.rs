@@ -58,6 +58,12 @@ pub fn current_branch_name(path: &Path) -> Option<String> {
     (!branch.is_empty()).then(|| branch.to_string())
 }
 
+pub fn resolve_head_commit(path: &Path) -> Option<String> {
+    let stdout = run_git_readonly(path, &["rev-parse", "--verify", "HEAD"])?;
+    let sha = stdout.trim();
+    (!sha.is_empty()).then(|| sha.to_string())
+}
+
 pub fn sanitize_worktree_dir_slug(branch: &str) -> String {
     let mapped: String = branch
         .chars()
@@ -222,12 +228,15 @@ struct RemovalCandidate {
 fn find_worktree_for_removal(
     primary_root: &Path,
     canonical_target: &Path,
+    worktrees_dir_override: Option<&Path>,
 ) -> Option<RemovalCandidate> {
     let stdout = run_git_readonly(primary_root, &["worktree", "list", "--porcelain"])?;
     let blocks = parse_porcelain_blocks(&stdout);
     let primary_block_path = blocks.first().and_then(|block| block.path.as_deref())?;
     let repo_root = fs::canonicalize(primary_block_path).ok()?;
-    let raw_grein_worktrees_dir = grein_core::paths::worktrees_dir_for_repo(&repo_root);
+    let raw_grein_worktrees_dir = worktrees_dir_override
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| grein_core::paths::worktrees_dir_for_repo(&repo_root));
     let grein_worktrees_dir =
         fs::canonicalize(&raw_grein_worktrees_dir).unwrap_or(raw_grein_worktrees_dir);
 
@@ -264,6 +273,16 @@ pub fn remove_worktree(
     force: bool,
     delete_branch: bool,
 ) -> Result<Option<String>, WorkspaceError> {
+    remove_worktree_with_base(repo_root, target_path, force, delete_branch, None)
+}
+
+pub fn remove_worktree_with_base(
+    repo_root: &Path,
+    target_path: &Path,
+    force: bool,
+    delete_branch: bool,
+    worktrees_dir_override: Option<&Path>,
+) -> Result<Option<String>, WorkspaceError> {
     let primary_root = resolve_primary_repo_root(repo_root).ok_or_else(|| {
         WorkspaceError::GitError(format!("Not a git repository: {}", repo_root.display()))
     })?;
@@ -275,13 +294,14 @@ pub fn remove_worktree(
         ))
     })?;
 
-    let entry = find_worktree_for_removal(&primary_root, &canonical_target).ok_or_else(|| {
-        WorkspaceError::GitError(format!(
-            "Path is not a registered worktree of {}: {}",
-            primary_root.display(),
-            canonical_target.display()
-        ))
-    })?;
+    let entry = find_worktree_for_removal(&primary_root, &canonical_target, worktrees_dir_override)
+        .ok_or_else(|| {
+            WorkspaceError::GitError(format!(
+                "Path is not a registered worktree of {}: {}",
+                primary_root.display(),
+                canonical_target.display()
+            ))
+        })?;
 
     if entry.is_primary {
         return Err(WorkspaceError::GitError(

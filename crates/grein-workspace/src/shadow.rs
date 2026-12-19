@@ -47,6 +47,17 @@ pub struct ShadowSnapshot {
 }
 
 impl ShadowSnapshot {
+    /// Creates an ephemeral shadow snapshot handle from existing primary and shadow paths.
+    pub(crate) fn from_paths(
+        primary_path: impl Into<PathBuf>,
+        shadow_path: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            primary_path: primary_path.into(),
+            shadow_path: shadow_path.into(),
+        }
+    }
+
     /// Creates an ephemeral shadow directory under the XDG cache shadow dir for `primary_dir`.
     pub fn create(primary_dir: impl AsRef<Path>, thread_id: &str) -> std::io::Result<Self> {
         validate_thread_id(thread_id)?;
