@@ -235,11 +235,11 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
     let (copy_keys, copy_desc) = match km.preset {
         KeymapPreset::MacOs => (
             "Cmd+C, Ctrl+Shift+C, Fn+drag".to_string(),
-            "Copy: Ctrl+Shift+C any, Ctrl+C focused, right-click".to_string(),
+            "Copy; plain-click link (Shift/Ctrl/Alt selects)".to_string(),
         ),
         KeymapPreset::Standard => (
             "Ctrl+Shift+C, Cmd+C, Fn+drag".to_string(),
-            "Copy: Ctrl+Shift+C any, Ctrl+C focused, right-click".to_string(),
+            "Copy; plain-click link (Shift/Ctrl/Alt selects)".to_string(),
         ),
     };
 
@@ -287,15 +287,15 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: "Shift+Enter / Ctrl+J, Ctrl+C".to_string(),
-            description: "Newline (Enter send) / cancel / clear".to_string(),
-            keywords: "keybind newline enter send cancel clear turn composer",
+            keys: "Ctrl+Enter, Esc / Ctrl+C".to_string(),
+            description: "Steer/resume queue; cancel; Shift+Enter newline".to_string(),
+            keywords: "keybind newline enter send steer resume queue cancel clear esc ctrl+c shift+enter ctrl+j turn composer",
         },
         HelpEntry {
             section: WRITE_SEC,
             keys: "Ctrl+A/E/B/F/W/U/K/Y, Ctrl+V".to_string(),
-            description: "Readline edit; ↑/↓ lines; paste text/image".to_string(),
-            keywords: "keybind readline cursor kill yank move line paste image ctrl+v",
+            description: "Readline; ↑ recall queue/lines; paste text/image".to_string(),
+            keywords: "keybind readline cursor kill yank move line up recall queued prompt history paste image ctrl+v",
         },
         HelpEntry {
             section: WRITE_SEC,
@@ -319,7 +319,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             section: WRITE_SEC,
             keys: copy_keys,
             description: copy_desc,
-            keywords: "keybind copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c fn+drag :mouse off focused pane",
+            keywords: "keybind copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c fn+drag :mouse off focused pane link url open click shift ctrl alt select",
         },
     ];
 
@@ -386,8 +386,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:agent /:model /:mode".to_string(),
-            description: "/:effort · /:btw [q] /:ask [q] (side Q)".to_string(),
-            keywords: "agent provider model mode thinking effort reasoning config btw ask /:btw /:ask",
+            description: "/:effort /:commands · /:btw /:ask (side Q)".to_string(),
+            keywords: "agent provider model mode thinking effort reasoning config commands btw ask /:btw /:ask",
         },
         HelpEntry {
             section: CMD_SEC,
@@ -397,9 +397,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: CMD_SEC,
-            keys: "/:<cmd> /:clear".to_string(),
-            description: "/:copy /:usage /:commands /:pin /:zoom /:quit".to_string(),
-            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit",
+            keys: "/:<cmd> /:clear /:unqueue".to_string(),
+            description: "/:resume-queue /:copy /:usage /:pin /:zoom /:quit".to_string(),
+            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued",
         },
     ]);
 
@@ -455,8 +455,6 @@ fn entry_matches<'a>(entry: &'a HelpEntry, query: &str) -> Option<MatchedHelpEnt
 }
 
 pub(super) struct HelpModalLayout {
-    #[allow(dead_code)]
-    pub(super) key_col_w: usize,
     pub(super) wrapped_body: Vec<Line<'static>>,
     pub(super) popup_area: Rect,
     pub(super) matched_count: usize,
@@ -559,7 +557,6 @@ pub(super) fn compute_help_modal_layout(
     let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
 
     Some(HelpModalLayout {
-        key_col_w,
         wrapped_body,
         popup_area,
         matched_count,

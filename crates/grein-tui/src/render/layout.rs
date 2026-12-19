@@ -146,15 +146,6 @@ pub(super) fn themed_border_style(theme: &ThemePalette, is_focused: bool) -> Sty
     }
 }
 
-#[allow(dead_code)]
-pub(super) fn right_pane_border_style(
-    state: &AppState,
-    pane: FocusedPane,
-    is_focused: bool,
-) -> Style {
-    right_pane_border_style_for_slot(state, &state.ui_prefs.theme_palette, pane, None, is_focused)
-}
-
 pub(super) fn right_pane_border_style_for_slot(
     state: &AppState,
     theme: &ThemePalette,

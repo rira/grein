@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use grein_core::ThreadKind;
-use grein_tui::app::{render_cache::StatusNoticeKind, App, AppAction, FocusedPane, SidebarView};
+use grein_tui::app::{render_cache::StatusNoticeKind, App, AppAction, FocusedPane};
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, QueuedTurnSummary, ThreadMeta, TuiEngineEvent,
 };
@@ -363,13 +363,4 @@ fn busy_composer_border_and_footer_render_ctrl_c_cancel_prompt_cue_and_turn_canc
         "expected scoped cancel toast:\n{cancelled_screen}"
     );
     assert!(!cancelled_screen.contains('✖'), "{cancelled_screen}");
-
-    // Ensure SidebarView import isn't flagged unused if we also check WorktreeDiff in unsplit Tree
-    let _ = SidebarView::Grein;
-    let _ = MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: 0,
-        row: 0,
-        modifiers: KeyModifiers::NONE,
-    };
 }
