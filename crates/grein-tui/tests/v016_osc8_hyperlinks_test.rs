@@ -1,8 +1,11 @@
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use grein_tui::app::{App, OverlayModal, SideQuestionModal};
-use grein_tui::engine_port::SideQuestionContextMode;
+use grein_tui::app::{App, OverlayModal, PaneFocus, SideQuestionModal, ThreadItem};
+use grein_tui::engine_port::{
+    SideQuestionContextMode, SubagentStatus, SubagentTranscriptEntry,
+    SubagentTranscriptEntryKind, SubagentTranscriptSnapshot,
+};
 use grein_tui::markdown::LineMeta;
 use grein_tui::render::{collect_screen_link_runs_from_meta, render_mut};
 use grein_tui::runner::draw_frame_mut;
@@ -360,4 +363,154 @@ fn render_pipeline_syncs_and_clears_screen_link_overlay_across_modals() {
     assert!(emitted.contains("\x1b]8;;https://grein.dev\x1b\\"), "{emitted:?}");
     assert!(emitted.contains("\x1b]8;;\x1b\\"), "{emitted:?}");
     assert!(!emitted.contains("javascript:"), "{emitted:?}");
+}
+
+#[test]
+fn render_pipeline_clips_osc8_links_behind_active_slash_popup() {
+    let overlay = ScreenLinkOverlay::new();
+    let mut app = App::new();
+    app.interaction.screen_link_overlay = Some(overlay.clone());
+
+    let mut md_lines = vec!["Open [Top Link](https://grein.dev/top)".to_string()];
+    for i in 1..=21 {
+        md_lines.push(format!("Filler line {i}"));
+    }
+    md_lines.push("Open [Bottom Link](https://grein.dev/occluded)".to_string());
+    app.thread_store.active_transcript_md = md_lines.join("\n");
+    app.render_cache.invalidate();
+
+    let spy_backend = Osc8Backend::new(SpyOscBackend::new(100, 30), overlay.clone(), true);
+    let mut terminal = Terminal::new(spy_backend).unwrap();
+
+    terminal.draw(|f| render_mut(f, &mut app)).unwrap();
+    let before = terminal.backend().inner().stream_str();
+    assert!(before.contains("\x1b]8;;https://grein.dev/top\x1b\\"), "{before:?}");
+    assert!(
+        before.contains("\x1b]8;;https://grein.dev/occluded\x1b\\"),
+        "{before:?}"
+    );
+
+    // Open slash autocomplete popup above the composer, occluding the bottom transcript rows.
+    terminal.backend_mut().inner_mut().stream.clear();
+    app.composer.input_buffer = "/:".to_string();
+    app.composer.cursor_position = 2;
+    terminal.draw(|f| render_mut(f, &mut app)).unwrap();
+
+    let runs = overlay.snapshot();
+    assert!(
+        runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/top"),
+        "unoccluded top link should remain in overlay: {runs:?}"
+    );
+    assert!(
+        !runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/occluded"),
+        "occluded bottom link must be clipped by slash popup: {runs:?}"
+    );
+
+    let after = terminal.backend().inner().stream_str();
+    assert!(after.contains("\x1b]8;;https://grein.dev/top\x1b\\"), "{after:?}");
+    assert!(
+        !after.contains("https://grein.dev/occluded"),
+        "occluded row must emit no OSC 8 sequence for covered URL: {after:?}"
+    );
+}
+
+#[test]
+fn render_pipeline_clips_osc8_links_behind_sidebar_overflow_overlay() {
+    let overlay = ScreenLinkOverlay::new();
+    let mut app = App::new();
+    app.interaction.screen_link_overlay = Some(overlay.clone());
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store.threads = vec![ThreadItem {
+        id: "t1".to_string(),
+        title: "LongSidebarOverflowTitle".repeat(3),
+        custom_name: None,
+        anchors: Vec::new(),
+    }];
+    app.sync_anchors();
+    app.thread_store.tree.select_index(0);
+    app.ui_prefs.sidebar_layout.overflow = true;
+    app.thread_store.active_transcript_md =
+        "[Covered](https://grein.dev/covered)\n[Safe](https://grein.dev/safe)\n".to_string();
+    app.render_cache.invalidate();
+
+    let spy_backend = Osc8Backend::new(SpyOscBackend::new(100, 20), overlay.clone(), true);
+    let mut terminal = Terminal::new(spy_backend).unwrap();
+
+    // Unfocused sidebar does not render overflow overlay -> both links are emitted.
+    terminal.draw(|f| render_mut(f, &mut app)).unwrap();
+    let before = terminal.backend().inner().stream_str();
+    assert!(before.contains("\x1b]8;;https://grein.dev/covered\x1b\\"), "{before:?}");
+    assert!(before.contains("\x1b]8;;https://grein.dev/safe\x1b\\"), "{before:?}");
+
+    // Focusing the sidebar draws the overflow overlay over row 1, clipping the covered link.
+    terminal.backend_mut().inner_mut().stream.clear();
+    app.set_focus(PaneFocus::Tree);
+    terminal.draw(|f| render_mut(f, &mut app)).unwrap();
+
+    let runs = overlay.snapshot();
+    assert!(
+        !runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/covered"),
+        "sidebar overflow overlay must clip covered link on row 1: {runs:?}"
+    );
+    assert!(
+        runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/safe"),
+        "uncovered row 2 link must remain: {runs:?}"
+    );
+    let after = terminal.backend().inner().stream_str();
+    assert!(!after.contains("https://grein.dev/covered"), "{after:?}");
+    assert!(after.contains("\x1b]8;;https://grein.dev/safe\x1b\\"), "{after:?}");
+}
+
+#[test]
+fn subagent_inspector_populates_link_ranges_and_emits_osc8_hyperlinks() {
+    let overlay = ScreenLinkOverlay::new();
+    let mut app = App::new();
+    app.interaction.screen_link_overlay = Some(overlay.clone());
+    app.interaction.inspected_subagent = Some(("t1".to_string(), "sa-1".to_string()));
+    app.apply_subagent_transcript_loaded(
+        "t1",
+        "sa-1",
+        Some(SubagentTranscriptSnapshot {
+            thread_id: "t1".to_string(),
+            subagent_id: "sa-1".to_string(),
+            role: "Researcher".to_string(),
+            agent_type: "research".to_string(),
+            model: Some("sonnet".to_string()),
+            status: SubagentStatus::Completed,
+            started_at_ms: 0,
+            activity: None,
+            has_rich_log: true,
+            seq: 1,
+            truncated: false,
+            entries: vec![SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::Message,
+                title: "Check [Grein](https://grein.dev/sa-title)".to_string(),
+                detail: Some("Bare link https://grein.dev/sa-detail".to_string()),
+                timestamp_ms: None,
+            }],
+        }),
+    );
+
+    let spy_backend = Osc8Backend::new(SpyOscBackend::new(100, 24), overlay.clone(), true);
+    let mut terminal = Terminal::new(spy_backend).unwrap();
+    terminal.draw(|f| render_mut(f, &mut app)).unwrap();
+
+    let runs = overlay.snapshot();
+    assert!(
+        runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/sa-title"),
+        "expected subagent title link in overlay: {runs:?}"
+    );
+    assert!(
+        runs.iter().any(|r| r.url.as_ref() == "https://grein.dev/sa-detail"),
+        "expected subagent detail bare URL in overlay: {runs:?}"
+    );
+    let emitted = terminal.backend().inner().stream_str();
+    assert!(
+        emitted.contains("\x1b]8;;https://grein.dev/sa-title\x1b\\Grein\x1b]8;;\x1b\\"),
+        "{emitted:?}"
+    );
+    assert!(
+        emitted.contains("\x1b]8;;https://grein.dev/sa-detail\x1b\\https://grein.dev/sa-detail\x1b]8;;\x1b\\"),
+        "{emitted:?}"
+    );
 }

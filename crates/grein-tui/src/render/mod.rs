@@ -194,7 +194,7 @@ fn render_sidebar_overflow_overlay(
     tree_focused: bool,
     tree_result: &TreeRenderResult,
     theme: &ThemePalette,
-) {
+) -> Option<Rect> {
     if !(tree_focused
         && !state.ui_prefs.sidebar_hidden
         && !state.has_active_modal()
@@ -202,7 +202,7 @@ fn render_sidebar_overflow_overlay(
         && state.interaction.rename_prompt.is_none()
         && state.ui_prefs.sidebar_layout.overflow)
     {
-        return;
+        return None;
     }
     if let Some((ov_x, ov_y, ref ov_line)) = tree_result.overflow_line {
         let max_x = f.area().x + f.area().width;
@@ -214,8 +214,10 @@ fn render_sidebar_overflow_overlay(
                 Paragraph::new(ov_line.clone()).style(Style::default().bg(theme.selection_bg)),
                 ov_area,
             );
+            return Some(ov_area);
         }
     }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -311,7 +313,12 @@ fn render_app_inner(
             initial_cwd,
             cache,
         );
-        render_sidebar_overflow_overlay(f, state, tree_focused, &tree_result, theme);
+        let mut occluded_rects = split_out.occluded_rects;
+        if let Some(ov_area) =
+            render_sidebar_overflow_overlay(f, state, tree_focused, &tree_result, theme)
+        {
+            occluded_rects.push(ov_area);
+        }
         let visible_sa_count = split_panes::visible_split_subagent_count(state);
         let effective_search = split_out
             .updated_search
@@ -344,6 +351,7 @@ fn render_app_inner(
         finalize_screen_link_overlay(
             state,
             split_out.link_runs,
+            &occluded_rects,
             side_question_modal_hit_map.as_ref(),
         );
         let terminal_inner_size = split_out
@@ -589,8 +597,9 @@ fn render_app_inner(
 
     let mut composer_scroll_y = state.composer.composer_scroll_y;
     let mut composer_inner: Option<Rect> = None;
+    let mut occluded_rects = Vec::new();
     if let Some(composer_layout) = composer_layout {
-        let (c_scroll, c_inner) = render_composer_pane(
+        let c_res = render_composer_pane(
             f,
             layout.composer_area,
             state,
@@ -599,11 +608,18 @@ fn render_app_inner(
             composer_focused,
             composer_layout,
         );
-        composer_scroll_y = c_scroll;
-        composer_inner = c_inner;
+        composer_scroll_y = c_res.scroll_y;
+        composer_inner = c_res.inner;
+        if let Some(popup_rect) = c_res.popup_area {
+            occluded_rects.push(popup_rect);
+        }
     }
 
-    render_sidebar_overflow_overlay(f, state, tree_focused, &tree_result, theme);
+    if let Some(ov_area) =
+        render_sidebar_overflow_overlay(f, state, tree_focused, &tree_result, theme)
+    {
+        occluded_rects.push(ov_area);
+    }
 
     if let Some(strip_area) = layout.subagent_strip_area {
         render_subagent_strip(f, strip_area, active_subagents, theme);
@@ -639,7 +655,12 @@ fn render_app_inner(
         &mut rendered_permission_scroll,
         &mut permission_max_scroll,
     );
-    finalize_screen_link_overlay(state, link_runs, side_question_modal_hit_map.as_ref());
+    finalize_screen_link_overlay(
+        state,
+        link_runs,
+        &occluded_rects,
+        side_question_modal_hit_map.as_ref(),
+    );
 
     FrameLayoutOutput {
         thread_id: display_thread_id.to_string(),
@@ -681,6 +702,7 @@ fn render_app_inner(
 fn finalize_screen_link_overlay(
     state: &AppState,
     mut link_runs: Vec<crate::terminal::ScreenLinkRun>,
+    occluded_rects: &[Rect],
     side_question_hit_map: Option<&SideQuestionModalHitMap>,
 ) {
     let Some(overlay) = state.interaction.screen_link_overlay.as_ref() else {
@@ -695,6 +717,10 @@ fn finalize_screen_link_overlay(
         ));
     } else if state.has_active_modal() || state.is_palette_active() {
         link_runs.clear();
+    } else {
+        for &rect in occluded_rects {
+            screen_links::clip_runs_against_rect(&mut link_runs, rect);
+        }
     }
     screen_links::sync_screen_link_overlay(Some(overlay), link_runs);
 }
