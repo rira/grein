@@ -444,6 +444,7 @@ fn deny_hits_grace_window_after_vanishing_row_rebinds_selection() {
     );
 
     app.open_control_tower(TowerScope::Workspace);
+    assert!(app.handle_key_control_tower(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)));
     assert_eq!(
         app.interaction
             .control_tower
