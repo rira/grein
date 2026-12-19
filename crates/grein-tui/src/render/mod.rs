@@ -26,6 +26,7 @@ mod slash_popup;
 mod split_panes;
 mod subagent_pane;
 mod terminal_pane;
+pub(crate) mod trace_bars;
 #[cfg(test)]
 mod tests;
 
