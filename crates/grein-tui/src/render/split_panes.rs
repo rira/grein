@@ -8,7 +8,9 @@ use ratatui::widgets::{Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::app::tower_rows::TowerHitRow;
-use crate::app::{AppState, FocusedPane, RaceHitRow, SidebarView, TranscriptRenderCache};
+use crate::app::{
+    AppState, FocusedPane, RaceHitRow, SidebarView, SnapshotHitRow, TranscriptRenderCache,
+};
 use crate::engine_port::SubagentStatus;
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
@@ -101,6 +103,9 @@ pub(super) struct SplitRenderOutput {
     pub(super) race_max_scroll: Option<usize>,
     pub(super) race_scroll_y: usize,
     pub(super) race_hit_map: Vec<RaceHitRow>,
+    pub(super) snapshots_max_scroll: Option<usize>,
+    pub(super) snapshots_scroll_y: usize,
+    pub(super) snapshots_hit_map: Vec<SnapshotHitRow>,
     pub(super) updated_search: Option<TranscriptSearchState>,
     pub(super) queued_strip_hit_map: Option<QueuedStripHitMap>,
     pub(super) link_runs: Vec<ScreenLinkRun>,
@@ -222,6 +227,9 @@ pub(super) fn render_split_workspace(
     let mut race_max_scroll: Option<usize> = None;
     let mut race_scroll_y = 0usize;
     let mut race_hit_map = Vec::new();
+    let mut snapshots_max_scroll: Option<usize> = None;
+    let mut snapshots_scroll_y = 0usize;
+    let mut snapshots_hit_map = Vec::new();
     let mut updated_search = None;
     let mut queued_strip_hit_map: Option<QueuedStripHitMap> = None;
     let collect_links = state.interaction.screen_link_overlay.is_some();
@@ -273,6 +281,11 @@ pub(super) fn render_split_workspace(
                         race_max_scroll = Some(overlay.max_scroll);
                         race_scroll_y = overlay.scroll_y;
                         race_hit_map = overlay.race_hit_map;
+                    }
+                    SplitPaneKind::StageView(StageViewId::Snapshots) => {
+                        snapshots_max_scroll = Some(overlay.max_scroll);
+                        snapshots_scroll_y = overlay.scroll_y;
+                        snapshots_hit_map = overlay.snapshots_hit_map;
                     }
                     _ => {}
                 }
@@ -661,6 +674,9 @@ pub(super) fn render_split_workspace(
         race_max_scroll,
         race_scroll_y,
         race_hit_map,
+        snapshots_max_scroll,
+        snapshots_scroll_y,
+        snapshots_hit_map,
         updated_search,
         queued_strip_hit_map,
         link_runs,

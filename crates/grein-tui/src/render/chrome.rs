@@ -762,7 +762,7 @@ pub(super) fn render_status_bar_with_theme(
                 .first()
                 .map(|c| format_chord_os_aware(c, state.ui_prefs.keymap.preset))
                 .unwrap_or_else(|| "Ctrl+G".to_string());
-            format!("Esc back · ↑/↓ span · ←/→ fold · Enter detail · e export · {manage_key} manage")
+            format!("Esc back · ↑/↓ span · ←/→ fold · Enter detail · f fork · s snaps · e export · {manage_key} manage")
         } else if let Some(view) = active_stage_view {
             view.descriptor().footer_hint.to_string()
         } else {

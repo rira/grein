@@ -20,6 +20,7 @@ mod race_modal;
 pub mod race_pane;
 pub mod screen_links;
 mod session_picker;
+pub mod snapshots_pane;
 mod settings_modal;
 pub(crate) mod side_question_modal;
 mod sidebar;
@@ -37,6 +38,8 @@ pub(crate) mod trace_pane;
 mod tests;
 #[cfg(test)]
 mod tests_race_pane;
+#[cfg(test)]
+mod tests_snapshots_pane;
 #[cfg(test)]
 mod tests_tower_pane;
 
@@ -69,7 +72,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::app::tower_rows::TowerHitRow;
 use crate::app::{
-    AppState, FocusedPane, PaneFocus, RaceHitRow, TranscriptRenderCache,
+    AppState, FocusedPane, PaneFocus, RaceHitRow, SnapshotHitRow, TranscriptRenderCache,
 };
 use crate::engine_port::{SubagentSnapshot, SubagentStatus};
 use crate::layout::subagent_strip_height;
@@ -125,6 +128,9 @@ pub struct FrameLayoutOutput {
     pub race_max_scroll: Option<usize>,
     pub race_scroll_y: usize,
     pub race_hit_map: Vec<RaceHitRow>,
+    pub snapshots_max_scroll: Option<usize>,
+    pub snapshots_scroll_y: usize,
+    pub snapshots_hit_map: Vec<SnapshotHitRow>,
     pub transcript_inner_height: u16,
     pub composer_scroll_y: u16,
     pub composer_inner_width: u16,
@@ -389,6 +395,9 @@ fn render_app_inner(
             race_max_scroll: split_out.race_max_scroll,
             race_scroll_y: split_out.race_scroll_y,
             race_hit_map: split_out.race_hit_map,
+            snapshots_max_scroll: split_out.snapshots_max_scroll,
+            snapshots_scroll_y: split_out.snapshots_scroll_y,
+            snapshots_hit_map: split_out.snapshots_hit_map,
             transcript_inner_height: split_out.primary_transcript_inner_height,
             composer_scroll_y: split_out.composer_scroll_y,
             composer_inner_width: split_out.composer_inner_width,
@@ -509,6 +518,9 @@ fn render_app_inner(
     let race_max_scroll = right_out.race_max_scroll;
     let race_scroll_y = right_out.race_scroll_y;
     let race_hit_map = right_out.race_hit_map;
+    let snapshots_max_scroll = right_out.snapshots_max_scroll;
+    let snapshots_scroll_y = right_out.snapshots_scroll_y;
+    let snapshots_hit_map = right_out.snapshots_hit_map;
     let right_inner = right_out.right_inner;
     let transcript_scroll_y_usize = right_out.transcript_scroll_y;
     let rendered_lines = right_out.rendered_lines;
@@ -608,6 +620,9 @@ fn render_app_inner(
         race_max_scroll,
         race_scroll_y,
         race_hit_map,
+        snapshots_max_scroll,
+        snapshots_scroll_y,
+        snapshots_hit_map,
         transcript_inner_height,
         composer_scroll_y,
         composer_inner_width,

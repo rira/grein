@@ -399,14 +399,14 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:root /:fork /:group /:join".to_string(),
-            description: "/:term --root, !cmd, /:cd, /:wt, /:prune, /:race".to_string(),
-            keywords: "root fork group structural join merge term --root shell cd /:cd worktree prune race fork-and-race scorecard",
+            description: "/:term --root !cmd /:cd /:wt /:prune /:race /:quit".to_string(),
+            keywords: "root fork group structural join merge term --root shell cd /:cd worktree prune race fork-and-race scorecard quit exit",
         },
         HelpEntry {
             section: CMD_SEC,
             keys: "/:<cmd> /:clear /:unqueue".to_string(),
-            description: "/:resume-queue /:copy /:usage /:quit /:trace".to_string(),
-            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall",
+            description: "/:resume-queue /:copy /:usage /:trace /:snapshots".to_string(),
+            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall snapshots snapshot checkpoint checkpoints rewind restore time-travel",
         },
     ]);
 
