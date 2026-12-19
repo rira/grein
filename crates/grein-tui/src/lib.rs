@@ -11,6 +11,7 @@ pub mod fuzzy;
 pub mod keymap;
 pub mod launch_menu;
 pub mod layout;
+pub mod link_opener;
 pub mod markdown;
 pub mod pager;
 pub mod pane;
@@ -42,6 +43,7 @@ pub use engine_port::{
     AgentProviderInfo, PreferencesPort, ProfileSummary, TuiEnginePort, UserPreferencesSnapshot,
 };
 pub use keymap::{BindableAction, KeyChord, Keymap};
+pub use link_opener::LinkOpenerPort;
 pub use launch_menu::{
     render_launch_menu, run_launch_menu, run_launch_menu_with_tty_check, LaunchMenuAction,
     LaunchMenuOptions, LaunchMenuProfileOption, LaunchMenuSection, LaunchMenuSelection,

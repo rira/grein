@@ -1,4 +1,4 @@
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
 use crate::render::quick_switcher_modal::{
@@ -106,6 +106,9 @@ impl App {
                             lines: &hit.rendered_lines,
                             meta: &hit.rendered_meta,
                         });
+                        if mouse.modifiers != KeyModifiers::NONE {
+                            self.interaction.last_click_info = None;
+                        }
                         return true;
                     }
                 }
@@ -169,6 +172,21 @@ impl App {
                     sel.focus,
                 );
                 if !sel.drag_moved && sel.anchor == sel.focus {
+                    let click_count = self
+                        .interaction
+                        .last_click_info
+                        .map(|(_, _, _, count)| count);
+                    if hit.body_area.width > 0
+                        && hit.body_area.height > 0
+                        && hit.body_area.contains(pos)
+                    {
+                        let _ = self.maybe_queue_link_click(
+                            &hit.rendered_meta,
+                            sel.anchor,
+                            mouse.modifiers,
+                            click_count,
+                        );
+                    }
                     return true;
                 }
                 self.finalize_drag_selection_text(
