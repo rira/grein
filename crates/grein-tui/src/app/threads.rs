@@ -689,13 +689,14 @@ impl App {
     }
 
     pub fn is_thread_busy(&self, thread_id: &str) -> bool {
-        matches!(
-            self.thread_store
-                .thread_statuses
-                .get(thread_id)
-                .map(String::as_str),
-            Some("streaming" | "executing" | "thinking" | "connecting" | "waiting")
-        )
+        self.thread_store.cancelling_threads.contains_key(thread_id)
+            || matches!(
+                self.thread_store
+                    .thread_statuses
+                    .get(thread_id)
+                    .map(String::as_str),
+                Some("streaming" | "executing" | "thinking" | "connecting" | "waiting" | "cancelling")
+            )
     }
 
     pub fn active_thread_is_busy(&self) -> bool {

@@ -241,7 +241,10 @@ pub fn format_agent_footer_line(
         });
     }
 
-    if state.split.is_split() && vis.show_footer_subagents {
+    if state.split.is_split()
+        && vis.show_footer_subagents
+        && !matches!(phase, LiveThreadPhase::RunningSubagents { .. })
+    {
         if let Some(subagents) = state
             .thread_store
             .thread_subagents

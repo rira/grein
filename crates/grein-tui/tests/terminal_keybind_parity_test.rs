@@ -1092,6 +1092,7 @@ fn layer3_mode_and_shadowing_dispatch_matrix() {
             })
         );
         app.thread_store.thread_statuses.insert("c1".to_string(), "idle".to_string());
+        app.thread_store.cancelling_threads.remove("c1");
         app.composer.input_buffer = "draft".to_string();
         app.composer.cursor_position = 5;
         feed_wire_to_app(&mut app, b"\x03");

@@ -214,6 +214,7 @@ fn active_thread_busy_includes_connecting_and_waiting_and_excludes_permission_re
         );
     }
 
+    app.thread_store.cancelling_threads.remove("a1");
     app.thread_store
         .thread_statuses
         .insert("a1".to_string(), "permission_required".to_string());

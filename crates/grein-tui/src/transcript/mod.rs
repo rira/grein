@@ -742,12 +742,19 @@ impl ThreadTranscript {
                     output,
                     completed,
                     is_error,
+                    live_status,
                     ..
                 } => {
                     let mut out = if !*completed {
                         format!("⚙ {tool_name}")
                     } else {
-                        let status = if *is_error { "✗" } else { "✓" };
+                        let status = if live_status.as_deref() == Some("cancelled") {
+                            "⊘"
+                        } else if *is_error {
+                            "✗"
+                        } else {
+                            "✓"
+                        };
                         format!("{status} {tool_name}")
                     };
                     if let Some(sum) = clean_summary(summary.as_deref()) {

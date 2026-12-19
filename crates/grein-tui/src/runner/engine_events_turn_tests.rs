@@ -330,5 +330,215 @@ fn turn_cancelled_transcript_block_renders_without_heavy_cross_and_updates_cache
     assert!(!rendered.contains('\u{2716}'), "must never use heavy cross: {rendered}");
     let plain = app.thread_store.thread_blocks["a1"].full_plain_text();
     assert!(plain.contains("⊘ Cancelled · 1.4s"), "{plain}");
+    assert!(plain.contains("⊘ bash"), "cancelled tool must use ⊘ glyph in plain text: {plain}");
+    assert!(!plain.contains("✓ bash"), "cancelled tool must not use ✓ glyph in plain text: {plain}");
     assert!(!plain.contains('\u{2716}'), "plain text must not contain heavy cross: {plain}");
+}
+
+#[test]
+fn thread_status_changed_idle_and_error_clear_cancelling_streaming_and_notice() {
+    let mut app = setup_active_app();
+    for terminal_status in ["idle", "error"] {
+        app.thread_store
+            .cancelling_threads
+            .insert("a1".to_string(), "fix bug".to_string());
+        app.thread_store
+            .cancelling_threads
+            .insert("a2".to_string(), "keep a2".to_string());
+        app.thread_store
+            .streaming_assistant_threads
+            .insert("a1".to_string());
+        app.set_typed_notice(
+            StatusNoticeKind::Warning,
+            "Cancelling [Agent One]: \"fix bug\"".to_string(),
+            Some(std::time::Duration::from_secs(10)),
+        );
+
+        apply_engine_event(
+            &mut app,
+            TuiEngineEvent::ThreadStatusChanged {
+                thread_id: "a1".to_string(),
+                status: terminal_status.to_string(),
+            },
+        );
+
+        assert!(
+            !app.thread_store.cancelling_threads.contains_key("a1"),
+            "status={terminal_status} must clear cancelling_threads for a1"
+        );
+        assert!(
+            !app.thread_store.streaming_assistant_threads.contains("a1"),
+            "status={terminal_status} must clear streaming_assistant_threads for a1"
+        );
+        assert!(
+            app.interaction.status_notice.is_none(),
+            "status={terminal_status} must clear stale cancelling notice for a1"
+        );
+        assert!(app.thread_store.cancelling_threads.contains_key("a2"));
+    }
+}
+
+#[test]
+fn user_turn_started_clears_stale_cancelling_state_across_all_paths() {
+    let mut app = setup_active_app();
+    app.thread_store
+        .cancelling_threads
+        .insert("a1".to_string(), "old turn".to_string());
+    super::super::apply_user_turn_started(
+        &mut app,
+        "a1".to_string(),
+        None,
+        "u-new".to_string(),
+        "new turn".to_string(),
+        0,
+        false,
+    );
+    assert!(!app.thread_store.cancelling_threads.contains_key("a1"));
+
+    // Early-return matched_local path must also clear cancelling_threads
+    app.thread_store
+        .thread_blocks
+        .entry("a1".to_string())
+        .or_default()
+        .push_user_with_status("pending local", None, UserTurnStatus::Active);
+    app.thread_store
+        .cancelling_threads
+        .insert("a1".to_string(), "stale".to_string());
+    super::super::apply_user_turn_started(
+        &mut app,
+        "a1".to_string(),
+        None,
+        "u-local".to_string(),
+        "pending local".to_string(),
+        0,
+        true,
+    );
+    assert!(!app.thread_store.cancelling_threads.contains_key("a1"));
+
+    // Early-return duplicate user_node_id path must also clear cancelling_threads
+    app.thread_store
+        .cancelling_threads
+        .insert("a1".to_string(), "stale 2".to_string());
+    super::super::apply_user_turn_started(
+        &mut app,
+        "a1".to_string(),
+        None,
+        "u-local".to_string(),
+        "pending local".to_string(),
+        0,
+        false,
+    );
+    assert!(!app.thread_store.cancelling_threads.contains_key("a1"));
+}
+
+#[test]
+fn turn_cancelled_purges_permissions_promotes_next_and_preserves_persistent_error_notice() {
+    let mut app = setup_active_app();
+    let mut p_a1_urgent = PendingPermission::simple("req-a1-u", "Allow a1 urgent?");
+    p_a1_urgent.thread_id = Some("a1".to_string());
+    let mut p_a2_urgent = PendingPermission::simple("req-a2-u", "Allow a2 urgent?");
+    p_a2_urgent.thread_id = Some("a2".to_string());
+    let mut p_a1_def = PendingPermission::simple("req-a1-d", "Allow a1 deferred?");
+    p_a1_def.thread_id = Some("a1".to_string());
+    let mut p_a2_def = PendingPermission::simple("req-a2-d", "Allow a2 deferred?");
+    p_a2_def.thread_id = Some("a2".to_string());
+
+    app.modals.push_permission(p_a1_urgent);
+    app.modals.push_permission(p_a2_urgent);
+    app.modals.deferred_permissions.push_back(p_a1_def);
+    app.modals.deferred_permissions.push_back(p_a2_def);
+    app.mark_unread_badge("a2", UnreadBadge::Attention);
+
+    // Persistent Error notice must NOT be overwritten by background TurnCancelled
+    app.set_error_notice("Error: daemon warning");
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnCancelled {
+            thread_id: "a2".to_string(),
+            stop_reason: None,
+            billed_tokens: None,
+        },
+    );
+    assert!(!app.thread_has_pending_permission("a2"));
+    assert_eq!(app.effective_unread_badge("a2"), None);
+    assert!(app.thread_has_pending_permission("a1"));
+    assert_eq!(
+        app.status_notice().map(|n| (n.kind, n.text)),
+        Some((StatusNoticeKind::Error, "Error: daemon warning".to_string()))
+    );
+
+    // Foreground TurnCancelled without local cancelling_threads also preserves persistent Error notice
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnCancelled {
+            thread_id: "a1".to_string(),
+            stop_reason: None,
+            billed_tokens: None,
+        },
+    );
+    assert!(!app.thread_has_pending_permission("a1"));
+    assert_eq!(
+        app.status_notice().map(|n| (n.kind, n.text)),
+        Some((StatusNoticeKind::Error, "Error: daemon warning".to_string()))
+    );
+
+    // Active permission modal for cancelled thread is dismissed and next eligible permission promoted
+    let mut p_a1_front = PendingPermission::simple("req-a1-front", "Allow a1 front?");
+    p_a1_front.thread_id = Some("a1".to_string());
+    let mut p_other = PendingPermission::simple("req-other", "Allow other?");
+    p_other.thread_id = Some("a2".to_string());
+    app.modals.push_permission(p_a1_front);
+    app.modals.push_permission(p_other);
+    app.thread_store
+        .cancelling_threads
+        .insert("a1".to_string(), "abort".to_string());
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnCancelled {
+            thread_id: "a1".to_string(),
+            stop_reason: None,
+            billed_tokens: None,
+        },
+    );
+    assert_eq!(
+        app.modals.active_permission().map(|p| p.request_id.as_str()),
+        Some("req-other")
+    );
+    assert_eq!(
+        app.status_notice().map(|n| n.text),
+        Some("⊘ Cancelled [Agent One]".to_string())
+    );
+}
+
+#[test]
+fn turn_completed_while_cancelling_closes_unfinished_tools() {
+    let mut app = setup_active_app();
+    app.thread_store
+        .thread_blocks
+        .entry("a1".to_string())
+        .or_default()
+        .start_tool_call(Some("tc-1".into()), "read_file", Some("lib.rs".into()), Some(10));
+    app.thread_store
+        .cancelling_threads
+        .insert("a1".to_string(), "stop".to_string());
+
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnCompleted {
+            thread_id: "a1".to_string(),
+            billed_tokens: None,
+        },
+    );
+
+    let blocks = &app.thread_store.thread_blocks["a1"].blocks;
+    assert!(blocks.iter().any(|b| matches!(
+        b,
+        TranscriptBlock::ToolCall {
+            completed: true,
+            live_status: Some(st),
+            ..
+        } if st == "cancelled"
+    )));
+    let plain = app.thread_store.thread_blocks["a1"].full_plain_text();
+    assert!(plain.contains("⊘ read_file"), "{plain}");
 }

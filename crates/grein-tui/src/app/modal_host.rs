@@ -586,4 +586,38 @@ impl ModalHost {
             self.active = None;
         }
     }
+
+    pub fn purge_permissions_for_thread(&mut self, thread_id: &str) -> bool {
+        let active_matched = self
+            .active_permission()
+            .is_some_and(|p| p.thread_id.as_deref() == Some(thread_id));
+        let mut removed_ids = Vec::new();
+        self.urgent_queue.retain(|u| match u {
+            UrgentModal::Permission(p) if p.thread_id.as_deref() == Some(thread_id) => {
+                removed_ids.push(p.request_id.clone());
+                false
+            }
+            _ => true,
+        });
+        self.deferred_permissions.retain(|p| {
+            if p.thread_id.as_deref() == Some(thread_id) {
+                removed_ids.push(p.request_id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if removed_ids.is_empty() {
+            return false;
+        }
+        for id in &removed_ids {
+            self.permission_meta.remove(id);
+        }
+        if active_matched {
+            self.permission_scroll_offset = 0;
+            self.permission_max_scroll = 0;
+        }
+        self.stamp_front_permission_shown();
+        true
+    }
 }
