@@ -104,6 +104,28 @@ pub(super) fn try_dispatch_snapshot_action(
                 let req = RewindAndForkRequest { snapshot_id, title };
                 match engine.rewind_and_fork_snapshot(req).await {
                     Ok(result) => {
+                        let new_tid = result.thread_id.to_string();
+                        let optimistic = crate::engine_port::ThreadMeta {
+                            thread_id: new_tid.clone(),
+                            parent_thread_id: Some(result.snapshot.thread_id.to_string()),
+                            kind: grein_core::ThreadKind::Agent,
+                            cwd: (!result.worktree_path.is_empty())
+                                .then(|| result.worktree_path.clone()),
+                            git_branch: result.branch_name.clone(),
+                            workspace_root: (!result.snapshot.workspace_root.is_empty())
+                                .then(|| result.snapshot.workspace_root.clone()),
+                            ..crate::engine_port::ThreadMeta::default()
+                        };
+                        let _ =
+                            local_ev_tx.send(RunnerLocalEvent::OptimisticThreadMeta(optimistic));
+                        let thread = crate::engine_port::HydratedThread {
+                            id: new_tid,
+                            title: result.title.clone(),
+                            ..crate::engine_port::HydratedThread::default()
+                        };
+                        let _ = local_ev_tx.send(RunnerLocalEvent::Engine(
+                            crate::engine_port::TuiEngineEvent::ThreadCreated { thread },
+                        ));
                         let _ = local_ev_tx.send(RunnerLocalEvent::SnapshotRewoundAndForked(
                             Box::new(result),
                         ));
@@ -137,6 +159,36 @@ pub(super) fn try_dispatch_snapshot_action(
                     Err(err) => {
                         let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
                             "Restore snapshot failed: {err}"
+                        )));
+                    }
+                }
+            });
+            Ok(())
+        }
+        AppAction::SetSnapshotPinned {
+            thread_id,
+            snapshot_id,
+            pinned,
+        } => {
+            let engine = Arc::clone(engine);
+            let local_ev_tx = local_ev_tx.clone();
+            tokio::spawn(async move {
+                match engine.set_snapshot_pinned(&snapshot_id, pinned).await {
+                    Ok(true) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::SnapshotPinUpdated {
+                            thread_id,
+                            snapshot_id,
+                            pinned,
+                        });
+                    }
+                    Ok(false) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(
+                            "Checkpoint not found".to_string(),
+                        ));
+                    }
+                    Err(err) => {
+                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                            "Update checkpoint pin failed: {err}"
                         )));
                     }
                 }

@@ -207,6 +207,18 @@ impl App {
             self.sync_focus_out();
             return true;
         }
+        if self.is_focused_snapshots_active()
+            && matches!(
+                self.interaction.focused_pane,
+                FocusedPane::Terminal | FocusedPane::Composer | FocusedPane::Transcript
+            )
+        {
+            self.set_persistent_notice(
+                "Snapshots timeline is read-only — press Esc to return",
+            );
+            self.sync_focus_out();
+            return true;
+        }
         if self.is_focused_trace_inspector_active()
             && matches!(
                 self.interaction.focused_pane,

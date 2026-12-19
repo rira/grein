@@ -234,14 +234,11 @@ fn format_header_title(thread_title: &str, turn_count: usize, total_duration_ms:
 }
 
 fn find_turn_snapshot<'a>(snapshots: &'a [WorkspaceSnapshot], trace_id: &str) -> Option<&'a WorkspaceSnapshot> {
-    snapshots.iter().find(|s| s.turn_id.as_deref() == Some(trace_id) && s.tool_call_id.is_none())
-        .or_else(|| snapshots.iter().find(|s| s.turn_id.as_deref() == Some(trace_id)))
+    crate::app::snapshots::find_snapshot_for_turn_in(snapshots, trace_id)
 }
 
 fn find_span_snapshot<'a>(snapshots: &'a [WorkspaceSnapshot], span: &ExecutionSpan) -> Option<&'a WorkspaceSnapshot> {
-    if span.kind == SpanKind::Turn { return find_turn_snapshot(snapshots, &span.trace_id); }
-    let tool_id = span.span_id.strip_prefix("tool:").unwrap_or(&span.span_id);
-    snapshots.iter().find(|s| s.tool_call_id.as_deref() == Some(tool_id) || s.tool_call_id.as_deref() == Some(span.span_id.as_str()))
+    crate::app::snapshots::find_snapshot_for_span_in(snapshots, span)
 }
 
 fn render_turn_header_line(turn: &TurnGroup<'_>, expanded: bool, selected: bool, has_snapshot: bool, max_width: usize, theme: &ThemePalette) -> WrappableLine {

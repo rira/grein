@@ -123,7 +123,7 @@ fn stage_view_id_snapshots_descriptor_and_prefs_opt_out() {
     assert_eq!(desc.badge, "SNAPSHOTS · TIMELINE");
     assert_eq!(
         desc.footer_hint,
-        "f fork · r restore · d diff · s save · Esc close"
+        "f fork · r restore · R +conv · p pin · d diff · s save · Esc close"
     );
 
     let mut app = App::new();
@@ -677,5 +677,216 @@ fn snapshot_events_created_pruned_deleted_and_hydrated() {
     );
     assert!(app.snapshots_for_thread(&t2_str).is_empty());
     assert!(!app.is_snapshots_visible());
+    assert!(app.pending_actions.is_empty());
+}
+
+#[test]
+fn snapshots_pin_toggle_disarms_consumes_unbound_keys_blocks_paste_and_clamps_diff() {
+    let mut app = App::new();
+    let tid = ThreadId::new_v7();
+    let t_str = tid.to_string();
+    app.thread_store.threads = vec![make_thread(&t_str, "Main")];
+    app.thread_store
+        .thread_meta
+        .insert(t_str.clone(), make_meta(&t_str, ThreadKind::Agent));
+    app.thread_store.active_thread_id = t_str.clone();
+
+    let s1 = make_snapshot(tid, None, None, None, SnapshotTrigger::TurnStart, Some("first"), 100);
+    app.apply_snapshots_loaded(&t_str, vec![s1.clone()]);
+    app.open_snapshots_timeline(Some(&t_str), None);
+    app.pending_actions.clear();
+
+    // Arm fork, then press 'p' -> disarms and queues SetSnapshotPinned(pinned=true)
+    assert!(app.handle_key_event(key(KeyCode::Char('f'))));
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_some());
+    assert!(app.handle_key_event(key(KeyCode::Char('p'))));
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_none());
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SetSnapshotPinned {
+            thread_id: t_str.clone(),
+            snapshot_id: s1.id,
+            pinned: true,
+        })
+    );
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Updating checkpoint pin...")
+    );
+
+    // Apply pin update -> pressing 'p' again queues pinned=false
+    app.apply_snapshot_pin_updated(&t_str, s1.id, true);
+    assert!(app.snapshots_for_thread(&t_str)[0].pinned);
+    assert!(app.handle_key_event(key(KeyCode::Char('p'))));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::SetSnapshotPinned {
+            thread_id: t_str.clone(),
+            snapshot_id: s1.id,
+            pinned: false,
+        })
+    );
+
+    // Arm action, then verify 's', 'd', scroll keys, and unbound keys all disarm it
+    assert!(app.handle_key_event(key(KeyCode::Char('r'))));
+    assert!(app.handle_key_event(key(KeyCode::Char('s'))));
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_none());
+    app.pending_actions.clear();
+
+    assert!(app.handle_key_event(key(KeyCode::Char('r'))));
+    assert!(app.handle_key_event(key(KeyCode::Char('d'))));
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_none());
+    app.pending_actions.clear();
+
+    app.apply_snapshot_diff_loaded(SnapshotDiffSummary {
+        snapshot_id: s1.id,
+        compare_to_snapshot_id: None,
+        files_changed: 1,
+        insertions: 2,
+        deletions: 1,
+        diff_text: "+a\n+b\n-c".to_string(),
+        truncated: false,
+    });
+    assert!(app.handle_key_event(key(KeyCode::Char('r'))));
+    assert!(app.handle_key_event(ctrl_key(KeyCode::Char('f'))));
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_none());
+    // diff_scroll_y clamps at EOF (3 lines -> max 2)
+    assert_eq!(
+        app.interaction.snapshots_timeline.as_ref().unwrap().diff_scroll_y,
+        2
+    );
+    assert!(app.handle_key_event(key(KeyCode::PageDown)));
+    assert_eq!(
+        app.interaction.snapshots_timeline.as_ref().unwrap().diff_scroll_y,
+        2
+    );
+
+    // Unbound key consumes event, disarms, sets read-only notice, and does not leak to composer
+    assert!(app.handle_key_event(key(KeyCode::Char('r'))));
+    assert!(app.handle_key_event(key(KeyCode::Char('x'))));
+    assert!(app.interaction.snapshots_timeline.as_ref().unwrap().armed_action.is_none());
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Snapshots timeline is read-only — press Esc to return")
+    );
+    assert!(app.composer_input().is_empty());
+
+    // Paste is blocked with read-only notice
+    assert!(app.handle_paste_event("leaked paste"));
+    assert!(app.composer_input().is_empty());
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Snapshots timeline is read-only — press Esc to return")
+    );
+}
+
+#[test]
+fn activating_active_anchor_or_folding_group_closes_snapshots_timeline() {
+    let mut app = App::new();
+    let g_tid = ThreadId::new_v7().to_string();
+    let a_tid = ThreadId::new_v7();
+    let a_str = a_tid.to_string();
+    app.thread_store.threads = vec![
+        make_thread(&g_tid, "Work"),
+        ThreadItem {
+            id: a_str.clone(),
+            title: "Agent".to_string(),
+            custom_name: None,
+            anchors: vec![AnchorItem {
+                id: "anc-1".to_string(),
+                label: "Intro".to_string(),
+                line: 0,
+                thread_id: a_str.clone(),
+            }],
+        },
+    ];
+    app.thread_store
+        .thread_meta
+        .insert(g_tid.clone(), make_meta(&g_tid, ThreadKind::Group));
+    app.thread_store.thread_meta.insert(
+        a_str.clone(),
+        ThreadMeta {
+            thread_id: a_str.clone(),
+            parent_thread_id: Some(g_tid.clone()),
+            kind: ThreadKind::Agent,
+            ..ThreadMeta::default()
+        },
+    );
+    app.thread_store.active_thread_id = a_str.clone();
+    rebuild_tree_nodes(&mut app);
+
+    // Activate Anchor on active thread -> closes snapshots_timeline
+    app.open_snapshots_timeline(Some(&a_str), None);
+    assert!(app.is_snapshots_visible());
+    app.set_focus(FocusedPane::Tree);
+    let anchor_idx = app
+        .thread_store
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, crate::ui::tree::TreeNode::Anchor(a) if a.id == "anc-1"))
+        .expect("anchor row");
+    app.thread_store.tree.select_index(anchor_idx);
+    let act = app.activate_selected_tree_node();
+    assert_eq!(act, Some(TreeAction::ActivateAnchor("anc-1".to_string())));
+    assert!(!app.is_snapshots_visible());
+
+    // Fold active Group -> closes snapshots_timeline
+    app.switch_thread(&g_tid);
+    app.open_snapshots_timeline(Some(&a_str), None);
+    assert!(app.is_snapshots_visible());
+    app.set_focus(FocusedPane::Tree);
+    let group_idx = app
+        .thread_store
+        .tree
+        .nodes
+        .iter()
+        .position(|n| matches!(n, crate::ui::tree::TreeNode::Thread(t) if t.id == g_tid))
+        .expect("group row");
+    app.thread_store.tree.select_index(group_idx);
+    let _ = app.activate_selected_tree_node();
+    assert!(!app.is_snapshots_visible());
+}
+
+#[test]
+fn trace_inspector_bare_span_id_lookup_matches_tool_snapshot() {
+    let mut app = App::new();
+    let tid = ThreadId::new_v7();
+    let t_str = tid.to_string();
+    app.thread_store.threads = vec![make_thread(&t_str, "Main")];
+    app.thread_store
+        .thread_meta
+        .insert(t_str.clone(), make_meta(&t_str, ThreadKind::Agent));
+    app.thread_store.active_thread_id = t_str.clone();
+
+    let snap_turn = make_snapshot(tid, Some("tr-1"), None, None, SnapshotTrigger::TurnStart, Some("turn"), 100);
+    let snap_tool = make_snapshot(tid, Some("tr-1"), Some("call-bare-1"), None, SnapshotTrigger::PreEdit, Some("edit"), 150);
+    app.apply_snapshots_loaded(&t_str, vec![snap_turn, snap_tool.clone()]);
+
+    app.open_trace_inspector(&t_str);
+    app.apply_execution_spans_loaded(
+        &t_str,
+        vec![
+            make_span("turn1", "tr-1", None, SpanKind::Turn, "Turn 1", 100),
+            make_span("call-bare-1", "tr-1", Some("turn1"), SpanKind::Tool, "Edit", 120),
+            make_span("call-no-snap", "tr-1", Some("turn1"), SpanKind::Tool, "Read", 130),
+        ],
+    );
+    app.pending_actions.clear();
+
+    // Move to bare span_id "call-bare-1" -> 'f' must fork snap_tool (not turn snap)
+    assert!(app.handle_key_trace_inspector(key(KeyCode::Down)));
+    assert!(app.handle_key_trace_inspector(key(KeyCode::Char('f'))));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(AppAction::RewindAndForkSnapshot {
+            snapshot_id: snap_tool.id,
+            title: None,
+        })
+    );
+
+    // Move to "call-no-snap" (no tool snapshot) -> must agree with waterfall (no badge, no fork)
+    assert!(app.handle_key_trace_inspector(key(KeyCode::Down)));
+    assert!(app.handle_key_trace_inspector(key(KeyCode::Char('f'))));
     assert!(app.pending_actions.is_empty());
 }

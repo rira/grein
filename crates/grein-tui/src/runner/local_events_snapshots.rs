@@ -38,9 +38,11 @@ pub(super) fn try_handle_snapshot_local_event(
         RunnerLocalEvent::SnapshotRewoundAndForked(result) => {
             let new_tid = result.thread_id.to_string();
             let title = result.title.clone();
-            app.reset_snapshots_timeline_state();
-            app.reset_trace_inspector_state();
-            if app.thread_store.threads.iter().any(|t| t.id == new_tid) {
+            app.exit_snapshots_timeline();
+            app.exit_trace_inspector();
+            if app.thread_store.threads.iter().any(|t| t.id == new_tid)
+                && app.thread_store.active_thread_id != new_tid
+            {
                 app.switch_thread(&new_tid);
             }
             app.pending_actions.push_back(AppAction::ListSnapshots {
@@ -55,10 +57,25 @@ pub(super) fn try_handle_snapshot_local_event(
             if let Some(safety) = result.safety_snapshot {
                 app.apply_snapshot_created(safety);
             }
+            app.invalidate_snapshots_diff_after_restore(&tid);
             app.pending_actions.push_back(AppAction::ListSnapshots {
                 thread_id: tid,
             });
             app.set_positive_toast(summary);
+            None
+        }
+        RunnerLocalEvent::SnapshotPinUpdated {
+            thread_id,
+            snapshot_id,
+            pinned,
+        } => {
+            app.apply_snapshot_pin_updated(&thread_id, snapshot_id, pinned);
+            let msg = if pinned {
+                "Checkpoint pinned"
+            } else {
+                "Checkpoint unpinned"
+            };
+            app.set_positive_toast(msg);
             None
         }
         other => Some(other),

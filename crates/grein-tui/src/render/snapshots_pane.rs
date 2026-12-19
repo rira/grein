@@ -21,7 +21,7 @@ use super::group_pane::push_diff_stat_spans;
 use super::layout::{contrast_fg_for_bg, rounded_block_styled, theme_text_style, themed_border_style};
 
 const SNAPSHOTS_KEY_LEGEND: &str =
-    "f fork · r restore · R +conv · d diff · s save · p pin · Esc close";
+    "f fork · r restore · R +conv · p pin · d diff · s save · Esc close";
 
 pub struct SnapshotsPaneRenderResult {
     pub scroll_y: usize,

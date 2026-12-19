@@ -483,4 +483,9 @@ pub enum AppAction {
         snapshot_id: grein_core::SnapshotId,
         restore_conversation: bool,
     },
+    SetSnapshotPinned {
+        thread_id: String,
+        snapshot_id: grein_core::SnapshotId,
+        pinned: bool,
+    },
 }

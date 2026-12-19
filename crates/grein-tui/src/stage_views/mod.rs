@@ -59,7 +59,7 @@ impl StageViewId {
                 id: self,
                 slug: "snapshots",
                 badge: "SNAPSHOTS · TIMELINE",
-                footer_hint: "f fork · r restore · d diff · s save · Esc close",
+                footer_hint: "f fork · r restore · R +conv · p pin · d diff · s save · Esc close",
             },
         }
     }

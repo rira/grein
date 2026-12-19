@@ -919,7 +919,8 @@ pub(super) fn process_runner_local_event(
         | RunnerLocalEvent::SnapshotDiffLoaded(_)
         | RunnerLocalEvent::SnapshotDiffFailed { .. }
         | RunnerLocalEvent::SnapshotRewoundAndForked(_)
-        | RunnerLocalEvent::SnapshotRestored(_) => {}
+        | RunnerLocalEvent::SnapshotRestored(_)
+        | RunnerLocalEvent::SnapshotPinUpdated { .. } => {}
     }
 }
 

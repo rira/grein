@@ -462,13 +462,15 @@ fn inspect_trace_renders_checkpoint_badges_and_handles_fork_and_timeline_keys() 
     assert!(card_screen.contains("[f] fork · [s] timeline"), "{card_screen}");
     assert!(!card_screen.contains('\u{2716}'));
 
-    // Pressing 'f' in INSPECT · TRACE forks from attached snapshot
+    // Pressing 'f' in INSPECT · TRACE forks from attached tool snapshot (even with bare span_id)
     assert!(app.handle_key_event(key(KeyCode::Char('f'))));
-    assert!(
-        !app.pending_actions.is_empty(),
-        "expected 'f' in INSPECT · TRACE to enqueue rewind/fork action"
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(grein_tui::app::AppAction::RewindAndForkSnapshot {
+            snapshot_id: tool_snap.id,
+            title: None,
+        })
     );
-    app.pending_actions.clear();
 
     // Pressing 's' in INSPECT · TRACE opens SNAPSHOTS · TIMELINE
     assert!(app.handle_key_event(key(KeyCode::Char('s'))));
@@ -574,6 +576,7 @@ fn help_modal_preserves_110x30_zero_scroll_80x12_model_parity_and_snapshots_sear
     let screen_110 = buffer_text(&term_110);
     assert_eq!(out_110.help_max_scroll, 0, "{screen_110}");
     assert!(screen_110.contains("/:snapshots"), "{screen_110}");
+    assert!(screen_110.contains("/:checkpoint"), "{screen_110}");
     assert!(screen_110.contains("/:quit"), "{screen_110}");
 
     // 80x12 parity: 22 j presses still reveal /:model
@@ -594,4 +597,48 @@ fn help_modal_preserves_110x30_zero_scroll_80x12_model_parity_and_snapshots_sear
     term_110.draw(|f| render_app_mut(f, &mut app)).unwrap();
     let filtered = buffer_text(&term_110);
     assert!(filtered.contains("/:snapshots"), "{filtered}");
+}
+
+#[test]
+fn snapshots_pin_snaps_alias_paste_block_and_unbound_key_consumption() {
+    let (mut app, t1, _t2) = seed_two_agent_app();
+    let snap = make_snapshot(
+        t1,
+        SnapshotTrigger::Manual,
+        Some("Pin target"),
+        None,
+        None,
+        None,
+        false,
+        1_700_000_000_000,
+    );
+    let snap_id = snap.id;
+    app.interaction
+        .thread_snapshots
+        .insert(t1.to_string(), vec![snap]);
+
+    submit_composer(&mut app, "/:snaps");
+    assert!(app.is_snapshots_visible());
+    app.pending_actions.clear();
+
+    assert!(app.handle_key_event(key(KeyCode::Char('p'))));
+    assert_eq!(
+        app.pending_actions.pop_front(),
+        Some(grein_tui::app::AppAction::SetSnapshotPinned {
+            thread_id: t1.to_string(),
+            snapshot_id: snap_id,
+            pinned: true,
+        })
+    );
+    app.apply_snapshot_pin_updated(&t1.to_string(), snap_id, true);
+    assert!(app.snapshots_for_thread(&t1.to_string())[0].pinned);
+
+    assert!(app.handle_key_event(key(KeyCode::Char('z'))));
+    assert!(app.composer.input_buffer.is_empty());
+    assert!(app.handle_paste_event("blocked"));
+    assert!(app.composer.input_buffer.is_empty());
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Snapshots timeline is read-only — press Esc to return")
+    );
 }

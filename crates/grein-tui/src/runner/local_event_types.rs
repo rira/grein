@@ -174,4 +174,9 @@ pub(crate) enum RunnerLocalEvent {
     },
     SnapshotRewoundAndForked(Box<grein_core::RewindAndForkResult>),
     SnapshotRestored(Box<grein_core::RestoreSnapshotResult>),
+    SnapshotPinUpdated {
+        thread_id: String,
+        snapshot_id: grein_core::SnapshotId,
+        pinned: bool,
+    },
 }

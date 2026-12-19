@@ -122,7 +122,7 @@ impl App {
                 self.execute_race_command(rest, from_palette);
                 true
             }
-            "/snapshots" | "/snapshot" | "/timeline" | "/rewind" => {
+            "/snapshots" | "/snapshot" | "/snaps" | "/timeline" | "/rewind" => {
                 self.execute_snapshots_command(rest, from_palette);
                 true
             }

@@ -77,7 +77,15 @@ impl SnapshotsTimelineState {
 
     pub fn scroll_down(&mut self, lines: usize) {
         if self.show_diff {
-            self.diff_scroll_y = self.diff_scroll_y.saturating_add(lines);
+            let max_diff_scroll = self
+                .diff_preview
+                .as_ref()
+                .map(|d| {
+                    let count = d.diff_text.lines().count() + usize::from(d.truncated);
+                    count.saturating_sub(1)
+                })
+                .unwrap_or(0);
+            self.diff_scroll_y = self.diff_scroll_y.saturating_add(lines).min(max_diff_scroll);
         } else {
             self.scroll_y = self.scroll_y.saturating_add(lines).min(self.max_scroll);
             self.ensure_selected_visible = false;
@@ -96,6 +104,46 @@ fn sort_snapshots_newest_first(snapshots: &mut [WorkspaceSnapshot]) {
             .cmp(&a.created_at_ms)
             .then_with(|| b.id.cmp(&a.id))
     });
+}
+
+pub(crate) fn find_snapshot_for_turn_in<'a>(
+    snapshots: &'a [WorkspaceSnapshot],
+    trace_id: &str,
+) -> Option<&'a WorkspaceSnapshot> {
+    snapshots
+        .iter()
+        .filter(|s| {
+            s.turn_id.as_deref() == Some(trace_id)
+                || s.node_id.is_some_and(|nid| nid.to_string() == trace_id)
+        })
+        .max_by_key(|s| {
+            (
+                s.tool_call_id.is_none(),
+                s.trigger == grein_core::SnapshotTrigger::TurnStart,
+                s.created_at_ms,
+                s.id,
+            )
+        })
+}
+
+pub(crate) fn find_snapshot_for_span_in<'a>(
+    snapshots: &'a [WorkspaceSnapshot],
+    span: &grein_core::ExecutionSpan,
+) -> Option<&'a WorkspaceSnapshot> {
+    if span.kind == grein_core::SpanKind::Turn {
+        return find_snapshot_for_turn_in(snapshots, &span.trace_id);
+    }
+    let tool_id = span.span_id.strip_prefix("tool:").unwrap_or(&span.span_id);
+    if tool_id.is_empty() {
+        return None;
+    }
+    snapshots
+        .iter()
+        .filter(|s| {
+            s.tool_call_id.as_deref() == Some(tool_id)
+                || s.tool_call_id.as_deref() == Some(span.span_id.as_str())
+        })
+        .max_by_key(|s| (s.created_at_ms, s.id))
 }
 
 impl App {
@@ -133,29 +181,62 @@ impl App {
         tool_call_id: Option<&str>,
     ) -> Option<&WorkspaceSnapshot> {
         let snapshots = self.snapshots_for_thread(thread_id);
-        if let Some(tc_id) = tool_call_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(raw_tc) = tool_call_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let bare_tc = raw_tc.strip_prefix("tool:").unwrap_or(raw_tc);
             if let Some(exact) = snapshots
                 .iter()
-                .filter(|s| s.tool_call_id.as_deref() == Some(tc_id))
+                .filter(|s| {
+                    s.tool_call_id.as_deref() == Some(bare_tc)
+                        || s.tool_call_id.as_deref() == Some(raw_tc)
+                })
                 .max_by_key(|s| (s.created_at_ms, s.id))
             {
                 return Some(exact);
             }
         }
-        snapshots
-            .iter()
-            .filter(|s| {
-                s.turn_id.as_deref() == Some(trace_id)
-                    || s.node_id.is_some_and(|nid| nid.to_string() == trace_id)
-            })
-            .max_by_key(|s| {
-                (
-                    s.tool_call_id.is_none(),
-                    s.trigger == grein_core::SnapshotTrigger::TurnStart,
-                    s.created_at_ms,
-                    s.id,
-                )
-            })
+        find_snapshot_for_turn_in(snapshots, trace_id)
+    }
+
+    pub fn apply_snapshot_pin_updated(
+        &mut self,
+        thread_id: &str,
+        snapshot_id: SnapshotId,
+        pinned: bool,
+    ) {
+        if let Some(entry) = self.interaction.thread_snapshots.get_mut(thread_id) {
+            if let Some(snap) = entry.iter_mut().find(|s| s.id == snapshot_id) {
+                snap.pinned = pinned;
+                return;
+            }
+        }
+        for entry in self.interaction.thread_snapshots.values_mut() {
+            if let Some(snap) = entry.iter_mut().find(|s| s.id == snapshot_id) {
+                snap.pinned = pinned;
+                break;
+            }
+        }
+    }
+
+    pub fn invalidate_snapshots_diff_after_restore(&mut self, thread_id: &str) {
+        let mut refresh_id: Option<SnapshotId> = None;
+        if let Some(ref mut tl) = self.interaction.snapshots_timeline {
+            if tl.thread_id == thread_id {
+                tl.clear_diff_preview();
+                tl.diff_loading = None;
+                if tl.show_diff {
+                    refresh_id = tl.selected_snapshot_id;
+                    if let Some(sid) = refresh_id {
+                        tl.diff_loading = Some(sid);
+                    }
+                }
+            }
+        }
+        if let Some(snapshot_id) = refresh_id {
+            self.pending_actions.push_back(AppAction::PreviewSnapshotDiff {
+                snapshot_id,
+                compare_to: None,
+            });
+        }
     }
 
     pub fn apply_snapshots_loaded(&mut self, thread_id: &str, mut snapshots: Vec<WorkspaceSnapshot>) {
@@ -519,6 +600,11 @@ impl App {
             self.sync_focus_out();
             return true;
         }
+        if !matches!((key.code, ctrl, alt, shift), (KeyCode::Char('y'), false, false, false)) {
+            if let Some(ref mut tl) = self.interaction.snapshots_timeline {
+                tl.armed_action = None;
+            }
+        }
 
         match (key.code, ctrl, alt, shift) {
             (KeyCode::PageUp, false, false, false) | (KeyCode::Char('u' | 'U'), true, false, _) => {
@@ -551,6 +637,35 @@ impl App {
                 self.move_snapshots_row(last);
             }
             (KeyCode::Char('d'), false, false, false) => self.toggle_selected_snapshot_diff(),
+            (KeyCode::Char('p'), false, false, false) => {
+                let toggle = self.selected_snapshot_id_in_timeline().and_then(|sid| {
+                    let tid = self
+                        .interaction
+                        .snapshots_timeline
+                        .as_ref()
+                        .map(|tl| tl.thread_id.clone())?;
+                    let cur_pinned = self
+                        .snapshots_for_thread(&tid)
+                        .iter()
+                        .find(|s| s.id == sid)
+                        .map(|s| s.pinned)?;
+                    Some((tid, sid, !cur_pinned))
+                });
+                if let Some((thread_id, snapshot_id, pinned)) = toggle {
+                    self.pending_actions.push_back(AppAction::SetSnapshotPinned {
+                        thread_id,
+                        snapshot_id,
+                        pinned,
+                    });
+                    self.set_typed_notice(
+                        StatusNoticeKind::Info,
+                        "Updating checkpoint pin...",
+                        None,
+                    );
+                } else {
+                    self.set_typed_notice(StatusNoticeKind::Info, "No snapshot selected", None);
+                }
+            }
             (KeyCode::Char('f'), false, false, false) | (KeyCode::Enter, false, false, false) => {
                 self.arm_snapshot_action(ArmedSnapshotActionKind::RewindAndFork);
             }
@@ -573,7 +688,13 @@ impl App {
             (KeyCode::Char('y'), false, false, false) => {
                 let _ = self.confirm_armed_snapshot_action();
             }
-            _ => return false,
+            _ => {
+                if no_ctrl_alt && matches!(key.code, KeyCode::Char(_)) {
+                    self.set_persistent_notice(
+                        "Snapshots timeline is read-only — press Esc to return",
+                    );
+                }
+            }
         }
         self.sync_focus_out();
         true
