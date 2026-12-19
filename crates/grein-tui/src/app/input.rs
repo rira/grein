@@ -10,7 +10,7 @@ use super::types::{
 };
 
 impl App {
-    fn is_subagent_inspector_allowed_action(action: BindableAction) -> bool {
+    pub(super) fn is_subagent_inspector_allowed_action(action: BindableAction) -> bool {
         matches!(
             action,
             BindableAction::EnterManageMode
