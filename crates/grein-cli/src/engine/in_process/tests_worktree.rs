@@ -210,8 +210,6 @@ async fn remove_worktree_allows_clean_nested_shadow_inside_dirty_outer_git_repo(
 
 #[tokio::test]
 async fn for_storage_with_base_dirs_routes_patch_and_snapshot_without_touching_xdg_home() {
-    use grein_workspace::port::{WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreePatchPort};
-
     let temp = tempfile::tempdir().expect("tempdir");
     let xdg_root = temp.path().join("xdg");
     let _xdg = crate::test_env::isolate_xdg(&xdg_root).await;
