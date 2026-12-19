@@ -567,7 +567,7 @@ fn empty_composer_placeholder_respects_width_tiers_and_hides_when_typed() {
             let layout = layout_composer_visual_rows_styled(
                 &app.composer.input_buffer,
                 app.composer.cursor_position,
-                Some(text_w),
+                Some(usize::from(text_w)),
                 Some(&theme),
             );
             render_composer_pane(f, Rect::new(0, 0, width, 3), app, &theme, "t1", true, layout);
