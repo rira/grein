@@ -551,6 +551,14 @@ pub trait TuiEnginePort: Send + Sync {
     ) -> Result<RestoreSnapshotResult, String> {
         Err("restore_snapshot not supported".to_string())
     }
+
+    async fn set_snapshot_pinned(
+        &self,
+        _snapshot_id: &SnapshotId,
+        _pinned: bool,
+    ) -> Result<bool, String> {
+        Err("set_snapshot_pinned not supported".to_string())
+    }
 }
 
 #[cfg(test)]
