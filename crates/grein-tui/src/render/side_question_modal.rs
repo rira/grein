@@ -7,7 +7,7 @@ use ratatui::Frame;
 use crate::app::{AppState, SideQuestionModal};
 use crate::keymap::KeymapPreset;
 use crate::markdown::{
-    render_markdown_tagged_with_width_and_theme, str_display_width, wrap_tagged_lines_with_meta,
+    render_markdown_tagged_with_options, str_display_width, wrap_tagged_lines_with_meta,
     LineMeta,
 };
 use crate::selection::{apply_selection_highlight, SelectionPane};
@@ -144,7 +144,7 @@ fn build_side_question_body_lines(
 
         if !ex.answer.trim().is_empty() {
             let tagged =
-                render_markdown_tagged_with_width_and_theme(&ex.answer, wrap_width.max(8), theme);
+                render_markdown_tagged_with_options(&ex.answer, wrap_width.max(8), theme, false);
             let (md_lines, md_meta) = wrap_tagged_lines_with_meta(tagged, wrap_width);
             lines.extend(md_lines);
             meta.extend(md_meta);

@@ -943,3 +943,61 @@ fn test_assistant_markdown_leading_blank_lines_do_not_orphan_star() {
     only_ws.append_assistant_chunk("\n\n   \n");
     assert_eq!(lines_text(&only_ws.render_lines(80)), vec!["✦"]);
 }
+
+#[test]
+fn test_user_turn_code_fence_preserves_link_and_inline_code_meta() {
+    let mut app = grein_tui::app::App::default();
+    app.thread_store.active_thread_id = "t-user-fence".to_string();
+    let mut tr = ThreadTranscript::new();
+    tr.push_user("```rust\nlet x = 1;\n```\nSee `cargo test` at [docs](https://example.com/fence)");
+    app.thread_store
+        .thread_blocks
+        .insert("t-user-fence".to_string(), tr);
+    grein_tui::runner::sync_thread_blocks_md(&mut app, "t-user-fence");
+
+    let (wrapped, meta) =
+        grein_tui::render::build_transcript_wrapped_lines_with_meta(&app, "t-user-fence", 60);
+    let texts = lines_text(&wrapped);
+    let prose_row = texts
+        .iter()
+        .position(|l| l.contains("See cargo test at docs"))
+        .unwrap_or_else(|| panic!("missing prose row after user code fence: {texts:?}"));
+    assert_eq!(meta[prose_row].inline_code_ranges.len(), 1);
+    assert_eq!(
+        (
+            meta[prose_row].inline_code_ranges[0].col_start,
+            meta[prose_row].inline_code_ranges[0].col_end
+        ),
+        (4, 13)
+    );
+    assert_eq!(
+        meta[prose_row].link_at(18),
+        Some("https://example.com/fence")
+    );
+    assert_eq!(
+        meta[prose_row].link_at(21),
+        Some("https://example.com/fence")
+    );
+    assert_eq!(meta[prose_row].link_at(22), None);
+}
+
+#[test]
+fn test_user_turn_wrapped_bullet_preserves_full_hanging_indent() {
+    let mut app = grein_tui::app::App::default();
+    app.thread_store.active_thread_id = "t-user-bullet".to_string();
+    let mut tr = ThreadTranscript::new();
+    tr.push_user("- alpha beta gamma");
+    app.thread_store
+        .thread_blocks
+        .insert("t-user-bullet".to_string(), tr);
+    grein_tui::runner::sync_thread_blocks_md(&mut app, "t-user-bullet");
+
+    let (wrapped, meta) =
+        grein_tui::render::build_transcript_wrapped_lines_with_meta(&app, "t-user-bullet", 16);
+    assert_eq!(lines_text(&wrapped), vec!["❯ • alpha beta", "    gamma"]);
+    assert_eq!(meta[1].hanging_indent_cols, 4);
+    assert_eq!(
+        grein_tui::selection::extract_lines_selection(&wrapped, &meta, (0, 0), (1, 16)),
+        "❯ • alpha beta gamma"
+    );
+}

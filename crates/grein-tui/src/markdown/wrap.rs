@@ -5,10 +5,9 @@ use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::table_meta::{
-    push_or_extend_inline_code_range, push_or_extend_link_range, InlineRanges,
+    push_or_extend_inline_code_range, push_or_extend_link_range, InlineCodeRange, InlineRanges,
+    LinkRange, TableRowMeta,
 };
-#[allow(unused_imports)]
-pub use super::table_meta::{InlineCodeRange, LinkRange, TableCellMeta, TableRowMeta};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LineMeta {
@@ -279,9 +278,12 @@ fn tag_spans_with_ranges(
         let mut buf = String::new();
         let mut active_code_id: Option<u32> = None;
         let mut active_link: Option<(u32, Arc<str>)> = None;
-        for ch in sp.content.chars() {
-            let cw = char_display_width(ch);
-            let ch_code_id = if cw > 0 {
+        let mut rest = sp.content.as_ref();
+        while !rest.is_empty() {
+            let g_len = next_grapheme_len(rest);
+            let grapheme = &rest[..g_len];
+            let gw = str_display_width(grapheme);
+            let g_code_id = if gw > 0 {
                 code_ranges
                     .iter()
                     .find(|r| col >= r.col_start && col <= r.col_end)
@@ -289,30 +291,31 @@ fn tag_spans_with_ranges(
             } else {
                 active_code_id
             };
-            let found_link = if cw > 0 {
+            let found_link = if gw > 0 {
                 link_ranges
                     .iter()
                     .find(|r| col >= r.col_start && col <= r.col_end)
             } else {
                 None
             };
-            let link_changed = if cw > 0 {
+            let link_changed = if gw > 0 {
                 found_link.map(|r| (r.id, r.url.as_ref()))
                     != active_link.as_ref().map(|(id, u)| (*id, u.as_ref()))
             } else {
                 false
             };
 
-            if (ch_code_id != active_code_id || link_changed) && !buf.is_empty() {
+            if (g_code_id != active_code_id || link_changed) && !buf.is_empty() {
                 push_chunk(&mut out, &buf, style, active_code_id, active_link.clone());
                 buf.clear();
             }
-            active_code_id = ch_code_id;
+            active_code_id = g_code_id;
             if link_changed {
                 active_link = found_link.map(|r| (r.id, Arc::clone(&r.url)));
             }
-            buf.push(ch);
-            col += cw;
+            buf.push_str(grapheme);
+            col += gw;
+            rest = &rest[g_len..];
         }
         if !buf.is_empty() {
             push_chunk(&mut out, &buf, style, active_code_id, active_link);
@@ -498,24 +501,6 @@ fn push_spans_char_wrapped(
             rest = &rest[g_len..];
         }
     }
-}
-
-#[allow(dead_code)]
-pub(super) fn wrap_spans_to_width(
-    spans: Vec<Span<'static>>,
-    col_width: usize,
-) -> Vec<Vec<Span<'static>>> {
-    wrap_spans_to_width_with_meta(spans, col_width).0
-}
-
-#[allow(dead_code)]
-pub(super) fn wrap_spans_to_width_with_meta(
-    spans: Vec<Span<'static>>,
-    col_width: usize,
-) -> (Vec<Vec<Span<'static>>>, Vec<bool>) {
-    let (lines, joined, _) =
-        wrap_spans_to_width_with_ranges(spans, &InlineRanges::default(), col_width);
-    (lines, joined)
 }
 
 pub(super) fn wrap_spans_to_width_with_ranges(

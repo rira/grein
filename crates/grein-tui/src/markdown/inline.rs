@@ -570,7 +570,7 @@ fn parse_core_inline_with_pulldown(
         &mut next_link_id,
         &mut active_spans,
     );
-    let mut cur_col = 0usize;
+    let mut cur_col = str_display_width(leading_ws_nl);
     for (sp, tag) in active_spans {
         let w = str_display_width(sp.content.as_ref());
         if w > 0 {
@@ -860,94 +860,4 @@ pub(crate) fn find_closing_tilde_run(rest: &str) -> Option<usize> {
         }
     }
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn joined(spans: &[Span<'_>]) -> String {
-        spans.iter().map(|s| s.content.as_ref()).collect()
-    }
-
-    #[test]
-    fn test_markdown_inline_links_and_image_rendering() {
-        let spans = parse_inline_spans(
-            "See [README.md](file:///home/richard/projects/grein/README.md) for details.",
-        );
-        assert_eq!(joined(&spans), "See README.md for details.");
-        let link_span = spans
-            .iter()
-            .find(|s| s.content == "README.md")
-            .expect("link label span missing");
-        assert_eq!(link_span.style.fg, Some(Color::Cyan));
-        assert!(link_span.style.add_modifier.contains(Modifier::UNDERLINED));
-
-        let parens = parse_inline_spans("[Rust](https://en.wikipedia.org/wiki/Rust_(lang))");
-        assert_eq!(joined(&parens), "Rust");
-        assert!(parens[0].style.add_modifier.contains(Modifier::UNDERLINED));
-
-        let nested = parse_inline_spans(
-            "_wrap [**bold** `code` café 🚀](https://example.com/a_b_)_",
-        );
-        assert_eq!(joined(&nested), "wrap bold code café 🚀");
-        assert!(nested.iter().any(|s| {
-            s.content == "bold"
-                && s.style.fg == Some(Color::Cyan)
-                && s.style.add_modifier.contains(Modifier::BOLD)
-                && s.style.add_modifier.contains(Modifier::ITALIC)
-                && s.style.add_modifier.contains(Modifier::UNDERLINED)
-        }));
-        assert!(nested.iter().any(|s| {
-            s.content == "code"
-                && s.style.fg == Some(Color::White)
-                && s.style.bg.is_none()
-                && s.style.add_modifier.contains(Modifier::UNDERLINED)
-        }));
-
-        let img = parse_inline_spans("Pic: ![arch diagram](https://example.com/a.png) ![](x.png)");
-        assert_eq!(joined(&img), "Pic: [img: arch diagram] [img]");
-    }
-
-    #[test]
-    fn test_markdown_inline_links_preserve_backticks_arrays_and_malformed_text() {
-        let code = parse_inline_spans("Keep `[a](b)` literal and plain [array] too.");
-        assert_eq!(joined(&code), "Keep [a](b) literal and plain [array] too.");
-        assert!(code
-            .iter()
-            .any(|s| s.content == "[a](b)" && s.style.fg == Some(Color::White) && s.style.bg.is_none()));
-
-        for raw in [
-            "[empty]()",
-            "[](example.com)",
-            "[space](foo bar)",
-            "[newline](foo\nbar)",
-            "[unclosed](foo",
-            "[sep] (example.com)",
-        ] {
-            let spans = parse_inline_spans(raw);
-            assert_eq!(joined(&spans), raw, "expected literal fallback for {raw:?}");
-            assert!(
-                spans
-                    .iter()
-                    .all(|s| !s.style.add_modifier.contains(Modifier::UNDERLINED)),
-                "malformed link must not be underlined: {raw:?}"
-            );
-        }
-
-        for raw in [
-            "[](https://example.com)",
-            "[space](https://example.com/a b)",
-            "[newline](https://example.com/a\nb)",
-            "[unclosed](https://example.com/a",
-            "[sep] (https://example.com)",
-        ] {
-            let spans = parse_inline_spans(raw);
-            assert_eq!(joined(&spans), raw, "expected literal fallback for {raw:?}");
-            assert!(
-                !spans[0].style.add_modifier.contains(Modifier::UNDERLINED),
-                "malformed link bracket prefix must not be underlined: {raw:?}"
-            );
-        }
-    }
 }

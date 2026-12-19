@@ -28,6 +28,8 @@ fn test_scheme_allowlist_and_sanitize_helper() {
         "mailto:user@example.com",
         "MAILTO:User@Example.COM",
         "file:///home/richard/README.md",
+        "file:///my%20doc.txt",
+        "file:///my doc.txt",
         "FILE://localhost/tmp/test.txt",
         "  https://example.com/trimmed  ",
     ] {
@@ -40,8 +42,20 @@ fn test_scheme_allowlist_and_sanitize_helper() {
         "   ",
         "http://",
         "https://",
+        "https:///",
+        "https://?q=1",
+        "https://#frag",
+        "https://example.com/a b",
+        "<https://example.com/a b>",
         "mailto:",
+        "mailto:a b@example.com",
         "file://",
+        "file:///",
+        "file://localhost",
+        "file://localhost/",
+        "file://attacker.com/x",
+        "file:////host/share",
+        "file:///\\host\\share",
         "javascript:alert(1)",
         "JAVASCRIPT:alert(1)",
         "data:text/html,<script>alert(1)</script>",
@@ -57,6 +71,7 @@ fn test_scheme_allowlist_and_sanitize_helper() {
         "https://example.com/a\x00b",
         "https://example.com/a\x1b[31m",
         "https://example.com/a\x7fb",
+        "https://example.com/a\u{009c}b",
         "\nhttps://example.com",
         "https://example.com\n",
     ] {
@@ -131,7 +146,7 @@ fn test_adjacent_identical_links_do_not_coalesce_and_rejected_schemes_are_plain(
     let _ = spans;
 
     let (bad_spans, bad_only) = parse_inline_spans_with_ranges(
-        "[xss](javascript:alert(1)) [data](data:text/html,hi) [vb](vbscript:1) [rel](./README.md) [https://spoof.test](javascript:evil)",
+        "[xss](javascript:alert(1)) [data](data:text/html,hi) [vb](vbscript:1) [rel](./README.md) [https://spoof.test](javascript:evil) [space](<https://example.com/a b>) [remote](file://attacker.com/x) [emptyhost](https:///) [c1](https://example.com/a\u{009c}b)",
         Style::default(),
         Color::White,
         Color::Reset,
@@ -146,8 +161,19 @@ fn test_adjacent_identical_links_do_not_coalesce_and_rejected_schemes_are_plain(
         "rejected schemes must render plain without underline/link color: {bad_spans:?}"
     );
     let joined: String = bad_spans.iter().map(|s| s.content.as_ref()).collect();
-    assert_eq!(joined, "xss data vb rel https://spoof.test");
+    assert_eq!(joined, "xss data vb rel https://spoof.test space remote emptyhost c1");
     assert!(!bad_ranges.links.is_empty()); // sanity: the valid https link in the earlier string matched
+
+    let (_, c1_bare) = parse_inline_spans_with_ranges(
+        "https://example.com/a\u{009c}b",
+        Style::default(),
+        Color::White,
+        Color::Reset,
+        Color::Cyan,
+        None,
+    );
+    assert_eq!(c1_bare.links.len(), 1);
+    assert_eq!(c1_bare.links[0].url.as_ref(), "https://example.com/a");
 }
 
 #[test]
@@ -189,6 +215,22 @@ fn test_bare_url_autolinker_balanced_parens_punctuation_and_exclusions() {
     assert_eq!(m.link_at(code_idx), None);
     let joined_idx = text.find("https://joined.test").unwrap();
     assert_eq!(m.link_at(joined_idx), None);
+
+    let cjk = "詳細はhttps://example.com/docs。 （https://example.com/docs） 「https://example.com/a」、【https://example.com/b】；https://example.com/c！ (https://example.com/a(b)";
+    let cjk_tagged = render_markdown_tagged_with_width_and_theme(cjk, 400, &palette);
+    let (_, cjk_meta) = wrap_tagged_lines_with_meta(cjk_tagged, 400);
+    let cjk_urls: Vec<&str> = cjk_meta[0].link_ranges.iter().map(|r| r.url.as_ref()).collect();
+    assert_eq!(
+        cjk_urls,
+        vec![
+            "https://example.com/docs",
+            "https://example.com/docs",
+            "https://example.com/a",
+            "https://example.com/b",
+            "https://example.com/c",
+            "https://example.com/a(b)",
+        ]
+    );
 }
 
 #[test]

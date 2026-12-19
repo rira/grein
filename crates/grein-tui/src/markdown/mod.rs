@@ -90,20 +90,17 @@ pub(crate) fn render_markdown_tagged_with_width_and_theme(
     max_width: usize,
     theme: &ThemePalette,
 ) -> Vec<WrappableLine> {
-    let text_base = crate::render::theme_text_style(theme);
-    render_markdown_internal(markdown, Some(max_width), theme, text_base, true)
+    render_markdown_tagged_with_options(markdown, max_width, theme, true)
 }
 
-#[allow(dead_code)]
-pub(crate) fn render_user_markdown_lines_with_width_and_theme(
+pub(crate) fn render_markdown_tagged_with_options(
     markdown: &str,
-    max_width: Option<usize>,
+    max_width: usize,
     theme: &ThemePalette,
-) -> Vec<Line<'static>> {
-    render_user_markdown_tagged_with_width_and_theme(markdown, max_width, theme)
-        .into_iter()
-        .map(|w| w.line)
-        .collect()
+    allow_role_markers: bool,
+) -> Vec<WrappableLine> {
+    let text_base = crate::render::theme_text_style(theme);
+    render_markdown_internal(markdown, Some(max_width), theme, text_base, allow_role_markers)
 }
 
 pub(crate) fn render_user_markdown_tagged_with_width_and_theme(
@@ -373,6 +370,8 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod tests_inline;
 #[cfg(test)]
 mod tests_links;
 #[cfg(test)]
