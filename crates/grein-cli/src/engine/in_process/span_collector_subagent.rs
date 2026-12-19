@@ -46,6 +46,9 @@ impl SpanCollectorHost {
         });
 
         if let Some(existing) = tracker.spans.get_mut(&span_id) {
+            if existing.phase.is_terminal() {
+                return;
+            }
             existing.name = name;
             existing.phase = phase;
             existing.summary = snapshot.activity.clone();
@@ -144,9 +147,10 @@ impl SpanCollectorHost {
         if replace {
             tracker
                 .spans
-                .retain(|_, s| s.parent_span_id.as_deref() != Some(&subagent_span_id));
-            tracker.subagent_child_next_idx.remove(subagent_id);
+                .retain(|_, s| s.parent_span_id.as_deref() != Some(subagent_span_id.as_str()));
             tracker.subagent_last_child_id.remove(subagent_id);
+            fx.delete_children_of
+                .push((thread_id.to_string(), subagent_span_id.clone()));
         }
 
         for entry in entries {
@@ -300,5 +304,109 @@ impl SpanCollectorHost {
             fx.emit_only(prev.clone());
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handle_subagent_updated_does_not_resurrect_terminal_subagent() {
+        for terminal_phase in [SpanPhase::Cancelled, SpanPhase::Failed, SpanPhase::Completed] {
+            let mut tracker = ThreadSpanTracker::default();
+            let mut fx = PendingEffects::default();
+            tracker.open_turn("t-1", "u-1".into(), None, 10, &mut fx);
+
+            let running = SubagentSnapshot {
+                id: "sa-1".into(),
+                role: "Researcher".into(),
+                agent_type: "research".into(),
+                model: None,
+                activity: Some("searching".into()),
+                status: SubagentStatus::Running,
+                started_at_ms: 15,
+            };
+            SpanCollectorHost::handle_subagent_updated(&mut tracker, "t-1", &running, 15, &mut fx);
+            tracker.close_span("subagent:sa-1", terminal_phase, 25, None, &mut fx);
+            fx.emit.clear();
+            fx.persist.clear();
+
+            let late = SubagentSnapshot {
+                id: "sa-1".into(),
+                role: "Renamed".into(),
+                agent_type: "research".into(),
+                model: None,
+                activity: Some("resurrected".into()),
+                status: SubagentStatus::Running,
+                started_at_ms: 15,
+            };
+            SpanCollectorHost::handle_subagent_updated(&mut tracker, "t-1", &late, 30, &mut fx);
+
+            let span = tracker.spans.get("subagent:sa-1").expect("subagent span");
+            assert_eq!(span.phase, terminal_phase);
+            assert_eq!(span.ended_at_ms, Some(25));
+            assert_eq!(span.summary.as_deref(), Some("searching"));
+            assert!(fx.emit.is_empty());
+            assert!(fx.persist.is_empty());
+        }
+    }
+
+    #[test]
+    fn handle_subagent_transcript_replace_queues_delete_and_keeps_monotonic_ids() {
+        let mut tracker = ThreadSpanTracker::default();
+        let mut fx = PendingEffects::default();
+
+        let initial_entries = vec![
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::ToolCall,
+                title: "Read".into(),
+                detail: Some("a.rs".into()),
+                timestamp_ms: Some(20),
+            },
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::ToolCall,
+                title: "Grep".into(),
+                detail: Some("b.rs".into()),
+                timestamp_ms: Some(21),
+            },
+        ];
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-1",
+            1,
+            &initial_entries,
+            false,
+            25,
+            &mut fx,
+        );
+        assert!(tracker.spans.contains_key("subchild:sa-1:0"));
+        assert!(tracker.spans.contains_key("subchild:sa-1:1"));
+
+        let replacement_entries = vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::ToolCall,
+            title: "Glob".into(),
+            detail: Some("*.rs".into()),
+            timestamp_ms: Some(30),
+        }];
+        SpanCollectorHost::handle_subagent_transcript(
+            &mut tracker,
+            "t-1",
+            "sa-1",
+            2,
+            &replacement_entries,
+            true,
+            35,
+            &mut fx,
+        );
+
+        assert_eq!(
+            fx.delete_children_of,
+            vec![("t-1".to_string(), "subagent:sa-1".to_string())]
+        );
+        assert!(!tracker.spans.contains_key("subchild:sa-1:0"));
+        assert!(!tracker.spans.contains_key("subchild:sa-1:1"));
+        assert!(tracker.spans.contains_key("subchild:sa-1:2"));
     }
 }

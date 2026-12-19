@@ -70,6 +70,11 @@ impl ThreadService {
             .await?;
         self.runtime.turn_queues.clear_for_thread(&canonical_id);
         self.runtime.clear_thread_from_all_observers(&canonical_id);
+        self.runtime.span_collector.clear_thread(&canonical_id);
+        let _ = self
+            .runtime
+            .storage
+            .prune_execution_spans(&canonical_id, 0, 0);
 
         let all_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let is_first_agent = all_threads
@@ -526,6 +531,51 @@ mod tests {
         assert!(
             !state.pending_thread_config.contains_key(&main.thread_id),
             "reset_thread_session must clear pending_thread_config"
+        );
+    }
+
+    #[tokio::test]
+    async fn reset_thread_session_clears_execution_spans() {
+        use crate::engine::{InProcessEngine, ThreadUseCasePort};
+        use grein_core::port::dto::EngineStreamEvent;
+
+        let engine = InProcessEngine::in_memory().expect("in_memory");
+        let main = engine.ensure_main_thread().await.expect("main");
+
+        engine.runtime.span_collector.on_stream_event(&EngineStreamEvent::UserTurnStarted {
+            thread_id: main.thread_id.clone(),
+            queue_id: None,
+            user_node_id: "u-reset".into(),
+            content: "hello".into(),
+            attachment_count: 0,
+        });
+        engine.runtime.span_collector.on_stream_event(&EngineStreamEvent::TurnCompleted {
+            thread_id: main.thread_id.clone(),
+            billed_tokens: None,
+        });
+        assert!(
+            !engine
+                .runtime
+                .span_collector
+                .list_spans(&main.thread_id)
+                .expect("list_spans")
+                .is_empty(),
+            "expected execution spans before reset"
+        );
+
+        engine
+            .reset_thread_session(&main.thread_id)
+            .await
+            .expect("reset_thread_session");
+
+        assert!(
+            engine
+                .runtime
+                .span_collector
+                .list_spans(&main.thread_id)
+                .expect("list_spans after reset")
+                .is_empty(),
+            "reset_thread_session must clear in-memory and persisted execution spans"
         );
     }
 }
