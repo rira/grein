@@ -16,6 +16,7 @@
 | **`INSPECT`** | `INSPECT · SUBAGENT` | Read-only Subagent Live Inspector (`READ-ONLY`, Composer disabled) | Subagent transcript viewport (`Esc`/`w` exits back to parent) |
 | **`INSPECT`** | `INSPECT · TRACE` | Execution Waterfall & Compact Trace Inspector (right `Stage` pane; auto-mounts in `2×2` grid) | Trace waterfall & ~12-line drill-down card (`Esc`/`t` closes) |
 | **`TOWER`** | `TOWER · LIVE` | Live Multi-Agent Control Tower (`StageViewId::ControlTower` in right `Stage` pane) | Fleet triage table & bottom command-preview strip (`Esc` closes) |
+| **`RACE`** | `RACE · SCORECARD` | Fork-and-Race Scorecard (`StageViewId::RaceScorecard` in right `Stage` pane) | Parallel racer comparison, preflight status & armed resolution (`Esc` closes) |
 
 > Running with `grein --sandbox` also adds a bold **`SANDBOX`** badge pill right after the mode pill; when attached to the global background server and the event stream drops, a **`disconnected · reconnecting`** (or **`reconnecting`** on narrow panes) badge appears while auto-reconnecting.
 
@@ -227,6 +228,20 @@ Toggle `TOWER · LIVE` in the right `Stage` pane with `Ctrl+Shift+G` (`WRITE`), 
 | `f` / `g` / `r` | Cycle filter (`All` → `Attention` → `Active`), toggle scope (`Workspace` ↔ `Group`), or refresh (`r`) |
 | `Esc` / `q` / `c` | Cancel armed protected-profile confirmation if active (`Esc`), otherwise close `TOWER · LIVE` |
 
+### Fork-and-Race Scorecard (`RACE · SCORECARD`)
+
+Launch parallel isolated races with `/:race` (`:race` in the Command Palette) and inspect/resolve results in `RACE · SCORECARD` in the right `Stage` pane (can be disabled at startup via `disabled_stage_views = "race"`):
+
+| Key | Behavior |
+| :--- | :--- |
+| `j` / `↓` and `k` / `↑` *(or click)* | Move selection across racer slots (`#1`, `#2`, `#3`) |
+| `Enter` | Jump to the selected racer thread (`WRITE · AGENT` or pinned split slot) |
+| `a` / `o` / `s` | Arm winner resolution on the selected racer (`a` Apply 3-way onto base branch, `o` Adopt winning branch, `s` Keep worktree) |
+| `x` | Arm cancellation of an active race |
+| `y` / `n` *(or `Esc`)* | Confirm (`y`) or disarm (`n` / `Esc`) the armed resolution or cancellation strip |
+| `d` / `t` | Open worktree diff preview (`d`) or `INSPECT · TRACE` (`t`) for the selected racer |
+| `Esc` / `q` | Disarm pending confirmation if active, otherwise close `RACE · SCORECARD` |
+
 ### Execution Waterfall & Compact Trace Inspector (`INSPECT · TRACE`)
 
 Toggle `INSPECT · TRACE` in the right `Stage` pane with `t` (`MANAGE · GREIN`), `Ctrl+Shift+T` (`WRITE`), or `/:trace` / `/:trace close`. Turns for the active thread group with proportional latency bars, `in / out` token counts, collapsed 1-line subagent rollups (`Read(3) · Edit(2) ✓`), and bounded SQLite retention (latest 50 turns / 5,000 spans per thread).
@@ -306,6 +321,7 @@ In **`WRITE · AGENT` (Composer)**, **all** Grein commands strictly require the 
 | `/:unpin-all` | `/:unpinall`, `:unpin-all`, `:unpinall` | Unpin all split panes and return to single-pane `Active Stage` |
 | `/:trace` | `/:trace close`, `/:trace export [path]`, `:trace` | Toggle `INSPECT · TRACE` Execution Waterfall (`/:trace`, `/:trace close`) or export local `grein.span/v1` NDJSON (`/:trace export [path]`) |
 | `/:tower` | `/:tower close`, `:tower` | Toggle `TOWER · LIVE` Live Multi-Agent Control Tower fleet triage dashboard (`Ctrl+Shift+G` in `WRITE`, `c` in `MANAGE`) |
+| `/:race` | `:race`, `/:race [prompt]` | Open **Fork & Race** launcher modal (`2–3` isolated parallel racer branches) or reopen `RACE · SCORECARD` |
 | `/:copy` | `:copy` | `/:copy` (last reply or PTY screen), `/:copy code` (last fenced code block), `/:copy all` (full transcript) |
 | `/:commands` | `:commands` | Fetch and display ACP-advertised agent slash commands (`available_commands_update`) |
 | `/:agent` | `:agent`, `:<provider> [title]` | Bare `/:agent` / `:agent` opens **`Select Agent`** modal. With `<provider> [title]` (or `:<provider> [title]` in palette), spawns a sibling thread inheriting `cwd` and sharing `parent_thread_id` (`None` at root depth 0, `Some(parent)` in sub-trees), then focuses `WRITE · AGENT` |
@@ -404,6 +420,11 @@ In **`WRITE · AGENT` (Composer)**, **all** Grein commands strictly require the 
   - `Enter`: Switch to the selected thread (focuses existing pinned split slot without duplicating into Active Stage).
   - `Tab` / `Alt+Enter`: Open `PinSlotPickerModal` for the selected thread or immediately unpin it if already pinned.
   - `Esc` / `Ctrl+C`: Close modal without changing focus.
+- **`Fork & Race` Launcher Modal (`/:race`, `:race`):**
+  - `↑` / `↓`: Move focus between racer slots (`Slot #1`–`Slot #3`) and the shared multi-line `Prompt:` box.
+  - `←` / `→`: Cycle provider for the highlighted racer slot.
+  - `+` / `-`: Add a 3rd racer slot (`+`) or remove down to 2 slots (`-`) when a slot row is focused.
+  - `Enter`: Launch the parallel race (`StartRace`); `Esc` / `Ctrl+C`: Cancel and close.
 - **`Select Profile` Modal (`:profile`, `/:profile`):**
   - Displays `Active: <profile> · Default: <profile>`, color `[badge]`, `· open` indicator when a root already exists for that profile, isolation backend, MCP server count, and `guard` status.
   - `Enter`: Switch to the matching existing root for the selected profile (preferring active workspace root and honoring `prompt_on_enter` confirmation) or create one if absent.

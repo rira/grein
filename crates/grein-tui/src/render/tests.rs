@@ -101,7 +101,7 @@ fn test_render_writes_max_scroll_renders_popup_and_tree_status() {
 #[test]
 fn all_modals_render_without_panic_on_zero_sized_terminal() {
     type ModalCase = (&'static str, fn(&mut App));
-    let cases: [ModalCase; 11] = [
+    let cases: [ModalCase; 12] = [
         ("pending_permission", |app| {
             app.push_permission(PendingPermission::simple(
                 "req-1",
@@ -169,6 +169,29 @@ fn all_modals_render_without_panic_on_zero_sized_terminal() {
                 badge_tone: Some("error".to_string()),
                 enter_write: true,
             });
+        }),
+        ("race_launch", |app| {
+            app.modals.active = Some(crate::app::OverlayModal::RaceLaunch(
+                crate::app::RaceLaunchModalState {
+                    parent_thread_id: "t-1".to_string(),
+                    parent_title: "Main".to_string(),
+                    slots: vec![
+                        crate::app::RaceSlotDraft {
+                            provider_id: "claude".to_string(),
+                            model_override: None,
+                            effort_override: None,
+                        },
+                        crate::app::RaceSlotDraft {
+                            provider_id: "agy".to_string(),
+                            model_override: Some("sonnet".to_string()),
+                            effort_override: Some("high".to_string()),
+                        },
+                    ],
+                    prompt: "Benchmark both".to_string(),
+                    cursor: 14,
+                    focus_row: 2,
+                },
+            ));
         }),
     ];
 

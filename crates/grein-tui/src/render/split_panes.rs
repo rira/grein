@@ -8,7 +8,7 @@ use ratatui::widgets::{Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::app::tower_rows::TowerHitRow;
-use crate::app::{AppState, FocusedPane, SidebarView, TranscriptRenderCache};
+use crate::app::{AppState, FocusedPane, RaceHitRow, SidebarView, TranscriptRenderCache};
 use crate::engine_port::SubagentStatus;
 use crate::layout::subagent_strip_height;
 use crate::markdown::LineMeta;
@@ -66,6 +66,7 @@ pub fn visible_split_subagent_count(state: &AppState) -> usize {
         && !showing_worktrees_diff
         && !state.is_trace_inspector_visible()
         && !state.is_control_tower_visible()
+        && state.active_stage_view().is_none()
     {
         if let Some(tid) = preview_tid.or(state.split.active_stage.as_deref()) {
             if !state.is_terminal_thread(tid) && !state.is_group_thread(tid) && seen.insert(tid) {
@@ -98,6 +99,9 @@ pub(super) struct SplitRenderOutput {
     pub(super) tower_max_scroll: Option<usize>,
     pub(super) tower_scroll_y: usize,
     pub(super) tower_hit_map: Vec<TowerHitRow>,
+    pub(super) race_max_scroll: Option<usize>,
+    pub(super) race_scroll_y: usize,
+    pub(super) race_hit_map: Vec<RaceHitRow>,
     pub(super) updated_search: Option<TranscriptSearchState>,
     pub(super) queued_strip_hit_map: Option<QueuedStripHitMap>,
     pub(super) link_runs: Vec<ScreenLinkRun>,
@@ -151,7 +155,8 @@ fn effective_focused_slot(state: &AppState, tree_focused: bool) -> Option<SlotId
     }
     if (state.interaction.inspected_subagent.is_some()
         || state.is_trace_inspector_visible()
-        || state.is_control_tower_visible())
+        || state.is_control_tower_visible()
+        || state.active_stage_view().is_some())
         && !state.is_worktree_diff_preview()
         && state.split.is_stage_focused()
     {
@@ -215,6 +220,9 @@ pub(super) fn render_split_workspace(
     let mut tower_max_scroll: Option<usize> = None;
     let mut tower_scroll_y = 0usize;
     let mut tower_hit_map = Vec::new();
+    let mut race_max_scroll: Option<usize> = None;
+    let mut race_scroll_y = 0usize;
+    let mut race_hit_map = Vec::new();
     let mut updated_search = None;
     let mut queued_strip_hit_map: Option<QueuedStripHitMap> = None;
     let collect_links = state.interaction.screen_link_overlay.is_some();
@@ -365,41 +373,79 @@ pub(super) fn render_split_workspace(
                 });
                 continue;
             }
-            if state.is_control_tower_visible() {
-                if let Some(ref tower) = state.interaction.control_tower {
-                    let tw_res = super::tower_pane::render_control_tower_pane(
-                        f,
-                        slot.rect,
-                        state,
-                        theme,
-                        tower,
-                        Borders::ALL,
-                        pane_focused,
-                        Some(slot.label.as_str()),
-                        home_dir,
-                    );
-                    tower_max_scroll = Some(tw_res.max_scroll);
-                    tower_scroll_y = tw_res.scroll_y;
-                    tower_hit_map = tw_res.hit_map;
-                    if pane_focused || right_inner_fallback.is_none() {
-                        right_inner_fallback = tw_res.inner_rect;
+            match state.active_stage_view() {
+                Some(StageViewId::ControlTower) => {
+                    if let Some(ref tower) = state.interaction.control_tower {
+                        let tw_res = super::tower_pane::render_control_tower_pane(
+                            f,
+                            slot.rect,
+                            state,
+                            theme,
+                            tower,
+                            Borders::ALL,
+                            pane_focused,
+                            Some(slot.label.as_str()),
+                            home_dir,
+                        );
+                        tower_max_scroll = Some(tw_res.max_scroll);
+                        tower_scroll_y = tw_res.scroll_y;
+                        tower_hit_map = tw_res.hit_map;
+                        if pane_focused || right_inner_fallback.is_none() {
+                            right_inner_fallback = tw_res.inner_rect;
+                        }
+                        rendered_panes.push(SplitPaneHit {
+                            slot_id: slot.slot_id,
+                            outer_rect: slot.rect,
+                            content_inner: tw_res.inner_rect,
+                            composer_inner: None,
+                            thread_id: None,
+                            kind: SplitPaneKind::StageView(StageViewId::ControlTower),
+                            is_pinned: false,
+                            is_focused: pane_focused,
+                            is_preview: false,
+                            scroll_y: tw_res.scroll_y,
+                            rendered_lines: Arc::new(Vec::new()),
+                            rendered_meta: Arc::new(Vec::new()),
+                        });
+                        continue;
                     }
-                    rendered_panes.push(SplitPaneHit {
-                        slot_id: slot.slot_id,
-                        outer_rect: slot.rect,
-                        content_inner: tw_res.inner_rect,
-                        composer_inner: None,
-                        thread_id: None,
-                        kind: SplitPaneKind::StageView(StageViewId::ControlTower),
-                        is_pinned: false,
-                        is_focused: pane_focused,
-                        is_preview: false,
-                        scroll_y: tw_res.scroll_y,
-                        rendered_lines: Arc::new(Vec::new()),
-                        rendered_meta: Arc::new(Vec::new()),
-                    });
-                    continue;
                 }
+                Some(StageViewId::RaceScorecard) => {
+                    if let Some(ref scorecard) = state.interaction.race_scorecard {
+                        let rc_res = super::race_pane::render_race_scorecard_pane(
+                            f,
+                            slot.rect,
+                            state,
+                            theme,
+                            scorecard,
+                            Borders::ALL,
+                            pane_focused,
+                            Some(slot.label.as_str()),
+                        );
+                        race_max_scroll = Some(rc_res.max_scroll);
+                        race_scroll_y = rc_res.scroll_y;
+                        race_hit_map = rc_res.hit_map;
+                        if pane_focused || right_inner_fallback.is_none() {
+                            right_inner_fallback = rc_res.inner_rect;
+                        }
+                        rendered_panes.push(SplitPaneHit {
+                            slot_id: slot.slot_id,
+                            outer_rect: slot.rect,
+                            content_inner: rc_res.inner_rect,
+                            composer_inner: None,
+                            thread_id: None,
+                            kind: SplitPaneKind::StageView(StageViewId::RaceScorecard),
+                            is_pinned: false,
+                            is_focused: pane_focused,
+                            is_preview: false,
+                            scroll_y: rc_res.scroll_y,
+                            rendered_lines: Arc::new(Vec::new()),
+                            rendered_meta: Arc::new(Vec::new()),
+                        });
+                        continue;
+                    }
+                }
+                None => {}
             }
         }
 
@@ -759,6 +805,9 @@ pub(super) fn render_split_workspace(
         tower_max_scroll,
         tower_scroll_y,
         tower_hit_map,
+        race_max_scroll,
+        race_scroll_y,
+        race_hit_map,
         updated_search,
         queued_strip_hit_map,
         link_runs,
