@@ -150,7 +150,7 @@ grein theme import <FILE> [--format <auto|toml|json>] [--replace]
 
 ## Documentation
 
-- [`CHANGELOG.md`](./CHANGELOG.md) — Release history and upgrade highlights (`v0.16.0`, `v0.15.0`, `v0.14.2`, …)
+- [`CHANGELOG.md`](./CHANGELOG.md) — Release history and upgrade highlights (`v0.17.0`, `v0.16.0`, `v0.15.0`, …)
 - [`docs/FEATURES.md`](./docs/FEATURES.md) — Deep dive into Grein sessions, worktrees, embedded PTY, autocomplete, themes, and copy/paste
 - [`docs/KEYBINDINGS.md`](./docs/KEYBINDINGS.md) — Complete mode-by-mode keybinding & customization reference
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — Hexagonal architecture, in/out ports, driver/plugin registry, and persistence
