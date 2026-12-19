@@ -454,6 +454,7 @@ fn explicit_copy_shortcuts_and_unselected_fallbacks_work_across_all_modes() {
 
     // Unselected Ctrl+C when idle clears draft
     app.thread_store.thread_statuses.clear();
+    app.thread_store.cancelling_threads.clear();
     assert!(app.handle_key_event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     assert!(app.composer.input_buffer.is_empty());
 

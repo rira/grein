@@ -204,6 +204,8 @@ pub(super) fn process_streamed_engine_event(
 
 pub(super) fn apply_runner_error(app: &mut App, thread_id_opt: Option<String>, message: String) {
     let target_thread = thread_id_opt.unwrap_or_else(|| app.thread_store.active_thread_id.clone());
+    let removed_cancel = app.thread_store.cancelling_threads.remove(&target_thread);
+    app.clear_cancelling_notice_for(&target_thread, removed_cancel.as_deref());
     app.thread_store.streaming_assistant_threads.remove(&target_thread);
     app.thread_store.thread_thoughts.remove(&target_thread);
     app.thread_store.thread_active_tool.remove(&target_thread);
@@ -225,6 +227,7 @@ pub(super) fn apply_runner_error(app: &mut App, thread_id_opt: Option<String>, m
         .thread_blocks
         .entry(target_thread.clone())
         .or_default();
+    blocks.cancel_unfinished_tools();
     blocks.clear_active_user_turns();
     blocks.push_error(message);
     sync_thread_blocks_md(app, &target_thread);

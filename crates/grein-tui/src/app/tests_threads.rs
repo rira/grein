@@ -46,3 +46,47 @@ fn leaf_fallback_handles_worktree_prefix_and_uuid_directories() {
         "⎇ 01a20285"
     );
 }
+
+#[test]
+fn connecting_waiting_and_cancelling_animate_prompt_quit_and_mark_thread_busy() {
+    for status in ["connecting", "waiting", "cancelling"] {
+        let mut app = super::App::new();
+        app.thread_store
+            .thread_statuses
+            .insert("t-1".to_string(), status.to_string());
+        assert!(
+            app.has_active_animation(),
+            "status={status} must trigger active animation"
+        );
+        assert!(
+            app.is_thread_busy("t-1"),
+            "status={status} must mark thread busy"
+        );
+        app.request_quit_with_confirm();
+        assert!(
+            !app.should_quit(),
+            "status={status} must require quit confirmation"
+        );
+        assert!(
+            app.modals.quit_confirm().is_some(),
+            "status={status} must open quit confirmation modal"
+        );
+    }
+
+    let mut cancel_map_app = super::App::new();
+    cancel_map_app
+        .thread_store
+        .cancelling_threads
+        .insert("t-1".to_string(), "abort".to_string());
+    assert!(cancel_map_app.has_active_animation());
+    assert!(cancel_map_app.is_thread_busy("t-1"));
+    cancel_map_app.request_quit_with_confirm();
+    assert!(cancel_map_app.modals.quit_confirm().is_some());
+
+    let mut stream_set_app = super::App::new();
+    stream_set_app
+        .thread_store
+        .streaming_assistant_threads
+        .insert("t-1".to_string());
+    assert!(stream_set_app.has_active_animation());
+}

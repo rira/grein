@@ -130,6 +130,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                 }
             }
             if let Some(blocks) = app.thread_store.thread_blocks.get_mut(&thread_id) {
+                if was_cancelling {
+                    blocks.cancel_unfinished_tools();
+                }
                 blocks.clear_active_user_turns();
             }
             app.thread_store.thread_statuses
@@ -143,7 +146,13 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
             stop_reason,
             billed_tokens: _,
         } => {
-            app.thread_store.cancelling_threads.remove(&thread_id);
+            let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
+            let was_cancelling = removed_cancel.is_some();
+            let notice_is_cancelling_this_thread =
+                app.is_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
+            let foreground_local_cancel =
+                was_cancelling && thread_id == app.thread_store.active_thread_id;
+            app.purge_permissions_for_thread(&thread_id);
             app.thread_store.streaming_assistant_threads.remove(&thread_id);
             app.thread_store.thread_thoughts.remove(&thread_id);
             app.thread_store.thread_active_tool.remove(&thread_id);
@@ -170,12 +179,17 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
                     .or_default()
                     .push_turn_cancelled(stop_reason, elapsed_ms);
             }
-            let thread_label = app.display_title_for(&thread_id, &thread_id);
-            app.set_typed_notice(
-                StatusNoticeKind::Warning,
-                format!("⊘ Cancelled [{thread_label}]"),
-                Some(DEFAULT_TOAST_TTL),
-            );
+            let has_persistent_error = app
+                .status_notice()
+                .is_some_and(|n| n.kind == StatusNoticeKind::Error && n.expires_at.is_none());
+            if !has_persistent_error || notice_is_cancelling_this_thread || foreground_local_cancel {
+                let thread_label = app.display_title_for(&thread_id, &thread_id);
+                app.set_typed_notice(
+                    StatusNoticeKind::Warning,
+                    format!("⊘ Cancelled [{thread_label}]"),
+                    Some(DEFAULT_TOAST_TTL),
+                );
+            }
             app.thread_store
                 .thread_statuses
                 .insert(thread_id.clone(), "idle".to_string());
@@ -238,6 +252,9 @@ pub(super) fn apply_turn_or_status_event(app: &mut App, event: TuiEngineEvent) {
         }
         TuiEngineEvent::ThreadStatusChanged { thread_id, status } => {
             if matches!(status.as_str(), "idle" | "error") {
+                let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
+                app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
+                app.thread_store.streaming_assistant_threads.remove(&thread_id);
                 app.thread_store.thread_active_tool.remove(&thread_id);
                 app.thread_store.thread_active_tools.remove(&thread_id);
                 app.thread_store.thread_turn_started_ms.remove(&thread_id);

@@ -481,3 +481,76 @@ fn test_composer_leading_command_highlighting_and_invariance() {
         }
     }
 }
+
+#[test]
+fn busy_composer_top_border_cjk_emoji_preview_never_collides_with_busy_hint() {
+    use crate::app::{AppState, ThreadItem};
+    use crate::transcript::UserTurnStatus;
+
+    let mut app = AppState::default();
+    app.thread_store.active_thread_id = "t1".to_string();
+    app.thread_store.threads = vec![ThreadItem {
+        id: "t1".to_string(),
+        title: "One".to_string(),
+        custom_name: None,
+        anchors: Vec::new(),
+    }];
+    app.thread_store
+        .thread_statuses
+        .insert("t1".to_string(), "streaming".to_string());
+    app.thread_store
+        .thread_blocks
+        .entry("t1".to_string())
+        .or_default()
+        .push_user_with_status("你好世界你好世界🚀🔥✨🎉", Some("u1".into()), UserTurnStatus::Active);
+
+    let theme = ThemePalette::from_preset(ThemePreset::TokyoNight);
+    let mut term = Terminal::new(TestBackend::new(66, 5)).unwrap();
+    term.draw(|f| {
+        let layout = layout_composer_visual_rows_styled("", 0, Some(64), Some(&theme));
+        render_composer_pane(f, Rect::new(0, 0, 66, 5), &app, &theme, "t1", true, layout);
+    })
+    .unwrap();
+    let read_row = |buf: &ratatui::buffer::Buffer, width: u16| -> String {
+        let mut s = String::new();
+        let mut x = 0u16;
+        while x < width {
+            let sym = buf[(x, 0)].symbol();
+            s.push_str(sym);
+            let w = crate::markdown::str_display_width(sym).max(1) as u16;
+            x += w;
+        }
+        s
+    };
+
+    let top_row = read_row(term.backend().buffer(), 66);
+    assert!(
+        top_row.contains("● \"你好世界…\" "),
+        "CJK active preview must truncate to display-width budget cleanly: {top_row:?}"
+    );
+    assert!(
+        top_row.contains("Enter queue · Ctrl+Enter steer · Ctrl+C cancel"),
+        "CJK/emoji active preview must not collide with right busy_hint: {top_row:?}"
+    );
+
+    // Cancelling preview with emoji must also clip by display width without colliding
+    app.thread_store
+        .cancelling_threads
+        .insert("t1".to_string(), "🚀🔥✨🎉🦀🌟".to_string());
+    let mut cancel_term = Terminal::new(TestBackend::new(78, 5)).unwrap();
+    cancel_term
+        .draw(|f| {
+            let layout = layout_composer_visual_rows_styled("", 0, Some(76), Some(&theme));
+            render_composer_pane(f, Rect::new(0, 0, 78, 5), &app, &theme, "t1", true, layout);
+        })
+        .unwrap();
+    let cancel_row = read_row(cancel_term.backend().buffer(), 78);
+    assert!(
+        cancel_row.contains("⊘ Cancelling \"🚀🔥✨🎉…\" "),
+        "cancelling emoji preview must fit display-width budget: {cancel_row:?}"
+    );
+    assert!(
+        cancel_row.contains("Enter queue · Ctrl+Enter steer · Ctrl+C cancel"),
+        "cancelling emoji preview must not collide with right busy_hint: {cancel_row:?}"
+    );
+}

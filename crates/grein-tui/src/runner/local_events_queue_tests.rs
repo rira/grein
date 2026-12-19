@@ -296,6 +296,72 @@ fn turn_dispatch_failed_clears_active_user_turns_and_unconfirmed_turn() {
 }
 
 #[test]
+fn apply_runner_error_clears_cancelling_state_notice_and_unfinished_tools() {
+    let mut app = App {
+        thread_store: ThreadStore {
+            active_thread_id: "t1".to_string(),
+            threads: vec![ThreadItem {
+                id: "t1".to_string(),
+                title: "Main".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    app.thread_store
+        .cancelling_threads
+        .insert("t1".to_string(), "slow prompt".to_string());
+    app.thread_store
+        .cancelling_threads
+        .insert("t2".to_string(), "other thread".to_string());
+    app.thread_store
+        .thread_active_tool
+        .insert("t1".to_string(), Some("bash".to_string()));
+    app.thread_store
+        .thread_active_tools
+        .insert("t1".to_string(), vec![Default::default()]);
+    app.thread_store
+        .thread_blocks
+        .entry("t1".to_string())
+        .or_default()
+        .start_tool_call(Some("tc-1".to_string()), "bash", Some("sleep 30".to_string()), Some(100));
+    app.set_typed_notice(
+        crate::app::render_cache::StatusNoticeKind::Warning,
+        "Cancelling [Main]: \"slow prompt\"".to_string(),
+        Some(std::time::Duration::from_secs(10)),
+    );
+
+    apply_runner_error(&mut app, Some("t1".to_string()), "runner crashed".to_string());
+
+    assert!(
+        !app.thread_store.cancelling_threads.contains_key("t1"),
+        "target thread must be removed from cancelling_threads"
+    );
+    assert!(
+        app.thread_store.cancelling_threads.contains_key("t2"),
+        "unrelated thread cancelling_threads must remain intact"
+    );
+    assert_eq!(
+        app.interaction.status_notice.as_deref(),
+        Some("Error: runner crashed")
+    );
+    let blocks = &app.thread_store.thread_blocks["t1"].blocks;
+    assert!(
+        blocks.iter().any(|b| matches!(
+            b,
+            TranscriptBlock::ToolCall {
+                completed: true,
+                live_status: Some(st),
+                ..
+            } if st == "cancelled"
+        )),
+        "unfinished tool blocks must close cleanly on runner error: {blocks:?}"
+    );
+}
+
+#[test]
 fn turn_completed_preserves_unconfirmed_pending_local_turn_for_next_prompt() {
     let mut app = App {
         thread_store: ThreadStore {

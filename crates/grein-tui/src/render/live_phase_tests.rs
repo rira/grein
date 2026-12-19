@@ -741,3 +741,53 @@ fn tool_progress_does_not_record_tool_finished_before_tool_result() {
     assert_eq!(tool_count, 1);
     assert!(has_activity);
 }
+
+#[test]
+fn split_footer_running_subagents_does_not_duplicate_subagent_count() {
+    use crate::split::{SlotAssignment, SplitLayout};
+
+    let mut app = seed_agent_app("t-1");
+    app.ui_prefs.chrome_visibility.show_footer_subagents = true;
+    app.split
+        .pin_with_assignment(
+            "t-2",
+            SlotAssignment {
+                layout: SplitLayout::TwoEqual,
+                pin_slot: 0,
+                stage_slot: 1,
+            },
+        )
+        .unwrap();
+    app.split.active_stage = Some("t-1".to_string());
+    let now_ms = crate::status::now_epoch_ms();
+    push_running_subagent(
+        &mut app,
+        "t-1",
+        "sa-1",
+        Some("Auditing..."),
+        now_ms.saturating_sub(5_000),
+        SubagentStatus::Running,
+    );
+    push_running_subagent(
+        &mut app,
+        "t-1",
+        "sa-2",
+        None,
+        now_ms.saturating_sub(3_000),
+        SubagentStatus::Running,
+    );
+
+    let theme = app.ui_prefs.theme_palette.clone();
+    let footer = super::super::pane_telemetry::format_agent_footer_line(&app, "t-1", 120, &theme)
+        .expect("split footer");
+    let text: String = footer.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(text.contains("2 subagents"), "{text}");
+    assert!(
+        !text.contains(" 2 sub "),
+        "split footer must not emit duplicate '2 sub' segment during RunningSubagents: {text}"
+    );
+    assert!(
+        !text.ends_with(" 2 sub"),
+        "split footer must not end with duplicate '2 sub' segment during RunningSubagents: {text}"
+    );
+}
