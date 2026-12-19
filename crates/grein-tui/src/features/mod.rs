@@ -1,10 +1,13 @@
 pub mod host;
 pub mod keybinds;
 pub mod side_question;
+pub mod snapshots;
 pub mod spi;
 
 #[cfg(test)]
 mod tests_side_question;
+#[cfg(test)]
+mod tests_snapshots_feature;
 #[cfg(test)]
 mod tests_spi;
 
@@ -15,6 +18,7 @@ pub use keybinds::{
     ScopedKeybindConflict,
 };
 pub use side_question::{SideQuestionFeature, SIDE_QUESTION_DESCRIPTOR};
+pub use snapshots::{SnapshotsFeature, SNAPSHOTS_DESCRIPTOR};
 pub use spi::{
     FeatureCommandSpec, FeatureDescriptor, FeatureEventOutcome, FeatureId, FeatureKeybindSpec,
     FeatureKind, HostEffect, HostView, KeyScope, ModalFeatureComponent, NoticeKind,
