@@ -127,6 +127,8 @@ pub struct HostView<'a> {
     pub is_split: bool,
     pub stage_focused: bool,
     pub has_active_modal: bool,
+    pub has_pane_selection: bool,
+    pub has_copyable_selection: bool,
     pub theme: &'a ThemePalette,
     pub keymap: &'a Keymap,
     pub half_page_lines: usize,
@@ -155,6 +157,12 @@ pub enum HostEffect {
     OpenFeature(FeatureId),
     CloseSelf,
     ClearPaneSelection,
+    CopyActiveSelection,
+    CopyText {
+        label: &'static str,
+        text: String,
+    },
+    PasteFromClipboard,
     SyncFocusOut,
     ResetFocusToComposer,
 }

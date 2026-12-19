@@ -194,6 +194,8 @@ fn sample_host_view<'a>(theme: &'a ThemePalette, keymap: &'a Keymap) -> HostView
         is_split: false,
         stage_focused: true,
         has_active_modal: false,
+        has_pane_selection: false,
+        has_copyable_selection: false,
         theme,
         keymap,
         half_page_lines: 10,

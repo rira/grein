@@ -14,6 +14,12 @@ impl App {
             is_split: self.split.is_split(),
             stage_focused: self.split.is_stage_focused(),
             has_active_modal: self.has_active_modal(),
+            has_pane_selection: self.interaction.pane_selection.is_some(),
+            has_copyable_selection: self
+                .interaction
+                .pane_selection
+                .as_ref()
+                .is_some_and(|s| s.is_copyable()),
             theme: &self.ui_prefs.theme_palette,
             keymap: &self.ui_prefs.keymap,
             half_page_lines: self.half_page_scroll_lines(),
@@ -23,6 +29,10 @@ impl App {
     }
 
     pub fn apply_host_effects(&mut self, effects: Vec<HostEffect>) {
+        self.apply_host_effects_for(None, effects);
+    }
+
+    pub fn apply_host_effects_for(&mut self, source: Option<FeatureId>, effects: Vec<HostEffect>) {
         for effect in effects {
             match effect {
                 HostEffect::QueueAction(action) => {
@@ -60,9 +70,25 @@ impl App {
                         self.open_side_question_modal(SideQuestionContextMode::Btw, None);
                     }
                 },
-                HostEffect::CloseSelf => {}
+                HostEffect::CloseSelf => match source {
+                    Some(FeatureId::SideQuestions) => self.close_side_question_modal(),
+                    Some(FeatureId::TimeTravelSnapshots) => self.exit_snapshots_timeline(),
+                    Some(FeatureId::ForkAndRace) => self.exit_race_scorecard(),
+                    Some(FeatureId::ControlTower) => self.exit_control_tower(),
+                    Some(FeatureId::TraceInspector) => self.exit_trace_inspector(),
+                    None => {}
+                },
                 HostEffect::ClearPaneSelection => {
-                    self.clear_pane_selection_dragging();
+                    self.clear_pane_selection();
+                }
+                HostEffect::CopyActiveSelection => {
+                    let _ = self.copy_active_selection();
+                }
+                HostEffect::CopyText { label, text } => {
+                    self.finish_copy_to_clipboard(label, text);
+                }
+                HostEffect::PasteFromClipboard => {
+                    let _ = self.paste_from_clipboard();
                 }
                 HostEffect::SyncFocusOut => {
                     self.sync_focus_out();
