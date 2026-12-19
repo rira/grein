@@ -11,6 +11,7 @@ pub mod fuzzy;
 pub mod keymap;
 pub mod launch_menu;
 pub mod layout;
+pub mod link_opener;
 pub mod markdown;
 pub mod pager;
 pub mod pane;
@@ -42,6 +43,7 @@ pub use engine_port::{
     AgentProviderInfo, PreferencesPort, ProfileSummary, TuiEnginePort, UserPreferencesSnapshot,
 };
 pub use keymap::{BindableAction, KeyChord, Keymap};
+pub use link_opener::LinkOpenerPort;
 pub use launch_menu::{
     render_launch_menu, run_launch_menu, run_launch_menu_with_tty_check, LaunchMenuAction,
     LaunchMenuOptions, LaunchMenuProfileOption, LaunchMenuSection, LaunchMenuSelection,
@@ -93,13 +95,23 @@ pub async fn run_with_engine_and_services_exit(
             ..Default::default()
         },
     )?));
-    let initial_bytes = host
+    let (initial_bytes, osc8_enabled) = host
         .lock()
-        .map(|mut h| h.take_pending_input_bytes())
-        .unwrap_or_default();
-    let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
+        .map(|mut h| {
+            let bytes = h.take_pending_input_bytes();
+            let osc8 = h.capabilities().osc8_hyperlinks;
+            (bytes, osc8)
+        })
+        .unwrap_or((Vec::new(), false));
+    let overlay = terminal::ScreenLinkOverlay::new();
+    let backend = terminal::Osc8Backend::new(
+        ratatui::backend::CrosstermBackend::new(std::io::stdout()),
+        overlay.clone(),
+        osc8_enabled,
+    );
     let mut terminal = ratatui::Terminal::new(backend)?;
     let mut app = app::App::with_services(services);
+    app.interaction.screen_link_overlay = Some(overlay);
     app.ui_prefs.sandbox_mode = app.services.sandbox_mode;
     app.attached_to_daemon = app.services.attached_to_daemon;
     let mouse_host = Arc::clone(&host);

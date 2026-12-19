@@ -15,6 +15,7 @@ fn lm(soft_wrapped: bool, joined_by_space: bool, hanging_indent_cols: usize) -> 
         hanging_indent_cols,
         table_row: None,
         inline_code_ranges: Vec::new(),
+        link_ranges: Vec::new(),
     }
 }
 
@@ -298,4 +299,29 @@ fn wrap_preserves_zwj_emoji_and_combining_grapheme_clusters() {
         vec!["ae\u{0301}", "b"],
         "markdown wrapper must keep combining accent attached to base char"
     );
+}
+
+#[test]
+fn wrap_preserves_link_ranges_after_zwj_emoji_and_vs16() {
+    let theme = crate::theme::ThemePalette::default();
+
+    for (input, width, expected_url) in [
+        ("👨‍👩‍👧 a b [docs](https://example.com)", 8, "https://example.com"),
+        ("👨‍👩‍👧 a b [docs](https://example.com)", 20, "https://example.com"),
+        ("❤️ [docs](https://example.com)", 6, "https://example.com"),
+        ("❤️ [docs](https://example.com)", 20, "https://example.com"),
+    ] {
+        let tagged = super::render_markdown_tagged_with_width_and_theme(input, width, &theme);
+        let (lines, meta) = super::wrap_tagged_lines_with_meta(tagged, width);
+        let texts = plain(&lines);
+        let docs_row = texts
+            .iter()
+            .position(|l| l.contains("docs"))
+            .unwrap_or_else(|| panic!("missing docs row for {input:?} at width {width}: {texts:?}"));
+        let docs_byte = texts[docs_row].find("docs").unwrap();
+        let docs_col = super::str_display_width(&texts[docs_row][..docs_byte]);
+        assert_eq!(meta[docs_row].link_at(docs_col), Some(expected_url));
+        assert_eq!(meta[docs_row].link_at(docs_col + 3), Some(expected_url));
+        assert_eq!(meta[docs_row].link_at(docs_col + 4), None);
+    }
 }

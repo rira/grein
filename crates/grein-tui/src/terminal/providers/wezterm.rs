@@ -32,6 +32,7 @@ impl TerminalAdapter for WezTermProvider {
                 timeout_ms: WEZTERM_KITTY_PROBE_TIMEOUT_MS,
             },
             osc52_clipboard: true,
+            osc8_hyperlinks: true,
             focus_events: true,
             bracketed_paste: true,
             notes: vec![

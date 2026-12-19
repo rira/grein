@@ -31,6 +31,7 @@ fn test_assistant_markdown_first_line_bullet_preserves_meta_and_adaptive_spacing
                 hanging_indent_cols: 0,
                 table_row: None,
                 inline_code_ranges: vec![],
+                link_ranges: vec![],
             },
             LineMeta {
                 soft_wrapped: true,
@@ -38,6 +39,7 @@ fn test_assistant_markdown_first_line_bullet_preserves_meta_and_adaptive_spacing
                 hanging_indent_cols: 4,
                 table_row: None,
                 inline_code_ranges: vec![],
+                link_ranges: vec![],
             },
             LineMeta {
                 soft_wrapped: false,
@@ -45,6 +47,7 @@ fn test_assistant_markdown_first_line_bullet_preserves_meta_and_adaptive_spacing
                 hanging_indent_cols: 0,
                 table_row: None,
                 inline_code_ranges: vec![],
+                link_ranges: vec![],
             },
         ]
     );

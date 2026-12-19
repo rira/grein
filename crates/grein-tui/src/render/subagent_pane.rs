@@ -11,10 +11,14 @@ use crate::engine_port::{
     SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
     SubagentTranscriptSnapshot,
 };
-use crate::markdown::LineMeta;
+use crate::markdown::{
+    default_ansi_renderer, default_markdown_parser, str_display_width, wrap_tagged_lines_with_meta,
+    LineMeta, WrappableLine,
+};
 use crate::selection::{apply_selection_highlight, SelectionPane};
 use crate::split::SlotId;
 use crate::status::now_epoch_ms;
+use crate::syntax::default_highlighter;
 use crate::theme::ThemePalette;
 
 use super::chrome::format_elapsed_ms;
@@ -185,9 +189,75 @@ fn format_header_title(
     (Line::from(left_spans), Some(right_badge))
 }
 
+fn prepend_prefix_to_wrappable(
+    mut item: WrappableLine,
+    prefix_span: Span<'static>,
+    prefix_w: usize,
+) -> WrappableLine {
+    let mut spans = Vec::with_capacity(item.line.spans.len() + 1);
+    spans.push(prefix_span);
+    spans.extend(item.line.spans);
+    item.line.spans = spans;
+    if prefix_w > 0 {
+        for r in &mut item.inline_code_ranges {
+            r.col_start += prefix_w;
+            r.col_end += prefix_w;
+        }
+        for r in &mut item.link_ranges {
+            r.col_start += prefix_w;
+            r.col_end += prefix_w;
+        }
+        if let Some(ref mut tr) = item.table_row {
+            for cell in &mut tr.cells {
+                cell.col_start += prefix_w;
+                cell.col_end += prefix_w;
+                if let Some((s, e)) = cell.content_cols {
+                    cell.content_cols = Some((s + prefix_w, e + prefix_w));
+                }
+            }
+        }
+    }
+    item
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_prefixed_markdown_lines(
+    text: &str,
+    max_width: usize,
+    base_style: Style,
+    first_prefix: Span<'static>,
+    cont_prefix: &str,
+    prefix_w: usize,
+    theme: &ThemePalette,
+    out: &mut Vec<WrappableLine>,
+) {
+    let content_w = max_width.saturating_sub(prefix_w).max(1);
+    let parsed = default_markdown_parser().render_document(
+        text,
+        Some(content_w),
+        theme,
+        base_style,
+        false,
+        default_highlighter(),
+        default_ansi_renderer(),
+    );
+    if parsed.is_empty() {
+        out.push(WrappableLine::plain(Line::from(first_prefix)));
+        return;
+    }
+    let mut first = Some(first_prefix);
+    for item in parsed {
+        let pfx = first
+            .take()
+            .unwrap_or_else(|| Span::raw(cont_prefix.to_string()));
+        out.push(prepend_prefix_to_wrappable(item, pfx, prefix_w));
+    }
+}
+
 fn push_rich_entry_lines(
-    lines: &mut Vec<Line<'static>>,
+    lines: &mut Vec<WrappableLine>,
     entry: &SubagentTranscriptEntry,
+    max_width: usize,
     theme: &ThemePalette,
 ) {
     let (prefix, tag_color, title_style, detail_style) = match entry.kind {
@@ -236,27 +306,39 @@ fn push_rich_entry_lines(
     } else {
         entry.title.trim()
     };
-    lines.push(Line::from(vec![
+    let prefix_w = str_display_width(prefix);
+    let cont_indent = " ".repeat(prefix_w);
+    render_prefixed_markdown_lines(
+        title_text,
+        max_width,
+        title_style,
         Span::styled(
             prefix,
             Style::default().fg(tag_color).add_modifier(Modifier::BOLD),
         ),
-        Span::styled(title_text.to_string(), title_style),
-    ]));
+        &cont_indent,
+        prefix_w,
+        theme,
+        lines,
+    );
 
     if let Some(detail) = entry.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
-        for detail_line in detail.lines() {
-            lines.push(Line::from(vec![
-                Span::raw("   "),
-                Span::styled(detail_line.to_string(), detail_style),
-            ]));
-        }
+        render_prefixed_markdown_lines(
+            detail,
+            max_width,
+            detail_style,
+            Span::raw("   "),
+            "   ",
+            3,
+            theme,
+            lines,
+        );
     }
-    lines.push(Line::raw(""));
+    lines.push(WrappableLine::plain(Line::raw("")));
 }
 
 fn push_fallback_status_card(
-    lines: &mut Vec<Line<'static>>,
+    lines: &mut Vec<WrappableLine>,
     view: &ResolvedSubagentView<'_>,
     elapsed: &str,
     theme: &ThemePalette,
@@ -267,7 +349,7 @@ fn push_fallback_status_card(
     let (badge, badge_color) = status_badge(view.status, theme);
     let activity_text = view.activity.unwrap_or("idle");
 
-    lines.push(Line::raw(""));
+    lines.push(WrappableLine::plain(Line::raw("")));
     for (label, value, style) in [
         (" Role:     ", view.role, value_style.add_modifier(Modifier::BOLD)),
         (" Type:     ", view.agent_type, value_style),
@@ -282,12 +364,12 @@ fn push_fallback_status_card(
         (" Elapsed:  ", elapsed, value_style),
         (" Activity: ", activity_text, value_style),
     ] {
-        lines.push(Line::from(vec![
+        lines.push(WrappableLine::plain(Line::from(vec![
             Span::styled(label, label_style),
             Span::styled(value.to_string(), style),
-        ]));
+        ])));
     }
-    lines.push(Line::raw(""));
+    lines.push(WrappableLine::plain(Line::raw("")));
 
     let note = if view.snapshot.is_none() {
         " Loading subagent transcript — live status updates automatically."
@@ -296,28 +378,29 @@ fn push_fallback_status_card(
     } else {
         " Detailed local logs aren't exposed by this provider; live status and activity are shown above."
     };
-    lines.push(Line::from(Span::styled(note, muted)));
+    lines.push(WrappableLine::plain(Line::from(Span::styled(note, muted))));
 }
 
 fn build_subagent_body_lines(
     view: &ResolvedSubagentView<'_>,
     elapsed: &str,
+    max_width: usize,
     theme: &ThemePalette,
-) -> Vec<Line<'static>> {
+) -> Vec<WrappableLine> {
     let mut lines = Vec::new();
     match view.snapshot {
         Some(snap) if !snap.entries.is_empty() => {
             if snap.truncated {
-                lines.push(Line::from(Span::styled(
+                lines.push(WrappableLine::plain(Line::from(Span::styled(
                     " ... showing most recent entries",
                     Style::default()
                         .fg(theme.muted)
                         .add_modifier(Modifier::ITALIC),
-                )));
-                lines.push(Line::raw(""));
+                ))));
+                lines.push(WrappableLine::plain(Line::raw("")));
             }
             for entry in &snap.entries {
-                push_rich_entry_lines(&mut lines, entry, theme);
+                push_rich_entry_lines(&mut lines, entry, max_width, theme);
             }
         }
         Some(snap) if snap.has_rich_log => {
@@ -326,10 +409,10 @@ fn build_subagent_body_lines(
             } else {
                 " No subagent transcript entries recorded."
             };
-            lines.push(Line::from(Span::styled(
+            lines.push(WrappableLine::plain(Line::from(Span::styled(
                 empty_msg,
                 Style::default().fg(theme.muted),
-            )));
+            ))));
         }
         _ => {
             push_fallback_status_card(&mut lines, view, elapsed, theme);
@@ -403,9 +486,8 @@ pub(super) fn render_subagent_inspector_pane(
         };
     }
 
-    let raw_lines = build_subagent_body_lines(&view, &elapsed, theme);
-    let (wrapped, meta) =
-        crate::markdown::wrap_styled_lines_plain_with_meta(raw_lines, inner.width as usize);
+    let raw_lines = build_subagent_body_lines(&view, &elapsed, inner.width as usize, theme);
+    let (wrapped, meta) = wrap_tagged_lines_with_meta(raw_lines, inner.width as usize);
     let max_scroll = wrapped.len().saturating_sub(inner.height as usize);
     let scroll_y = if state.interaction.subagent_inspector_scroll.auto_follow {
         max_scroll
@@ -595,5 +677,84 @@ mod tests {
         assert!(out.contains("aren't exposed by this provider"), "{out}");
         assert!(!out.contains('\u{2716}'));
         assert!(!out.contains('\u{2699}'));
+    }
+
+    #[test]
+    fn populates_link_ranges_for_markdown_and_bare_urls_in_subagent_entries() {
+        let mut app = App::new();
+        app.inspect_subagent("a1", "sa-links");
+        app.apply_subagent_transcript_loaded(
+            "a1",
+            "sa-links",
+            Some(SubagentTranscriptSnapshot {
+                thread_id: "a1".to_string(),
+                subagent_id: "sa-links".to_string(),
+                role: "Researcher".to_string(),
+                agent_type: "research".to_string(),
+                model: Some("sonnet".to_string()),
+                status: SubagentStatus::Completed,
+                started_at_ms: 0,
+                activity: None,
+                has_rich_log: true,
+                seq: 1,
+                truncated: false,
+                entries: vec![mk_entry(
+                    SubagentTranscriptEntryKind::Message,
+                    "Read [Grein](https://grein.dev)",
+                    Some("Also check https://example.org/docs/page"),
+                )],
+            }),
+        );
+
+        let mut term = Terminal::new(TestBackend::new(40, 14)).unwrap();
+        let theme = app.ui_prefs.theme_palette.clone();
+        let mut captured_lines = Arc::new(Vec::new());
+        let mut captured_meta = Arc::new(Vec::new());
+        term.draw(|f| {
+            let res = render_subagent_inspector_pane(
+                f,
+                f.area(),
+                &app,
+                &theme,
+                SubagentPaneOptions {
+                    parent_thread_id: "a1",
+                    subagent_id: "sa-links",
+                    borders: Borders::ALL,
+                    pane_focused: true,
+                    selection_active: false,
+                    slot_id: None,
+                    slot_badge: None,
+                    capture_lines: true,
+                },
+            );
+            captured_lines = res.lines;
+            captured_meta = res.meta;
+        })
+        .unwrap();
+
+        let plain_lines: Vec<String> = captured_lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let title_idx = plain_lines
+            .iter()
+            .position(|l| l.contains("Grein"))
+            .expect("title line missing");
+        let grein_col = plain_lines[title_idx].find("Grein").unwrap();
+        assert_eq!(
+            captured_meta[title_idx].link_at(grein_col),
+            Some("https://grein.dev")
+        );
+        assert_eq!(captured_meta[title_idx].link_at(0), None);
+
+        let detail_idx = plain_lines
+            .iter()
+            .position(|l| l.contains("https://example.org"))
+            .expect("detail bare URL line missing");
+        let url_col = plain_lines[detail_idx].find("https://").unwrap();
+        assert_eq!(
+            captured_meta[detail_idx].link_at(url_col),
+            Some("https://example.org/docs/page")
+        );
     }
 }

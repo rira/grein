@@ -7,6 +7,7 @@ use crate::clipboard::{ChainedClipboardDriver, ClipboardPort};
 use crate::engine_port::{
     PermissionDecisionPayload, PreferencesPort, SideQuestionContextMode, UserPreferencesSnapshot,
 };
+use crate::link_opener::LinkOpenerPort;
 use crate::pager::{DefaultPagerRunner, PagerRunner};
 use crate::terminal::{TerminalAdapter, TerminalEnv};
 
@@ -49,6 +50,7 @@ pub enum TuiExitReason {
 pub struct TuiServices {
     pub clipboard: Arc<dyn ClipboardPort>,
     pub pager: Arc<dyn PagerRunner>,
+    pub link_opener: Arc<dyn LinkOpenerPort>,
     pub preferences: Arc<dyn PreferencesPort>,
     pub terminal: Arc<dyn TerminalAdapter>,
     pub sandbox_mode: bool,
@@ -63,6 +65,7 @@ impl TuiServices {
         Self {
             clipboard,
             pager,
+            link_opener: crate::link_opener::providers::default_link_opener(),
             preferences: Arc::new(NoopPreferencesPort),
             terminal: crate::terminal::providers::default_adapter(&TerminalEnv::from_env()),
             sandbox_mode: false,
@@ -80,6 +83,11 @@ impl TuiServices {
 
     pub fn with_pager(mut self, pager: Arc<dyn PagerRunner>) -> Self {
         self.pager = pager;
+        self
+    }
+
+    pub fn with_link_opener(mut self, link_opener: Arc<dyn LinkOpenerPort>) -> Self {
+        self.link_opener = link_opener;
         self
     }
 
@@ -127,6 +135,7 @@ impl Default for TuiServices {
         Self {
             clipboard: Arc::new(ChainedClipboardDriver::default()),
             pager: Arc::new(DefaultPagerRunner::new()),
+            link_opener: crate::link_opener::providers::default_link_opener(),
             preferences: Arc::new(NoopPreferencesPort),
             terminal: crate::terminal::providers::default_adapter(&TerminalEnv::from_env()),
             sandbox_mode: false,
@@ -143,6 +152,7 @@ impl std::fmt::Debug for TuiServices {
         f.debug_struct("TuiServices")
             .field("clipboard", &"<dyn ClipboardPort>")
             .field("pager", &"<dyn PagerRunner>")
+            .field("link_opener", &"<dyn LinkOpenerPort>")
             .field("preferences", &"<dyn PreferencesPort>")
             .field("terminal", &"<dyn TerminalAdapter>")
             .field("sandbox_mode", &self.sandbox_mode)
@@ -420,5 +430,8 @@ pub enum AppAction {
     FetchSubagentTranscript {
         thread_id: String,
         subagent_id: String,
+    },
+    OpenLink {
+        url: String,
     },
 }

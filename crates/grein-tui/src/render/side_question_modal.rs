@@ -7,7 +7,7 @@ use ratatui::Frame;
 use crate::app::{AppState, SideQuestionModal};
 use crate::keymap::KeymapPreset;
 use crate::markdown::{
-    render_markdown_tagged_with_width_and_theme, str_display_width, wrap_tagged_lines_with_meta,
+    render_markdown_tagged_with_options, str_display_width, wrap_tagged_lines_with_meta,
     LineMeta,
 };
 use crate::selection::{apply_selection_highlight, SelectionPane};
@@ -144,7 +144,7 @@ fn build_side_question_body_lines(
 
         if !ex.answer.trim().is_empty() {
             let tagged =
-                render_markdown_tagged_with_width_and_theme(&ex.answer, wrap_width.max(8), theme);
+                render_markdown_tagged_with_options(&ex.answer, wrap_width.max(8), theme, false);
             let (md_lines, md_meta) = wrap_tagged_lines_with_meta(tagged, wrap_width);
             lines.extend(md_lines);
             meta.extend(md_meta);
@@ -342,4 +342,47 @@ pub(super) fn render_side_question_modal(
         rendered_lines: body_lines,
         rendered_meta: body_meta,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::SideQuestionExchange;
+    use crate::engine_port::SideQuestionContextMode;
+
+    #[test]
+    fn side_question_modal_preserves_link_ranges_across_wrapping() {
+        let mut modal = SideQuestionModal::new(
+            SideQuestionContextMode::Btw,
+            None,
+            "q-1".to_string(),
+        );
+        modal.exchanges.push(SideQuestionExchange {
+            question: "Where is the guide?".to_string(),
+            answer: "Check [docs](https://example.com/guide) and https://example.com/very/long/endpoint/path".to_string(),
+            thought: String::new(),
+            error: None,
+        });
+
+        let theme = ThemePalette::default();
+        let (lines, meta) = build_side_question_body_lines(&modal, 28, 0, &theme);
+        assert_eq!(lines.len(), meta.len());
+
+        let docs_row = lines
+            .iter()
+            .position(|l| l.spans.iter().any(|s| s.content.contains("docs")))
+            .expect("docs line missing");
+        let docs_text: String = lines[docs_row].spans.iter().map(|s| s.content.as_ref()).collect();
+        let docs_col = crate::markdown::str_display_width(&docs_text[..docs_text.find("docs").unwrap()]);
+        assert_eq!(meta[docs_row].link_at(docs_col), Some("https://example.com/guide"));
+
+        assert!(
+            meta.iter().any(|m| {
+                m.link_ranges
+                    .iter()
+                    .any(|r| r.url.as_ref() == "https://example.com/very/long/endpoint/path")
+            }),
+            "wrapped bare URL link_ranges missing from /btw modal meta"
+        );
+    }
 }

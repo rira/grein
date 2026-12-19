@@ -55,7 +55,7 @@ pub(crate) fn format_compact_tokens(tokens: u64) -> String {
 }
 
 pub(super) fn display_width(text: &str) -> usize {
-    text.chars().map(crate::markdown::char_display_width).sum()
+    crate::markdown::str_display_width(text)
 }
 
 pub(super) fn normalize_single_line(text: &str) -> String {
@@ -170,6 +170,36 @@ fn push_plain_lines(out: &mut Vec<WrappableLine>, lines: Vec<Line<'static>>) {
     out.extend(lines.into_iter().map(WrappableLine::plain));
 }
 
+fn wrap_user_markdown_tagged(
+    clean: &str,
+    wrap_width: Option<usize>,
+    theme: &ThemePalette,
+) -> (Vec<Line<'static>>, Vec<crate::markdown::LineMeta>) {
+    let md_tagged = crate::markdown::render_user_markdown_tagged_with_width_and_theme(
+        clean,
+        wrap_width,
+        theme,
+    );
+    match wrap_width {
+        Some(w) => crate::markdown::wrap_tagged_lines_with_meta(md_tagged, w),
+        None => {
+            let meta = md_tagged
+                .iter()
+                .map(|w| crate::markdown::LineMeta {
+                    soft_wrapped: w.soft_wrapped,
+                    joined_by_space: w.joined_by_space,
+                    hanging_indent_cols: w.hanging_indent_cols,
+                    table_row: w.table_row.clone().map(Box::new),
+                    inline_code_ranges: w.inline_code_ranges.clone(),
+                    link_ranges: w.link_ranges.clone(),
+                })
+                .collect();
+            let lines = md_tagged.into_iter().map(|w| w.line).collect();
+            (lines, meta)
+        }
+    }
+}
+
 pub(super) fn render_block_with_theme_tagged(
     block: &TranscriptBlock,
     width: usize,
@@ -181,7 +211,6 @@ pub(super) fn render_block_with_theme_tagged(
             content, status, ..
         } => {
             let is_active = *status == UserTurnStatus::Active;
-            let mut plain_out = Vec::new();
             let prompt_style = if is_active {
                 Style::default()
                     .fg(theme.accent)
@@ -208,59 +237,40 @@ pub(super) fn render_block_with_theme_tagged(
             let clean = trim_trailing_newlines(content);
             if clean.is_empty() {
                 if is_active {
-                    plain_out.push(Line::from(vec![
+                    out.push(WrappableLine::plain(Line::from(vec![
                         Span::styled("❯ ", prompt_style),
                         active_pill(),
-                    ]));
+                    ])));
                 } else {
-                    plain_out.push(Line::from(Span::styled("❯ ", prompt_style)));
+                    out.push(WrappableLine::plain(Line::from(Span::styled("❯ ", prompt_style))));
                 }
-                push_plain_lines(out, plain_out);
                 return;
             }
             if starts_with_code_fence(clean) {
-                let md_lines = crate::markdown::render_user_markdown_lines_with_width_and_theme(
-                    clean,
-                    (width > 0).then_some(width),
-                    theme,
-                );
-                let body = if width > 0 {
-                    crate::markdown::wrap_styled_lines(md_lines, width)
-                } else {
-                    md_lines
-                };
+                let (body_lines, body_meta) =
+                    wrap_user_markdown_tagged(clean, (width > 0).then_some(width), theme);
                 if is_active {
-                    plain_out.push(Line::from(vec![
+                    out.push(WrappableLine::plain(Line::from(vec![
                         Span::styled("❯ ", prompt_style),
                         active_pill(),
-                    ]));
+                    ])));
                 } else {
-                    plain_out.push(Line::from(Span::styled("❯", prompt_style)));
+                    out.push(WrappableLine::plain(Line::from(Span::styled("❯", prompt_style))));
                 }
-                plain_out.extend(body);
-                push_plain_lines(out, plain_out);
+                for (line, meta) in body_lines.into_iter().zip(body_meta) {
+                    let mut w = WrappableLine::plain(line);
+                    w.table_row = meta.table_row.map(|b| *b);
+                    w.inline_code_ranges = meta.inline_code_ranges;
+                    w.link_ranges = meta.link_ranges;
+                    w.soft_wrapped = meta.soft_wrapped;
+                    w.joined_by_space = meta.joined_by_space;
+                    w.hanging_indent_cols = meta.hanging_indent_cols;
+                    out.push(w);
+                }
                 return;
             }
             let inner_width = (width > 0).then(|| width.saturating_sub(2).max(1));
-            let md_tagged = crate::markdown::render_user_markdown_tagged_with_width_and_theme(
-                clean,
-                inner_width,
-                theme,
-            );
-            let (wrapped, wrapped_meta) = match inner_width {
-                Some(w) => crate::markdown::wrap_tagged_lines_with_meta(md_tagged, w),
-                None => {
-                    let meta = md_tagged
-                        .iter()
-                        .map(|w| crate::markdown::LineMeta {
-                            inline_code_ranges: w.inline_code_ranges.clone(),
-                            ..Default::default()
-                        })
-                        .collect();
-                    let lines = md_tagged.into_iter().map(|w| w.line).collect();
-                    (lines, meta)
-                }
-            };
+            let (wrapped, wrapped_meta) = wrap_user_markdown_tagged(clean, inner_width, theme);
             if wrapped.is_empty() {
                 if is_active {
                     out.push(WrappableLine::plain(Line::from(vec![
@@ -302,9 +312,22 @@ pub(super) fn render_block_with_theme_tagged(
                         r
                     })
                     .collect();
+                w.link_ranges = meta
+                    .link_ranges
+                    .into_iter()
+                    .map(|mut r| {
+                        r.col_start += 2;
+                        r.col_end += 2;
+                        r
+                    })
+                    .collect();
                 w.soft_wrapped = idx > 0 && meta.soft_wrapped;
                 w.joined_by_space = meta.joined_by_space;
-                w.hanging_indent_cols = if idx > 0 && meta.soft_wrapped { 2 } else { 0 };
+                w.hanging_indent_cols = if idx > 0 && meta.soft_wrapped {
+                    2 + meta.hanging_indent_cols
+                } else {
+                    0
+                };
                 out.push(w);
             }
             if is_active && !appended_pill_inline {
@@ -340,6 +363,10 @@ pub(super) fn render_block_with_theme_tagged(
                     spans.extend(first.line.spans);
                     first.line.spans = spans;
                     for r in &mut first.inline_code_ranges {
+                        r.col_start += 2;
+                        r.col_end += 2;
+                    }
+                    for r in &mut first.link_ranges {
                         r.col_start += 2;
                         r.col_end += 2;
                     }

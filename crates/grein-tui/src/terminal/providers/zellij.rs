@@ -30,6 +30,7 @@ impl TerminalAdapter for ZellijProvider {
                 timeout_ms: ZELLIJ_KITTY_PROBE_TIMEOUT_MS,
             },
             osc52_clipboard: true,
+            osc8_hyperlinks: false,
             focus_events: true,
             bracketed_paste: true,
             notes: vec![

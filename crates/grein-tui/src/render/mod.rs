@@ -15,6 +15,7 @@ mod pin_modal;
 mod profile_modal;
 pub mod queued_strip;
 pub mod quick_switcher_modal;
+pub mod screen_links;
 mod session_picker;
 mod settings_modal;
 pub(crate) mod side_question_modal;
@@ -46,6 +47,7 @@ pub(crate) use layout::contrast_fg_for_bg;
 pub use panes::{build_transcript_wrapped_lines, build_transcript_wrapped_lines_with_meta};
 pub(crate) use profile_modal::badge_tone_color;
 pub use queued_strip::{queued_strip_height, QueuedStripHitMap, QueuedStripItemHit};
+pub use screen_links::collect_screen_link_runs_from_meta;
 pub use settings_modal::SettingsModalHitMap;
 pub use side_question_modal::SideQuestionModalHitMap;
 pub use sidebar::render_tree_view;
@@ -192,7 +194,7 @@ fn render_sidebar_overflow_overlay(
     tree_focused: bool,
     tree_result: &TreeRenderResult,
     theme: &ThemePalette,
-) {
+) -> Option<Rect> {
     if !(tree_focused
         && !state.ui_prefs.sidebar_hidden
         && !state.has_active_modal()
@@ -200,7 +202,7 @@ fn render_sidebar_overflow_overlay(
         && state.interaction.rename_prompt.is_none()
         && state.ui_prefs.sidebar_layout.overflow)
     {
-        return;
+        return None;
     }
     if let Some((ov_x, ov_y, ref ov_line)) = tree_result.overflow_line {
         let max_x = f.area().x + f.area().width;
@@ -212,8 +214,10 @@ fn render_sidebar_overflow_overlay(
                 Paragraph::new(ov_line.clone()).style(Style::default().bg(theme.selection_bg)),
                 ov_area,
             );
+            return Some(ov_area);
         }
     }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -309,7 +313,12 @@ fn render_app_inner(
             initial_cwd,
             cache,
         );
-        render_sidebar_overflow_overlay(f, state, tree_focused, &tree_result, theme);
+        let mut occluded_rects = split_out.occluded_rects;
+        if let Some(ov_area) =
+            render_sidebar_overflow_overlay(f, state, tree_focused, &tree_result, theme)
+        {
+            occluded_rects.push(ov_area);
+        }
         let visible_sa_count = split_panes::visible_split_subagent_count(state);
         let effective_search = split_out
             .updated_search
@@ -338,6 +347,12 @@ fn render_app_inner(
             &mut help_max_scroll,
             &mut rendered_permission_scroll,
             &mut permission_max_scroll,
+        );
+        finalize_screen_link_overlay(
+            state,
+            split_out.link_runs,
+            &occluded_rects,
+            side_question_modal_hit_map.as_ref(),
         );
         let terminal_inner_size = split_out
             .terminal_sizes
@@ -443,6 +458,8 @@ fn render_app_inner(
     let mut transcript_scroll_y_usize = 0usize;
     let mut rendered_lines: Arc<Vec<Line<'static>>> = Arc::new(Vec::new());
     let mut rendered_meta: Arc<Vec<LineMeta>> = Arc::new(Vec::new());
+    let collect_links = state.interaction.screen_link_overlay.is_some();
+    let mut link_runs = Vec::new();
 
     if showing_worktrees_diff {
         let diff_res = render_worktree_diff_pane(
@@ -482,15 +499,26 @@ fn render_app_inner(
                 selection_active: true,
                 slot_id: None,
                 slot_badge: None,
-                capture_lines,
+                capture_lines: capture_lines || collect_links,
             },
         );
         subagent_max_scroll = Some(sub_res.max_scroll);
         max_scroll_usize = sub_res.max_scroll;
         transcript_scroll_y_usize = sub_res.scroll_y;
         right_inner = sub_res.inner_rect;
-        rendered_lines = sub_res.lines;
-        rendered_meta = sub_res.meta;
+        if collect_links {
+            if let Some(rect) = right_inner {
+                link_runs.extend(screen_links::collect_screen_link_runs_from_meta(
+                    rect,
+                    transcript_scroll_y_usize,
+                    &sub_res.meta,
+                ));
+            }
+        }
+        if capture_lines {
+            rendered_lines = sub_res.lines;
+            rendered_meta = sub_res.meta;
+        }
     } else if display_is_terminal {
         right_inner = render_terminal_pane_with_color_support(
             f,
@@ -554,6 +582,7 @@ fn render_app_inner(
         updated_search = t_res.updated_search;
         rendered_lines = t_res.lines;
         rendered_meta = t_res.meta;
+        link_runs = t_res.link_runs;
     }
 
     if let Some(plan_area) = layout.plan_strip_area {
@@ -568,8 +597,9 @@ fn render_app_inner(
 
     let mut composer_scroll_y = state.composer.composer_scroll_y;
     let mut composer_inner: Option<Rect> = None;
+    let mut occluded_rects = Vec::new();
     if let Some(composer_layout) = composer_layout {
-        let (c_scroll, c_inner) = render_composer_pane(
+        let c_res = render_composer_pane(
             f,
             layout.composer_area,
             state,
@@ -578,11 +608,18 @@ fn render_app_inner(
             composer_focused,
             composer_layout,
         );
-        composer_scroll_y = c_scroll;
-        composer_inner = c_inner;
+        composer_scroll_y = c_res.scroll_y;
+        composer_inner = c_res.inner;
+        if let Some(popup_rect) = c_res.popup_area {
+            occluded_rects.push(popup_rect);
+        }
     }
 
-    render_sidebar_overflow_overlay(f, state, tree_focused, &tree_result, theme);
+    if let Some(ov_area) =
+        render_sidebar_overflow_overlay(f, state, tree_focused, &tree_result, theme)
+    {
+        occluded_rects.push(ov_area);
+    }
 
     if let Some(strip_area) = layout.subagent_strip_area {
         render_subagent_strip(f, strip_area, active_subagents, theme);
@@ -617,6 +654,12 @@ fn render_app_inner(
         &mut help_max_scroll,
         &mut rendered_permission_scroll,
         &mut permission_max_scroll,
+    );
+    finalize_screen_link_overlay(
+        state,
+        link_runs,
+        &occluded_rects,
+        side_question_modal_hit_map.as_ref(),
     );
 
     FrameLayoutOutput {
@@ -654,6 +697,32 @@ fn render_app_inner(
         split_agent_max_scrolls: Vec::new(),
         cursor_pos,
     }
+}
+
+fn finalize_screen_link_overlay(
+    state: &AppState,
+    mut link_runs: Vec<crate::terminal::ScreenLinkRun>,
+    occluded_rects: &[Rect],
+    side_question_hit_map: Option<&SideQuestionModalHitMap>,
+) {
+    let Some(overlay) = state.interaction.screen_link_overlay.as_ref() else {
+        return;
+    };
+    if let Some(hm) = side_question_hit_map {
+        screen_links::clip_runs_against_rect(&mut link_runs, hm.popup_area);
+        link_runs.extend(screen_links::collect_screen_link_runs_from_meta(
+            hm.body_area,
+            hm.scroll_y as usize,
+            &hm.rendered_meta,
+        ));
+    } else if state.has_active_modal() || state.is_palette_active() {
+        link_runs.clear();
+    } else {
+        for &rect in occluded_rects {
+            screen_links::clip_runs_against_rect(&mut link_runs, rect);
+        }
+    }
+    screen_links::sync_screen_link_overlay(Some(overlay), link_runs);
 }
 
 #[allow(clippy::too_many_arguments)]

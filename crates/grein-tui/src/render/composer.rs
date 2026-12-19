@@ -727,6 +727,12 @@ pub(crate) fn render_composer_attachment_chips(
     1
 }
 
+pub(super) struct ComposerPaneRenderOutput {
+    pub(super) scroll_y: u16,
+    pub(super) inner: Option<Rect>,
+    pub(super) popup_area: Option<Rect>,
+}
+
 pub(super) fn render_composer_pane(
     f: &mut Frame,
     composer_area: Rect,
@@ -735,7 +741,7 @@ pub(super) fn render_composer_pane(
     thread_id: &str,
     composer_focused: bool,
     composer_layout: ComposerVisualLayout,
-) -> (u16, Option<Rect>) {
+) -> ComposerPaneRenderOutput {
     let visual_line_count = composer_layout.lines.len().max(1) as u16;
     let composer_inner_width = composer_area.width.saturating_sub(2);
     let active_completion = state.composer.composer_completion.as_ref().filter(|ac| {
@@ -943,11 +949,23 @@ pub(super) fn render_composer_pane(
         }
     }
 
-    if composer_focused && state.worktree_panel.worktree_autocomplete_open && !state.has_active_modal() {
-        super::modals::render_worktree_autocomplete_popup(f, composer_area, state, theme);
-    } else if composer_focused && !state.has_active_modal() && !state.interaction.transcript_search.editing {
-        super::slash_popup::render_slash_popup(f, composer_area, state, theme);
-    }
+    let popup_area = if composer_focused
+        && state.worktree_panel.worktree_autocomplete_open
+        && !state.has_active_modal()
+    {
+        super::modals::render_worktree_autocomplete_popup(f, composer_area, state, theme)
+    } else if composer_focused
+        && !state.has_active_modal()
+        && !state.interaction.transcript_search.editing
+    {
+        super::slash_popup::render_slash_popup(f, composer_area, state, theme)
+    } else {
+        None
+    };
 
-    (composer_scroll_y, composer_inner)
+    ComposerPaneRenderOutput {
+        scroll_y: composer_scroll_y,
+        inner: composer_inner,
+        popup_area,
+    }
 }

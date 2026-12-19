@@ -28,6 +28,7 @@ impl TerminalAdapter for AlacrittyProvider {
             color: ColorCapability::TrueColor,
             keyboard_protocol: KeyboardProtocolPolicy::KittyDisambiguate,
             osc52_clipboard: true,
+            osc8_hyperlinks: true,
             focus_events: true,
             bracketed_paste: true,
             notes: vec!["Alacritty adapter (TrueColor, Kitty disambiguate, OSC 52)".to_string()],

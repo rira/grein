@@ -327,7 +327,12 @@ impl App {
         true
     }
 
-    fn finish_split_drag_selection(&mut self, hits: &[SplitPaneHit], pos: Position) -> bool {
+    fn finish_split_drag_selection(
+        &mut self,
+        hits: &[SplitPaneHit],
+        pos: Position,
+        modifiers: KeyModifiers,
+    ) -> bool {
         let Some(mut sel) = self.interaction.pane_selection.take() else {
             self.interaction.frozen_pty_snapshot = None;
             self.split.selection_slot = None;
@@ -360,6 +365,20 @@ impl App {
                 self.focus_split_slot_from_mouse(&hit);
                 if !self.has_active_modal() {
                     self.interaction.last_click_info = saved_click_info;
+                }
+                if !self.has_active_modal()
+                    && !matches!(
+                        hit.kind,
+                        SplitPaneKind::Terminal | SplitPaneKind::EmptyStage | SplitPaneKind::Group
+                    )
+                    && !self.is_queued_strip_hit_at(pos)
+                {
+                    let _ = self.maybe_queue_link_click(
+                        &hit.rendered_meta,
+                        sel.anchor,
+                        modifiers,
+                        click_count,
+                    );
                 }
             }
             return true;
@@ -439,7 +458,7 @@ impl App {
                     return self.update_split_drag_selection(&hits, pos);
                 }
                 MouseEventKind::Up(MouseButton::Left) => {
-                    return self.finish_split_drag_selection(&hits, pos);
+                    return self.finish_split_drag_selection(&hits, pos, mouse.modifiers);
                 }
                 _ => {}
             }
@@ -530,6 +549,9 @@ impl App {
                         lines: &hit.rendered_lines,
                         meta: &hit.rendered_meta,
                     });
+                    if mouse.modifiers != KeyModifiers::NONE {
+                        self.interaction.last_click_info = None;
+                    }
                     return true;
                 }
                 self.clear_pane_selection();

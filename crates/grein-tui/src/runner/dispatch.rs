@@ -880,6 +880,7 @@ pub(super) fn dispatch_action(
         | AppAction::SetMouseCapture(_)
         | AppAction::CopyToClipboard { .. }
         | AppAction::PasteClipboard { .. }
+        | AppAction::OpenLink { .. }
         | AppAction::Scrolled { .. }
         | AppAction::None => {}
     }

@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 
 use crate::app::{App, AppAction};
 use crate::engine_port::{AgentOptionsSnapshot, PreferencesPort, TuiEngineEvent, TuiEnginePort};
+use crate::link_opener::LinkOpenerPort;
 
 use super::dispatch::{dispatch_action, RunnerLocalEvent};
 use super::engine_events::apply_engine_event;
@@ -19,6 +20,17 @@ pub(super) struct RunnerDispatchPorts {
 }
 
 pub(super) const MAX_AGENT_OPTIONS_RETRIES: u8 = 3;
+pub(super) const MAX_IN_FLIGHT_LINK_OPENS: usize = 4;
+
+pub(super) struct LinkOpenLimiter(Arc<tokio::sync::Semaphore>);
+
+impl Default for LinkOpenLimiter {
+    fn default() -> Self {
+        Self(Arc::new(tokio::sync::Semaphore::new(
+            MAX_IN_FLIGHT_LINK_OPENS,
+        )))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingLocalUserTurn {
@@ -37,11 +49,37 @@ pub(super) struct RunnerDispatchState {
     pub(super) deferred_pops: HashMap<String, String>,
     pub(super) in_flight_pop_queue_ids: HashSet<String>,
     pub(super) clipboard_tasks: Vec<tokio::task::JoinHandle<()>>,
+    pub(super) link_open_limiter: LinkOpenLimiter,
     pub(super) native_copy_tail: Option<tokio::sync::oneshot::Receiver<()>>,
     pub(super) paste_token_seq: u64,
     pub(super) paste_deadline: Option<(u64, tokio::time::Instant)>,
     pub(super) requested_agent_options: HashSet<String>,
     pub(super) agent_options_retries: HashMap<String, (u8, std::time::Instant)>,
+}
+
+fn spawn_open_link(
+    link_opener: Arc<dyn LinkOpenerPort>,
+    url: String,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let _permit = _permit;
+        let result = tokio::task::spawn_blocking(move || link_opener.open_url(&url)).await;
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                    "Open link failed: {err}"
+                )));
+            }
+            Err(join_err) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                    "Open link failed: {join_err}"
+                )));
+            }
+        }
+    })
 }
 
 pub(super) fn drain_pending_actions(
@@ -59,6 +97,17 @@ pub(super) fn drain_pending_actions(
                         "Mouse capture failed: {err}"
                     )));
                 }
+            }
+            continue;
+        }
+        if let AppAction::OpenLink { url } = action {
+            if let Ok(permit) = Arc::clone(&state.link_open_limiter.0).try_acquire_owned() {
+                state.clipboard_tasks.push(spawn_open_link(
+                    Arc::clone(&app.services.link_opener),
+                    url,
+                    ports.local_ev_tx.clone(),
+                    permit,
+                ));
             }
             continue;
         }

@@ -434,18 +434,18 @@ pub(super) fn render_worktree_autocomplete_popup(
     composer_area: Rect,
     state: &AppState,
     theme: &ThemePalette,
-) {
+) -> Option<Rect> {
     if composer_area.y < 3 || composer_area.width < 20 {
-        return;
+        return None;
     }
     let candidates = state.worktree_autocomplete_candidates();
     if candidates.is_empty() {
-        return;
+        return None;
     }
     let max_visible = candidates.len().min(8);
     let popup_height = (max_visible as u16 + 2).min(composer_area.y);
     if popup_height < 3 {
-        return;
+        return None;
     }
     let popup_y = composer_area.y.saturating_sub(popup_height);
     let popup_area = Rect::new(composer_area.x, popup_y, composer_area.width, popup_height);
@@ -456,7 +456,7 @@ pub(super) fn render_worktree_autocomplete_popup(
     f.render_widget(block, popup_area);
 
     if inner.width == 0 || inner.height == 0 {
-        return;
+        return Some(popup_area);
     }
 
     let selected = state.worktree_panel.worktree_autocomplete_idx.min(candidates.len() - 1);
@@ -565,4 +565,5 @@ pub(super) fn render_worktree_autocomplete_popup(
         .collect();
 
     f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
+    Some(popup_area)
 }
