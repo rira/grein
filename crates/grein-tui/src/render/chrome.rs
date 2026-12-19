@@ -267,6 +267,19 @@ fn join_hint_segments(segments: Vec<Option<String>>) -> String {
         .join(" · ")
 }
 
+fn busy_target_cue(state: &AppState, thread_id: &str) -> Option<String> {
+    let preview = state.active_turn_preview(thread_id, 24);
+    if state.split.is_split() {
+        let title = state.display_title_for(thread_id, thread_id);
+        match preview {
+            Some(p) => Some(format!("[{title}] \"{p}\"")),
+            None => Some(format!("[{title}]")),
+        }
+    } else {
+        preview.map(|p| format!("\"{p}\""))
+    }
+}
+
 fn format_write_status_hints(
     state: &AppState,
     active_is_terminal: bool,
@@ -293,7 +306,12 @@ fn format_write_status_hints(
             return format!("{manage_key} manage");
         }
         if is_busy {
-            return format!("Esc cancel · {manage_key} manage");
+            return join_hint_segments(vec![
+                Some("Esc cancel".to_string()),
+                Some(format!("{manage_key} manage")),
+                Some("Ctrl+C cancel".to_string()),
+                busy_target_cue(state, state.active_thread_id()),
+            ]);
         }
         return format!("{manage_key} manage · {help_segment}");
     }
@@ -350,6 +368,8 @@ fn format_write_status_hints(
             Some("Esc cancel".to_string()),
             Some(format!("{manage_key} manage")),
             Some(zoom_segment),
+            Some("Ctrl+C cancel".to_string()),
+            busy_target_cue(state, state.active_thread_id()),
         ]);
     }
 
@@ -451,7 +471,10 @@ pub(super) fn render_status_bar_with_theme(
 
     let is_busy = !active_is_terminal
         && !active_is_group
-        && (matches!(status, "streaming" | "executing" | "thinking")
+        && (matches!(
+            status,
+            "streaming" | "executing" | "thinking" | "connecting" | "waiting" | "cancelling"
+        ) || state.thread_store.cancelling_threads.contains_key(active_id)
             || active_tool.is_some()
             || thought.is_some());
 

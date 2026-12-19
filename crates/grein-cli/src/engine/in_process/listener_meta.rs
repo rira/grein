@@ -243,3 +243,55 @@ pub(super) fn extract_billed_tokens(usage: Option<AcpUsage>) -> Option<u64> {
     };
     (total > 0).then_some(total)
 }
+
+pub(super) fn is_cancel_stop_reason(reason: &str) -> bool {
+    matches!(
+        reason.trim().to_ascii_lowercase().as_str(),
+        "cancelled" | "canceled" | "interrupted" | "user_cancelled" | "abort" | "aborted"
+    )
+}
+
+pub(super) fn drain_local_command_outputs(buf: &mut String, chunk: &str) -> Option<String> {
+    const TAGS: [(&str, &str); 2] = [
+        ("<local-command-stdout>", "</local-command-stdout>"),
+        ("<local-command-stderr>", "</local-command-stderr>"),
+    ];
+    buf.push_str(chunk);
+    let mut parts = Vec::new();
+    loop {
+        let next = TAGS
+            .iter()
+            .filter_map(|(open, close)| {
+                let s = buf.find(open)?;
+                let after = s + open.len();
+                let e = buf[after..].find(close)? + after;
+                Some((s, after, e, close.len()))
+            })
+            .min_by_key(|(s, _, _, _)| *s);
+        let Some((start, content_start, end, close_len)) = next else {
+            break;
+        };
+        let inner = buf[content_start..end].trim();
+        if !inner.is_empty() {
+            parts.push(inner.to_string());
+        }
+        buf.drain(..end + close_len);
+        let _ = start;
+    }
+
+    let has_open_tag = TAGS.iter().any(|(open, _)| buf.contains(open));
+    if !has_open_tag {
+        if let Some(last_lt) = buf.rfind('<') {
+            let tail = &buf[last_lt..];
+            if TAGS.iter().any(|(open, _)| open.starts_with(tail)) {
+                buf.drain(..last_lt);
+            } else {
+                buf.clear();
+            }
+        } else {
+            buf.clear();
+        }
+    }
+
+    (!parts.is_empty()).then(|| format!("{}\n", parts.join("\n")))
+}

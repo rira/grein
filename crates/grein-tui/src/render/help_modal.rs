@@ -235,11 +235,11 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
     let (copy_keys, copy_desc) = match km.preset {
         KeymapPreset::MacOs => (
             "Cmd+C, Ctrl+Shift+C, Fn+drag".to_string(),
-            "Copy sel (right-click, Ctrl+C, :mouse off)".to_string(),
+            "Copy: Ctrl+Shift+C any, Ctrl+C focused, right-click".to_string(),
         ),
         KeymapPreset::Standard => (
-            "Ctrl+Shift+C/Ctrl+C, Fn+drag".to_string(),
-            "Copy sel (right-click, Cmd+C :mouse off/drag)".to_string(),
+            "Ctrl+Shift+C, Cmd+C, Fn+drag".to_string(),
+            "Copy: Ctrl+Shift+C any, Ctrl+C focused, right-click".to_string(),
         ),
     };
 
@@ -319,7 +319,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             section: WRITE_SEC,
             keys: copy_keys,
             description: copy_desc,
-            keywords: "keybind copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c fn+drag :mouse off",
+            keywords: "keybind copy selection clipboard mouse right-click ctrl+shift+c cmd+c ctrl+c fn+drag :mouse off focused pane",
         },
     ];
 

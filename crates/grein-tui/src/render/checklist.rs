@@ -11,6 +11,7 @@ use crate::theme::ThemePalette;
 
 use super::chrome::{format_elapsed_ms, truncate_single_line, SPINNER_FRAMES};
 use super::layout::theme_text_style;
+use super::live_phase::{format_elapsed_secs, resolve_live_thread_phase, LiveThreadPhase};
 
 const MAX_VISIBLE_PLAN_STEPS: usize = 6;
 const SHIMMER_WINDOW_CHARS: usize = 5;
@@ -94,7 +95,8 @@ pub fn plan_strip_height(state: &AppState, composer_hidden: bool) -> u16 {
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let has_active_thought = active_thought_line(state, active_id).is_some();
-    if plan.is_empty() && tools.is_empty() && !has_active_thought {
+    let phase = resolve_live_thread_phase(state, active_id);
+    if plan.is_empty() && tools.is_empty() && !has_active_thought && !phase.is_busy() {
         return 0;
     }
     if plan.is_empty() {
@@ -191,6 +193,143 @@ fn build_thinking_header_line(
         spans.push(Span::styled(elapsed_str, Style::default().fg(theme.muted)));
     }
     Line::from(spans)
+}
+
+fn build_live_phase_strip_line(
+    phase: &LiveThreadPhase,
+    spin: &str,
+    tick_count: u64,
+    max_width: usize,
+    theme: &ThemePalette,
+) -> Option<Line<'static>> {
+    match phase {
+        LiveThreadPhase::Cancelling => Some(Line::from(vec![
+            Span::styled(
+                "⊘ ",
+                Style::default()
+                    .fg(theme.warning)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("Cancelling…", theme_text_style(theme)),
+        ])),
+        LiveThreadPhase::PermissionRequired { tool_name } => {
+            let label = match tool_name {
+                Some(t) => format!(
+                    "Permission required: {}",
+                    truncate_single_line(t, max_width.saturating_sub(24).max(8))
+                ),
+                None => "Permission required".to_string(),
+            };
+            Some(Line::from(vec![
+                Span::styled(
+                    "⚠ ",
+                    Style::default()
+                        .fg(theme.warning)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    label,
+                    Style::default()
+                        .fg(theme.warning)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]))
+        }
+        LiveThreadPhase::RunningTools {
+            primary_name,
+            summary,
+            extra_count,
+            elapsed_s,
+            ..
+        } => {
+            let raw_label = summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(primary_name.as_str());
+            let suffix = if *extra_count > 0 {
+                format!(" (+{extra_count}) · {}", format_elapsed_secs(*elapsed_s))
+            } else {
+                format!(" · {}", format_elapsed_secs(*elapsed_s))
+            };
+            let fixed = spin.chars().count() + 1 + "Running ()".len() + suffix.chars().count();
+            let label = truncate_single_line(raw_label, max_width.saturating_sub(fixed).max(4));
+            Some(Line::from(vec![
+                Span::styled(
+                    format!("{spin} "),
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!("Running ({label})"), theme_text_style(theme)),
+                Span::styled(suffix, Style::default().fg(theme.muted)),
+            ]))
+        }
+        LiveThreadPhase::RunningSubagents {
+            count,
+            primary_activity,
+            elapsed_s,
+        } => {
+            let noun = if *count == 1 { "subagent" } else { "subagents" };
+            let elapsed_str = format!(" · {}", format_elapsed_secs(*elapsed_s));
+            let base = format!("{count} {noun}");
+            let label = match primary_activity {
+                Some(act) => {
+                    let act_budget = max_width
+                        .saturating_sub(2 + base.chars().count() + 3 + elapsed_str.chars().count())
+                        .max(4);
+                    format!("{base} · {}", truncate_single_line(act, act_budget))
+                }
+                None => base,
+            };
+            let mut spans = vec![Span::styled(
+                "◈ ",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            )];
+            spans.extend(shimmer_text_spans(
+                &label,
+                tick_count,
+                theme_text_style(theme),
+                theme.accent,
+            ));
+            spans.push(Span::styled(elapsed_str, Style::default().fg(theme.muted)));
+            Some(Line::from(spans))
+        }
+        LiveThreadPhase::Thinking { elapsed_s, .. }
+        | LiveThreadPhase::Responding { elapsed_s }
+        | LiveThreadPhase::Connecting { elapsed_s }
+        | LiveThreadPhase::WaitingForModel { elapsed_s } => {
+            let verb = match phase {
+                LiveThreadPhase::Thinking { .. } => "Thinking",
+                LiveThreadPhase::Responding { .. } => "Responding",
+                LiveThreadPhase::Connecting { .. } => "Connecting",
+                LiveThreadPhase::WaitingForModel { .. } => "Waiting for model",
+                _ => unreachable!(),
+            };
+            let elapsed_str = format!(" · {}", format_elapsed_secs(*elapsed_s));
+            let verb_budget = max_width
+                .saturating_sub(spin.chars().count() + 1 + elapsed_str.chars().count())
+                .max(4);
+            let label = truncate_single_line(verb, verb_budget);
+            let mut spans = vec![Span::styled(
+                format!("{spin} "),
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            )];
+            spans.extend(shimmer_text_spans(
+                &label,
+                tick_count,
+                theme_text_style(theme),
+                theme.accent,
+            ));
+            spans.push(Span::styled(elapsed_str, Style::default().fg(theme.muted)));
+            Some(Line::from(spans))
+        }
+        LiveThreadPhase::Error | LiveThreadPhase::Idle => None,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -373,7 +512,8 @@ pub(super) fn render_plan_strip_with_theme(
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let active_thought = active_thought_line(state, active_id);
-    if plan.is_empty() && tools.is_empty() && active_thought.is_none() {
+    let phase = resolve_live_thread_phase(state, active_id);
+    if plan.is_empty() && tools.is_empty() && active_thought.is_none() && !phase.is_busy() {
         return;
     }
     if theme.panel_bg != Color::Reset {
@@ -394,14 +534,24 @@ pub(super) fn render_plan_strip_with_theme(
     let turn_started_ms = state.thread_store.thread_turn_started_ms.get(active_id).copied();
 
     let mut lines = Vec::with_capacity(area.height as usize);
-    if let Some(tool_line) =
+    let high_priority_phase = matches!(
+        phase,
+        LiveThreadPhase::Cancelling | LiveThreadPhase::PermissionRequired { .. }
+    );
+    if plan.is_empty() && high_priority_phase {
+        if let Some(phase_line) =
+            build_live_phase_strip_line(&phase, spin, state.tick_count, max_width, theme)
+        {
+            lines.push(phase_line);
+        }
+    } else if let Some(tool_line) =
         build_active_tool_line(tools, spin, !plan.is_empty(), now_ms, max_width, theme)
     {
         lines.push(tool_line);
     }
 
     if plan.is_empty() {
-        if tools.is_empty() {
+        if lines.is_empty() && tools.is_empty() {
             if let Some(thought) = active_thought {
                 lines.push(build_thinking_header_line(
                     thought,
@@ -412,6 +562,10 @@ pub(super) fn render_plan_strip_with_theme(
                     max_width,
                     theme,
                 ));
+            } else if let Some(phase_line) =
+                build_live_phase_strip_line(&phase, spin, state.tick_count, max_width, theme)
+            {
+                lines.push(phase_line);
             }
         }
     } else {

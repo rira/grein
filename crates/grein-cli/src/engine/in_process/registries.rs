@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use grein_acp::{
@@ -34,6 +34,9 @@ pub(super) enum SessionListenerCmd {
     },
     AbortSolicited {
         ack_tx: oneshot::Sender<bool>,
+    },
+    RestoreWaitingAfterPermission {
+        session_id: String,
     },
     SyncLeaf(NodeId),
 }
@@ -187,6 +190,131 @@ impl ThreadLockRegistry {
     pub(super) fn remove(&self, thread_id: &str) {
         if let Ok(mut guard) = self.locks.lock() {
             guard.remove(thread_id);
+        }
+    }
+}
+
+pub(super) struct StartupCancelToken {
+    cancelled: AtomicBool,
+    notify: Notify,
+}
+
+impl StartupCancelToken {
+    fn new() -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            notify: Notify::new(),
+        }
+    }
+
+    pub(super) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub(super) async fn cancelled(&self) {
+        loop {
+            let notified = self.notify.notified();
+            if self.is_cancelled() {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct StartupCancelRegistry {
+    tokens: Mutex<HashMap<String, Arc<StartupCancelToken>>>,
+}
+
+impl StartupCancelRegistry {
+    pub(super) fn register(&self, thread_id: &str) -> Arc<StartupCancelToken> {
+        let token = Arc::new(StartupCancelToken::new());
+        if let Ok(mut guard) = self.tokens.lock() {
+            guard.insert(thread_id.to_string(), Arc::clone(&token));
+        }
+        token
+    }
+
+    pub(super) fn trigger(&self, thread_id: &str) -> bool {
+        let token = self
+            .tokens
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(thread_id).cloned());
+        if let Some(tok) = token {
+            tok.cancel();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn is_cancelled(&self, thread_id: &str) -> bool {
+        self.tokens
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(thread_id).map(|t| t.is_cancelled()))
+            .unwrap_or(false)
+    }
+
+    pub(super) fn remove_if_same(&self, thread_id: &str, token: &Arc<StartupCancelToken>) {
+        if let Ok(mut guard) = self.tokens.lock() {
+            if guard.get(thread_id).is_some_and(|t| Arc::ptr_eq(t, token)) {
+                guard.remove(thread_id);
+            }
+        }
+    }
+}
+
+pub(super) struct StartupCancelGuard {
+    runtime: Arc<super::EngineRuntime>,
+    thread_id: String,
+    token: Arc<StartupCancelToken>,
+    active: bool,
+}
+
+impl StartupCancelGuard {
+    pub(super) fn new(runtime: Arc<super::EngineRuntime>, thread_id: &str) -> Self {
+        let token = runtime.startup_cancels.register(thread_id);
+        Self {
+            runtime,
+            thread_id: thread_id.to_string(),
+            token,
+            active: true,
+        }
+    }
+
+    pub(super) async fn cancelled(&self) {
+        self.token.cancelled().await;
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.token.is_cancelled()
+    }
+
+    pub(super) fn clear_and_check_cancelled(&mut self) -> bool {
+        if self.active {
+            self.active = false;
+            self.runtime
+                .startup_cancels
+                .remove_if_same(&self.thread_id, &self.token);
+        }
+        self.token.is_cancelled()
+    }
+}
+
+impl Drop for StartupCancelGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.runtime
+                .startup_cancels
+                .remove_if_same(&self.thread_id, &self.token);
         }
     }
 }

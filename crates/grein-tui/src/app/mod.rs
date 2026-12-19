@@ -2,6 +2,7 @@ mod actions;
 mod agent_picker;
 mod command_registry;
 mod bindable_actions;
+mod cancel_ux;
 mod commands;
 mod completion;
 mod composer_state;
@@ -46,6 +47,8 @@ pub mod workspace_label;
 mod worktree_panel;
 mod worktrees;
 
+#[allow(unused_imports)]
+pub(crate) use cancel_ux::truncate_preview_text;
 #[allow(unused_imports)]
 pub(crate) use commands::{parse_config_arg, parse_term_cwd};
 pub use command_registry::{
@@ -251,12 +254,27 @@ impl App {
             .into_iter()
             .filter(|id| !self.is_terminal_exited(id))
             .count();
-        let busy_agents = self
+        let mut busy_ids: BTreeSet<&str> = self
             .thread_store
             .thread_statuses
-            .values()
-            .filter(|s| matches!(s.as_str(), "streaming" | "executing" | "thinking"))
-            .count();
+            .iter()
+            .filter(|(_, s)| {
+                matches!(
+                    s.as_str(),
+                    "streaming"
+                        | "executing"
+                        | "thinking"
+                        | "connecting"
+                        | "waiting"
+                        | "cancelling"
+                )
+            })
+            .map(|(id, _)| id.as_str())
+            .collect();
+        for id in self.thread_store.cancelling_threads.keys() {
+            busy_ids.insert(id.as_str());
+        }
+        let busy_agents = busy_ids.len();
         if active_terminals > 0 || busy_agents > 0 {
             self.clear_pane_selection_dragging();
             self.modals.set_quit_confirm(PendingQuitConfirm {

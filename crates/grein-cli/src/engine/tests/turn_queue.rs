@@ -824,7 +824,7 @@ async fn reset_thread_session_clears_queue_and_resume_preserves_live_queue() {
     state.lock().unwrap().hold_prompt = Some(hold_rx);
 
     engine.enqueue_thread_turn(&tid, "HOLD initial", &[]).await.unwrap();
-    wait_for_event(&mut rx, |e| matches!(e, TuiEngineEvent::UserTurnStarted { content, .. } if content == "HOLD initial")).await;
+    wait_for_event(&mut rx, |e| matches!(e, TuiEngineEvent::StreamChunk { content, .. } if content.contains("start:HOLD initial"))).await;
     engine.enqueue_thread_turn(&tid, "queued item", &[]).await.unwrap();
 
     engine.cancel_turn(&tid).await.unwrap();

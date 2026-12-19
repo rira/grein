@@ -325,6 +325,13 @@ impl App {
         }
     }
 
+    pub(crate) fn purge_permissions_for_thread(&mut self, thread_id: &str) {
+        if self.modals.purge_permissions_for_thread(thread_id) {
+            self.clear_unread_badge(thread_id);
+            self.promote_eligible_deferred_permissions();
+        }
+    }
+
     pub fn resolve_active_permission_payload(&mut self, payload: PermissionDecisionPayload) {
         if let Some(resolved) = self.modals.take_active_permission() {
             self.pending_actions

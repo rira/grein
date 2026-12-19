@@ -785,11 +785,47 @@ pub(super) fn render_composer_pane(
         } else {
             " Ctrl+Enter steer "
         };
-        if composer_inner_width as usize >= str_display_width(busy_hint) {
+        let right_hint_w = if composer_inner_width as usize >= str_display_width(busy_hint) {
             composer_block = composer_block.title_top(
                 Line::from(Span::styled(busy_hint, Style::default().fg(theme.muted)))
                     .right_aligned(),
             );
+            str_display_width(busy_hint)
+        } else {
+            0
+        };
+        if !state.composer.input_buffer.trim_start().starts_with('!') {
+            let left_budget = (composer_inner_width as usize).saturating_sub(right_hint_w + 1);
+            if left_budget >= 14 {
+                if let Some(cancel_preview) = state.thread_store.cancelling_threads.get(thread_id) {
+                    let prefix = " ⊘ Cancelling \"";
+                    let inner_max = left_budget.saturating_sub(str_display_width(prefix) + 2);
+                    if inner_max >= 3 {
+                        let clipped =
+                            crate::app::truncate_preview_text(cancel_preview, inner_max);
+                        composer_block = composer_block.title_top(
+                            Line::from(Span::styled(
+                                format!("{prefix}{clipped}\" "),
+                                Style::default().fg(theme.warning),
+                            ))
+                            .left_aligned(),
+                        );
+                    }
+                } else if let Some(preview) =
+                    state.active_turn_preview(thread_id, left_budget.saturating_sub(6).min(28))
+                {
+                    composer_block = composer_block.title_top(
+                        Line::from(vec![
+                            Span::styled(" ● ", Style::default().fg(theme.accent)),
+                            Span::styled(
+                                format!("\"{preview}\" "),
+                                Style::default().fg(theme.muted),
+                            ),
+                        ])
+                        .left_aligned(),
+                    );
+                }
+            }
         }
     }
     if let Some(footer_line) =

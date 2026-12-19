@@ -452,3 +452,26 @@ fn help_modal_popup_area_matches_rendered_narrow_popup_and_click_outside_dismiss
         }
     }
 }
+
+#[test]
+fn help_modal_copy_entry_notes_focused_ctrl_c_and_any_pane_ctrl_shift_c() {
+    use crate::keymap::KeymapPreset;
+
+    for preset in [KeymapPreset::Standard, KeymapPreset::MacOs] {
+        let mut app = AppState::default();
+        app.ui_prefs.keymap.preset = preset;
+        let entries = super::help_modal::build_help_entries(&app);
+        let copy_entry = entries
+            .iter()
+            .find(|e| e.keywords.contains("copy selection"))
+            .expect("copy help entry");
+        assert!(
+            copy_entry.description.contains("Ctrl+Shift+C")
+                && copy_entry.description.contains("any")
+                && copy_entry.description.contains("Ctrl+C")
+                && copy_entry.description.contains("focused"),
+            "copy description for {preset:?} must distinguish Ctrl+Shift+C (any pane) vs Ctrl+C (focused): {:?}",
+            copy_entry.description
+        );
+    }
+}

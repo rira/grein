@@ -6,9 +6,10 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::chrome::{
-    display_width, format_status_git_branch, tail_single_line, truncate_single_line, SPINNER_FRAMES,
+    display_width, format_status_git_branch, truncate_single_line, SPINNER_FRAMES,
 };
 use super::layout::theme_text_style;
+use super::live_phase::{plan_progress_label, resolve_live_thread_phase, LiveThreadPhase};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DropTier {
@@ -206,47 +207,18 @@ pub fn format_agent_footer_line(
         }
     }
 
-    let status = state
-        .thread_store.thread_statuses
-        .get(thread_id)
-        .map(String::as_str)
-        .unwrap_or("idle");
-    let active_tool = state
-        .thread_store.thread_active_tool
-        .get(thread_id)
-        .and_then(|t| t.as_deref())
-        .filter(|t| !t.trim().is_empty());
-    let thought = state
-        .thread_store.thread_thoughts
-        .get(thread_id)
-        .map(String::as_str)
-        .filter(|t| !t.trim().is_empty());
     let spin = SPINNER_FRAMES[(state.tick_count as usize) % SPINNER_FRAMES.len()];
-
-    let (live_status, status_color, compact_status) = if let Some(tool) = active_tool {
-        (
-            format!("{spin} tool: {tool}"),
+    let phase = resolve_live_thread_phase(state, thread_id);
+    let (live_status, status_color, compact_status) = match &phase {
+        LiveThreadPhase::RunningSubagents { elapsed_s, .. } if !vis.show_footer_subagents => (
+            format!(
+                "{spin} active · {}",
+                super::live_phase::format_elapsed_secs(*elapsed_s)
+            ),
             theme.accent,
-            Some(format!("{spin} tool")),
-        )
-    } else if let Some(th) = thought {
-        let preview = tail_single_line(th, 24);
-        (
-            format!("{spin} thinking: {preview}"),
-            theme.accent,
-            Some(format!("{spin} thinking")),
-        )
-    } else {
-        match status {
-            "thinking" => (format!("{spin} thinking"), theme.accent, None),
-            "executing" => (format!("{spin} executing"), theme.accent, None),
-            "streaming" => (format!("{spin} streaming"), theme.accent, None),
-            "error" => ("⚠ error".to_string(), theme.error, None),
-            "permission" | "permission_required" => {
-                ("⚠ permission".to_string(), theme.error, None)
-            }
-            _ => ("✓ idle".to_string(), theme.success, None),
-        }
+            Some(format!("{spin} active")),
+        ),
+        _ => phase.telemetry_text_and_style(spin, theme),
     };
 
     segments.push(TelemetrySegment {
@@ -256,7 +228,23 @@ pub fn format_agent_footer_line(
         compact_fallback: compact_status,
     });
 
-    if state.split.is_split() && vis.show_footer_subagents {
+    if let Some((plan_full, plan_compact, plan_active)) = plan_progress_label(state, thread_id) {
+        segments.push(TelemetrySegment {
+            text: plan_full,
+            style: Style::default().fg(if plan_active {
+                theme.accent
+            } else {
+                theme.muted
+            }),
+            tier: DropTier::Medium,
+            compact_fallback: Some(plan_compact),
+        });
+    }
+
+    if state.split.is_split()
+        && vis.show_footer_subagents
+        && !matches!(phase, LiveThreadPhase::RunningSubagents { .. })
+    {
         if let Some(subagents) = state
             .thread_store
             .thread_subagents

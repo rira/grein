@@ -501,9 +501,11 @@ fn empty_slash_turn_surfaces_notice_and_thread_error_routes_to_matching_thread()
     );
 
     // 2. Cancelled slash turn does NOT surface empty-turn warning
-    app.interaction.status_notice = Some("Cancelling active turn...".to_string());
     app.submit_composer_prompt("/unknown");
-    app.interaction.status_notice = Some("Cancelling active turn...".to_string());
+    app.thread_store
+        .cancelling_threads
+        .insert("t-1".to_string(), "/unknown".to_string());
+    app.interaction.status_notice = Some("Cancelling [t-1]: \"/unknown\"".to_string());
     apply_engine_event(
         &mut app,
         TuiEngineEvent::TurnCompleted {
@@ -511,6 +513,27 @@ fn empty_slash_turn_surfaces_notice_and_thread_error_routes_to_matching_thread()
             billed_tokens: None,
         },
     );
+    assert!(!app.thread_store.cancelling_threads.contains_key("t-1"));
+    assert!(
+        !app.interaction
+            .status_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("completed with no output"))
+    );
+
+    app.submit_composer_prompt("/unknown");
+    app.thread_store
+        .cancelling_threads
+        .insert("t-1".to_string(), "/unknown".to_string());
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::TurnCancelled {
+            thread_id: "t-1".to_string(),
+            stop_reason: Some("cancelled".to_string()),
+            billed_tokens: None,
+        },
+    );
+    assert!(!app.thread_store.cancelling_threads.contains_key("t-1"));
     assert!(
         !app.interaction
             .status_notice

@@ -41,6 +41,8 @@ pub(super) fn apply_user_turn_started(
             app.thread_store.thread_queued_turns.remove(&thread_id);
         }
     }
+    let removed_cancel = app.thread_store.cancelling_threads.remove(&thread_id);
+    app.clear_cancelling_notice_for(&thread_id, removed_cancel.as_deref());
 
     let display_prompt = format_user_display_prompt(&content, attachment_count);
     if matched_local {
@@ -317,11 +319,6 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             output,
             ..
         } => {
-            if let Some(ref call_id) = tool_call_id {
-                app.dopamine
-                    .turn_metrics
-                    .record_tool_finished(&thread_id, call_id);
-            }
             if let Some(tools) = app.thread_store.thread_active_tools.get_mut(&thread_id) {
                 let idx = match tool_call_id.as_deref() {
                     Some(call_id) => tools

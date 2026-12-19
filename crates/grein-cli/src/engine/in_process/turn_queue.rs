@@ -11,7 +11,7 @@ use tokio::task::AbortHandle;
 
 use super::super::types::{now_epoch_ms, parse_typed_id, storage_err, EngineError};
 use super::agent_turn_service::AgentTurnService;
-use super::EngineRuntime;
+use super::{EngineRuntime, StartupCancelGuard};
 
 #[derive(Clone)]
 pub(super) struct QueuedTurn {
@@ -628,7 +628,7 @@ impl AgentTurnService {
         &self,
         thread_id: String,
         worker_gen: u64,
-        initial_item: Option<QueuedTurn>,
+        initial_item: Option<(QueuedTurn, StartupCancelGuard)>,
     ) {
         let runtime = Arc::clone(&self.runtime);
         let profile_service = self.profile_service.clone();
@@ -642,10 +642,10 @@ impl AgentTurnService {
                 active: true,
             };
 
-            if let Some(item) = initial_item {
+            if let Some((item, cancel_guard)) = initial_item {
                 if let Ok(guard) = runtime.acquire_thread_turn_lock(&thread_id).await {
                     if service
-                        .execute_queued_turn_with_guard(&thread_id, item, guard)
+                        .execute_queued_turn_with_guard(&thread_id, item, guard, Some(cancel_guard))
                         .await
                         .is_err()
                     {
@@ -668,9 +668,16 @@ impl AgentTurnService {
                         }
                     }
                     PopOutcome::Run { item, event } => {
+                        let startup_cancel =
+                            StartupCancelGuard::new(Arc::clone(&runtime), &thread_id);
                         runtime.emit_tui(event);
                         if service
-                            .execute_queued_turn_with_guard(&thread_id, item, guard)
+                            .execute_queued_turn_with_guard(
+                                &thread_id,
+                                item,
+                                guard,
+                                Some(startup_cancel),
+                            )
                             .await
                             .is_err()
                         {
@@ -700,6 +707,7 @@ impl AgentTurnService {
         thread_id: &str,
         item: QueuedTurn,
         turn_guard: OwnedMutexGuard<()>,
+        pre_registered_cancel: Option<StartupCancelGuard>,
     ) -> Result<(), EngineError> {
         self.send_turn_inner_with_guard(
             thread_id,
@@ -707,6 +715,7 @@ impl AgentTurnService {
             &item.attachments,
             Some(item.queue_id),
             turn_guard,
+            pre_registered_cancel,
         )
         .await
         .map(|_| ())
@@ -734,7 +743,9 @@ impl AgentTurnService {
         };
         match self.runtime.turn_queues.enqueue(&canonical_id, item)? {
             EnqueuePlan::StartImmediately { item, worker_gen } => {
-                self.spawn_queue_worker(canonical_id, worker_gen, Some(item));
+                let cancel_guard =
+                    StartupCancelGuard::new(Arc::clone(&self.runtime), &canonical_id);
+                self.spawn_queue_worker(canonical_id, worker_gen, Some((item, cancel_guard)));
                 Ok(EnqueueTurnResult {
                     queue_id,
                     started: true,
@@ -811,7 +822,9 @@ impl AgentTurnService {
         };
         match self.runtime.turn_queues.steer(&canonical_id, item)? {
             SteerPlan::StartImmediately { item, worker_gen } => {
-                self.spawn_queue_worker(canonical_id, worker_gen, Some(item));
+                let cancel_guard =
+                    StartupCancelGuard::new(Arc::clone(&self.runtime), &canonical_id);
+                self.spawn_queue_worker(canonical_id, worker_gen, Some((item, cancel_guard)));
                 Ok(EnqueueTurnResult {
                     queue_id,
                     started: true,

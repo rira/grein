@@ -184,8 +184,7 @@ impl ListenerToolTracker {
     ) {
         let is_done =
             ev.status.eq_ignore_ascii_case("completed") || ev.status.eq_ignore_ascii_case("done");
-        let is_failed =
-            ev.status.eq_ignore_ascii_case("failed") || ev.status.eq_ignore_ascii_case("error");
+        let is_failed = is_failed_or_cancelled_tool_status(&ev.status);
 
         if let Some(pid) = normalize_non_empty(ev.parent_tool_use_id.as_deref()) {
             self.handle_child_tool_call_update(ctx, &pid, ev, is_done, is_failed);
@@ -728,6 +727,13 @@ fn format_child_activity(child_name: &str, summary: Option<&str>, is_failed: boo
         _ => child_name.to_string(),
     };
     truncate_chars_with_ellipsis(&raw, 80)
+}
+
+fn is_failed_or_cancelled_tool_status(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "failed" | "error" | "cancelled" | "canceled" | "aborted"
+    )
 }
 
 fn failure_reason(output: &str) -> String {

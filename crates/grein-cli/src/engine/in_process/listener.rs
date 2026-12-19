@@ -13,7 +13,10 @@ use crate::subagent_watch::SubagentObserverPort;
 
 use super::super::types::{format_permission_description, select_permission_option, EngineError};
 pub(super) use super::listener_meta::is_thread_in_isolated_worktree;
-use super::listener_meta::{extract_billed_tokens, should_auto_allow_for_acp_mode};
+use super::listener_meta::{
+    drain_local_command_outputs, extract_billed_tokens, is_cancel_stop_reason,
+    should_auto_allow_for_acp_mode,
+};
 use super::listener_tools::{
     sync_session_plan_entries, ListenerToolContext, ListenerToolTracker, ToolCallInput,
     ToolCallUpdateInput,
@@ -27,6 +30,7 @@ enum TurnPhase {
     Solicited {
         done_tx: Option<oneshot::Sender<Result<NodeId, EngineError>>>,
         accumulated_text: String,
+        streaming_emitted: bool,
     },
     Unsolicited {
         accumulated_text: String,
@@ -66,6 +70,7 @@ pub(super) struct ListenerContext {
     solicited_turn_seq: u64,
     wakeup_seq: u64,
     phase: TurnPhase,
+    awaiting_permission: bool,
     user_chunk_buf: String,
     tool_tracker: ListenerToolTracker,
 }
@@ -184,11 +189,13 @@ impl ListenerContext {
             } => {
                 self.solicited_turn_seq += 1;
                 self.current_leaf_id = user_node_id;
+                self.awaiting_permission = false;
                 self.user_chunk_buf.clear();
                 self.tool_tracker.on_start_solicited();
                 self.phase = TurnPhase::Solicited {
                     done_tx: Some(done_tx),
                     accumulated_text: String::new(),
+                    streaming_emitted: false,
                 };
                 let _ = ack_tx.send(());
             }
@@ -199,6 +206,7 @@ impl ListenerContext {
                         last_solicited_error_emitted: true
                     }
                 );
+                self.awaiting_permission = false;
                 self.user_chunk_buf.clear();
                 if !already_emitted {
                     self.tool_tracker.fail_active_subagents(
@@ -212,6 +220,32 @@ impl ListenerContext {
                 self.phase = TurnPhase::idle();
                 let _ = ack_tx.send(already_emitted);
             }
+            SessionListenerCmd::RestoreWaitingAfterPermission { session_id } => {
+                if self.awaiting_permission
+                    && self.session_id == session_id
+                    && !self.runtime.has_pending_permission_for(&self.thread_id)
+                    && !self.runtime.startup_cancels.is_cancelled(&self.thread_id)
+                {
+                    self.awaiting_permission = false;
+                    let is_perm_required = self
+                        .runtime
+                        .storage
+                        .get_thread(&self.tid)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|t| t.status == ThreadStatus::PermissionRequired);
+                    if is_perm_required {
+                        let _ = self
+                            .runtime
+                            .storage
+                            .update_thread_status(&self.tid, ThreadStatus::Streaming);
+                        self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                            thread_id: self.thread_id.clone(),
+                            status: "waiting".to_string(),
+                        });
+                    }
+                }
+            }
             SessionListenerCmd::SyncLeaf(leaf_id) => {
                 self.current_leaf_id = leaf_id;
             }
@@ -219,6 +253,7 @@ impl ListenerContext {
     }
 
     fn handle_stream_closed(&mut self) {
+        self.awaiting_permission = false;
         self.user_chunk_buf.clear();
         if let Ok(mut state) = self.runtime.lock() {
             EngineRuntime::prune_pending_permissions_locked(
@@ -275,12 +310,26 @@ impl ListenerContext {
     }
 
     fn push_stream_text(&mut self, text: String) {
+        self.awaiting_permission = false;
         self.record_unsolicited_wakeup();
         let timeout = self.runtime.quiet_timeout();
         match &mut self.phase {
             TurnPhase::Solicited {
-                accumulated_text, ..
+                accumulated_text,
+                streaming_emitted,
+                ..
             } => {
+                if !*streaming_emitted {
+                    *streaming_emitted = true;
+                    let _ = self
+                        .runtime
+                        .storage
+                        .update_thread_status(&self.tid, ThreadStatus::Streaming);
+                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                        thread_id: self.thread_id.clone(),
+                        status: "streaming".to_string(),
+                    });
+                }
                 accumulated_text.push_str(&text);
             }
             TurnPhase::Unsolicited {
@@ -449,6 +498,7 @@ impl ListenerContext {
                         self.finalize_unsolicited();
                     }
                 }
+                self.enter_unsolicited_if_idle();
                 let resolved_usage = if let Ok(mut state) = self.runtime.lock() {
                     match state.active_acp_sessions.get_mut(&self.thread_id) {
                         Some(entry) if entry.session_id == self.session_id => {
@@ -591,6 +641,18 @@ impl ListenerContext {
                         },
                     );
                 }
+                match &mut self.phase {
+                    TurnPhase::Solicited {
+                        streaming_emitted, ..
+                    }
+                    | TurnPhase::Unsolicited {
+                        streaming_emitted, ..
+                    } => {
+                        *streaming_emitted = false;
+                        self.awaiting_permission = true;
+                    }
+                    TurnPhase::Idle { .. } => {}
+                }
                 let _ = self
                     .runtime
                     .storage
@@ -607,21 +669,40 @@ impl ListenerContext {
                     options: mapped_options,
                 });
             }
-            DriverEvent::PromptCompleted { usage, .. } => {
+            DriverEvent::PromptCompleted {
+                stop_reason,
+                usage,
+                ..
+            } => {
                 self.user_chunk_buf.clear();
+                self.awaiting_permission = false;
+                if let Ok(mut state) = self.runtime.lock() {
+                    EngineRuntime::prune_pending_permissions_locked(
+                        &mut state,
+                        Some(&self.thread_id),
+                        Some(&self.session_id),
+                    );
+                }
                 let prev = std::mem::replace(&mut self.phase, TurnPhase::idle());
                 let is_solicited = prev.is_solicited();
+                let was_idle = matches!(prev, TurnPhase::Idle { .. });
                 let (mut done_tx, accumulated_text) = match prev {
                     TurnPhase::Solicited {
                         done_tx,
                         accumulated_text,
+                        ..
                     } => (done_tx, accumulated_text),
                     TurnPhase::Unsolicited {
                         accumulated_text, ..
                     } => (None, accumulated_text),
                     TurnPhase::Idle { .. } => (None, String::new()),
                 };
-                if !accumulated_text.is_empty() {
+                let has_persistable_text = if is_solicited {
+                    !accumulated_text.is_empty()
+                } else {
+                    !accumulated_text.trim().is_empty()
+                };
+                if has_persistable_text {
                     let parent_leaf = if is_solicited {
                         self.current_leaf_id
                     } else {
@@ -647,29 +728,51 @@ impl ListenerContext {
                         }
                     }
                 }
-                let billed_tokens = extract_billed_tokens(usage);
-                let _ = self
-                    .runtime
-                    .storage
-                    .update_thread_status(&self.tid, ThreadStatus::Idle);
-                self.runtime.emit_tui(EngineStreamEvent::TurnCompleted {
-                    thread_id: self.thread_id.clone(),
-                    billed_tokens,
-                });
-                self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
-                    thread_id: self.thread_id.clone(),
-                    status: "idle".to_string(),
-                });
-                self.runtime.spawn_background_metadata_refresh();
-                self.tool_tracker.finalize_eligible_subagents(
-                    &self.runtime,
-                    self.subagent_observer.as_ref(),
-                    &self.thread_id,
-                    self.solicited_turn_seq,
-                    self.wakeup_seq,
-                    false,
-                );
-                self.runtime.reconcile_parent_idle(&self.thread_id, false);
+                let is_cancelled = is_cancel_stop_reason(&stop_reason);
+                if !was_idle {
+                    let billed_tokens = extract_billed_tokens(usage);
+                    let _ = self
+                        .runtime
+                        .storage
+                        .update_thread_status(&self.tid, ThreadStatus::Idle);
+                    if is_cancelled {
+                        self.runtime.emit_tui(EngineStreamEvent::TurnCancelled {
+                            thread_id: self.thread_id.clone(),
+                            stop_reason: Some(stop_reason.clone()),
+                            billed_tokens,
+                        });
+                    } else {
+                        self.runtime.emit_tui(EngineStreamEvent::TurnCompleted {
+                            thread_id: self.thread_id.clone(),
+                            billed_tokens,
+                        });
+                    }
+                    self.runtime.emit_tui(EngineStreamEvent::ThreadStatusChanged {
+                        thread_id: self.thread_id.clone(),
+                        status: "idle".to_string(),
+                    });
+                    self.runtime.spawn_background_metadata_refresh();
+                }
+                if is_cancelled {
+                    self.tool_tracker.fail_active_subagents(
+                        &self.runtime,
+                        self.subagent_observer.as_ref(),
+                        &self.thread_id,
+                        &stop_reason,
+                        false,
+                    );
+                } else {
+                    self.tool_tracker.finalize_eligible_subagents(
+                        &self.runtime,
+                        self.subagent_observer.as_ref(),
+                        &self.thread_id,
+                        self.solicited_turn_seq,
+                        self.wakeup_seq,
+                        false,
+                    );
+                }
+                self.runtime
+                    .reconcile_parent_idle(&self.thread_id, is_cancelled);
                 let (cached_opts, cached_cmds) = if let Ok(state) = self.runtime.lock() {
                     state
                         .active_acp_sessions
@@ -698,6 +801,14 @@ impl ListenerContext {
             }
             DriverEvent::Error { message, .. } => {
                 self.user_chunk_buf.clear();
+                self.awaiting_permission = false;
+                if let Ok(mut state) = self.runtime.lock() {
+                    EngineRuntime::prune_pending_permissions_locked(
+                        &mut state,
+                        Some(&self.thread_id),
+                        Some(&self.session_id),
+                    );
+                }
                 self.runtime
                     .mark_thread_error(self.tid, &self.thread_id, &message);
                 self.tool_tracker.fail_active_subagents(
@@ -747,51 +858,6 @@ impl ListenerContext {
             }
         }
     }
-}
-
-fn drain_local_command_outputs(buf: &mut String, chunk: &str) -> Option<String> {
-    const TAGS: [(&str, &str); 2] = [
-        ("<local-command-stdout>", "</local-command-stdout>"),
-        ("<local-command-stderr>", "</local-command-stderr>"),
-    ];
-    buf.push_str(chunk);
-    let mut parts = Vec::new();
-    loop {
-        let next = TAGS
-            .iter()
-            .filter_map(|(open, close)| {
-                let s = buf.find(open)?;
-                let after = s + open.len();
-                let e = buf[after..].find(close)? + after;
-                Some((s, after, e, close.len()))
-            })
-            .min_by_key(|(s, _, _, _)| *s);
-        let Some((start, content_start, end, close_len)) = next else {
-            break;
-        };
-        let inner = buf[content_start..end].trim();
-        if !inner.is_empty() {
-            parts.push(inner.to_string());
-        }
-        buf.drain(..end + close_len);
-        let _ = start;
-    }
-
-    let has_open_tag = TAGS.iter().any(|(open, _)| buf.contains(open));
-    if !has_open_tag {
-        if let Some(last_lt) = buf.rfind('<') {
-            let tail = &buf[last_lt..];
-            if TAGS.iter().any(|(open, _)| open.starts_with(tail)) {
-                buf.drain(..last_lt);
-            } else {
-                buf.clear();
-            }
-        } else {
-            buf.clear();
-        }
-    }
-
-    (!parts.is_empty()).then(|| format!("{}\n", parts.join("\n")))
 }
 
 #[cfg(test)]
@@ -846,6 +912,7 @@ pub(super) fn spawn_session_listener_with_observer(
             solicited_turn_seq: 0,
             wakeup_seq: 0,
             phase: TurnPhase::idle(),
+            awaiting_permission: false,
             user_chunk_buf: String::new(),
             tool_tracker,
         };
