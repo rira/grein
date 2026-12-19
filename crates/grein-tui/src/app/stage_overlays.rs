@@ -15,6 +15,8 @@ impl App {
             Some(StageViewId::ControlTower)
         } else if self.interaction.race_scorecard.is_some() {
             Some(StageViewId::RaceScorecard)
+        } else if self.interaction.snapshots_timeline.is_some() {
+            Some(StageViewId::Snapshots)
         } else {
             None
         }
@@ -23,6 +25,7 @@ impl App {
     pub fn reset_stage_overlays(&mut self) {
         self.reset_control_tower_state();
         self.reset_race_scorecard_state();
+        self.reset_snapshots_timeline_state();
     }
 
     pub(crate) fn reset_right_pane_previews_state(&mut self) {
@@ -49,6 +52,9 @@ impl App {
         }
         if self.interaction.race_scorecard.is_some() {
             self.exit_race_scorecard();
+        }
+        if self.interaction.snapshots_timeline.is_some() {
+            self.exit_snapshots_timeline();
         }
     }
 

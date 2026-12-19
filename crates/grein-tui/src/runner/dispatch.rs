@@ -7,6 +7,7 @@ use crate::engine_port::{PreferencesPort, ThreadMeta, TuiEngineEvent, TuiEngineP
 
 use super::dispatch_prefs::try_dispatch_pref_action;
 use super::dispatch_race::try_dispatch_race_action;
+use super::dispatch_snapshots::try_dispatch_snapshot_action;
 use super::dispatch_workspace::try_dispatch_workspace_action;
 
 pub(crate) use super::local_event_types::RunnerLocalEvent;
@@ -82,6 +83,10 @@ pub(super) fn dispatch_action(
             Err(rest) => rest,
         };
     let action = match try_dispatch_race_action(&engine, action, &local_ev_tx) {
+        Ok(()) => return,
+        Err(rest) => rest,
+    };
+    let action = match try_dispatch_snapshot_action(&engine, action, &local_ev_tx) {
         Ok(()) => return,
         Err(rest) => rest,
     };
@@ -803,6 +808,11 @@ pub(super) fn dispatch_action(
         | AppAction::PreflightRaceWinner { .. }
         | AppAction::ResolveRaceWinner { .. }
         | AppAction::CancelRace { .. }
+        | AppAction::ListSnapshots { .. }
+        | AppAction::CreateSnapshot { .. }
+        | AppAction::PreviewSnapshotDiff { .. }
+        | AppAction::RewindAndForkSnapshot { .. }
+        | AppAction::RestoreSnapshot { .. }
         | AppAction::Scrolled { .. }
         | AppAction::None => {}
     }

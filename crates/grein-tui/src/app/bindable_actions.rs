@@ -42,6 +42,12 @@ impl App {
                         || self.split.is_stage_focused())
                 {
                     self.scroll_race_scorecard_up(10);
+                } else if self.is_snapshots_visible()
+                    && (!self.split.is_split()
+                        || self.interaction.focused_pane == FocusedPane::Tree
+                        || self.split.is_stage_focused())
+                {
+                    self.scroll_snapshots_timeline_up(10);
                 } else if self.is_trace_inspector_visible()
                     && (!self.split.is_split()
                         || self.interaction.focused_pane == FocusedPane::Tree
@@ -86,6 +92,12 @@ impl App {
                         || self.split.is_stage_focused())
                 {
                     self.scroll_race_scorecard_down(10);
+                } else if self.is_snapshots_visible()
+                    && (!self.split.is_split()
+                        || self.interaction.focused_pane == FocusedPane::Tree
+                        || self.split.is_stage_focused())
+                {
+                    self.scroll_snapshots_timeline_down(10);
                 } else if self.is_trace_inspector_visible()
                     && (!self.split.is_split()
                         || self.interaction.focused_pane == FocusedPane::Tree

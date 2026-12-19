@@ -5,8 +5,29 @@ use crate::theme::SettingsModalTab;
 mod slash_extra;
 
 use super::pickers::{find_config_option, match_config_choice};
+use super::render_cache::StatusNoticeKind;
 use super::transcript_ops::CopyMode;
 use super::types::{App, AppAction};
+
+fn parse_checkpoint_args(rest: &str) -> (bool, Option<String>) {
+    let trimmed = rest.trim();
+    if trimmed == "--open" {
+        return (true, None);
+    }
+    if let Some(after) = trimmed.strip_prefix("--open") {
+        if after.starts_with(char::is_whitespace) {
+            let lbl = after.trim();
+            return (true, (!lbl.is_empty()).then(|| lbl.to_string()));
+        }
+    }
+    if let Some(before) = trimmed.strip_suffix("--open") {
+        if before.ends_with(char::is_whitespace) {
+            let lbl = before.trim();
+            return (true, (!lbl.is_empty()).then(|| lbl.to_string()));
+        }
+    }
+    (false, (!trimmed.is_empty()).then(|| trimmed.to_string()))
+}
 
 pub(crate) fn parse_config_arg(rest: &str) -> (bool, String) {
     let trimmed = rest.trim();
@@ -99,6 +120,14 @@ impl App {
             }
             "/race" => {
                 self.execute_race_command(rest, from_palette);
+                true
+            }
+            "/snapshots" | "/snapshot" | "/timeline" | "/rewind" => {
+                self.execute_snapshots_command(rest, from_palette);
+                true
+            }
+            "/checkpoint" => {
+                self.execute_checkpoint_command(rest, from_palette);
                 true
             }
             "/pin" => {
@@ -558,4 +587,85 @@ impl App {
             });
     }
 
+    pub fn execute_snapshots_command(&mut self, rest: &str, from_palette: bool) {
+        let target_id = if from_palette {
+            self.selected_or_active_thread_id()
+        } else {
+            self.thread_store.active_thread_id.clone()
+        };
+        match rest.trim().to_ascii_lowercase().as_str() {
+            "" => {
+                if self.is_snapshots_visible() {
+                    self.exit_snapshots_timeline();
+                    self.sync_focus_out();
+                } else {
+                    self.open_snapshots_timeline(Some(&target_id), None);
+                }
+            }
+            "open" => self.open_snapshots_timeline(Some(&target_id), None),
+            "close" | "off" | "exit" => {
+                if self.is_snapshots_visible() {
+                    self.exit_snapshots_timeline();
+                    self.sync_focus_out();
+                }
+            }
+            "refresh" => {
+                let tid = self
+                    .interaction
+                    .snapshots_timeline
+                    .as_ref()
+                    .map(|tl| tl.thread_id.clone())
+                    .unwrap_or(target_id);
+                if tid.is_empty() || self.is_group_thread(&tid) || self.is_terminal_thread(&tid) {
+                    self.set_typed_notice(
+                        StatusNoticeKind::Warning,
+                        "Snapshots timeline is only available for agent threads",
+                        None,
+                    );
+                    return;
+                }
+                if !self.is_snapshots_visible() {
+                    self.open_snapshots_timeline(Some(&tid), None);
+                } else {
+                    self.pending_actions
+                        .push_back(AppAction::ListSnapshots { thread_id: tid });
+                    self.set_typed_notice(StatusNoticeKind::Info, "Refreshing snapshots...", None);
+                }
+            }
+            _ => self.set_persistent_notice("Usage: /:snapshots [open|close|refresh]"),
+        }
+    }
+
+    pub fn execute_checkpoint_command(&mut self, rest: &str, from_palette: bool) {
+        let target_id = if from_palette {
+            self.selected_or_active_thread_id()
+        } else {
+            self.thread_store.active_thread_id.clone()
+        };
+        if target_id.is_empty()
+            || self.is_group_thread(&target_id)
+            || self.is_terminal_thread(&target_id)
+        {
+            self.set_typed_notice(
+                StatusNoticeKind::Warning,
+                "Checkpoints are only available for agent threads",
+                None,
+            );
+            return;
+        }
+        let (open_timeline, label) = parse_checkpoint_args(rest);
+        if open_timeline && label.is_none() {
+            self.open_snapshots_timeline(Some(&target_id), None);
+            return;
+        }
+        self.pending_actions.push_back(AppAction::CreateSnapshot {
+            thread_id: target_id.clone(),
+            label,
+            pinned: true,
+        });
+        if open_timeline {
+            self.open_snapshots_timeline(Some(&target_id), None);
+        }
+        self.set_typed_notice(StatusNoticeKind::Info, "Saving checkpoint...", None);
+    }
 }

@@ -65,6 +65,7 @@ impl App {
                 && !self.is_focused_trace_inspector_active()
                 && !self.is_focused_control_tower_active()
                 && !self.is_focused_race_scorecard_active()
+                && !self.is_focused_snapshots_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Terminal
                 && !self.is_terminal_exited(&self.thread_store.active_thread_id);
@@ -74,6 +75,7 @@ impl App {
                 && !self.is_focused_trace_inspector_active()
                 && !self.is_focused_control_tower_active()
                 && !self.is_focused_race_scorecard_active()
+                && !self.is_focused_snapshots_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Composer;
             if in_color_input
@@ -191,6 +193,16 @@ impl App {
                     }
                 }
                 return self.handle_key_race_scorecard(key);
+            }
+            if self.is_focused_snapshots_active() {
+                if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                    if Self::is_subagent_inspector_allowed_action(action) {
+                        self.execute_bindable_action(action);
+                        self.sync_focus_out();
+                        return true;
+                    }
+                }
+                return self.handle_key_snapshots_timeline(key);
             }
             if self.is_focused_trace_inspector_active() {
                 if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
@@ -676,6 +688,8 @@ impl App {
                             self.exit_control_tower();
                         } else if self.interaction.race_scorecard.is_some() {
                             self.exit_race_scorecard();
+                        } else if self.interaction.snapshots_timeline.is_some() {
+                            self.exit_snapshots_timeline();
                         } else if self.interaction.trace_inspector.is_some() {
                             self.exit_trace_inspector();
                         } else if self.interaction.inspected_subagent.is_some() {
@@ -734,6 +748,16 @@ impl App {
                 }
             }
             return self.handle_key_race_scorecard(key);
+        }
+        if self.is_focused_snapshots_active() {
+            if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
+                if Self::is_subagent_inspector_allowed_action(action) {
+                    self.execute_bindable_action(action);
+                    self.sync_focus_out();
+                    return true;
+                }
+            }
+            return self.handle_key_snapshots_timeline(key);
         }
         if self.is_focused_trace_inspector_active() {
             if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {

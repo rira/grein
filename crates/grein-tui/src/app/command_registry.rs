@@ -346,6 +346,22 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         bindable_action: None,
     },
     CommandSpec {
+        name: "snapshots",
+        aliases: &["snapshot", "timeline", "rewind"],
+        category: "View",
+        arg_hint: "[open|close|refresh]",
+        description: "Open workspace snapshots timeline",
+        bindable_action: None,
+    },
+    CommandSpec {
+        name: "checkpoint",
+        aliases: &[],
+        category: "Session",
+        arg_hint: "[--open] [label]",
+        description: "Save a pinned workspace checkpoint snapshot",
+        bindable_action: None,
+    },
+    CommandSpec {
         name: "pin",
         aliases: &[],
         category: "View",
@@ -603,6 +619,14 @@ pub fn resolve_arg_candidates(app: &App, tokens_before_cursor: &[&str]) -> Vec<S
         "trace" | "waterfall" if prior.is_empty() => {
             out.push("export".to_string());
             out.push("close".to_string());
+        }
+        "snapshots" | "snapshot" | "timeline" | "rewind" if prior.is_empty() => {
+            for sub in ["open", "close", "refresh"] {
+                out.push(sub.to_string());
+            }
+        }
+        "checkpoint" if prior.is_empty() => {
+            out.push("--open".to_string());
         }
         _ => {}
     }
