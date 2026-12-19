@@ -566,7 +566,7 @@ mod tests {
             Some(SubagentStatus::Failed)
         );
 
-        // Register one unrelated active subagent; non-empty finished pid must NOT misattribute to it
+        // Register one unrelated active subagent; finished subagent pid ("sa-bg") must NOT misattribute to it
         tracker.handle_tool_call(
             &ctx,
             ToolCallInput {
@@ -579,7 +579,7 @@ mod tests {
                 parent_tool_use_id: None,
             },
         );
-        tracker.handle_child_stream_chunk(&ctx, "sa-finished-nonexistent", "must not leak");
+        tracker.handle_child_stream_chunk(&ctx, "sa-bg", "must not leak");
         let other_snap = engine
             .runtime
             .subagent_transcript("t-zombie", "sa-other")
@@ -590,7 +590,7 @@ mod tests {
                 .entries
                 .iter()
                 .any(|e| e.detail.as_deref().is_some_and(|d| d.contains("must not leak"))),
-            "non-empty unknown pid must not fall back to unrelated single active subagent"
+            "finished subagent pid must not fall back to unrelated single active subagent"
         );
     }
 

@@ -497,15 +497,15 @@ impl ListenerToolTracker {
         ctx: &ListenerToolContext<'_>,
         pid: &str,
     ) -> Option<String> {
-        let candidate = if !pid.is_empty() {
-            self.active_subagents
-                .contains_key(pid)
-                .then(|| pid.to_string())
+        let candidate = if !pid.is_empty() && self.active_subagents.contains_key(pid) {
+            pid.to_string()
+        } else if !pid.is_empty() && self.is_terminal_elsewhere(ctx, pid) {
+            return None;
         } else if self.active_subagents.len() == 1 {
-            self.active_subagents.keys().next().cloned()
+            self.active_subagents.keys().next().cloned()?
         } else {
-            None
-        }?;
+            return None;
+        };
         if self.is_terminal_elsewhere(ctx, &candidate) {
             self.active_subagents.remove(&candidate);
             self.last_active_seq.remove(&candidate);
