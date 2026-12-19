@@ -46,6 +46,7 @@ pub(in crate::runner) struct ReconnectRuntimeSnapshot {
     streaming_assistant_threads: BTreeSet<String>,
     thread_thoughts: BTreeMap<String, String>,
     cancelling_threads: HashMap<String, String>,
+    thread_billed_tokens: HashMap<String, u64>,
     urgent_permissions: Vec<(PendingPermission, PermissionUiMeta)>,
     deferred_permissions: Vec<(PendingPermission, PermissionUiMeta)>,
 }
@@ -89,12 +90,25 @@ impl ReconnectRuntimeSnapshot {
             streaming_assistant_threads: app.thread_store.streaming_assistant_threads.clone(),
             thread_thoughts: app.thread_store.thread_thoughts.clone(),
             cancelling_threads: app.thread_store.cancelling_threads.clone(),
+            thread_billed_tokens: app.thread_store.thread_billed_tokens.clone(),
             urgent_permissions,
             deferred_permissions,
         }
     }
 
     pub(in crate::runner) fn restore(mut self, app: &mut App, session: &HydratedSession) {
+        for t in &session.threads {
+            if let Some(prev_tokens) = self.thread_billed_tokens.remove(&t.id) {
+                if prev_tokens > 0 {
+                    app.thread_store
+                        .thread_billed_tokens
+                        .entry(t.id.clone())
+                        .and_modify(|cur| *cur = (*cur).max(prev_tokens))
+                        .or_insert(prev_tokens);
+                }
+            }
+        }
+
         let active_ids: HashSet<&str> = session
             .threads
             .iter()

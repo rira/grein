@@ -11,7 +11,8 @@ use crate::ui::tree::TreeNode;
 use super::render_cache::StatusNoticeKind;
 use super::tower_rows::{
     build_tower_snapshot, TowerFilter, TowerHitRow, TowerPendingPermissionPreview,
-    TowerPermissionMode, TowerProjectionInput, TowerRow, TowerScope, TowerSnapshot,
+    TowerPermissionMode, TowerPhaseTone, TowerProjectionInput, TowerRow, TowerScope,
+    TowerSnapshot,
 };
 use super::types::{App, AppAction, FocusedPane, SidebarView};
 
@@ -71,10 +72,16 @@ impl ControlTowerState {
     }
 }
 
-fn format_tower_permission_preview(description: &str, tool_name: Option<&str>) -> String {
+pub(crate) fn format_tower_permission_preview(
+    description: &str,
+    tool_name: Option<&str>,
+) -> String {
     let mut text = description.trim();
     if let Some(tool) = tool_name.map(str::trim).filter(|t| !t.is_empty()) {
-        if text.len() > tool.len() && text[..tool.len()].eq_ignore_ascii_case(tool) {
+        if text.len() > tool.len()
+            && text.is_char_boundary(tool.len())
+            && text[..tool.len()].eq_ignore_ascii_case(tool)
+        {
             let after = &text[tool.len()..];
             if let Some(rest) = after.strip_prefix(':').or_else(|| after.strip_prefix(' ')) {
                 text = rest.trim_start();
@@ -283,10 +290,13 @@ impl App {
 
     pub fn apply_control_tower_layout(
         &mut self,
-        max_scroll: usize,
+        max_scroll: Option<usize>,
         scroll_y: usize,
         hit_map: Vec<TowerHitRow>,
     ) {
+        let Some(max_scroll) = max_scroll else {
+            return;
+        };
         let Some(ref mut tower) = self.interaction.control_tower else {
             return;
         };
@@ -296,18 +306,38 @@ impl App {
         tower.ensure_selected_visible = false;
     }
 
+    fn resolved_profile_override(&self, thread_id: &str) -> (Option<String>, Option<String>, bool) {
+        let profile_id = self.effective_thread_profile(thread_id);
+        let root_id = self.root_thread_id_for(thread_id);
+        let has_explicit_badge = [thread_id, root_id.as_str()].into_iter().any(|id| {
+            self.thread_store
+                .thread_meta
+                .get(id)
+                .and_then(|m| m.profile_badge.as_deref())
+                .is_some_and(|s| !s.trim().is_empty())
+        });
+        let (badge, tone, prompt) = self.profile_display_meta(thread_id, &profile_id);
+        let resolved_badge = (!(profile_id == "default" && !has_explicit_badge)
+            && !badge.trim().is_empty())
+        .then_some(badge);
+        let resolved_tone = resolved_badge.as_ref().and(tone);
+        (resolved_badge, resolved_tone, prompt)
+    }
+
     pub fn build_current_tower_snapshot(
         &self,
         scope: &TowerScope,
         filter: TowerFilter,
     ) -> TowerSnapshot {
         let mut live_phases = HashMap::new();
+        let mut profile_overrides = HashMap::new();
         for thread in &self.thread_store.threads {
             if !self.is_group_thread(&thread.id) {
                 live_phases.insert(
                     thread.id.clone(),
                     crate::render::live_phase::resolve_live_thread_phase(self, &thread.id),
                 );
+                profile_overrides.insert(thread.id.clone(), self.resolved_profile_override(&thread.id));
             }
         }
 
@@ -355,6 +385,7 @@ impl App {
             pinned_threads: &pinned_threads,
             active_thread_id: &self.thread_store.active_thread_id,
             unread_attention_or_dirty: &unread_attention_or_dirty,
+            profile_overrides: &profile_overrides,
         };
 
         build_tower_snapshot(&input, scope, filter)
@@ -545,6 +576,17 @@ impl App {
         if was_same {
             self.exit_control_tower();
         }
+        if self.unfold_ancestors_for(thread_id)
+            || !self
+                .thread_store
+                .tree
+                .nodes
+                .iter()
+                .any(|n| matches!(n, TreeNode::Thread(t) if t.id == thread_id))
+        {
+            crate::runner::rebuild_tree_nodes(self);
+        }
+        self.select_active_thread_in_tree();
         self.open_worktrees_sidebar_view(filter_hint);
         if let Some(cwd) = self
             .thread_store
@@ -570,27 +612,29 @@ impl App {
             return;
         };
 
-        if mode == TowerPermissionMode::Deny {
-            if self.resolve_permission_by_request_id(&perm.request_id, TowerPermissionMode::Deny) {
-                if let Some(ref mut tower) = self.interaction.control_tower {
-                    tower.armed_protected_approval = None;
-                }
-                self.sync_control_tower_selection();
-            }
-            return;
-        }
-
         let in_grace = self
             .interaction
             .control_tower
             .as_ref()
             .is_some_and(|t| t.selected_at.elapsed() < TOWER_APPROVAL_GRACE);
         if in_grace {
-            self.set_typed_notice(
-                StatusNoticeKind::Warning,
-                "Hold a moment before approving background permission",
-                None,
-            );
+            let notice = if mode == TowerPermissionMode::Deny {
+                "Hold a moment before denying background permission"
+            } else {
+                "Hold a moment before approving background permission"
+            };
+            self.set_typed_notice(StatusNoticeKind::Warning, notice, None);
+            return;
+        }
+
+        if mode == TowerPermissionMode::Deny {
+            if self.resolve_permission_by_request_id(&perm.request_id, TowerPermissionMode::Deny) {
+                if let Some(ref mut tower) = self.interaction.control_tower {
+                    tower.armed_protected_approval = None;
+                }
+                self.clear_status_notice();
+                self.sync_control_tower_selection();
+            }
             return;
         }
 
@@ -634,6 +678,50 @@ impl App {
             self.clear_status_notice();
             self.sync_control_tower_selection();
         }
+    }
+
+    fn cancel_tower_row_turn(&mut self, row: TowerRow) {
+        if self.is_terminal_thread(&row.thread_id) || self.is_group_thread(&row.thread_id) {
+            return;
+        }
+        let tid = row.thread_id;
+        let is_busy = self.is_thread_busy(&tid)
+            || matches!(row.phase_tone, TowerPhaseTone::Active | TowerPhaseTone::Attention);
+        let has_queued = self
+            .thread_store
+            .thread_queued_turns
+            .get(&tid)
+            .is_some_and(|q| !q.is_empty());
+        let preview = if is_busy {
+            let text = self
+                .active_turn_preview(&tid, 32)
+                .unwrap_or_else(|| "active turn".to_string());
+            self.thread_store
+                .cancelling_threads
+                .insert(tid.clone(), text.clone());
+            Some(text)
+        } else if has_queued {
+            Some("queued turns".to_string())
+        } else {
+            None
+        };
+        if let Some(preview) = preview {
+            let scope = if self.split.is_split() && self.split.slot_for_thread(&tid).is_some() {
+                self.format_cancel_scope(&tid)
+            } else {
+                self.display_title_for(&tid, &tid)
+            };
+            self.set_typed_notice(
+                StatusNoticeKind::Warning,
+                format!("Cancelling [{scope}]: \"{preview}\""),
+                Some(Duration::from_secs(10)),
+            );
+        }
+        if has_queued {
+            self.thread_store.thread_queue_paused.insert(tid.clone());
+        }
+        self.pending_actions
+            .push_back(AppAction::CancelTurn { thread_id: tid });
     }
 
     pub(super) fn handle_key_control_tower(&mut self, key: KeyEvent) -> bool {
@@ -785,13 +873,7 @@ impl App {
             }
             (KeyCode::Char('x'), false, false, false) => {
                 if let Some(row) = self.current_selected_tower_row() {
-                    if !self.is_terminal_thread(&row.thread_id)
-                        && !self.is_group_thread(&row.thread_id)
-                    {
-                        self.pending_actions.push_back(AppAction::CancelTurn {
-                            thread_id: row.thread_id,
-                        });
-                    }
+                    self.cancel_tower_row_turn(row);
                 }
                 self.sync_focus_out();
                 true

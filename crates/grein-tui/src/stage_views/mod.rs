@@ -39,7 +39,7 @@ impl StageViewId {
                 id: self,
                 slug: "tower",
                 badge: " TOWER · LIVE ",
-                footer_hint: "Enter jump · y/s/t/n approve · f filter · Esc close",
+                footer_hint: "Enter jump · y/a/n approve · t trace · f filter · Esc close",
             },
         }
     }

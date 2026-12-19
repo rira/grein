@@ -2,12 +2,15 @@ use crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use grein_core::{ThreadKind, WorktreeDiffStat};
-use grein_tui::app::{App, AppAction, FocusedPane};
+use grein_tui::app::{App, AppAction, FocusedPane, SidebarView};
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, PermissionOption, SubagentSnapshot, SubagentStatus,
     ThreadMeta, TuiEngineEvent,
 };
-use grein_tui::runner::{apply_engine_event, apply_hydrated_session, draw_frame_mut};
+use grein_tui::runner::{
+    apply_engine_event, apply_hydrated_session, apply_reconnected_session, draw_frame_mut,
+};
+use grein_tui::stage_views::StageViewId;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
@@ -256,4 +259,92 @@ fn group_overview_renders_recursive_descendants_and_mouse_click_selects_tower_ro
             .and_then(|t| t.selected_thread_id.as_deref()),
         Some(hit.thread_id.as_str())
     );
+}
+
+#[test]
+fn control_tower_render_syncs_selected_thread_id_and_preserves_scroll_and_tokens() {
+    assert_eq!(
+        StageViewId::ControlTower.descriptor().footer_hint,
+        "Enter jump · y/a/n approve · t trace · f filter · Esc close"
+    );
+
+    let mut app = seed_fleet_app();
+    app.switch_thread("t3");
+    let mut term = Terminal::new(TestBackend::new(128, 12)).expect("terminal");
+
+    assert!(app.handle_key_event(KeyEvent::new(
+        KeyCode::Char('G'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT
+    )));
+
+    // Move selection to t1 ("Primary Idle", currently last row), then force a background
+    // permission on t1 so t1 jumps to row 0 while tower.selected_row is still stale at 2.
+    assert!(app.handle_key_event(KeyEvent::new(KeyCode::End, KeyModifiers::NONE)));
+    assert_eq!(
+        app.interaction
+            .control_tower
+            .as_ref()
+            .and_then(|t| t.selected_thread_id.as_deref()),
+        Some("t1")
+    );
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::PermissionRequested {
+            request_id: "req-t1-jump".to_string(),
+            description: "bash: git diff --stat".to_string(),
+            thread_id: Some("t1".to_string()),
+            tool_name: Some("bash".to_string()),
+            options: Vec::new(),
+        },
+    );
+    draw_frame_mut(&mut term, &mut app).expect("draw synced tower");
+    let synced_frame = render_text(&term);
+    assert!(
+        synced_frame.contains("git diff --stat"),
+        "bottom strip must follow selected_thread_id t1 even if selected_row was stale:\n{synced_frame}"
+    );
+
+    // Temporarily hide Control Tower behind Worktrees diff preview and verify scroll/hit_map persist.
+    if let Some(ref mut tower) = app.interaction.control_tower {
+        tower.scroll_y = 2;
+        tower.max_scroll = 5;
+    }
+    let saved_hits = app
+        .interaction
+        .control_tower
+        .as_ref()
+        .expect("tower")
+        .hit_map
+        .len();
+    assert!(saved_hits > 0);
+    app.interaction.focused_pane = FocusedPane::Tree;
+    app.worktree_panel.sidebar_view = SidebarView::Worktrees;
+    draw_frame_mut(&mut term, &mut app).expect("draw worktree diff hiding tower");
+    let tower_after = app.interaction.control_tower.as_ref().expect("tower kept");
+    assert_eq!(tower_after.scroll_y, 2);
+    assert_eq!(tower_after.max_scroll, 5);
+    assert_eq!(tower_after.hit_map.len(), saved_hits);
+
+    // Verify reconnect preserves billed tokens on surviving threads.
+    assert_eq!(app.thread_store.thread_billed_tokens.get("t3"), Some(&4_200));
+    apply_reconnected_session(
+        &mut app,
+        &HydratedSession {
+            active_thread_id: "t1".to_string(),
+            threads: vec![
+                HydratedThread {
+                    id: "t1".to_string(),
+                    title: "Primary Idle".to_string(),
+                    ..HydratedThread::default()
+                },
+                HydratedThread {
+                    id: "t3".to_string(),
+                    title: "Refactor Sub".to_string(),
+                    ..HydratedThread::default()
+                },
+            ],
+        },
+        Vec::new(),
+    );
+    assert_eq!(app.thread_store.thread_billed_tokens.get("t3"), Some(&4_200));
 }
