@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use grein_acp::{
     AcpMcpCapabilities, AcpMcpServer, AcpPermissionOption, AcpSessionCapabilities, AcpSpawnConfig,
@@ -14,7 +15,7 @@ use grein_core::port::dto::{
 use grein_core::port::outbound::PreferenceRepository;
 use grein_core::profiles::{IsolationBackend, ProfileConfig, ProfilePolicyConfig};
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex, Notify, OwnedMutexGuard};
+use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify, OwnedMutexGuard};
 
 use super::super::ports::{AgentIsolationPort, IsolationBackendKey, PreparedSpawn};
 use super::super::types::EngineError;
@@ -35,7 +36,14 @@ pub(super) enum SessionListenerCmd {
     AbortSolicited {
         ack_tx: oneshot::Sender<bool>,
     },
+    CancelSolicited {
+        ack_tx: oneshot::Sender<bool>,
+    },
+    CancelUnsolicited,
     RestoreWaitingAfterPermission {
+        session_id: String,
+    },
+    RearmUnsolicitedAfterPermission {
         session_id: String,
     },
     SyncLeaf(NodeId),
@@ -191,6 +199,103 @@ impl ThreadLockRegistry {
         if let Ok(mut guard) = self.locks.lock() {
             guard.remove(thread_id);
         }
+    }
+}
+
+const DEFAULT_CANCEL_GRACE_TIMEOUT: Duration = Duration::from_millis(2500);
+
+#[derive(Clone)]
+pub(super) struct InFlightTurnHandle {
+    pub(super) seq: u64,
+    pub(super) force_abort_tx: watch::Sender<bool>,
+    pub(super) done_watch: watch::Receiver<bool>,
+}
+
+pub(super) struct InFlightTurnRegistry {
+    turns: Mutex<HashMap<String, InFlightTurnHandle>>,
+    next_seq: AtomicU64,
+    grace_timeout: Mutex<Duration>,
+}
+
+impl Default for InFlightTurnRegistry {
+    fn default() -> Self {
+        Self {
+            turns: Mutex::new(HashMap::new()),
+            next_seq: AtomicU64::new(1),
+            grace_timeout: Mutex::new(DEFAULT_CANCEL_GRACE_TIMEOUT),
+        }
+    }
+}
+
+impl InFlightTurnRegistry {
+    pub(super) fn grace_timeout(&self) -> Duration {
+        *self
+            .grace_timeout
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_grace_timeout(&self, dur: Duration) {
+        *self
+            .grace_timeout
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = dur;
+    }
+
+    pub(super) fn register(
+        &self,
+        thread_id: &str,
+        force_abort_tx: watch::Sender<bool>,
+        done_watch: watch::Receiver<bool>,
+    ) -> u64 {
+        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut guard) = self.turns.lock() {
+            guard.insert(
+                thread_id.to_string(),
+                InFlightTurnHandle {
+                    seq,
+                    force_abort_tx,
+                    done_watch,
+                },
+            );
+        }
+        seq
+    }
+
+    pub(super) fn get(&self, thread_id: &str) -> Option<InFlightTurnHandle> {
+        self.turns
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(thread_id).cloned())
+    }
+
+    pub(super) fn remove_if_seq(&self, thread_id: &str, seq: u64) {
+        if let Ok(mut guard) = self.turns.lock() {
+            if guard.get(thread_id).is_some_and(|e| e.seq == seq) {
+                guard.remove(thread_id);
+            }
+        }
+    }
+}
+
+pub(super) struct InFlightTurnGuard {
+    pub(super) runtime: Arc<super::EngineRuntime>,
+    pub(super) thread_id: String,
+    pub(super) seq: u64,
+    pub(super) turn_guard: Option<OwnedMutexGuard<()>>,
+    pub(super) active_turn_guard: Option<super::turn_queue::ActiveTurnGuard>,
+    pub(super) done_tx: watch::Sender<bool>,
+}
+
+impl Drop for InFlightTurnGuard {
+    fn drop(&mut self) {
+        self.runtime
+            .in_flight_turns
+            .remove_if_seq(&self.thread_id, self.seq);
+        drop(self.active_turn_guard.take());
+        drop(self.turn_guard.take());
+        let _ = self.done_tx.send(true);
     }
 }
 

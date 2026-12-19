@@ -37,6 +37,7 @@ mod event_bus;
 mod listener;
 mod listener_meta;
 mod listener_tools;
+mod listener_unsolicited;
 mod ports_impl;
 mod profile_delete;
 mod profile_helpers;
@@ -52,6 +53,8 @@ mod shell_service;
 mod side_question_service;
 mod subagent_ops;
 mod task_tracker;
+#[cfg(test)]
+mod tests_hang_hardening;
 #[cfg(test)]
 mod tests_permission_and_listener_fixes;
 #[cfg(test)]
@@ -89,7 +92,8 @@ pub(crate) use profile_spawn::{profile_policy_patch, DefaultPolicyResolver};
 use pty_service::PtyTerminalService;
 use quota_service::QuotaService;
 use registries::{
-    DriverRegistry, StartupCancelGuard, StartupCancelRegistry, ThreadLockRegistry,
+    DriverRegistry, InFlightTurnRegistry, StartupCancelGuard, StartupCancelRegistry,
+    ThreadLockRegistry,
 };
 use shell_service::ShellService;
 use side_question_service::SideQuestionService;
@@ -175,6 +179,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(in crate::engine::in_process) state: Mutex<EngineState>,
     pub(in crate::engine::in_process) thread_locks: ThreadLockRegistry,
     pub(in crate::engine::in_process) startup_cancels: StartupCancelRegistry,
+    pub(in crate::engine::in_process) in_flight_turns: InFlightTurnRegistry,
     pub(in crate::engine::in_process) turn_queues: TurnQueueRegistry,
     pub(in crate::engine::in_process) event_bus: Arc<EventBus>,
     pub(super) next_perm_seq: AtomicU64,
@@ -422,6 +427,7 @@ impl InProcessEngine {
             }),
             thread_locks: ThreadLockRegistry::default(),
             startup_cancels: StartupCancelRegistry::default(),
+            in_flight_turns: InFlightTurnRegistry::default(),
             turn_queues: TurnQueueRegistry::default(),
             event_bus,
             next_perm_seq: AtomicU64::new(1),
@@ -544,6 +550,11 @@ impl InProcessEngine {
             .unsolicited_quiet_timeout
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = dur;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_cancel_grace_timeout(&self, dur: Duration) {
+        self.runtime.in_flight_turns.set_grace_timeout(dur);
     }
 
     #[doc(hidden)]
