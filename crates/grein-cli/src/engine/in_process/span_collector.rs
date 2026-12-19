@@ -461,7 +461,7 @@ impl SpanCollectorHost {
                 .then_with(|| a.parent_span_id.is_some().cmp(&b.parent_span_id.is_some()))
                 .then_with(|| a.span_id.cmp(&b.span_id))
         });
-        Ok(out)
+        Ok(grein_core::port::dto::span::topological_order_spans(out))
     }
 
     fn flush_effects(&self, fx: PendingEffects) {
@@ -913,5 +913,51 @@ mod tests {
                 .is_empty(),
             "old persisted child span must be deleted from sqlite on replace"
         );
+    }
+
+    #[test]
+    fn list_spans_preserves_multi_level_same_ms_topological_order() {
+        use grein_core::port::dto::SpanKind;
+        let (_storage, tid, host, _emitted) = setup_collector();
+        let specs = [
+            ("u-1", "turn:u-1", None, SpanKind::Turn, "Turn", SpanPhase::Running),
+            ("u-1", "tool:tc-1", Some("turn:u-1"), SpanKind::Tool, "Edit", SpanPhase::Running),
+            (
+                "u-1",
+                "perm:req-1",
+                Some("tool:tc-1"),
+                SpanKind::WaitPermission,
+                "Permission",
+                SpanPhase::WaitingPermission,
+            ),
+            ("z-trace", "z-turn", None, SpanKind::Turn, "Turn", SpanPhase::Running),
+            ("z-trace", "m-sub", Some("z-turn"), SpanKind::Subagent, "Subagent", SpanPhase::Running),
+            ("z-trace", "a-tool", Some("m-sub"), SpanKind::Tool, "Read", SpanPhase::Running),
+        ];
+
+        {
+            let mut guard = host.state.lock().unwrap_or_else(|p| p.into_inner());
+            let tracker = guard.entry(tid.clone()).or_default();
+            for (trace, id, parent, kind, name, phase) in specs {
+                let span = ThreadSpanTracker::make_span(
+                    &tid,
+                    trace.into(),
+                    id.into(),
+                    parent.map(str::to_string),
+                    kind,
+                    name.into(),
+                    phase,
+                    1_000,
+                );
+                tracker.spans.insert(span.span_id.clone(), span);
+            }
+        }
+
+        let ordered = host.list_spans(&tid).expect("list_spans");
+        let pos = |id: &str| ordered.iter().position(|s| s.span_id == id).expect(id);
+        assert!(pos("turn:u-1") < pos("tool:tc-1"));
+        assert!(pos("tool:tc-1") < pos("perm:req-1"));
+        assert!(pos("z-turn") < pos("m-sub"));
+        assert!(pos("m-sub") < pos("a-tool"));
     }
 }

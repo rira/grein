@@ -71,10 +71,17 @@ impl ThreadService {
         self.runtime.turn_queues.clear_for_thread(&canonical_id);
         self.runtime.clear_thread_from_all_observers(&canonical_id);
         self.runtime.span_collector.clear_thread(&canonical_id);
-        let _ = self
+        if let Err(err) = self
             .runtime
             .storage
-            .prune_execution_spans(&canonical_id, 0, 0);
+            .prune_execution_spans(&canonical_id, 0, 0)
+        {
+            tracing::debug!(
+                error = %err,
+                thread_id = %canonical_id,
+                "failed to clear execution spans on session reset"
+            );
+        }
 
         let all_threads = self.runtime.storage.list_threads().map_err(storage_err)?;
         let is_first_agent = all_threads
