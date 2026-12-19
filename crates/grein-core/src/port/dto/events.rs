@@ -6,6 +6,7 @@ use super::agent::{
 };
 use super::pty::PtyScreenSnapshot;
 use super::session::{HydratedThread, HydratedTurn, QueuedTurnSummary, ThreadMeta};
+use super::span::ExecutionSpan;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -177,6 +178,10 @@ pub enum EngineStreamEvent {
         replace: bool,
         #[serde(default)]
         has_rich_log: bool,
+    },
+    ExecutionSpanUpdated {
+        thread_id: String,
+        span: ExecutionSpan,
     },
     ToolActivityUpdated {
         thread_id: String,

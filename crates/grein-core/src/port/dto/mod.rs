@@ -2,6 +2,7 @@ mod agent;
 mod events;
 mod pty;
 mod session;
+pub mod span;
 
 #[cfg(test)]
 mod tests;
@@ -25,3 +26,4 @@ pub use session::{
     ThreadQueueSnapshot, ThreadSummary, TranscriptEntry, TurnDispatchResult,
     UserPreferencesSnapshot, WorktreeEntry,
 };
+pub use span::*;

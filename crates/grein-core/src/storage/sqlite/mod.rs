@@ -1,6 +1,7 @@
 mod migrate;
 mod nodes;
 mod profile_root_migrate;
+mod spans;
 mod threads;
 
 use std::collections::HashSet;
@@ -16,6 +17,7 @@ use crate::error::{CoreError, Result};
 use crate::model::{
     Anchor, AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus,
 };
+use crate::port::dto::ExecutionSpan;
 use crate::port::outbound::SessionRepository;
 
 pub struct SqliteStorage {
@@ -163,7 +165,31 @@ impl SqliteStorage {
                 created_at INTEGER NOT NULL
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_blackboard_entries_key_unique ON blackboard_entries(key);
-            CREATE INDEX IF NOT EXISTS idx_blackboard_entries_kind ON blackboard_entries(kind);",
+            CREATE INDEX IF NOT EXISTS idx_blackboard_entries_kind ON blackboard_entries(kind);
+
+            CREATE TABLE IF NOT EXISTS execution_spans (
+                thread_id TEXT NOT NULL,
+                span_id TEXT NOT NULL,
+                trace_id TEXT NOT NULL,
+                parent_span_id TEXT,
+                schema_version TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL,
+                phase TEXT NOT NULL,
+                started_at_ms INTEGER NOT NULL,
+                ended_at_ms INTEGER,
+                input_tokens INTEGER,
+                output_tokens INTEGER,
+                summary TEXT,
+                detail TEXT,
+                file_paths_json TEXT,
+                exit_code INTEGER,
+                error TEXT,
+                PRIMARY KEY (thread_id, span_id),
+                FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_execution_spans_thread_start ON execution_spans(thread_id, started_at_ms, span_id);
+            CREATE INDEX IF NOT EXISTS idx_execution_spans_thread_trace_start ON execution_spans(thread_id, trace_id, started_at_ms);",
         )?;
 
         let existing_columns = {
@@ -431,6 +457,27 @@ impl SessionRepository for SqliteStorage {
         default_profile_id: &str,
     ) -> Result<usize> {
         SqliteStorage::migrate_legacy_root_threads_to_profile_roots(self, default_profile_id)
+    }
+
+    fn upsert_execution_span(&self, span: &ExecutionSpan) -> Result<()> {
+        SqliteStorage::upsert_execution_span(self, span)
+    }
+
+    fn list_execution_spans(
+        &self,
+        thread_id: &str,
+        max_turns: usize,
+    ) -> Result<Vec<ExecutionSpan>> {
+        SqliteStorage::list_execution_spans(self, thread_id, max_turns)
+    }
+
+    fn prune_execution_spans(
+        &self,
+        thread_id: &str,
+        max_turns: usize,
+        max_spans: usize,
+    ) -> Result<usize> {
+        SqliteStorage::prune_execution_spans(self, thread_id, max_turns, max_spans)
     }
 }
 

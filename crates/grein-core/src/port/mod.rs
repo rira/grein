@@ -2,10 +2,11 @@ pub mod dto;
 pub mod outbound;
 
 pub use dto::{
-    ContextUsage, ImageAttachment, PermissionDecisionScope, PermissionOption, ServerInfo,
+    ContextUsage, ExecutionSpan, ImageAttachment, PermissionDecisionScope, PermissionOption,
+    ServerInfo, SpanKind, SpanPhase,
 };
 pub use outbound::{
     AnchorRepository, BlackboardRepository, KvPreferenceStore, LegacyMigrationPort, NodeRepository,
     PreferenceRepository, ProfileRepository, SessionRepository, SettingsCodec, SettingsTransferPort,
-    ThreadRepository,
+    SpanRepository, ThreadRepository,
 };

@@ -8,6 +8,7 @@ use crate::error::{CoreError, Result};
 use crate::model::{
     Anchor, AnchorId, ConversationNode, NodeId, Thread, ThreadId, ThreadKind, ThreadStatus,
 };
+use crate::port::dto::ExecutionSpan;
 
 /// Narrow outbound persistence port for conversation DAG nodes.
 pub trait NodeRepository: Send + Sync {
@@ -120,6 +121,18 @@ pub trait LegacyMigrationPort: Send + Sync {
     ) -> Result<usize>;
 }
 
+/// Narrow outbound persistence port for execution trace spans.
+pub trait SpanRepository: Send + Sync {
+    fn upsert_execution_span(&self, span: &ExecutionSpan) -> Result<()>;
+    fn list_execution_spans(&self, thread_id: &str, max_turns: usize) -> Result<Vec<ExecutionSpan>>;
+    fn prune_execution_spans(
+        &self,
+        thread_id: &str,
+        max_turns: usize,
+        max_spans: usize,
+    ) -> Result<usize>;
+}
+
 /// Outbound persistence facade for session DAG nodes, threads, anchors, and blackboard state.
 pub trait SessionRepository: DagStorage + Send + Sync {
     fn insert_anchor(&self, anchor_id: &Uuid, anchor: &Anchor) -> Result<()>;
@@ -219,6 +232,27 @@ pub trait SessionRepository: DagStorage + Send + Sync {
     fn migrate_legacy_root_threads_to_profile_roots(
         &self,
         _default_profile_id: &str,
+    ) -> Result<usize> {
+        Ok(0)
+    }
+
+    fn upsert_execution_span(&self, _span: &ExecutionSpan) -> Result<()> {
+        Ok(())
+    }
+
+    fn list_execution_spans(
+        &self,
+        _thread_id: &str,
+        _max_turns: usize,
+    ) -> Result<Vec<ExecutionSpan>> {
+        Ok(Vec::new())
+    }
+
+    fn prune_execution_spans(
+        &self,
+        _thread_id: &str,
+        _max_turns: usize,
+        _max_spans: usize,
     ) -> Result<usize> {
         Ok(0)
     }
@@ -456,5 +490,28 @@ impl<T: SessionRepository + ?Sized> LegacyMigrationPort for T {
         default_profile_id: &str,
     ) -> Result<usize> {
         SessionRepository::migrate_legacy_root_threads_to_profile_roots(self, default_profile_id)
+    }
+}
+
+impl<T: SessionRepository + ?Sized> SpanRepository for T {
+    fn upsert_execution_span(&self, span: &ExecutionSpan) -> Result<()> {
+        SessionRepository::upsert_execution_span(self, span)
+    }
+
+    fn list_execution_spans(
+        &self,
+        thread_id: &str,
+        max_turns: usize,
+    ) -> Result<Vec<ExecutionSpan>> {
+        SessionRepository::list_execution_spans(self, thread_id, max_turns)
+    }
+
+    fn prune_execution_spans(
+        &self,
+        thread_id: &str,
+        max_turns: usize,
+        max_spans: usize,
+    ) -> Result<usize> {
+        SessionRepository::prune_execution_spans(self, thread_id, max_turns, max_spans)
     }
 }
