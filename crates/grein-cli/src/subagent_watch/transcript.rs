@@ -23,6 +23,22 @@ fn status_label(status: SubagentStatus) -> &'static str {
     }
 }
 
+pub(crate) fn cap_entry_detail_chars(raw: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let count = raw.chars().count();
+    if count <= max_chars {
+        return raw.to_string();
+    }
+    if max_chars == 1 {
+        return "…".to_string();
+    }
+    let mut clipped: String = raw.chars().take(max_chars - 1).collect();
+    clipped.push('…');
+    clipped
+}
+
 pub(crate) fn truncate_detail_preview(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -203,7 +219,7 @@ fn read_tail_lines(path: &Path, max_bytes: u64) -> std::io::Result<(Vec<String>,
     Ok((lines, exceeded_window))
 }
 
-fn parse_timestamp_ms(val: &Value) -> Option<u64> {
+pub(super) fn parse_timestamp_ms(val: &Value) -> Option<u64> {
     for key in ["timestamp_ms", "ts_ms", "ts", "timestamp"] {
         if let Some(v) = val.get(key) {
             if let Some(ms) = v.as_u64() {
@@ -221,7 +237,7 @@ fn parse_timestamp_ms(val: &Value) -> Option<u64> {
     None
 }
 
-fn format_tool_args_detail(args: Option<&Value>) -> Option<String> {
+pub(crate) fn format_tool_args_detail(args: Option<&Value>) -> Option<String> {
     let args = args?;
     if args.is_null() {
         return None;
@@ -246,7 +262,7 @@ fn format_tool_args_detail(args: Option<&Value>) -> Option<String> {
     truncate_detail_preview(&args.to_string())
 }
 
-fn parse_transcript_value_into(val: &Value, out: &mut Vec<SubagentTranscriptEntry>) {
+pub(super) fn parse_transcript_value_into(val: &Value, out: &mut Vec<SubagentTranscriptEntry>) {
     let ts = parse_timestamp_ms(val);
     let ty = val.get("type").and_then(Value::as_str).unwrap_or("");
     let status = val.get("status").and_then(Value::as_str).unwrap_or("");

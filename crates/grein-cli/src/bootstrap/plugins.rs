@@ -15,7 +15,9 @@ use crate::discovery::{
     DiscoveryError,
 };
 use crate::engine::{AcpBackendConfig, ProviderQuotaPort};
-use crate::subagent_watch::{AntigravityBrainObserver, NoopSubagentObserver, SubagentObserverPort};
+use crate::subagent_watch::{
+    AntigravityBrainObserver, ClaudeSubagentObserver, NoopSubagentObserver, SubagentObserverPort,
+};
 
 pub struct AgyAgentPlugin {
     id: String,
@@ -122,7 +124,7 @@ pub struct ClaudeAgentPlugin {
     executable_path: Option<PathBuf>,
     auth_method: Option<String>,
     driver_factory: Arc<dyn AgentDriverFactory>,
-    observer: Arc<NoopSubagentObserver>,
+    observer: Arc<ClaudeSubagentObserver>,
 }
 
 impl ClaudeAgentPlugin {
@@ -132,7 +134,21 @@ impl ClaudeAgentPlugin {
             executable_path,
             auth_method: auth_override.unwrap_or(None),
             driver_factory: Arc::new(StdioAgentDriverFactory::new()),
-            observer: Arc::new(NoopSubagentObserver::new()),
+            observer: ClaudeSubagentObserver::unattached_default(),
+        }
+    }
+
+    pub fn with_projects_root(
+        executable_path: Option<PathBuf>,
+        projects_root: PathBuf,
+        auth_override: Option<Option<String>>,
+    ) -> Self {
+        Self {
+            id: "agent.claude".to_string(),
+            executable_path,
+            auth_method: auth_override.unwrap_or(None),
+            driver_factory: Arc::new(StdioAgentDriverFactory::new()),
+            observer: ClaudeSubagentObserver::unattached(projects_root),
         }
     }
 
@@ -149,6 +165,11 @@ impl ClaudeAgentPlugin {
 impl LifecyclePlugin for ClaudeAgentPlugin {
     fn id(&self) -> &str {
         &self.id
+    }
+
+    async fn shutdown(&self) -> Result<(), RegistryError> {
+        self.observer.shutdown();
+        Ok(())
     }
 }
 

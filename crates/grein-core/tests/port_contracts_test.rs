@@ -558,6 +558,19 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             thread_id: "t-1".into(),
             subagent_id: "sa-1".into(),
         },
+        EngineStreamEvent::SubagentTranscriptUpdated {
+            thread_id: "t-1".into(),
+            subagent_id: "sa-1".into(),
+            seq: 3,
+            entries: vec![grein_core::SubagentTranscriptEntry {
+                kind: grein_core::SubagentTranscriptEntryKind::ToolCall,
+                title: "read_file".into(),
+                detail: Some("src/lib.rs".into()),
+                timestamp_ms: Some(1_700_000_000_123),
+            }],
+            replace: true,
+            has_rich_log: true,
+        },
         EngineStreamEvent::ToolActivityUpdated {
             thread_id: "t-1".into(),
             tool_name: None,
@@ -585,7 +598,22 @@ fn port_dto_wire_format_matches_existing_contracts() -> Result<(), Box<dyn std::
             message: "boom".into(),
         },
     ];
-    assert_eq!(stream_events.len(), 28);
+    assert_eq!(stream_events.len(), 29);
+
+    let legacy_tx_update: EngineStreamEvent = serde_json::from_str(
+        r#"{"SubagentTranscriptUpdated":{"thread_id":"t-1","subagent_id":"sa-1","seq":1,"entries":[]}}"#,
+    )?;
+    assert_eq!(
+        legacy_tx_update,
+        EngineStreamEvent::SubagentTranscriptUpdated {
+            thread_id: "t-1".into(),
+            subagent_id: "sa-1".into(),
+            seq: 1,
+            entries: Vec::new(),
+            replace: false,
+            has_rich_log: false,
+        }
+    );
 
     let turn_completed_val = serde_json::to_value(&stream_events[1])?;
     assert_eq!(

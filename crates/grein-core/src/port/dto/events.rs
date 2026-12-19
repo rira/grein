@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::agent::{
     AgentConfigOption, AgentSlashCommand, ContextUsage, PermissionOption, PlanEntry,
-    SideQuestionContextMode, SubagentSnapshot,
+    SideQuestionContextMode, SubagentSnapshot, SubagentTranscriptEntry,
 };
 use super::pty::PtyScreenSnapshot;
 use super::session::{HydratedThread, HydratedTurn, QueuedTurnSummary, ThreadMeta};
@@ -167,6 +167,16 @@ pub enum EngineStreamEvent {
     SubagentRemoved {
         thread_id: String,
         subagent_id: String,
+    },
+    SubagentTranscriptUpdated {
+        thread_id: String,
+        subagent_id: String,
+        seq: u64,
+        entries: Vec<SubagentTranscriptEntry>,
+        #[serde(default)]
+        replace: bool,
+        #[serde(default)]
+        has_rich_log: bool,
     },
     ToolActivityUpdated {
         thread_id: String,
