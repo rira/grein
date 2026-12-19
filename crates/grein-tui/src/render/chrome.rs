@@ -485,6 +485,11 @@ pub(super) fn render_status_bar_with_theme(
         && !inspecting_subagent
         && state.is_trace_inspector_visible()
         && (!state.split.is_split() || state.split.is_stage_focused());
+    let viewing_tower = !tree_focused
+        && !inspecting_subagent
+        && !inspecting_trace
+        && state.is_control_tower_visible()
+        && (!state.split.is_split() || state.split.is_stage_focused());
     let (pill_text, pill_bg, pill_fg) = if tree_focused {
         match state.worktree_panel.sidebar_view {
             SidebarView::Grein => {
@@ -512,6 +517,12 @@ pub(super) fn render_status_bar_with_theme(
         (" INSPECT · SUBAGENT ", theme.pill_manage_bg, theme.pill_manage_fg)
     } else if inspecting_trace {
         (" INSPECT · TRACE ", theme.pill_manage_bg, theme.pill_manage_fg)
+    } else if viewing_tower {
+        (
+            crate::stage_views::StageViewId::ControlTower.descriptor().badge,
+            theme.pill_manage_bg,
+            theme.pill_manage_fg,
+        )
     } else if active_is_group {
         (" GROUP ", theme.pill_manage_bg, theme.pill_manage_fg)
     } else if active_is_terminal {
@@ -750,6 +761,11 @@ pub(super) fn render_status_bar_with_theme(
                 .map(|c| format_chord_os_aware(c, state.ui_prefs.keymap.preset))
                 .unwrap_or_else(|| "Ctrl+G".to_string());
             format!("Esc back · ↑/↓ span · ←/→ fold · Enter detail · e export · {manage_key} manage")
+        } else if viewing_tower {
+            crate::stage_views::StageViewId::ControlTower
+                .descriptor()
+                .footer_hint
+                .to_string()
         } else {
             format_write_status_hints(
                 state,

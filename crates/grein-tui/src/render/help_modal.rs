@@ -163,6 +163,7 @@ const GROUPED_WRITE_ACTIONS: &[BindableAction] = &[
     BindableAction::TreeChild,
     BindableAction::ToggleCards,
     BindableAction::ToggleTrace,
+    BindableAction::ToggleTower,
     BindableAction::AcceptCompletion,
     BindableAction::NextCompletion,
     BindableAction::PrevCompletion,
@@ -227,6 +228,7 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         (None, None) => format!("{manage_first} Ctrl+P/N, [/]"),
     };
     let toggle_cards_key = format_action_os_aware(km, BindableAction::ToggleCards);
+    let toggle_tower_key = format_action_os_aware(km, BindableAction::ToggleTower);
     let split_focus_key = format_split_focus_keys(km);
     let ac_label = format_completion_keys(km);
     let manage_scroll_desc = match scroll_slash {
@@ -306,6 +308,12 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
+            keys: toggle_tower_key,
+            description: "Toggle Live Control Tower (fleet triage)".to_string(),
+            keywords: "keybind ctrl+shift+g control tower dashboard fleet triage permission",
+        },
+        HelpEntry {
+            section: WRITE_SEC,
             keys: ac_label,
             description: "Autocomplete (@file): accept/cycle/dismiss".to_string(),
             keywords: "keybind autocomplete ghost @ file branch tab shift+tab ctrl+y ctrl+n ctrl+p ctrl+e esc completion word vim",
@@ -373,6 +381,12 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             keywords: "keybind shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quit quick switcher mouse capture",
         },
         HelpEntry {
+            section: MANAGE_SEC,
+            keys: "t, c".to_string(),
+            description: "Trace waterfall (t); Live Control Tower (c)".to_string(),
+            keywords: "keybind trace waterfall control tower dashboard fleet triage",
+        },
+        HelpEntry {
             section: WT_SEC,
             keys: "Enter, n, s, r, d, p/:/ /".to_string(),
             description: "Attach/new/shell/refresh/del; palette/filter".to_string(),
@@ -389,6 +403,12 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             keys: "/:agent /:model /:mode".to_string(),
             description: "/:effort /:commands · /:btw /:ask /:zoom".to_string(),
             keywords: "agent provider model mode thinking effort reasoning config commands btw ask /:btw /:ask zoom",
+        },
+        HelpEntry {
+            section: CMD_SEC,
+            keys: "/:tower /:trace /:switch".to_string(),
+            description: "Control Tower, Trace waterfall, Quick-Switcher".to_string(),
+            keywords: "tower control dashboard fleet trace waterfall switch jump",
         },
         HelpEntry {
             section: CMD_SEC,

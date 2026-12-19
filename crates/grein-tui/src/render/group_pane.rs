@@ -1,3 +1,6 @@
+use std::collections::{HashSet, VecDeque};
+
+use crate::app::tower_rows::{TowerFilter, TowerScope};
 use crate::app::{is_generic_agent_placeholder, shorten_terminal_cwd_with_home, AppState};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -7,7 +10,8 @@ use ratatui::Frame;
 
 use super::chrome::SPINNER_FRAMES;
 use super::layout::{rounded_block_styled, theme_text_style, themed_border_style};
-use super::live_phase::{resolve_live_thread_phase, LiveThreadPhase};
+use super::live_phase::resolve_live_thread_phase;
+use super::tower_pane;
 
 pub(super) fn push_diff_stat_spans(
     spans: &mut Vec<Span<'static>>,
@@ -253,6 +257,29 @@ pub(super) fn render_group_pane(
     render_group_pane_with_borders(f, area, state, theme, opts)
 }
 
+fn count_descendant_groups(state: &AppState, group_id: &str) -> usize {
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    let mut groups = 0usize;
+    visited.insert(group_id.to_string());
+    queue.push_back(group_id.to_string());
+    while let Some(current) = queue.pop_front() {
+        for meta in state.thread_store.thread_meta.values() {
+            if meta.parent_thread_id.as_deref() != Some(current.as_str()) {
+                continue;
+            }
+            if !visited.insert(meta.thread_id.clone()) {
+                continue;
+            }
+            queue.push_back(meta.thread_id.clone());
+            if meta.kind == grein_core::ThreadKind::Group {
+                groups += 1;
+            }
+        }
+    }
+    groups
+}
+
 pub(super) fn render_group_pane_with_borders(
     f: &mut Frame,
     area: Rect,
@@ -295,32 +322,12 @@ pub(super) fn render_group_pane_with_borders(
     } else {
         Style::default().fg(theme.muted)
     };
-    let children: Vec<&crate::app::ThreadItem> = state
-        .thread_store.threads
-        .iter()
-        .filter(|t| {
-            state
-                .thread_store.thread_meta
-                .get(&t.id)
-                .and_then(|m| m.parent_thread_id.as_deref())
-                == Some(group_id)
-        })
-        .collect();
-    let mut attention_children = 0usize;
-    let mut busy_children = 0usize;
-    for child in &children {
-        if !state.is_group_thread(&child.id) && !state.is_terminal_thread(&child.id) {
-            let phase = resolve_live_thread_phase(state, &child.id);
-            if matches!(
-                phase,
-                LiveThreadPhase::PermissionRequired { .. } | LiveThreadPhase::Error
-            ) {
-                attention_children += 1;
-            } else if phase.is_busy() {
-                busy_children += 1;
-            }
-        }
-    }
+    let snapshot = state.build_current_tower_snapshot(
+        &TowerScope::Group(group_id.to_string()),
+        TowerFilter::All,
+    );
+    let attention_children = snapshot.attention_count;
+    let busy_children = snapshot.active_count;
 
     let mut title_spans = vec![Span::raw(" ")];
     if !badge_prefix.is_empty() {
@@ -353,18 +360,10 @@ pub(super) fn render_group_pane_with_borders(
     }
     title_spans.push(Span::raw(" "));
     let title = Line::from(title_spans);
-    let mut child_groups = 0usize;
-    let mut child_shells = 0usize;
-    let mut child_agents = 0usize;
-    for child in &children {
-        if state.is_group_thread(&child.id) {
-            child_groups += 1;
-        } else if state.is_terminal_thread(&child.id) {
-            child_shells += 1;
-        } else {
-            child_agents += 1;
-        }
-    }
+
+    let child_groups = count_descendant_groups(state, group_id);
+    let child_shells = snapshot.rows.iter().filter(|r| r.is_terminal).count();
+    let child_agents = snapshot.rows.len().saturating_sub(child_shells);
 
     let agent_word = if child_agents == 1 { "agent" } else { "agents" };
     let shell_word = if child_shells == 1 { "shell" } else { "shells" };
@@ -426,75 +425,20 @@ pub(super) fn render_group_pane_with_borders(
         ));
         lines.push(Line::from(prof_spans));
     }
+
+    let mut block = rounded_block_styled(theme, borders, themed_border_style(theme, focused)).title(title);
+    let inner = block.inner(area);
+    let inner_rect = (inner.width > 0 && inner.height > 0).then_some(inner);
+    let inner_w = inner.width.max(1) as usize;
+
     lines.extend([
         Line::default(),
         Line::from(Span::styled(
-            " Children:",
+            " Fleet:",
             Style::default().fg(theme.muted).add_modifier(Modifier::BOLD),
         )),
     ]);
-
-    if children.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "   (empty folder)",
-            Style::default().fg(theme.muted),
-        )));
-    } else {
-        for child in children {
-            let child_label = state.display_title_for_with_home(&child.id, &child.title, home_dir);
-            if state.is_group_thread(&child.id) {
-                let arrow = if state.thread_store.collapsed_threads.contains(&child.id) {
-                    "▸"
-                } else {
-                    "▾"
-                };
-                lines.push(Line::from(vec![
-                    Span::styled(format!("   {arrow} "), Style::default().fg(theme.accent)),
-                    Span::styled(
-                        child_label,
-                        theme_text_style(theme).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled("  [group · Enter]", Style::default().fg(theme.muted)),
-                ]));
-            } else if state.is_terminal_thread(&child.id) {
-                let (status_label, status_color) = match state.terminal_exit_code(&child.id) {
-                    Some(Some(0)) => ("✓ exit 0".to_string(), theme.muted),
-                    Some(Some(code)) => (format!("✗ exit {code}"), theme.error),
-                    Some(None) => ("✓ exited".to_string(), theme.muted),
-                    None => ("● live".to_string(), theme.success),
-                };
-                lines.push(Line::from(vec![
-                    Span::styled("   >_ ", Style::default().fg(theme.accent)),
-                    Span::styled(child_label, theme_text_style(theme)),
-                    Span::styled(format!("  {status_label}"), Style::default().fg(status_color)),
-                ]));
-            } else {
-                let phase = resolve_live_thread_phase(state, &child.id);
-                let (glyph, color) = phase
-                    .glyph_and_color(theme, true)
-                    .unwrap_or(("ᛉ", theme.success));
-                let status_label = phase.group_status_label();
-                let mut spans = vec![
-                    Span::styled(format!("   {glyph} "), Style::default().fg(color)),
-                    Span::styled(child_label, theme_text_style(theme)),
-                    Span::styled(format!("  {status_label}"), Style::default().fg(color)),
-                ];
-                if let Some(provider) = state
-                    .thread_store.thread_meta
-                    .get(&child.id)
-                    .and_then(|m| m.agent_provider.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    spans.push(Span::styled(
-                        format!(" [{provider}]"),
-                        Style::default().fg(theme.muted),
-                    ));
-                }
-                lines.push(Line::from(spans));
-            }
-        }
-    }
+    lines.extend(tower_pane::render_group_fleet_lines(&snapshot, inner_w, theme));
 
     lines.push(Line::default());
     lines.push(Line::from(Span::styled(
@@ -510,11 +454,7 @@ pub(super) fn render_group_pane_with_borders(
         Style::default().fg(theme.muted),
     )));
 
-    let mut block = rounded_block_styled(theme, borders, themed_border_style(theme, focused)).title(title);
-    let inner = block.inner(area);
-    let inner_rect = (inner.width > 0 && inner.height > 0).then_some(inner);
-    let wrap_w = inner.width.max(1) as usize;
-    let (wrapped, _) = crate::markdown::wrap_styled_lines_plain_with_meta(lines, wrap_w);
+    let (wrapped, _) = crate::markdown::wrap_styled_lines_plain_with_meta(lines, inner_w);
     let max_scroll = wrapped.len().saturating_sub(inner.height as usize);
     let scroll_y = state
         .thread_store
