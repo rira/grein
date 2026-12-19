@@ -279,7 +279,6 @@ impl Layer1SubagentStore {
         Some(Self::push_entry_on(entry, item))
     }
 
-    #[allow(dead_code)]
     pub(crate) fn append_text_delta(
         &mut self,
         thread_id: &str,
@@ -314,32 +313,36 @@ impl Layer1SubagentStore {
             .iter_mut()
             .find(|e| e.snapshot.id == subagent_id)?;
 
+        let delta_chars = delta.chars().count();
         if let Some(last) = entry
             .entries
             .last_mut()
             .filter(|last| last.kind == kind && last.title == title)
         {
-            let detail = last.detail.get_or_insert_with(String::new);
-            let cur_chars = detail.chars().count();
-            if cur_chars >= MAX_LAYER1_ENTRY_CHARS {
-                return None;
+            let cur_chars = last.detail.as_deref().map_or(0, |d| d.chars().count());
+            if cur_chars < MAX_LAYER1_ENTRY_CHARS
+                && cur_chars.saturating_add(delta_chars) <= MAX_LAYER1_ENTRY_CHARS
+            {
+                let detail = last.detail.get_or_insert_with(String::new);
+                detail.push_str(delta);
+                if timestamp_ms.is_some() {
+                    last.timestamp_ms = timestamp_ms;
+                }
+                entry.has_rich_log = true;
+                entry.transcript_seq += 1;
+                entry.last_activity_at = SystemTime::now();
+                return Some(Layer1TranscriptUpdate {
+                    seq: entry.transcript_seq,
+                    entries: vec![SubagentTranscriptEntry {
+                        kind,
+                        title: title.to_string(),
+                        detail: Some(delta.to_string()),
+                        timestamp_ms,
+                    }],
+                    replace: false,
+                    has_rich_log: true,
+                });
             }
-            detail.push_str(delta);
-            if detail.chars().count() > MAX_LAYER1_ENTRY_CHARS {
-                *detail = cap_entry_detail_chars(detail, MAX_LAYER1_ENTRY_CHARS);
-            }
-            if timestamp_ms.is_some() {
-                last.timestamp_ms = timestamp_ms;
-            }
-            entry.has_rich_log = true;
-            entry.transcript_seq += 1;
-            entry.last_activity_at = SystemTime::now();
-            return Some(Layer1TranscriptUpdate {
-                seq: entry.transcript_seq,
-                entries: entry.entries.clone(),
-                replace: true,
-                has_rich_log: true,
-            });
         }
 
         if delta.trim().is_empty() {

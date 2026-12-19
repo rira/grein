@@ -252,15 +252,22 @@ impl ListenerToolTracker {
             return;
         }
         if eligible_ids.iter().any(|id| {
-            self.active_subagents
-                .get(id)
-                .is_some_and(|sa| sa.origin == SubagentOrigin::InvokeSubagent)
+            self.active_subagents.get(id).is_some_and(|sa| {
+                sa.origin == SubagentOrigin::InvokeSubagent
+                    || (sa.origin == SubagentOrigin::ClaudeAgent
+                        && sa.run_in_background
+                        && observer.accepts_claude_subagents())
+            })
         }) {
             observer.poll_now();
         }
 
         for id in eligible_ids {
-            let Some(origin) = self.active_subagents.get(&id).map(|sa| sa.origin) else {
+            let Some((origin, run_in_background)) = self
+                .active_subagents
+                .get(&id)
+                .map(|sa| (sa.origin, sa.run_in_background))
+            else {
                 continue;
             };
             match origin {
@@ -289,12 +296,29 @@ impl ListenerToolTracker {
                     }
                 },
                 SubagentOrigin::ClaudeAgent => {
-                    self.complete_layer1_subagent_if_not_terminal(
-                        runtime,
-                        observer,
-                        thread_id,
-                        &id,
-                    );
+                    if run_in_background && observer.accepts_claude_subagents() {
+                        match observer.subagent_status(thread_id, &id) {
+                            Some(SubagentStatus::Completed | SubagentStatus::Failed) => {
+                                self.active_subagents.remove(&id);
+                                self.last_active_seq.remove(&id);
+                            }
+                            Some(SubagentStatus::Running)
+                                if observer.is_confirmed_running(thread_id, &id) => {}
+                            _ => self.complete_layer1_subagent_if_not_terminal(
+                                runtime,
+                                observer,
+                                thread_id,
+                                &id,
+                            ),
+                        }
+                    } else {
+                        self.complete_layer1_subagent_if_not_terminal(
+                            runtime,
+                            observer,
+                            thread_id,
+                            &id,
+                        );
+                    }
                 }
             }
         }
@@ -424,7 +448,7 @@ impl ListenerToolTracker {
         parent_tool_use_id: &str,
         text: &str,
     ) {
-        let Some(tid) = self.resolve_target_subagent_id(parent_tool_use_id) else {
+        let Some(tid) = self.resolve_target_subagent_id(ctx, parent_tool_use_id) else {
             return;
         };
         self.last_active_seq
@@ -444,7 +468,7 @@ impl ListenerToolTracker {
         parent_tool_use_id: &str,
         text: &str,
     ) {
-        let Some(tid) = self.resolve_target_subagent_id(parent_tool_use_id) else {
+        let Some(tid) = self.resolve_target_subagent_id(ctx, parent_tool_use_id) else {
             return;
         };
         self.last_active_seq
@@ -458,14 +482,36 @@ impl ListenerToolTracker {
         );
     }
 
-    fn resolve_target_subagent_id(&self, pid: &str) -> Option<String> {
-        if !pid.is_empty() && self.active_subagents.contains_key(pid) {
-            Some(pid.to_string())
+    fn is_terminal_elsewhere(&self, ctx: &ListenerToolContext<'_>, subagent_id: &str) -> bool {
+        matches!(
+            ctx.runtime.layer1_subagent_status(ctx.thread_id, subagent_id),
+            Some(SubagentStatus::Completed | SubagentStatus::Failed)
+        ) || matches!(
+            ctx.observer.subagent_status(ctx.thread_id, subagent_id),
+            Some(SubagentStatus::Completed | SubagentStatus::Failed)
+        )
+    }
+
+    fn resolve_target_subagent_id(
+        &mut self,
+        ctx: &ListenerToolContext<'_>,
+        pid: &str,
+    ) -> Option<String> {
+        let candidate = if !pid.is_empty() {
+            self.active_subagents
+                .contains_key(pid)
+                .then(|| pid.to_string())
         } else if self.active_subagents.len() == 1 {
             self.active_subagents.keys().next().cloned()
         } else {
             None
+        }?;
+        if self.is_terminal_elsewhere(ctx, &candidate) {
+            self.active_subagents.remove(&candidate);
+            self.last_active_seq.remove(&candidate);
+            return None;
         }
+        Some(candidate)
     }
 
     fn handle_child_tool_call(
@@ -486,7 +532,7 @@ impl ListenerToolTracker {
             ev.raw_input.as_ref(),
             &ev.args,
         );
-        if let Some(tid) = self.resolve_target_subagent_id(pid) {
+        if let Some(tid) = self.resolve_target_subagent_id(ctx, pid) {
             stream::record_child_tool_call_entry(
                 ctx,
                 &tid,
@@ -526,7 +572,7 @@ impl ListenerToolTracker {
                 .or(claude_name)
                 .unwrap_or_else(|| "tool".to_string())
         };
-        if let Some(tid) = self.resolve_target_subagent_id(pid) {
+        if let Some(tid) = self.resolve_target_subagent_id(ctx, pid) {
             stream::record_child_tool_update_entry(
                 ctx,
                 &tid,
@@ -553,7 +599,7 @@ impl ListenerToolTracker {
         activity: &str,
         skip_if_unchanged: bool,
     ) {
-        let Some(tid) = self.resolve_target_subagent_id(pid) else {
+        let Some(tid) = self.resolve_target_subagent_id(ctx, pid) else {
             return;
         };
         self.last_active_seq
@@ -625,7 +671,12 @@ impl ListenerToolTracker {
         match origin_opt {
             Some(SubagentOrigin::ClaudeAgent) => {
                 let mut should_remove = is_failed;
-                if let Some(sa) = self.active_subagents.get_mut(&ev.tool_call_id) {
+                if self.active_subagents.contains_key(&ev.tool_call_id)
+            && self.is_terminal_elsewhere(ctx, &ev.tool_call_id)
+        {
+            self.active_subagents.remove(&ev.tool_call_id);
+            self.last_active_seq.remove(&ev.tool_call_id);
+        } else if let Some(sa) = self.active_subagents.get_mut(&ev.tool_call_id) {
                     if let Some(inp) = ev.raw_input.as_ref().filter(|v| !v.is_null()) {
                         if let Some(bg) = inp.get("run_in_background").and_then(Value::as_bool) {
                             sa.run_in_background = bg;
@@ -786,7 +837,12 @@ impl ListenerToolTracker {
             fallback
         };
 
-        if let Some(sa) = self.active_subagents.get_mut(&ev.tool_call_id) {
+        if self.active_subagents.contains_key(&ev.tool_call_id)
+            && self.is_terminal_elsewhere(ctx, &ev.tool_call_id)
+        {
+            self.active_subagents.remove(&ev.tool_call_id);
+            self.last_active_seq.remove(&ev.tool_call_id);
+        } else if let Some(sa) = self.active_subagents.get_mut(&ev.tool_call_id) {
             self.last_active_seq.insert(
                 ev.tool_call_id.clone(),
                 (ctx.solicited_turn_seq, ctx.wakeup_seq),

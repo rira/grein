@@ -129,6 +129,7 @@ pub(super) fn apply_claude_delta(
         return;
     };
 
+    let has_parsed_prompt = parsed.first_prompt.is_some();
     let cursor = guard.file_cursors.entry(delta.path).or_default();
     if delta.new_offset > cursor.offset {
         cursor.offset = delta.new_offset;
@@ -143,7 +144,7 @@ pub(super) fn apply_claude_delta(
     let Some(entry) = guard.entries.get_mut(&sub_key) else {
         return;
     };
-    entry.tool_names.extend(parsed.tool_names);
+    entry.tool_names = parsed.tool_names;
     entry.last_activity_at = SystemTime::now();
 
     let mut snap_changed = false;
@@ -177,10 +178,11 @@ pub(super) fn apply_claude_delta(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                let starts_with_prompt = incoming.first().is_some_and(|e| {
-                    e.kind == SubagentTranscriptEntryKind::Status && e.title == "Prompt"
-                });
-                if !starts_with_prompt {
+                let has_prompt = has_parsed_prompt
+                    || incoming.iter().any(|e| {
+                        e.kind == SubagentTranscriptEntryKind::Status && e.title == "Prompt"
+                    });
+                if !has_prompt {
                     incoming.insert(
                         0,
                         SubagentTranscriptEntry {
@@ -199,20 +201,27 @@ pub(super) fn apply_claude_delta(
 
         let mut delta_out = Vec::new();
         let mut replaced = is_initial_link;
+        let mut mutated = false;
         if is_initial_link {
             entry.entries.clear();
             entry.truncated = false;
         }
 
         for item in incoming {
-            if is_duplicate_or_coalesced(&mut entry.entries, &item) {
-                if !is_initial_link {
-                    replaced = true;
+            match apply_entry_or_coalesce(&mut entry.entries, &item) {
+                DeltaOutcome::DuplicateSkipped => continue,
+                DeltaOutcome::Coalesced => {
+                    mutated = true;
+                    if !is_initial_link {
+                        replaced = true;
+                    }
                 }
-                continue;
+                DeltaOutcome::Appended => {
+                    entry.entries.push(item.clone());
+                    delta_out.push(item);
+                    mutated = true;
+                }
             }
-            entry.entries.push(item.clone());
-            delta_out.push(item);
         }
 
         if entry.entries.len() > MAX_LAYER1_TRANSCRIPT_ENTRIES {
@@ -220,9 +229,10 @@ pub(super) fn apply_claude_delta(
             entry.entries.drain(..drop_count);
             entry.truncated = true;
             replaced = true;
+            mutated = true;
         }
 
-        if !entry.entries.is_empty() {
+        if (mutated || is_initial_link) && !entry.entries.is_empty() {
             entry.has_rich_log = true;
             entry.transcript_seq += 1;
             let emit_entries = if replaced {
@@ -244,15 +254,25 @@ pub(super) fn apply_claude_delta(
     }
 }
 
-fn is_duplicate_or_coalesced(
+enum DeltaOutcome {
+    Appended,
+    Coalesced,
+    DuplicateSkipped,
+}
+
+fn apply_entry_or_coalesce(
     existing: &mut [SubagentTranscriptEntry],
     item: &SubagentTranscriptEntry,
-) -> bool {
+) -> DeltaOutcome {
     let Some(last) = existing.last_mut() else {
-        return false;
+        return DeltaOutcome::Appended;
     };
-    if last.kind == item.kind && last.title == item.title && last.detail == item.detail {
-        return true;
+    if item.kind == SubagentTranscriptEntryKind::Status
+        && last.kind == item.kind
+        && last.title == item.title
+        && last.detail == item.detail
+    {
+        return DeltaOutcome::DuplicateSkipped;
     }
     if matches!(
         item.kind,
@@ -261,27 +281,45 @@ fn is_duplicate_or_coalesced(
         && last.title == item.title
     {
         if let Some(new_text) = item.detail.as_deref() {
-            let buf = last.detail.get_or_insert_with(String::new);
-            if buf.chars().count() < MAX_LAYER1_ENTRY_CHARS {
-                if !buf.is_empty() && !buf.ends_with('\n') && !new_text.starts_with('\n') {
-                    buf.push('\n');
-                }
-                buf.push_str(new_text);
-                if buf.chars().count() > MAX_LAYER1_ENTRY_CHARS {
-                    *buf = cap_entry_detail_chars(buf, MAX_LAYER1_ENTRY_CHARS);
-                }
-                if item.timestamp_ms.is_some() {
-                    last.timestamp_ms = item.timestamp_ms;
-                }
+            let cur_chars = last.detail.as_deref().map_or(0, |d| d.chars().count());
+            if cur_chars >= MAX_LAYER1_ENTRY_CHARS {
+                return DeltaOutcome::Appended;
             }
-            return true;
+            let needs_sep = last
+                .detail
+                .as_deref()
+                .is_some_and(|d| !d.is_empty() && !d.ends_with('\n') && !new_text.starts_with('\n'));
+            let added_chars = usize::from(needs_sep) + new_text.chars().count();
+            if cur_chars.saturating_add(added_chars) > MAX_LAYER1_ENTRY_CHARS {
+                return DeltaOutcome::Appended;
+            }
+            let buf = last.detail.get_or_insert_with(String::new);
+            if needs_sep {
+                buf.push('\n');
+            }
+            buf.push_str(new_text);
+            if item.timestamp_ms.is_some() {
+                last.timestamp_ms = item.timestamp_ms;
+            }
+            return DeltaOutcome::Coalesced;
         }
     }
-    false
+    DeltaOutcome::Appended
 }
 
 fn normalize_prompt_cmp(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn file_not_before_subagent(modified_at: Option<SystemTime>, started_at_ms: u64) -> bool {
+    let Some(mt) = modified_at else {
+        return true;
+    };
+    let mt_ms = mt
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    mt_ms.saturating_add(2_000) >= started_at_ms
 }
 
 fn find_matching_claude_subagent(
@@ -307,43 +345,59 @@ fn find_matching_claude_subagent(
         return Some((*k).clone());
     }
 
-    if let Some(fp) = first_prompt
+    let eligible: Vec<(&String, &ClaudeSubagentEntry)> = candidates
+        .iter()
+        .copied()
+        .filter(|(_, e)| {
+            e.hint_agent_id
+                .as_deref()
+                .is_none_or(|h| h == agent_id)
+                && file_not_before_subagent(modified_at, e.snapshot.started_at_ms)
+        })
+        .collect();
+
+    let norm_fp = first_prompt
         .map(normalize_prompt_cmp)
-        .filter(|s| !s.is_empty())
-    {
-        if let Some((k, _)) = candidates.iter().find(|(_, e)| {
+        .filter(|s| !s.is_empty());
+
+    if let Some(fp) = norm_fp.as_deref() {
+        if let Some((k, _)) = eligible.iter().find(|(_, e)| {
             e.prompt
                 .as_deref()
                 .map(normalize_prompt_cmp)
                 .is_some_and(|p| {
-                    !p.is_empty() && (p == fp || p.starts_with(&fp) || fp.starts_with(&p))
+                    !p.is_empty() && (p == fp || p.starts_with(fp) || fp.starts_with(&p))
                 })
         }) {
             return Some((*k).clone());
         }
+    } else if candidates.len() > 1
+        || candidates
+            .iter()
+            .any(|(_, e)| e.prompt.as_deref().is_some_and(|p| !p.trim().is_empty()))
+    {
+        return None;
     }
 
-    if let Some((k, _)) = candidates
+    let fallback: Vec<(&String, &ClaudeSubagentEntry)> = eligible
+        .into_iter()
+        .filter(|(_, e)| {
+            norm_fp.is_none()
+                || e.prompt
+                    .as_deref()
+                    .map(normalize_prompt_cmp)
+                    .is_none_or(|p| p.is_empty())
+        })
+        .collect();
+
+    if let Some((k, _)) = fallback
         .iter()
         .find(|(_, e)| e.snapshot.status == SubagentStatus::Running)
     {
         return Some((*k).clone());
     }
 
-    candidates
-        .into_iter()
-        .rev()
-        .find(|(_, e)| {
-            let Some(mt) = modified_at else {
-                return true;
-            };
-            let mt_ms = mt
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            mt_ms + 2_000 >= e.snapshot.started_at_ms
-        })
-        .map(|(k, _)| k.clone())
+    fallback.into_iter().next_back().map(|(k, _)| k.clone())
 }
 
 pub(super) fn parse_claude_lines(
@@ -505,6 +559,7 @@ fn parse_claude_content_block(
             }
         }
         "tool_use" => {
+            const MAX_TRACKED_TOOL_NAMES: usize = 256;
             let name = block
                 .get("name")
                 .and_then(Value::as_str)
@@ -512,6 +567,11 @@ fn parse_claude_content_block(
                 .filter(|s| !s.is_empty())
                 .unwrap_or("tool");
             if let Some(id) = block.get("id").and_then(Value::as_str) {
+                if !tool_names.contains_key(id) && tool_names.len() >= MAX_TRACKED_TOOL_NAMES {
+                    if let Some(evict_id) = tool_names.keys().next().cloned() {
+                        tool_names.remove(&evict_id);
+                    }
+                }
                 tool_names.insert(id.to_string(), name.to_string());
             }
             let detail = format_tool_args_detail(block.get("input"));
@@ -531,8 +591,7 @@ fn parse_claude_content_block(
             let tool_name = block
                 .get("tool_use_id")
                 .and_then(Value::as_str)
-                .and_then(|id| tool_names.get(id))
-                .cloned();
+                .and_then(|id| tool_names.remove(id));
             let content_text = block
                 .get("content")
                 .and_then(extract_text_from_value)

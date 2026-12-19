@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use grein_core::port::dto::{
     SubagentSnapshot, SubagentStatus, SubagentTranscriptEntryKind, TuiEngineEvent,
@@ -459,5 +459,313 @@ fn watcher_reconcile_parent_idle_works_on_multithread_tokio_runtime() {
     });
     assert_eq!(reconciled.len(), 1);
     assert_eq!(reconciled[0].status, SubagentStatus::Failed);
+    watcher.shutdown();
+}
+
+#[tokio::test]
+async fn claude_observer_rejects_stale_files_defers_ambiguous_prompt_and_excludes_mismatched_fallback() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let projects_root = temp.path().join("projects");
+    let cwd = "/tmp/repo-h1";
+    let encoded = encode_claude_project_dir(cwd);
+    let session_id = "sess-h1";
+    let subagents_dir = projects_root.join(&encoded).join(session_id).join("subagents");
+
+    // 1. Stale file (mtime 10s before started_at_ms) must NOT link to Running candidate with no prompt
+    let stale_file = subagents_dir.join("agent-stale01.jsonl");
+    write_jsonl(
+        &stale_file,
+        &[json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "text", "text": "old"}]}})],
+    );
+    let past_mt = SystemTime::now() - Duration::from_secs(10);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&stale_file)
+        .unwrap()
+        .set_modified(past_mt)
+        .unwrap();
+
+    let observer = ClaudeSubagentObserver::unattached(projects_root.clone());
+    observer.bind_thread_session("t-h1", session_id, Some(cwd));
+    let mut fresh_snap = snap("sa-fresh", "Fresh");
+    fresh_snap.started_at_ms = super::retention::now_epoch_ms();
+    observer.register_subagent("t-h1", fresh_snap);
+    observer.poll_once();
+    assert!(!observer.has_linked_transcript("t-h1", "sa-fresh"));
+
+    // 2. Ambiguous file with first_prompt=None must defer when prompt.is_some() or multiple candidates exist
+    let _ = fs::remove_file(&stale_file);
+    let deferred_file = subagents_dir.join("agent-defer01.jsonl");
+    write_jsonl(
+        &deferred_file,
+        &[json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "text", "text": "thinking first"}]}})],
+    );
+    observer.note_subagent_prompt("t-h1", "sa-fresh", "Target prompt");
+    observer.poll_once();
+    assert!(
+        !observer.has_linked_transcript("t-h1", "sa-fresh"),
+        "must defer linking when first_prompt is None and candidate has prompt"
+    );
+
+    // 3. Mismatched first_prompt must exclude candidate from fallback match
+    append_jsonl(
+        &deferred_file,
+        &json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Completely unrelated task"}}),
+    );
+    observer.poll_once();
+    assert!(
+        !observer.has_linked_transcript("t-h1", "sa-fresh"),
+        "non-matching prompt must exclude candidate from fallback"
+    );
+
+    // Matching hint still links cleanly
+    observer.ingest_tool_output("t-h1", "sa-fresh", "agentId: defer01");
+    observer.poll_once();
+    assert!(observer.has_linked_transcript("t-h1", "sa-fresh"));
+    observer.shutdown();
+}
+
+#[tokio::test]
+async fn claude_observer_mark_terminal_drains_final_bytes_even_when_rich_log_already_true() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let projects_root = temp.path().join("projects");
+    let cwd = "/tmp/repo-h2";
+    let encoded = encode_claude_project_dir(cwd);
+    let session_id = "sess-h2";
+    let agent_file = projects_root
+        .join(&encoded)
+        .join(session_id)
+        .join("subagents")
+        .join("agent-drain01.jsonl");
+    write_jsonl(
+        &agent_file,
+        &[json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Drain me"}})],
+    );
+
+    let events = Arc::new(Mutex::new(Vec::<TuiEngineEvent>::new()));
+    let events_cb = Arc::clone(&events);
+    let observer = ClaudeSubagentObserver::with_timings(
+        projects_root,
+        Arc::new(move |ev| events_cb.lock().unwrap().push(ev)),
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+    );
+    observer.bind_thread_session("t-h2", session_id, Some(cwd));
+    observer.register_subagent("t-h2", snap("sa-drain", "Drainer"));
+    observer.poll_once();
+    assert!(observer.has_linked_transcript("t-h2", "sa-drain"));
+
+    // Write final assistant line just before mark_terminal
+    append_jsonl(
+        &agent_file,
+        &json!({
+            "type": "assistant",
+            "sessionId": session_id,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "Final answer"}]}
+        }),
+    );
+    observer.mark_terminal("t-h2", "sa-drain", SubagentStatus::Completed, None);
+
+    // subagent_transcript must drain the tail bytes even though has_rich_log was already true
+    let tx = observer
+        .subagent_transcript("t-h2", "sa-drain")
+        .await
+        .expect("drained transcript");
+    assert!(
+        tx.entries
+            .iter()
+            .any(|e| e.detail.as_deref() == Some("Final answer")),
+        "final bytes must be drained after mark_terminal: {:?}",
+        tx.entries
+    );
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(events.lock().unwrap().iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentTranscriptUpdated { subagent_id, entries, .. }
+            if subagent_id == "sa-drain" && entries.iter().any(|x| x.detail.as_deref() == Some("Final answer"))
+    )));
+    observer.shutdown();
+}
+
+#[tokio::test]
+async fn claude_parser_handles_overflow_consecutive_tool_calls_noop_polls_and_cleanup() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let projects_root = temp.path().join("projects");
+    let cwd = "/tmp/repo-h4";
+    let encoded = encode_claude_project_dir(cwd);
+    let session_id = "sess-h4";
+    let agent_file = projects_root
+        .join(&encoded)
+        .join(session_id)
+        .join("subagents")
+        .join("agent-h4.jsonl");
+
+    let long_chunk = "x".repeat(super::retention::MAX_LAYER1_ENTRY_CHARS);
+    write_jsonl(
+        &agent_file,
+        &[
+            // Error precedes user prompt (M10: must not duplicate Prompt)
+            json!({"type": "error", "sessionId": session_id, "error": "transient warn"}),
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Run checks"}}),
+            json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "text", "text": long_chunk}]}}),
+            json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "text", "text": "Second block preserved"}]}}),
+            // Two identical consecutive ToolCalls must NOT be deduplicated
+            json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "tu-a", "name": "Bash", "input": {"command": "ls"}}]}}),
+            json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu-a", "content": "ok"}]}}),
+            json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "tu-b", "name": "Bash", "input": {"command": "ls"}}]}}),
+        ],
+    );
+
+    let events = Arc::new(Mutex::new(Vec::<TuiEngineEvent>::new()));
+    let events_cb = Arc::clone(&events);
+    let observer = ClaudeSubagentObserver::with_timings(
+        projects_root,
+        Arc::new(move |ev| events_cb.lock().unwrap().push(ev)),
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+    );
+    observer.bind_thread_session("t-h4", session_id, Some(cwd));
+    observer.register_subagent("t-h4", snap("sa-h4", "H4"));
+    observer.note_subagent_prompt("t-h4", "sa-h4", "Run checks");
+    observer.poll_once();
+
+    let tx = observer.subagent_transcript("t-h4", "sa-h4").await.unwrap();
+    assert_eq!(
+        tx.entries.iter().filter(|e| e.title == "Prompt").count(),
+        1,
+        "M10: Prompt must not duplicate when Error precedes user record"
+    );
+    assert!(tx
+        .entries
+        .iter()
+        .any(|e| e.detail.as_deref() == Some("Second block preserved")));
+    assert_eq!(
+        tx.entries
+            .iter()
+            .filter(|e| e.kind == SubagentTranscriptEntryKind::ToolCall && e.title == "Bash")
+            .count(),
+        2,
+        "consecutive identical ToolCalls must both be preserved"
+    );
+
+    // Duplicate Status line must NOT bump transcript_seq or emit SubagentTranscriptUpdated
+    let ev_count_before = events.lock().unwrap().len();
+    append_jsonl(
+        &agent_file,
+        &json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Run checks"}}),
+    );
+    // Append a line with no parseable entries (meta line)
+    append_jsonl(
+        &agent_file,
+        &json!({"type": "user", "isMeta": true, "sessionId": session_id, "message": {"role": "user", "content": "ignored"}}),
+    );
+    observer.poll_once();
+    // Wait: user message "Run checks" after ToolCall IS appended because last entry wasn't Status("Prompt").
+    // Now append an identical Status/meta-only line:
+    let ev_count_mid = events.lock().unwrap().len();
+    append_jsonl(
+        &agent_file,
+        &json!({"type": "user", "isMeta": true, "sessionId": session_id, "message": {"role": "user", "content": "ignored 2"}}),
+    );
+    observer.poll_once();
+    let tx_after: Vec<_> = events.lock().unwrap()[ev_count_mid..]
+        .iter()
+        .filter(|e| matches!(e, TuiEngineEvent::SubagentTranscriptUpdated { .. }))
+        .cloned()
+        .collect();
+    assert!(
+        tx_after.is_empty(),
+        "unchanged poll must not emit SubagentTranscriptUpdated: {tx_after:?}"
+    );
+    assert!(ev_count_mid >= ev_count_before);
+
+    observer.clear_thread_subagents("t-h4");
+    observer.shutdown();
+}
+
+#[tokio::test]
+async fn claude_observer_reconcile_parent_idle_respects_disk_mtime_in_mt_runtime() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let projects_root = temp.path().join("projects");
+    let cwd = "/tmp/repo-m8";
+    let encoded = encode_claude_project_dir(cwd);
+    let session_id = "sess-m8";
+    let agent_file = projects_root
+        .join(&encoded)
+        .join(session_id)
+        .join("subagents")
+        .join("agent-m8.jsonl");
+    write_jsonl(
+        &agent_file,
+        &[json!({"type": "user", "sessionId": session_id, "message": {"role": "user", "content": "Active on disk"}})],
+    );
+
+    let observer = ClaudeSubagentObserver::with_timings(
+        projects_root,
+        Arc::new(|_| {}),
+        Duration::from_secs(60),
+        Duration::from_millis(20),
+    );
+    observer.bind_thread_session("t-m8", session_id, Some(cwd));
+    observer.register_subagent("t-m8", snap("sa-m8", "ActiveDisk"));
+    observer.poll_once();
+
+    std::thread::sleep(Duration::from_millis(35));
+    // Touch disk file so mtime is fresh while in-memory last_activity_at is > 20ms old
+    append_jsonl(
+        &agent_file,
+        &json!({"type": "assistant", "sessionId": session_id, "message": {"role": "assistant", "content": [{"type": "text", "text": "still working"}]}}),
+    );
+
+    let reconciled = observer.reconcile_parent_idle("t-m8", false);
+    assert!(
+        reconciled.is_empty(),
+        "fresh disk mtime must prevent premature stale reconciliation: {reconciled:?}"
+    );
+    observer.shutdown();
+}
+
+#[test]
+fn watcher_has_linked_transcript_and_fast_ingest_tool_output() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let brain = temp.path().join("brain");
+    let child_log = brain.join("c-fast/.system_generated/logs/transcript.jsonl");
+    write_jsonl(
+        &child_log,
+        &[json!({"step_index": 1, "response": "fast result"})],
+    );
+
+    let events = Arc::new(Mutex::new(Vec::<TuiEngineEvent>::new()));
+    let events_cb = Arc::clone(&events);
+    let watcher = SubagentWatcher::new(
+        brain,
+        Arc::new(move |ev| events_cb.lock().unwrap().push(ev)),
+    );
+
+    let mut completed_snap = snap("sa-fast", "Fast");
+    completed_snap.status = SubagentStatus::Completed;
+    watcher.register_subagent("t-fast", completed_snap);
+    assert!(!watcher.has_linked_transcript("t-fast", "sa-fast"));
+
+    watcher.ingest_tool_output(
+        "t-fast",
+        "sa-fast",
+        "Created the following subagent:\n{\"conversationId\":\"c-fast\"}",
+    );
+    assert!(
+        watcher.has_linked_transcript("t-fast", "sa-fast"),
+        "has_linked_transcript must become true once rich log entries are emitted"
+    );
+    let evs = events.lock().unwrap();
+    assert!(evs.iter().any(|e| matches!(
+        e,
+        TuiEngineEvent::SubagentTranscriptUpdated {
+            subagent_id,
+            replace: true,
+            has_rich_log: true,
+            entries,
+            ..
+        } if subagent_id == "sa-fast" && entries.iter().any(|x| x.detail.as_deref() == Some("fast result"))
+    )));
     watcher.shutdown();
 }

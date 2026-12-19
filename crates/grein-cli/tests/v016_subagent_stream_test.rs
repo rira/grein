@@ -9,8 +9,9 @@ use grein_acp::{
     AcpInitializeResult, AcpSessionInfo, AcpSpawnConfig, AgentDriver, AgentDriverError,
     AgentDriverFactory, DriverEvent,
 };
-use grein_cli::bootstrap::plugins::ClaudeAgentPlugin;
+use grein_cli::bootstrap::plugins::{ClaudeAgentPlugin, CustomAcpAgentPlugin};
 use grein_cli::bootstrap::registry::AgentPlugin;
+use grein_cli::discovery::{AcpAgent, AcpAgentKind};
 use grein_cli::engine::{
     AgentTurnPort, EngineDependencies, InProcessEngine, ThreadUseCasePort,
 };
@@ -450,4 +451,30 @@ async fn claude_agent_plugin_wires_claude_observer_for_layer2_jsonl_transcript()
             && e.detail.as_deref() == Some("Streaming contract verified.")));
 
     engine.shutdown().await;
+}
+
+#[test]
+fn custom_acp_plugin_from_discovered_attaches_kind_appropriate_observer() {
+    let custom_claude = CustomAcpAgentPlugin::from_discovered(
+        0,
+        AcpAgent {
+            kind: AcpAgentKind::Claude,
+            executable_path: PathBuf::from("/usr/local/bin/claude-agent-acp"),
+            args: Vec::new(),
+        },
+    );
+    assert!(
+        custom_claude.subagent_observer().accepts_claude_subagents(),
+        "CustomAcpAgentPlugin for Claude kind must attach ClaudeSubagentObserver"
+    );
+
+    let custom_custom = CustomAcpAgentPlugin::from_discovered(
+        1,
+        AcpAgent {
+            kind: AcpAgentKind::Custom,
+            executable_path: PathBuf::from("/usr/local/bin/my-acp"),
+            args: Vec::new(),
+        },
+    );
+    assert!(!custom_custom.subagent_observer().accepts_claude_subagents());
 }

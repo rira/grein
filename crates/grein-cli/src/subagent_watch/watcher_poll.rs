@@ -50,6 +50,7 @@ pub(super) struct ChildCursor {
 pub(super) struct WatcherState {
     pub(super) entries: HashMap<String, TrackedEntry>,
     pub(super) transcript_seqs: HashMap<String, u64>,
+    pub(super) emitted_rich_logs: HashSet<String>,
     pub(super) child_to_subagent: HashMap<String, String>,
     pub(super) seen_child_ids: HashSet<String>,
     pub(super) session_to_thread: HashMap<String, String>,
@@ -68,6 +69,7 @@ impl WatcherState {
         Self {
             entries: HashMap::new(),
             transcript_seqs: HashMap::new(),
+            emitted_rich_logs: HashSet::new(),
             child_to_subagent: HashMap::new(),
             seen_child_ids: HashSet::new(),
             session_to_thread: HashMap::new(),
@@ -94,6 +96,7 @@ pub(super) struct WatcherShared {
     pub(super) emit: Mutex<EventEmitter>,
     pub(super) poll_interval: Duration,
     pub(super) stale_quiet_threshold: Mutex<Duration>,
+    pub(super) poll_mutex: Mutex<()>,
     pub(super) state: Arc<Mutex<WatcherState>>,
     pub(super) shutdown_notify: Arc<Notify>,
     pub(super) poll_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -162,6 +165,7 @@ impl WatcherShared {
     }
 
     pub(super) fn poll_once(self: &Arc<Self>) {
+        let _poll_guard = self.poll_mutex.lock().unwrap_or_else(|p| p.into_inner());
         let (created_at, skip_conv_ids, parent_offsets, linked_children, bound_sessions) = {
             let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             if guard.shut_down || !guard.has_running() {
@@ -411,6 +415,51 @@ impl WatcherShared {
             self.emit_event(ev);
         }
     }
+
+    pub(super) fn poll_linked_child(
+        self: &Arc<Self>,
+        sub_key: &str,
+        cid: &str,
+        prev_offset: u64,
+        is_initial: bool,
+    ) {
+        let _poll_guard = self.poll_mutex.lock().unwrap_or_else(|p| p.into_inner());
+        let effective_offset = {
+            let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if guard.shut_down {
+                return;
+            }
+            let c_path = child_transcript_path(&self.brain_root, cid);
+            guard
+                .child_cursors
+                .get(&c_path)
+                .map(|c| c.offset)
+                .unwrap_or(prev_offset)
+        };
+        let linked = vec![(sub_key.to_string(), cid.to_string(), effective_offset)];
+        let child_deltas = read_child_deltas(&self.brain_root, &linked);
+        let newly_linked_keys = if is_initial {
+            HashSet::from([sub_key.to_string()])
+        } else {
+            HashSet::new()
+        };
+        let mut events_to_emit = Vec::new();
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if guard.shut_down {
+                return;
+            }
+            apply_child_deltas(
+                &mut guard,
+                child_deltas,
+                &newly_linked_keys,
+                &mut events_to_emit,
+            );
+        }
+        for ev in events_to_emit {
+            self.emit_event(ev);
+        }
+    }
 }
 
 pub(super) fn enforce_thread_retention_locked(
@@ -440,6 +489,7 @@ pub(super) fn enforce_thread_retention_locked(
     let mut evicted = Vec::new();
     for (key, _) in ranked.into_iter().skip(MAX_SUBAGENTS_PER_THREAD) {
         guard.transcript_seqs.remove(&key);
+        guard.emitted_rich_logs.remove(&key);
         if let Some(entry) = guard.entries.remove(&key) {
             if let Some(cid) = entry.child_conversation_id {
                 guard.child_to_subagent.remove(&cid);
@@ -484,7 +534,8 @@ fn apply_child_deltas(
         let Some(entry) = guard.entries.get_mut(&delta.sub_key) else {
             continue;
         };
-        if entry.snapshot.status != SubagentStatus::Running {
+        let was_running = entry.snapshot.status == SubagentStatus::Running;
+        if !was_running && !is_initial_link {
             continue;
         }
         if is_initial_link {
@@ -497,6 +548,9 @@ fn apply_child_deltas(
         let mut parsed_entries: Vec<SubagentTranscriptEntry> = Vec::new();
         for val in &vals {
             parse_transcript_value_into(val, &mut parsed_entries);
+            if !was_running {
+                continue;
+            }
             if let Some(raw_model) = val.get("model").and_then(Value::as_str) {
                 let short = shorten_model_name(raw_model);
                 if !short.is_empty() && entry.snapshot.model.as_deref() != Some(&short) {
@@ -524,6 +578,7 @@ fn apply_child_deltas(
         let subagent_id = entry.snapshot.id.clone();
         let snap = entry.snapshot.clone();
         let emit_transcript = !parsed_entries.is_empty() || is_initial_link;
+        let has_rich_log = !parsed_entries.is_empty();
 
         if changed {
             if snap.status != SubagentStatus::Running {
@@ -542,18 +597,19 @@ fn apply_child_deltas(
         }
 
         if emit_transcript {
+            let is_first_rich_emit =
+                has_rich_log && guard.emitted_rich_logs.insert(delta.sub_key.clone());
             let next_tseq = {
                 let seq_slot = guard.transcript_seqs.entry(delta.sub_key).or_insert(0);
                 *seq_slot += 1;
                 *seq_slot
             };
-            let has_rich_log = !parsed_entries.is_empty();
             events_to_emit.push(EngineStreamEvent::SubagentTranscriptUpdated {
                 thread_id: tid,
                 subagent_id,
                 seq: next_tseq,
                 entries: parsed_entries,
-                replace: is_initial_link && has_rich_log,
+                replace: is_first_rich_emit,
                 has_rich_log,
             });
         }
