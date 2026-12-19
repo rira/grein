@@ -183,7 +183,7 @@ impl AgentDriver for PhaseCancelStubDriver {
                 session_id,
                 DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: format!("reply:{prompt}"),
+                    text: format!("reply:{prompt}"), parent_tool_use_id: None,
                 },
             );
         } else {
@@ -191,7 +191,7 @@ impl AgentDriver for PhaseCancelStubDriver {
                 session_id,
                 DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: format!("reply:{prompt}"),
+                    text: format!("reply:{prompt}"), parent_tool_use_id: None,
                 },
             );
         }

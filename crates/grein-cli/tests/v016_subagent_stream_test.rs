@@ -117,6 +117,38 @@ impl AgentDriver for StubStreamDriver {
                 );
                 self.emit(
                     session_id,
+                    DriverEvent::ThoughtChunk {
+                        session_id: session_id.into(),
+                        text: "Checking child chunk...".into(),
+                        parent_tool_use_id: Some("tc-task-1".into()),
+                    },
+                );
+                self.emit(
+                    session_id,
+                    DriverEvent::StreamChunk {
+                        session_id: session_id.into(),
+                        text: "Child streamed ".into(),
+                        parent_tool_use_id: Some("tc-task-1".into()),
+                    },
+                );
+                self.emit(
+                    session_id,
+                    DriverEvent::StreamChunk {
+                        session_id: session_id.into(),
+                        text: "body line.".into(),
+                        parent_tool_use_id: Some("tc-task-1".into()),
+                    },
+                );
+                self.emit(
+                    session_id,
+                    DriverEvent::StreamChunk {
+                        session_id: session_id.into(),
+                        text: "Parent summary.".into(),
+                        parent_tool_use_id: None,
+                    },
+                );
+                self.emit(
+                    session_id,
                     DriverEvent::ToolCall {
                         session_id: session_id.into(),
                         tool_call_id: "tc-child-read".into(),
@@ -259,6 +291,7 @@ async fn claude_task_streams_layer1_transcript_events_and_serves_rich_snapshot()
         .expect("send turn");
     tokio::time::sleep(Duration::from_millis(60)).await;
 
+    let mut all_events = Vec::new();
     let mut stream_events = Vec::new();
     while let Ok(ev) = rx.try_recv() {
         if let TuiEngineEvent::SubagentTranscriptUpdated {
@@ -267,12 +300,13 @@ async fn claude_task_streams_layer1_transcript_events_and_serves_rich_snapshot()
             entries,
             has_rich_log,
             ..
-        } = ev
+        } = &ev
         {
             if subagent_id == "tc-task-1" {
-                stream_events.push((seq, entries, has_rich_log));
+                stream_events.push((*seq, entries.clone(), *has_rich_log));
             }
         }
+        all_events.push(ev);
     }
     assert!(stream_events.len() >= 3, "expected streamed layer1 transcript events: {stream_events:?}");
     assert!(stream_events.iter().all(|(_, _, rich)| *rich));
@@ -290,11 +324,34 @@ async fn claude_task_streams_layer1_transcript_events_and_serves_rich_snapshot()
     assert!(snap
         .entries
         .iter()
+        .any(|e| e.kind == SubagentTranscriptEntryKind::Thought
+            && e.detail.as_deref() == Some("Checking child chunk...")));
+    assert!(snap
+        .entries
+        .iter()
+        .any(|e| e.kind == SubagentTranscriptEntryKind::Message
+            && e.detail.as_deref() == Some("Child streamed body line.")));
+    assert!(snap
+        .entries
+        .iter()
         .any(|e| e.kind == SubagentTranscriptEntryKind::Error && e.title == "Read failed"));
     assert!(snap
         .entries
         .iter()
         .any(|e| e.kind == SubagentTranscriptEntryKind::Message && e.title == "Result"));
+
+    let mut parent_chunks = String::new();
+    let mut parent_thoughts = String::new();
+    for ev in &all_events {
+        match ev {
+            TuiEngineEvent::StreamChunk { content, .. } => parent_chunks.push_str(content),
+            TuiEngineEvent::ThoughtChunk { content, .. } => parent_thoughts.push_str(content),
+            _ => {}
+        }
+    }
+    assert!(!parent_chunks.contains("Child streamed"), "child stream must not leak to parent: {parent_chunks:?}");
+    assert!(!parent_thoughts.contains("Checking child chunk"), "child thought must not leak to parent: {parent_thoughts:?}");
+    assert!(parent_chunks.contains("Parent summary."), "parent chunk must still route: {parent_chunks:?}");
 
     engine.shutdown().await;
 }

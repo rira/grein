@@ -260,7 +260,7 @@ impl SessionRouter {
         &self,
         session_id: &str,
         event: DriverEvent,
-    ) -> Result<(), DriverEvent> {
+    ) -> Result<(), Box<DriverEvent>> {
         let session_tx = lock(&self.session_sinks).get(session_id).cloned();
         let persistent_tx = lock(&self.persistent_state).sinks.get(session_id).cloned();
         match (persistent_tx, session_tx) {
@@ -280,7 +280,7 @@ impl SessionRouter {
                         if p_ok {
                             Ok(())
                         } else {
-                            Err(err.0)
+                            Err(Box::new(err.0))
                         }
                     }
                 }
@@ -290,17 +290,17 @@ impl SessionRouter {
                 Err(err) => {
                     let mut state = lock(&self.persistent_state);
                     remove_sink_from_map_if_same(&mut state.sinks, session_id, &ptx);
-                    Err(err.0)
+                    Err(Box::new(err.0))
                 }
             },
             (None, Some(stx)) => match stx.send(event) {
                 Ok(()) => Ok(()),
                 Err(err) => {
                     self.remove_prompt_sink_if_same(session_id, &stx);
-                    Err(err.0)
+                    Err(Box::new(err.0))
                 }
             },
-            (None, None) => Err(event),
+            (None, None) => Err(Box::new(event)),
         }
     }
 
@@ -309,16 +309,16 @@ impl SessionRouter {
         session_id: &str,
         parent_session_hint: Option<&str>,
         event: DriverEvent,
-    ) -> Result<(), DriverEvent> {
+    ) -> Result<(), Box<DriverEvent>> {
         let mut event = match self.try_send_to_session(session_id, event) {
             Ok(()) => return Ok(()),
-            Err(ev) => ev,
+            Err(ev) => *ev,
         };
 
         if let Some(parent_sid) = parent_session_hint.filter(|p| *p != session_id) {
             match self.try_send_to_session(parent_sid, event) {
                 Ok(()) => return Ok(()),
-                Err(ev) => event = ev,
+                Err(ev) => event = *ev,
             }
         }
 
@@ -361,7 +361,7 @@ impl SessionRouter {
             }
         }
 
-        Err(event)
+        Err(Box::new(event))
     }
 
     pub(super) fn broadcast_error(&self, message: String) {

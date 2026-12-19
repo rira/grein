@@ -178,7 +178,7 @@ impl AgentDriver for V08Driver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("ack:{prompt}"),
+                text: format!("ack:{prompt}"), parent_tool_use_id: None,
             },
         );
         self.emit(

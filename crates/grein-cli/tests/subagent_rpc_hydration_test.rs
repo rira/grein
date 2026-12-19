@@ -428,20 +428,25 @@ async fn guard5_large_transcript_bounded_tail_and_non_agy_fallback_over_rpc() {
     assert!(tail_detail.contains("TAIL_KEEP_MARKER"));
     assert!(tail_detail.chars().count() <= 1_200);
 
-    // Non-agy subagent falls back cleanly with has_rich_log: false and Status card
+    // Non-agy Claude subagent captures rich Layer-1 entries (prompt + completion result)
     let claude_fallback = tui_port
         .subagent_transcript(&main.thread_id, "tc-claude-1")
         .await
         .expect("non-agy subagent_transcript")
-        .expect("fallback snapshot");
-    assert!(!claude_fallback.has_rich_log);
+        .expect("layer1 rich snapshot");
+    assert!(claude_fallback.has_rich_log);
     assert!(!claude_fallback.truncated);
-    assert_eq!(claude_fallback.entries.len(), 1);
-    assert_eq!(claude_fallback.entries[0].kind, SubagentTranscriptEntryKind::Status);
-    assert!(claude_fallback.entries[0]
-        .detail
-        .as_deref()
-        .is_some_and(|d| d.contains("status: completed")));
+    assert!(claude_fallback.entries.iter().any(|e| {
+        e.title == "Prompt"
+            && e.detail
+                .as_deref()
+                .is_some_and(|d| d.contains("Audit non-agy fallback"))
+    }));
+    assert!(claude_fallback.entries.iter().any(|e| {
+        e.kind == SubagentTranscriptEntryKind::Message
+            && e.title == "Result"
+            && e.detail.as_deref() == Some("finished")
+    }));
 
     // Raw DaemonClient JSON-RPC check
     let mut raw = connect_to_daemon(&sock_path).await.expect("DaemonClient");

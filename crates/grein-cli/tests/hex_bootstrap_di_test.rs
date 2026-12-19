@@ -930,7 +930,7 @@ impl AgentDriver for StubAgentDriver {
                 &sid,
                 DriverEvent::StreamChunk {
                     session_id: sid.clone(),
-                    text: format!("approved:{}", option_id.unwrap_or("none")),
+                    text: format!("approved:{}", option_id.unwrap_or("none")), parent_tool_use_id: None,
                 },
             );
             self.emit(
@@ -1026,7 +1026,7 @@ impl AgentDriver for StubAgentDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("echo:{prompt}"),
+                text: format!("echo:{prompt}"), parent_tool_use_id: None,
             },
         );
         self.emit(

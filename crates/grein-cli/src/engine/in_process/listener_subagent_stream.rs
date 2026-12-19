@@ -189,7 +189,6 @@ pub(super) fn record_parent_subagent_finish(
         .append_layer1_transcript_entry(ctx.thread_id, subagent_id, entry);
 }
 
-#[allow(dead_code)]
 pub(super) fn record_child_text_chunk(
     ctx: &ListenerToolContext<'_>,
     subagent_id: &str,

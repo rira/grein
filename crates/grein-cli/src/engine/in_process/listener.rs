@@ -288,18 +288,66 @@ impl ListenerContext {
                     self.push_stream_text(extracted);
                 }
             }
-            DriverEvent::StreamChunk { text, .. } => {
-                self.push_stream_text(text);
+            DriverEvent::StreamChunk {
+                text,
+                parent_tool_use_id,
+                ..
+            } => {
+                if let Some(pid) = parent_tool_use_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let is_solicited = self.phase.is_solicited();
+                    if !is_solicited {
+                        self.record_unsolicited_wakeup();
+                        self.arm_unsolicited_quiet();
+                    }
+                    let ctx = ListenerToolContext {
+                        runtime: &self.runtime,
+                        observer: self.subagent_observer.as_ref(),
+                        thread_id: &self.thread_id,
+                        session_id: &self.session_id,
+                        solicited_in_flight: is_solicited,
+                        solicited_turn_seq: self.solicited_turn_seq,
+                        wakeup_seq: self.wakeup_seq,
+                    };
+                    self.tool_tracker.handle_child_stream_chunk(&ctx, pid, &text);
+                } else {
+                    self.push_stream_text(text);
+                }
             }
-            DriverEvent::ThoughtChunk { text, .. } => {
-                if !self.phase.is_solicited() {
+            DriverEvent::ThoughtChunk {
+                text,
+                parent_tool_use_id,
+                ..
+            } => {
+                let is_solicited = self.phase.is_solicited();
+                if !is_solicited {
                     self.record_unsolicited_wakeup();
                     self.arm_unsolicited_quiet();
                 }
-                self.runtime.emit_tui(EngineStreamEvent::ThoughtChunk {
-                    thread_id: self.thread_id.clone(),
-                    content: text,
-                });
+                if let Some(pid) = parent_tool_use_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let ctx = ListenerToolContext {
+                        runtime: &self.runtime,
+                        observer: self.subagent_observer.as_ref(),
+                        thread_id: &self.thread_id,
+                        session_id: &self.session_id,
+                        solicited_in_flight: is_solicited,
+                        solicited_turn_seq: self.solicited_turn_seq,
+                        wakeup_seq: self.wakeup_seq,
+                    };
+                    self.tool_tracker.handle_child_thought_chunk(&ctx, pid, &text);
+                } else {
+                    self.runtime.emit_tui(EngineStreamEvent::ThoughtChunk {
+                        thread_id: self.thread_id.clone(),
+                        content: text,
+                    });
+                }
             }
             DriverEvent::ToolCall {
                 tool_call_id,

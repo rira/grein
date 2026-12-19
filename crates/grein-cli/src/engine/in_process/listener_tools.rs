@@ -418,7 +418,6 @@ impl ListenerToolTracker {
         }
     }
 
-    #[allow(dead_code)]
     pub(super) fn handle_child_stream_chunk(
         &mut self,
         ctx: &ListenerToolContext<'_>,
@@ -439,7 +438,6 @@ impl ListenerToolTracker {
         );
     }
 
-    #[allow(dead_code)]
     pub(super) fn handle_child_thought_chunk(
         &mut self,
         ctx: &ListenerToolContext<'_>,

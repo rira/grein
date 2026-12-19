@@ -129,7 +129,7 @@ impl AgentDriver for ControlledAcpDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: "resumed assistant reply".to_string(),
+                text: "resumed assistant reply".to_string(), parent_tool_use_id: None,
             },
         );
         Ok(AcpSessionInfo {
@@ -197,7 +197,7 @@ impl AgentDriver for ControlledAcpDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("part1:{prompt}"),
+                text: format!("part1:{prompt}"), parent_tool_use_id: None,
             },
         );
         if let Some(gate) = hold {
@@ -218,7 +218,7 @@ impl AgentDriver for ControlledAcpDriver {
                 session_id,
                 DriverEvent::StreamChunk {
                     session_id: session_id.to_string(),
-                    text: " done".to_string(),
+                    text: " done".to_string(), parent_tool_use_id: None,
                 },
             );
             "end_turn"

@@ -206,7 +206,7 @@ impl AgentDriver for HangHardeningDriver {
             &resolved,
             DriverEvent::StreamChunk {
                 session_id: resolved.clone(),
-                text: "replayed assistant".into(),
+                text: "replayed assistant".into(), parent_tool_use_id: None,
             },
         );
         Ok(AcpSessionInfo {
@@ -283,7 +283,7 @@ impl AgentDriver for HangHardeningDriver {
                 "remap-sess-2",
                 DriverEvent::StreamChunk {
                     session_id: "remap-sess-2".into(),
-                    text: "from-remap".into(),
+                    text: "from-remap".into(), parent_tool_use_id: None,
                 },
             );
             self.emit(
@@ -300,7 +300,7 @@ impl AgentDriver for HangHardeningDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("ok:{prompt}"),
+                text: format!("ok:{prompt}"), parent_tool_use_id: None,
             },
         );
         self.emit(
@@ -538,7 +538,7 @@ async fn unsolicited_suppresses_premature_quiet_and_usage_while_tools_or_subagen
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-active-unsol".into(),
-            text: "Running tool...".into(),
+            text: "Running tool...".into(), parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -596,7 +596,7 @@ async fn unsolicited_suppresses_premature_quiet_and_usage_while_tools_or_subagen
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-active-unsol".into(),
-            text: "Delegating...".into(),
+            text: "Delegating...".into(), parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -695,7 +695,7 @@ async fn unsolicited_thought_tool_and_permission_resolve_arm_quiet_deadline() {
     ev_tx
         .send(DriverEvent::ThoughtChunk {
             session_id: "s-arm-quiet".into(),
-            text: "silent thought".into(),
+            text: "silent thought".into(), parent_tool_use_id: None,
         })
         .unwrap();
     wait_for_turn_completed(
@@ -854,7 +854,7 @@ async fn load_session_remapped_session_id_routes_both_requested_and_remapped_eve
         "req-sess-1",
         DriverEvent::StreamChunk {
             session_id: "req-sess-1".into(),
-            text: "from-req".into(),
+            text: "from-req".into(), parent_tool_use_id: None,
         },
     );
     wait_for_turn_completed(&mut rx, &main.thread_id, "event on requested session_id must still route to thread").await;

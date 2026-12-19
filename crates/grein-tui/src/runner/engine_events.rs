@@ -921,6 +921,24 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 rebuild_tree_nodes(app);
             }
         }
+        TuiEngineEvent::SubagentTranscriptUpdated {
+            thread_id,
+            subagent_id,
+            seq,
+            entries,
+            replace,
+            has_rich_log,
+        } => {
+            subagent::apply_subagent_transcript_updated(
+                app,
+                &thread_id,
+                &subagent_id,
+                seq,
+                entries,
+                replace,
+                has_rich_log,
+            );
+        }
         TuiEngineEvent::SideQuestionChunk {
             question_id,
             text,

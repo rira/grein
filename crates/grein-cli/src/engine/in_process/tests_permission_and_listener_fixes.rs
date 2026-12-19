@@ -110,7 +110,7 @@ impl AgentDriver for PermListenerStubDriver {
                 "perm-sess-1",
                 DriverEvent::StreamChunk {
                     session_id: "perm-sess-1".into(),
-                    text: "fast-chunk".into(),
+                    text: "fast-chunk".into(), parent_tool_use_id: None,
                 },
             );
             tokio::task::yield_now().await;
@@ -208,7 +208,7 @@ impl AgentDriver for PermListenerStubDriver {
             session_id,
             DriverEvent::StreamChunk {
                 session_id: session_id.to_string(),
-                text: format!("ok:{prompt}"),
+                text: format!("ok:{prompt}"), parent_tool_use_id: None,
             },
         );
         self.emit(
@@ -734,7 +734,7 @@ async fn bug6_unsolicited_prompt_completed_trims_whitespace_and_skips_when_alrea
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-bug6".into(),
-            text: "   \n\t ".into(),
+            text: "   \n\t ".into(), parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx

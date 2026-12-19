@@ -80,7 +80,7 @@ async fn test_listener_eof_during_solicited_vs_unsolicited_buffered_text() {
     ev_tx2
         .send(DriverEvent::StreamChunk {
             session_id: "s2".into(),
-            text: "unsolicited flushed on EOF".into(),
+            text: "unsolicited flushed on EOF".into(), parent_tool_use_id: None,
         })
         .unwrap();
     drop(ev_tx2);
@@ -136,7 +136,7 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-mix".into(),
-            text: "waiting on perm".into(),
+            text: "waiting on perm".into(), parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -185,7 +185,7 @@ async fn test_listener_driver_error_prepare_solicited_permission_and_tool_fallba
     ev_tx
         .send(DriverEvent::StreamChunk {
             session_id: "s-mix".into(),
-            text: "discarded on error".into(),
+            text: "discarded on error".into(), parent_tool_use_id: None,
         })
         .unwrap();
     ev_tx
@@ -456,7 +456,7 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
     ev_tx1
         .send(DriverEvent::StreamChunk {
             session_id: "s-ws-quiet".into(),
-            text: "   \n".into(),
+            text: "   \n".into(), parent_tool_use_id: None,
         })
         .unwrap();
     tokio::time::sleep(Duration::from_millis(120)).await;
@@ -512,7 +512,7 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
     ev_tx2
         .send(DriverEvent::StreamChunk {
             session_id: "s-ws-eof".into(),
-            text: " \t\n".into(),
+            text: " \t\n".into(), parent_tool_use_id: None,
         })
         .unwrap();
     drop(ev_tx2);
@@ -558,7 +558,7 @@ async fn test_listener_whitespace_only_unsolicited_stream_resets_streaming_statu
     ev_tx3
         .send(DriverEvent::StreamChunk {
             session_id: "s-ws-prep".into(),
-            text: "  \n".into(),
+            text: "  \n".into(), parent_tool_use_id: None,
         })
         .unwrap();
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -925,7 +925,7 @@ async fn test_listener_concurrent_subagents_do_not_prematurely_finalize_siblings
     ev_tx.send(DriverEvent::PromptCompleted { session_id: "s-conc".into(), stop_reason: "end_turn".into(), usage: None }).unwrap();
     done_rx.await.unwrap().expect("turn 1");
 
-    ev_tx.send(DriverEvent::StreamChunk { session_id: "s-conc".into(), text: "Alpha finished".into() }).unwrap();
+    ev_tx.send(DriverEvent::StreamChunk { session_id: "s-conc".into(), text: "Alpha finished".into(), parent_tool_use_id: None }).unwrap();
     tokio::time::sleep(Duration::from_millis(120)).await;
 
     let mut events = Vec::new();

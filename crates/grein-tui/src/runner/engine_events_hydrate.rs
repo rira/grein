@@ -13,7 +13,9 @@ use crate::runner::transcript_sync::{
 };
 
 pub fn hydration_thread_status_str(thread: &HydratedThread) -> &'static str {
-    if thread.active_user_node_id.is_some() {
+    if thread.status != crate::engine_port::ThreadStatus::Idle {
+        thread.status.as_str()
+    } else if thread.active_user_node_id.is_some() {
         "streaming"
     } else {
         "idle"

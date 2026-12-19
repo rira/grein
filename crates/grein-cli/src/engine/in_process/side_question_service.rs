@@ -607,7 +607,17 @@ impl SideQuestionService {
                                 break;
                             }
                             match ev {
-                                DriverEvent::StreamChunk { text, .. } => {
+                                DriverEvent::StreamChunk {
+                                    text,
+                                    parent_tool_use_id,
+                                    ..
+                                } => {
+                                    if parent_tool_use_id
+                                        .as_deref()
+                                        .is_some_and(|s| !s.trim().is_empty())
+                                    {
+                                        continue;
+                                    }
                                     answer.push_str(&text);
                                     runtime.emit_tui(EngineStreamEvent::SideQuestionChunk {
                                         question_id: question_id.clone(),
@@ -615,7 +625,17 @@ impl SideQuestionService {
                                         thought: false,
                                     });
                                 }
-                                DriverEvent::ThoughtChunk { text, .. } => {
+                                DriverEvent::ThoughtChunk {
+                                    text,
+                                    parent_tool_use_id,
+                                    ..
+                                } => {
+                                    if parent_tool_use_id
+                                        .as_deref()
+                                        .is_some_and(|s| !s.trim().is_empty())
+                                    {
+                                        continue;
+                                    }
                                     runtime.emit_tui(EngineStreamEvent::SideQuestionChunk {
                                         question_id: question_id.clone(),
                                         text,
