@@ -302,15 +302,13 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         },
         HelpEntry {
             section: WRITE_SEC,
-            keys: format!("{toggle_cards_key}, Ctrl+Shift+T"),
-            description: "Toggle cards/tools; waterfall trace".to_string(),
-            keywords: "keybind ctrl+o ctrl+shift+t toggle cards tool call shell expand collapse trace waterfall",
-        },
-        HelpEntry {
-            section: WRITE_SEC,
-            keys: toggle_tower_key,
-            description: "Toggle Live Control Tower (fleet triage)".to_string(),
-            keywords: "keybind ctrl+shift+g control tower dashboard fleet triage permission",
+            keys: if toggle_tower_key == "Ctrl+Shift+G" {
+                format!("{toggle_cards_key}, Ctrl+Shift+T/G")
+            } else {
+                format!("{toggle_cards_key}, Ctrl+Shift+T, {toggle_tower_key}")
+            },
+            description: "Cards/tools; Trace waterfall; Control Tower".to_string(),
+            keywords: "keybind ctrl+o ctrl+shift+t ctrl+shift+g toggle cards tool call shell expand collapse trace waterfall control tower dashboard fleet triage permission",
         },
         HelpEntry {
             section: WRITE_SEC,
@@ -346,9 +344,9 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
     entries.extend([
         HelpEntry {
             section: MANAGE_SEC,
-            keys: "Tab, gg / G, 1..9".to_string(),
-            description: "Grein<->Worktrees; top/bot; root 1..9".to_string(),
-            keywords: "keybind tab switch grein worktrees sidebar view top bottom jump root",
+            keys: "Tab, gg / G, 1..9, t, c".to_string(),
+            description: "Grein<->Worktrees; 1..9; t trace, c tower".to_string(),
+            keywords: "keybind tab switch grein worktrees sidebar view top bottom jump root trace waterfall control tower dashboard fleet triage",
         },
         HelpEntry {
             section: MANAGE_SEC,
@@ -381,12 +379,6 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
             keywords: "keybind shell sibling terminal pin split pane palette command search filter help zoom hide show sidebar quit quick switcher mouse capture",
         },
         HelpEntry {
-            section: MANAGE_SEC,
-            keys: "t, c".to_string(),
-            description: "Trace waterfall (t); Live Control Tower (c)".to_string(),
-            keywords: "keybind trace waterfall control tower dashboard fleet triage",
-        },
-        HelpEntry {
             section: WT_SEC,
             keys: "Enter, n, s, r, d, p/:/ /".to_string(),
             description: "Attach/new/shell/refresh/del; palette/filter".to_string(),
@@ -401,14 +393,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:agent /:model /:mode".to_string(),
-            description: "/:effort /:commands · /:btw /:ask /:zoom".to_string(),
-            keywords: "agent provider model mode thinking effort reasoning config commands btw ask /:btw /:ask zoom",
-        },
-        HelpEntry {
-            section: CMD_SEC,
-            keys: "/:tower /:trace /:switch".to_string(),
-            description: "Control Tower, Trace waterfall, Quick-Switcher".to_string(),
-            keywords: "tower control dashboard fleet trace waterfall switch jump",
+            description: "/:effort /:commands · /:btw /:ask /:zoom /:tower".to_string(),
+            keywords: "agent provider model mode thinking effort reasoning config commands btw ask /:btw /:ask zoom tower control dashboard fleet triage",
         },
         HelpEntry {
             section: CMD_SEC,
@@ -419,8 +405,8 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:<cmd> /:clear /:unqueue".to_string(),
-            description: "/:resume-queue /:copy /:usage /:quit".to_string(),
-            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued",
+            description: "/:resume-queue /:copy /:usage /:quit /:trace".to_string(),
+            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall",
         },
     ]);
 

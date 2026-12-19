@@ -31,6 +31,8 @@ pub(crate) mod trace_bars;
 pub(crate) mod trace_pane;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_tower_pane;
 
 pub use checklist::{plan_strip_height, render_plan_strip};
 pub(crate) use chrome::format_elapsed_ms;

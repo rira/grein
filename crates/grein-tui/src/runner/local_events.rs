@@ -417,7 +417,6 @@ pub(super) fn process_runner_local_event(
         RunnerLocalEvent::WorktreeDiffStatsLoaded(stats) => {
             app.apply_worktree_diff_stats(stats);
         }
-        }
         RunnerLocalEvent::WorktreesPruned(summary) => {
             let msg = if summary.trim().is_empty() {
                 "Pruned stale worktrees".to_string()

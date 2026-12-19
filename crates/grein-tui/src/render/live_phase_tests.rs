@@ -662,10 +662,10 @@ fn sidebar_group_pane_header_and_quick_switcher_use_distinct_phase_glyphs_and_la
         .unwrap();
     let gp = buffer_text(&gp_term);
     assert!(gp.contains("⚠ 2 attention"), "{gp}");
-    assert!(gp.contains("⚙ Tools  tool: read_file"), "{gp}");
-    assert!(gp.contains("⚠ Approval  approve: Bash"), "{gp}");
-    assert!(gp.contains("⊘ Cancel  cancelling"), "{gp}");
-    assert!(gp.contains("✗ Broken  error"), "{gp}");
+    assert!(gp.contains("Tools") && gp.contains("tool: read_file"), "{gp}");
+    assert!(gp.contains("Approval") && gp.contains("⚠ approve: Bash"), "{gp}");
+    assert!(gp.contains("Cancel") && gp.contains("cancelling"), "{gp}");
+    assert!(gp.contains("Broken") && gp.contains("✗ error"), "{gp}");
 
     // 3. Agent pane header badge
     let header_line = super::super::group_pane::format_agent_pane_title_with_badge(

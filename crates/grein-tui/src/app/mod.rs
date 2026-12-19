@@ -6,7 +6,7 @@ mod cancel_ux;
 mod commands;
 mod completion;
 mod composer_state;
-mod control_tower;
+pub mod control_tower;
 mod dopamine;
 mod editing;
 mod paste;

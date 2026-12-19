@@ -29,7 +29,7 @@ struct DiffStatShared {
     dirty_threads: Mutex<HashSet<String>>,
 }
 
-pub(super) struct DiffStatRefreshHost {
+pub(in crate::engine) struct DiffStatRefreshHost {
     shared: Arc<DiffStatShared>,
     tx: mpsc::UnboundedSender<String>,
     rx: Mutex<Option<mpsc::UnboundedReceiver<String>>>,

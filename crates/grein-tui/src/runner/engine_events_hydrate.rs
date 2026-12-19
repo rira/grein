@@ -373,6 +373,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
 pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThread, cwd: Option<String>) {
     let transcript = render_turns_md(&thread.turns);
     let blocks = build_blocks_from_turns(&thread.turns, thread.active_user_node_id.as_deref());
+    let tid = thread.id.clone();
     let billed = sum_receipt_billed_tokens(&blocks);
     if billed > 0 {
         app.thread_store.thread_billed_tokens.insert(tid.clone(), billed);
@@ -381,7 +382,6 @@ pub(in crate::runner) fn apply_resumed_thread(app: &mut App, thread: HydratedThr
     }
     let anchors = parse_anchors_for_transcript(&transcript);
     let incoming_custom = normalize_custom_name(thread.custom_name.as_deref());
-    let tid = thread.id.clone();
 
     app.thread_store.thread_blocks_synced_md
         .insert(tid.clone(), transcript.clone());

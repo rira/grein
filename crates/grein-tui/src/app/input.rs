@@ -510,6 +510,16 @@ impl App {
                 self.sync_focus_out();
                 return true;
             }
+            if self.worktree_panel.sidebar_view == SidebarView::Grein
+                && no_ctrl_alt
+                && !shift
+                && key.code == KeyCode::Char('c')
+            {
+                self.ui_prefs.sidebar_unhidden_by_manage = false;
+                self.toggle_control_tower();
+                self.sync_focus_out();
+                return true;
+            }
 
             // Quit (with confirm if busy agents or live PTYs)
             if (no_ctrl_alt && !shift && key.code == KeyCode::Char('q'))

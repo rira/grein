@@ -606,7 +606,8 @@ impl App {
                     .profile_badge
                     .as_deref()
                     .filter(|b| !b.is_empty())
-                    .unwrap_or("protected");
+                    .unwrap_or("protected")
+                    .to_string();
                 if let Some(ref mut tower) = self.interaction.control_tower {
                     tower.armed_protected_approval = Some(ArmedProtectedApproval {
                         request_id: perm.request_id,
