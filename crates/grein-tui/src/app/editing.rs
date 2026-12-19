@@ -155,6 +155,18 @@ impl App {
                         false
                     }
                 }
+                ActiveModal::RaceLaunch => {
+                    if let Some(modal) = self.modals.race_launch_mut() {
+                        modal.focus_row = modal.slots.len();
+                        crate::ui::insert_single_line_into(
+                            &mut modal.prompt,
+                            &mut modal.cursor,
+                            text,
+                        )
+                    } else {
+                        false
+                    }
+                }
                 ActiveModal::Permission
                 | ActiveModal::ProfileEnterConfirm
                 | ActiveModal::WorktreeDelete
@@ -179,6 +191,18 @@ impl App {
         {
             self.set_persistent_notice(
                 "Control Tower is read-only — press Esc to return",
+            );
+            self.sync_focus_out();
+            return true;
+        }
+        if self.is_focused_race_scorecard_active()
+            && matches!(
+                self.interaction.focused_pane,
+                FocusedPane::Terminal | FocusedPane::Composer | FocusedPane::Transcript
+            )
+        {
+            self.set_persistent_notice(
+                "Race Scorecard is read-only — press Esc to return",
             );
             self.sync_focus_out();
             return true;

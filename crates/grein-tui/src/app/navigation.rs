@@ -395,6 +395,7 @@ impl App {
             Some(crate::ui::tree::TreeNode::Anchor(anchor)) => {
                 self.clear_inspected_subagent();
                 self.reset_trace_inspector_state();
+                self.reset_race_scorecard_state();
                 let id = anchor.id;
                 let thread_id = anchor.thread_id;
                 if thread_id != self.thread_store.active_thread_id
@@ -409,6 +410,7 @@ impl App {
             Some(crate::ui::tree::TreeNode::Thread(thread)) => {
                 self.clear_inspected_subagent();
                 self.reset_trace_inspector_state();
+                self.reset_race_scorecard_state();
                 if self.is_profile_root(&thread.id) {
                     let resolved = self.resolve_activation_target(&thread.id);
                     if resolved == thread.id

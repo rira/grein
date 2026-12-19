@@ -27,6 +27,8 @@ mod pickers;
 mod profiles;
 pub(crate) mod pty_resize;
 mod quick_switcher;
+pub mod race_modal;
+pub mod race_scorecard;
 pub mod render_cache;
 mod session_picker;
 mod settings_modal;
@@ -89,6 +91,8 @@ pub use quick_switcher::{
     QuickSwitcherItem, QuickSwitcherKind, QuickSwitcherMatch, QuickSwitcherModal,
     QuickSwitcherStatus,
 };
+pub use race_modal::{RaceLaunchModalState, RaceSlotDraft};
+pub use race_scorecard::{ArmedRaceAction, RaceHitRow, RaceScorecardState};
 pub use render_cache::{
     compute_transcript_cache_key, compute_transcript_cache_key_with_theme, format_done_toast,
     search_matches_fingerprint, theme_fingerprint, SearchHighlightCacheKey, ToastState,
@@ -298,6 +302,8 @@ impl App {
 
 #[cfg(test)]
 mod tests_control_tower;
+#[cfg(test)]
+mod tests_race;
 #[cfg(test)]
 mod tests_threads;
 #[cfg(test)]

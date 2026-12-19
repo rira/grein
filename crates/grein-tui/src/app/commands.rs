@@ -90,11 +90,16 @@ impl App {
             }
             "/trace" | "/waterfall" => {
                 self.reset_control_tower_state();
+                self.reset_race_scorecard_state();
                 self.execute_trace_command(rest, from_palette);
                 true
             }
             "/tower" | "/dashboard" | "/fleet" => {
                 self.execute_tower_command(rest, from_palette);
+                true
+            }
+            "/race" => {
+                self.execute_race_command(rest, from_palette);
                 true
             }
             "/pin" => {

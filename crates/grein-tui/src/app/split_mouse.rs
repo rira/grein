@@ -229,23 +229,32 @@ impl App {
             && !show_subagent_on_stage
             && !show_trace_on_stage
             && self.interaction.control_tower.is_some();
+        let show_race_on_stage = !self.is_worktree_diff_preview()
+            && !show_subagent_on_stage
+            && !show_trace_on_stage
+            && !show_tower_on_stage
+            && self.interaction.race_scorecard.is_some();
         slots
             .into_iter()
             .map(|slot| {
                 let is_subagent_stage = show_subagent_on_stage && slot.slot_id == stage_slot_id;
                 let is_trace_stage = show_trace_on_stage && slot.slot_id == stage_slot_id;
                 let is_tower_stage = show_tower_on_stage && slot.slot_id == stage_slot_id;
-                let tid = if is_subagent_stage || is_trace_stage || is_tower_stage {
-                    None
-                } else {
-                    slot.thread_id.clone()
-                };
+                let is_race_stage = show_race_on_stage && slot.slot_id == stage_slot_id;
+                let tid =
+                    if is_subagent_stage || is_trace_stage || is_tower_stage || is_race_stage {
+                        None
+                    } else {
+                        slot.thread_id.clone()
+                    };
                 let kind = if is_subagent_stage {
                     SplitPaneKind::SubagentInspector
                 } else if is_trace_stage {
                     SplitPaneKind::TraceInspector
                 } else if is_tower_stage {
                     SplitPaneKind::StageView(crate::stage_views::StageViewId::ControlTower)
+                } else if is_race_stage {
+                    SplitPaneKind::StageView(crate::stage_views::StageViewId::RaceScorecard)
                 } else {
                     match tid.as_deref() {
                         None => SplitPaneKind::EmptyStage,
@@ -271,6 +280,11 @@ impl App {
                         .control_tower
                         .as_ref()
                         .map_or(0, |t| t.scroll_y)
+                } else if is_race_stage {
+                    self.interaction
+                        .race_scorecard
+                        .as_ref()
+                        .map_or(0, |r| r.scroll_y)
                 } else {
                     tid.as_deref()
                         .map(|id| self.transcript_viewport(id).scroll_offset())
@@ -306,6 +320,7 @@ impl App {
         self.clear_inspected_subagent();
         self.reset_trace_inspector_state();
         self.reset_control_tower_state();
+        self.reset_race_scorecard_state();
         let Some(ref tid) = hit.thread_id else {
             self.split.focus_slot(hit.slot_id);
             self.focus_tree();
@@ -470,11 +485,19 @@ impl App {
                     }
                     return true;
                 }
-                SplitPaneKind::StageView(_) => {
+                SplitPaneKind::StageView(crate::stage_views::StageViewId::ControlTower) => {
                     if is_up {
                         self.scroll_control_tower_up(3);
                     } else {
                         self.scroll_control_tower_down(3);
+                    }
+                    return true;
+                }
+                SplitPaneKind::StageView(crate::stage_views::StageViewId::RaceScorecard) => {
+                    if is_up {
+                        self.scroll_race_scorecard_up(3);
+                    } else {
+                        self.scroll_race_scorecard_down(3);
                     }
                     return true;
                 }
@@ -563,10 +586,17 @@ impl App {
                     return true;
                 }
                 if let Some(inner) = hit.content_inner.filter(|r| r.contains(pos)) {
-                    if matches!(hit.kind, SplitPaneKind::StageView(_)) {
+                    if let SplitPaneKind::StageView(stage_id) = hit.kind {
                         self.clear_pane_selection();
                         self.focus_split_slot_from_mouse(&hit);
-                        return self.handle_control_tower_press(pos);
+                        return match stage_id {
+                            crate::stage_views::StageViewId::ControlTower => {
+                                self.handle_control_tower_press(pos)
+                            }
+                            crate::stage_views::StageViewId::RaceScorecard => {
+                                self.handle_race_scorecard_press(pos)
+                            }
+                        };
                     }
                     if matches!(hit.kind, SplitPaneKind::EmptyStage | SplitPaneKind::Group) {
                         self.clear_pane_selection();

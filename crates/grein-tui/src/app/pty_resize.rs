@@ -15,7 +15,8 @@ pub(crate) fn visible_split_terminal_sizes(app: &App, area: Rect) -> Vec<(String
     let has_stage_preview = app.stage_override_preview_id().is_some();
     let showing_inspector = app.is_subagent_inspector_visible()
         || app.is_trace_inspector_visible()
-        || app.is_control_tower_visible();
+        || app.is_control_tower_visible()
+        || app.is_race_scorecard_visible();
 
     let mut out = Vec::new();
     for slot in slots {
@@ -121,6 +122,11 @@ impl App {
             output.tower_max_scroll,
             output.tower_scroll_y,
             output.tower_hit_map,
+        );
+        self.apply_race_scorecard_layout(
+            output.race_max_scroll,
+            output.race_scroll_y,
+            output.race_hit_map,
         );
         self.interaction.transcript_viewport_height = output.transcript_inner_height;
         self.composer.composer_scroll_y = output.composer_scroll_y;

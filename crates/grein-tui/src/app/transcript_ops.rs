@@ -131,6 +131,14 @@ impl App {
             }
             return;
         }
+        if self.interaction.race_scorecard.is_some() {
+            if forward {
+                self.scroll_race_scorecard_down(lines);
+            } else {
+                self.scroll_race_scorecard_up(lines);
+            }
+            return;
+        }
         if self.interaction.trace_inspector.is_some() {
             if forward {
                 self.scroll_trace_inspector_down(lines);

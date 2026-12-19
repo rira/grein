@@ -11,6 +11,7 @@ use crate::engine_port::{
 };
 
 use super::dispatch_prefs::try_dispatch_pref_action;
+use super::dispatch_race::try_dispatch_race_action;
 use super::dispatch_workspace::try_dispatch_workspace_action;
 
 pub(super) enum RunnerLocalEvent {
@@ -163,6 +164,10 @@ pub(super) enum RunnerLocalEvent {
         queue_id: String,
         err: String,
     },
+    RacesListed(Vec<grein_core::RaceSnapshot>),
+    RaceStarted(Box<grein_core::RaceSnapshot>),
+    RaceUpdated(Box<grein_core::RaceSnapshot>),
+    RaceResolved(Box<grein_core::ResolveRaceWinnerResult>),
 }
 
 pub(super) fn dispatch_enqueue_prompt(
@@ -235,6 +240,10 @@ pub(super) fn dispatch_action(
             Ok(()) => return,
             Err(rest) => rest,
         };
+    let action = match try_dispatch_race_action(&engine, action, &local_ev_tx) {
+        Ok(()) => return,
+        Err(rest) => rest,
+    };
     match action {
         AppAction::SendPrompt { thread_id, prompt } => {
             tokio::spawn(async move {
@@ -851,7 +860,7 @@ pub(super) fn dispatch_action(
             thread_id,
             subagent_id,
         } => {
-            dispatch_fetch_subagent_transcript(
+            super::dispatch_loop::dispatch_fetch_subagent_transcript(
                 engine,
                 thread_id,
                 subagent_id,
@@ -949,46 +958,12 @@ pub(super) fn dispatch_action(
         | AppAction::CopyToClipboard { .. }
         | AppAction::PasteClipboard { .. }
         | AppAction::OpenLink { .. }
+        | AppAction::StartRace { .. }
+        | AppAction::PreflightRaceWinner { .. }
+        | AppAction::ResolveRaceWinner { .. }
+        | AppAction::CancelRace { .. }
         | AppAction::Scrolled { .. }
         | AppAction::None => {}
     }
-}
-
-pub(super) fn dispatch_fetch_subagent_transcript(
-    engine: Arc<dyn TuiEnginePort>,
-    thread_id: String,
-    subagent_id: String,
-    fetch_seq: u64,
-    fetch_gen: u64,
-    dispatch_id: u64,
-    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
-) {
-    tokio::spawn(async move {
-        match engine.subagent_transcript(&thread_id, &subagent_id).await {
-            Ok(snapshot) => {
-                let _ = local_ev_tx.send(RunnerLocalEvent::SubagentTranscriptLoaded {
-                    thread_id,
-                    subagent_id,
-                    snapshot,
-                    fetch_seq,
-                    fetch_gen,
-                    dispatch_id,
-                });
-            }
-            Err(err) => {
-                let _ = local_ev_tx.send(RunnerLocalEvent::SubagentTranscriptLoaded {
-                    thread_id,
-                    subagent_id,
-                    snapshot: None,
-                    fetch_seq,
-                    fetch_gen,
-                    dispatch_id,
-                });
-                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                    "Failed to load subagent transcript: {err}"
-                )));
-            }
-        }
-    });
 }
 

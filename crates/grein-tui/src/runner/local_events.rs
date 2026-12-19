@@ -874,6 +874,41 @@ pub(super) fn process_runner_local_event(
             }
             app.set_persistent_notice(format!("Failed to recall queued prompt: {err}"));
         }
+        RunnerLocalEvent::RacesListed(races) => {
+            app.apply_races_listed(races);
+        }
+        RunnerLocalEvent::RaceStarted(race) => {
+            let race_id = race.id;
+            app.upsert_race_snapshot(*race);
+            if app
+                .interaction
+                .stage_views
+                .is_enabled(crate::stage_views::StageViewId::RaceScorecard)
+            {
+                app.open_race_scorecard(Some(race_id));
+            }
+            app.set_positive_toast("Started fork-and-race");
+        }
+        RunnerLocalEvent::RaceUpdated(race) => {
+            app.upsert_race_snapshot(*race);
+            if app.interaction.status_notice.as_deref() == Some("Checking apply preflight...") {
+                app.clear_status_notice();
+            }
+        }
+        RunnerLocalEvent::RaceResolved(result) => {
+            let summary = result.summary.clone();
+            let conflicts = result.conflicting_files.len();
+            app.upsert_race_snapshot(result.race);
+            if conflicts > 0 {
+                app.set_typed_notice(
+                    StatusNoticeKind::Warning,
+                    format!("{summary} ({conflicts} file(s) with conflicts)"),
+                    None,
+                );
+            } else {
+                app.set_positive_toast(summary);
+            }
+        }
     }
 }
 
