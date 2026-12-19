@@ -361,7 +361,7 @@ mod tests {
             .expect("upsert thread_b");
 
         let parsed_a = ThreadId(Uuid::parse_str(&thread_a).expect("uuid"));
-        assert!(storage.delete_thread(&parsed_a).expect("delete thread_a"));
+        assert!(storage.delete_thread(parsed_a).expect("delete thread_a"));
 
         assert!(storage
             .list_execution_spans(&thread_a, 10)
