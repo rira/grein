@@ -124,7 +124,7 @@ impl App {
         }
 
         if self.interaction.focused_pane != FocusedPane::Tree
-            && self.is_single_pane_subagent_inspector_active()
+            && self.is_focused_subagent_inspector_active()
         {
             return sel.pane == SelectionPane::SubagentInspector;
         }

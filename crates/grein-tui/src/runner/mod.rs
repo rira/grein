@@ -12,8 +12,13 @@ pub(crate) mod split_pty;
 mod transcript_sync;
 mod tree_order;
 
-pub use engine_events::{apply_hydrated_session, apply_engine_event};
-pub use reconnect::{handle_daemon_disconnected, handle_daemon_reconnected};
+pub use engine_events::{
+    apply_engine_event, apply_hydrated_session, apply_subagent_transcript_updated,
+    hydration_thread_is_active, hydration_thread_status_str,
+};
+pub use reconnect::{
+    apply_reconnected_session, handle_daemon_disconnected, handle_daemon_reconnected,
+};
 pub use key_inspector::{run_key_inspector, KeyInspectorOptions};
 pub use transcript_sync::{collect_turns, now_epoch_ms, render_node, sync_thread_blocks_md};
 pub use tree_order::{

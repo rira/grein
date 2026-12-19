@@ -1,10 +1,13 @@
 #[path = "engine_events_hydrate.rs"]
 mod hydrate;
+#[path = "engine_events_subagent.rs"]
+mod subagent;
 #[path = "engine_events_turn.rs"]
 mod turn;
 
-pub use hydrate::apply_hydrated_session;
-pub(in crate::runner) use hydrate::apply_resumed_thread;
+pub use hydrate::{apply_hydrated_session, hydration_thread_is_active, hydration_thread_status_str};
+pub(in crate::runner) use hydrate::{apply_resumed_thread, ReconnectRuntimeSnapshot};
+pub use subagent::apply_subagent_transcript_updated;
 
 use grein_core::model::AuthorRole;
 
@@ -897,6 +900,9 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             thread_id,
             subagent_id,
         } => {
+            let key = (thread_id.clone(), subagent_id.clone());
+            app.interaction.subagent_transcript_seqs.remove(&key);
+            app.interaction.subagent_transcript_generations.remove(&key);
             if let Some(list) = app.thread_store.thread_subagents.get_mut(&thread_id) {
                 list.retain(|s| s.id != subagent_id);
                 if list.is_empty() {

@@ -123,6 +123,9 @@ pub(super) enum RunnerLocalEvent {
         thread_id: String,
         subagent_id: String,
         snapshot: Option<SubagentTranscriptSnapshot>,
+        fetch_seq: u64,
+        fetch_gen: u64,
+        dispatch_id: u64,
     },
     TurnEnqueueConfirmed {
         thread_id: String,
@@ -843,27 +846,15 @@ pub(super) fn dispatch_action(
             thread_id,
             subagent_id,
         } => {
-            tokio::spawn(async move {
-                match engine.subagent_transcript(&thread_id, &subagent_id).await {
-                    Ok(snapshot) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::SubagentTranscriptLoaded {
-                            thread_id,
-                            subagent_id,
-                            snapshot,
-                        });
-                    }
-                    Err(err) => {
-                        let _ = local_ev_tx.send(RunnerLocalEvent::SubagentTranscriptLoaded {
-                            thread_id,
-                            subagent_id,
-                            snapshot: None,
-                        });
-                        let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
-                            "Failed to load subagent transcript: {err}"
-                        )));
-                    }
-                }
-            });
+            dispatch_fetch_subagent_transcript(
+                engine,
+                thread_id,
+                subagent_id,
+                0,
+                0,
+                0,
+                local_ev_tx,
+            );
         }
         AppAction::CreateTerminal { .. }
         | AppAction::PtyWrite { .. }
@@ -892,5 +883,43 @@ pub(super) fn dispatch_action(
         | AppAction::Scrolled { .. }
         | AppAction::None => {}
     }
+}
+
+pub(super) fn dispatch_fetch_subagent_transcript(
+    engine: Arc<dyn TuiEnginePort>,
+    thread_id: String,
+    subagent_id: String,
+    fetch_seq: u64,
+    fetch_gen: u64,
+    dispatch_id: u64,
+    local_ev_tx: mpsc::UnboundedSender<RunnerLocalEvent>,
+) {
+    tokio::spawn(async move {
+        match engine.subagent_transcript(&thread_id, &subagent_id).await {
+            Ok(snapshot) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::SubagentTranscriptLoaded {
+                    thread_id,
+                    subagent_id,
+                    snapshot,
+                    fetch_seq,
+                    fetch_gen,
+                    dispatch_id,
+                });
+            }
+            Err(err) => {
+                let _ = local_ev_tx.send(RunnerLocalEvent::SubagentTranscriptLoaded {
+                    thread_id,
+                    subagent_id,
+                    snapshot: None,
+                    fetch_seq,
+                    fetch_gen,
+                    dispatch_id,
+                });
+                let _ = local_ev_tx.send(RunnerLocalEvent::StatusNotice(format!(
+                    "Failed to load subagent transcript: {err}"
+                )));
+            }
+        }
+    });
 }
 

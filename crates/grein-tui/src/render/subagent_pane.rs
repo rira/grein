@@ -291,6 +291,8 @@ fn push_fallback_status_card(
 
     let note = if view.snapshot.is_none() {
         " Loading subagent transcript — live status updates automatically."
+    } else if view.status == SubagentStatus::Running {
+        " Streaming status — waiting for detailed transcript entries."
     } else {
         " Detailed local logs aren't exposed by this provider; live status and activity are shown above."
     };
@@ -304,7 +306,7 @@ fn build_subagent_body_lines(
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     match view.snapshot {
-        Some(snap) if snap.has_rich_log => {
+        Some(snap) if !snap.entries.is_empty() => {
             if snap.truncated {
                 lines.push(Line::from(Span::styled(
                     " ... showing most recent entries",
@@ -314,16 +316,20 @@ fn build_subagent_body_lines(
                 )));
                 lines.push(Line::raw(""));
             }
-            if snap.entries.is_empty() {
-                lines.push(Line::from(Span::styled(
-                    " Waiting for subagent transcript entries...",
-                    Style::default().fg(theme.muted),
-                )));
-            } else {
-                for entry in &snap.entries {
-                    push_rich_entry_lines(&mut lines, entry, theme);
-                }
+            for entry in &snap.entries {
+                push_rich_entry_lines(&mut lines, entry, theme);
             }
+        }
+        Some(snap) if snap.has_rich_log => {
+            let empty_msg = if view.status == SubagentStatus::Running {
+                " Waiting for subagent transcript entries..."
+            } else {
+                " No subagent transcript entries recorded."
+            };
+            lines.push(Line::from(Span::styled(
+                empty_msg,
+                Style::default().fg(theme.muted),
+            )));
         }
         _ => {
             push_fallback_status_card(&mut lines, view, elapsed, theme);
@@ -366,10 +372,14 @@ pub(super) fn render_subagent_inspector_pane(
         opts.pane_focused,
     );
 
-    let follow_hint = if state.interaction.subagent_inspector_scroll.auto_follow {
-        " auto-follow · PgUp scroll · Esc back "
-    } else {
-        " paused · End follow · Esc back "
+    let follow_hint = match (
+        view.status == SubagentStatus::Running,
+        state.interaction.subagent_inspector_scroll.auto_follow,
+    ) {
+        (true, true) => " streaming · auto-follow · PgUp scroll · Esc back ",
+        (true, false) => " streaming · paused · End follow · Esc back ",
+        (false, true) => " auto-follow · PgUp scroll · Esc back ",
+        (false, false) => " paused · End follow · Esc back ",
     };
     let footer = Line::from(Span::styled(follow_hint, Style::default().fg(theme.muted)));
 

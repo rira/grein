@@ -255,6 +255,41 @@ pub(super) fn drain_pending_actions(
                 .entry(source_thread_id.clone())
                 .or_default() += 1;
         }
+        if let AppAction::FetchSubagentTranscript {
+            thread_id,
+            subagent_id,
+        } = action
+        {
+            let key = (thread_id.clone(), subagent_id.clone());
+            let fetch_seq = app
+                .interaction
+                .subagent_transcript_seqs
+                .get(&key)
+                .copied()
+                .unwrap_or(0);
+            let fetch_gen = app
+                .interaction
+                .subagent_transcript_generations
+                .get(&key)
+                .copied()
+                .unwrap_or(0);
+            let dispatch_id = app
+                .interaction
+                .subagent_fetch_in_flight_id
+                .as_ref()
+                .filter(|(k, _)| k == &key)
+                .map_or(0, |(_, id)| *id);
+            super::dispatch::dispatch_fetch_subagent_transcript(
+                Arc::clone(&ports.engine),
+                thread_id,
+                subagent_id,
+                fetch_seq,
+                fetch_gen,
+                dispatch_id,
+                ports.local_ev_tx.clone(),
+            );
+            continue;
+        }
         dispatch_action(
             Arc::clone(&ports.engine),
             Arc::clone(&ports.preferences),
