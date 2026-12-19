@@ -655,9 +655,9 @@ async fn two_racer_parallel_execution_committed_delta_preflight_dirty_refusal_an
     assert!(repo.join("alpha-commit.txt").is_file());
 
     // Parent thread DAG received a DecisionLandmark node.
-    let parent_after = storage.get_thread(&main_tid).unwrap().expect("parent");
+    let parent_after = storage.get_thread(main_tid).unwrap().expect("parent");
     let leaf = storage
-        .get_node(&parent_after.active_leaf_id)
+        .get_node(parent_after.active_leaf_id)
         .unwrap()
         .expect("landmark leaf");
     assert_eq!(leaf.role, AuthorRole::System);
@@ -666,7 +666,7 @@ async fn two_racer_parallel_execution_committed_delta_preflight_dirty_refusal_an
     // Loser thread & worktree were pruned.
     let loser_tid = started.racers[1].thread_id;
     let loser_wt = PathBuf::from(started.racers[1].worktree_path.as_ref().unwrap());
-    assert!(storage.get_thread(&loser_tid).unwrap().is_none());
+    assert!(storage.get_thread(loser_tid).unwrap().is_none());
     assert!(!loser_wt.exists());
 
     // Double-resolve rejected cleanly.
@@ -770,13 +770,13 @@ async fn three_racer_conflict_preserves_winner_worktree_and_adopt_switches_paren
     // Safety invariant: winner worktree & thread MUST survive conflict apply even with prune_losers=true!
     let winner1_wt = PathBuf::from(race1.racers[0].worktree_path.as_ref().unwrap());
     assert!(winner1_wt.is_dir(), "winner worktree preserved on conflict");
-    assert!(storage.get_thread(&winner1_tid).unwrap().is_some());
+    assert!(storage.get_thread(winner1_tid).unwrap().is_some());
     assert!(storage
-        .get_thread(&race1.racers[1].thread_id)
+        .get_thread(race1.racers[1].thread_id)
         .unwrap()
         .is_none());
     assert!(storage
-        .get_thread(&race1.racers[2].thread_id)
+        .get_thread(race1.racers[2].thread_id)
         .unwrap()
         .is_none());
 
@@ -817,11 +817,11 @@ async fn three_racer_conflict_preserves_winner_worktree_and_adopt_switches_paren
     assert_eq!(adopted.race.racers[1].status, RacerStatus::Adopted);
     assert_eq!(adopted.race.racers[0].status, RacerStatus::Discarded);
 
-    let parent_after = storage.get_thread(&main_tid).unwrap().unwrap();
+    let parent_after = storage.get_thread(main_tid).unwrap().unwrap();
     assert_eq!(parent_after.cwd.as_deref(), Some(adopt_wt.as_str()));
     assert!(Path::new(&adopt_wt).is_dir());
     assert!(storage
-        .get_thread(&race2.racers[0].thread_id)
+        .get_thread(race2.racers[0].thread_id)
         .unwrap()
         .is_none());
 

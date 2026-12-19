@@ -479,7 +479,9 @@ impl App {
             (KeyCode::Char('n' | 'N'), true, false, _) => {
                 if let Some(m) = self.modals.race_launch_mut() { m.focus_row = 0; }
             }
-            _ if is_paste_key(key) => self.paste_from_clipboard(),
+            _ if is_paste_key(key) => {
+                let _ = self.paste_from_clipboard();
+            }
             _ => {
                 if let Some(m) = self.modals.race_launch_mut() {
                     let _ = apply_edit_key_to(&mut m.prompt, &mut m.cursor, key, true);

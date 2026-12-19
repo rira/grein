@@ -46,14 +46,14 @@ impl RaceColumnLayout {
         let (show_burn, show_time) = (width >= 80, width >= 80);
         let (show_preflight, show_diff) = (width >= 66, width >= 52);
         let slot_w = 3usize;
-        let time_w = show_time.then_some(6usize);
-        let diff_w = show_diff.then_some(if width >= 96 { 15 } else { 13 });
-        let burn_w = show_burn.then_some(if width >= 96 { 12 } else { 10 });
-        let preflight_w = show_preflight.then_some(if width >= 96 { 15 } else { 12 });
+        let time_w = show_time.then_some(if width >= 96 { 6 } else { 5 });
+        let diff_w = show_diff.then_some(if width >= 96 { 15 } else { 12 });
+        let burn_w = show_burn.then_some(if width >= 96 { 12 } else { 8 });
+        let preflight_w = show_preflight.then_some(if width >= 96 { 15 } else { 14 });
         let phase_w = match width {
             w if w >= 96 => 18,
-            w if w >= 80 => 15,
-            w if w >= 66 => 14,
+            w if w >= 80 => 12,
+            w if w >= 66 => 13,
             w if w >= 52 => 13,
             w => (w / 2).clamp(8, 13),
         };
@@ -72,7 +72,7 @@ impl RaceColumnLayout {
             + opt_cols * 2;
         Self {
             slot_w,
-            provider_w: width.saturating_sub(fixed).max(8),
+            provider_w: width.saturating_sub(fixed).max(if width >= 24 { 8 } else { 1 }),
             phase_w,
             time_w,
             diff_w,
@@ -136,7 +136,10 @@ fn racer_status_info(
     match racer.status {
         RacerStatus::Pending => ("○", "pending".to_string(), theme.muted),
         RacerStatus::Running => {
-            let phase = racer.live_phase.as_ref().map(|p| p.compact_label());
+            let phase = racer
+                .live_phase
+                .as_ref()
+                .map(|p| super::live_phase::LiveThreadPhase::from(p).compact_label());
             let label = match phase {
                 Some(p) => format!("{spin} {p}"),
                 None => format!("{spin} running"),
@@ -147,7 +150,7 @@ fn racer_status_info(
             let label = racer
                 .live_phase
                 .as_ref()
-                .map(|p| p.compact_label())
+                .map(|p| super::live_phase::LiveThreadPhase::from(p).compact_label())
                 .unwrap_or_else(|| "approve".to_string());
             ("⚠", label, theme.warning)
         }

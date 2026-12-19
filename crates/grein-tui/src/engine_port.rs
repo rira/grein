@@ -2,6 +2,7 @@ use std::io;
 
 use tokio::sync::mpsc;
 
+pub use grein_core::RaceId;
 pub use grein_core::port::dto::{
     AgentConfigChoice, AgentConfigOption, AgentOptionsSnapshot, AgentProviderInfo,
     AgentSessionListResult, AgentSessionSummary, AgentSlashCommand, EnqueueTurnResult,
@@ -9,7 +10,7 @@ pub use grein_core::port::dto::{
     LiveThreadPhase as CoreLiveThreadPhase, PermissionDecisionPayload, PermissionDecisionScope,
     PermissionOption, PlanEntry, PlanEntryStatus, ProfileSummary, ProviderQuotaBucket,
     ProviderQuotaGroup, ProviderQuotaSnapshot, PtyCell, PtyColor, PtyMouseEncoding, PtyMouseMode,
-    PtyScreenSnapshot, QueuedTurnSummary, RaceApplyPreflight, RaceId, RaceResolutionMode,
+    PtyScreenSnapshot, QueuedTurnSummary, RaceApplyPreflight, RaceResolutionMode,
     RaceSnapshot, RaceStatus, RacerSnapshot, RacerSpec, RacerStatus, RemovedQueuedTurn,
     ResolveRaceWinnerRequest, ResolveRaceWinnerResult, SideQuestionContextMode,
     SideQuestionDispatchResult, SpanKind, SpanPhase, StartRaceRequest, SubagentSnapshot,

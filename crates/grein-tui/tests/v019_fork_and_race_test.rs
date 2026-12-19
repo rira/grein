@@ -10,7 +10,7 @@ use grein_core::{
 };
 use grein_tui::app::{
     App, AppAction, FocusedPane, OverlayModal, RaceLaunchModalState, RaceScorecardState,
-    RaceSlotDraft, SidebarView,
+    SidebarView,
 };
 use grein_tui::engine_port::{
     AgentProviderInfo, HydratedSession, HydratedThread, ThreadMeta, TuiEngineEvent,
@@ -544,7 +544,7 @@ fn race_scorecard_keyboard_mouse_flows_and_help_modal_parity() {
     assert_eq!(app.focused_pane(), FocusedPane::Tree);
     assert!(
         app.worktree_panel.sidebar_view == SidebarView::Worktrees
-            || app.selected_tree_thread_info().0 == r2_id
+            || app.active_thread_id() == r2_id
     );
 
     // Enter on slot 0 jumps to racer #1 thread

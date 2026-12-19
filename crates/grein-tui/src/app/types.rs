@@ -10,9 +10,8 @@ pub use super::modal_host::{
     ActiveModal, AgentPickerModal, ConfigPickerModal, HelpModalState, ModalHost, OverlayModal,
     PaletteModalState, PendingQuitConfirm, PendingThreadDelete, UrgentModal,
 };
-pub use super::race_modal::{RaceLaunchModalState, RaceSlotDraft};
-pub use super::race_scorecard::{ArmedRaceAction, RaceHitRow, RaceScorecardState};
 pub use super::permissions::PendingPermission;
+use super::race_modal::RaceLaunchModalState;
 pub use super::thread_store::{
     ActiveToolActivity, AnchorItem, ThreadDisplayParts, ThreadItem, ThreadStore, TreeAction,
 };

@@ -33,7 +33,7 @@ struct RaceCoordinatorShared {
     worktree_patch: Arc<dyn WorktreePatchPort>,
     emitter: EventEmitter,
     state: Mutex<RaceCoordinatorState>,
-    notify: Notify,
+    notify: Arc<Notify>,
     urgent: AtomicBool,
     shutdown: AtomicBool,
 }
@@ -74,7 +74,7 @@ impl RaceCoordinatorHost {
                 worktree_patch,
                 emitter,
                 state: Mutex::new(initial),
-                notify: Notify::new(),
+                notify: Arc::new(Notify::new()),
                 urgent: AtomicBool::new(false),
                 shutdown: AtomicBool::new(false),
             }),
@@ -114,19 +114,19 @@ impl RaceCoordinatorHost {
         if let Ok(persisted) = self.shared.storage.list_races() {
             let mut guard = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
             for race in &persisted {
-                guard.races.entry(race.id).or_insert_with(|| {
+                if !guard.races.contains_key(&race.id) {
                     for racer in &race.racers {
                         guard
                             .thread_to_race
                             .insert(racer.thread_id.0.to_string(), race.id);
                     }
-                    race.clone()
-                });
+                    guard.races.insert(race.id, race.clone());
+                }
             }
         }
         let guard = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut out: Vec<RaceSnapshot> = guard.races.values().cloned().collect();
-        out.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
+        out.sort_by_key(|a| std::cmp::Reverse(a.created_at_ms));
         out
     }
 
@@ -481,15 +481,16 @@ async fn run_delta_worker(weak_shared: Weak<RaceCoordinatorShared>) {
             !guard.dirty_racers.is_empty()
         };
         if !has_dirty {
-            let notified = shared.notify.notified();
-            {
+            let notify = Arc::clone(&shared.notify);
+            let notified = notify.notified();
+            let should_wait = {
                 let guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.dirty_racers.is_empty() && !shared.shutdown.load(Ordering::Acquire) {
-                    drop(guard);
-                    drop(shared);
-                    notified.await;
-                    continue;
-                }
+                guard.dirty_racers.is_empty() && !shared.shutdown.load(Ordering::Acquire)
+            };
+            if should_wait {
+                drop(shared);
+                notified.await;
+                continue;
             }
             if shared.shutdown.load(Ordering::Acquire) {
                 return;

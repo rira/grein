@@ -89,8 +89,9 @@ impl RaceService {
         let base_dirty = base_status.as_ref().is_some_and(|s| s.dirty_count > 0);
 
         let race_id = RaceId::new_v7();
-        let short_id = race_id.0.to_string();
-        let short_slug = &short_id[..8.min(short_id.len())];
+        let compact_hex = race_id.0.simple().to_string();
+        let tail_start = compact_hex.len().saturating_sub(12);
+        let short_slug = &compact_hex[tail_start..];
         let parent_id_str = parent.id.0.to_string();
         let created_at_ms = now_epoch_ms_i64();
 

@@ -73,6 +73,15 @@ fn sort_races_newest_first(races: &mut [RaceSnapshot]) {
     });
 }
 
+struct SelectedRacerContext {
+    race_id: RaceId,
+    is_terminal: bool,
+    thread_id: String,
+    worktree_path: Option<String>,
+    branch_name: Option<String>,
+    preflight: Option<RaceApplyPreflight>,
+}
+
 impl App {
     pub fn is_race_scorecard_visible(&self) -> bool {
         self.interaction.race_scorecard.is_some() && !self.is_worktree_diff_preview()
@@ -300,27 +309,18 @@ impl App {
         scorecard.ensure_selected_visible = false;
     }
 
-    fn selected_racer_context(
-        &self,
-    ) -> Option<(
-        RaceId,
-        bool,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<RaceApplyPreflight>,
-    )> {
+    fn selected_racer_context(&self) -> Option<SelectedRacerContext> {
         let state = self.interaction.race_scorecard.as_ref()?;
         let race = self.interaction.races.iter().find(|r| r.id == state.race_id)?;
         let racer = race.racers.get(state.selected_slot)?;
-        Some((
-            race.id,
-            race.status.is_terminal(),
-            racer.thread_id.to_string(),
-            racer.worktree_path.clone(),
-            racer.branch_name.clone(),
-            racer.preflight.clone(),
-        ))
+        Some(SelectedRacerContext {
+            race_id: race.id,
+            is_terminal: race.status.is_terminal(),
+            thread_id: racer.thread_id.to_string(),
+            worktree_path: racer.worktree_path.clone(),
+            branch_name: racer.branch_name.clone(),
+            preflight: racer.preflight.clone(),
+        })
     }
 
     fn move_race_slot(&mut self, target_slot: usize) {
@@ -637,50 +637,54 @@ impl App {
                 self.move_race_slot(last);
             }
             (KeyCode::Enter, false, false, false) => {
-                if let Some((_, _, tid, _, _, _)) = self.selected_racer_context() {
-                    self.jump_to_race_racer_thread(&tid);
+                if let Some(ctx) = self.selected_racer_context() {
+                    self.jump_to_race_racer_thread(&ctx.thread_id);
                 }
                 return true;
             }
             (KeyCode::Char('d'), false, false, false) => {
-                if let Some((_, _, tid, wt_path, branch, _)) = self.selected_racer_context() {
-                    self.open_worktree_diff_for_racer(&tid, wt_path.as_deref(), branch.as_deref());
+                if let Some(ctx) = self.selected_racer_context() {
+                    self.open_worktree_diff_for_racer(
+                        &ctx.thread_id,
+                        ctx.worktree_path.as_deref(),
+                        ctx.branch_name.as_deref(),
+                    );
                 }
                 return true;
             }
             (KeyCode::Char('t'), false, false, false) => {
-                if let Some((_, _, tid, _, _, _)) = self.selected_racer_context() {
-                    if self.is_terminal_thread(&tid) || self.is_group_thread(&tid) {
+                if let Some(ctx) = self.selected_racer_context() {
+                    if self.is_terminal_thread(&ctx.thread_id) || self.is_group_thread(&ctx.thread_id) {
                         self.set_persistent_notice("Execution trace is only available for agent threads");
                     } else {
                         self.reset_race_scorecard_state();
-                        self.open_trace_inspector(&tid);
+                        self.open_trace_inspector(&ctx.thread_id);
                     }
                 }
                 return true;
             }
             (KeyCode::Char('r'), false, false, false) => {
-                if let Some((race_id, _, tid, _, _, _)) = self.selected_racer_context() {
+                if let Some(ctx) = self.selected_racer_context() {
                     self.pending_actions.push_back(AppAction::PreflightRaceWinner {
-                        race_id,
-                        winner_thread_id: tid,
+                        race_id: ctx.race_id,
+                        winner_thread_id: ctx.thread_id,
                     });
                     self.set_typed_notice(StatusNoticeKind::Info, "Checking apply preflight...", None);
                 }
             }
             (KeyCode::Char(c @ ('a' | 'o' | 's' | 'x')), false, false, false) => {
-                if let Some((race_id, is_terminal, tid, _, _, preflight)) = self.selected_racer_context() {
-                    if is_terminal {
+                if let Some(ctx) = self.selected_racer_context() {
+                    if ctx.is_terminal {
                         let msg = if c == 'x' { "Race is already finished" } else { "Race is already resolved" };
                         self.set_typed_notice(StatusNoticeKind::Warning, msg, None);
                     } else {
                         let (mode, preflight_arg) = match c {
-                            'a' => (RaceResolutionMode::Apply, preflight),
+                            'a' => (RaceResolutionMode::Apply, ctx.preflight),
                             'o' => (RaceResolutionMode::Adopt, None),
                             's' => (RaceResolutionMode::Keep, None),
                             _ => (RaceResolutionMode::Discard, None),
                         };
-                        self.arm_race_resolution(race_id, tid, mode, preflight_arg);
+                        self.arm_race_resolution(ctx.race_id, ctx.thread_id, mode, preflight_arg);
                     }
                 }
             }

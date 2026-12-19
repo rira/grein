@@ -17,7 +17,7 @@ pub use blackboard::{
     BoundedScratchpad, DecisionLandmark, KnowledgeImport, ParsedDecisionLandmark,
 };
 pub use error::{CoreError, Result};
-pub use model::{RaceId, ThreadKind};
+pub use model::{NodeId, RaceId, ThreadId, ThreadKind};
 pub use port::dto::race::*;
 pub use port::dto::span::*;
 pub use port::dto::{

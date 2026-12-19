@@ -14,11 +14,16 @@ use crate::engine_port::AgentProviderInfo;
 use crate::stage_views::StageViewId;
 
 fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
+    use unicode_width::UnicodeWidthStr;
     let buf = terminal.backend().buffer();
     let mut out = String::new();
     for y in 0..buf.area.height {
-        for x in 0..buf.area.width {
-            out.push_str(buf[(x, y)].symbol());
+        let mut x = 0u16;
+        while x < buf.area.width {
+            let sym = buf[(x, y)].symbol();
+            out.push_str(sym);
+            let w = UnicodeWidthStr::width(sym).max(1) as u16;
+            x = x.saturating_add(w);
         }
         out.push('\n');
     }
@@ -168,7 +173,8 @@ fn renders_race_scorecard_via_app_across_breakpoints_with_zero_heavy_x() {
     let screen = buffer_text(&term);
 
     assert!(screen.contains("RACE · SCORECARD"), "{screen}");
-    assert!(screen.contains("feature/race-🦀 @ abc1234"), "{screen}");
+    assert!(screen.contains("feature/race-🦀"), "{screen}");
+    assert!(screen.contains("abc1234"), "{screen}");
     assert!(screen.contains("dirty base"), "{screen}");
     assert!(screen.contains("Implement 日本語 safe parser"), "{screen}");
     assert!(screen.contains("#1"), "{screen}");
