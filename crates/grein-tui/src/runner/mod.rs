@@ -6,6 +6,7 @@ mod dispatch_race;
 mod dispatch_workspace;
 mod engine_events;
 pub mod key_inspector;
+mod local_event_types;
 mod local_events;
 mod quota_format;
 pub mod reconnect;

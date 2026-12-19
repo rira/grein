@@ -96,22 +96,6 @@ impl App {
         self.interaction.race_scorecard = None;
     }
 
-    pub fn active_stage_view(&self) -> Option<StageViewId> {
-        if self.is_worktree_diff_preview()
-            || self.interaction.inspected_subagent.is_some()
-            || self.interaction.trace_inspector.is_some()
-        {
-            return None;
-        }
-        if self.interaction.control_tower.is_some() {
-            Some(StageViewId::ControlTower)
-        } else if self.interaction.race_scorecard.is_some() {
-            Some(StageViewId::RaceScorecard)
-        } else {
-            None
-        }
-    }
-
     pub fn active_race_for_scorecard(&self) -> Option<&RaceSnapshot> {
         let state = self.interaction.race_scorecard.as_ref()?;
         self.interaction.races.iter().find(|r| r.id == state.race_id)
@@ -201,9 +185,7 @@ impl App {
             return;
         };
 
-        self.clear_inspected_subagent();
-        self.reset_trace_inspector_state();
-        self.reset_control_tower_state();
+        self.close_all_right_pane_previews();
         self.clear_pane_selection();
         self.worktree_panel.sidebar_view = SidebarView::Grein;
         self.worktree_panel.worktree_filter_active = false;
@@ -219,64 +201,11 @@ impl App {
         self.sync_focus_out();
     }
 
-    fn restore_focus_for_race_exit(&mut self) -> FocusedPane {
-        if self.active_is_group() {
-            self.ui_prefs.sidebar_hidden = false;
-            FocusedPane::Tree
-        } else if self.active_is_terminal() {
-            FocusedPane::Terminal
-        } else {
-            FocusedPane::Composer
-        }
-    }
-
     pub fn exit_race_scorecard(&mut self) {
         if self.interaction.race_scorecard.take().is_none() {
             return;
         }
-        self.clear_pane_selection();
-
-        if self.split.is_split() {
-            let stage_slot = self.split.stage_slot_id();
-            if self.split.is_stage_focused() {
-                let active_id = self.thread_store.active_thread_id.clone();
-                let target_slot = self
-                    .split
-                    .active_stage
-                    .as_deref()
-                    .filter(|&sid| sid == active_id && !self.is_group_thread(sid))
-                    .map(|_| stage_slot)
-                    .or_else(|| self.split.pinned_slot_for_thread(&active_id))
-                    .or_else(|| {
-                        self.split
-                            .last_focused_pane
-                            .filter(|&s| s != stage_slot && s.index() < self.split.pane_count())
-                    })
-                    .or_else(|| {
-                        (0..self.split.pane_count())
-                            .filter_map(crate::split::SlotId::from_index)
-                            .find(|&s| s != stage_slot)
-                    });
-                if let Some(slot) = target_slot {
-                    let _ = self.split.focus_slot(slot);
-                    if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
-                        if tid != self.thread_store.active_thread_id
-                            && self.thread_store.threads.iter().any(|t| t.id == tid)
-                        {
-                            self.switch_thread(tid);
-                        }
-                    }
-                }
-            }
-            if self.interaction.focused_pane == FocusedPane::Transcript {
-                self.interaction.focused_pane = self.restore_focus_for_race_exit();
-            }
-        } else if matches!(
-            self.interaction.focused_pane,
-            FocusedPane::Transcript | FocusedPane::Composer | FocusedPane::Terminal
-        ) {
-            self.interaction.focused_pane = self.restore_focus_for_race_exit();
-        }
+        self.finish_stage_view_exit();
     }
 
     pub fn scroll_race_scorecard_up(&mut self, lines: usize) {

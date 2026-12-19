@@ -317,10 +317,7 @@ impl App {
             self.set_focus(FocusedPane::Transcript);
             return;
         }
-        self.clear_inspected_subagent();
-        self.reset_trace_inspector_state();
-        self.reset_control_tower_state();
-        self.reset_race_scorecard_state();
+        self.close_all_right_pane_previews();
         let Some(ref tid) = hit.thread_id else {
             self.split.focus_slot(hit.slot_id);
             self.focus_tree();

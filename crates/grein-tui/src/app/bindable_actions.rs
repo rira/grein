@@ -217,8 +217,7 @@ impl App {
                 self.toggle_transcript_cards();
             }
             BindableAction::ToggleTrace => {
-                self.reset_control_tower_state();
-                self.reset_race_scorecard_state();
+                self.reset_stage_overlays();
                 self.toggle_trace_inspector();
             }
             BindableAction::ToggleTower => {
