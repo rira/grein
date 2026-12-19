@@ -147,8 +147,26 @@ pub(crate) fn capture_worktree_tree(worktree_dir: &Path) -> Result<String, Works
             } else {
                 worktree_dir.join(p)
             };
-            if fs::metadata(&real_index).is_ok_and(|m| m.is_file() && m.len() > 0) {
-                let _ = fs::copy(&real_index, &tmp_index);
+            if let Ok(meta) = fs::metadata(&real_index) {
+                if meta.is_file() && meta.len() > 0 {
+                    let real_mtime = meta.modified().ok();
+                    if let Some(mtime) = real_mtime {
+                        if fs::copy(&real_index, &tmp_index).is_ok() {
+                            if fs::OpenOptions::new()
+                                .write(true)
+                                .open(&tmp_index)
+                                .and_then(|f| f.set_modified(mtime))
+                                .is_err()
+                            {
+                                let _ = fs::remove_file(&tmp_index);
+                            }
+                        } else {
+                            let _ = fs::remove_file(&tmp_index);
+                        }
+                    } else {
+                        let _ = fs::remove_file(&tmp_index);
+                    }
+                }
             }
         }
     }

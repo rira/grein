@@ -709,3 +709,93 @@ async fn shadow_delete_snapshot_enforces_path_containment_and_env_cache_excludes
         "cache data\n"
     );
 }
+
+#[tokio::test]
+async fn racy_same_size_overwrite_immediately_after_commit_is_captured_consistently() {
+    let temp = TempDir::new().expect("tempdir");
+    let repo_raw = temp.path().join("racy-repo");
+    fs::create_dir_all(&repo_raw).expect("create repo dir");
+    let repo = fs::canonicalize(&repo_raw).expect("canonicalize repo");
+
+    run_git_ok(&repo, &["init"]);
+    run_git_ok(&repo, &["checkout", "-b", "main"]);
+    run_git_ok(&repo, &["config", "user.name", "Test User"]);
+    run_git_ok(&repo, &["config", "user.email", "test@example.com"]);
+    let t_racy = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let set_mtime = |p: &std::path::Path| {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(p)
+            .and_then(|f| f.set_modified(t_racy))
+            .expect("set mtime");
+    };
+
+    fs::write(repo.join("app.txt"), "v1\n").expect("write v1");
+    set_mtime(&repo.join("app.txt"));
+    run_git_ok(&repo, &["add", "app.txt"]);
+    run_git_ok(&repo, &["commit", "-m", "initial"]);
+
+    // Construct a deterministic racy-git state: identical byte length and identical mtime on both worktree file and .git/index.
+    fs::write(repo.join("app.txt"), "v2\n").expect("overwrite v2");
+    set_mtime(&repo.join("app.txt"));
+    set_mtime(&repo.join(".git/index"));
+
+    let driver = GitWorktreeDriver::with_worktrees_base(temp.path().join("worktrees"));
+    let snap_a = driver
+        .capture_snapshot(&repo, "snap-racy-a")
+        .await
+        .expect("capture snap_a");
+    let snap_b = driver
+        .capture_snapshot(&repo, "snap-racy-b")
+        .await
+        .expect("capture snap_b");
+
+    assert!(snap_a.handle.tree_oid.is_some());
+    assert_eq!(snap_a.handle.tree_oid, snap_b.handle.tree_oid);
+
+    let head_tree_oid = run_git_ok(&repo, &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_string();
+    assert_ne!(
+        snap_a.handle.tree_oid.as_deref(),
+        Some(head_tree_oid.as_str()),
+        "snapshot tree must differ from HEAD tree"
+    );
+
+    let head_handle = SnapshotHandle {
+        snapshot_id: "head-base".to_string(),
+        backend_is_git: true,
+        git_ref: Some("refs/heads/main".to_string()),
+        commit_oid: None,
+        tree_oid: Some(head_tree_oid),
+        shadow_path: None,
+    };
+    let head_to_snap = driver
+        .diff_snapshots(&repo, &head_handle, Some(&snap_a.handle), 200)
+        .await
+        .expect("diff HEAD tree to snap_a");
+    assert!(head_to_snap.files_changed >= 1);
+    assert!(head_to_snap.diff_text.contains("app.txt"));
+    assert!(head_to_snap.diff_text.contains("-v1"));
+    assert!(head_to_snap.diff_text.contains("+v2"));
+
+    fs::write(repo.join("app.txt"), "xx\n").expect("overwrite app with xx");
+    set_mtime(&repo.join("app.txt"));
+    let live_diff = driver
+        .diff_snapshots(&repo, &snap_a.handle, None, 200)
+        .await
+        .expect("diff snap_a vs live");
+    assert!(live_diff.files_changed >= 1);
+    assert!(live_diff.diff_text.contains("-v2"));
+    assert!(live_diff.diff_text.contains("+xx"));
+
+    let restore_stats = driver
+        .restore_snapshot_in_place(&repo, &snap_a.handle)
+        .await
+        .expect("restore snap_a");
+    assert!(!restore_stats.was_noop);
+    assert_eq!(
+        fs::read_to_string(repo.join("app.txt")).expect("read restored app"),
+        "v2\n"
+    );
+}
