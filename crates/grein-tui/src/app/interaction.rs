@@ -183,6 +183,8 @@ pub struct InteractionState {
     pub subagent_snapshot_is_provisional: bool,
     pub screen_link_overlay: Option<crate::terminal::ScreenLinkOverlay>,
     pub trace_inspector: Option<super::trace_inspector::TraceInspectorState>,
+    pub stage_views: crate::stage_views::StageViewRegistry,
+    pub control_tower: Option<super::control_tower::ControlTowerState>,
 }
 
 impl Default for InteractionState {
@@ -229,6 +231,8 @@ impl Default for InteractionState {
             subagent_snapshot_is_provisional: false,
             screen_link_overlay: None,
             trace_inspector: None,
+            stage_views: crate::stage_views::StageViewRegistry::new(),
+            control_tower: None,
         }
     }
 }

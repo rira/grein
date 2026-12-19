@@ -975,6 +975,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
                 sq.apply_error(&question_id, message);
             }
         }
+        TuiEngineEvent::WorktreeDiffStatsUpdated { stats } => app.apply_worktree_diff_stats(stats),
         other => turn::apply_turn_or_status_event(app, other),
     }
 }

@@ -7,6 +7,7 @@ use crate::engine_port::{PermissionDecisionPayload, PermissionDecisionScope, Per
 use super::dopamine::UnreadBadge;
 use super::modal_host::UrgentModal;
 use super::render_cache::StatusNoticeKind;
+use super::tower_rows::TowerPermissionMode;
 use super::types::{App, AppAction, FocusedPane};
 
 pub const PERMISSION_GRACE_WINDOW: Duration = Duration::from_millis(400);
@@ -355,6 +356,33 @@ impl App {
             perm.payload_for_deny()
         };
         self.resolve_active_permission_payload(payload);
+    }
+
+    pub fn resolve_permission_by_request_id(
+        &mut self,
+        request_id: &str,
+        mode: TowerPermissionMode,
+    ) -> bool {
+        let Some(resolved) = self.modals.take_permission_by_request_id(request_id) else {
+            return false;
+        };
+        let payload = match mode {
+            TowerPermissionMode::AllowOnce => resolved.payload_for_allow_once(),
+            TowerPermissionMode::AllowSession => resolved.payload_for_allow_always(),
+            TowerPermissionMode::AllowThread => resolved.payload_for_allow_thread(),
+            TowerPermissionMode::Deny => resolved.payload_for_deny(),
+        };
+        self.pending_actions
+            .push_back(AppAction::ResolvePermissionDecision(payload));
+        if let Some(ref tid) = resolved.thread_id {
+            if !self.modals.has_permission_for_thread(tid)
+                && self.dopamine.unread_badges.get(tid).copied() == Some(UnreadBadge::Attention)
+            {
+                self.clear_unread_badge(tid);
+            }
+        }
+        self.promote_eligible_deferred_permissions();
+        true
     }
 
     pub(super) fn handle_key_permission_modal(&mut self, key: KeyEvent) {

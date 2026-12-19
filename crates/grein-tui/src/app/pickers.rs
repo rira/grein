@@ -403,6 +403,7 @@ impl App {
             }
         }
         self.ui_prefs.sidebar_layout.apply_ui_prefs(&prefs.ui);
+        self.sync_stage_views_from_ui_prefs(&prefs.ui);
         if let Some(val) = prefs.ui.get("composer_autocomplete") {
             match val.trim().to_ascii_lowercase().as_str() {
                 "off" | "false" | "0" | "no" => {

@@ -285,6 +285,60 @@ impl ModalHost {
             .any(|p| p.thread_id.as_deref() == Some(thread_id))
     }
 
+    pub fn pending_permission_for_thread(
+        &self,
+        thread_id: &str,
+    ) -> Option<(&PendingPermission, Option<&PermissionUiMeta>)> {
+        let from_urgent = self.urgent_queue.iter().find_map(|u| match u {
+            UrgentModal::Permission(p) if p.thread_id.as_deref() == Some(thread_id) => Some(p),
+            _ => None,
+        });
+        let perm = from_urgent.or_else(|| {
+            self.deferred_permissions
+                .iter()
+                .find(|p| p.thread_id.as_deref() == Some(thread_id))
+        })?;
+        Some((perm, self.permission_meta.get(&perm.request_id)))
+    }
+
+    pub fn all_pending_permissions(&self) -> Vec<(&PendingPermission, Option<&PermissionUiMeta>)> {
+        let mut out = Vec::new();
+        for item in &self.urgent_queue {
+            if let UrgentModal::Permission(perm) = item {
+                out.push((perm, self.permission_meta.get(&perm.request_id)));
+            }
+        }
+        for perm in &self.deferred_permissions {
+            out.push((perm, self.permission_meta.get(&perm.request_id)));
+        }
+        out
+    }
+
+    pub fn take_permission_by_request_id(&mut self, request_id: &str) -> Option<PendingPermission> {
+        if let Some(pos) = self.urgent_queue.iter().position(|u| {
+            matches!(u, UrgentModal::Permission(p) if p.request_id == request_id)
+        }) {
+            if pos == 0 {
+                return self.take_active_permission();
+            }
+            if let Some(UrgentModal::Permission(perm)) = self.urgent_queue.remove(pos) {
+                self.permission_meta.remove(&perm.request_id);
+                return Some(perm);
+            }
+        }
+        if let Some(pos) = self
+            .deferred_permissions
+            .iter()
+            .position(|p| p.request_id == request_id)
+        {
+            if let Some(perm) = self.deferred_permissions.remove(pos) {
+                self.permission_meta.remove(&perm.request_id);
+                return Some(perm);
+            }
+        }
+        None
+    }
+
     pub fn clear_all_permissions_and_modals(&mut self) {
         self.urgent_queue.clear();
         self.deferred_permissions.clear();
