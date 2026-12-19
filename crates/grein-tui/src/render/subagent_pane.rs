@@ -537,7 +537,7 @@ mod tests {
                 status: SubagentStatus::Running,
                 started_at_ms: 0,
                 activity: Some("reading".to_string()),
-                has_rich_log: true,
+                has_rich_log: true, seq: 0,
                 truncated: true,
                 entries: vec![
                     mk_entry(SubagentTranscriptEntryKind::Thought, "Checking module layout", None),
@@ -579,7 +579,7 @@ mod tests {
                 status: SubagentStatus::Failed,
                 started_at_ms: 0,
                 activity: Some("build failed".to_string()),
-                has_rich_log: false,
+                has_rich_log: false, seq: 0,
                 truncated: false,
                 entries: Vec::new(),
             }),

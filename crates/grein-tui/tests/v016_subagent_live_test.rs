@@ -312,7 +312,7 @@ fn monotonic_seq_rejects_stale_updates_and_guards_against_stale_fetch_response()
             status: SubagentStatus::Running,
             started_at_ms: 1000,
             activity: None,
-            has_rich_log: false,
+            has_rich_log: false, seq: 0,
             entries: vec![SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::Status,
                 title: "Stale RPC snapshot".to_string(),
@@ -351,7 +351,7 @@ fn subagent_pane_renders_entries_even_when_has_rich_log_is_false() {
             status: SubagentStatus::Running,
             started_at_ms: 1_000,
             activity: Some("editing".to_string()),
-            has_rich_log: false,
+            has_rich_log: false, seq: 0,
             entries: vec![SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::ToolCall,
                 title: "cargo test".to_string(),
@@ -672,7 +672,7 @@ fn live_stream_handles_seq_zero_reset_paused_scroll_and_reopen_fresh_fetch() {
             status: SubagentStatus::Running,
             started_at_ms: 1000,
             activity: None,
-            has_rich_log: true,
+            has_rich_log: true, seq: 0,
             entries: vec![SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::Message,
                 title: "Fresh RPC".to_string(),
@@ -822,7 +822,7 @@ fn out_of_order_dispatch_id_rejected_and_sa1_sa2_sa1_keeps_nonzero_in_flight_id(
         status: SubagentStatus::Running,
         started_at_ms: 1000,
         activity: None,
-        has_rich_log: true,
+        has_rich_log: true, seq: 0,
         entries: vec![SubagentTranscriptEntry {
             kind: SubagentTranscriptEntryKind::Message,
             title: title.to_string(),
@@ -959,6 +959,7 @@ fn stage_focused_transcript_pane_guards_mutating_bindable_actions() {
             started_at_ms: 1,
             activity: None,
             has_rich_log: true,
+            seq: 0,
             entries: (0..25)
                 .map(|i| SubagentTranscriptEntry {
                     kind: SubagentTranscriptEntryKind::Message,
@@ -1144,4 +1145,139 @@ fn low_fixes_error_active_check_seq_zero_reset_and_has_rich_log_replace() {
     assert_eq!(snap.entries[0].title, "Replaced");
     assert!(!snap.has_rich_log);
 }
+
+#[test]
+fn mid_stream_fetch_reconciles_pending_deltas_and_deduplicates_by_snapshot_seq() {
+    let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent)]);
+    app.thread_store.thread_subagents.insert(
+        "a1".to_string(),
+        vec![make_subagent("sa-1", "Worker", SubagentStatus::Running)],
+    );
+    rebuild_tree_nodes(&mut app);
+
+    // Background update seq 1 arrived before user opened inspector.
+    apply_subagent_transcript_updated(
+        &mut app,
+        "a1",
+        "sa-1",
+        1,
+        vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::Status,
+            title: "Prompt".to_string(),
+            detail: Some("Inspect repo".to_string()),
+            timestamp_ms: None,
+        }],
+        false,
+        true,
+    );
+
+    // User opens inspector -> FetchSubagentTranscript queued (watermark seq=1).
+    app.inspect_subagent("a1", "sa-1");
+    let (_, dispatch_id) = app.interaction.subagent_fetch_in_flight_id.clone().unwrap();
+
+    // Case A: incremental delta seq=2 arrives BEFORE FetchSubagentTranscript returns (snap.seq=1).
+    apply_subagent_transcript_updated(
+        &mut app,
+        "a1",
+        "sa-1",
+        2,
+        vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::Message,
+            title: "Message".to_string(),
+            detail: Some("Delta 2".to_string()),
+            timestamp_ms: None,
+        }],
+        false,
+        true,
+    );
+    let rpc_snap_at_1 = SubagentTranscriptSnapshot {
+        thread_id: "a1".to_string(),
+        subagent_id: "sa-1".to_string(),
+        role: "Worker".to_string(),
+        agent_type: "research".to_string(),
+        model: None,
+        status: SubagentStatus::Running,
+        started_at_ms: 1000,
+        activity: None,
+        has_rich_log: true,
+        seq: 1,
+        entries: vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::Status,
+            title: "Prompt".to_string(),
+            detail: Some("Inspect repo".to_string()),
+            timestamp_ms: None,
+        }],
+        truncated: false,
+    };
+    app.apply_subagent_transcript_loaded_at(
+        "a1",
+        "sa-1",
+        Some(rpc_snap_at_1),
+        Some((1, 1, dispatch_id)),
+    );
+    let reconciled = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
+    assert_eq!(reconciled.entries.len(), 2, "must retain seq 1 Prompt + seq 2 delta");
+    assert_eq!(reconciled.entries[0].title, "Prompt");
+    assert_eq!(reconciled.entries[1].detail.as_deref(), Some("Delta 2"));
+
+    // Case B: force refresh returns snap.seq=3 (already includes seq=3), and late push seq=3 arrives after -> no duplicate.
+    apply_engine_event(
+        &mut app,
+        grein_tui::engine_port::TuiEngineEvent::SubagentUpdated {
+            thread_id: "a1".to_string(),
+            subagent: make_subagent("sa-1", "Worker", SubagentStatus::Running),
+        },
+    );
+    let (_, dispatch_id_2) = app.interaction.subagent_fetch_in_flight_id.clone().unwrap();
+    let rpc_snap_at_3 = SubagentTranscriptSnapshot {
+        thread_id: "a1".to_string(),
+        subagent_id: "sa-1".to_string(),
+        role: "Worker".to_string(),
+        agent_type: "research".to_string(),
+        model: None,
+        status: SubagentStatus::Running,
+        started_at_ms: 1000,
+        activity: None,
+        has_rich_log: true,
+        seq: 3,
+        entries: vec![
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::Status,
+                title: "Prompt".to_string(),
+                detail: Some("Inspect repo".to_string()),
+                timestamp_ms: None,
+            },
+            SubagentTranscriptEntry {
+                kind: SubagentTranscriptEntryKind::ToolCall,
+                title: "Read".to_string(),
+                detail: Some("src/lib.rs".to_string()),
+                timestamp_ms: None,
+            },
+        ],
+        truncated: false,
+    };
+    app.apply_subagent_transcript_loaded_at(
+        "a1",
+        "sa-1",
+        Some(rpc_snap_at_3),
+        Some((2, 2, dispatch_id_2)),
+    );
+    apply_subagent_transcript_updated(
+        &mut app,
+        "a1",
+        "sa-1",
+        3,
+        vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::ToolCall,
+            title: "Read".to_string(),
+            detail: Some("src/lib.rs".to_string()),
+            timestamp_ms: None,
+        }],
+        false,
+        true,
+    );
+    let deduped = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
+    assert_eq!(deduped.entries.len(), 2, "seq=3 push must be deduplicated after snap.seq=3");
+}
+
 

@@ -594,21 +594,26 @@ impl SubagentWatcher {
         thread_id: &str,
         subagent_id: &str,
     ) -> Option<SubagentTranscriptSnapshot> {
-        let (snapshot, child_cid) = {
+        let (snapshot, child_cid, seq) = {
             let key = subagent_key(thread_id, subagent_id);
             let guard = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let entry = guard.entries.get(&key)?;
-            (entry.snapshot.clone(), entry.child_conversation_id.clone())
-        };
-        Some(
-            transcript::load_subagent_transcript(
-                self.shared.brain_root.clone(),
-                thread_id.to_string(),
-                snapshot,
-                child_cid,
+            let seq = guard.transcript_seqs.get(&key).copied().unwrap_or(0);
+            (
+                entry.snapshot.clone(),
+                entry.child_conversation_id.clone(),
+                seq,
             )
-            .await,
+        };
+        let mut snap = transcript::load_subagent_transcript(
+            self.shared.brain_root.clone(),
+            thread_id.to_string(),
+            snapshot,
+            child_cid,
         )
+        .await;
+        snap.seq = seq;
+        Some(snap)
     }
 
     pub fn bind_thread_session(&self, thread_id: &str, session_id: &str, cwd: Option<&str>) {

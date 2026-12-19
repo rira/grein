@@ -1365,7 +1365,7 @@ fn subagent_transcript_dtos_roundtrip_and_default_optional_fields() {
         status: SubagentStatus::Completed,
         started_at_ms: 1_700_000_000_000,
         activity: Some("done".into()),
-        has_rich_log: true,
+        has_rich_log: true, seq: 0,
         entries: vec![
             SubagentTranscriptEntry {
                 kind: SubagentTranscriptEntryKind::Thought,

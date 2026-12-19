@@ -532,20 +532,6 @@ impl AgentTurnService {
             self.runtime.mark_thread_error(tid, thread_id, &msg);
             return Err(EngineError::Transport(msg));
         }
-        if startup_cancel.clear_and_check_cancelled() {
-            let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
-            if session_handle
-                .cmd_tx
-                .send(SessionListenerCmd::AbortSolicited {
-                    ack_tx: abort_ack_tx,
-                })
-                .is_ok()
-            {
-                let _ = abort_ack_rx.await;
-            }
-            return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
-        }
-
         let (force_abort_tx, mut force_abort_rx) = watch::channel(false);
         let (done_watch_tx, done_watch_rx) = watch::channel(false);
         let in_flight_seq = self.runtime.in_flight_turns.register(
@@ -561,6 +547,19 @@ impl AgentTurnService {
             active_turn_guard: Some(active_turn_guard),
             done_tx: done_watch_tx,
         };
+        if startup_cancel.clear_and_check_cancelled() {
+            let (abort_ack_tx, abort_ack_rx) = oneshot::channel();
+            if session_handle
+                .cmd_tx
+                .send(SessionListenerCmd::AbortSolicited {
+                    ack_tx: abort_ack_tx,
+                })
+                .is_ok()
+            {
+                let _ = abort_ack_rx.await;
+            }
+            return Ok(self.finish_startup_cancelled(tid, thread_id, user_node_id));
+        }
 
         let driver_for_submit = Arc::clone(&driver);
         let session_id_for_submit = session_handle.session_id.clone();

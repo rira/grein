@@ -5,7 +5,8 @@ use crate::engine_port::{
 };
 
 const MAX_SUBAGENT_TRANSCRIPT_ENTRIES: usize = 200;
-const MAX_COALESCED_DETAIL_CHARS: usize = 16_384;
+const MAX_COALESCED_DETAIL_CHARS: usize = 4_000;
+const MAX_PENDING_SUBAGENT_DELTAS: usize = 500;
 
 fn accept_subagent_seq(
     app: &mut App,
@@ -69,6 +70,7 @@ fn make_snapshot_from_meta(
             started_at_ms: m.started_at_ms,
             activity: m.activity.clone(),
             has_rich_log: false,
+            seq: 0,
             entries: Vec::new(),
             truncated: false,
         },
@@ -82,6 +84,7 @@ fn make_snapshot_from_meta(
             started_at_ms: 0,
             activity: None,
             has_rich_log: false,
+            seq: 0,
             entries: Vec::new(),
             truncated: false,
         },
@@ -129,6 +132,32 @@ fn cap_transcript_entries(snap: &mut SubagentTranscriptSnapshot) {
     }
 }
 
+pub(crate) fn merge_entries_into_snapshot(
+    snap: &mut SubagentTranscriptSnapshot,
+    seq: u64,
+    entries: Vec<SubagentTranscriptEntry>,
+    replace: bool,
+    has_rich_log: bool,
+) {
+    if replace {
+        snap.has_rich_log = has_rich_log;
+        snap.entries = entries;
+        snap.truncated = false;
+    } else {
+        snap.has_rich_log |= has_rich_log;
+        for entry in entries {
+            if let Some(last) = snap.entries.last_mut() {
+                if try_coalesce_entry(last, &entry) {
+                    continue;
+                }
+            }
+            snap.entries.push(entry);
+        }
+    }
+    snap.seq = seq.max(snap.seq);
+    cap_transcript_entries(snap);
+}
+
 pub fn apply_subagent_transcript_updated(
     app: &mut App,
     thread_id: &str,
@@ -153,6 +182,25 @@ pub fn apply_subagent_transcript_updated(
     }
 
     let meta_snapshot = find_subagent_meta(app, thread_id, subagent_id).cloned();
+    let needs_authoritative_base =
+        app.interaction.inspected_subagent_snapshot.is_none() || app.interaction.subagent_snapshot_is_provisional;
+    if replace {
+        app.interaction.subagent_pending_deltas.remove(&key);
+        app.interaction.subagent_snapshot_is_provisional = false;
+    } else if needs_authoritative_base {
+        app.interaction.subagent_snapshot_is_provisional = true;
+        let pending = app
+            .interaction
+            .subagent_pending_deltas
+            .entry(key.clone())
+            .or_default();
+        pending.push((seq, entries.clone(), has_rich_log));
+        if pending.len() > MAX_PENDING_SUBAGENT_DELTAS {
+            let overflow = pending.len() - MAX_PENDING_SUBAGENT_DELTAS;
+            pending.drain(..overflow);
+        }
+    }
+
     let mut snap = match app.interaction.inspected_subagent_snapshot.take() {
         Some(mut existing)
             if existing.thread_id == thread_id && existing.subagent_id == subagent_id =>
@@ -166,21 +214,9 @@ pub fn apply_subagent_transcript_updated(
     };
 
     if replace {
-        snap.has_rich_log = has_rich_log;
-        snap.entries = entries;
-        snap.truncated = false;
-    } else {
-        snap.has_rich_log |= has_rich_log;
-        for entry in entries {
-            if let Some(last) = snap.entries.last_mut() {
-                if try_coalesce_entry(last, &entry) {
-                    continue;
-                }
-            }
-            snap.entries.push(entry);
-        }
+        snap.seq = seq;
     }
-    cap_transcript_entries(&mut snap);
+    merge_entries_into_snapshot(&mut snap, seq, entries, replace, has_rich_log);
 
     app.interaction.inspected_subagent_snapshot = Some(snap);
     let max_scroll = app.interaction.subagent_inspector_scroll.max_scroll;

@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use ratatui::text::Line;
 
-use crate::engine_port::{PtyScreenSnapshot, SubagentTranscriptSnapshot};
+use crate::engine_port::{
+    PtyScreenSnapshot, SubagentTranscriptEntry, SubagentTranscriptSnapshot,
+};
 use crate::markdown::LineMeta;
 use crate::render::{QueuedStripHitMap, SettingsModalHitMap, SideQuestionModalHitMap};
 use crate::selection::{PaneRects, PaneSelection};
@@ -85,6 +87,8 @@ impl PartialEq<FocusedPane> for crate::focus::PaneFocus {
 
 pub type FocusPane = FocusedPane;
 pub type PaneFocus = FocusedPane;
+
+pub type PendingSubagentDelta = (u64, Vec<SubagentTranscriptEntry>, bool);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenamePromptState {
@@ -175,6 +179,8 @@ pub struct InteractionState {
     pub subagent_fetch_dispatch_seq: u64,
     pub subagent_fetch_in_flight_id: Option<((String, String), u64)>,
     pub subagent_latest_dispatch_ids: HashMap<(String, String), u64>,
+    pub subagent_pending_deltas: HashMap<(String, String), Vec<PendingSubagentDelta>>,
+    pub subagent_snapshot_is_provisional: bool,
 }
 
 impl Default for InteractionState {
@@ -217,6 +223,8 @@ impl Default for InteractionState {
             subagent_fetch_dispatch_seq: 0,
             subagent_fetch_in_flight_id: None,
             subagent_latest_dispatch_ids: HashMap::new(),
+            subagent_pending_deltas: HashMap::new(),
+            subagent_snapshot_is_provisional: false,
         }
     }
 }

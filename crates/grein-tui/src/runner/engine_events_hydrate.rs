@@ -258,6 +258,7 @@ pub fn apply_hydrated_session(app: &mut App, session: &HydratedSession) {
     app.interaction.subagent_transcript_seqs.clear();
     app.interaction.subagent_transcript_generations.clear();
     app.interaction.subagent_latest_dispatch_ids.clear();
+    app.interaction.subagent_pending_deltas.clear();
     app.reset_subagent_inspector_state();
     app.dopamine.unread_badges.clear();
     app.dopamine.copy_flash = None;

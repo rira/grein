@@ -95,7 +95,7 @@ pub(crate) fn synthesize_transcript_snapshot(
         status: snapshot.status,
         started_at_ms: snapshot.started_at_ms,
         activity: snapshot.activity.clone(),
-        has_rich_log: false,
+        has_rich_log: false, seq: 0,
         entries: vec![SubagentTranscriptEntry {
             kind: SubagentTranscriptEntryKind::Status,
             title: format!("Status: {}", status_label(snapshot.status)),
@@ -130,7 +130,7 @@ pub(super) async fn load_subagent_transcript(
         status: SubagentStatus::Failed,
         started_at_ms: 0,
         activity: None,
-        has_rich_log: false,
+        has_rich_log: false, seq: 0,
         entries: Vec::new(),
         truncated: false,
     })
@@ -177,7 +177,7 @@ pub(super) fn read_subagent_transcript_blocking(
         status: snapshot.status,
         started_at_ms: snapshot.started_at_ms,
         activity: snapshot.activity.clone(),
-        has_rich_log: true,
+        has_rich_log: true, seq: 0,
         entries,
         truncated: exceeded_window || exceeded_entries,
     }

@@ -626,6 +626,9 @@ impl App {
         self.interaction
             .subagent_latest_dispatch_ids
             .retain(|(tid, _), _| tid != thread_id);
+        self.interaction
+            .subagent_pending_deltas
+            .retain(|(tid, _), _| tid != thread_id);
         if self
             .interaction
             .subagent_fetch_watermark

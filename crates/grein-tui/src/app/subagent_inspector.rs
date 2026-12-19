@@ -69,6 +69,8 @@ impl App {
         self.interaction.subagent_fetch_in_flight = None;
         self.interaction.subagent_fetch_watermark = None;
         self.interaction.subagent_fetch_in_flight_id = None;
+        self.interaction.subagent_pending_deltas.clear();
+        self.interaction.subagent_snapshot_is_provisional = false;
     }
 
     pub(crate) fn queue_subagent_transcript_fetch(
@@ -240,35 +242,103 @@ impl App {
             }
         };
 
-        let is_stale = match watermark {
-            Some((f_seq, f_gen)) => cur_gen > f_gen || cur_seq > f_seq,
-            None => cur_gen > 0,
-        };
-        if is_stale {
-            return;
-        }
-
-        if self
+        let is_currently_inspected = self
             .interaction
             .inspected_subagent
             .as_ref()
-            .is_some_and(|(t, s)| t == thread_id && s == subagent_id)
-        {
-            match snapshot {
-                Some(snap) => {
+            .is_some_and(|(t, s)| t == thread_id && s == subagent_id);
+        let empty_provisional_only = self.interaction.subagent_snapshot_is_provisional
+            && self
+                .interaction
+                .inspected_subagent_snapshot
+                .as_ref()
+                .is_some_and(|s| s.entries.is_empty() && !s.has_rich_log);
+
+        match snapshot {
+            Some(mut snap) => {
+                if snap.seq > 0 {
+                    let existing_authoritative_seq = (!self.interaction.subagent_snapshot_is_provisional)
+                        .then_some(self.interaction.inspected_subagent_snapshot.as_ref())
+                        .flatten()
+                        .filter(|s| s.thread_id == thread_id && s.subagent_id == subagent_id)
+                        .map(|s| s.seq)
+                        .unwrap_or(0);
+                    if existing_authoritative_seq > snap.seq {
+                        return;
+                    }
+                    let buffered = self
+                        .interaction
+                        .subagent_pending_deltas
+                        .remove(&key)
+                        .unwrap_or_default();
+                    for (d_seq, d_entries, d_rich) in buffered {
+                        if d_seq > snap.seq {
+                            crate::runner::merge_entries_into_snapshot(
+                                &mut snap,
+                                d_seq,
+                                d_entries,
+                                false,
+                                d_rich,
+                            );
+                        }
+                    }
+                    let prev_seq = self
+                        .interaction
+                        .subagent_transcript_seqs
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(0);
+                    self.interaction
+                        .subagent_transcript_seqs
+                        .insert(key, prev_seq.max(snap.seq));
+                    if is_currently_inspected {
+                        self.interaction.subagent_snapshot_is_provisional = false;
+                        self.interaction.inspected_subagent_snapshot = Some(snap);
+                        if self.interaction.subagent_inspector_scroll.auto_follow {
+                            self.interaction.subagent_inspector_scroll.scroll_y =
+                                self.interaction.subagent_inspector_scroll.max_scroll;
+                        }
+                    }
+                    return;
+                }
+                let is_stale = if empty_provisional_only {
+                    false
+                } else {
+                    match watermark {
+                        Some((f_seq, f_gen)) => cur_gen > f_gen || cur_seq > f_seq,
+                        None => cur_gen > 0,
+                    }
+                };
+                if is_stale {
+                    return;
+                }
+                self.interaction.subagent_pending_deltas.remove(&key);
+                if is_currently_inspected {
+                    self.interaction.subagent_snapshot_is_provisional = false;
                     self.interaction.inspected_subagent_snapshot = Some(snap);
                     if self.interaction.subagent_inspector_scroll.auto_follow {
                         self.interaction.subagent_inspector_scroll.scroll_y =
                             self.interaction.subagent_inspector_scroll.max_scroll;
                     }
                 }
-                None => {
+            }
+            None => {
+                let is_stale = match watermark {
+                    Some((f_seq, f_gen)) => cur_gen > f_gen || cur_seq > f_seq,
+                    None => cur_gen > 0,
+                };
+                if is_stale {
+                    return;
+                }
+                self.interaction.subagent_pending_deltas.remove(&key);
+                if is_currently_inspected {
                     let has_matching = self
                         .interaction
                         .inspected_subagent_snapshot
                         .as_ref()
                         .is_some_and(|s| s.thread_id == thread_id && s.subagent_id == subagent_id);
                     if !has_matching {
+                        self.interaction.subagent_snapshot_is_provisional = false;
                         self.interaction.inspected_subagent_snapshot = None;
                     }
                 }
@@ -521,7 +591,7 @@ mod tests {
             status: SubagentStatus::Running,
             started_at_ms: 100,
             activity: Some("tailing".to_string()),
-            has_rich_log: true,
+            has_rich_log: true, seq: 0,
             entries,
             truncated: false,
         }

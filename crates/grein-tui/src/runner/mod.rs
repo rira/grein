@@ -12,6 +12,7 @@ pub(crate) mod split_pty;
 mod transcript_sync;
 mod tree_order;
 
+pub(crate) use engine_events::merge_entries_into_snapshot;
 pub use engine_events::{
     apply_engine_event, apply_hydrated_session, apply_subagent_transcript_updated,
     hydration_thread_is_active, hydration_thread_status_str,

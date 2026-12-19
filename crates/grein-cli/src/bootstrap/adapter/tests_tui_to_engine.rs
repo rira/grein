@@ -127,7 +127,7 @@ async fn subagent_list_and_transcript_map_unsupported_and_forward_results() {
                 status: SubagentStatus::Completed,
                 started_at_ms: 100,
                 activity: Some("done".into()),
-                has_rich_log: false,
+                has_rich_log: false, seq: 0,
                 entries: vec![SubagentTranscriptEntry {
                     kind: SubagentTranscriptEntryKind::Status,
                     title: "Status: completed".into(),

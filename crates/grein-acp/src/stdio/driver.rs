@@ -225,9 +225,15 @@ impl AcpStdioDriver {
     }
 
     pub async fn close_session(&self, session_id: &str) -> Result<(), StdioRunnerError> {
+        struct RemoveOnDrop<'a>(&'a SessionRouter, &'a str);
+        impl Drop for RemoveOnDrop<'_> {
+            fn drop(&mut self) {
+                self.0.remove_session(self.1);
+            }
+        }
+        let _remove_guard = RemoveOnDrop(&self.router, session_id);
         let params = serde_json::json!({ "sessionId": session_id });
         let res = self.rpc.call("session/close", Some(params)).await;
-        self.router.remove_session(session_id);
         res?;
         Ok(())
     }

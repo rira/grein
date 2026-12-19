@@ -378,11 +378,14 @@ impl Layer1SubagentStore {
                         started_at_ms: e.snapshot.started_at_ms,
                         activity: e.snapshot.activity.clone(),
                         has_rich_log: true,
+                        seq: e.transcript_seq,
                         entries: e.entries.clone(),
                         truncated: e.truncated,
                     }
                 } else {
-                    synthesize_transcript_snapshot(thread_id, &e.snapshot)
+                    let mut snap = synthesize_transcript_snapshot(thread_id, &e.snapshot);
+                    snap.seq = e.transcript_seq;
+                    snap
                 }
             })
     }

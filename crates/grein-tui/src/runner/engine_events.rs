@@ -8,6 +8,7 @@ mod turn;
 pub use hydrate::{apply_hydrated_session, hydration_thread_is_active, hydration_thread_status_str};
 pub(in crate::runner) use hydrate::{apply_resumed_thread, ReconnectRuntimeSnapshot};
 pub use subagent::apply_subagent_transcript_updated;
+pub(crate) use subagent::merge_entries_into_snapshot;
 
 use grein_core::model::AuthorRole;
 
@@ -904,6 +905,7 @@ pub fn apply_engine_event(app: &mut App, event: TuiEngineEvent) {
             app.interaction.subagent_transcript_seqs.remove(&key);
             app.interaction.subagent_transcript_generations.remove(&key);
             app.interaction.subagent_latest_dispatch_ids.remove(&key);
+            app.interaction.subagent_pending_deltas.remove(&key);
             if let Some(list) = app.thread_store.thread_subagents.get_mut(&thread_id) {
                 list.retain(|s| s.id != subagent_id);
                 if list.is_empty() {
