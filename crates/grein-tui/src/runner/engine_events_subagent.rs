@@ -14,7 +14,7 @@ fn accept_subagent_seq(
     replace: bool,
 ) -> bool {
     if let Some(&prev_seq) = app.interaction.subagent_transcript_seqs.get(key) {
-        let is_reset = seq == 0 && replace && prev_seq > 0;
+        let is_reset = seq == 0 && replace;
         if seq <= prev_seq && !is_reset {
             return false;
         }
@@ -165,11 +165,12 @@ pub fn apply_subagent_transcript_updated(
         _ => make_snapshot_from_meta(thread_id, subagent_id, meta_snapshot.as_ref()),
     };
 
-    snap.has_rich_log |= has_rich_log;
     if replace {
+        snap.has_rich_log = has_rich_log;
         snap.entries = entries;
         snap.truncated = false;
     } else {
+        snap.has_rich_log |= has_rich_log;
         for entry in entries {
             if let Some(last) = snap.entries.last_mut() {
                 if try_coalesce_entry(last, &entry) {

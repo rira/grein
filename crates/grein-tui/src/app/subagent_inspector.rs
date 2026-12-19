@@ -103,7 +103,14 @@ impl App {
             )
         });
         if already_pending {
+            self.interaction.subagent_fetch_dispatch_seq =
+                self.interaction.subagent_fetch_dispatch_seq.wrapping_add(1);
+            let dispatch_id = self.interaction.subagent_fetch_dispatch_seq;
             self.interaction.subagent_fetch_in_flight = Some(key.clone());
+            self.interaction.subagent_fetch_in_flight_id = Some((key.clone(), dispatch_id));
+            self.interaction
+                .subagent_latest_dispatch_ids
+                .insert(key.clone(), dispatch_id);
             self.interaction.subagent_fetch_watermark = Some((key, seq, gen));
             return;
         }
@@ -121,6 +128,9 @@ impl App {
         let dispatch_id = self.interaction.subagent_fetch_dispatch_seq;
         self.interaction.subagent_fetch_in_flight = Some(key.clone());
         self.interaction.subagent_fetch_in_flight_id = Some((key.clone(), dispatch_id));
+        self.interaction
+            .subagent_latest_dispatch_ids
+            .insert(key.clone(), dispatch_id);
         self.interaction.subagent_fetch_watermark = Some((key, seq, gen));
         self.pending_actions
             .push_back(AppAction::FetchSubagentTranscript {
@@ -157,36 +167,36 @@ impl App {
         self.apply_subagent_transcript_loaded_at(thread_id, subagent_id, snapshot, None);
     }
 
-    pub(crate) fn apply_subagent_transcript_loaded_at(
+    pub fn apply_subagent_transcript_loaded_at(
         &mut self,
         thread_id: &str,
         subagent_id: &str,
         snapshot: Option<SubagentTranscriptSnapshot>,
         dispatch_meta: Option<(u64, u64, u64)>,
     ) {
-        let is_latest_dispatch = match (
-            dispatch_meta,
-            self.interaction.subagent_fetch_in_flight_id.as_ref(),
-        ) {
-            (Some((_, _, dispatch_id)), Some(((t, s), latest_id)))
-                if t == thread_id && s == subagent_id =>
-            {
-                dispatch_id >= *latest_id
-            }
-            _ => true,
+        let key = (thread_id.to_string(), subagent_id.to_string());
+        let latest_dispatch_id = self
+            .interaction
+            .subagent_latest_dispatch_ids
+            .get(&key)
+            .copied()
+            .unwrap_or(0);
+        let is_latest_dispatch = match dispatch_meta {
+            Some((_, _, dispatch_id)) => dispatch_id >= latest_dispatch_id,
+            None => true,
         };
-        if is_latest_dispatch
-            && self
-                .interaction
-                .subagent_fetch_in_flight
-                .as_ref()
-                .is_some_and(|(t, s)| t == thread_id && s == subagent_id)
+        if !is_latest_dispatch {
+            return;
+        }
+        if self
+            .interaction
+            .subagent_fetch_in_flight
+            .as_ref()
+            .is_some_and(|(t, s)| t == thread_id && s == subagent_id)
         {
             self.interaction.subagent_fetch_in_flight = None;
             self.interaction.subagent_fetch_in_flight_id = None;
         }
-
-        let key = (thread_id.to_string(), subagent_id.to_string());
         let cur_seq = self
             .interaction
             .subagent_transcript_seqs
@@ -244,10 +254,24 @@ impl App {
             .as_ref()
             .is_some_and(|(t, s)| t == thread_id && s == subagent_id)
         {
-            self.interaction.inspected_subagent_snapshot = snapshot;
-            if self.interaction.subagent_inspector_scroll.auto_follow {
-                self.interaction.subagent_inspector_scroll.scroll_y =
-                    self.interaction.subagent_inspector_scroll.max_scroll;
+            match snapshot {
+                Some(snap) => {
+                    self.interaction.inspected_subagent_snapshot = Some(snap);
+                    if self.interaction.subagent_inspector_scroll.auto_follow {
+                        self.interaction.subagent_inspector_scroll.scroll_y =
+                            self.interaction.subagent_inspector_scroll.max_scroll;
+                    }
+                }
+                None => {
+                    let has_matching = self
+                        .interaction
+                        .inspected_subagent_snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.thread_id == thread_id && s.subagent_id == subagent_id);
+                    if !has_matching {
+                        self.interaction.inspected_subagent_snapshot = None;
+                    }
+                }
             }
         }
     }
@@ -316,6 +340,11 @@ impl App {
                         if let Some(stage_tid) = self.split.active_stage.clone() {
                             if self.interaction.focused_pane == FocusedPane::Tree {
                                 let _ = self.split.focus_slot(slot);
+                                if stage_tid != self.thread_store.active_thread_id
+                                    && self.thread_store.threads.iter().any(|t| t.id == stage_tid)
+                                {
+                                    self.switch_thread(stage_tid);
+                                }
                             } else {
                                 let _ = self.request_activate_thread(&stage_tid, true);
                             }

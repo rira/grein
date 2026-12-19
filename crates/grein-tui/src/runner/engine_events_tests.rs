@@ -506,7 +506,7 @@ async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspecte
         HydratedSession, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
         SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, TuiEnginePort,
     };
-    use crate::runner::dispatch::{dispatch_action, RunnerLocalEvent};
+    use crate::runner::dispatch::RunnerLocalEvent;
     use crate::runner::dispatch_loop::RunnerDispatchState;
     use crate::runner::local_events::process_runner_local_event;
     use crate::ui::tree::TreeNode;
@@ -608,13 +608,12 @@ async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspecte
     )));
 
     app.inspect_subagent("a1", "sa-1");
-    let action = app.pending_actions.pop_front().expect("FetchSubagentTranscript queued");
     assert!(matches!(
-        action,
-        AppAction::FetchSubagentTranscript {
-            ref thread_id,
-            ref subagent_id,
-        } if thread_id == "a1" && subagent_id == "sa-1"
+        app.pending_actions.front(),
+        Some(AppAction::FetchSubagentTranscript {
+            thread_id,
+            subagent_id,
+        }) if thread_id == "a1" && subagent_id == "sa-1"
     ));
 
     let engine: Arc<dyn TuiEnginePort> = Arc::new(StubSubagentEngine);
@@ -622,15 +621,15 @@ async fn runner_local_events_hydrate_subagents_and_fetch_transcript_for_inspecte
     let (local_tx, mut local_rx) = mpsc::unbounded_channel();
     let (err_tx, _err_rx) = mpsc::unbounded_channel();
     let (pty_tx, _pty_rx) = mpsc::unbounded_channel();
-    dispatch_action(
+    let ports = crate::runner::dispatch_loop::RunnerDispatchPorts {
         engine,
-        prefs,
-        None,
-        action,
-        local_tx,
+        preferences: prefs,
+        local_ev_tx: local_tx,
         err_tx,
-        &pty_tx,
-    );
+        pty_write_tx: pty_tx,
+        mouse_capture: None,
+    };
+    crate::runner::dispatch_loop::drain_pending_actions(&mut app, &ports, &mut state);
 
     let local_ev = tokio::time::timeout(std::time::Duration::from_secs(1), local_rx.recv())
         .await
@@ -748,4 +747,112 @@ fn provider_switched_and_agent_options_error_bound_retries_and_clear_state() {
             thread_id: "t-1".to_string(),
         })
     );
+}
+
+#[tokio::test]
+async fn drain_pending_actions_sa1_sa2_sa1_assigns_nonzero_dispatch_ids() {
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+
+    use crate::app::ThreadItem;
+    use crate::engine_port::{SubagentTranscriptSnapshot, TuiEnginePort};
+    use crate::runner::dispatch::RunnerLocalEvent;
+    use crate::runner::dispatch_loop::{
+        drain_pending_actions, RunnerDispatchPorts, RunnerDispatchState,
+    };
+
+    struct StubEngine;
+    #[async_trait::async_trait]
+    impl TuiEnginePort for StubEngine {
+        async fn hydrate_session(&self) -> std::io::Result<crate::engine_port::HydratedSession> {
+            unimplemented!()
+        }
+        async fn send_turn(&self, _: &str, _: &str) -> std::io::Result<()> {
+            unimplemented!()
+        }
+        async fn fork_thread(&self, _: &str, _: &str) -> std::io::Result<String> {
+            unimplemented!()
+        }
+        async fn merge_thread(&self, _: &str, _: &str) -> std::io::Result<()> {
+            unimplemented!()
+        }
+        async fn resolve_permission(&self, _: &str, _: bool) -> std::io::Result<()> {
+            unimplemented!()
+        }
+        async fn subscribe_events(
+            &self,
+        ) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            Ok(rx)
+        }
+        async fn subagent_transcript(
+            &self,
+            thread_id: &str,
+            subagent_id: &str,
+        ) -> std::io::Result<Option<SubagentTranscriptSnapshot>> {
+            Ok(Some(SubagentTranscriptSnapshot {
+                thread_id: thread_id.to_string(),
+                subagent_id: subagent_id.to_string(),
+                role: "Worker".to_string(),
+                agent_type: "research".to_string(),
+                model: None,
+                status: crate::engine_port::SubagentStatus::Running,
+                started_at_ms: 0,
+                activity: None,
+                has_rich_log: true,
+                entries: Vec::new(),
+                truncated: false,
+            }))
+        }
+    }
+
+    let mut app = App {
+        thread_store: crate::app::ThreadStore {
+            active_thread_id: "a1".to_string(),
+            threads: vec![ThreadItem {
+                id: "a1".to_string(),
+                title: "Agent".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    app.inspect_subagent("a1", "sa-1");
+    app.inspect_subagent("a1", "sa-2");
+    app.inspect_subagent("a1", "sa-1");
+
+    let (local_ev_tx, mut local_ev_rx) = mpsc::unbounded_channel();
+    let (err_tx, _err_rx) = mpsc::unbounded_channel();
+    let (pty_write_tx, _pty_rx) = mpsc::unbounded_channel();
+    let ports = RunnerDispatchPorts {
+        engine: Arc::new(StubEngine),
+        preferences: Arc::clone(&app.services.preferences),
+        local_ev_tx,
+        err_tx,
+        pty_write_tx,
+        mouse_capture: None,
+    };
+    let mut dispatch_state = RunnerDispatchState::default();
+    drain_pending_actions(&mut app, &ports, &mut dispatch_state);
+
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let ev = tokio::time::timeout(std::time::Duration::from_secs(1), local_ev_rx.recv())
+            .await
+            .expect("transcript loaded")
+            .expect("open");
+        if let RunnerLocalEvent::SubagentTranscriptLoaded {
+            subagent_id,
+            dispatch_id,
+            ..
+        } = ev
+        {
+            assert!(dispatch_id > 0, "dispatch_id must never be 0 for {subagent_id}");
+            ids.push((subagent_id, dispatch_id));
+        }
+    }
+    assert_eq!(ids.len(), 2);
 }

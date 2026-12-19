@@ -278,7 +278,9 @@ pub(super) fn drain_pending_actions(
                 .subagent_fetch_in_flight_id
                 .as_ref()
                 .filter(|(k, _)| k == &key)
-                .map_or(0, |(_, id)| *id);
+                .map(|(_, id)| *id)
+                .or_else(|| app.interaction.subagent_latest_dispatch_ids.get(&key).copied())
+                .unwrap_or(0);
             super::dispatch::dispatch_fetch_subagent_transcript(
                 Arc::clone(&ports.engine),
                 thread_id,

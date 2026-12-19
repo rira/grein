@@ -1,11 +1,12 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use grein_core::ThreadKind;
-use grein_tui::app::{ActiveToolActivity, PendingPermission, PermissionUiMeta};
+use grein_tui::app::{ActiveToolActivity, PendingPermission, PermissionUiMeta, UnreadBadge};
 use grein_tui::engine_port::{
     HydratedSession, HydratedThread, HydratedTurn, PermissionOption, SubagentSnapshot,
     SubagentStatus, SubagentTranscriptEntry, SubagentTranscriptEntryKind,
-    SubagentTranscriptSnapshot, ThreadMeta, TuiEngineEvent,
+    SubagentTranscriptSnapshot, ThreadMeta, ThreadStatus, TuiEngineEvent,
 };
+use grein_tui::keymap::BindableAction;
 use grein_tui::render::render_app;
 use grein_tui::runner::{
     apply_engine_event, apply_hydrated_session, apply_reconnected_session,
@@ -14,7 +15,7 @@ use grein_tui::runner::{
 };
 use grein_tui::split::SlotId;
 use grein_tui::ui::tree::TreeNode;
-use grein_tui::{App, FocusedPane};
+use grein_tui::{App, AppAction, FocusedPane};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
@@ -426,11 +427,18 @@ fn reconnect_preserves_live_runtime_state_and_permissions_for_active_threads_onl
     let active_hydrated = HydratedThread {
         id: "active-t".to_string(),
         title: "Active".to_string(),
-        turns: vec![HydratedTurn {
-            id: "u1".to_string(),
-            role: "user".to_string(),
-            content: "go".to_string(),
-        }],
+        turns: vec![
+            HydratedTurn {
+                id: "u1".to_string(),
+                role: "user".to_string(),
+                content: "go".to_string(),
+            },
+            HydratedTurn {
+                id: "a1".to_string(),
+                role: "assistant".to_string(),
+                content: "working".to_string(),
+            },
+        ],
         active_user_node_id: Some("u1".to_string()),
         ..HydratedThread::default()
     };
@@ -687,7 +695,12 @@ fn live_stream_handles_seq_zero_reset_paused_scroll_and_reopen_fresh_fetch() {
 
 #[test]
 fn reconnect_preserves_deferred_permissions_for_active_threads_and_prunes_idle() {
-    let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent), ("a2", ThreadKind::Agent)]);
+    let mut app = build_app_with_threads(&[
+        ("a1", ThreadKind::Agent),
+        ("a2", ThreadKind::Agent),
+        ("a3", ThreadKind::Agent),
+    ]);
+    app.switch_thread("a3");
     app.modals.deferred_permissions.push_back(PendingPermission {
         request_id: "def-active".to_string(),
         description: "Keep me".to_string(),
@@ -714,7 +727,7 @@ fn reconnect_preserves_deferred_permissions_for_active_threads_and_prunes_idle()
     });
 
     let session = HydratedSession {
-        active_thread_id: "a1".to_string(),
+        active_thread_id: "a3".to_string(),
         threads: vec![
             HydratedThread {
                 id: "a1".to_string(),
@@ -728,6 +741,12 @@ fn reconnect_preserves_deferred_permissions_for_active_threads_and_prunes_idle()
                 active_user_node_id: None,
                 ..HydratedThread::default()
             },
+            HydratedThread {
+                id: "a3".to_string(),
+                title: "A3".to_string(),
+                active_user_node_id: Some("u3".to_string()),
+                ..HydratedThread::default()
+            },
         ],
     };
 
@@ -735,6 +754,10 @@ fn reconnect_preserves_deferred_permissions_for_active_threads_and_prunes_idle()
     assert!(app.modals.has_permission_id("def-active"));
     assert!(!app.modals.has_permission_id("def-idle"));
     assert_eq!(app.modals.deferred_permission_count(), 1);
+    assert_eq!(
+        app.dopamine.unread_badges.get("a1").copied(),
+        Some(UnreadBadge::Attention)
+    );
 }
 
 #[test]
@@ -765,5 +788,360 @@ fn three_pin_stage_inspector_esc_in_write_mode_returns_to_pinned_parent_and_demo
     assert_eq!(app.interaction.focused_pane, FocusedPane::Composer);
     let _ = render_mut_to_string(&mut app, 140, 32);
     assert_eq!(app.split.rendered_panes.len(), 3);
+}
+
+#[test]
+fn out_of_order_dispatch_id_rejected_and_sa1_sa2_sa1_keeps_nonzero_in_flight_id() {
+    let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent)]);
+    app.thread_store.thread_subagents.insert(
+        "a1".to_string(),
+        vec![
+            make_subagent("sa-1", "First", SubagentStatus::Running),
+            make_subagent("sa-2", "Second", SubagentStatus::Running),
+        ],
+    );
+    rebuild_tree_nodes(&mut app);
+
+    app.inspect_subagent("a1", "sa-1");
+    app.inspect_subagent("a1", "sa-2");
+    app.inspect_subagent("a1", "sa-1");
+
+    let (_, latest_id) = app
+        .interaction
+        .subagent_fetch_in_flight_id
+        .clone()
+        .expect("sa-1 -> sa-2 -> sa-1 must retain non-zero in-flight dispatch_id");
+    assert!(latest_id >= 3, "expected latest_id >= 3, got {latest_id}");
+
+    let make_snap = |title: &str| SubagentTranscriptSnapshot {
+        thread_id: "a1".to_string(),
+        subagent_id: "sa-1".to_string(),
+        role: "First".to_string(),
+        agent_type: "research".to_string(),
+        model: Some("sonnet".to_string()),
+        status: SubagentStatus::Running,
+        started_at_ms: 1000,
+        activity: None,
+        has_rich_log: true,
+        entries: vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::Message,
+            title: title.to_string(),
+            detail: None,
+            timestamp_ms: None,
+        }],
+        truncated: false,
+    };
+
+    app.apply_subagent_transcript_loaded_at(
+        "a1",
+        "sa-1",
+        Some(make_snap("Fresh")),
+        Some((0, 0, latest_id)),
+    );
+    assert_eq!(
+        app.interaction
+            .inspected_subagent_snapshot
+            .as_ref()
+            .unwrap()
+            .entries[0]
+            .title,
+        "Fresh"
+    );
+
+    // Late out-of-order response from dispatch_id=1 must be rejected even after response arrival
+    app.apply_subagent_transcript_loaded_at(
+        "a1",
+        "sa-1",
+        Some(make_snap("Stale")),
+        Some((0, 0, 1)),
+    );
+    assert_eq!(
+        app.interaction
+            .inspected_subagent_snapshot
+            .as_ref()
+            .unwrap()
+            .entries[0]
+            .title,
+        "Fresh"
+    );
+}
+
+#[test]
+fn transient_none_rpc_response_preserves_streamed_subagent_entries() {
+    let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent)]);
+    app.thread_store.thread_subagents.insert(
+        "a1".to_string(),
+        vec![make_subagent("sa-1", "StreamWorker", SubagentStatus::Running)],
+    );
+    rebuild_tree_nodes(&mut app);
+    app.inspect_subagent("a1", "sa-1");
+
+    apply_subagent_transcript_updated(
+        &mut app,
+        "a1",
+        "sa-1",
+        0,
+        vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::Message,
+            title: "Streamed entry".to_string(),
+            detail: Some("live output".to_string()),
+            timestamp_ms: Some(10),
+        }],
+        false,
+        true,
+    );
+    // Queue a fresh fetch at the current (seq=0, gen=1) watermark so a subsequent None response
+    // passes the staleness check and would clobber the snapshot without the fix.
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::SubagentUpdated {
+            thread_id: "a1".to_string(),
+            subagent: make_subagent("sa-1", "StreamWorker", SubagentStatus::Running),
+        },
+    );
+
+    app.apply_subagent_transcript_loaded("a1", "sa-1", None);
+    let snap = app
+        .interaction
+        .inspected_subagent_snapshot
+        .as_ref()
+        .expect("None RPC failure must preserve existing streamed snapshot");
+    assert_eq!(snap.entries.len(), 1);
+    assert_eq!(snap.entries[0].title, "Streamed entry");
+}
+
+#[test]
+fn stage_exit_subagent_inspector_in_manage_switches_thread_to_stage() {
+    let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent), ("a2", ThreadKind::Agent)]);
+    app.thread_store.thread_subagents.insert(
+        "a2".to_string(),
+        vec![make_subagent("sa-2", "StageWorker", SubagentStatus::Running)],
+    );
+    rebuild_tree_nodes(&mut app);
+
+    app.execute_sidebar_command(":pin a1 1");
+    app.switch_thread("a1");
+    assert!(app.split.focus_slot(app.split.stage_slot_id()));
+    app.split.active_stage = Some("a2".to_string());
+    app.inspect_subagent("a2", "sa-2");
+    app.set_focus(FocusedPane::Tree);
+
+    app.exit_subagent_inspector();
+    assert_eq!(app.interaction.inspected_subagent, None);
+    assert_eq!(app.split.focused_pane, app.split.stage_slot_id());
+    assert_eq!(app.thread_store.active_thread_id, "a2");
+}
+
+#[test]
+fn stage_focused_transcript_pane_guards_mutating_bindable_actions() {
+    let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent), ("a2", ThreadKind::Agent)]);
+    app.thread_store.thread_subagents.insert(
+        "a2".to_string(),
+        vec![make_subagent("sa-2", "StageWorker", SubagentStatus::Running)],
+    );
+    rebuild_tree_nodes(&mut app);
+
+    app.execute_sidebar_command(":pin a1 1");
+    assert!(app.split.focus_slot(app.split.stage_slot_id()));
+    app.split.active_stage = Some("a2".to_string());
+    app.thread_store.active_thread_id = "a2".to_string();
+    app.inspect_subagent("a2", "sa-2");
+    app.apply_subagent_transcript_loaded(
+        "a2",
+        "sa-2",
+        Some(SubagentTranscriptSnapshot {
+            thread_id: "a2".to_string(),
+            subagent_id: "sa-2".to_string(),
+            role: "StageWorker".to_string(),
+            agent_type: "research".to_string(),
+            model: None,
+            status: SubagentStatus::Running,
+            started_at_ms: 1,
+            activity: None,
+            has_rich_log: true,
+            entries: (0..25)
+                .map(|i| SubagentTranscriptEntry {
+                    kind: SubagentTranscriptEntryKind::Message,
+                    title: format!("Row {i}"),
+                    detail: None,
+                    timestamp_ms: None,
+                })
+                .collect(),
+            truncated: false,
+        }),
+    );
+    let _ = render_mut_to_string(&mut app, 120, 18);
+
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::NewAgent, "ctrl+f")
+        .unwrap();
+    app.set_focus(FocusedPane::Transcript);
+    app.pending_actions.clear();
+
+    // ctrl+f is bound to mutating NewAgent, but on Stage inspector it must be blocked by allowlist
+    // and route to handle_key_subagent_inspector (full-page scroll down) without creating a thread.
+    app.handle_key_event(ctrl('f'));
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::CreateRoot { .. })));
+    assert!(app.is_subagent_inspector_visible());
+
+    // Bound non-allowlisted key 'x' must show read-only notice rather than firing ForkThread
+    app.ui_prefs
+        .keymap
+        .bind(BindableAction::ForkThread, "ctrl+x")
+        .unwrap();
+    app.handle_key_event(ctrl('x'));
+    assert!(!app
+        .pending_actions
+        .iter()
+        .any(|a| matches!(a, AppAction::ForkBranch { .. })));
+    assert!(app
+        .interaction
+        .status_notice
+        .as_deref()
+        .is_some_and(|n| n.contains("read-only")));
+
+    // Allowlisted action (ToggleZoom -> ctrl+z or EnterManageMode -> ctrl+g) still executes
+    app.handle_key_event(ctrl('g'));
+    assert_eq!(app.interaction.focused_pane, FocusedPane::Tree);
+}
+
+#[test]
+fn reconnect_syncs_streaming_assistant_threads_with_hydrated_last_turn_and_appends_cleanly() {
+    let mut app = build_app_with_threads(&[("a-user", ThreadKind::Agent), ("a-asst", ThreadKind::Agent)]);
+    app.switch_thread("a-asst");
+    app.thread_store
+        .streaming_assistant_threads
+        .insert("a-user".to_string());
+    app.thread_store
+        .streaming_assistant_threads
+        .insert("a-asst".to_string());
+
+    let session = HydratedSession {
+        active_thread_id: "a-asst".to_string(),
+        threads: vec![
+            HydratedThread {
+                id: "a-user".to_string(),
+                title: "UserOnly".to_string(),
+                turns: vec![HydratedTurn {
+                    id: "u1".to_string(),
+                    role: "user".to_string(),
+                    content: "go".to_string(),
+                }],
+                active_user_node_id: Some("u1".to_string()),
+                ..HydratedThread::default()
+            },
+            HydratedThread {
+                id: "a-asst".to_string(),
+                title: "AsstStarted".to_string(),
+                turns: vec![
+                    HydratedTurn {
+                        id: "u2".to_string(),
+                        role: "user".to_string(),
+                        content: "go".to_string(),
+                    },
+                    HydratedTurn {
+                        id: "asst-2".to_string(),
+                        role: "assistant".to_string(),
+                        content: "Hello".to_string(),
+                    },
+                ],
+                active_user_node_id: Some("u2".to_string()),
+                ..HydratedThread::default()
+            },
+        ],
+    };
+
+    apply_reconnected_session(&mut app, &session, Vec::new());
+
+    // a-user has no assistant turn yet -> must NOT be in streaming_assistant_threads
+    assert!(!app.thread_store.streaming_assistant_threads.contains("a-user"));
+    // a-asst already hydrated an assistant turn -> MUST be in streaming_assistant_threads
+    assert!(app.thread_store.streaming_assistant_threads.contains("a-asst"));
+
+    // Subsequent StreamChunk on a-user emits ## Assistant header
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::StreamChunk {
+            thread_id: "a-user".to_string(),
+            content: "Started".to_string(),
+        },
+    );
+    assert!(app
+        .thread_store
+        .thread_transcripts
+        .get("a-user")
+        .is_some_and(|t| t.contains("## Assistant\nStarted")));
+
+    // Subsequent StreamChunk on a-asst appends directly to "Hello" without duplicate header or \n\n
+    apply_engine_event(
+        &mut app,
+        TuiEngineEvent::StreamChunk {
+            thread_id: "a-asst".to_string(),
+            content: " world".to_string(),
+        },
+    );
+    let md = &app.thread_store.active_transcript_md;
+    assert!(md.contains("Hello world"), "expected 'Hello world' in:\n{md}");
+    assert_eq!(md.matches("## Agent (agy)").count(), 1, "{md}");
+    assert_eq!(md.matches("## Assistant").count(), 0, "{md}");
+}
+
+#[test]
+fn low_fixes_error_active_check_seq_zero_reset_and_has_rich_log_replace() {
+    let errored = HydratedThread {
+        id: "err-t".to_string(),
+        status: ThreadStatus::Error,
+        active_user_node_id: Some("stale-u1".to_string()),
+        ..HydratedThread::default()
+    };
+    assert!(!hydration_thread_is_active(&errored));
+
+    let mut app = build_app_with_threads(&[("a1", ThreadKind::Agent)]);
+    app.thread_store.thread_subagents.insert(
+        "a1".to_string(),
+        vec![make_subagent("sa-1", "Worker", SubagentStatus::Running)],
+    );
+    rebuild_tree_nodes(&mut app);
+    app.inspect_subagent("a1", "sa-1");
+
+    // Incremental seq=0 followed by seq=0 with replace=true must reset cleanly
+    apply_subagent_transcript_updated(
+        &mut app,
+        "a1",
+        "sa-1",
+        0,
+        vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::Message,
+            title: "Initial".to_string(),
+            detail: None,
+            timestamp_ms: None,
+        }],
+        false,
+        true,
+    );
+    assert!(app.interaction.inspected_subagent_snapshot.as_ref().unwrap().has_rich_log);
+
+    apply_subagent_transcript_updated(
+        &mut app,
+        "a1",
+        "sa-1",
+        0,
+        vec![SubagentTranscriptEntry {
+            kind: SubagentTranscriptEntryKind::Status,
+            title: "Replaced".to_string(),
+            detail: None,
+            timestamp_ms: None,
+        }],
+        true,
+        false,
+    );
+    let snap = app.interaction.inspected_subagent_snapshot.as_ref().unwrap();
+    assert_eq!(snap.entries.len(), 1);
+    assert_eq!(snap.entries[0].title, "Replaced");
+    assert!(!snap.has_rich_log);
 }
 
