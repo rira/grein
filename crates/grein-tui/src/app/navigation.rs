@@ -393,9 +393,7 @@ impl App {
                 None
             }
             Some(crate::ui::tree::TreeNode::Anchor(anchor)) => {
-                self.clear_inspected_subagent();
-                self.reset_trace_inspector_state();
-                self.reset_race_scorecard_state();
+                self.close_all_right_pane_previews();
                 let id = anchor.id;
                 let thread_id = anchor.thread_id;
                 if thread_id != self.thread_store.active_thread_id
@@ -408,9 +406,7 @@ impl App {
                 Some(TreeAction::ActivateAnchor(id))
             }
             Some(crate::ui::tree::TreeNode::Thread(thread)) => {
-                self.clear_inspected_subagent();
-                self.reset_trace_inspector_state();
-                self.reset_race_scorecard_state();
+                self.close_all_right_pane_previews();
                 if self.is_profile_root(&thread.id) {
                     let resolved = self.resolve_activation_target(&thread.id);
                     if resolved == thread.id

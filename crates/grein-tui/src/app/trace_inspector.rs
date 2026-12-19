@@ -8,6 +8,7 @@ use crate::split::SlotId;
 use crate::status::now_epoch_ms;
 use crate::ui::tree::TreeNode;
 
+use super::snapshots::{find_snapshot_for_span_in, find_snapshot_for_turn_in};
 use super::trace_rows::{format_row_copy_text, newest_trace_id};
 pub use super::trace_rows::{build_trace_display_rows, TraceDisplayRow, TraceTurnSummary};
 use super::types::{App, AppAction, FocusedPane};
@@ -597,15 +598,12 @@ impl App {
         let trace = self.interaction.trace_inspector.as_ref()?;
         let rows = trace.display_rows();
         let row = rows.get(trace.selected_row)?;
-        let (trace_id, tool_call_id) = match row {
-            TraceDisplayRow::TurnHeader(t) => (t.trace_id.as_str(), None),
-            TraceDisplayRow::SpanRow { span, .. } => {
-                (span.trace_id.as_str(), span.span_id.strip_prefix("tool:"))
-            }
-        };
-        let snap_id = self
-            .find_snapshot_for_trace_row(&trace.thread_id, trace_id, tool_call_id)
-            .map(|s| s.id);
+        let snapshots = self.snapshots_for_thread(&trace.thread_id);
+        let snap_id = match row {
+            TraceDisplayRow::TurnHeader(t) => find_snapshot_for_turn_in(snapshots, &t.trace_id),
+            TraceDisplayRow::SpanRow { span, .. } => find_snapshot_for_span_in(snapshots, span),
+        }
+        .map(|s| s.id);
         Some((trace.thread_id.clone(), snap_id))
     }
 

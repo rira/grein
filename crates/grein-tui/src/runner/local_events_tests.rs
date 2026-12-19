@@ -552,3 +552,268 @@ fn queued_prompt_popped_restores_composer_without_polluting_history() {
         "popping a queued prompt must not prematurely add it to ComposerHistory"
     );
 }
+
+#[test]
+fn snapshot_local_events_pin_restore_diff_refresh_and_fork_exit_focus() {
+    use crate::app::{FocusedPane, ThreadItem, ThreadStore};
+    use grein_core::{
+        RestoreSnapshotResult, RewindAndForkResult, SnapshotBackend, SnapshotDiffSummary,
+        SnapshotId, SnapshotTrigger, ThreadId, ThreadKind, WorkspaceSnapshot,
+    };
+
+    let tid = ThreadId::new_v7();
+    let t_str = tid.to_string();
+    let fork_tid = ThreadId::new_v7();
+    let fork_str = fork_tid.to_string();
+
+    let make_snap = |snap_tid: ThreadId, pinned: bool| WorkspaceSnapshot {
+        id: SnapshotId::new_v7(),
+        thread_id: snap_tid,
+        node_id: None,
+        turn_id: None,
+        tool_call_id: None,
+        tool_name: None,
+        trigger: SnapshotTrigger::Manual,
+        label: Some("cp".to_string()),
+        workspace_root: "/repo".to_string(),
+        worktree_path: "/repo".to_string(),
+        backend: SnapshotBackend::GitTree,
+        git_ref: None,
+        commit_oid: None,
+        tree_oid: None,
+        base_head_oid: None,
+        base_branch: None,
+        shadow_path: None,
+        files_changed: 1,
+        insertions: 1,
+        deletions: 0,
+        pinned,
+        created_at_ms: 100,
+    };
+
+    let snap = make_snap(tid, false);
+    let safety = make_snap(tid, false);
+    let mut app = App {
+        thread_store: ThreadStore {
+            active_thread_id: t_str.clone(),
+            threads: vec![ThreadItem {
+                id: t_str.clone(),
+                title: "Main".to_string(),
+                custom_name: None,
+                anchors: Vec::new(),
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    app.thread_store.thread_meta.insert(
+        t_str.clone(),
+        ThreadMeta {
+            thread_id: t_str.clone(),
+            kind: ThreadKind::Agent,
+            ..Default::default()
+        },
+    );
+    app.apply_snapshots_loaded(&t_str, vec![snap.clone()]);
+    app.open_snapshots_timeline(Some(&t_str), Some(snap.id));
+    app.pending_actions.clear();
+
+    let (_tx, mut rx) = mpsc::unbounded_channel();
+    let mut state = RunnerDispatchState::default();
+
+    // 1. SnapshotPinUpdated toggles pinned and sets status notice
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::SnapshotPinUpdated {
+            thread_id: t_str.clone(),
+            snapshot_id: snap.id,
+            pinned: true,
+        },
+        &mut rx,
+        &mut state,
+    );
+    assert!(app.snapshots_for_thread(&t_str)[0].pinned);
+    assert_eq!(app.interaction.status_notice.as_deref(), Some("Checkpoint pinned"));
+
+    // 2. SnapshotRestored clears stale diff_preview and refreshes PreviewSnapshotDiff if show_diff is true
+    if let Some(ref mut tl) = app.interaction.snapshots_timeline {
+        tl.show_diff = true;
+        tl.diff_preview = Some(SnapshotDiffSummary {
+            snapshot_id: snap.id,
+            compare_to_snapshot_id: None,
+            files_changed: 1,
+            insertions: 1,
+            deletions: 0,
+            diff_text: "+stale".to_string(),
+            truncated: false,
+        });
+    }
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::SnapshotRestored(Box::new(RestoreSnapshotResult {
+            snapshot: snap.clone(),
+            safety_snapshot: Some(safety),
+            files_restored: 1,
+            files_removed: 0,
+            conversation_restored: false,
+            summary: "Restored 1 file".to_string(),
+        })),
+        &mut rx,
+        &mut state,
+    );
+    {
+        let tl = app.interaction.snapshots_timeline.as_ref().unwrap();
+        assert!(tl.diff_preview.is_none());
+        assert_eq!(tl.diff_loading, Some(snap.id));
+    }
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::PreviewSnapshotDiff { snapshot_id, .. } if *snapshot_id == snap.id
+    )));
+    app.pending_actions.clear();
+
+    // 3. SnapshotRewoundAndForked closes timeline and restores focus (even before ThreadCreated arrives)
+    process_runner_local_event(
+        &mut app,
+        RunnerLocalEvent::SnapshotRewoundAndForked(Box::new(RewindAndForkResult {
+            snapshot: snap,
+            thread_id: fork_tid,
+            title: "Forked".to_string(),
+            worktree_path: "/repo-wt".to_string(),
+            branch_name: Some("fork-wt".to_string()),
+        })),
+        &mut rx,
+        &mut state,
+    );
+    assert!(!app.is_snapshots_visible());
+    assert_eq!(app.interaction.focused_pane, FocusedPane::Composer);
+    assert!(app.pending_actions.iter().any(|a| matches!(
+        a,
+        AppAction::ListSnapshots { thread_id } if thread_id == &fork_str
+    )));
+}
+
+#[tokio::test]
+async fn dispatch_snapshots_handles_pin_and_optimistic_thread_created_on_fork() {
+    use crate::engine_port::{HydratedSession, TuiEnginePort};
+    use grein_core::{RewindAndForkRequest, RewindAndForkResult, SnapshotBackend, SnapshotId, SnapshotTrigger, ThreadId, WorkspaceSnapshot};
+    use std::sync::Arc;
+
+    struct StubSnapEngine {
+        fork_tid: ThreadId,
+        snap: WorkspaceSnapshot,
+    }
+    #[async_trait::async_trait]
+    impl TuiEnginePort for StubSnapEngine {
+        async fn hydrate_session(&self) -> std::io::Result<HydratedSession> {
+            Ok(HydratedSession {
+                active_thread_id: String::new(),
+                threads: Vec::new(),
+            })
+        }
+        async fn send_turn(&self, _tid: &str, _p: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn fork_thread(&self, _tid: &str, _a: &str) -> std::io::Result<String> {
+            Ok(String::new())
+        }
+        async fn merge_thread(&self, _s: &str, _t: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn resolve_permission(&self, _r: &str, _a: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+        async fn subscribe_events(&self) -> std::io::Result<mpsc::UnboundedReceiver<TuiEngineEvent>> {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            Ok(rx)
+        }
+        async fn set_snapshot_pinned(&self, _snapshot_id: &SnapshotId, _pinned: bool) -> Result<bool, String> {
+            Ok(true)
+        }
+        async fn rewind_and_fork_snapshot(&self, _req: RewindAndForkRequest) -> Result<RewindAndForkResult, String> {
+            Ok(RewindAndForkResult {
+                snapshot: self.snap.clone(),
+                thread_id: self.fork_tid,
+                title: "Rewind Branch".to_string(),
+                worktree_path: "/tmp/wt".to_string(),
+                branch_name: Some("rewind-wt".to_string()),
+            })
+        }
+    }
+
+    let tid = ThreadId::new_v7();
+    let fork_tid = ThreadId::new_v7();
+    let snap = WorkspaceSnapshot {
+        id: SnapshotId::new_v7(),
+        thread_id: tid,
+        node_id: None,
+        turn_id: None,
+        tool_call_id: None,
+        tool_name: None,
+        trigger: SnapshotTrigger::Manual,
+        label: None,
+        workspace_root: "/repo".to_string(),
+        worktree_path: "/repo".to_string(),
+        backend: SnapshotBackend::GitTree,
+        git_ref: None,
+        commit_oid: None,
+        tree_oid: None,
+        base_head_oid: None,
+        base_branch: None,
+        shadow_path: None,
+        files_changed: 0,
+        insertions: 0,
+        deletions: 0,
+        pinned: false,
+        created_at_ms: 100,
+    };
+    let engine: Arc<dyn TuiEnginePort> = Arc::new(StubSnapEngine {
+        fork_tid,
+        snap: snap.clone(),
+    });
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    assert!(super::super::dispatch_snapshots::try_dispatch_snapshot_action(
+        &engine,
+        AppAction::SetSnapshotPinned {
+            thread_id: tid.to_string(),
+            snapshot_id: snap.id,
+            pinned: true,
+        },
+        &tx,
+    )
+    .is_ok());
+    let ev = rx.recv().await.expect("pin updated");
+    assert!(matches!(
+        ev,
+        RunnerLocalEvent::SnapshotPinUpdated { snapshot_id, pinned: true, .. } if snapshot_id == snap.id
+    ));
+
+    assert!(super::super::dispatch_snapshots::try_dispatch_snapshot_action(
+        &engine,
+        AppAction::RewindAndForkSnapshot {
+            snapshot_id: snap.id,
+            title: None,
+        },
+        &tx,
+    )
+    .is_ok());
+    let mut saw_thread_created = false;
+    let mut saw_forked = false;
+    for _ in 0..3 {
+        match rx.recv().await.expect("fork events") {
+            RunnerLocalEvent::Engine(TuiEngineEvent::ThreadCreated { thread })
+                if thread.id == fork_tid.to_string() =>
+            {
+                saw_thread_created = true;
+            }
+            RunnerLocalEvent::SnapshotRewoundAndForked(res)
+                if res.thread_id == fork_tid =>
+            {
+                saw_forked = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_thread_created && saw_forked);
+}

@@ -405,8 +405,14 @@ pub fn build_help_entries(state: &AppState) -> Vec<HelpEntry> {
         HelpEntry {
             section: CMD_SEC,
             keys: "/:<cmd> /:clear /:unqueue".to_string(),
-            description: "/:resume-queue /:copy /:usage /:trace /:snapshots".to_string(),
-            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall snapshots snapshot checkpoint checkpoints rewind restore time-travel",
+            description: "/:resume-queue /:copy /:usage /:trace".to_string(),
+            keywords: "clear reset /:clear composer /:cd command copy clipboard usage context autocomplete ghost commands permissions /:permissions switch jump go pin unpin unpin-all split zoom hide show quit exit resume-queue unqueue queued trace waterfall",
+        },
+        HelpEntry {
+            section: CMD_SEC,
+            keys: "/:snapshots /:checkpoint".to_string(),
+            description: "Time-travel timeline & manual checkpoint [label]".to_string(),
+            keywords: "snapshots snaps snapshot checkpoint checkpoints timeline rewind restore fork pin time-travel",
         },
     ]);
 

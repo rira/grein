@@ -84,7 +84,7 @@ cargo install --path crates/grein-cli --locked
 | `t` / `Ctrl+Shift+T` / `/:trace` | `MANAGE` / `WRITE` | Toggle **`INSPECT · TRACE`** Execution Waterfall in `Stage` (`←`/`→` expand, `Enter` drill-down, `y`/`c` copy, `g` jump, `e` export `grein.span/v1`) |
 | `c` / `Ctrl+Shift+G` / `/:tower` | `MANAGE` / `WRITE` | Toggle **`TOWER · LIVE`** Live Multi-Agent Control Tower in `Stage` (`↑`/`↓` select, `y`/`a`/`n` triage permissions, `f` filter, `g` scope, `Enter` jump) |
 | `/:race` / `:race` | `Composer` / `Palette` | Open **Fork & Race** launcher modal (`2–3` parallel isolated racers) and compare/resolve winners in **`RACE · SCORECARD`** (`a` apply, `o` adopt, `s` keep, `x` cancel) |
-| `/:snapshots` / `/:checkpoint` | `Composer` / `Palette` | Toggle **`SNAPSHOTS · TIMELINE`** (`d` diff, `f` rewind & fork, `r` restore, `p` pin, `s` save) or capture a manual checkpoint (`/:checkpoint [label]`) |
+| `/:snapshots` / `/:checkpoint` | `Composer` / `Palette` | Toggle **`SNAPSHOTS · TIMELINE`** (`d` diff, `f` rewind & fork, `r` restore, `R` +conv, `p` pin, `s` save) or capture a manual checkpoint (`/:checkpoint [label]`) |
 | `Shift+↑/↓/←/→` | `WRITE` (non-alt-screen) | Step prev/next sibling (`↑`/`↓`), ascend to parent (`←`), or descend to child (`→`) |
 | `PageUp` / `PageDown` | `WRITE · AGENT` / `MANAGE` | Scroll transcript or right-pane preview (passes straight to PTY in `WRITE · SHELL`) |
 | `Ctrl+P`/`N`, `[`/`]` | `MANAGE · GREIN` | Step previous/next sibling thread |

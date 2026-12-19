@@ -250,15 +250,16 @@ Open the thread checkpoint timeline in the right `Stage` pane with `/:snapshots`
 | Key | Behavior |
 | :--- | :--- |
 | `j` / `↓` and `k` / `↑` *(or click)* | Move selection across captured checkpoints (`Turn`, `Edit`, `Manual`, `Safety`, `Fork`) |
+| `Home` / `End` | Jump to newest (`Home`) or oldest (`End`) checkpoint |
 | `s` | Capture a new manual checkpoint (`CreateSnapshot`) |
 | `p` | Toggle `📌` pin protection (pinned checkpoints are excluded from auto-pruning) |
-| `d` | Toggle inline colorized diff preview vs current workspace (`DiffSnapshot`) |
-| `Ctrl+U` / `Ctrl+D`, `PgUp` / `PgDn` | Scroll checkpoint list (or inline diff preview when open) |
-| `f` | Arm **Rewind & Fork** from the selected checkpoint into a new child branch |
+| `d` | Toggle inline colorized diff preview vs current workspace (`DiffSnapshot`; double-click also toggles) |
+| `Ctrl+U` / `Ctrl+D`, `Ctrl+B` / `Ctrl+F`, `PgUp` / `PgDn` | Scroll checkpoint list (or inline diff preview when open) |
+| `f` *(or `Enter`)* | Arm **Rewind & Fork** from the selected checkpoint into a new child branch |
 | `r` | Arm **In-Place File Restore** (automatically captures a `Safety` checkpoint first) |
 | `R` | Arm **Restore Files + Conversation** (rewinds workspace files and conversation head) |
 | `y` / `n` *(or `Esc`)* | Confirm (`y`) or disarm (`n` / `Esc`) the armed confirmation strip |
-| `Esc` / `q` | Disarm pending confirmation if active, otherwise close `SNAPSHOTS · TIMELINE` |
+| `Esc` / `q` | Disarm pending confirmation if active, close inline diff if open (`Esc`), or close `SNAPSHOTS · TIMELINE` |
 
 ### Execution Waterfall & Compact Trace Inspector (`INSPECT · TRACE`)
 

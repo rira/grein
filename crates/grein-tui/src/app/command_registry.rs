@@ -347,7 +347,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "snapshots",
-        aliases: &["snapshot", "timeline", "rewind"],
+        aliases: &["snapshot", "snaps", "timeline", "rewind"],
         category: "View",
         arg_hint: "[open|close|refresh]",
         description: "Open workspace snapshots timeline",
