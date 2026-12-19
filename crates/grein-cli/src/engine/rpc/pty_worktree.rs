@@ -73,6 +73,12 @@ struct PathParams {
     path: String,
 }
 
+#[derive(Default, Deserialize)]
+struct WorktreeDiffStatsParams {
+    #[serde(default)]
+    thread_ids: Option<Vec<String>>,
+}
+
 #[derive(Deserialize)]
 struct PtyScrollParams {
     thread_id: String,
@@ -170,6 +176,18 @@ pub(super) async fn route(
             let args: PathParams = parse_params(params)?;
             let diff = engine.worktree_diff_preview(&args.path).await?;
             json!({"diff": diff})
+        }
+        "session.worktree_diff_stats" | "worktree_diff_stats" => {
+            let args: WorktreeDiffStatsParams = if params.is_null() {
+                WorktreeDiffStatsParams::default()
+            } else {
+                parse_params(params)?
+            };
+            to_json(
+                &engine
+                    .worktree_diff_stats(args.thread_ids.as_deref())
+                    .await?,
+            )?
         }
         "session.prune_worktrees" | "prune_worktrees" => {
             let summary = engine.prune_worktrees().await?;

@@ -78,6 +78,8 @@ impl UnixSocketEngineClient {
                 | "session.list_turn_queues"
                 | "session.execution_spans"
                 | "execution_spans"
+                | "session.worktree_diff_stats"
+                | "worktree_diff_stats"
         )
     }
 

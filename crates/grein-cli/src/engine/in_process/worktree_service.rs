@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use grein_core::model::{Thread, ThreadId, ThreadKind};
-use grein_core::port::dto::{EngineStreamEvent, WorktreeEntry};
+use grein_core::port::dto::{EngineStreamEvent, WorktreeDiffStat, WorktreeEntry};
 use grein_workspace::allocator::WorkspaceError;
 use grein_workspace::worktrees::DiscoveredWorktree;
 
@@ -560,6 +560,17 @@ impl WorktreeService {
             .map_err(|e| {
                 EngineError::Transport(format!("worktree_diff_preview task panicked: {e}"))
             })
+    }
+
+    pub(super) async fn compute_diff_stats(
+        &self,
+        thread_ids: Option<&[String]>,
+    ) -> Result<Vec<WorktreeDiffStat>, EngineError> {
+        self.runtime
+            .diff_stat_refresh
+            .compute_stats_for_threads(thread_ids)
+            .await
+            .map_err(storage_err)
     }
 
     pub(super) async fn prune_worktrees(&self) -> Result<String, EngineError> {

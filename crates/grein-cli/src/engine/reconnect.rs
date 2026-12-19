@@ -87,6 +87,8 @@ pub(super) fn is_idempotent_rpc(method: &str) -> bool {
             | "list_worktrees"
             | "session.worktree_diff_preview"
             | "worktree_diff_preview"
+            | "session.worktree_diff_stats"
+            | "worktree_diff_stats"
             | "session.list_recent_prompts"
             | "list_recent_prompts"
             | "session.list_workspace_files"

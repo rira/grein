@@ -34,6 +34,7 @@ mod acp_session;
 mod agent_config;
 mod agent_session_service;
 mod agent_turn_service;
+mod diff_stat_refresh;
 mod event_bus;
 mod listener;
 mod listener_meta;
@@ -90,6 +91,7 @@ mod worktree_service;
 
 use agent_session_service::AgentSessionService;
 use agent_turn_service::AgentTurnService;
+use diff_stat_refresh::DiffStatRefreshHost;
 use event_bus::EventBus;
 use profile_service::ProfileService;
 pub(crate) use profile_spawn::{profile_policy_patch, DefaultPolicyResolver};
@@ -188,6 +190,7 @@ pub(in crate::engine) struct EngineRuntime {
     pub(in crate::engine::in_process) turn_queues: TurnQueueRegistry,
     pub(in crate::engine::in_process) event_bus: Arc<EventBus>,
     pub(super) span_collector: Arc<SpanCollectorHost>,
+    pub(super) diff_stat_refresh: Arc<DiffStatRefreshHost>,
     pub(super) next_perm_seq: AtomicU64,
     pub(super) unsolicited_quiet_timeout: Mutex<Duration>,
     pub(super) subagent_stale_quiet_threshold: Mutex<Duration>,
@@ -391,6 +394,7 @@ pub struct InProcessEngine {
 
 impl Drop for InProcessEngine {
     fn drop(&mut self) {
+        self.runtime.diff_stat_refresh.shutdown();
         self.runtime.turn_queues.abort_all_workers();
         if let Ok(mut state) = self.runtime.state.lock() {
             state.active_acp_sessions.clear();
@@ -445,6 +449,16 @@ impl InProcessEngine {
         event_bus.set_tap(Arc::new(move |ev| {
             tap_collector.on_stream_event(ev);
         }));
+        let diff_stat_refresh = Arc::new(DiffStatRefreshHost::new(
+            Arc::clone(&deps.storage),
+            Arc::clone(&deps.git_inspector),
+            deps.cwd.clone(),
+            event_bus.raw_emitter_callback(),
+        ));
+        let tap_diff_stat = Arc::clone(&diff_stat_refresh);
+        event_bus.add_tap(Arc::new(move |ev| {
+            tap_diff_stat.on_stream_event(ev);
+        }));
         let driver_registry = DriverRegistry::from_deps(&deps, &event_bus);
         let default_state_dir = crate::daemon::resolve_state_dir(&deps.cwd);
         let started_at = workspace_roots::format_utc_timestamp_now();
@@ -482,6 +496,7 @@ impl InProcessEngine {
             turn_queues: TurnQueueRegistry::default(),
             event_bus,
             span_collector,
+            diff_stat_refresh,
             next_perm_seq: AtomicU64::new(1),
             unsolicited_quiet_timeout: Mutex::new(UNSOLICITED_QUIET_TIMEOUT),
             subagent_stale_quiet_threshold: Mutex::new(DEFAULT_STALE_QUIET_THRESHOLD),
@@ -632,6 +647,7 @@ impl InProcessEngine {
     }
 
     pub async fn shutdown(&self) {
+        self.runtime.diff_stat_refresh.shutdown();
         self.runtime.turn_queues.abort_all_workers();
         if let Ok(mut state) = self.runtime.state.lock() {
             state.active_acp_sessions.clear();

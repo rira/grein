@@ -12,7 +12,7 @@ pub use grein_core::port::dto::{
     QueuedTurnSummary, RemovedQueuedTurn, SideQuestionContextMode, SideQuestionDispatchResult,
     SpanKind, SpanPhase, SubagentSnapshot, SubagentStatus, SubagentTranscriptEntry,
     SubagentTranscriptEntryKind, SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot,
-    ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot, WorktreeEntry,
+    ThreadStatus, TuiEngineEvent, UserPreferencesSnapshot, WorktreeDiffStat, WorktreeEntry,
 };
 
 /// Service provider interface for loading and persisting user preferences.
@@ -214,6 +214,13 @@ pub trait TuiEnginePort: Send + Sync {
 
     async fn worktree_diff_preview(&self, _path: &str) -> io::Result<String> {
         Ok(String::new())
+    }
+
+    async fn worktree_diff_stats(
+        &self,
+        _thread_ids: Option<&[String]>,
+    ) -> Result<Vec<WorktreeDiffStat>, String> {
+        Ok(Vec::new())
     }
 
     async fn prune_worktrees(&self) -> io::Result<String> {

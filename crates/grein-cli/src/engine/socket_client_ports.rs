@@ -5,7 +5,7 @@ use grein_core::port::dto::{
     AgentOptionsSnapshot, AgentProviderInfo, AgentSessionListResult, EngineStreamEvent,
     EnqueueTurnResult, ExecutionSpan, ProfileSummary, ProviderQuotaSnapshot, PtyScreenSnapshot,
     RemovedQueuedTurn, SideQuestionContextMode, SideQuestionDispatchResult, SubagentSnapshot,
-    SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeEntry,
+    SubagentTranscriptSnapshot, ThreadMeta, ThreadQueueSnapshot, WorktreeDiffStat, WorktreeEntry,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -753,6 +753,18 @@ impl WorktreeUseCasePort for UnixSocketEngineClient {
             .and_then(Value::as_str)
             .map(str::to_string)
             .ok_or_else(|| EngineError::Protocol("response missing diff".into()))
+    }
+
+    async fn worktree_diff_stats(
+        &self,
+        thread_ids: Option<&[String]>,
+    ) -> Result<Vec<WorktreeDiffStat>, EngineError> {
+        let mut params = serde_json::Map::new();
+        if let Some(ids) = thread_ids {
+            params.insert("thread_ids".to_string(), json!(ids));
+        }
+        self.call_dedicated_typed("session.worktree_diff_stats", Value::Object(params))
+            .await
     }
 
     async fn prune_worktrees(&self) -> Result<String, EngineError> {
