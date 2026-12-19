@@ -177,7 +177,7 @@ pub(super) fn apply_autocomplete_context_loaded(
     app.sync_composer_completion();
 }
 
-pub(super) fn apply_reconnected_session(
+pub fn apply_reconnected_session(
     app: &mut App,
     session: &HydratedSession,
     meta: Vec<ThreadMeta>,
@@ -192,11 +192,13 @@ pub(super) fn apply_reconnected_session(
     let prev_pending_attachments = app.composer.pending_attachments.clone();
     let prev_thread_pending_attachments = app.thread_store.thread_pending_attachments.clone();
     let prev_split = app.split.clone();
+    let live_runtime = super::engine_events::ReconnectRuntimeSnapshot::capture(app);
 
     apply_hydrated_session(app, session);
     if !meta.is_empty() {
         apply_engine_event(app, TuiEngineEvent::ThreadMetadataUpdated { meta });
     }
+    live_runtime.restore(app, session);
 
     app.worktree_panel.sidebar_view = prev_sidebar_view;
     app.thread_store.collapsed_threads = prev_collapsed_threads

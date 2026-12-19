@@ -617,6 +617,20 @@ impl App {
     pub fn clear_thread_subagents_state(&mut self, thread_id: &str) {
         self.thread_store.thread_subagents.remove(thread_id);
         self.interaction.expanded_subagent_groups.remove(thread_id);
+        self.interaction
+            .subagent_transcript_seqs
+            .retain(|(tid, _), _| tid != thread_id);
+        self.interaction
+            .subagent_transcript_generations
+            .retain(|(tid, _), _| tid != thread_id);
+        if self
+            .interaction
+            .subagent_fetch_watermark
+            .as_ref()
+            .is_some_and(|((tid, _), _, _)| tid == thread_id)
+        {
+            self.interaction.subagent_fetch_watermark = None;
+        }
         if self
             .interaction
             .inspected_subagent

@@ -620,8 +620,16 @@ pub(super) fn process_runner_local_event(
             thread_id,
             subagent_id,
             snapshot,
+            fetch_seq,
+            fetch_gen,
+            dispatch_id,
         } => {
-            app.apply_subagent_transcript_loaded(&thread_id, &subagent_id, snapshot);
+            app.apply_subagent_transcript_loaded_at(
+                &thread_id,
+                &subagent_id,
+                snapshot,
+                Some((fetch_seq, fetch_gen, dispatch_id)),
+            );
         }
         RunnerLocalEvent::TurnEnqueueConfirmed {
             thread_id,

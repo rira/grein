@@ -57,11 +57,18 @@ impl App {
         !self.split.is_split() && self.is_subagent_inspector_visible()
     }
 
+    pub fn is_focused_subagent_inspector_active(&self) -> bool {
+        self.is_subagent_inspector_visible()
+            && (!self.split.is_split() || self.split.is_stage_focused())
+    }
+
     pub(crate) fn reset_subagent_inspector_state(&mut self) {
         self.interaction.inspected_subagent = None;
         self.interaction.inspected_subagent_snapshot = None;
         self.interaction.subagent_inspector_scroll = SubagentInspectorScroll::default();
         self.interaction.subagent_fetch_in_flight = None;
+        self.interaction.subagent_fetch_watermark = None;
+        self.interaction.subagent_fetch_in_flight_id = None;
     }
 
     pub(crate) fn queue_subagent_transcript_fetch(
@@ -73,6 +80,19 @@ impl App {
         if thread_id.is_empty() || subagent_id.is_empty() {
             return;
         }
+        let key = (thread_id.to_string(), subagent_id.to_string());
+        let seq = self
+            .interaction
+            .subagent_transcript_seqs
+            .get(&key)
+            .copied()
+            .unwrap_or(0);
+        let gen = self
+            .interaction
+            .subagent_transcript_generations
+            .get(&key)
+            .copied()
+            .unwrap_or(0);
         let already_pending = self.pending_actions.iter().any(|a| {
             matches!(
                 a,
@@ -83,6 +103,8 @@ impl App {
             )
         });
         if already_pending {
+            self.interaction.subagent_fetch_in_flight = Some(key.clone());
+            self.interaction.subagent_fetch_watermark = Some((key, seq, gen));
             return;
         }
         if !force_refresh
@@ -94,8 +116,12 @@ impl App {
         {
             return;
         }
-        self.interaction.subagent_fetch_in_flight =
-            Some((thread_id.to_string(), subagent_id.to_string()));
+        self.interaction.subagent_fetch_dispatch_seq =
+            self.interaction.subagent_fetch_dispatch_seq.wrapping_add(1);
+        let dispatch_id = self.interaction.subagent_fetch_dispatch_seq;
+        self.interaction.subagent_fetch_in_flight = Some(key.clone());
+        self.interaction.subagent_fetch_in_flight_id = Some((key.clone(), dispatch_id));
+        self.interaction.subagent_fetch_watermark = Some((key, seq, gen));
         self.pending_actions
             .push_back(AppAction::FetchSubagentTranscript {
                 thread_id: thread_id.to_string(),
@@ -128,14 +154,90 @@ impl App {
         subagent_id: &str,
         snapshot: Option<SubagentTranscriptSnapshot>,
     ) {
-        if self
-            .interaction
-            .subagent_fetch_in_flight
-            .as_ref()
-            .is_some_and(|(t, s)| t == thread_id && s == subagent_id)
+        self.apply_subagent_transcript_loaded_at(thread_id, subagent_id, snapshot, None);
+    }
+
+    pub(crate) fn apply_subagent_transcript_loaded_at(
+        &mut self,
+        thread_id: &str,
+        subagent_id: &str,
+        snapshot: Option<SubagentTranscriptSnapshot>,
+        dispatch_meta: Option<(u64, u64, u64)>,
+    ) {
+        let is_latest_dispatch = match (
+            dispatch_meta,
+            self.interaction.subagent_fetch_in_flight_id.as_ref(),
+        ) {
+            (Some((_, _, dispatch_id)), Some(((t, s), latest_id)))
+                if t == thread_id && s == subagent_id =>
+            {
+                dispatch_id >= *latest_id
+            }
+            _ => true,
+        };
+        if is_latest_dispatch
+            && self
+                .interaction
+                .subagent_fetch_in_flight
+                .as_ref()
+                .is_some_and(|(t, s)| t == thread_id && s == subagent_id)
         {
             self.interaction.subagent_fetch_in_flight = None;
+            self.interaction.subagent_fetch_in_flight_id = None;
         }
+
+        let key = (thread_id.to_string(), subagent_id.to_string());
+        let cur_seq = self
+            .interaction
+            .subagent_transcript_seqs
+            .get(&key)
+            .copied()
+            .unwrap_or(0);
+        let cur_gen = self
+            .interaction
+            .subagent_transcript_generations
+            .get(&key)
+            .copied()
+            .unwrap_or(0);
+
+        let watermark = match dispatch_meta {
+            Some((f_seq, f_gen, _)) => {
+                if is_latest_dispatch
+                    && self
+                        .interaction
+                        .subagent_fetch_watermark
+                        .as_ref()
+                        .is_some_and(|(k, _, _)| k == &key)
+                {
+                    self.interaction.subagent_fetch_watermark = None;
+                }
+                Some((f_seq, f_gen))
+            }
+            None => {
+                let matched = self
+                    .interaction
+                    .subagent_fetch_watermark
+                    .as_ref()
+                    .is_some_and(|(k, _, _)| k == &key);
+                if matched {
+                    self.interaction
+                        .subagent_fetch_watermark
+                        .take()
+                        .map(|(_, s, g)| (s, g))
+                } else {
+                    None
+                }
+            }
+        };
+
+        let is_stale = match watermark {
+            Some((f_seq, f_gen)) => cur_gen > f_gen || cur_seq > f_seq,
+            None => cur_gen > 0,
+        };
+        if is_stale {
+            return;
+        }
+
         if self
             .interaction
             .inspected_subagent
@@ -194,6 +296,13 @@ impl App {
                     .pinned_slot_for_thread(&parent_id)
                     .or_else(|| {
                         self.split
+                            .active_stage
+                            .as_deref()
+                            .filter(|&sid| sid == parent_id && !self.is_group_thread(sid))
+                            .map(|_| stage_slot)
+                    })
+                    .or_else(|| {
+                        self.split
                             .last_focused_pane
                             .filter(|&s| s != stage_slot && s.index() < self.split.pane_count())
                     })
@@ -203,8 +312,21 @@ impl App {
                             .find(|&s| s != stage_slot)
                     });
                 if let Some(slot) = target_slot {
-                    if self.interaction.focused_pane == FocusedPane::Tree {
+                    if slot == stage_slot {
+                        if let Some(stage_tid) = self.split.active_stage.clone() {
+                            if self.interaction.focused_pane == FocusedPane::Tree {
+                                let _ = self.split.focus_slot(slot);
+                            } else {
+                                let _ = self.request_activate_thread(&stage_tid, true);
+                            }
+                        }
+                    } else if self.interaction.focused_pane == FocusedPane::Tree {
                         let _ = self.split.focus_slot(slot);
+                        if let Some(tid) = self.split.thread_at_slot(slot.index()).map(str::to_string) {
+                            if self.thread_store.threads.iter().any(|t| t.id == tid) {
+                                self.switch_thread(tid);
+                            }
+                        }
                     } else {
                         let _ = self.focus_split_slot(slot);
                     }

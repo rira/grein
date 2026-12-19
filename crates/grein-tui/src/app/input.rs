@@ -38,13 +38,13 @@ impl App {
                 && self.worktree_panel.worktree_filter_active;
             let in_terminal = !self.has_active_modal()
                 && !self.active_is_group()
-                && !self.is_single_pane_subagent_inspector_active()
+                && !self.is_focused_subagent_inspector_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Terminal
                 && !self.is_terminal_exited(&self.thread_store.active_thread_id);
             let in_composer = !self.has_active_modal()
                 && !self.active_is_group()
-                && !self.is_single_pane_subagent_inspector_active()
+                && !self.is_focused_subagent_inspector_active()
                 && !self.interaction.transcript_search.editing
                 && self.interaction.focused_pane == FocusedPane::Composer;
             if in_color_input
@@ -142,7 +142,7 @@ impl App {
             FocusedPane::Terminal | FocusedPane::Composer
         ) {
             self.interaction.pending_g_prefix = false;
-            if self.is_single_pane_subagent_inspector_active() {
+            if self.is_focused_subagent_inspector_active() {
                 if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
                     if matches!(
                         action,
@@ -151,6 +151,12 @@ impl App {
                             | BindableAction::ToggleWorktrees
                             | BindableAction::ScrollUp
                             | BindableAction::ScrollDown
+                            | BindableAction::FocusNextPane
+                            | BindableAction::FocusPrevPane
+                            | BindableAction::FocusPaneLeft
+                            | BindableAction::FocusPaneRight
+                            | BindableAction::FocusPaneUp
+                            | BindableAction::FocusPaneDown
                             | BindableAction::CommandPalette
                             | BindableAction::QuickSwitch
                             | BindableAction::Help

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use ratatui::text::Line;
@@ -169,6 +169,11 @@ pub struct InteractionState {
     pub inspected_subagent_snapshot: Option<SubagentTranscriptSnapshot>,
     pub subagent_inspector_scroll: SubagentInspectorScroll,
     pub subagent_fetch_in_flight: Option<(String, String)>,
+    pub subagent_transcript_seqs: HashMap<(String, String), u64>,
+    pub subagent_transcript_generations: HashMap<(String, String), u64>,
+    pub subagent_fetch_watermark: Option<((String, String), u64, u64)>,
+    pub subagent_fetch_dispatch_seq: u64,
+    pub subagent_fetch_in_flight_id: Option<((String, String), u64)>,
 }
 
 impl Default for InteractionState {
@@ -205,6 +210,11 @@ impl Default for InteractionState {
             inspected_subagent_snapshot: None,
             subagent_inspector_scroll: SubagentInspectorScroll::default(),
             subagent_fetch_in_flight: None,
+            subagent_transcript_seqs: HashMap::new(),
+            subagent_transcript_generations: HashMap::new(),
+            subagent_fetch_watermark: None,
+            subagent_fetch_dispatch_seq: 0,
+            subagent_fetch_in_flight_id: None,
         }
     }
 }
