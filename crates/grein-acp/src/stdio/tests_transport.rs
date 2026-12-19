@@ -167,6 +167,7 @@ async fn acp_stdio_driver_works_over_in_memory_json_rpc_transport() {
         DriverEvent::StreamChunk {
             session_id: "mem-sess-1".into(),
             text: "hello from memory".into(),
+            parent_tool_use_id: None,
         }
     );
     let done = rx.recv().await.expect("prompt completed");

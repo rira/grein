@@ -405,6 +405,7 @@ sleep 1
             DriverEvent::ThoughtChunk {
                 session_id: "sess-a".into(),
                 text: "thinking-a".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::AvailableCommandsUpdate {
                 session_id: "sess-a".into(),
@@ -458,6 +459,7 @@ sleep 1
             DriverEvent::StreamChunk {
                 session_id: "sess-a".into(),
                 text: "done-a".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: "sess-a".into(),
@@ -473,6 +475,7 @@ sleep 1
             DriverEvent::StreamChunk {
                 session_id: "sess-b".into(),
                 text: "hello-b".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::ConfigOptionUpdate {
                 session_id: "sess-b".into(),
@@ -802,6 +805,7 @@ exit 1
         DriverEvent::StreamChunk {
             session_id: "sess-crash".into(),
             text: "partial".into(),
+            parent_tool_use_id: None,
         }
     );
 
@@ -896,10 +900,12 @@ sleep 1
             DriverEvent::ThoughtChunk {
                 session_id: "sess-persist".into(),
                 text: "thinking-1".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::StreamChunk {
                 session_id: "sess-persist".into(),
                 text: "turn1-hello".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: "sess-persist".into(),
@@ -909,6 +915,7 @@ sleep 1
             DriverEvent::StreamChunk {
                 session_id: "sess-persist".into(),
                 text: "unsolicited-msg".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::ToolCall {
                 session_id: "sess-persist".into(),
@@ -967,6 +974,7 @@ sleep 1
         DriverEvent::StreamChunk {
             session_id: "sess-persist".into(),
             text: "after-perm".into(),
+            parent_tool_use_id: None,
         }
     );
 
@@ -1030,6 +1038,7 @@ done
         Some(DriverEvent::StreamChunk {
             session_id: "sess-p".into(),
             text: "persist-chunk".into(),
+            parent_tool_use_id: None,
         })
     );
     assert_eq!(
@@ -1062,6 +1071,7 @@ done
         Some(DriverEvent::StreamChunk {
             session_id: "sess-both".into(),
             text: "shared-chunk".into(),
+            parent_tool_use_id: None,
         })
     );
     assert_eq!(
@@ -1087,6 +1097,7 @@ done
         Some(DriverEvent::StreamChunk {
             session_id: "sess-both".into(),
             text: "shared-chunk".into(),
+            parent_tool_use_id: None,
         })
     );
 
@@ -1101,6 +1112,7 @@ done
         Some(DriverEvent::StreamChunk {
             session_id: "sess-legacy".into(),
             text: "legacy-chunk".into(),
+            parent_tool_use_id: None,
         })
     );
     assert_eq!(
@@ -1186,6 +1198,7 @@ done
         Some(DriverEvent::StreamChunk {
             session_id: "sess-err".into(),
             text: "recovered".into(),
+            parent_tool_use_id: None,
         })
     );
     assert_eq!(

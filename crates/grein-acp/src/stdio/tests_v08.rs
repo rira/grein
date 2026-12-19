@@ -404,6 +404,7 @@ done
         .map(|i| DriverEvent::StreamChunk {
             session_id: "sess-early".into(),
             text: format!("chunk-{i}"),
+            parent_tool_use_id: None,
         })
         .collect();
     assert_eq!(replayed, expected);
@@ -441,6 +442,7 @@ done
         DriverEvent::StreamChunk {
             session_id: "sess-other".into(),
             text: "other-1".into(),
+            parent_tool_use_id: None,
         }
     );
 

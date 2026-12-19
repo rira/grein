@@ -106,6 +106,13 @@ impl RpcClient {
         lock(&self.pending_rpc).remove(&id)
     }
 
+    pub(super) fn take_all_pending(&self) -> Vec<PendingRpc> {
+        lock(&self.pending_rpc)
+            .drain()
+            .map(|(_, entry)| entry)
+            .collect()
+    }
+
     pub(super) fn remove_pending(&self, id: u64) {
         lock(&self.pending_rpc).remove(&id);
     }

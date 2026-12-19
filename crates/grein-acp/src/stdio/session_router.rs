@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
@@ -47,6 +47,25 @@ fn buffer_early_event(state: &mut PersistentSinkState, session_id: &str, event: 
 pub(super) struct SessionRouter {
     session_sinks: SessionSinkMap,
     persistent_state: PersistentSinkStateMap,
+    active_prompts: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+pub(super) struct ActivePromptGuard {
+    session_id: String,
+    active_prompts: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl Drop for ActivePromptGuard {
+    fn drop(&mut self) {
+        let mut guard = lock(&self.active_prompts);
+        if let Some(count) = guard.get_mut(&self.session_id) {
+            if *count <= 1 {
+                guard.remove(&self.session_id);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
 }
 
 impl SessionRouter {
@@ -150,11 +169,21 @@ impl SessionRouter {
         rx
     }
 
+    pub(super) fn enter_active_prompt(&self, session_id: &str) -> ActivePromptGuard {
+        let mut guard = lock(&self.active_prompts);
+        *guard.entry(session_id.to_string()).or_insert(0) += 1;
+        ActivePromptGuard {
+            session_id: session_id.to_string(),
+            active_prompts: Arc::clone(&self.active_prompts),
+        }
+    }
+
     pub(super) fn remove_session(&self, session_id: &str) {
         lock(&self.session_sinks).remove(session_id);
         let mut state = lock(&self.persistent_state);
         state.sinks.remove(session_id);
         state.early_events.remove(session_id);
+        lock(&self.active_prompts).remove(session_id);
     }
 
     pub(super) fn clear(&self) {
@@ -162,6 +191,7 @@ impl SessionRouter {
         let mut state = lock(&self.persistent_state);
         state.sinks.clear();
         state.early_events.clear();
+        lock(&self.active_prompts).clear();
     }
 
     fn send_or_prune_prompt(
@@ -224,6 +254,114 @@ impl SessionRouter {
             (None, Some(stx)) => self.send_or_prune_prompt(session_id, &stx, event),
             (None, None) => {}
         }
+    }
+
+    fn try_send_to_session(
+        &self,
+        session_id: &str,
+        event: DriverEvent,
+    ) -> Result<(), DriverEvent> {
+        let session_tx = lock(&self.session_sinks).get(session_id).cloned();
+        let persistent_tx = lock(&self.persistent_state).sinks.get(session_id).cloned();
+        match (persistent_tx, session_tx) {
+            (Some(ptx), Some(stx)) => {
+                let p_ok = match ptx.send(event.clone()) {
+                    Ok(()) => true,
+                    Err(_) => {
+                        let mut state = lock(&self.persistent_state);
+                        remove_sink_from_map_if_same(&mut state.sinks, session_id, &ptx);
+                        false
+                    }
+                };
+                match stx.send(event) {
+                    Ok(()) => Ok(()),
+                    Err(err) => {
+                        self.remove_prompt_sink_if_same(session_id, &stx);
+                        if p_ok {
+                            Ok(())
+                        } else {
+                            Err(err.0)
+                        }
+                    }
+                }
+            }
+            (Some(ptx), None) => match ptx.send(event) {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    let mut state = lock(&self.persistent_state);
+                    remove_sink_from_map_if_same(&mut state.sinks, session_id, &ptx);
+                    Err(err.0)
+                }
+            },
+            (None, Some(stx)) => match stx.send(event) {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    self.remove_prompt_sink_if_same(session_id, &stx);
+                    Err(err.0)
+                }
+            },
+            (None, None) => Err(event),
+        }
+    }
+
+    pub(super) fn dispatch_permission(
+        &self,
+        session_id: &str,
+        parent_session_hint: Option<&str>,
+        event: DriverEvent,
+    ) -> Result<(), DriverEvent> {
+        let mut event = match self.try_send_to_session(session_id, event) {
+            Ok(()) => return Ok(()),
+            Err(ev) => ev,
+        };
+
+        if let Some(parent_sid) = parent_session_hint.filter(|p| *p != session_id) {
+            match self.try_send_to_session(parent_sid, event) {
+                Ok(()) => return Ok(()),
+                Err(ev) => event = ev,
+            }
+        }
+
+        let live_prompt_sinks: HashSet<String> = lock(&self.session_sinks)
+            .iter()
+            .filter(|(_, tx)| !tx.is_closed())
+            .map(|(k, _)| k.clone())
+            .collect();
+        let live_persistent_sinks: HashSet<String> = lock(&self.persistent_state)
+            .sinks
+            .iter()
+            .filter(|(_, tx)| !tx.is_closed())
+            .map(|(k, _)| k.clone())
+            .collect();
+        let active_prompt_ids: HashSet<String> = lock(&self.active_prompts)
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .map(|(k, _)| k.clone())
+            .collect();
+
+        let all_live: HashSet<String> = live_prompt_sinks
+            .union(&live_persistent_sinks)
+            .filter(|sid| sid.as_str() != session_id)
+            .cloned()
+            .collect();
+
+        let active_candidates: Vec<String> = all_live
+            .iter()
+            .filter(|sid| live_prompt_sinks.contains(*sid) || active_prompt_ids.contains(*sid))
+            .cloned()
+            .collect();
+
+        if active_candidates.len() == 1 {
+            return self.try_send_to_session(&active_candidates[0], event);
+        }
+
+        if active_candidates.is_empty() && all_live.len() == 1 {
+            if let Some(only_live) = all_live.into_iter().next() {
+                return self.try_send_to_session(&only_live, event);
+            }
+        }
+
+        Err(event)
     }
 
     pub(super) fn broadcast_error(&self, message: String) {
@@ -292,6 +430,7 @@ mod tests {
             DriverEvent::StreamChunk {
                 session_id: "s1".to_string(),
                 text: "replay-1".to_string(),
+                parent_tool_use_id: None,
             },
         );
         router.dispatch_to_persistent(
@@ -299,6 +438,7 @@ mod tests {
             DriverEvent::StreamChunk {
                 session_id: "s1".to_string(),
                 text: "replay-2".to_string(),
+                parent_tool_use_id: None,
             },
         );
 

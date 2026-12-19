@@ -10,9 +10,10 @@ use crate::mcp::{filter_supported_mcp_servers, AcpMcpCapabilities, AcpMcpServer}
 
 use super::lock;
 use super::parser::{
-    build_prompt_completed, format_rpc_error, parse_config_options_result, parse_initialize_result,
-    parse_permission_request, parse_session_info, parse_session_info_with_fallback,
-    parse_session_list_result, translate_session_update,
+    build_prompt_completed, extract_parent_session_id, format_rpc_error,
+    parse_config_options_result, parse_initialize_result, parse_permission_request,
+    parse_session_info, parse_session_info_with_fallback, parse_session_list_result,
+    translate_session_update,
 };
 use super::process::{StdioProcessConfig, StdioProcessRunner};
 use super::protocol::{
@@ -302,6 +303,7 @@ impl AcpStdioDriver {
             "sessionId": session_id,
             "prompt": blocks,
         });
+        let _active_prompt = self.router.enter_active_prompt(session_id);
         self.rpc
             .call_with_session("session/prompt", Some(params), Some(session_id.to_string()))
             .await?;
@@ -577,6 +579,26 @@ impl AgentDriverFactory for StdioAgentDriverFactory {
     }
 }
 
+fn fail_pending_waiters(rpc_client: &RpcClient, router: &SessionRouter, message: &str) {
+    let pending = rpc_client.take_all_pending();
+    if pending.is_empty() {
+        router.broadcast_error(message.to_string());
+        return;
+    }
+    for entry in pending {
+        if let Some(session_id) = entry.persistent_prompt_session {
+            router.dispatch_to_persistent(
+                &session_id,
+                DriverEvent::Error {
+                    session_id: Some(session_id.clone()),
+                    message: message.to_string(),
+                },
+            );
+        }
+        let _ = entry.tx.send(Err(message.to_string()));
+    }
+}
+
 async fn pump(
     mut messages: mpsc::Receiver<JsonRpcMessage>,
     rpc: Weak<RpcClient>,
@@ -594,7 +616,24 @@ async fn pump(
             }
             JsonRpcMessage::Request(req) => {
                 if let Some((session_id, event)) = parse_permission_request(&req) {
-                    router.dispatch(&session_id, event);
+                    let parent_hint = extract_parent_session_id(&req);
+                    if router
+                        .dispatch_permission(&session_id, parent_hint.as_deref(), event)
+                        .is_err()
+                    {
+                        let cancelled = serde_json::json!({
+                            "outcome": {
+                                "outcome": "cancelled",
+                            }
+                        });
+                        if let Err(err) = rpc_client.send_response(req.id, cancelled).await {
+                            tracing::debug!(
+                                session_id = %session_id,
+                                error = %err,
+                                "failed to send cancelled response for unrouted permission request"
+                            );
+                        }
+                    }
                 } else {
                     tracing::debug!("unsupported server-initiated request: {}", req.method);
                     if let Err(err) = rpc_client
@@ -618,6 +657,13 @@ async fn pump(
                         }
                         let _ = pending.tx.send(Ok(resp.result));
                     }
+                } else {
+                    let message = format!(
+                        "received JSON-RPC response with non-u64 id: {}",
+                        resp.id
+                    );
+                    tracing::warn!("{message}");
+                    fail_pending_waiters(&rpc_client, &router, &message);
                 }
             }
             JsonRpcMessage::Error(err) => {
@@ -636,6 +682,9 @@ async fn pump(
                         let _ = pending.tx.send(Err(message));
                         continue;
                     }
+                } else if err.id.as_ref().is_some_and(|v| !v.is_null()) {
+                    fail_pending_waiters(&rpc_client, &router, &message);
+                    continue;
                 }
                 router.broadcast_error(message);
             }

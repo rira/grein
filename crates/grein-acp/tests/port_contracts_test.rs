@@ -97,6 +97,7 @@ done
             DriverEvent::StreamChunk {
                 session_id: "sess-factory-1".into(),
                 text: "hello-from-factory".into(),
+                parent_tool_use_id: None,
             },
             DriverEvent::PromptCompleted {
                 session_id: "sess-factory-1".into(),
