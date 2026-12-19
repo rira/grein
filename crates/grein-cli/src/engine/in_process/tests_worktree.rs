@@ -207,3 +207,90 @@ async fn remove_worktree_allows_clean_nested_shadow_inside_dirty_outer_git_repo(
         .expect("clean nested shadow must remove without force even if outer git is dirty");
     assert!(!shadow_path.exists());
 }
+
+#[tokio::test]
+async fn for_storage_with_base_dirs_routes_patch_and_snapshot_without_touching_xdg_home() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let xdg_root = temp.path().join("xdg");
+    let _xdg = crate::test_env::isolate_xdg(&xdg_root).await;
+
+    let custom_root = temp.path().join("custom");
+    std::fs::create_dir_all(&custom_root).expect("mkdir custom");
+    let canon_custom = std::fs::canonicalize(&custom_root).expect("canon custom");
+    let wt_base = canon_custom.join("worktrees");
+    let shadow_base = canon_custom.join("shadow");
+    let snapshots_base = canon_custom.join("snapshots");
+
+    let repo = init_git_repo(&temp.path().join("repo"));
+    let plain = temp.path().join("plain");
+    std::fs::create_dir_all(&plain).expect("mkdir plain");
+    std::fs::write(plain.join("notes.txt"), "seed\n").expect("write notes");
+    let canon_plain = std::fs::canonicalize(&plain).expect("canon plain");
+
+    let storage = Arc::new(SqliteStorage::in_memory().expect("in_memory"));
+    let mut deps = EngineDependencies::for_storage(storage, repo.clone(), None);
+    deps.worktrees_base_dir = Some(wt_base.clone());
+    deps.shadow_base_dir = Some(shadow_base.clone());
+    assert!(deps.worktree_patch.is_none());
+    assert!(deps.worktree_snapshot.is_none());
+    assert!(deps.snapshots_base_dir.is_none());
+
+    let engine = InProcessEngine::with_dependencies(deps).expect("engine");
+    let alloc = engine
+        .runtime
+        .worktree_patch
+        .create_worktree_at_ref(&repo, "race-slot-1", "grein/race-slot-1", None)
+        .await
+        .expect("create_worktree_at_ref");
+    let alloc_canon = std::fs::canonicalize(&alloc.path).unwrap_or(alloc.path);
+    assert!(
+        alloc_canon.starts_with(&wt_base),
+        "allocated worktree {} must live inside {}",
+        alloc_canon.display(),
+        wt_base.display()
+    );
+
+    let captured = engine
+        .runtime
+        .worktree_snapshot
+        .capture_snapshot(&canon_plain, "snap-1")
+        .await
+        .expect("capture_snapshot");
+    let snap_path = captured
+        .handle
+        .shadow_path
+        .expect("shadow snapshot path");
+    let snap_canon = std::fs::canonicalize(&snap_path).unwrap_or(snap_path);
+    assert!(
+        snap_canon.starts_with(&snapshots_base),
+        "captured shadow snapshot {} must live inside {}",
+        snap_canon.display(),
+        snapshots_base.display()
+    );
+
+    assert!(
+        !grein_core::paths::worktrees_base_dir().exists(),
+        "default XDG worktrees dir must not be created"
+    );
+    assert!(
+        !grein_core::paths::snapshots_base_dir().exists(),
+        "default XDG snapshots dir must not be created"
+    );
+
+    let storage2 = Arc::new(SqliteStorage::in_memory().expect("in_memory 2"));
+    let mut deps2 = EngineDependencies::for_storage(storage2, canon_plain.clone(), None);
+    deps2.set_isolated_workspace_bases(wt_base.clone(), shadow_base.clone());
+    let engine2 = InProcessEngine::with_dependencies(deps2).expect("engine2");
+    let shadow_ws = engine2
+        .runtime
+        .workspace
+        .open_thread_worktree(&canon_plain, "tid-isolated", None)
+        .expect("open_thread_worktree");
+    let shadow_ws_canon = std::fs::canonicalize(&shadow_ws).unwrap_or(shadow_ws);
+    assert!(
+        shadow_ws_canon.starts_with(&shadow_base),
+        "isolated shadow workspace {} must live inside {}",
+        shadow_ws_canon.display(),
+        shadow_base.display()
+    );
+}

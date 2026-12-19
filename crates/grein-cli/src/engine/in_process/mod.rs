@@ -10,7 +10,9 @@ use grein_core::port::dto::{EngineStreamEvent, ExecutionSpan};
 use grein_core::port::outbound::{PreferenceRepository, SessionRepository};
 use grein_core::profiles::DEFAULT_PROFILE_NAME;
 use grein_core::storage::sqlite::SqliteStorage;
-use grein_workspace::driver::{GitCliInspector, GitWorktreeDriver, PtyShellExecutor, UnixPtySpawner};
+use grein_workspace::driver::{
+    GitCliInspector, GitWorktreeDriver, PtyShellExecutor, ShadowCopyIsolator, UnixPtySpawner,
+};
 use grein_workspace::port::{
     GitInspectorPort, PtySpawnerPort, ShellExecutorPort, TerminalPtyHandle,
     WorkspaceIsolationPort, WorkspaceSnapshotPort, WorktreePatchPort,
@@ -125,8 +127,8 @@ pub struct EngineDependencies {
     pub policy: Option<Arc<dyn PermissionPolicyPort>>,
     pub pty_spawner: Arc<dyn PtySpawnerPort>,
     pub workspace: Arc<dyn WorkspaceIsolationPort>,
-    pub worktree_patch: Arc<dyn WorktreePatchPort>,
-    pub worktree_snapshot: Arc<dyn WorkspaceSnapshotPort>,
+    pub worktree_patch: Option<Arc<dyn WorktreePatchPort>>,
+    pub worktree_snapshot: Option<Arc<dyn WorkspaceSnapshotPort>>,
     pub git_inspector: Arc<dyn GitInspectorPort>,
     pub shell: Arc<dyn ShellExecutorPort>,
     pub subagent_observer: Arc<dyn SubagentObserverPort>,
@@ -151,18 +153,14 @@ impl EngineDependencies {
     ) -> Self {
         let brain_root = SubagentWatcher::default_brain_root()
             .unwrap_or_else(|| grein_core::paths::state_base_dir().join("brain_missing"));
-        let snapshots_base = grein_core::paths::snapshots_base_dir();
-        let routing_isolator = Arc::new(
-            RoutingWorkspaceIsolator::new().with_snapshots_base_dir(snapshots_base.clone()),
-        );
         Self {
             storage,
             agent_factory: Arc::new(StdioAgentDriverFactory::new()),
             policy: None,
             pty_spawner: Arc::new(UnixPtySpawner::new()),
             workspace: Arc::new(GitWorktreeDriver::new()),
-            worktree_patch: routing_isolator.clone(),
-            worktree_snapshot: routing_isolator,
+            worktree_patch: None,
+            worktree_snapshot: None,
             git_inspector: Arc::new(GitCliInspector::new()),
             shell: Arc::new(PtyShellExecutor::new()),
             subagent_observer: SubagentWatcher::unattached(brain_root),
@@ -175,9 +173,19 @@ impl EngineDependencies {
             profile_name: None,
             worktrees_base_dir: None,
             shadow_base_dir: None,
-            snapshots_base_dir: Some(snapshots_base),
+            snapshots_base_dir: None,
             command_discovery: None,
         }
+    }
+
+    pub fn set_isolated_workspace_bases(&mut self, worktrees_base: PathBuf, shadow_base: PathBuf) {
+        self.worktrees_base_dir = Some(worktrees_base.clone());
+        self.shadow_base_dir = Some(shadow_base.clone());
+        self.snapshots_base_dir = Some(shadow_base.with_file_name("snapshots"));
+        self.workspace = Arc::new(RoutingWorkspaceIsolator::with_drivers(
+            Arc::new(GitWorktreeDriver::with_worktrees_base(worktrees_base)),
+            Arc::new(ShadowCopyIsolator::with_shadow_base(shadow_base)),
+        ));
     }
 }
 
@@ -442,7 +450,7 @@ impl Drop for InProcessEngine {
 }
 
 impl InProcessEngine {
-    pub fn with_dependencies(deps: EngineDependencies) -> Result<Self, EngineError> {
+    pub fn with_dependencies(mut deps: EngineDependencies) -> Result<Self, EngineError> {
         let default_profile = deps
             .profile_name
             .as_deref()
@@ -481,9 +489,45 @@ impl InProcessEngine {
         event_bus.add_tap(Arc::new(move |ev| {
             tap_diff_stat.on_stream_event(ev);
         }));
+        let (worktree_patch, worktree_snapshot) =
+            match (deps.worktree_patch.take(), deps.worktree_snapshot.take()) {
+                (Some(patch), Some(snapshot)) => (patch, snapshot),
+                (patch_opt, snapshot_opt) => {
+                    let git_patch = match &deps.worktrees_base_dir {
+                        Some(base) => {
+                            Arc::new(GitWorktreeDriver::with_worktrees_base(base.clone()))
+                        }
+                        None => Arc::new(GitWorktreeDriver::new()),
+                    };
+                    let shadow_patch = match &deps.shadow_base_dir {
+                        Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
+                        None => Arc::new(ShadowCopyIsolator::new()),
+                    };
+                    let effective_snapshots_base = deps
+                        .snapshots_base_dir
+                        .clone()
+                        .or_else(|| {
+                            deps.shadow_base_dir
+                                .as_ref()
+                                .map(|sb| sb.with_file_name("snapshots"))
+                        })
+                        .unwrap_or_else(grein_core::paths::snapshots_base_dir);
+                    let default_routing = Arc::new(
+                        RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch)
+                            .with_snapshots_base_dir(effective_snapshots_base),
+                    );
+                    let patch = patch_opt.unwrap_or_else(|| {
+                        Arc::clone(&default_routing) as Arc<dyn WorktreePatchPort>
+                    });
+                    let snapshot = snapshot_opt.unwrap_or_else(|| {
+                        Arc::clone(&default_routing) as Arc<dyn WorkspaceSnapshotPort>
+                    });
+                    (patch, snapshot)
+                }
+            };
         let race_coordinator = Arc::new(RaceCoordinatorHost::new(
             Arc::clone(&deps.storage),
-            Arc::clone(&deps.worktree_patch),
+            Arc::clone(&worktree_patch),
             event_bus.raw_emitter_callback(),
         ));
         let tap_race = Arc::clone(&race_coordinator);
@@ -528,8 +572,8 @@ impl InProcessEngine {
             event_bus,
             span_collector,
             diff_stat_refresh,
-            worktree_patch: deps.worktree_patch,
-            worktree_snapshot: deps.worktree_snapshot,
+            worktree_patch,
+            worktree_snapshot,
             snapshot_dedup: Mutex::new(VecDeque::new()),
             race_coordinator,
             next_perm_seq: AtomicU64::new(1),

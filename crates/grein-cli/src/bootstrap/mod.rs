@@ -201,7 +201,9 @@ fn build_routing_patch_and_snapshot(
         Some(base) => Arc::new(ShadowCopyIsolator::with_shadow_base(base.clone())),
         None => Arc::new(ShadowCopyIsolator::new()),
     };
-    let snapshots_base = grein_core::paths::snapshots_base_dir();
+    let snapshots_base = shadow_base_dir
+        .map(|sb| sb.with_file_name("snapshots"))
+        .unwrap_or_else(grein_core::paths::snapshots_base_dir);
     let isolator = Arc::new(
         RoutingWorkspaceIsolator::with_drivers(git_patch, shadow_patch)
             .with_snapshots_base_dir(snapshots_base.clone()),
@@ -325,8 +327,8 @@ pub fn build_engine_dependencies_with_prefs(
         policy: Some(policy_gate),
         pty_spawner: Arc::new(UnixPtySpawner::new()),
         workspace,
-        worktree_patch,
-        worktree_snapshot,
+        worktree_patch: Some(worktree_patch),
+        worktree_snapshot: Some(worktree_snapshot),
         git_inspector,
         shell: Arc::new(PtyShellExecutor::new()),
         subagent_observer,
@@ -488,8 +490,8 @@ pub fn build_headless_deps(
                 policy: Some(policy_gate),
                 pty_spawner: Arc::new(UnixPtySpawner::new()),
                 workspace: Arc::clone(&workspace),
-                worktree_patch,
-                worktree_snapshot,
+                worktree_patch: Some(worktree_patch),
+                worktree_snapshot: Some(worktree_snapshot),
                 git_inspector: Arc::clone(&git_inspector),
                 shell: Arc::new(PtyShellExecutor::new()),
                 subagent_observer: Arc::new(NoopSubagentObserver::new()),
