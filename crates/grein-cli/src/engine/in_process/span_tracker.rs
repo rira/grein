@@ -40,7 +40,7 @@ impl PendingEffects {
 }
 
 #[derive(Default)]
-pub(super) struct ThreadSpanTracker {
+pub(in crate::engine::in_process) struct ThreadSpanTracker {
     next_seq: u64,
     pub(super) active_trace_id: Option<String>,
     pub(super) active_turn_span_id: Option<String>,
@@ -52,7 +52,7 @@ pub(super) struct ThreadSpanTracker {
     pub(super) subagent_child_next_idx: HashMap<String, u64>,
     pub(super) subagent_last_child_id: HashMap<String, String>,
     pub(super) turn_order: VecDeque<String>,
-    pub(super) spans: HashMap<String, ExecutionSpan>,
+    pub(in crate::engine::in_process) spans: HashMap<String, ExecutionSpan>,
 }
 
 impl ThreadSpanTracker {
@@ -62,7 +62,7 @@ impl ThreadSpanTracker {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn make_span(
+    pub(in crate::engine::in_process) fn make_span(
         thread_id: &str,
         trace_id: String,
         span_id: String,

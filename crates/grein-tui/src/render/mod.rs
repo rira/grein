@@ -1,6 +1,7 @@
 mod agent_picker;
 mod checklist;
 mod chrome;
+mod chrome_stage;
 mod composer;
 mod group_pane;
 mod help_modal;
@@ -42,6 +43,8 @@ mod tests_race_pane;
 mod tests_snapshots_pane;
 #[cfg(test)]
 mod tests_tower_pane;
+#[cfg(test)]
+mod tests_trace_pane;
 
 pub use checklist::{plan_strip_height, render_plan_strip};
 pub(crate) use chrome::format_elapsed_ms;

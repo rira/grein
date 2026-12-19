@@ -81,6 +81,8 @@ mod tests_quota;
 #[cfg(test)]
 mod tests_side_question;
 #[cfg(test)]
+mod tests_span_collector;
+#[cfg(test)]
 mod tests_subagent_guards;
 #[cfg(test)]
 mod tests_workspace_roots;

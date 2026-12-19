@@ -32,6 +32,7 @@ pub mod race_scorecard;
 pub mod render_cache;
 mod session_picker;
 mod settings_modal;
+mod settings_mouse;
 mod settings_rows;
 mod side_question;
 mod slash_popup;
