@@ -1,4 +1,5 @@
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -53,14 +54,17 @@ pub fn inspect_git_status(path: &Path) -> Option<RepoGitStatus> {
         .map(|out| out.trim_end_matches(['\r', '\n']).to_string())
         .filter(|out| !out.is_empty())
         .map(PathBuf::from);
-    let repo_root = toplevel.as_deref().unwrap_or(path);
-    let is_worktree = repo_root.join(".git").is_file();
+    let is_worktree = toplevel
+        .as_deref()
+        .is_some_and(|root| root.join(".git").is_file());
 
     let (added_lines, deleted_lines) = if dirty_count > 0 {
         let (mut added, deleted) = inspect_git_numstat(path);
         if !untracked_entries.is_empty() {
-            let untracked_added = count_untracked_lines(repo_root, &untracked_entries);
-            added = added.saturating_add(untracked_added);
+            if let Some(repo_root) = toplevel.as_deref() {
+                let untracked_added = count_untracked_lines(repo_root, &untracked_entries);
+                added = added.saturating_add(untracked_added);
+            }
         }
         (added, deleted)
     } else {
@@ -102,10 +106,41 @@ fn needs_ls_files_expansion(entry: &str) -> bool {
     entry.ends_with('/') || entry.contains('"') || entry.contains('\\')
 }
 
+fn is_safe_relative_repo_path(rel: &str) -> bool {
+    let path = Path::new(rel);
+    if path.is_absolute() {
+        return false;
+    }
+    let mut has_normal = false;
+    for component in path.components() {
+        match component {
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    has_normal
+}
+
+fn open_regular_file_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    opts.open(path)
+}
+
 fn count_untracked_lines(repo_root: &Path, untracked_entries: &[&str]) -> usize {
     if untracked_entries.is_empty() {
         return 0;
     }
+
+    let Ok(canonical_repo_root) = std::fs::canonicalize(repo_root) else {
+        return 0;
+    };
 
     let expanded_raw;
     let rel_paths: Vec<&str> = if untracked_entries.iter().any(|e| needs_ls_files_expansion(e)) {
@@ -126,6 +161,9 @@ fn count_untracked_lines(repo_root: &Path, untracked_entries: &[&str]) -> usize 
 
     let mut total_lines = 0usize;
     for rel in rel_paths.into_iter().take(MAX_UNTRACKED_FILES) {
+        if !is_safe_relative_repo_path(rel) {
+            continue;
+        }
         let full_path = repo_root.join(rel);
         let Ok(meta) = std::fs::symlink_metadata(&full_path) else {
             continue;
@@ -136,10 +174,33 @@ fn count_untracked_lines(repo_root: &Path, untracked_entries: &[&str]) -> usize 
         if meta.len() == 0 || meta.len() > MAX_UNTRACKED_FILE_BYTES {
             continue;
         }
-        let Ok(bytes) = std::fs::read(&full_path) else {
+        let Ok(canonical_full) = std::fs::canonicalize(&full_path) else {
             continue;
         };
-        if bytes.len() as u64 > MAX_UNTRACKED_FILE_BYTES {
+        if !canonical_full.starts_with(&canonical_repo_root) {
+            continue;
+        }
+        let Ok(file) = open_regular_file_nofollow(&full_path) else {
+            continue;
+        };
+        let Ok(file_meta) = file.metadata() else {
+            continue;
+        };
+        if !file_meta.file_type().is_file()
+            || file_meta.len() == 0
+            || file_meta.len() > MAX_UNTRACKED_FILE_BYTES
+        {
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(file_meta.len().min(MAX_UNTRACKED_FILE_BYTES) as usize);
+        if file
+            .take(MAX_UNTRACKED_FILE_BYTES.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            continue;
+        }
+        if bytes.is_empty() || bytes.len() as u64 > MAX_UNTRACKED_FILE_BYTES {
             continue;
         }
         let probe_len = bytes.len().min(BINARY_PROBE_BYTES);
@@ -222,8 +283,9 @@ fn non_empty_trimmed(value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        count_text_lines, inspect_git_status, needs_ls_files_expansion, parse_branch_header,
-        parse_branch_name, parse_git_numstat,
+        count_text_lines, count_untracked_lines, inspect_git_status, is_safe_relative_repo_path,
+        needs_ls_files_expansion, parse_branch_header, parse_branch_name, parse_git_numstat,
+        MAX_UNTRACKED_FILES,
     };
     use std::path::Path;
     use std::process::Command;
@@ -370,5 +432,23 @@ mod tests {
         assert_eq!(status.dirty_count, 2);
         assert_eq!(status.added_lines, 2);
         assert_eq!(status.deleted_lines, 0);
+    }
+
+    #[test]
+    fn rejects_unsafe_relative_repo_paths() {
+        assert!(is_safe_relative_repo_path("src/lib.rs"));
+        assert!(is_safe_relative_repo_path("./notes.txt"));
+        assert!(!is_safe_relative_repo_path(""));
+        assert!(!is_safe_relative_repo_path("."));
+        assert!(!is_safe_relative_repo_path("/etc/passwd"));
+        assert!(!is_safe_relative_repo_path("../secret.txt"));
+        assert!(!is_safe_relative_repo_path("sub/../../secret.txt"));
+
+        let dir = TempDir::new().expect("create tempdir");
+        assert_eq!(
+            count_untracked_lines(dir.path(), &["/etc/passwd", "../outside.txt"]),
+            0
+        );
+        assert_eq!(MAX_UNTRACKED_FILES, 128);
     }
 }

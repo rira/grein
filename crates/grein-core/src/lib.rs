@@ -30,7 +30,8 @@ pub use port::outbound::{
 };
 pub use prefs::{
     default_prefs_db_path, ChromeVisibilityPrefs, ImportReport, JsonSettingsCodec, SectionPatch,
-    SettingsFormat, SettingsPatch, SettingsSnapshot, TomlSettingsCodec, UserPrefsStore,
+    SettingsFormat, SettingsPatch, SettingsSnapshot, StageViewPrefs, TomlSettingsCodec,
+    UserPrefsStore, DISABLED_STAGE_VIEWS_KEY,
 };
 pub use profiles::{
     BadgeTone, IsolationBackend, IsolationConfig, McpServerConfig, McpTransport, MountSpec,

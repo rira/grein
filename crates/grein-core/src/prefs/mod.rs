@@ -229,10 +229,41 @@ pub(super) fn normalize_section_name(section: &str) -> Result<&str> {
 
 pub const DISABLED_STAGE_VIEWS_KEY: &str = "disabled_stage_views";
 
+fn normalize_stage_view_slugs<I, S>(iter: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut normalized = Vec::new();
+    for item in iter {
+        for part in item.as_ref().split(',') {
+            let slug = part.trim().to_ascii_lowercase();
+            if !slug.is_empty() && !normalized.contains(&slug) {
+                normalized.push(slug);
+            }
+        }
+    }
+    normalized
+}
+
+fn deserialize_normalized_stage_views<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Vec::<String>::deserialize(deserializer)?;
+    Ok(normalize_stage_view_slugs(raw))
+}
+
 /// Stage view visibility preferences stored under the `ui` namespace.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StageViewPrefs {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_normalized_stage_views"
+    )]
     pub disabled_stage_views: Vec<String>,
 }
 
@@ -245,15 +276,8 @@ impl StageViewPrefs {
     }
 
     pub fn from_raw(raw: &str) -> Self {
-        let mut disabled = Vec::new();
-        for part in raw.split(',') {
-            let trimmed = part.trim().to_ascii_lowercase();
-            if !trimmed.is_empty() && !disabled.contains(&trimmed) {
-                disabled.push(trimmed);
-            }
-        }
         Self {
-            disabled_stage_views: disabled,
+            disabled_stage_views: normalize_stage_view_slugs([raw]),
         }
     }
 
@@ -263,19 +287,33 @@ impl StageViewPrefs {
 
     pub fn is_enabled(&self, view: &str) -> bool {
         let normalized = view.trim().to_ascii_lowercase();
-        !self.disabled_stage_views.iter().any(|v| v == &normalized)
+        if normalized.is_empty() {
+            return true;
+        }
+        !self.disabled_stage_views.iter().any(|entry| {
+            entry
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case(&normalized))
+        })
     }
 
     pub fn set_enabled(&mut self, view: &str, enabled: bool) {
-        let normalized = view.trim().to_ascii_lowercase();
-        if normalized.is_empty() {
+        let targets = normalize_stage_view_slugs([view]);
+        if targets.is_empty() {
             return;
         }
+        let mut updated =
+            normalize_stage_view_slugs(std::mem::take(&mut self.disabled_stage_views));
         if enabled {
-            self.disabled_stage_views.retain(|v| v != &normalized);
-        } else if !self.disabled_stage_views.contains(&normalized) {
-            self.disabled_stage_views.push(normalized);
+            updated.retain(|entry| !targets.contains(entry));
+        } else {
+            for target in targets {
+                if !updated.contains(&target) {
+                    updated.push(target);
+                }
+            }
         }
+        self.disabled_stage_views = updated;
     }
 }
 
@@ -299,6 +337,8 @@ mod tests {
         assert!(!prefs.is_enabled("DIFF"));
         assert!(!prefs.is_enabled("traces"));
         assert!(prefs.is_enabled("files"));
+        assert!(prefs.is_enabled(""));
+        assert!(prefs.is_enabled("   "));
 
         prefs.set_enabled("diff", true);
         prefs.set_enabled("files", false);
@@ -311,5 +351,32 @@ mod tests {
 
         let empty_json = serde_json::to_string(&StageViewPrefs::default()).expect("serialize empty");
         assert_eq!(empty_json, "{}");
+    }
+
+    #[test]
+    fn stage_view_prefs_normalizes_json_comma_inputs_and_unnormalized_fields() {
+        let decoded: StageViewPrefs =
+            serde_json::from_str(r#"{"disabled_stage_views":["Diff"," tower ","DIFF",""]}"#)
+                .expect("deserialize mixed-case StageViewPrefs");
+        assert_eq!(decoded.disabled_stage_views, vec!["diff", "tower"]);
+        assert!(!decoded.is_enabled(" Diff "));
+        assert!(!decoded.is_enabled("TOWER"));
+
+        let mut prefs = StageViewPrefs {
+            disabled_stage_views: vec![" Legacy ".to_string(), "".to_string()],
+        };
+        assert!(!prefs.is_enabled("legacy"));
+        assert!(prefs.is_enabled(""));
+
+        prefs.set_enabled("a,b", false);
+        assert_eq!(prefs.disabled_stage_views, vec!["legacy", "a", "b"]);
+        assert!(!prefs.is_enabled("a"));
+        assert!(!prefs.is_enabled("b"));
+
+        prefs.set_enabled(" A , legacy ", true);
+        assert_eq!(prefs.disabled_stage_views, vec!["b"]);
+        assert!(prefs.is_enabled("a"));
+        assert!(prefs.is_enabled("legacy"));
+        assert!(!prefs.is_enabled("b"));
     }
 }
