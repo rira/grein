@@ -13,11 +13,8 @@ pub(crate) fn visible_split_terminal_sizes(app: &App, area: Rect) -> Vec<(String
         .compute_split_rects_with_preview(layout.transcript_area, stage_preview_active);
     let showing_worktrees_diff = app.is_worktree_diff_preview();
     let has_stage_preview = app.stage_override_preview_id().is_some();
-    let showing_inspector = app.is_subagent_inspector_visible()
-        || app.is_trace_inspector_visible()
-        || app.is_control_tower_visible()
-        || app.is_race_scorecard_visible()
-        || app.is_snapshots_visible();
+    let showing_inspector =
+        app.is_subagent_inspector_visible() || app.active_visible_stage_feature().is_some();
 
     let mut out = Vec::new();
     for slot in slots {

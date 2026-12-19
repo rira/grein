@@ -26,101 +26,10 @@ impl App {
                 self.toggle_worktrees_sidebar_view();
             }
             BindableAction::ScrollUp => {
-                if self.worktree_panel.sidebar_view == super::types::SidebarView::Worktrees
-                    && self.interaction.focused_pane == FocusedPane::Tree
-                {
-                    self.worktree_panel.worktree_diff_scroll = self.worktree_panel.worktree_diff_scroll.saturating_sub(10);
-                } else if self.is_control_tower_visible()
-                    && (!self.split.is_split()
-                        || self.interaction.focused_pane == FocusedPane::Tree
-                        || self.split.is_stage_focused())
-                {
-                    self.scroll_control_tower_up(10);
-                } else if self.is_race_scorecard_visible()
-                    && (!self.split.is_split()
-                        || self.interaction.focused_pane == FocusedPane::Tree
-                        || self.split.is_stage_focused())
-                {
-                    self.scroll_race_scorecard_up(10);
-                } else if self.is_snapshots_visible()
-                    && (!self.split.is_split()
-                        || self.interaction.focused_pane == FocusedPane::Tree
-                        || self.split.is_stage_focused())
-                {
-                    self.scroll_snapshots_timeline_up(10);
-                } else if self.is_trace_inspector_visible()
-                    && (!self.split.is_split()
-                        || self.interaction.focused_pane == FocusedPane::Tree
-                        || self.split.is_stage_focused())
-                {
-                    self.scroll_trace_inspector_up(10);
-                } else if self.is_subagent_inspector_visible()
-                    && (!self.split.is_split()
-                        || self.interaction.focused_pane == FocusedPane::Tree
-                        || self.split.is_stage_focused())
-                {
-                    self.scroll_subagent_inspector_up(10);
-                } else {
-                    let target_id = self.transcript_scroll_target_id();
-                    if self.is_terminal_thread(&target_id) {
-                        self.pending_actions.push_back(AppAction::PtyScroll {
-                            thread_id: target_id,
-                            delta: 5,
-                        });
-                    } else {
-                        self.scroll_target_transcript(TranscriptScroll::Up(10));
-                    }
-                }
+                self.scroll_active_pane_lines(10, true);
             }
             BindableAction::ScrollDown => {
-                if self.worktree_panel.sidebar_view == super::types::SidebarView::Worktrees
-                    && self.interaction.focused_pane == FocusedPane::Tree
-                {
-                    self.worktree_panel.worktree_diff_scroll = self
-                        .worktree_panel.worktree_diff_scroll
-                        .saturating_add(10)
-                        .min(self.worktree_panel.worktree_diff_max_scroll);
-                } else if self.is_control_tower_visible()
-                    && (!self.split.is_split()
-                        || self.interaction.focused_pane == FocusedPane::Tree
-                        || self.split.is_stage_focused())
-                {
-                    self.scroll_control_tower_down(10);
-                } else if self.is_race_scorecard_visible()
-                    && (!self.split.is_split()
-                        || self.interaction.focused_pane == FocusedPane::Tree
-                        || self.split.is_stage_focused())
-                {
-                    self.scroll_race_scorecard_down(10);
-                } else if self.is_snapshots_visible()
-                    && (!self.split.is_split()
-                        || self.interaction.focused_pane == FocusedPane::Tree
-                        || self.split.is_stage_focused())
-                {
-                    self.scroll_snapshots_timeline_down(10);
-                } else if self.is_trace_inspector_visible()
-                    && (!self.split.is_split()
-                        || self.interaction.focused_pane == FocusedPane::Tree
-                        || self.split.is_stage_focused())
-                {
-                    self.scroll_trace_inspector_down(10);
-                } else if self.is_subagent_inspector_visible()
-                    && (!self.split.is_split()
-                        || self.interaction.focused_pane == FocusedPane::Tree
-                        || self.split.is_stage_focused())
-                {
-                    self.scroll_subagent_inspector_down(10);
-                } else {
-                    let target_id = self.transcript_scroll_target_id();
-                    if self.is_terminal_thread(&target_id) {
-                        self.pending_actions.push_back(AppAction::PtyScroll {
-                            thread_id: target_id,
-                            delta: -5,
-                        });
-                    } else {
-                        self.scroll_target_transcript(TranscriptScroll::Down(10));
-                    }
-                }
+                self.scroll_active_pane_lines(10, false);
             }
             BindableAction::PrevSibling => {
                 self.cycle_sibling_thread(false);
@@ -634,5 +543,49 @@ impl App {
             }
         };
         self.set_mouse_capture_enabled(next);
+    }
+
+    pub(super) fn scroll_active_pane_lines(&mut self, lines: usize, up: bool) {
+        if self.worktree_panel.sidebar_view == super::types::SidebarView::Worktrees
+            && self.interaction.focused_pane == FocusedPane::Tree
+        {
+            self.worktree_panel.worktree_diff_scroll = if up {
+                self.worktree_panel.worktree_diff_scroll.saturating_sub(lines)
+            } else {
+                self.worktree_panel
+                    .worktree_diff_scroll
+                    .saturating_add(lines)
+                    .min(self.worktree_panel.worktree_diff_max_scroll)
+            };
+            return;
+        }
+        let stage_scroll_target = !self.split.is_split()
+            || self.interaction.focused_pane == FocusedPane::Tree
+            || self.split.is_stage_focused();
+        if stage_scroll_target {
+            if let Some(feature) = self.active_visible_stage_feature() {
+                self.scroll_stage_feature(feature, lines, up);
+                return;
+            }
+            if self.is_subagent_inspector_visible() {
+                if up {
+                    self.scroll_subagent_inspector_up(lines);
+                } else {
+                    self.scroll_subagent_inspector_down(lines);
+                }
+                return;
+            }
+        }
+        let target_id = self.transcript_scroll_target_id();
+        if self.is_terminal_thread(&target_id) {
+            self.pending_actions.push_back(AppAction::PtyScroll {
+                thread_id: target_id,
+                delta: if up { 5 } else { -5 },
+            });
+        } else if up {
+            self.scroll_target_transcript(TranscriptScroll::Up(lines));
+        } else {
+            self.scroll_target_transcript(TranscriptScroll::Down(lines));
+        }
     }
 }

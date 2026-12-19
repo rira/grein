@@ -174,45 +174,8 @@ impl App {
             FocusedPane::Terminal | FocusedPane::Composer
         ) {
             self.interaction.pending_g_prefix = false;
-            if self.is_focused_control_tower_active() {
-                if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
-                    if Self::is_subagent_inspector_allowed_action(action) {
-                        self.execute_bindable_action(action);
-                        self.sync_focus_out();
-                        return true;
-                    }
-                }
-                return self.handle_key_control_tower(key);
-            }
-            if self.is_focused_race_scorecard_active() {
-                if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
-                    if Self::is_subagent_inspector_allowed_action(action) {
-                        self.execute_bindable_action(action);
-                        self.sync_focus_out();
-                        return true;
-                    }
-                }
-                return self.handle_key_race_scorecard(key);
-            }
-            if self.is_focused_snapshots_active() {
-                if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
-                    if Self::is_subagent_inspector_allowed_action(action) {
-                        self.execute_bindable_action(action);
-                        self.sync_focus_out();
-                        return true;
-                    }
-                }
-                return self.handle_key_snapshots_timeline(key);
-            }
-            if self.is_focused_trace_inspector_active() {
-                if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
-                    if Self::is_subagent_inspector_allowed_action(action) {
-                        self.execute_bindable_action(action);
-                        self.sync_focus_out();
-                        return true;
-                    }
-                }
-                return self.handle_key_trace_inspector(key);
+            if let Some(feature) = self.active_focused_stage_feature() {
+                return self.dispatch_focused_stage_feature_key(feature, key);
             }
             if self.is_focused_subagent_inspector_active() {
                 if let Some(action) = self.ui_prefs.keymap.match_write_key(key) {
